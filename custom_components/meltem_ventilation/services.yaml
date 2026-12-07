@@ -1,7 +1,5 @@
 set_airflow:
   target:
-    device:
-      - integration: meltem_ventilation
     entity:
       - integration: meltem_ventilation
         domain: fan
