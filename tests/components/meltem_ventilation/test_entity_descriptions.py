@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -22,6 +25,7 @@ from custom_components.meltem_ventilation.binary_sensor import (
     GATEWAY_CONNECTIVITY_DESCRIPTION,
     ROOM_CONNECTIVITY_DESCRIPTION,
 )
+from custom_components.meltem_ventilation.button import GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
 from custom_components.meltem_ventilation.condition import (
     FilterChangeDueCondition,
     async_get_conditions,
@@ -35,28 +39,33 @@ from custom_components.meltem_ventilation.const import (
     PRESET_MODE_OPTIONS,
     SENSOR_OPERATION_MODES,
 )
-from custom_components.meltem_ventilation.entity import room_entity_platforms, room_has_entity
+from custom_components.meltem_ventilation.entity import (
+    gateway_entity_platforms,
+    gateway_has_entity,
+    room_entity_platforms,
+    room_has_entity,
+)
 from custom_components.meltem_ventilation.models import RoomConfig
 from custom_components.meltem_ventilation.number import (
     CONTROL_SETTING_DESCRIPTIONS,
+    EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
 )
 from custom_components.meltem_ventilation.sensor import (
     APP_SETUP_CODE_DESCRIPTION,
     CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
-    EXTERNAL_INPUT_SENSOR_DESCRIPTIONS,
-    GATEWAY_CONNECTED_DEVICES_DESCRIPTION,
     GATEWAY_SENSOR_DESCRIPTIONS,
-    GATEWAY_UPTIME_DESCRIPTION,
-    GATEWAY_UTC_CLOCK_DESCRIPTION,
+    GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
     MODBUS_DEVICE_PATH_DESCRIPTION,
     MODBUS_SLAVE_ID_DESCRIPTION,
     ROOM_DIAGNOSTIC_DESCRIPTIONS,
     SENSOR_DESCRIPTIONS,
+    THERMAL_ENERGY_DESCRIPTIONS,
 )
 from custom_components.meltem_ventilation.trigger import (
     FilterChangeDueTrigger,
     async_get_triggers,
 )
+from tests.components.meltem_ventilation._windows_shims import install_windows_posix_shims
 
 # ---------------------------------------------------------------------------
 #  Helpers
@@ -68,9 +77,10 @@ _ICONS = _COMPONENT_DIR / "icons.json"
 
 _ALL_DESCRIPTIONS = (
     *SENSOR_DESCRIPTIONS,
-    *EXTERNAL_INPUT_SENSOR_DESCRIPTIONS,
+    *THERMAL_ENERGY_DESCRIPTIONS,
     *BINARY_SENSOR_DESCRIPTIONS,
     *CONTROL_SETTING_DESCRIPTIONS,
+    *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
 )
 _DESCRIPTIONS = {description.key: description for description in _ALL_DESCRIPTIONS}
 
@@ -123,6 +133,14 @@ class TestRoomSupportsEntity:
             ("ii_f", "humidity_extract_air", True),
             ("ii_plain", "supply_air_temperature", False),
             ("ii_f", "supply_air_temperature", True),
+            ("ii_plain", "dehumidification_possible", False),
+            ("ii_f", "dehumidification_possible", True),
+            ("ii_plain", "heat_recovery_efficiency", False),
+            ("ii_f", "heat_recovery_efficiency", True),
+            ("ii_plain", "heat_recovery_power", False),
+            ("ii_f", "heat_recovery_power", True),
+            ("ii_plain", "heat_recovery_energy", False),
+            ("ii_f", "heat_recovery_energy", True),
             ("ii_f", "co2_extract_air", False),
             ("ii_fc", "voc_supply_air", False),
             ("ii_fc_voc", "voc_supply_air", True),
@@ -182,10 +200,11 @@ class TestRoomSupportsEntity:
         assert room_has_entity(_room("ii_fc", supported), key) is expected
 
     @pytest.mark.parametrize("profile", sorted(ALL_PROFILES))
-    def test_binary_sensors_apply_to_every_profile(self, profile: str) -> None:
+    def test_base_binary_sensors_apply_to_every_profile(self, profile: str) -> None:
         room = _room(profile)
+        base_keys = _keys(BINARY_SENSOR_DESCRIPTIONS) - {"dehumidification_possible"}
 
-        assert all(_supports(room, key) for key in _keys(BINARY_SENSOR_DESCRIPTIONS))
+        assert all(_supports(room, key) for key in base_keys)
 
     @pytest.mark.parametrize(
         ("profile", "expected"),
@@ -234,6 +253,9 @@ class TestDescriptionMetadata:
             ("co2_starting_point", 500, 1200, 1),
             ("co2_min_level", 0, 100, 10),
             ("co2_max_level", 10, 100, 10),
+            ("external_input_level", 10, 100, 10),
+            ("external_input_on_delay", 0, 240, 1),
+            ("external_input_run_on", 0, 240, 1),
         ],
     )
     def test_control_setting_limits_match_the_manufacturer_table(
@@ -427,12 +449,62 @@ _LANGUAGES = ["en", "de", "es", "fr", "it", "pl", "pt", "tr", "uk", "ar"]
 
 
 class TestTranslations:
-    # en.json must exist because HA core does not compile strings.json for custom integrations.
+    def test_en_json_matches_strings_json_verbatim(self) -> None:
+        # HA core does not compile strings.json for custom integrations, so en.json must match.
+        assert _load_json(_COMPONENT_DIR / "translations" / "en.json") == _load_json(_STRINGS)
+
     @pytest.mark.parametrize("language", _LANGUAGES)
-    def test_translation_files_match_strings_json(self, language: str) -> None:
+    def test_translation_files_match_strings_json_keys_and_placeholders(
+        self, language: str
+    ) -> None:
+        strings = _load_json(_STRINGS)
         translations = _load_json(_COMPONENT_DIR / "translations" / f"{language}.json")
 
-        assert _flatten_keys(translations) == _flatten_keys(_load_json(_STRINGS))
+        assert _flatten_keys(translations) == _flatten_keys(strings)
+
+        def leaf_strings(payload: object, prefix: str = "") -> dict[str, str]:
+            leaves: dict[str, str] = {}
+            if isinstance(payload, dict):
+                for key, value in payload.items():
+                    path = f"{prefix}.{key}" if prefix else key
+                    leaves.update(leaf_strings(value, path))
+            elif isinstance(payload, str):
+                leaves[prefix] = payload
+            return leaves
+
+        placeholders = re.compile(r"\{([^}]+)\}")
+        expected_leaves = leaf_strings(strings)
+        actual_leaves = leaf_strings(translations)
+        for path, source_text in expected_leaves.items():
+            assert set(placeholders.findall(actual_leaves[path])) == set(
+                placeholders.findall(source_text)
+            ), f"{language}:{path}"
+
+    def test_yaml_files_have_no_duplicate_keys(self) -> None:
+        class UniqueKeyLoader(yaml.SafeLoader):
+            def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+                seen: set[object] = set()
+                for key_node, _ in node.value:
+                    key = self.construct_object(key_node, deep=deep)
+                    assert key not in seen, (
+                        f"Duplicate YAML key {key!r} at line {key_node.start_mark.line + 1}"
+                    )
+                    seen.add(key)
+                return super().construct_mapping(node, deep=deep)
+
+        repo_root = _COMPONENT_DIR.parents[1]
+        yaml_files = [
+            *sorted((repo_root / ".github").rglob("*.y*ml")),
+            *sorted(_COMPONENT_DIR.glob("*.y*ml")),
+        ]
+        assert yaml_files
+        for path in yaml_files:
+            yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+
+    def test_issues_define_either_description_or_fix_flow(self) -> None:
+        strings = _load_json(_STRINGS)
+        for issue_key, issue in strings.get("issues", {}).items():
+            assert ("description" in issue) ^ ("fix_flow" in issue), issue_key
 
     def test_abort_reasons_set_by_home_assistant_are_translated(self) -> None:
         # Home Assistant ends these flows with its own reasons; custom integrations
@@ -475,6 +547,11 @@ class TestTranslations:
                 (f"config_subentries.{subentry_type}", subentry["step"])
                 for subentry_type, subentry in strings.get("config_subentries", {}).items()
             ),
+            *(
+                (f"issues.{issue_key}.fix_flow", issue["fix_flow"]["step"])
+                for issue_key, issue in strings.get("issues", {}).items()
+                if "fix_flow" in issue
+            ),
         )
         for flow_type, steps in step_groups:
             for step_id, step in steps.items():
@@ -487,13 +564,11 @@ class TestTranslations:
 
         assert set(strings["sensor"]) == {
             *_keys(SENSOR_DESCRIPTIONS),
-            *_keys(EXTERNAL_INPUT_SENSOR_DESCRIPTIONS),
+            *_keys(THERMAL_ENERGY_DESCRIPTIONS),
+            *_keys(GATEWAY_THERMAL_ENERGY_DESCRIPTIONS),
             *_keys(GATEWAY_SENSOR_DESCRIPTIONS),
             *_keys(CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS),
             *_keys(ROOM_DIAGNOSTIC_DESCRIPTIONS),
-            GATEWAY_UPTIME_DESCRIPTION.key,
-            GATEWAY_UTC_CLOCK_DESCRIPTION.key,
-            GATEWAY_CONNECTED_DEVICES_DESCRIPTION.key,
             MODBUS_DEVICE_PATH_DESCRIPTION.key,
             MODBUS_SLAVE_ID_DESCRIPTION.key,
             APP_SETUP_CODE_DESCRIPTION.key,
@@ -504,10 +579,22 @@ class TestTranslations:
             ROOM_CONNECTIVITY_DESCRIPTION.key,
             "data_health",
         }
-        assert set(strings["number"]) == _keys(CONTROL_SETTING_DESCRIPTIONS)
+        assert set(strings["button"]) == {GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION.key}
+        assert set(strings["number"]) == {
+            *_keys(CONTROL_SETTING_DESCRIPTIONS),
+            *_keys(EXTERNAL_INPUT_NUMBER_DESCRIPTIONS),
+        }
         assert set(strings["fan"]) == {"supply_level", "extract_level"}
         assert set(strings["select"]) == {"operation_mode", "preset_mode"}
         assert set(strings["switch"]) == {"intensive"}
+
+    def test_service_translations_match_services_yaml(self) -> None:
+        services = yaml.safe_load((_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8"))
+        strings = _load_json(_STRINGS)["services"]
+
+        assert set(strings) == set(services)
+        for service_key, config in services.items():
+            assert set(strings[service_key]["fields"]) == set(config.get("fields", {}))
 
     def test_select_option_translations_match_the_offered_options(self) -> None:
         strings = _load_json(_STRINGS)["entity"]["select"]
@@ -524,6 +611,7 @@ class TestTranslations:
                 "binary_sensor": {
                     "connectivity": {"default": "mdi:connection"},
                     "data_health": {"default": "mdi:fan-alert"},
+                    "dehumidification_possible": {"default": "mdi:water-check-outline"},
                     "error_status": {"default": "mdi:alert-circle-outline"},
                     "filter_change_due": {"default": "mdi:air-filter"},
                     "frost_protection_active": {"default": "mdi:snowflake-thermometer"},
@@ -531,6 +619,9 @@ class TestTranslations:
                     "rf_comm_status": {"default": "mdi:wifi-alert"},
                     "device_fault": {"default": "mdi:alert-circle-outline"},
                     "value_error_status": {"default": "mdi:alert-circle-outline"},
+                },
+                "button": {
+                    "gateway_reset_diagnostics": {"default": "mdi:restart"},
                 },
                 "fan": {
                     "extract_level": {"default": "mdi:home-export-outline"},
@@ -540,6 +631,9 @@ class TestTranslations:
                     "co2_max_level": {"default": "mdi:fan-plus"},
                     "co2_min_level": {"default": "mdi:fan-minus"},
                     "co2_starting_point": {"default": "mdi:molecule-co2"},
+                    "external_input_level": {"default": "mdi:fan"},
+                    "external_input_on_delay": {"default": "mdi:timer-outline"},
+                    "external_input_run_on": {"default": "mdi:timer-sand"},
                     "humidity_max_level": {"default": "mdi:fan-plus"},
                     "humidity_min_level": {"default": "mdi:fan-minus"},
                     "humidity_starting_point": {"default": "mdi:water-percent"},
@@ -572,11 +666,83 @@ class TestTranslations:
                     "gateway_uptime": {"default": "mdi:timer-outline"},
                     "gateway_utc_clock": {"default": "mdi:clock-outline"},
                     "gateway_write_issues_total": {"default": "mdi:alert-circle-outline"},
+                    "heat_recovery_efficiency": {"default": "mdi:heat-wave"},
                     "last_successful_update": {"default": "mdi:clock-check-outline"},
                     "operating_hours": {"default": "mdi:fan-clock"},
                     "rf_last_seen_age_seconds": {"default": "mdi:timer-outline"},
                     "supply_air_flow": {"default": "mdi:home-import-outline"},
                 },
                 "switch": {"intensive": {"default": "mdi:fan-plus"}},
-            }
+            },
+            "services": {
+                "set_airflow": {"service": "mdi:fan"},
+                "set_cross_ventilation": {"service": "mdi:swap-horizontal"},
+            },
         }
+
+
+class TestReleaseAndTestHarnessMetadata:
+    def test_release_versions_match_across_manifest_pyproject_and_changelog(self) -> None:
+        repo_root = _COMPONENT_DIR.parents[1]
+        manifest_version = _load_json(_COMPONENT_DIR / "manifest.json")["version"]
+        pyproject_version = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))[
+            "project"
+        ]["version"]
+        changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
+        heading_match = re.search(r"^## (\S+)\s+-\s+\d{4}-\d{2}-\d{2}$", changelog, re.MULTILINE)
+
+        assert heading_match is not None
+        assert manifest_version == pyproject_version
+        assert heading_match.group(1) == manifest_version
+
+    def test_gateway_heat_recovery_entities_follow_unit_capabilities(self) -> None:
+        plain_rooms = [_room("ii_plain")]
+        humidity_rooms = [_room("ii_plain"), _room("ii_f")]
+
+        for key in (
+            "gateway_heat_recovery_power",
+            "gateway_heat_recovery_energy",
+            "gateway_heat_loss_power",
+            "gateway_heat_loss_energy",
+        ):
+            assert gateway_has_entity(plain_rooms, key) is False
+            assert key not in gateway_entity_platforms(plain_rooms)
+            assert gateway_has_entity(humidity_rooms, key) is True
+            assert gateway_entity_platforms(humidity_rooms)[key] == "sensor"
+        assert gateway_has_entity(humidity_rooms, "nonexistent") is False
+
+        assert _DESCRIPTIONS["heat_recovery_efficiency"].entity_registry_enabled_default is True
+        for key in (
+            "heat_recovery_power",
+            "heat_recovery_energy",
+            "heat_loss_power",
+            "heat_loss_energy",
+        ):
+            assert _DESCRIPTIONS[key].entity_category is None
+            assert _DESCRIPTIONS[key].entity_registry_enabled_default is False
+
+    def test_windows_posix_shims_install_only_on_win32(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake_modules: dict[str, object] = {}
+        monkeypatch.setattr(sys, "modules", fake_modules)
+
+        install_windows_posix_shims(platform="linux")
+        assert fake_modules == {}
+
+        install_windows_posix_shims(platform="win32")
+        fcntl_shim = fake_modules["fcntl"]
+        resource_shim = fake_modules["resource"]
+        assert getattr(fcntl_shim, "LOCK_EX") == 2
+        assert getattr(fcntl_shim, "flock")(0, 2) is None
+        assert getattr(resource_shim, "RLIMIT_NOFILE") == 7
+        assert getattr(resource_shim, "getrlimit")(7) == (8192, 8192)
+        assert getattr(resource_shim, "setrlimit")(7, (1024, 1024)) is None
+
+        # Existing modules must not be overwritten.
+        sentinel = object()
+        fake_modules["fcntl"] = sentinel
+        fake_modules["resource"] = sentinel
+        install_windows_posix_shims(platform="win32")
+        assert fake_modules["fcntl"] is sentinel
+        assert fake_modules["resource"] is sentinel

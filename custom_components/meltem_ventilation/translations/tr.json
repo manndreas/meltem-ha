@@ -24,14 +24,14 @@
           "connection_type": "Bağlantı türü",
           "port": "Seri bağlantı noktası",
           "host": "Uç noktanın ana bilgisayar adı veya IP adresi",
-          "network_port": "TCP üzerinden RTU köprüsünün bağlantı noktası",
+          "network_port": "Ağ köprüsünün TCP bağlantı noktası",
           "modbus_tcp_port": "Modbus TCP bağlantı noktası"
         },
         "data_description": {
           "connection_type": "Ağ geçidine ulaşmak için kullanılacak bağlantıyı seçin.",
           "port": "USB seri bağlantısı için aygıt yolu.",
           "host": "Ağ köprüsünün veya Modbus TCP uç noktasının ana bilgisayar adı ya da IP adresi.",
-          "network_port": "TCP üzerinden ham RTU köprüsünün TCP bağlantı noktası (varsayılan: 5020).",
+          "network_port": "Ağ köprüsünün TCP bağlantı noktası.",
           "modbus_tcp_port": "Modbus TCP/MBAP uç noktasının TCP bağlantı noktası (varsayılan: 502)."
         }
       },
@@ -42,14 +42,14 @@
           "connection_type": "Bağlantı türü",
           "port": "Seri bağlantı noktası",
           "host": "Uç noktanın ana bilgisayar adı veya IP adresi",
-          "network_port": "TCP üzerinden RTU köprüsünün bağlantı noktası",
+          "network_port": "Ağ köprüsünün TCP bağlantı noktası",
           "modbus_tcp_port": "Modbus TCP bağlantı noktası"
         },
         "data_description": {
           "connection_type": "Ağ geçidine ulaşmak için kullanılacak bağlantıyı seçin.",
           "port": "USB seri bağlantısı için aygıt yolu.",
           "host": "Ağ köprüsünün veya Modbus TCP uç noktasının ana bilgisayar adı ya da IP adresi.",
-          "network_port": "TCP üzerinden ham RTU köprüsünün TCP bağlantı noktası (varsayılan: 5020).",
+          "network_port": "Ağ köprüsünün TCP bağlantı noktası.",
           "modbus_tcp_port": "Modbus TCP/MBAP uç noktasının TCP bağlantı noktası (varsayılan: 502)."
         }
       },
@@ -137,7 +137,7 @@
       },
       "edit_request_rate": {
         "title": "İstek hızını değiştir",
-        "description": "Yapılandırılmış tüm üniteler için Modbus okuma isteklerinin ortak üst sınırını belirleyin. Sorgulama işlerinin başlatılması da bu hızla sınırlıdır; bir iş birden fazla okuma isteği içerebilir. Yeniden denemeler ve yazma sonrası geri okumalar istek sınırına dahildir. Seri bağlantı noktasını değiştirmek için entegrasyonu yeniden yapılandırın.",
+        "description": "Yapılandırılmış tüm üniteler için Modbus okuma isteklerinin ortak üst sınırını belirleyin. Sorgulama işlerinin başlatılması da bu hızla sınırlıdır; bir iş birden fazla okuma isteği içerebilir. Yeniden denemeler ve yazma sonrası geri okumalar istek sınırına dahildir. Ağ geçidi bağlantısını değiştirmek için entegrasyonu yeniden yapılandırın.",
         "data": {
           "max_requests_per_second": "Saniyedeki en yüksek istek sayısı"
         },
@@ -261,14 +261,20 @@
       "absolute_humidity_supply_air": {
         "name": "Besleme havası mutlak nemi"
       },
-      "external_input_level": {
-        "name": "Harici kontrol girişi hava debisi"
+      "heat_recovery_efficiency": {
+        "name": "Isı geri kazanım verimi"
       },
-      "external_input_on_delay": {
-        "name": "Harici kontrol girişi devreye girme gecikmesi"
+      "heat_recovery_power": {
+        "name": "Isı geri kazanım gücü"
       },
-      "external_input_run_on": {
-        "name": "Harici kontrol girişi gecikmeli kapanma süresi"
+      "heat_recovery_energy": {
+        "name": "Geri kazanılan ısı enerjisi"
+      },
+      "heat_loss_power": {
+        "name": "Isı kaybı gücü"
+      },
+      "heat_loss_energy": {
+        "name": "Kaybedilen ısı enerjisi"
       },
       "voc_extract_air": {
         "name": "Egzoz havası VOC"
@@ -345,6 +351,18 @@
       "gateway_airflow_delta": {
         "name": "Toplam hava debisi farkı"
       },
+      "gateway_heat_recovery_power": {
+        "name": "Toplam ısı geri kazanım gücü"
+      },
+      "gateway_heat_recovery_energy": {
+        "name": "Toplam geri kazanılan ısı enerjisi"
+      },
+      "gateway_heat_loss_power": {
+        "name": "Toplam ısı kaybı gücü"
+      },
+      "gateway_heat_loss_energy": {
+        "name": "Toplam kaybedilen ısı enerjisi"
+      },
       "gateway_uptime": {
         "name": "Çalışma süresi"
       },
@@ -383,6 +401,9 @@
       "filter_change_due": {
         "name": "Filtre değişimi gerekli"
       },
+      "dehumidification_possible": {
+        "name": "Nem alma mümkün"
+      },
       "rf_comm_status": {
         "name": "RF iletişim durumu"
       },
@@ -400,6 +421,11 @@
       },
       "connectivity": {
         "name": "Erişilebilir"
+      }
+    },
+    "button": {
+      "gateway_reset_diagnostics": {
+        "name": "Tanılama sayaçlarını sıfırla"
       }
     },
     "switch": {
@@ -425,6 +451,15 @@
       },
       "co2_max_level": {
         "name": "CO2 en yüksek seviyesi"
+      },
+      "external_input_level": {
+        "name": "Harici kontrol girişi hava debisi"
+      },
+      "external_input_on_delay": {
+        "name": "Harici kontrol girişi devreye girme gecikmesi"
+      },
+      "external_input_run_on": {
+        "name": "Harici kontrol girişi gecikmeli kapanma süresi"
       }
     },
     "fan": {
@@ -468,6 +503,44 @@
       "stale_read_groups": "Güncelliğini yitirmiş okuma grupları"
     }
   },
+  "services": {
+    "set_airflow": {
+      "name": "Hava debisini ayarla",
+      "description": "Bir veya daha fazla Meltem ünitesi için üfleme ve emiş hava debisini m³/h cinsinden tek komutla ayarlar.",
+      "fields": {
+        "supply_airflow": {
+          "name": "Üfleme hava debisi",
+          "description": "Hedef üfleme debisi, m³/h (0 üflemeyi kapatır)."
+        },
+        "extract_airflow": {
+          "name": "Emiş hava debisi",
+          "description": "Hedef emiş debisi, m³/h (0 emişi kapatır)."
+        }
+      }
+    },
+    "set_cross_ventilation": {
+      "name": "Çapraz havalandırmayı ayarla",
+      "description": "Çapraz havalandırma için bir grup Meltem ünitesini yalnızca üfleme, diğer grubu yalnızca emiş modunda çalıştırır.",
+      "fields": {
+        "supply_devices": {
+          "name": "Üfleme üniteleri",
+          "description": "Binaya dış hava sağlayan Meltem üniteleri."
+        },
+        "extract_devices": {
+          "name": "Emiş üniteleri",
+          "description": "Binadan iç havayı tahliye eden Meltem üniteleri."
+        },
+        "airflow": {
+          "name": "Hava debisi",
+          "description": "Büyük gruptaki ünite başına m³/h cinsinden hedef debi (veya dengeleme kapalıysa ünite başına)."
+        },
+        "balance_airflow": {
+          "name": "Toplam debiyi dengele",
+          "description": "Toplam üfleme ile toplam emiş debisinin eşit olması için debiyi üniteler arasında dağıtır."
+        }
+      }
+    }
+  },
   "exceptions": {
     "write_failed": {
       "message": "Komut {unit} ünitesine gönderilemedi. Ayrıntılar için Home Assistant günlüğüne bakın."
@@ -481,6 +554,21 @@
     "control_level_range": {
       "message": "{unit} ünitesinin en düşük seviyesi (%{minimum}) en yüksek seviyesinden (%{maximum}) yüksek olmamalıdır."
     },
+    "no_valid_units": {
+      "message": "En az bir yüklü Meltem havalandırma ünitesi seçin."
+    },
+    "invalid_unit_device": {
+      "message": "{device} yüklü bir Meltem havalandırma ünitesi değil."
+    },
+    "airflow_out_of_range": {
+      "message": "{unit} için {value} m³/h hava debisi {minimum} ile {maximum} m³/h arasında olmalıdır."
+    },
+    "overlapping_cross_ventilation_units": {
+      "message": "{unit} aynı anda hem üfleme hem de emiş ünitesi olarak seçilemez."
+    },
+    "cross_ventilation_frost_protection": {
+      "message": "{unit} üzerinde donma koruması etkinken çapraz havalandırma başlatılamaz."
+    },
     "gateway_unavailable": {
       "message": "Meltem ağ geçidine {port} üzerinden bağlanılamadı. Bağlantıyı ve USB için erişim izinlerini kontrol edin."
     },
@@ -488,25 +576,129 @@
       "message": "Ağ geçidi bağlantısı zaten farklı ayarlarla kullanılıyor."
     },
     "gateway_communication_failed": {
-      "message": "Meltem ağ geçidiyle iletişim başarısız oldu. USB bağlantısını ve seri bağlantı noktasını kontrol edin."
+      "message": "Meltem ağ geçidiyle iletişim başarısız oldu. Ağ geçidi bağlantısını kontrol edin."
     }
   },
   "issues": {
     "missing_humidity_extract_air": {
       "title": "{unit}: egzoz havası nemi bildirilmiyor",
-      "description": "{unit} ünitesinin {profile} profili bir egzoz havası nem sensörü içeriyor, ancak ünite okuma olmadığını bildirmeyi sürdürüyor; bu nedenle sensör bilinmiyor olarak görünüyor.\n\nÜnite için seçilen profilin tip etiketiyle eşleştiğini kontrol edin; eşleşmiyorsa üniteyi yeniden yapılandırın. Profil doğruysa sensör arızalı olabilir. Ünite yeniden bir değer bildirdiğinde bu mesaj kaybolur."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "{unit} ünitesinin profilini değiştir",
+            "description": "{unit} ünitesinin {profile} profili bir egzoz havası nem sensörü içeriyor, ancak ünite okuma olmadığını bildirmeyi sürdürüyor; bu nedenle sensör bilinmiyor olarak görünüyor.\n\nÜnitenin tip etiketini kontrol edin ve aşağıdan eşleşen profili seçin; ardından entegrasyon yeniden yüklenir. {profile} zaten tip etiketiyle eşleşiyorsa bu pencereyi kapatın; sensör arızalı olabilir ve ünite yeniden bir değer bildirdiğinde bu uyarı kaybolur.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model ailesi uyuşmazlığı",
+            "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "data": {
+              "action": "Nasıl devam etmek istiyorsunuz?"
+            },
+            "data_description": {
+              "action": "Profil seçimine dönün veya seçilen profillerle devam edin."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Bu ünite artık yapılandırılmış değil."
+        }
+      }
     },
     "missing_humidity_supply_air": {
       "title": "{unit}: besleme havası nemi bildirilmiyor",
-      "description": "{unit} ünitesinin {profile} profili bir besleme havası nem sensörü içeriyor, ancak ünite okuma olmadığını bildirmeyi sürdürüyor; bu nedenle sensör bilinmiyor olarak görünüyor.\n\nÜnite için seçilen profilin tip etiketiyle eşleştiğini kontrol edin; eşleşmiyorsa üniteyi yeniden yapılandırın. Profil doğruysa sensör arızalı olabilir. Ünite yeniden bir değer bildirdiğinde bu mesaj kaybolur."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "{unit} ünitesinin profilini değiştir",
+            "description": "{unit} ünitesinin {profile} profili bir besleme havası nem sensörü içeriyor, ancak ünite okuma olmadığını bildirmeyi sürdürüyor; bu nedenle sensör bilinmiyor olarak görünüyor.\n\nÜnitenin tip etiketini kontrol edin ve aşağıdan eşleşen profili seçin; ardından entegrasyon yeniden yüklenir. {profile} zaten tip etiketiyle eşleşiyorsa bu pencereyi kapatın; sensör arızalı olabilir ve ünite yeniden bir değer bildirdiğinde bu uyarı kaybolur.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model ailesi uyuşmazlığı",
+            "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "data": {
+              "action": "Nasıl devam etmek istiyorsunuz?"
+            },
+            "data_description": {
+              "action": "Profil seçimine dönün veya seçilen profillerle devam edin."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Bu ünite artık yapılandırılmış değil."
+        }
+      }
     },
     "missing_co2_extract_air": {
       "title": "{unit}: egzoz havası CO2 değeri bildirilmiyor",
-      "description": "{unit} ünitesinin {profile} profili bir egzoz havası CO2 sensörü içeriyor, ancak ünite okuma olmadığını bildirmeyi sürdürüyor; bu nedenle sensör bilinmiyor olarak görünüyor.\n\nÜnite için seçilen profilin tip etiketiyle eşleştiğini kontrol edin; eşleşmiyorsa üniteyi yeniden yapılandırın. Profil doğruysa sensör arızalı olabilir. Ünite yeniden bir değer bildirdiğinde bu mesaj kaybolur."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "{unit} ünitesinin profilini değiştir",
+            "description": "{unit} ünitesinin {profile} profili bir egzoz havası CO2 sensörü içeriyor, ancak ünite okuma olmadığını bildirmeyi sürdürüyor; bu nedenle sensör bilinmiyor olarak görünüyor.\n\nÜnitenin tip etiketini kontrol edin ve aşağıdan eşleşen profili seçin; ardından entegrasyon yeniden yüklenir. {profile} zaten tip etiketiyle eşleşiyorsa bu pencereyi kapatın; sensör arızalı olabilir ve ünite yeniden bir değer bildirdiğinde bu uyarı kaybolur.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model ailesi uyuşmazlığı",
+            "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "data": {
+              "action": "Nasıl devam etmek istiyorsunuz?"
+            },
+            "data_description": {
+              "action": "Profil seçimine dönün veya seçilen profillerle devam edin."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Bu ünite artık yapılandırılmış değil."
+        }
+      }
     },
     "missing_voc_supply_air": {
       "title": "{unit}: besleme havası VOC değeri bildirilmiyor",
-      "description": "{unit} ünitesinin {profile} profili bir besleme havası VOC sensörü içeriyor, ancak ünite okuma olmadığını bildirmeyi sürdürüyor; bu nedenle sensör bilinmiyor olarak görünüyor.\n\nÜnite için seçilen profilin tip etiketiyle eşleştiğini kontrol edin; eşleşmiyorsa üniteyi yeniden yapılandırın. Profil doğruysa sensör arızalı olabilir. Ünite yeniden bir değer bildirdiğinde bu mesaj kaybolur."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "{unit} ünitesinin profilini değiştir",
+            "description": "{unit} ünitesinin {profile} profili bir besleme havası VOC sensörü içeriyor, ancak ünite okuma olmadığını bildirmeyi sürdürüyor; bu nedenle sensör bilinmiyor olarak görünüyor.\n\nÜnitenin tip etiketini kontrol edin ve aşağıdan eşleşen profili seçin; ardından entegrasyon yeniden yüklenir. {profile} zaten tip etiketiyle eşleşiyorsa bu pencereyi kapatın; sensör arızalı olabilir ve ünite yeniden bir değer bildirdiğinde bu uyarı kaybolur.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model ailesi uyuşmazlığı",
+            "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "data": {
+              "action": "Nasıl devam etmek istiyorsunuz?"
+            },
+            "data_description": {
+              "action": "Profil seçimine dönün veya seçilen profillerle devam edin."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Bu ünite artık yapılandırılmış değil."
+        }
+      }
     },
     "new_units_found": {
       "title": "Meltem ağ geçidi kurulmamış üniteler bildiriyor",

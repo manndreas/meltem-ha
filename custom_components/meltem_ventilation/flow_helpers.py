@@ -50,7 +50,6 @@ from .gateway_connection import (
     GatewayConnection,
     ModbusTcpGatewayConnection,
     RtuTcpGatewayConnection,
-    SerialGatewayConnection,
 )
 from .modbus_helpers import (
     MeltemConnectionError,
@@ -498,14 +497,13 @@ class PortInUseError(MeltemConnectionError):
 
 @asynccontextmanager
 async def temporary_units(
-    hass: HomeAssistant, port: str | GatewayConnection
-) -> AsyncGenerator[Callable[[int], Awaitable[ModbusUnit]], None]:
+    hass: HomeAssistant, connection: GatewayConnection
+) -> AsyncGenerator[Callable[[int], Awaitable[ModbusUnit]]]:
     """Hold units on the gateway link for one flow step.
 
     The link closes again on exit unless a loaded entry also holds it.
     """
 
-    connection = SerialGatewayConnection(port) if isinstance(port, str) else port
     params = connection.modbus_params()
     policy = new_transport_policy(timeout=connection.timeout)
     async with AsyncExitStack() as stack:
@@ -555,18 +553,19 @@ def probe_profiles(results: Mapping[int, UnitProbeResult]) -> dict[int, str]:
 
 
 async def async_discover_units(
-    hass: HomeAssistant, port: str | GatewayConnection
+    hass: HomeAssistant, connection: GatewayConnection
 ) -> tuple[list[int], dict[int, UnitProbeResult]]:
     """Read the unit list from the gateway and probe every unit on one link.
 
     Returns the unit addresses and structured probe details.
     """
 
-    async with temporary_units(hass, port) as unit_for:
-        _LOGGER.info("Starting Meltem gateway-backed unit discovery on %s", port)
+    endpoint = connection.unique_id
+    async with temporary_units(hass, connection) as unit_for:
+        _LOGGER.info("Starting Meltem gateway-backed unit discovery on %s", endpoint)
         slaves = await discover_gateway_nodes(
             await unit_for(DEFAULT_GATEWAY_DEVICE_ID),
-            port if isinstance(port, str) else port.unique_id,
+            endpoint,
             start=DEFAULT_SCAN_SLAVE_START,
             end=DEFAULT_SCAN_SLAVE_END,
         )
@@ -578,10 +577,10 @@ async def async_discover_units(
     return slaves, probe_results
 
 
-async def async_validate_port(hass: HomeAssistant, port: str | GatewayConnection) -> None:
+async def async_validate_port(hass: HomeAssistant, connection: GatewayConnection) -> None:
     """Check that a gateway answers on the given connection."""
 
-    async with temporary_units(hass, port) as unit_for:
+    async with temporary_units(hass, connection) as unit_for:
         await read_gateway_node_count(await unit_for(DEFAULT_GATEWAY_DEVICE_ID))
 
 

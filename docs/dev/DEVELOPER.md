@@ -37,8 +37,10 @@ These are the most important practical findings from the latest hardware tests:
   during the 2026 tmodbus gap sweep; see HW-7 in
   [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md)
 - read-only current mode and target state come from `41100..41102` for all
-  supported M-WRG-S and M-WRG-II profiles; this is directly measured on
-  M-WRG-II, and assumed for M-WRG-S
+  supported M-WRG-S and M-WRG-II profiles; register-level measurements are from
+  M-WRG-II, while M-WRG-S (`7 × M-WRG-S`, `1 × M-WRG-S/Z-T-F`) has a general
+  user report of normal operation without dedicated register captures
+  ([MELTEM.md](MELTEM.md#read-only-mode-status-at-4110041102))
 - `41120..41124` are set registers and are not used for routine polling
 - `41020/41021` behave like the effective/current airflow and may lag behind
 - many devices refuse reads of the set registers, the five-register block even
@@ -71,11 +73,25 @@ that room only.
 
 Absolute humidity is computed only when the matching temperature and humidity
 arrive in the same room read; a partial or invalid pair clears the derived
-value instead of combining fresh and stale inputs. Raw `41100..41102` values
+value instead of combining fresh and stale inputs. On the same `-F` and `-FC`
+profiles, `environment.py` also derives `dehumidification_possible`
+(`supply < extract` absolute humidity), `heat_recovery_efficiency`, and
+default-disabled `heat_recovery_power` and `heat_loss_power` (`0.34 Wh/(m³·K)`
+sensible heating recovery and remaining ventilation heat loss; `heat_loss_power`
+returns `0 W` when both fans are stopped and `None` during one-sided airflow),
+while `MeltemHeatRecoveryEnergySensor` and `MeltemGatewayHeatRecoveryEnergySensor`
+(`thermal_energy.py`) integrate fresh power samples into default-disabled
+persisted `kWh` (`RestoreSensor`, room and gateway totals) and skip outage gaps
+over 180 seconds. Raw `41100..41102` values
 are retained before mode normalization for the diagnostics download.
-External-input diagnostics use independent single-register reads only while
-enabled, with the shared gateway lock and transport rate limit. At most one
-such room read is added per scheduler tick; disabled entities trigger none.
+External-input configuration numbers (`42007..42009`, `number.py`) use
+independent single-register reads only while enabled and single-register FC06
+writes with post-write settle and readback confirmation, sharing the gateway
+lock and transport rate limit. At most one such room read is added per
+scheduler tick; disabled entities trigger none. Integration service actions
+(`services.py`, `services.yaml`) are registered in `async_setup` and write
+explicit `m³/h` targets in one Mode-1/3/4 commit per unit via
+`coordinator.async_set_airflow`.
 The CO2/VOC measurements use ppm and normal air-quality polling. Supply-air
 CO2 (`41012`) and extract-air VOC (`41008`) exist only on the VOC profile,
 where they are decoded from the `41006..41013` block it reads anyway; the
@@ -85,8 +101,13 @@ Component register ranges remain unchanged.
 
 `WriteConfirmations` keeps outcomes per room and write key for internal
 read-health evaluation. Confirmation deadlines and recent failed or
-unconfirmed writes remain available through Read health without an additional
-entity or poll. Raw transport errors are not exposed as entity attributes.
+unconfirmed writes remain available through Read health and the diagnostics
+download without an additional entity or poll; serial paths, network hostnames,
+and R-codes are redacted from their `last_error` strings. When an immediate
+post-write readback is skipped because the unit is in its five-second read
+recovery pause, the write stays `pending` and the group's poll job (or
+external-input retry) is moved to the end of the pause instead of recording a
+false unconfirmed write.
 
 Everything else the coordinator tracks for one unit between reads and writes
 is a `RoomRuntime` (`room_runtime.py`, `coordinator.room_runtime(key)`): the
@@ -101,9 +122,23 @@ availability. Missing contributors make the native total unknown, with
 `complete` and `unknown_units` attributes. They
 must not silently show partial totals or substitute optimistic fan values.
 Per-room balance belongs to the existing flow health group and adds no read.
-All new IDs belong in the platform maps in `const.py`, and hardware-specific
-ones in `ENTITY_PROFILES`, so `entity.room_has_entity` creates them and
-registry pruning keeps user customizations on reload.
+All new IDs belong in the domain maps in `const.py` (wrapped as `Platform`
+values by `platforms.py`), and hardware-specific ones in `ENTITY_PROFILES`, so
+`supported_entity_keys_for_profile` and `entity.room_has_entity` stay aligned
+and registry pruning keeps user customizations on reload.
+
+`CumulativeDiagnostics` (`cumulative_diagnostics.py`) persists per-entry
+communication counters (request attempts, categorized failures, link recycles,
+failed read groups, and write issues) in Home Assistant storage with throttled
+delayed writes (`SAVE_DELAY_SECONDS` / `SAVE_INTERVAL_SECONDS`), flushes on
+entry unload, and resets immediately via the optional
+`gateway_reset_diagnostics` button (`button.py`). Five disabled-by-default
+`TOTAL_INCREASING` gateway sensors expose the totals on one shared 60-second
+coordinator timer, skip state writes when neither the total nor
+`period_started_at` changed, and exclude breakdown attributes from the
+recorder. Directional fans (`fan.py`) persist their last non-zero speed via
+`RestoreEntity` (`ExtraStoredData`), ignoring temporary intensive-override
+measured readings when reloaded before the base mode is known again.
 
 `TransportPolicy` keeps a bounded rolling 300-second deque of individual
 request attempts. Each retry is a separate sample. Response-time measurements
@@ -167,7 +202,7 @@ the software MBAP-to-RTU bridge in [MOCK_GATEWAY.md](MOCK_GATEWAY.md). The
 brief hardware comparison did not validate sustained use of the gateway's
 native TCP endpoint, writes, or coexistence with the app. Do not reset or
 reconfigure the gateway merely to make its LAN port accessible; see
-[HW-15](HARDWARE_BACKLOG.md#hw-15--verify-reliable-modbus-tcpmbap-operation).
+[HW-15](HARDWARE_BACKLOG.md#hw-15--verify-reliable-modbus-tcp-mbap-operation).
 
 ## Gateway and Modbus behavior
 
@@ -221,21 +256,16 @@ Assistant's `modbus` integration for one `ModbusUnit` per Modbus address:
   requests cannot be serialized by this coordinator
 
 Register blocks are `Component`s in `device/components.py`. Each one pins
-`register_ranges` to a block read on the gateway. `Temperatures` reads
-`41000..41005` and `SupplyTemperature` reads `41009..41010`. `-F` and `-FC`
-units read their air-quality sensors with `ExtractAirQuality` (`41006`, or
-`41006..41007` with CO2) and `SupplyAirQuality` (`41011`). Only `O/VOC-AUL`
-reads the merged `AirQuality` block `41006..41013`. 5.0.0 had merged the `-F`
-and `-FC` reads into `41006..41011` as well, until an `M-WRG-S/Z-T-F` refused
-that block, see
+`register_ranges` to a block benchmarked on the gateway (`Temperatures` reads
+`41000..41005` and `AirQuality` reads `41006..41011` or `41006..41013` in one
+request alongside `Temperatures`). T-8 benchmarked these blocks only on
+sensorless `M-WRG-II` units, which never send the `AirQuality` request at
+runtime; whether `-F` and `-FC` units answer the whole block, including
+`41007`/`41008` on `-F`, is open as
 [HW-10](HARDWARE_BACKLOG.md#hw-10--merged-air-quality-block-on-sensor-equipped-units).
-T-8 benchmarked the merged blocks only on sensorless `M-WRG-II` units, which
-never send them at runtime.
 `tests/components/meltem_ventilation/test_modbus_client.py` checks the request
 shapes with the mock's `read_events`. Do not merge blocks without a benchmark
-on the real gateway, and on a sensor-equipped unit for the air-quality
-registers: a block read fails as a whole as soon as one register in it is
-refused.
+on the real gateway.
 
 The retry rules live in `device/transport.py` (`TransportPolicy`, one shared
 instance per gateway link):
@@ -248,12 +278,6 @@ instance per gateway link):
 | `ClientClosedError` | no retry |
 | other `ModbusExceptionError` | no retry; resets the counter |
 | `TRANSPORT_DISCONNECT_AFTER_TIMEOUTS` timeouts in a row, across all units, and no answer at all for `TRANSPORT_LINK_QUIET_SECONDS` | `disconnect()`; the next request reopens the link, and a new quiet window starts |
-
-Over Modbus TCP through a separate bridge, `0x0A` and `0x0B` usually come from
-the bridge rather than the gateway, so a silent unit or an unplugged gateway
-behind it still counts as an answer of the link. Whether to treat them like a
-timeout there is open as
-[HW-15](HARDWARE_BACKLOG.md#exception-replies-from-a-bridge-hw-15).
 
 After an unanswered, malformed, disconnected or cancelled holding-register read,
 the policy pauses further reads of that unit for `TRANSPORT_READ_RECOVERY_SECONDS`
@@ -348,7 +372,7 @@ How the hardware findings are implemented now:
 | The gateway needs a pause between requests | `REQUEST_GAP_SECONDS` via `set_message_spacing` in `prepare_unit` |
 | 0.8 s is enough for the gateway to answer | `FIXED_TIMEOUT` via `require_timeout` in `prepare_unit` |
 | pymodbus' default resend turned one unanswered register into about eight timeouts | `TransportPolicy` pauses reads after the first unanswered attempt |
-| M-WRG-S and M-WRG-II status is read separately from the set registers (HW-4) | Every supported profile reads `41100..41102`; writes remain on `41120..41122` plus `41132`. M-WRG-S uses the same map by explicit assumption; live data is from M-WRG-II. |
+| M-WRG-S and M-WRG-II status is read separately from the set registers (HW-4) | Every supported profile reads `41100..41102`; writes remain on `41120..41122` plus `41132`. Direct register captures are from M-WRG-II; a user reported normal operation on M-WRG-S and M-WRG-S/Z-T-F without dedicated tests ([MELTEM.md](MELTEM.md#read-only-mode-status-at-4110041102)). |
 | Read-side sensor subcodes differ from write values | `_read_mode_block` normalizes `41101` status codes before decoding sensor modes; the codes come from the ioBroker decode and are not yet observed on hardware (HW-4) |
 | `41000` and `41004` are swapped on the gateway | field mapping of `Temperatures` in `device/components.py` |
 | 32-bit values are word-swapped | `word_order="little"` on `float32` and `uint32` fields |
@@ -440,10 +464,14 @@ Current design:
   rate changes and a reload, so the wake-up needs no extra margin
 - the optional gateway values (uptime, UTC clock, device count, RF statistics,
   and the unit list for the new-unit repair issue) are `OptionalGatewayRead`
-  instances (`gateway_reads.py`): read in the poll tick under the gateway lock while at least one
-  consumer needs them, and cancelled when the last consumer goes away; the
-  unit list has an internal consumer and waits five minutes before its first
-  read; `coordinator.optional_gateway_reads` exposes them. A failed read is
+  instances managed by `OnDemandReads` (`gateway_reads.py`): read in the poll
+  tick under the gateway lock while at least one consumer needs them, and
+  cancelled when the last consumer goes away; the unit list has an internal
+  consumer and waits five minutes before its first read;
+  `coordinator.optional_gateway_reads` exposes them and
+  `coordinator.optional_gateway_value` /
+  `coordinator.set_optional_gateway_read_enabled` connect them to
+  `MeltemGatewayDiagnosticSensor`. A failed read is
   retried after `OPTIONAL_READ_RETRY_SECONDS` (60 s), doubling with each
   further failure up to its regular interval, so an hourly value is not lost
   for an hour after one refused request; the 60-second reads are unaffected
@@ -466,9 +494,7 @@ Current job groups:
 - `flow`: airflow values
 - `flow_control`: mode and airflow controls
 - `status`: fault, frost, and RF status
-- `temperature`: temperatures, plus humidity, CO2, and VOC values in their
-  own read-health group `air_quality`, so that a refused air-quality read
-  leaves the temperatures available
+- `temperature`: temperature and environment values
 - `filter`: filter values
 - `hours`: operating hours and software version
 - `control_settings`: humidity and CO2 settings
@@ -499,9 +525,11 @@ mean that one sensor reports nothing: that field becomes unknown instead of
 keeping a value that no longer tracks the room, it is logged at debug level,
 and the rest of the group stays healthy. When a sensor of the selected profile
 reports such a placeholder `MISSING_SENSOR_ISSUE_AFTER_READS` times in a row
-(about three minutes), `missing_sensors.py` raises a non-persistent repair
-issue for that unit and sensor; it suggests checking the profile and
-disappears with the next real value, on reload, or on restart. Only the
+(about three minutes), `missing_sensors.py` raises a non-persistent fixable
+repair issue for that unit and sensor; `repairs.py` lets the user change the
+unit's profile directly from Repairs (with the same model-family mismatch
+confirmation as unit reconfigure), and the issue disappears once the unit
+reports a real value or the profile no longer expects the sensor. Only the
 sensors that define a profile (`modbus_client.PROFILE_SENSORS`: both
 humidities, extract-air CO2, supply-air VOC) raise one. Supply-air CO2
 (`41012`) and extract-air VOC (`41008`) come only from the app's register map
@@ -606,11 +634,12 @@ Accepted settings without a successful readback are used instead of cached
 values for the opposite bound. Both values are compared after rounding to
 the register step.
 
-M-WRG-S and M-WRG-II mode state is decoded from `41100..41102`. The M-WRG-S
-path follows the same map by explicit assumption; live validation is currently
-from M-WRG-II. The status block reports intensive mode through its read-side
-mode/submode values, so routine polling does not read the write-side
-`41120..41124` block.
+M-WRG-S and M-WRG-II mode state is decoded from `41100..41102`. Direct
+register-level validation is from M-WRG-II, supplemented by a user report of
+normal operation on M-WRG-S and M-WRG-S/Z-T-F without dedicated test captures
+([MELTEM.md](MELTEM.md#read-only-mode-status-at-4110041102)). The status block
+reports intensive mode through its read-side mode/submode values, so routine
+polling does not read the write-side `41120..41124` block.
 
 An intensive status (`0/0`, observed, or `3/227`, community decode) hides the
 base mode. The client then keeps the last known operating mode, targets, and

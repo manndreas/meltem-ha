@@ -17,9 +17,9 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Any, cast
 
-from homeassistant.util import dt as dt_util
 from modbus_connection import (
     AcknowledgeError,
     ModbusConnectionError,
@@ -52,11 +52,13 @@ from .modbus_helpers import (
     PLAUSIBLE_RANGES,
     MeltemConnectionError,
     MeltemModbusError,
+    MeltemReadQuarantinedError,
     detect_slave_details,
     discover_gateway_nodes,
     is_plausible,
     new_transport_policy,
     normalize_control_setting,
+    normalize_external_input_setting,
     prepare_unit,
     read_gateway_node_count,
 )
@@ -108,16 +110,13 @@ _BRIDGE_RF_COMPONENTS = frozenset(
 )
 _OPTIONAL_DIAGNOSTIC_COMPONENTS = (_BRIDGE_RF_COMPONENTS - {"rf_comm_status"}) | {"fan_motor_hours"}
 
-# Each field with the component the -F and -FC profiles read it from. Those
-# components cover only the registers of the fitted sensors (HW-10). The
-# O/VOC-AUL profile reads every field from the merged ``air_quality`` block,
-# which also carries the two APK-only fields.
+# The two APK-only fields come from the block the VOC profile reads anyway.
 _AIR_QUALITY_FIELDS: tuple[tuple[str, str, frozenset[str]], ...] = (
-    ("humidity_extract_air", "extract_air_quality", HUMIDITY_PROFILES),
-    ("co2_extract_air", "extract_air_quality", CO2_PROFILES),
+    ("humidity_extract_air", "air_quality", HUMIDITY_PROFILES),
+    ("co2_extract_air", "air_quality", CO2_PROFILES),
     ("voc_extract_air", "air_quality", VOC_PROFILES),
     ("co2_supply_air", "air_quality", VOC_PROFILES),
-    ("humidity_supply_air", "supply_air_quality", HUMIDITY_PROFILES),
+    ("humidity_supply_air", "air_quality", HUMIDITY_PROFILES),
     ("voc_supply_air", "air_quality", VOC_PROFILES),
 )
 
@@ -278,7 +277,7 @@ class MeltemModbusClient:
         return self._policy.seconds_since_read_answer(slave)
 
     def read_quarantined(self, slave: int) -> bool:
-        """Return whether reads of a unit are blocked after an unanswered request."""
+        """Return whether an unanswered read has not yet been cleared by a unit response."""
 
         return self._policy.read_quarantined(slave)
 
@@ -327,6 +326,7 @@ class MeltemModbusClient:
                 self._unit(room.slave),
                 exhaust_temperature_only=room.profile in PLAIN_PROFILES,
                 has_co2=room.profile in CO2_PROFILES,
+                has_voc=room.profile in VOC_PROFILES,
             )
         return device
 
@@ -340,6 +340,10 @@ class MeltemModbusClient:
             yield
         except MeltemModbusError:
             raise
+        except ReadQuarantinedError as err:
+            raise MeltemReadQuarantinedError(
+                f"Skipped {description} because reads are paused: {err}"
+            ) from err
         except ModbusConnectionError as err:
             raise MeltemConnectionError(
                 f"Lost the Meltem gateway on {self._port} while {description}: {err}"
@@ -367,13 +371,25 @@ class MeltemModbusClient:
 
         if key not in EXTERNAL_INPUT_REGISTERS:
             raise MeltemModbusError(f"Unknown external input setting {key!r}")
-        address = EXTERNAL_INPUT_REGISTERS[key]
+        register = self._room_device(room).external_input(key)
         async with self._gateway_operation(f"reading {key} for room {room.key}"):
-            (value,) = await self._unit(room.slave).read_holding_registers(address, 1)
-        minimum, maximum = EXTERNAL_INPUT_LIMITS[key]
-        if not minimum <= value <= maximum:
+            await register.async_update()
+        value = register.value
+        minimum, maximum, _step = EXTERNAL_INPUT_LIMITS[key]
+        if value is None or not minimum <= value <= maximum:
             raise MeltemModbusError(f"Invalid {key} readback: {value}")
-        return value
+        return int(value)
+
+    async def async_write_external_input_setting(
+        self, room: RoomConfig, key: str, value: int
+    ) -> int:
+        """Write one documented external-input setting register."""
+
+        stepped = normalize_external_input_setting(key, value)
+        register = self._room_device(room).external_input(key)
+        async with self._gateway_operation(f"writing {key} for room {room.key}"):
+            await register.write("value", stepped)
+        return stepped
 
     async def async_read_gateway_node_count(self) -> int:
         """Read how many devices are registered with the gateway."""
@@ -791,24 +807,18 @@ def _due_fields(room: RoomConfig, plan: RefreshPlan) -> dict[str, _FieldRead]:
             due[name] = _FieldRead(component, attribute or name, group)
 
     extended = room.profile not in PLAIN_PROFILES
-    merged_air_quality = room.profile in VOC_PROFILES
     temperatures = plan.refresh_temperatures
     environment = plan.refresh_environment
 
     add("extract_air_flow", "airflow", "flow", plan.refresh_airflow)
     add("supply_air_flow", "airflow", "flow", plan.refresh_airflow)
     add("exhaust_temperature", "temperatures", "temperature", temperatures)
-    add("outdoor_air_temperature", "temperatures", "temperature", extended and temperatures)
+    add("outdoor_air_temperature", "temperatures", "temperature", extended and environment)
     add("extract_air_temperature", "temperatures", "temperature", extended and temperatures)
-    add("supply_air_temperature", "supply_temperature", "temperature", extended and temperatures)
-    # A separate group, so a refused air-quality read leaves the temperatures available.
+    supply_temp_component = "air_quality" if environment else "supply_temperature"
+    add("supply_air_temperature", supply_temp_component, "temperature", extended and temperatures)
     for name, component, profiles in _AIR_QUALITY_FIELDS:
-        add(
-            name,
-            "air_quality" if merged_air_quality else component,
-            "air_quality",
-            environment and room.profile in profiles,
-        )
+        add(name, component, "temperature", environment and room.profile in profiles)
     add("error_status", "status", "status", plan.refresh_status)
     add("frost_protection_active", "status", "status", plan.refresh_status)
     add("filter_change_due", "status", "filter", plan.refresh_filter_change_due)
@@ -934,6 +944,10 @@ def _fresh_values(
     return values
 
 
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 def _updated_read_health(
     room: RoomConfig,
     previous_state: RoomState,
@@ -947,7 +961,7 @@ def _updated_read_health(
 
     group_health = dict(previous_state.group_read_health)
     recorded: set[str] = set()
-    now = dt_util.utcnow()
+    now = _utcnow()
     for group_key in refresh_plan.read_groups():
         if not room.supports_any(READ_GROUP_ENTITY_KEYS[group_key]):
             continue

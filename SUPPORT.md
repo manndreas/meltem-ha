@@ -7,14 +7,15 @@ If you open an issue, please include enough detail to reproduce the problem.
 - Home Assistant version
 - integration version
 - unit series (`M-WRG-S` or `M-WRG-II`) and the selected profile
+- gateway connection type (USB serial, RTU over TCP, or Modbus TCP/MBAP)
 - whether the issue happens during setup, discovery, reading, or writing
 - whether another integration, for example a Modbus hub in
-  `configuration.yaml`, uses the same serial port
+  `configuration.yaml`, shares the same serial port or network endpoint
 - relevant Home Assistant logs, with debug logging enabled if possible (see
   the [diagnostics guide](./docs/DIAGNOSTICS.md#logs))
 - the integration diagnostics download when the entry is available; the serial
-  port and the app setup codes (R-codes) of the units are redacted
-  automatically
+  port or network hostname and the app setup codes (R-codes) of the units are
+  redacted automatically
 
 ## Helpful logs
 
@@ -32,9 +33,9 @@ ha core logs | grep meltem_ventilation
 
 Download diagnostics from `Settings` -> `Devices & Services` ->
 `Meltem Modbus` -> the three-dot menu -> `Download diagnostics`. It includes
-the configured units, their current states and read health, availability,
-scheduler status, counters of the serial link, and a best-effort gateway unit
-list.
+the configured units, their current states, read health and write outcomes,
+availability, scheduler status, counters of the Modbus link, and a best-effort
+gateway unit list.
 
 ## Good issue reports
 

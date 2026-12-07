@@ -137,7 +137,7 @@
       },
       "edit_request_rate": {
         "title": "Abfragerate ändern",
-        "description": "Lege die gemeinsame Höchstrate für Modbus-Leseanfragen über alle eingerichteten Geräte fest. Auch Abfragejobs starten höchstens mit dieser Rate; ein Job kann mehrere Leseanfragen enthalten. Wiederholungen und Rücklesungen nach Schreibvorgängen zählen zum Anfrage-Limit. Den seriellen Port änderst du über die Neukonfiguration der Integration.",
+        "description": "Lege die gemeinsame Höchstrate für Modbus-Leseanfragen über alle eingerichteten Geräte fest. Auch Abfragejobs starten höchstens mit dieser Rate; ein Job kann mehrere Leseanfragen enthalten. Wiederholungen und Rücklesungen nach Schreibvorgängen zählen zum Anfrage-Limit. Die Gateway-Verbindung änderst du über die Neukonfiguration der Integration.",
         "data": {
           "max_requests_per_second": "Maximale Anfragen pro Sekunde"
         },
@@ -261,14 +261,20 @@
       "absolute_humidity_supply_air": {
         "name": "Absolute Zuluftfeuchte"
       },
-      "external_input_level": {
-        "name": "Externer Steuereingang – Lüftungsstufe"
+      "heat_recovery_efficiency": {
+        "name": "Wärmerückgewinnungsgrad"
       },
-      "external_input_on_delay": {
-        "name": "Externer Steuereingang – Einschaltverzögerung"
+      "heat_recovery_power": {
+        "name": "Wärmerückgewinnungsleistung"
       },
-      "external_input_run_on": {
-        "name": "Externer Steuereingang – Nachlaufzeit"
+      "heat_recovery_energy": {
+        "name": "Zurückgewonnene Wärmeenergie"
+      },
+      "heat_loss_power": {
+        "name": "Wärmeverlustleistung"
+      },
+      "heat_loss_energy": {
+        "name": "Verlorene Wärmeenergie"
       },
       "voc_extract_air": {
         "name": "Abluft-VOC"
@@ -345,6 +351,18 @@
       "gateway_airflow_delta": {
         "name": "Gesamtvolumenstromdelta"
       },
+      "gateway_heat_recovery_power": {
+        "name": "Gesamte Wärmerückgewinnungsleistung"
+      },
+      "gateway_heat_recovery_energy": {
+        "name": "Gesamte zurückgewonnene Wärmeenergie"
+      },
+      "gateway_heat_loss_power": {
+        "name": "Gesamte Wärmeverlustleistung"
+      },
+      "gateway_heat_loss_energy": {
+        "name": "Gesamte verlorene Wärmeenergie"
+      },
       "gateway_uptime": {
         "name": "Betriebszeit"
       },
@@ -383,6 +401,9 @@
       "filter_change_due": {
         "name": "Filterwechsel fällig"
       },
+      "dehumidification_possible": {
+        "name": "Entfeuchtung möglich"
+      },
       "rf_comm_status": {
         "name": "RF-Kommunikationsstatus"
       },
@@ -400,6 +421,11 @@
       },
       "connectivity": {
         "name": "Erreichbar"
+      }
+    },
+    "button": {
+      "gateway_reset_diagnostics": {
+        "name": "Diagnosezähler zurücksetzen"
       }
     },
     "switch": {
@@ -425,6 +451,15 @@
       },
       "co2_max_level": {
         "name": "CO2-Maximalstufe"
+      },
+      "external_input_level": {
+        "name": "Externer Steuereingang – Lüftungsstufe"
+      },
+      "external_input_on_delay": {
+        "name": "Externer Steuereingang – Einschaltverzögerung"
+      },
+      "external_input_run_on": {
+        "name": "Externer Steuereingang – Nachlaufzeit"
       }
     },
     "fan": {
@@ -468,6 +503,44 @@
       "stale_read_groups": "Veraltete Datengruppen"
     }
   },
+  "services": {
+    "set_airflow": {
+      "name": "Luftmenge einstellen",
+      "description": "Stellt den Zu- und Abluftvolumenstrom in m³/h für ein oder mehrere Meltem-Geräte in einem einzigen Befehl ein.",
+      "fields": {
+        "supply_airflow": {
+          "name": "Zuluftvolumenstrom",
+          "description": "Ziel-Zuluftvolumenstrom in m³/h (0 schaltet die Zuluft aus)."
+        },
+        "extract_airflow": {
+          "name": "Abluftvolumenstrom",
+          "description": "Ziel-Abluftvolumenstrom in m³/h (0 schaltet die Abluft aus)."
+        }
+      }
+    },
+    "set_cross_ventilation": {
+      "name": "Querlüftung einstellen",
+      "description": "Betreibt eine Gruppe von Meltem-Geräten im Zuluftbetrieb und eine andere im Abluftbetrieb zur Querlüftung.",
+      "fields": {
+        "supply_devices": {
+          "name": "Zuluftgeräte",
+          "description": "Meltem-Geräte, die Außenluft zuführen."
+        },
+        "extract_devices": {
+          "name": "Abluftgeräte",
+          "description": "Meltem-Geräte, die Raumluft abführen."
+        },
+        "airflow": {
+          "name": "Luftmenge",
+          "description": "Ziel-Luftmenge in m³/h pro Gerät der größeren Gruppe (bzw. pro Gerät ohne Ausgleich)."
+        },
+        "balance_airflow": {
+          "name": "Gesamtluftmenge ausgleichen",
+          "description": "Verteilt die Luftmenge auf Zu- und Abluftgeräte so, dass die gesamte Zuluft der gesamten Abluft entspricht."
+        }
+      }
+    }
+  },
   "exceptions": {
     "write_failed": {
       "message": "Der Befehl konnte nicht an {unit} gesendet werden. Weitere Details stehen im Home-Assistant-Protokoll."
@@ -481,6 +554,21 @@
     "control_level_range": {
       "message": "Die Mindeststufe ({minimum} %) von {unit} darf nicht über der Höchststufe ({maximum} %) liegen."
     },
+    "no_valid_units": {
+      "message": "Wähle mindestens ein geladenes Meltem-Lüftungsgerät aus."
+    },
+    "invalid_unit_device": {
+      "message": "{device} ist kein geladenes Meltem-Lüftungsgerät."
+    },
+    "airflow_out_of_range": {
+      "message": "Die Luftmenge {value} m³/h für {unit} muss zwischen {minimum} und {maximum} m³/h liegen."
+    },
+    "overlapping_cross_ventilation_units": {
+      "message": "{unit} kann nicht gleichzeitig als Zuluft- und Abluftgerät ausgewählt werden."
+    },
+    "cross_ventilation_frost_protection": {
+      "message": "Die Querlüftung kann nicht gestartet werden, solange auf {unit} der Frostschutz aktiv ist."
+    },
     "gateway_unavailable": {
       "message": "Die Verbindung zum Meltem-Gateway über {port} ist fehlgeschlagen. Prüfe die Verbindung und bei USB die Zugriffsrechte."
     },
@@ -488,25 +576,129 @@
       "message": "Die Gateway-Verbindung wird bereits mit anderen Einstellungen verwendet."
     },
     "gateway_communication_failed": {
-      "message": "Die Kommunikation mit dem Meltem-Gateway ist fehlgeschlagen. Prüfe die USB-Verbindung und den seriellen Anschluss."
+      "message": "Die Kommunikation mit dem Meltem-Gateway ist fehlgeschlagen. Prüfe die Gateway-Verbindung."
     }
   },
   "issues": {
     "missing_humidity_extract_air": {
       "title": "{unit}: Abluftfeuchte wird nicht gemeldet",
-      "description": "Das Profil {profile} von {unit} enthält einen Abluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe, ob das gewählte Profil zum Typenschild des Geräts passt, und konfiguriere das Gerät andernfalls neu. Ist das Profil richtig, ist der Sensor möglicherweise defekt. Diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Profil von {unit} ändern",
+            "description": "Das Profil {profile} von {unit} enthält einen Abluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog – der Sensor ist möglicherweise defekt, und diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Das Modellprofil auf dem Typenschild bestimmt, welche Entitäten das Gerät erhält."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Abweichende Gerätefamilie",
+            "description": "Die gewählten Profile passen nicht zu den erkannten Gerätefamilien (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "data": {
+              "action": "Wie möchtest du fortfahren?"
+            },
+            "data_description": {
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet."
+        }
+      }
     },
     "missing_humidity_supply_air": {
       "title": "{unit}: Zuluftfeuchte wird nicht gemeldet",
-      "description": "Das Profil {profile} von {unit} enthält einen Zuluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe, ob das gewählte Profil zum Typenschild des Geräts passt, und konfiguriere das Gerät andernfalls neu. Ist das Profil richtig, ist der Sensor möglicherweise defekt. Diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Profil von {unit} ändern",
+            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog – der Sensor ist möglicherweise defekt, und diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Das Modellprofil auf dem Typenschild bestimmt, welche Entitäten das Gerät erhält."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Abweichende Gerätefamilie",
+            "description": "Die gewählten Profile passen nicht zu den erkannten Gerätefamilien (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "data": {
+              "action": "Wie möchtest du fortfahren?"
+            },
+            "data_description": {
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet."
+        }
+      }
     },
     "missing_co2_extract_air": {
       "title": "{unit}: Abluft-CO2 wird nicht gemeldet",
-      "description": "Das Profil {profile} von {unit} enthält einen Abluft-CO2-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe, ob das gewählte Profil zum Typenschild des Geräts passt, und konfiguriere das Gerät andernfalls neu. Ist das Profil richtig, ist der Sensor möglicherweise defekt. Diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Profil von {unit} ändern",
+            "description": "Das Profil {profile} von {unit} enthält einen Abluft-CO2-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog – der Sensor ist möglicherweise defekt, und diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Das Modellprofil auf dem Typenschild bestimmt, welche Entitäten das Gerät erhält."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Abweichende Gerätefamilie",
+            "description": "Die gewählten Profile passen nicht zu den erkannten Gerätefamilien (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "data": {
+              "action": "Wie möchtest du fortfahren?"
+            },
+            "data_description": {
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet."
+        }
+      }
     },
     "missing_voc_supply_air": {
       "title": "{unit}: Zuluft-VOC wird nicht gemeldet",
-      "description": "Das Profil {profile} von {unit} enthält einen Zuluft-VOC-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe, ob das gewählte Profil zum Typenschild des Geräts passt, und konfiguriere das Gerät andernfalls neu. Ist das Profil richtig, ist der Sensor möglicherweise defekt. Diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Profil von {unit} ändern",
+            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-VOC-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog – der Sensor ist möglicherweise defekt, und diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Das Modellprofil auf dem Typenschild bestimmt, welche Entitäten das Gerät erhält."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Abweichende Gerätefamilie",
+            "description": "Die gewählten Profile passen nicht zu den erkannten Gerätefamilien (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "data": {
+              "action": "Wie möchtest du fortfahren?"
+            },
+            "data_description": {
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet."
+        }
+      }
     },
     "new_units_found": {
       "title": "Das Meltem-Gateway meldet Geräte, die nicht eingerichtet sind",

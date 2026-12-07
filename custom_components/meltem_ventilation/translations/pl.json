@@ -24,14 +24,14 @@
           "connection_type": "Typ połączenia",
           "port": "Port szeregowy",
           "host": "Nazwa hosta lub adres IP punktu końcowego",
-          "network_port": "Port mostka RTU przez TCP",
+          "network_port": "Port TCP mostka sieciowego",
           "modbus_tcp_port": "Port Modbus TCP"
         },
         "data_description": {
           "connection_type": "Wybierz połączenie używane do komunikacji z bramą.",
           "port": "Ścieżka urządzenia dla połączenia szeregowego USB.",
           "host": "Nazwa hosta lub adres IP mostka lub punktu końcowego Modbus TCP.",
-          "network_port": "Port TCP mostka przesyłającego surowe RTU przez TCP (domyślnie: 5020).",
+          "network_port": "Port TCP mostka sieciowego.",
           "modbus_tcp_port": "Port TCP punktu końcowego Modbus TCP/MBAP (domyślnie: 502)."
         }
       },
@@ -42,14 +42,14 @@
           "connection_type": "Typ połączenia",
           "port": "Port szeregowy",
           "host": "Nazwa hosta lub adres IP punktu końcowego",
-          "network_port": "Port mostka RTU przez TCP",
+          "network_port": "Port TCP mostka sieciowego",
           "modbus_tcp_port": "Port Modbus TCP"
         },
         "data_description": {
           "connection_type": "Wybierz połączenie używane do komunikacji z bramą.",
           "port": "Ścieżka urządzenia dla połączenia szeregowego USB.",
           "host": "Nazwa hosta lub adres IP mostka lub punktu końcowego Modbus TCP.",
-          "network_port": "Port TCP mostka przesyłającego surowe RTU przez TCP (domyślnie: 5020).",
+          "network_port": "Port TCP mostka sieciowego.",
           "modbus_tcp_port": "Port TCP punktu końcowego Modbus TCP/MBAP (domyślnie: 502)."
         }
       },
@@ -137,7 +137,7 @@
       },
       "edit_request_rate": {
         "title": "Zmień częstotliwość zapytań",
-        "description": "Ustaw wspólny limit zapytań odczytu Modbus dla wszystkich skonfigurowanych jednostek. Uruchamianie zadań odpytywania jest również ograniczone tą częstotliwością; jedno zadanie może zawierać kilka zapytań odczytu. Ponowne próby i odczyty po zapisie wliczają się do limitu zapytań. Aby zmienić port szeregowy, skonfiguruj integrację ponownie.",
+        "description": "Ustaw wspólny limit zapytań odczytu Modbus dla wszystkich skonfigurowanych jednostek. Uruchamianie zadań odpytywania jest również ograniczone tą częstotliwością; jedno zadanie może zawierać kilka zapytań odczytu. Ponowne próby i odczyty po zapisie wliczają się do limitu zapytań. Aby zmienić połączenie z bramą, skonfiguruj integrację ponownie.",
         "data": {
           "max_requests_per_second": "Maksymalna liczba zapytań na sekundę"
         },
@@ -261,14 +261,20 @@
       "absolute_humidity_supply_air": {
         "name": "Wilgotność bezwzględna powietrza nawiewanego"
       },
-      "external_input_level": {
-        "name": "Przepływ powietrza wejścia sterowania zewnętrznego"
+      "heat_recovery_efficiency": {
+        "name": "Sprawność odzysku ciepła"
       },
-      "external_input_on_delay": {
-        "name": "Opóźnienie załączenia wejścia sterowania zewnętrznego"
+      "heat_recovery_power": {
+        "name": "Moc odzysku ciepła"
       },
-      "external_input_run_on": {
-        "name": "Czas dobiegu wejścia sterowania zewnętrznego"
+      "heat_recovery_energy": {
+        "name": "Odzyskana energia cieplna"
+      },
+      "heat_loss_power": {
+        "name": "Moc strat ciepła"
+      },
+      "heat_loss_energy": {
+        "name": "Utracona energia cieplna"
       },
       "voc_extract_air": {
         "name": "LZO w powietrzu wywiewanym"
@@ -345,6 +351,18 @@
       "gateway_airflow_delta": {
         "name": "Całkowita różnica przepływów powietrza"
       },
+      "gateway_heat_recovery_power": {
+        "name": "Całkowita moc odzysku ciepła"
+      },
+      "gateway_heat_recovery_energy": {
+        "name": "Całkowita odzyskana energia cieplna"
+      },
+      "gateway_heat_loss_power": {
+        "name": "Całkowita moc strat ciepła"
+      },
+      "gateway_heat_loss_energy": {
+        "name": "Całkowita utracona energia cieplna"
+      },
       "gateway_uptime": {
         "name": "Czas działania"
       },
@@ -383,6 +401,9 @@
       "filter_change_due": {
         "name": "Wymiana filtra wymagana"
       },
+      "dehumidification_possible": {
+        "name": "Możliwe osuszanie"
+      },
       "rf_comm_status": {
         "name": "Stan komunikacji RF"
       },
@@ -400,6 +421,11 @@
       },
       "connectivity": {
         "name": "Osiągalna"
+      }
+    },
+    "button": {
+      "gateway_reset_diagnostics": {
+        "name": "Zresetuj liczniki diagnostyczne"
       }
     },
     "switch": {
@@ -425,6 +451,15 @@
       },
       "co2_max_level": {
         "name": "Maksymalny poziom CO2"
+      },
+      "external_input_level": {
+        "name": "Przepływ powietrza wejścia sterowania zewnętrznego"
+      },
+      "external_input_on_delay": {
+        "name": "Opóźnienie załączenia wejścia sterowania zewnętrznego"
+      },
+      "external_input_run_on": {
+        "name": "Czas dobiegu wejścia sterowania zewnętrznego"
       }
     },
     "fan": {
@@ -468,6 +503,44 @@
       "stale_read_groups": "Nieaktualne grupy odczytu"
     }
   },
+  "services": {
+    "set_airflow": {
+      "name": "Ustaw przepływ powietrza",
+      "description": "Ustawia przepływ nawiewu i wywiewu w m³/h dla jednego lub większej liczby urządzeń Meltem w jednym poleceniu.",
+      "fields": {
+        "supply_airflow": {
+          "name": "Przepływ nawiewu",
+          "description": "Docelowy przepływ nawiewu w m³/h (0 wyłącza nawiew)."
+        },
+        "extract_airflow": {
+          "name": "Przepływ wywiewu",
+          "description": "Docelowy przepływ wywiewu w m³/h (0 wyłącza wywiew)."
+        }
+      }
+    },
+    "set_cross_ventilation": {
+      "name": "Ustaw przewietrzanie skrośne",
+      "description": "Uruchamia jedną grupę urządzeń Meltem wyłącznie w trybie nawiewu, a drugą wyłącznie w trybie wywiewu.",
+      "fields": {
+        "supply_devices": {
+          "name": "Urządzenia nawiewne",
+          "description": "Urządzenia Meltem dostarczające powietrze zewnętrzne do budynku."
+        },
+        "extract_devices": {
+          "name": "Urządzenia wywiewne",
+          "description": "Urządzenia Meltem usuwające powietrze wewnętrzne z budynku."
+        },
+        "airflow": {
+          "name": "Przepływ powietrza",
+          "description": "Docelowy przepływ w m³/h na urządzenie w większej grupie (lub na urządzenie bez równoważenia)."
+        },
+        "balance_airflow": {
+          "name": "Zrównoważ całkowity przepływ",
+          "description": "Rozdziela przepływ między urządzenia nawiewne i wywiewne tak, aby łączny nawiew był równy łącznemu wywiewowi."
+        }
+      }
+    }
+  },
   "exceptions": {
     "write_failed": {
       "message": "Nie udało się wysłać polecenia do {unit}. Szczegóły znajdziesz w dzienniku Home Assistant."
@@ -481,6 +554,21 @@
     "control_level_range": {
       "message": "Poziom minimalny ({minimum} %) jednostki {unit} nie może być wyższy niż jej poziom maksymalny ({maximum} %)."
     },
+    "no_valid_units": {
+      "message": "Wybierz co najmniej jedno załadowane urządzenie wentylacyjne Meltem."
+    },
+    "invalid_unit_device": {
+      "message": "{device} nie jest załadowanym urządzeniem wentylacyjnym Meltem."
+    },
+    "airflow_out_of_range": {
+      "message": "Przepływ {value} m³/h dla {unit} musi mieścić się w zakresie od {minimum} do {maximum} m³/h."
+    },
+    "overlapping_cross_ventilation_units": {
+      "message": "{unit} nie może być jednocześnie urządzeniem nawiewnym i wywiewnym."
+    },
+    "cross_ventilation_frost_protection": {
+      "message": "Nie można uruchomić przewietrzania skrośnego, gdy w {unit} aktywna jest ochrona przeciwzamrożeniowa."
+    },
     "gateway_unavailable": {
       "message": "Nie udało się połączyć z bramą Meltem przez {port}. Sprawdź połączenie oraz, w przypadku USB, uprawnienia dostępu."
     },
@@ -488,25 +576,129 @@
       "message": "Połączenie z bramą jest już używane z innymi ustawieniami."
     },
     "gateway_communication_failed": {
-      "message": "Komunikacja z bramą Meltem nie powiodła się. Sprawdź połączenie USB i port szeregowy."
+      "message": "Komunikacja z bramą Meltem nie powiodła się. Sprawdź połączenie z bramą."
     }
   },
   "issues": {
     "missing_humidity_extract_air": {
       "title": "{unit}: wilgotność powietrza wywiewanego nie jest zgłaszana",
-      "description": "Profil {profile} jednostki {unit} zawiera czujnik wilgotności powietrza wywiewanego, ale jednostka stale zgłasza brak odczytu, więc czujnik wyświetla stan nieznany.\n\nSprawdź, czy profil wybrany dla jednostki odpowiada jej tabliczce znamionowej, a jeśli nie, skonfiguruj jednostkę ponownie. Jeśli profil jest prawidłowy, czujnik może być uszkodzony. Ten komunikat zniknie, gdy jednostka ponownie zgłosi wartość."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Zmień profil jednostki {unit}",
+            "description": "Profil {profile} jednostki {unit} zawiera czujnik wilgotności powietrza wywiewanego, ale jednostka stale zgłasza brak odczytu, więc czujnik wyświetla stan nieznany.\n\nSprawdź tabliczkę znamionową jednostki i wybierz poniżej pasujący profil; integracja zostanie następnie przeładowana. Jeśli profil {profile} już odpowiada tabliczce znamionowej, zamknij to okno — czujnik może być uszkodzony, a ten komunikat zniknie, gdy jednostka ponownie zgłosi wartość.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Niezgodna rodzina modeli",
+            "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "data": {
+              "action": "Co chcesz zrobić?"
+            },
+            "data_description": {
+              "action": "Wróć do wyboru profili lub kontynuuj z wybranymi profilami."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Ta jednostka nie jest już skonfigurowana."
+        }
+      }
     },
     "missing_humidity_supply_air": {
       "title": "{unit}: wilgotność powietrza nawiewanego nie jest zgłaszana",
-      "description": "Profil {profile} jednostki {unit} zawiera czujnik wilgotności powietrza nawiewanego, ale jednostka stale zgłasza brak odczytu, więc czujnik wyświetla stan nieznany.\n\nSprawdź, czy profil wybrany dla jednostki odpowiada jej tabliczce znamionowej, a jeśli nie, skonfiguruj jednostkę ponownie. Jeśli profil jest prawidłowy, czujnik może być uszkodzony. Ten komunikat zniknie, gdy jednostka ponownie zgłosi wartość."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Zmień profil jednostki {unit}",
+            "description": "Profil {profile} jednostki {unit} zawiera czujnik wilgotności powietrza nawiewanego, ale jednostka stale zgłasza brak odczytu, więc czujnik wyświetla stan nieznany.\n\nSprawdź tabliczkę znamionową jednostki i wybierz poniżej pasujący profil; integracja zostanie następnie przeładowana. Jeśli profil {profile} już odpowiada tabliczce znamionowej, zamknij to okno — czujnik może być uszkodzony, a ten komunikat zniknie, gdy jednostka ponownie zgłosi wartość.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Niezgodna rodzina modeli",
+            "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "data": {
+              "action": "Co chcesz zrobić?"
+            },
+            "data_description": {
+              "action": "Wróć do wyboru profili lub kontynuuj z wybranymi profilami."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Ta jednostka nie jest już skonfigurowana."
+        }
+      }
     },
     "missing_co2_extract_air": {
       "title": "{unit}: CO2 w powietrzu wywiewanym nie jest zgłaszane",
-      "description": "Profil {profile} jednostki {unit} zawiera czujnik CO2 w powietrzu wywiewanym, ale jednostka stale zgłasza brak odczytu, więc czujnik wyświetla stan nieznany.\n\nSprawdź, czy profil wybrany dla jednostki odpowiada jej tabliczce znamionowej, a jeśli nie, skonfiguruj jednostkę ponownie. Jeśli profil jest prawidłowy, czujnik może być uszkodzony. Ten komunikat zniknie, gdy jednostka ponownie zgłosi wartość."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Zmień profil jednostki {unit}",
+            "description": "Profil {profile} jednostki {unit} zawiera czujnik CO2 w powietrzu wywiewanym, ale jednostka stale zgłasza brak odczytu, więc czujnik wyświetla stan nieznany.\n\nSprawdź tabliczkę znamionową jednostki i wybierz poniżej pasujący profil; integracja zostanie następnie przeładowana. Jeśli profil {profile} już odpowiada tabliczce znamionowej, zamknij to okno — czujnik może być uszkodzony, a ten komunikat zniknie, gdy jednostka ponownie zgłosi wartość.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Niezgodna rodzina modeli",
+            "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "data": {
+              "action": "Co chcesz zrobić?"
+            },
+            "data_description": {
+              "action": "Wróć do wyboru profili lub kontynuuj z wybranymi profilami."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Ta jednostka nie jest już skonfigurowana."
+        }
+      }
     },
     "missing_voc_supply_air": {
       "title": "{unit}: LZO w powietrzu nawiewanym nie są zgłaszane",
-      "description": "Profil {profile} jednostki {unit} zawiera czujnik LZO w powietrzu nawiewanym, ale jednostka stale zgłasza brak odczytu, więc czujnik wyświetla stan nieznany.\n\nSprawdź, czy profil wybrany dla jednostki odpowiada jej tabliczce znamionowej, a jeśli nie, skonfiguruj jednostkę ponownie. Jeśli profil jest prawidłowy, czujnik może być uszkodzony. Ten komunikat zniknie, gdy jednostka ponownie zgłosi wartość."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Zmień profil jednostki {unit}",
+            "description": "Profil {profile} jednostki {unit} zawiera czujnik LZO w powietrzu nawiewanym, ale jednostka stale zgłasza brak odczytu, więc czujnik wyświetla stan nieznany.\n\nSprawdź tabliczkę znamionową jednostki i wybierz poniżej pasujący profil; integracja zostanie następnie przeładowana. Jeśli profil {profile} już odpowiada tabliczce znamionowej, zamknij to okno — czujnik może być uszkodzony, a ten komunikat zniknie, gdy jednostka ponownie zgłosi wartość.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Niezgodna rodzina modeli",
+            "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "data": {
+              "action": "Co chcesz zrobić?"
+            },
+            "data_description": {
+              "action": "Wróć do wyboru profili lub kontynuuj z wybranymi profilami."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Ta jednostka nie jest już skonfigurowana."
+        }
+      }
     },
     "new_units_found": {
       "title": "Brama Meltem zgłasza jednostki, które nie są skonfigurowane",

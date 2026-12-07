@@ -72,7 +72,6 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     MINOR_VERSION = 2
 
     def __init__(self) -> None:
-        self._port = DEFAULT_PORT
         self._connection: GatewayConnection = SerialGatewayConnection(DEFAULT_PORT)
         self._discovered_slaves: list[int] = []
         self._probe_results_by_slave: dict[int, UnitProbeResult] = {}
@@ -80,6 +79,14 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._selected_profiles: dict[str, Any] = {}
         self._profile_mismatches = ""
         self._usb_title_placeholders: dict[str, str] | None = None
+
+    @property
+    def _serial_port(self) -> str:
+        return (
+            self._connection.port
+            if isinstance(self._connection, SerialGatewayConnection)
+            else DEFAULT_PORT
+        )
 
     @staticmethod
     @callback
@@ -112,12 +119,7 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._connection = connection
                 await self.async_set_unique_id(connection.unique_id)
                 self._abort_if_unique_id_configured()
-                endpoint = (
-                    connection.port
-                    if isinstance(connection, SerialGatewayConnection)
-                    else connection
-                )
-                if (error := await self._async_scan(endpoint)) is None:
+                if (error := await self._async_scan(connection)) is None:
                     return await self.async_step_profiles()
                 errors["base"] = error
 
@@ -130,14 +132,14 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_usb(self, discovery_info: UsbServiceInfo) -> ConfigFlowResult:
         """Handle USB discovery for a Meltem gateway."""
 
-        port = discovery_info.device
-        normalized_port = await async_resolve_port(self.hass, port)
+        normalized_port = await async_resolve_port(self.hass, discovery_info.device)
+        connection = SerialGatewayConnection(normalized_port)
 
         # Same unique ID scheme as the manual step so both paths deduplicate.
-        await self.async_set_unique_id(normalized_port)
+        await self.async_set_unique_id(connection.unique_id)
         self._abort_if_unique_id_configured(updates={CONF_PORT: normalized_port})
 
-        self._port = normalized_port
+        self._connection = connection
         self._usb_title_placeholders = {
             "port": normalized_port,
             "manufacturer": discovery_info.manufacturer or "Unknown",
@@ -152,7 +154,7 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Confirm a discovered USB device before scanning units."""
 
         if user_input is not None:
-            self._port = str(user_input[CONF_PORT])
+            self._connection = SerialGatewayConnection(str(user_input[CONF_PORT]))
             return await self.async_step_scan()
 
         return self._show_confirm_usb_form()
@@ -164,13 +166,14 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Render the USB confirmation step."""
 
+        port = self._serial_port
         return self.async_show_form(
             step_id="confirm_usb",
-            data_schema=port_schema(self._port),
+            data_schema=port_schema(port),
             errors=errors,
             description_placeholders=self._usb_title_placeholders
             or {
-                "port": self._port,
+                "port": port,
                 "manufacturer": "Unknown",
                 "description": "Unknown USB device",
             },
@@ -179,11 +182,12 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_scan(self) -> ConfigFlowResult:
         """Scan the gateway for configured units."""
 
-        self._port = await async_resolve_port(self.hass, self._port)
+        connection = SerialGatewayConnection(await async_resolve_port(self.hass, self._serial_port))
+        self._connection = connection
         # The port may have been edited after USB discovery set the unique ID.
-        await self.async_set_unique_id(self._port)
+        await self.async_set_unique_id(connection.unique_id)
         self._abort_if_unique_id_configured()
-        if (error := await self._async_scan(self._port)) is not None:
+        if (error := await self._async_scan(connection)) is not None:
             return self._show_confirm_usb_form(errors={"base": error})
         return await self.async_step_profiles()
 
@@ -203,28 +207,25 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             raise ValueError("Serial device path is required")
         return SerialGatewayConnection(await async_resolve_port(self.hass, port))
 
-    async def _async_scan(self, port: str | GatewayConnection) -> str | None:
+    async def _async_scan(self, connection: GatewayConnection) -> str | None:
         """Scan the gateway and keep its units; return the form error on failure."""
 
+        endpoint = connection.unique_id
         try:
-            slaves, probe_results = await async_discover_units(self.hass, port)
+            slaves, probe_results = await async_discover_units(self.hass, connection)
         except Exception as err:
-            return connection_error(
-                err, "scanning", port if isinstance(port, str) else port.unique_id
-            )
+            return connection_error(err, "scanning", endpoint)
 
         _LOGGER.info(
             "Read configured Meltem units from gateway on %s and found addresses: %s",
-            port,
+            endpoint,
             slaves,
         )
         if not slaves:
-            _LOGGER.warning("No supported Meltem M-WRG units found on gateway at %s", port)
+            _LOGGER.warning("No supported Meltem M-WRG units found on gateway at %s", endpoint)
             return "no_devices_found"
 
-        self._connection = SerialGatewayConnection(port) if isinstance(port, str) else port
-        if isinstance(port, str):
-            self._port = port
+        self._connection = connection
         self._discovered_slaves = slaves
         self._probe_results_by_slave = probe_results
         self._detected_profile_by_slave = probe_profiles(probe_results)
@@ -320,11 +321,6 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if existing is not None and existing.entry_id != entry.entry_id:
                     return self.async_abort(reason="already_configured")
                 if connection != current:
-                    endpoint = (
-                        connection.port
-                        if isinstance(connection, SerialGatewayConnection)
-                        else connection
-                    )
                     try:
                         runtime = getattr(entry, "runtime_data", None)
                         if (
@@ -334,10 +330,10 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             and runtime is not None
                         ):
                             await runtime.coordinator.async_validate_replacement(
-                                partial(async_validate_port, self.hass, endpoint)
+                                partial(async_validate_port, self.hass, connection)
                             )
                         else:
-                            await async_validate_port(self.hass, endpoint)
+                            await async_validate_port(self.hass, connection)
                     except Exception as err:
                         errors["base"] = connection_error(err, "opening", connection.unique_id)
                 if not errors:

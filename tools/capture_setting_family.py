@@ -118,7 +118,7 @@ async def read_range(unit: ModbusReader, register_range: RegisterRange) -> dict[
         count = min(MAX_REGISTERS_PER_READ, register_range.end - chunk_start + 1)
         registers = await read_or_none(unit, chunk_start, count)
         if registers is not None:
-            values.update(zip(range(chunk_start, chunk_start + count), registers))
+            values.update(zip(range(chunk_start, chunk_start + count), registers, strict=True))
         elif count > 1:
             for address in range(chunk_start, chunk_start + count):
                 single = await read_or_none(unit, address, 1)

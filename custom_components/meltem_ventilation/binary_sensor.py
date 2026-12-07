@@ -30,6 +30,7 @@ from .entity import (
     async_add_room_entities,
     room_has_entity,
 )
+from .environment import dehumidification_possible
 from .models import (
     MeltemIntegrationConfigEntry,
     RoomConfig,
@@ -58,6 +59,13 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
         key="filter_change_due",
         device_class=BinarySensorDeviceClass.PROBLEM,
         value_fn=lambda state: state.filter_change_due,
+    ),
+    MeltemBinarySensorDescription(
+        key="dehumidification_possible",
+        value_fn=lambda state: dehumidification_possible(
+            state.absolute_humidity_extract_air,
+            state.absolute_humidity_supply_air,
+        ),
     ),
     MeltemBinarySensorDescription(
         key="rf_comm_status",

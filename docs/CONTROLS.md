@@ -16,9 +16,8 @@ the unit is switched off; turning it back on starts both directions again.
 A new fan value is shown immediately. The `level_source` attribute identifies
 whether the displayed airflow is a `pending` write, a confirmed `target`, or
 `measured` airflow. Turning on a fan that is already running changes nothing,
-so it does not end a running sensor mode. Turning on a stopped direction
-restores the speed it last had since Home Assistant started; after a restart
-it starts at 50 %. If the opposite direction cannot be read, a non-zero
+so it does not end a running sensor mode. Turning on a stopped direction restores its last non-zero speed, including
+across Home Assistant restarts; if none is stored yet, it starts at 50 %. If the opposite direction cannot be read, a non-zero
 value is applied to both directions, and switching off a single direction is
 refused instead of stopping the whole unit.
 
@@ -47,7 +46,58 @@ Intensive ventilation is a separate switch because it is a temporary override
 that does not replace the active quick mode. It can be cancelled before the
 runtime configured in the Meltem app has elapsed.
 
-## Measured airflow and command feedback
+## External control input
+
+Each unit offers optional configuration numbers (disabled by default) for its
+wired 230 V external control input (`Externer Steuereingang`):
+
+- **External control input airflow** (`10..100 %`, step `10 %`)
+- **External control input switch-on delay** (`0..240 min`)
+- **External control input run-on time** (`0..240 min`)
+
+Enabling any of these entities reads its register approximately once per hour;
+writing a new value updates the register and reads back the stored setting.
+Commands triggered by an active physical external input take precedence over
+Modbus airflow commands on the unit.
+
+## Service actions
+
+### `meltem_ventilation.set_airflow`
+
+Sets explicit supply and extract airflow targets in **m³/h** for one or more
+targeted Meltem units (or all units behind a targeted gateway device) in a
+single Modbus write commit per unit:
+
+- `supply_airflow`: target supply airflow in m³/h (`0` up to the unit's
+  rated maximum: `97 m³/h` on `M-WRG-S`, `100 m³/h` on `M-WRG-II`).
+- `extract_airflow`: target extract airflow in m³/h (`0` up to the unit's
+  rated maximum).
+
+Equal values write balanced operation (`0/0` switches the unit off and clears
+any active intensive override); differing values write unbalanced operation in
+one commit without needing two separate fan slider writes.
+
+### `meltem_ventilation.set_cross_ventilation`
+
+Configures cross ventilation (`Querlüftung`) across two disjoint groups of
+Meltem units:
+
+- `supply_devices`: units to run supply-only (`extract = 0 m³/h`).
+- `extract_devices`: units to run extract-only (`supply = 0 m³/h`).
+- `airflow`: target airflow in m³/h (`1..100 m³/h`).
+- `balance_airflow` (optional, default `true`): when enabled, distributes
+  airflow so total supply m³/h matches total extract m³/h even when the two
+  groups contain different numbers of units. When `false`, every unit runs at
+  `airflow` in its assigned direction.
+
+The action validates every unit's model-specific maximum airflow and refuses
+to start cross ventilation if frost protection is currently active on any
+participating unit, before sending any Modbus writes. Multi-unit actions write
+to each unit sequentially over the shared gateway link and stop on the first
+failed write, so a communication error mid-way can leave earlier units already
+updated.
+
+## Measured airflow, heat recovery, and command feedback
 
 **Airflow balance** is measured supply minus extract airflow, in m³/h. Positive
 values mean more supply and negative values more extract. It uses the same
@@ -61,3 +111,30 @@ health** diagnostic and the integration diagnostics download. An accepted
 command is not automatically confirmed; during intensive ventilation a
 base-mode write may temporarily be unverifiable. See the
 [diagnostics guide](DIAGNOSTICS.md#diagnostic-entities).
+
+On `-F` and `-FC` units, the integration derives additional entities from the
+existing temperature, humidity, and airflow readings without extra Modbus
+traffic:
+
+- **Dehumidification possible** (`binary_sensor`): on when supply air has a
+  lower absolute humidity than extract air, matching the condition under which
+  humidity control can dry the room.
+- **Heat recovery efficiency** (`%`): sensible temperature-transfer ratio
+  $(T_{\text{supply}} - T_{\text{outdoor}}) / (T_{\text{extract}} - T_{\text{outdoor}})$,
+  clamped to `0..100 %` while both fans run and the indoor-to-outdoor spread is
+  at least `2 °C` (`unknown` otherwise).
+- **Heat recovery power** (`W`) and **Recovered heat energy** (`kWh`, both
+  disabled by default): estimated sensible heating power recovered from extract
+  air and its cumulative integral (compatible with the Home Assistant Energy
+  dashboard).
+- **Heat loss power** (`W`) and **Lost heat energy** (`kWh`, both disabled by
+  default): estimated remaining sensible ventilation heating loss
+  $\dot{V}_{\text{supply}} \cdot 0.34 \cdot (T_{\text{extract}} - T_{\text{supply}})$
+  while both fans run (`0 W` when both fans are stopped, `unknown` during
+  one-sided airflow or cross ventilation where the stopped duct's temperature
+  is unventilated) and its cumulative integral.
+
+When at least one configured unit supports these thermal estimates, the gateway
+device also offers optional **Total heat recovery power** (`W`), **Total
+recovered heat energy** (`kWh`), **Total heat loss power** (`W`), and **Total
+lost heat energy** (`kWh`) sensors (disabled by default) across those units.

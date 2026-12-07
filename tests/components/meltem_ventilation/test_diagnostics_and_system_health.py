@@ -221,6 +221,79 @@ class TestDiagnostics:
         assert "private-bridge.local" not in _dump(result)
         assert result["entry"]["data"][CONF_HOST] == REDACTED
 
+    async def test_short_network_host_redaction_keeps_unrelated_words(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(hass)
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                CONF_HOST: "io",
+                CONF_NETWORK_PORT: 5020,
+            },
+        )
+        entry.mock_state(hass, ConfigEntryState.LOADED)
+        coordinator = entry.runtime_data.coordinator
+        coordinator.last_job_error = MeltemModbusError(
+            "ConnectionError on rtu-over-tcp://io:5020 during radio check"
+        )
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+        info = await system_health_info(hass)
+
+        expected = f"ConnectionError on rtu-over-tcp://{REDACTED}:5020 during radio check"
+        assert result["coordinator"]["last_job_error"] == expected
+        assert info["last_job_error"] == expected
+
+    async def test_write_confirmations_and_read_health_redact_endpoints_and_setup_codes(
+        self, hass: HomeAssistant
+    ) -> None:
+        from modbus_connection.mock import MockModbusConnection
+
+        link = MockModbusConnection()
+        link.for_unit(1).holding.update({43901: 1, 43902: [2]})
+        client = MeltemModbusClient(link.for_unit, port=_PORT)
+        entry = _entry(hass, with_runtime=False)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=client,
+            rooms=[_ROOM],
+            max_requests_per_second=10.0,
+        )
+        coordinator.data = {
+            "unit_1": RoomState(target_level=40).with_read_health(
+                "flow_control", ReadHealth(last_error=f"Lost {_PORT} for R00AB12")
+            )
+        }
+        coordinator.write_confirmations.record_pending("unit_1", "airflow_levels", (50, 50))
+        coordinator.write_confirmations.set_status(
+            "unit_1",
+            "airflow_levels",
+            "failed",
+            error=f"Write to {_PORT} for R00CD34 failed",
+        )
+        entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
+
+        health_attrs = coordinator.data_health_attributes("unit_1")
+        diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+
+        assert health_attrs["flow_control"]["last_error"] == f"Lost {REDACTED} for {REDACTED}"
+        write_health = health_attrs["writes"]["airflow_levels"]
+        assert isinstance(write_health, dict)
+        assert write_health["last_error"] == f"Write to {REDACTED} for {REDACTED} failed"
+        assert (
+            diagnostics["coordinator"]["write_confirmations"]["unit_1"]["airflow_levels"][
+                "last_error"
+            ]
+            == f"Write to {REDACTED} for {REDACTED} failed"
+        )
+        assert _SECRET not in _dump(diagnostics)
+        assert "R00AB12" not in _dump(diagnostics)
+        assert "R00CD34" not in _dump(diagnostics)
+        client.shutdown()
+
     @pytest.mark.parametrize("with_runtime", [False, True])
     async def test_setup_codes_are_redacted_everywhere_without_mutating_sources(
         self, hass: HomeAssistant, with_runtime: bool

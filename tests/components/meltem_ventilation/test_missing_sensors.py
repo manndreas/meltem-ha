@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -68,7 +69,12 @@ async def test_issue_is_raised_after_repeated_placeholders(hass: HomeAssistant) 
     assert issue.translation_placeholders == {"unit": "Bathroom 2", "profile": "M-WRG-II (-FC)"}
     assert issue.severity is ir.IssueSeverity.WARNING
     assert issue.config_entry_id == _ENTRY_ID
-    assert not issue.is_fixable
+    assert issue.is_fixable
+    assert issue.data == {
+        "entry_id": _ENTRY_ID,
+        "room_key": "unit_1",
+        "sensor": "co2_extract_air",
+    }
     assert not issue.is_persistent
     assert issues.raised == {("unit_1", "co2_extract_air")}
     assert _issue(hass, "unit_1", "humidity_extract_air") is None
@@ -188,3 +194,212 @@ def test_every_issue_sensor_has_a_translation(profile: str) -> None:
 
     for sensor in placeholder_sensors(room):
         assert f"missing_{sensor}" in strings["issues"]
+
+
+async def test_repair_flow_updates_subentry_profile_and_clears_issue(
+    hass: HomeAssistant,
+) -> None:
+    from homeassistant.components.repairs import issue_handler, repairs_flow_manager
+    from homeassistant.data_entry_flow import FlowResultType
+
+    from custom_components.meltem_ventilation.const import CONF_PROFILE
+    from custom_components.meltem_ventilation.units import unit_subentry_data
+
+    hass.config.components.add(DOMAIN)
+    hass.data["repairs"] = {}
+    issue_handler.async_setup(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Meltem",
+        source="user",
+        entry_id="repair_entry",
+        subentries_data=[
+            unit_subentry_data(
+                {"key": "unit_1", "name": "Bathroom", "slave": 2, "profile": "ii_fc"}
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    issues = MissingSensorIssues(hass, entry.entry_id, lambda room: room.name)
+    for _ in range(MISSING_SENSOR_ISSUE_AFTER_READS):
+        issues.record(_ROOM, _MISSING_CO2)
+    issue_id = f"missing_sensor_{entry.entry_id}_unit_1_co2_extract_air"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+
+    manager = repairs_flow_manager(hass)
+    assert manager is not None
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "profile"
+    assert result.get("description_placeholders") == {
+        "unit": "Bathroom",
+        "profile": "M-WRG-II (-FC)",
+    }
+
+    flow_id = result.get("flow_id")
+    assert isinstance(flow_id, str)
+    finished = await manager.async_configure(flow_id, {CONF_PROFILE: "ii_f"})
+    assert finished.get("type") is FlowResultType.CREATE_ENTRY
+    (subentry,) = entry.subentries.values()
+    assert subentry.data[CONF_PROFILE] == "ii_f"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_repair_flow_aborts_when_unit_was_removed_and_upgrades_legacy_issue(
+    hass: HomeAssistant, _entry: MockConfigEntry
+) -> None:
+    from homeassistant.components.repairs import (
+        ConfirmRepairFlow,
+        issue_handler,
+        repairs_flow_manager,
+    )
+    from homeassistant.data_entry_flow import FlowResultType
+
+    from custom_components.meltem_ventilation.repairs import async_create_fix_flow
+
+    hass.config.components.add(DOMAIN)
+    hass.data["repairs"] = {}
+    issue_handler.async_setup(hass)
+    issue_id = f"missing_sensor_{_ENTRY_ID}_unit_1_co2_extract_air"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=_ENTRY_ID,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="missing_co2_extract_air",
+    )
+    issues = _issues(hass)
+    issues.restore([_ROOM])
+    upgraded = _issue(hass, "unit_1", "co2_extract_air")
+    assert upgraded is not None and upgraded.is_fixable
+
+    manager = repairs_flow_manager(hass)
+    assert manager is not None
+    aborted = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
+    assert aborted.get("type") is FlowResultType.ABORT
+    assert aborted.get("reason") == "unknown_unit"
+
+    fallback = await async_create_fix_flow(hass, "other_issue", None)
+    assert isinstance(fallback, ConfirmRepairFlow)
+
+
+async def test_repair_flow_same_profile_re_raises_if_placeholders_continue(
+    hass: HomeAssistant,
+) -> None:
+    from homeassistant.components.repairs import issue_handler, repairs_flow_manager
+    from homeassistant.data_entry_flow import FlowResultType
+
+    from custom_components.meltem_ventilation.const import CONF_PROFILE
+    from custom_components.meltem_ventilation.units import unit_subentry_data
+
+    hass.config.components.add(DOMAIN)
+    hass.data["repairs"] = {}
+    issue_handler.async_setup(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Meltem",
+        source="user",
+        entry_id="same_profile_entry",
+        subentries_data=[
+            unit_subentry_data(
+                {"key": "unit_1", "name": "Bathroom", "slave": 2, "profile": "ii_fc"}
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    issues = MissingSensorIssues(hass, entry.entry_id, lambda room: room.name)
+    for _ in range(MISSING_SENSOR_ISSUE_AFTER_READS):
+        issues.record(_ROOM, _MISSING_CO2)
+    issue_id = f"missing_sensor_{entry.entry_id}_unit_1_co2_extract_air"
+
+    manager = repairs_flow_manager(hass)
+    assert manager is not None
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
+    flow_id = result.get("flow_id")
+    assert isinstance(flow_id, str)
+    finished = await manager.async_configure(flow_id, {CONF_PROFILE: "ii_fc"})
+    assert finished.get("type") is FlowResultType.CREATE_ENTRY
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+    for _ in range(MISSING_SENSOR_ISSUE_AFTER_READS - 1):
+        issues.record(_ROOM, _MISSING_CO2)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+    issues.record(_ROOM, _MISSING_CO2)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+
+
+@pytest.mark.parametrize("action", ["correct", "confirm"])
+async def test_repair_flow_warns_on_model_family_mismatch_and_resolves_suffixed_keys(
+    hass: HomeAssistant, action: str
+) -> None:
+    from homeassistant.components.repairs import issue_handler, repairs_flow_manager
+    from homeassistant.data_entry_flow import FlowResultType
+
+    from custom_components.meltem_ventilation.const import CONF_PROFILE, PRODUCT_ID_M_WRG_II
+    from custom_components.meltem_ventilation.units import unit_subentry_data
+
+    hass.config.components.add(DOMAIN)
+    hass.data["repairs"] = {}
+    issue_handler.async_setup(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Meltem",
+        source="user",
+        entry_id="mismatch_entry",
+        subentries_data=[
+            unit_subentry_data(
+                {"key": "slave_2", "name": "First", "slave": 2, "profile": "ii_plain"}
+            ),
+            unit_subentry_data(
+                {
+                    "key": "slave_2_2",
+                    "name": "Second",
+                    "slave": 3,
+                    "profile": "ii_fc",
+                    "product_id": PRODUCT_ID_M_WRG_II,
+                }
+            ),
+        ],
+    )
+    entry.add_to_hass(hass)
+    entry.add_update_listener(lambda _hass, _entry: asyncio.sleep(0))  # type: ignore[arg-type]
+    # Legacy issue without ``data`` must resolve ``slave_2_2``, not ``slave_2``.
+    issue_id = f"missing_sensor_{entry.entry_id}_slave_2_2_co2_extract_air"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="missing_co2_extract_air",
+    )
+
+    manager = repairs_flow_manager(hass)
+    assert manager is not None
+    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
+    assert result.get("description_placeholders") == {
+        "unit": "Second",
+        "profile": "M-WRG-II (-FC)",
+    }
+    flow_id = result.get("flow_id")
+    assert isinstance(flow_id, str)
+
+    mismatch = await manager.async_configure(flow_id, {CONF_PROFILE: "s_f"})
+    assert mismatch.get("type") is FlowResultType.FORM
+    assert mismatch.get("step_id") == "confirm_profile_mismatch"
+    assert mismatch.get("description_placeholders") == {
+        "mismatches": "- **3**: M-WRG-II → M-WRG-S (-F)"
+    }
+
+    next_step = await manager.async_configure(flow_id, {"action": action})
+    if action == "correct":
+        assert next_step.get("type") is FlowResultType.FORM
+        assert next_step.get("step_id") == "profile"
+        next_step = await manager.async_configure(flow_id, {CONF_PROFILE: "ii_f"})
+    assert next_step.get("type") is FlowResultType.CREATE_ENTRY
+    subentries = {sub.data["key"]: sub for sub in entry.subentries.values()}
+    assert subentries["slave_2"].data[CONF_PROFILE] == "ii_plain"
+    assert subentries["slave_2_2"].data[CONF_PROFILE] == ("ii_f" if action == "correct" else "s_f")

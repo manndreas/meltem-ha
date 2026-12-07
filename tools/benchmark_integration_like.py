@@ -9,10 +9,10 @@ import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
+from modbus_connection import ModbusSerialParams, ModbusTcpParams
 from modbus_connection.tmodbus import ModbusConnection
 
 from tools._link import (
@@ -21,6 +21,7 @@ from tools._link import (
     LinkOpenError,
     Sample,
     elapsed_ms,
+    link_params,
     print_summary,
     read_or_none,
     run,
@@ -31,42 +32,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "custom_components.meltem_ventilation"
 
 
-def _install_homeassistant_stub() -> None:
-    """Provide the tiny Home Assistant surface needed by the loaded modules."""
-
-    homeassistant_module = type(sys)("homeassistant")
-    config_entries_module = type(sys)("homeassistant.config_entries")
-    const_module = type(sys)("homeassistant.const")
-    util_module = type(sys)("homeassistant.util")
-    dt_module = type(sys)("homeassistant.util.dt")
-
-    class ConfigEntry[T]:
-        pass
-
-    class Platform:
-        SENSOR = "sensor"
-        BINARY_SENSOR = "binary_sensor"
-        NUMBER = "number"
-        SELECT = "select"
-        FAN = "fan"
-        SWITCH = "switch"
-
-    config_entries_module.ConfigEntry = ConfigEntry
-    const_module.Platform = Platform
-    dt_module.utcnow = lambda: datetime.now(UTC)
-    util_module.dt = dt_module
-    homeassistant_module.config_entries = config_entries_module
-    homeassistant_module.const = const_module
-    homeassistant_module.util = util_module
-    sys.modules.setdefault("homeassistant", homeassistant_module)
-    sys.modules.setdefault("homeassistant.config_entries", config_entries_module)
-    sys.modules.setdefault("homeassistant.const", const_module)
-    sys.modules.setdefault("homeassistant.util", util_module)
-    sys.modules.setdefault("homeassistant.util.dt", dt_module)
-
-
 def _install_package_stub() -> None:
-    """Register a package shell, so the modules load without the package's __init__.py."""
+    """Register a package shell, so protocol modules load without ``__init__.py``."""
 
     custom_components_module = sys.modules.setdefault(
         "custom_components",
@@ -77,7 +44,6 @@ def _install_package_stub() -> None:
     setattr(custom_components_module, "meltem_ventilation", package_module)
 
 
-_install_homeassistant_stub()
 _install_package_stub()
 
 const = importlib.import_module(f"{PACKAGE}.const")
@@ -121,6 +87,13 @@ SINGLE_ROOM_MODES = ("write_refresh", "write_idle_check", "write_observe", "airf
 MODES = ("full", "scheduler", *SINGLE_ROOM_MODES)
 
 
+def _link_params(port: str) -> tuple[ModbusSerialParams | ModbusTcpParams, float]:
+    try:
+        return link_params(port)
+    except ValueError as err:
+        raise LinkOpenError(f"invalid gateway connection {port!r}: {err}") from err
+
+
 def open_connection(port: str) -> ModbusConnection:
     """Create the gateway link the way Home Assistant's modbus integration does.
 
@@ -128,7 +101,8 @@ def open_connection(port: str) -> ModbusConnection:
     timeout and spacing per unit before that.
     """
 
-    return GuardedModbusConnection(build_serial_params(port))
+    params, _ = _link_params(port)
+    return GuardedModbusConnection(params)
 
 
 async def discover_rooms(
@@ -146,11 +120,16 @@ async def discover_rooms(
     """
 
     profiles = profiles or {}
-    policy = new_transport_policy()
+    _, timeout = _link_params(port)
+    policy = new_transport_policy(timeout=timeout)
     rooms: list[RoomConfig] = []
     try:
         gateway = prepare_unit(
-            connection.for_unit(GATEWAY_DEVICE_ID), GATEWAY_DEVICE_ID, policy, message_spacing=gap
+            connection.for_unit(GATEWAY_DEVICE_ID),
+            GATEWAY_DEVICE_ID,
+            policy,
+            message_spacing=gap,
+            timeout=timeout,
         )
         slaves = await discover_gateway_nodes(
             gateway,
@@ -160,7 +139,13 @@ async def discover_rooms(
         )
         for index, slave in enumerate(slaves, start=1):
             probe_result = await detect_slave_details(
-                prepare_unit(connection.for_unit(slave), slave, policy, message_spacing=gap)
+                prepare_unit(
+                    connection.for_unit(slave),
+                    slave,
+                    policy,
+                    message_spacing=gap,
+                    timeout=timeout,
+                )
             )
             profile = profiles.get(slave) or PROFILE_BY_DETECTED_SUFFIX.get(
                 probe_result.profile, "ii_plain"
@@ -594,6 +579,7 @@ async def main() -> int:
 
     # The first request opens the link, after every unit asked for its
     # timeout, just like the shared connection in Home Assistant.
+    _, timeout = _link_params(args.port)
     connection = open_connection(args.port)
     try:
         rooms = await discover_rooms(connection, args.port, dict(args.profile), gap=args.gap)
@@ -604,7 +590,7 @@ async def main() -> int:
         print(f"mode: {args.mode}")
         print(f"gap: {args.gap}s")
         print(f"rate: {args.rate or 'unlimited'} req/s")
-        print(f"timeout: {FIXED_TIMEOUT}s")
+        print(f"timeout: {timeout}s")
         print(f"cycles: {args.cycles}")
         print()
 
@@ -613,6 +599,7 @@ async def main() -> int:
             port=args.port,
             max_requests_per_second=args.rate or None,
             message_spacing=args.gap,
+            timeout=timeout,
         )
         samples = await run_mode(args, client, rooms)
     finally:

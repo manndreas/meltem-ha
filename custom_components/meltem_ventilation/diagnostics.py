@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Any, cast
 
@@ -20,6 +21,7 @@ from .models import (
     RoomState,
 )
 from .units import unit_subentries
+from .write_confirmation import WriteConfirmations
 
 TO_REDACT: set[str] = {CONF_PORT, CONF_HOST}
 # Codes are formatted as R plus six uppercase hex digits, so that form is redacted
@@ -47,10 +49,31 @@ def _redact_setup_codes(value: Any) -> Any:
     return value
 
 
-def redact_port(message: str | None, port: str) -> str | None:
-    """Replace the serial port path in an error message."""
+def connection_secret(data: Mapping[str, Any]) -> str:
+    """Return the serial device path or network host to redact from messages."""
 
-    return message.replace(port, REDACTED) if message and port else message
+    try:
+        connection = gateway_connection_from_data(data)
+    except KeyError, ValueError:
+        return ""
+    return connection.port if isinstance(connection, SerialGatewayConnection) else connection.host
+
+
+def redact_port(message: str | None, port: str) -> str | None:
+    """Replace the serial port path or network host in an error message."""
+
+    if not message or not port:
+        return message
+    prefix = r"(?<![A-Za-z0-9])" if port[0].isalnum() else ""
+    suffix = r"(?![A-Za-z0-9])" if port[-1].isalnum() else ""
+    return re.sub(f"{prefix}{re.escape(port)}{suffix}", REDACTED, message)
+
+
+def redact_error(message: str | None, port: str) -> str | None:
+    """Redact the connection target and R-codes from an error string."""
+
+    redacted = redact_port(message, port)
+    return _SETUP_CODE.sub(REDACTED, redacted) if redacted else redacted
 
 
 def _serialize_entry(entry: MeltemIntegrationConfigEntry) -> dict[str, Any]:
@@ -117,12 +140,27 @@ async def async_get_config_entry_diagnostics(
         )
 
     coordinator = runtime_data.coordinator
-    connection = gateway_connection_from_data(entry.data)
-    port = connection.port if isinstance(connection, SerialGatewayConnection) else connection.host
+    port = connection_secret(entry.data)
     transport = coordinator.client.transport_diagnostics()
     cumulative = getattr(coordinator, "cumulative_diagnostics", None)
     cumulative_snapshot = (
         cumulative.diagnostics() if isinstance(cumulative, CumulativeDiagnostics) else None
+    )
+    confirmations = getattr(coordinator, "write_confirmations", None)
+    write_confirmations = (
+        {
+            room.key: {
+                write_key: {
+                    **details,
+                    "last_error": redact_port(cast(str | None, details.get("last_error")), port),
+                }
+                for write_key, details in confirmations.attributes(room.key).items()
+                if isinstance(details, dict)
+            }
+            for room in coordinator.rooms
+        }
+        if isinstance(confirmations, WriteConfirmations)
+        else None
     )
     gateway_units: list[int] | None = None
     gateway_probe_error: str | None = None
@@ -148,6 +186,7 @@ async def async_get_config_entry_diagnostics(
                     "gateway_probe_error": gateway_probe_error,
                     "transport": transport,
                     "cumulative_diagnostics": cumulative_snapshot,
+                    "write_confirmations": write_confirmations,
                     "last_job_error": (
                         redact_port(str(last_job_error), port)
                         if last_job_error is not None

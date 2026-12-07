@@ -53,7 +53,6 @@ from custom_components.meltem_ventilation.const import (
     MODE_MANUAL,
     MODE_UNBALANCED,
     NETWORK_TIMEOUT,
-    PLATFORMS,
     PRESET_MODE_CODE_HIGH,
     PRESET_MODE_CODE_INTENSIVE,
     REGISTER_APPLY,
@@ -81,6 +80,7 @@ from custom_components.meltem_ventilation.models import (
     MeltemRuntimeData,
     RoomConfig,
 )
+from custom_components.meltem_ventilation.platforms import PLATFORMS
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
 from .common import allow_next_read, skip_startup

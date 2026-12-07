@@ -17,9 +17,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DATA_HEALTH_ENTITY_KEY,
-    ENTITY_PLATFORM_BY_KEY,
     ENTITY_PROFILES,
     GATEWAY_NAME,
+    GATEWAY_REQUIRED_ROOM_ENTITY,
     INTEGRATION_NAME,
     product_metadata,
     profile_label,
@@ -32,6 +32,7 @@ from .identifiers import (
     room_identifiers,
 )
 from .models import EMPTY_ROOM_STATE, RoomConfig, RoomState
+from .platforms import ENTITY_PLATFORM_BY_KEY, GATEWAY_ENTITY_PLATFORM_BY_KEY
 
 
 def async_add_room_entities(
@@ -82,6 +83,26 @@ def room_entity_platforms(room: RoomConfig) -> dict[str, Platform]:
         key: platform
         for key, platform in ENTITY_PLATFORM_BY_KEY.items()
         if room_has_entity(room, key)
+    }
+
+
+def gateway_has_entity(rooms: Iterable[RoomConfig], entity_key: str) -> bool:
+    """Return whether a gateway entity exists for the configured units."""
+
+    required = GATEWAY_REQUIRED_ROOM_ENTITY.get(entity_key)
+    if required is not None:
+        return any(room_has_entity(room, required) for room in rooms)
+    return entity_key in GATEWAY_ENTITY_PLATFORM_BY_KEY
+
+
+def gateway_entity_platforms(rooms: Iterable[RoomConfig]) -> dict[str, Platform]:
+    """Return the platform of every gateway entity the configured units support."""
+
+    room_list = tuple(rooms)
+    return {
+        key: platform
+        for key, platform in GATEWAY_ENTITY_PLATFORM_BY_KEY.items()
+        if gateway_has_entity(room_list, key)
     }
 
 

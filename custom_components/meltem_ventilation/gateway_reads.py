@@ -6,13 +6,32 @@ import asyncio
 import logging
 import math
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
+from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from .const import OPTIONAL_READ_RETRY_SECONDS
+from .const import (
+    DEFAULT_SCAN_SLAVE_END,
+    DEFAULT_SCAN_SLAVE_START,
+    EXTERNAL_INPUT_REFRESH_SECONDS,
+    EXTERNAL_INPUT_REGISTERS,
+    EXTERNAL_INPUT_STALE_SECONDS,
+    GATEWAY_CONNECTED_DEVICES_REFRESH_SECONDS,
+    GATEWAY_CONNECTED_DEVICES_STALE_SECONDS,
+    GATEWAY_RF_STATISTICS_REFRESH_SECONDS,
+    GATEWAY_RF_STATISTICS_STALE_SECONDS,
+    GATEWAY_UPTIME_REFRESH_SECONDS,
+    GATEWAY_UPTIME_STALE_SECONDS,
+    GATEWAY_UTC_CLOCK_REFRESH_SECONDS,
+    GATEWAY_UTC_CLOCK_STALE_SECONDS,
+    OPTIONAL_READ_RETRY_SECONDS,
+)
 from .modbus_helpers import MeltemModbusError
+from .models import CoordinatorClient, GatewayRfStatistics, RoomConfig
+from .new_units import NEW_UNIT_CHECK_FIRST_DELAY_SECONDS, NEW_UNIT_CHECK_SECONDS, NewUnitIssue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +56,7 @@ class OptionalGatewayRead[T]:
         stale_seconds: float,
         retry_seconds: float = OPTIONAL_READ_RETRY_SECONDS,
         first_read_delay: float = 0.0,
-        on_value: Callable[[T], None] | None = None,
+        on_value: Callable[[T], object] | None = None,
         clear_on_disable: bool = False,
     ) -> None:
         self._hass = hass
@@ -116,6 +135,23 @@ class OptionalGatewayRead[T]:
 
         return self._next_due - time.monotonic() if self.enabled else None
 
+    def store_value(self, value: T) -> None:
+        """Record a freshly read value from an immediate post-write readback."""
+
+        now = time.monotonic()
+        self._value = value
+        self._read_at = now
+        self._failures = 0
+        self._next_due = now + self._refresh_seconds
+        if self._on_value is not None:
+            self._on_value(value)
+
+    def schedule_retry(self, delay: float) -> None:
+        """Move the next read earlier when an immediate post-write readback failed."""
+
+        if self.enabled:
+            self._next_due = min(self._next_due, time.monotonic() + max(0.0, delay))
+
     async def async_read_if_due(self) -> bool:
         """Read the value if it is due; the caller holds the gateway lock."""
 
@@ -145,3 +181,158 @@ class OptionalGatewayRead[T]:
                 delay = self._first_read_delay
             self._next_due = time.monotonic() + delay
         return True
+
+
+class OnDemandReads:
+    """Manage all optional gateway-level and per-room on-demand reads."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        client_getter: Callable[[], CoordinatorClient],
+        rooms_getter: Callable[[], list[RoomConfig]],
+        rooms_by_key: Mapping[str, RoomConfig],
+        new_unit_issue: NewUnitIssue,
+        on_toggle: Callable[[], None],
+        on_external_input_value: Callable[[str, str, int], object] | None = None,
+    ) -> None:
+        self._hass = hass
+        self._client = client_getter
+        self._rooms_by_key = rooms_by_key
+        self._on_toggle = on_toggle
+        self._on_external_input_value = on_external_input_value
+
+        async def _read_utc_clock() -> datetime:
+            seconds = await self._client().async_read_gateway_utc_clock()
+            return datetime.fromtimestamp(seconds, tz=UTC)
+
+        self.uptime = OptionalGatewayRead[int](
+            hass,
+            "uptime",
+            lambda: self._client().async_read_gateway_uptime(),
+            refresh_seconds=GATEWAY_UPTIME_REFRESH_SECONDS,
+            stale_seconds=GATEWAY_UPTIME_STALE_SECONDS,
+        )
+        self.utc_clock = OptionalGatewayRead[datetime](
+            hass,
+            "UTC clock",
+            _read_utc_clock,
+            refresh_seconds=GATEWAY_UTC_CLOCK_REFRESH_SECONDS,
+            stale_seconds=GATEWAY_UTC_CLOCK_STALE_SECONDS,
+        )
+        self.connected_devices = OptionalGatewayRead[int](
+            hass,
+            "device count",
+            lambda: self._client().async_read_gateway_node_count(),
+            refresh_seconds=GATEWAY_CONNECTED_DEVICES_REFRESH_SECONDS,
+            stale_seconds=GATEWAY_CONNECTED_DEVICES_STALE_SECONDS,
+        )
+        self.rf_statistics = OptionalGatewayRead[GatewayRfStatistics](
+            hass,
+            "RF statistics",
+            lambda: self._client().async_read_gateway_rf_statistics(),
+            refresh_seconds=GATEWAY_RF_STATISTICS_REFRESH_SECONDS,
+            stale_seconds=GATEWAY_RF_STATISTICS_STALE_SECONDS,
+        )
+        self.unit_list = OptionalGatewayRead[list[int]](
+            hass,
+            "unit list",
+            lambda: self._client().discover_gateway_units(
+                DEFAULT_SCAN_SLAVE_START, DEFAULT_SCAN_SLAVE_END, strict=True
+            ),
+            refresh_seconds=NEW_UNIT_CHECK_SECONDS,
+            stale_seconds=2 * NEW_UNIT_CHECK_SECONDS,
+            first_read_delay=NEW_UNIT_CHECK_FIRST_DELAY_SECONDS,
+            on_value=lambda units: new_unit_issue.update(
+                units, (room.slave for room in rooms_getter())
+            ),
+        )
+        self.unit_list.set_enabled("new_unit_issue", True)
+        self.gateway_reads: Mapping[str, OptionalGatewayRead[Any]] = MappingProxyType(
+            {
+                "uptime": self.uptime,
+                "utc_clock": self.utc_clock,
+                "connected_devices": self.connected_devices,
+                "rf_statistics": self.rf_statistics,
+                "unit_list": self.unit_list,
+            }
+        )
+        self.room_reads: dict[tuple[str, str], OptionalGatewayRead[int]] = {}
+
+    def set_enabled(self, read: OptionalGatewayRead[Any], consumer: str, enabled: bool) -> None:
+        if read.set_enabled(consumer, enabled):
+            self._on_toggle()
+
+    def set_external_input_enabled(self, room_key: str, key: str, enabled: bool) -> None:
+        room = self._rooms_by_key[room_key]
+        if key not in EXTERNAL_INPUT_REGISTERS or not room.supports(key):
+            raise ValueError(f"Unsupported external input setting {key!r} for {room_key}")
+        read_key = (room_key, key)
+        read = self.room_reads.get(read_key)
+        if read is None:
+            if not enabled:
+                return
+            callback_fn = self._on_external_input_value
+
+            def _notify_external_input(value: int, rk: str = room_key, sk: str = key) -> None:
+                if callback_fn is not None:
+                    callback_fn(rk, sk, value)
+
+            read = self.room_reads[read_key] = OptionalGatewayRead[int](
+                self._hass,
+                f"{room_key} {key}",
+                lambda: self._client().async_read_external_input_setting(room, key),
+                refresh_seconds=EXTERNAL_INPUT_REFRESH_SECONDS,
+                stale_seconds=EXTERNAL_INPUT_STALE_SECONDS,
+                on_value=None if callback_fn is None else _notify_external_input,
+                clear_on_disable=True,
+            )
+        self.set_enabled(read, key, enabled)
+
+    def external_input_value(self, room_key: str, key: str) -> int | None:
+        read = self.room_reads.get((room_key, key))
+        return read.value if read is not None and read.enabled else None
+
+    def store_external_input_value(self, room_key: str, key: str, value: int) -> None:
+        read = self.room_reads.get((room_key, key))
+        if read is not None:
+            read.store_value(value)
+
+    def schedule_external_input_retry(self, room_key: str, key: str, delay: float) -> None:
+        read = self.room_reads.get((room_key, key))
+        if read is not None and read.enabled:
+            read.schedule_retry(delay)
+            self._on_toggle()
+
+    def next_due_seconds(self, seconds: float, *, tick_seconds: float) -> float:
+        for read in self.gateway_reads.values():
+            if (due_in := read.seconds_until_due()) is not None:
+                seconds = min(seconds, max(tick_seconds, due_in))
+        for read in self.room_reads.values():
+            if (due_in := read.seconds_until_due()) is not None:
+                seconds = min(seconds, max(tick_seconds, due_in))
+        return seconds
+
+    async def async_read_due(self, on_read: Callable[[], None]) -> set[str]:
+        for read in self.gateway_reads.values():
+            if await read.async_read_if_due():
+                on_read()
+        due_reads = [
+            (due, room_key, read)
+            for (room_key, _key), read in self.room_reads.items()
+            if (due := read.seconds_until_due()) is not None and due <= 0
+        ]
+        if due_reads:
+            _, room_key, read = min(due_reads, key=lambda item: item[0])
+            if await read.async_read_if_due():
+                on_read()
+                return {room_key}
+        return set()
+
+    def shutdown(self) -> None:
+        for read in self.gateway_reads.values():
+            for consumer in read.consumers:
+                read.set_enabled(consumer, False)
+        for read in self.room_reads.values():
+            for consumer in read.consumers:
+                read.set_enabled(consumer, False)

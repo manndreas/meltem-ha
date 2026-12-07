@@ -25,9 +25,7 @@ from custom_components.meltem_ventilation.const import (
     CONF_PORT,
     CONF_ROOMS,
     DOMAIN,
-    GATEWAY_ENTITY_PLATFORM_BY_KEY,
     MODEL_PROFILES,
-    PLATFORMS,
     READ_GROUP_ENTITY_KEYS,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
@@ -41,6 +39,10 @@ from custom_components.meltem_ventilation.models import (
     ReadJobOutcome,
     RoomRead,
     RoomState,
+)
+from custom_components.meltem_ventilation.platforms import (
+    GATEWAY_ENTITY_PLATFORM_BY_KEY,
+    PLATFORMS,
 )
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
@@ -59,9 +61,6 @@ _BASE_SENSORS = {
     "modbus_slave_id",
     "airflow_balance",
     "last_successful_update",
-    "external_input_level",
-    "external_input_on_delay",
-    "external_input_run_on",
 }
 # The -F variant adds all remaining temperatures together with humidity.
 _HUMIDITY_SENSORS = {
@@ -72,6 +71,11 @@ _HUMIDITY_SENSORS = {
     "humidity_supply_air",
     "absolute_humidity_extract_air",
     "absolute_humidity_supply_air",
+    "heat_recovery_efficiency",
+    "heat_recovery_power",
+    "heat_recovery_energy",
+    "heat_loss_power",
+    "heat_loss_energy",
 }
 _CO2_SENSORS = {"co2_extract_air"}
 # Supply-air CO2 comes from the VOC profile's register block, see const.ENTITY_PROFILES.
@@ -87,7 +91,13 @@ _BASE_BINARY_SENSORS = {
     "data_health",
     "connectivity",
 }
+_HUMIDITY_BINARY_SENSORS = {"dehumidification_possible"}
 
+_BASE_NUMBERS = {
+    "external_input_level",
+    "external_input_on_delay",
+    "external_input_run_on",
+}
 _HUMIDITY_NUMBERS = {
     "humidity_starting_point",
     "humidity_min_level",
@@ -110,9 +120,11 @@ def _expected(profile: str) -> dict[Platform, set[str]]:
     capabilities = _PROFILE_CAPABILITIES[profile]
 
     sensors = set(_BASE_SENSORS)
-    numbers: set[str] = set()
+    binary_sensors = set(_BASE_BINARY_SENSORS)
+    numbers = set(_BASE_NUMBERS)
     if "humidity" in capabilities:
         sensors |= _HUMIDITY_SENSORS
+        binary_sensors |= _HUMIDITY_BINARY_SENSORS
         numbers |= _HUMIDITY_NUMBERS
     if "co2" in capabilities:
         sensors |= _CO2_SENSORS
@@ -126,7 +138,8 @@ def _expected(profile: str) -> dict[Platform, set[str]]:
 
     return {
         Platform.SENSOR: sensors,
-        Platform.BINARY_SENSOR: set(_BASE_BINARY_SENSORS),
+        Platform.BINARY_SENSOR: binary_sensors,
+        Platform.BUTTON: set(),
         Platform.NUMBER: numbers,
         Platform.SELECT: selects,
         Platform.FAN: {"supply_level", "extract_level"},
@@ -285,7 +298,7 @@ def test_profile_has_only_supported_read_health_groups(profile: str) -> None:
         "value_error",
     }
     if _PROFILE_CAPABILITIES[profile] & {"humidity", "co2"}:
-        expected_groups.update(("air_quality", "control_settings"))
+        expected_groups.add("control_settings")
 
     assert actual_groups == expected_groups
 
@@ -414,7 +427,7 @@ async def test_gateway_sensor_keeps_its_registry_entry_across_reloads(
     hass: HomeAssistant, setup_profile: SetupProfile, key: str
 ) -> None:
     """The registry cleanup must not recreate it, which would drop user settings."""
-    entry_id = await setup_profile("ii_plain")
+    entry_id = await setup_profile("ii_f")
     registry = er.async_get(hass)
     gateway_entity = next(
         entity
@@ -437,30 +450,37 @@ async def test_gateway_sensor_keeps_its_registry_entry_across_reloads(
     assert (DOMAIN, entry_id) in device.identifiers
 
 
+@pytest.mark.parametrize("profile", ["ii_plain", "ii_f"])
 async def test_gateway_diagnostics_are_created_once_on_the_gateway(
-    hass: HomeAssistant, setup_profile: SetupProfile
+    hass: HomeAssistant, setup_profile: SetupProfile, profile: str
 ) -> None:
-    entry_id = await setup_profile("ii_plain", room_count=2)
+    entry_id = await setup_profile(profile, room_count=2)
     prefix = f"{DOMAIN}_{entry_id}_"
     entities = [entity for entity in _entries(hass, entry_id) if entity.config_subentry_id is None]
+    expected_keys = set(GATEWAY_ENTITY_PLATFORM_BY_KEY)
+    thermal_gateway_keys = {
+        "gateway_heat_recovery_power",
+        "gateway_heat_recovery_energy",
+        "gateway_heat_loss_power",
+        "gateway_heat_loss_energy",
+    }
+    if profile == "ii_plain":
+        expected_keys -= thermal_gateway_keys
 
-    assert {entity.unique_id.removeprefix(prefix) for entity in entities} == set(
-        GATEWAY_ENTITY_PLATFORM_BY_KEY
-    )
-    assert len(entities) == len(GATEWAY_ENTITY_PLATFORM_BY_KEY)
+    assert {entity.unique_id.removeprefix(prefix) for entity in entities} == expected_keys
+    assert len(entities) == len(expected_keys)
     assert len({entity.device_id for entity in entities}) == 1
+    airflow_gateway_keys = {
+        "gateway_supply_air_flow",
+        "gateway_extract_air_flow",
+        "gateway_airflow_delta",
+    }
+    primary_gateway_keys = airflow_gateway_keys | thermal_gateway_keys
     for entity in entities:
         key = entity.unique_id.removeprefix(prefix)
         assert entity.domain == GATEWAY_ENTITY_PLATFORM_BY_KEY[key].value
         assert entity.entity_category is (
-            None
-            if key
-            in {
-                "gateway_supply_air_flow",
-                "gateway_extract_air_flow",
-                "gateway_airflow_delta",
-            }
-            else EntityCategory.DIAGNOSTIC
+            None if key in primary_gateway_keys else EntityCategory.DIAGNOSTIC
         )
         assert entity.disabled_by is (
             None
@@ -468,9 +488,7 @@ async def test_gateway_diagnostics_are_created_once_on_the_gateway(
             in {
                 "gateway_connectivity",
                 "gateway_connected_devices",
-                "gateway_supply_air_flow",
-                "gateway_extract_air_flow",
-                "gateway_airflow_delta",
+                *airflow_gateway_keys,
             }
             else er.RegistryEntryDisabler.INTEGRATION
         )
@@ -678,7 +696,7 @@ async def test_app_setup_code_reads_only_when_enabled(
         ("external_input_run_on", 15, "min"),
     ],
 )
-async def test_external_input_sensor_reads_only_while_enabled(
+async def test_external_input_number_reads_only_while_enabled(
     hass: HomeAssistant, setup_profile: SetupProfile, key: str, value: int, unit: str
 ) -> None:
     entry_id = await setup_profile("ii_plain")
@@ -691,7 +709,7 @@ async def test_external_input_sensor_reads_only_while_enabled(
 
     registry = er.async_get(hass)
     entity_id = registry.async_get_entity_id(
-        Platform.SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_unit_1_{key}"
+        Platform.NUMBER, DOMAIN, f"{DOMAIN}_{entry_id}_unit_1_{key}"
     )
     assert entity_id is not None
     registered = registry.async_get(entity_id)
@@ -712,7 +730,7 @@ async def test_external_input_sensor_reads_only_while_enabled(
     read_setting.assert_awaited_once_with(coordinator.rooms[0], key)
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.state == str(value)
+    assert float(state.state) == value
     assert state.attributes["unit_of_measurement"] == unit
     assert await hass.config_entries.async_unload(entry_id)
     assert not coordinator.optional_room_reads[("unit_1", key)].enabled

@@ -10,27 +10,35 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from homeassistant.const import Platform
-
 DOMAIN = "meltem_ventilation"
 INTEGRATION_NAME = "Meltem Modbus"
 GATEWAY_NAME = "Meltem Gateway M-WRG-GW"
 
-PLATFORMS: list[Platform] = [
-    Platform.SENSOR,
-    Platform.BINARY_SENSOR,
-    Platform.FAN,
-    Platform.NUMBER,
-    Platform.SELECT,
-    Platform.SWITCH,
+type EntityDomain = Literal[
+    "sensor",
+    "binary_sensor",
+    "button",
+    "fan",
+    "number",
+    "select",
+    "switch",
 ]
+
+PLATFORM_DOMAINS: tuple[EntityDomain, ...] = (
+    "sensor",
+    "binary_sensor",
+    "button",
+    "fan",
+    "number",
+    "select",
+    "switch",
+)
 
 CONF_MAX_REQUESTS_PER_SECOND = "max_requests_per_second"
 CONF_PORT = "port"
 CONF_CONNECTION_TYPE = "connection_type"
 CONF_HOST = "host"
 CONF_NETWORK_PORT = "network_port"
-# Form field only; entries store the MBAP port under CONF_NETWORK_PORT as well.
 CONF_MODBUS_TCP_PORT = "modbus_tcp_port"
 CONNECTION_SERIAL = "serial"
 CONNECTION_RTU_OVER_TCP = "rtu_over_tcp"
@@ -88,27 +96,40 @@ EXTERNAL_INPUT_STALE_SECONDS = 3 * EXTERNAL_INPUT_REFRESH_SECONDS
 # First retry of a failed optional read; it doubles up to the read's refresh interval.
 OPTIONAL_READ_RETRY_SECONDS = 60.0
 
-GATEWAY_ENTITY_PLATFORM_BY_KEY: dict[str, Platform] = {
-    "modbus_device_path": Platform.SENSOR,
-    "gateway_connectivity": Platform.BINARY_SENSOR,
-    "gateway_last_answer": Platform.SENSOR,
-    "gateway_connected_devices": Platform.SENSOR,
-    "gateway_rf_messages_current_hour": Platform.SENSOR,
-    "gateway_rf_messages_previous_hour": Platform.SENSOR,
-    "gateway_rf_load_current_hour": Platform.SENSOR,
-    "gateway_rf_load_previous_hour": Platform.SENSOR,
-    "gateway_response_time": Platform.SENSOR,
-    "gateway_success_rate": Platform.SENSOR,
-    "gateway_supply_air_flow": Platform.SENSOR,
-    "gateway_extract_air_flow": Platform.SENSOR,
-    "gateway_airflow_delta": Platform.SENSOR,
-    "gateway_uptime": Platform.SENSOR,
-    "gateway_utc_clock": Platform.SENSOR,
-    "gateway_modbus_attempts_total": Platform.SENSOR,
-    "gateway_modbus_failures_total": Platform.SENSOR,
-    "gateway_link_recycles_total": Platform.SENSOR,
-    "gateway_failed_read_groups_total": Platform.SENSOR,
-    "gateway_write_issues_total": Platform.SENSOR,
+GATEWAY_ENTITY_DOMAIN_BY_KEY: dict[str, EntityDomain] = {
+    "modbus_device_path": "sensor",
+    "gateway_connectivity": "binary_sensor",
+    "gateway_last_answer": "sensor",
+    "gateway_connected_devices": "sensor",
+    "gateway_rf_messages_current_hour": "sensor",
+    "gateway_rf_messages_previous_hour": "sensor",
+    "gateway_rf_load_current_hour": "sensor",
+    "gateway_rf_load_previous_hour": "sensor",
+    "gateway_response_time": "sensor",
+    "gateway_success_rate": "sensor",
+    "gateway_supply_air_flow": "sensor",
+    "gateway_extract_air_flow": "sensor",
+    "gateway_airflow_delta": "sensor",
+    "gateway_heat_recovery_power": "sensor",
+    "gateway_heat_recovery_energy": "sensor",
+    "gateway_heat_loss_power": "sensor",
+    "gateway_heat_loss_energy": "sensor",
+    "gateway_uptime": "sensor",
+    "gateway_utc_clock": "sensor",
+    "gateway_modbus_attempts_total": "sensor",
+    "gateway_modbus_failures_total": "sensor",
+    "gateway_link_recycles_total": "sensor",
+    "gateway_failed_read_groups_total": "sensor",
+    "gateway_write_issues_total": "sensor",
+    "gateway_reset_diagnostics": "button",
+}
+
+# Gateway aggregate entities that only exist when at least one unit supports them.
+GATEWAY_REQUIRED_ROOM_ENTITY: dict[str, str] = {
+    "gateway_heat_recovery_power": "heat_recovery_power",
+    "gateway_heat_recovery_energy": "heat_recovery_energy",
+    "gateway_heat_loss_power": "heat_loss_power",
+    "gateway_heat_loss_energy": "heat_loss_energy",
 }
 
 FLOW_REFRESH_SECONDS = 10
@@ -374,10 +395,11 @@ EXTERNAL_INPUT_REGISTERS: dict[str, int] = {
     "external_input_on_delay": REGISTER_EXTERNAL_INPUT_ON_DELAY,
     "external_input_run_on": REGISTER_EXTERNAL_INPUT_RUN_ON,
 }
-EXTERNAL_INPUT_LIMITS: dict[str, tuple[int, int]] = {
-    "external_input_level": (10, 100),
-    "external_input_on_delay": (0, 240),
-    "external_input_run_on": (0, 240),
+# Minimum, maximum and step from the manufacturer register table.
+EXTERNAL_INPUT_LIMITS: dict[str, tuple[int, int, int]] = {
+    "external_input_level": (10, 100, 10),
+    "external_input_on_delay": (0, 240, 1),
+    "external_input_run_on": (0, 240, 1),
 }
 REGISTER_GATEWAY_NUMBER_OF_NODES = 43901
 REGISTER_GATEWAY_MAC_START = 41012
@@ -432,14 +454,16 @@ READ_GROUP_ENTITY_KEYS: dict[str, frozenset[str]] = {
             "outdoor_air_temperature",
             "extract_air_temperature",
             "supply_air_temperature",
-        }
-    ),
-    "air_quality": frozenset(
-        {
             "humidity_extract_air",
             "humidity_supply_air",
             "absolute_humidity_extract_air",
             "absolute_humidity_supply_air",
+            "dehumidification_possible",
+            "heat_recovery_efficiency",
+            "heat_recovery_power",
+            "heat_recovery_energy",
+            "heat_loss_power",
+            "heat_loss_energy",
             "co2_extract_air",
             "co2_supply_air",
             "voc_extract_air",
@@ -460,37 +484,10 @@ OPTIONAL_DIAGNOSTIC_READ_GROUPS: frozenset[str] = frozenset(
     {"rf_last_seen", "rf_signal", "device_fault", "value_error", "fan_hours"}
 )
 
-BASE_SUPPORTED_ENTITY_KEYS: frozenset[str] = frozenset(
-    {
-        "exhaust_temperature",
-        "extract_air_flow",
-        "supply_air_flow",
-        "days_until_filter_change",
-        "operating_hours",
-        "fan_motor_hours",
-        "rf_last_seen_age_seconds",
-        "rf_signal_strength",
-        "app_setup_code",
-        "modbus_slave_id",
-        "error_status",
-        "frost_protection_active",
-        "filter_change_due",
-        "intensive",
-        "rf_comm_status",
-        "device_fault",
-        "value_error_status",
-        "operation_mode",
-        "preset_mode",
-        "supply_level",
-        "extract_level",
-        "airflow_balance",
-        "connectivity",
-        "last_successful_update",
-        *EXTERNAL_INPUT_REGISTERS,
-    }
-)
+# Diagnostic of the airflow reads and write outcomes, present while a unit has airflow.
+DATA_HEALTH_ENTITY_KEY = "data_health"
 
-ENTITY_PLATFORM_BY_KEY: dict[str, Platform] = {
+ENTITY_DOMAIN_BY_KEY: dict[str, EntityDomain] = {
     **dict.fromkeys(
         (
             "exhaust_temperature",
@@ -501,6 +498,11 @@ ENTITY_PLATFORM_BY_KEY: dict[str, Platform] = {
             "humidity_supply_air",
             "absolute_humidity_extract_air",
             "absolute_humidity_supply_air",
+            "heat_recovery_efficiency",
+            "heat_recovery_power",
+            "heat_recovery_energy",
+            "heat_loss_power",
+            "heat_loss_energy",
             "co2_extract_air",
             "co2_supply_air",
             "voc_extract_air",
@@ -516,32 +518,32 @@ ENTITY_PLATFORM_BY_KEY: dict[str, Platform] = {
             "modbus_slave_id",
             "airflow_balance",
             "last_successful_update",
-            *EXTERNAL_INPUT_REGISTERS,
         ),
-        Platform.SENSOR,
+        "sensor",
     ),
     **dict.fromkeys(
         (
             "error_status",
             "frost_protection_active",
             "filter_change_due",
+            "dehumidification_possible",
             "rf_comm_status",
             "device_fault",
             "value_error_status",
-            "data_health",
+            DATA_HEALTH_ENTITY_KEY,
             "connectivity",
         ),
-        Platform.BINARY_SENSOR,
+        "binary_sensor",
     ),
-    **dict.fromkeys(("supply_level", "extract_level"), Platform.FAN),
-    **dict.fromkeys(CONTROL_SETTING_REGISTERS, Platform.NUMBER),
-    **dict.fromkeys(("operation_mode", "preset_mode"), Platform.SELECT),
-    "intensive": Platform.SWITCH,
+    **dict.fromkeys(("supply_level", "extract_level"), "fan"),
+    **dict.fromkeys((*CONTROL_SETTING_REGISTERS, *EXTERNAL_INPUT_REGISTERS), "number"),
+    **dict.fromkeys(("operation_mode", "preset_mode"), "select"),
+    "intensive": "switch",
 }
 
 # Entities that only units with the matching hardware carry; every other entity
-# key exists on every profile. ``entity.room_has_entity`` applies this for the
-# platforms and the registry cleanup alike.
+# key exists on every profile. ``entity.room_has_entity`` and
+# ``modbus_helpers.supported_entity_keys_for_profile`` both derive from this.
 ENTITY_PROFILES: dict[str, frozenset[str]] = {
     "operation_mode": SENSOR_CONTROL_PROFILES,
     # Only the -F and -FC variants carry these sensors, see docs/dev/reference/models.md.
@@ -552,6 +554,12 @@ ENTITY_PROFILES: dict[str, frozenset[str]] = {
     "humidity_supply_air": HUMIDITY_PROFILES,
     "absolute_humidity_extract_air": HUMIDITY_PROFILES,
     "absolute_humidity_supply_air": HUMIDITY_PROFILES,
+    "dehumidification_possible": HUMIDITY_PROFILES,
+    "heat_recovery_efficiency": HUMIDITY_PROFILES,
+    "heat_recovery_power": HUMIDITY_PROFILES,
+    "heat_recovery_energy": HUMIDITY_PROFILES,
+    "heat_loss_power": HUMIDITY_PROFILES,
+    "heat_loss_energy": HUMIDITY_PROFILES,
     "co2_extract_air": CO2_PROFILES,
     # From the app's register map only; read in the VOC profile's existing block.
     "co2_supply_air": VOC_PROFILES,
@@ -563,5 +571,8 @@ ENTITY_PROFILES: dict[str, frozenset[str]] = {
     },
 }
 
-# Diagnostic of the airflow reads and write outcomes, present while a unit has airflow.
-DATA_HEALTH_ENTITY_KEY = "data_health"
+BASE_SUPPORTED_ENTITY_KEYS: frozenset[str] = frozenset(
+    key
+    for key in ENTITY_DOMAIN_BY_KEY
+    if key != DATA_HEALTH_ENTITY_KEY and key not in ENTITY_PROFILES
+)

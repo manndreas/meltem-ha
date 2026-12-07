@@ -20,10 +20,14 @@ gateways, Home Assistant hosts, or other connected equipment.
 - **Simple setup:** Find units already configured in the Meltem app and manage
   each one as a separate Home Assistant device.
 - **Ventilation control:** Adjust supply and extract air separately, use quick
-  and sensor-based modes, and switch on intensive ventilation. Supported units
-  also allow you to adjust humidity and CO2 thresholds.
-- **Air and unit status:** See temperatures, airflow and filter status, plus
-  humidity, CO2 and VOC readings where supported by your unit.
+  and sensor-based modes, and switch on intensive ventilation. Service actions
+  set supply and extract airflow directly in m³/h or coordinate cross
+  ventilation across multiple rooms. Supported units allow you to adjust
+  humidity and CO2 thresholds, plus optional external control input settings.
+- **Air, heat recovery, and unit status:** See temperatures, airflow and filter
+  status, plus humidity, CO2, VOC, dehumidification readiness, heat recovery
+  efficiency, and optional recovered or lost heating power and energy where
+  supported by your unit.
 - **Maintenance and automations:** Use filter-change triggers and conditions
   to create reminders and automations.
 - **Diagnostics:** Check connection and unit health, view optional information
@@ -36,9 +40,11 @@ See the [control guide](./docs/CONTROLS.md) and
 ## Controls
 
 Each unit has separate supply-air and extract-air `fan` entities. Quick mode,
-sensor control, and intensive ventilation controls complement the fans. See
+sensor control, intensive ventilation, external-input configuration numbers,
+and the `meltem_ventilation.set_airflow` and
+`meltem_ventilation.set_cross_ventilation` actions complement the fans. See
 the [control guide](./docs/CONTROLS.md) for how these controls interact,
-including balanced and one-sided airflow and sensor modes.
+including balanced and one-sided airflow, cross ventilation, and sensor modes.
 
 ## Automations
 
@@ -105,9 +111,11 @@ To remove the config entry and uninstall the integration, follow the
 6. Assign the correct profile to each detected unit
 
 When available, the App setup code helps you match a detected unit to its
-label. Choose its profile using the model on the type plate. Units initially
-have names such as `Unit 1` and can be renamed in Home Assistant. See the
-[setup guide](./docs/SETUP.md) for more on identifying units.
+label. Choose its profile using the model on the type plate. New devices are
+initially named after the selected model family and, when available, their
+setup code (for example `Meltem M-WRG-II (R000001)`), and can be renamed in
+Home Assistant. See the [setup guide](./docs/SETUP.md) for more on identifying
+units.
 
 ### Units
 
@@ -124,32 +132,22 @@ have names such as `Unit 1` and can be renamed in Home Assistant. See the
 - `M-WRG-S (-F, -FC)`
 - `M-WRG-II (-F, -FC, O/VOC-AUL)`
 
-Choose the profile by the sensor suffix on the type plate (`-F` or `-FC`).
-The operating variant does not change the profile, for example `T` with the
-InControl touch sensor or `M` with Modbus:
-
-| Type plate, for example | Profile |
-| --- | --- |
-| `M-WRG-S`, `M-WRG-S M`, `M-WRG-S/Z-T` | `M-WRG-S` |
-| `M-WRG-S M-F`, `M-WRG-S/Z-T-F` | `M-WRG-S (-F)` |
-| `M-WRG-S M-FC`, `M-WRG-S/Z-T-FC` | `M-WRG-S (-FC)` |
-| `M-WRG-II P`, `M-WRG-II E-T` | `M-WRG-II` |
-| `M-WRG-II P-F`, `M-WRG-II E-T-F` | `M-WRG-II (-F)` |
-| `M-WRG-II P-FC`, `M-WRG-II E-T-FC` | `M-WRG-II (-FC)` |
-| `M-WRG-II` with the `O/VOC-AUL` option | `M-WRG-II (O/VOC-AUL)` |
-
-The `M-WRG-II` profiles support both `P` units with a plate heat exchanger
-and `E` units with an enthalpy heat exchanger that also recovers moisture.
-Choose the profile based on the unit's sensors; no separate `P` or `E`
-profile is needed.
+The `M-WRG-S` profiles also cover `M-WRG-S/Z-T` variants paired with the
+gateway (for example `M-WRG-S (-F)` for `M-WRG-S/Z-T-F`). The `M-WRG-II`
+profiles support both `P` units with a plate heat exchanger and `E` units with
+an enthalpy heat exchanger that also recovers moisture. Choose the profile
+based on the unit's sensors; no separate `Z-T`, `P`, or `E` profile is needed.
 
 The integration can detect optional sensors such as humidity, CO2 and VOC, but
 it cannot yet reliably distinguish `M-WRG-S` from `M-WRG-II` automatically.
 During setup, choose the exact profile manually.
 
-The integration has only been tested and validated with `M-WRG-II` devices.
-Other hardware should work, but has not been verified. Feedback from users with
-different hardware is very welcome.
+Direct protocol testing and register-level validation were carried out on
+`M-WRG-II` devices. A user has also reported the integration working as
+intended in normal use with one `M-WRG-S/Z-T-F` unit and seven `M-WRG-S` units,
+without specifying further details or running dedicated hardware tests. Other
+variants and register details remain unverified by dedicated measurements;
+feedback from users with different hardware is very welcome.
 
 ## Options
 

@@ -31,10 +31,16 @@ from modbus_connection import (
 )
 
 from .const import (
+    ALL_PROFILES,
     BASE_SUPPORTED_ENTITY_KEYS,
     CONTROL_SETTING_LIMITS,
     CONTROL_SETTING_REGISTERS,
+    DATA_HEALTH_ENTITY_KEY,
     DEFAULT_GATEWAY_DEVICE_ID,
+    ENTITY_DOMAIN_BY_KEY,
+    ENTITY_PROFILES,
+    EXTERNAL_INPUT_LIMITS,
+    EXTERNAL_INPUT_REGISTERS,
     FIXED_TIMEOUT,
     PROFILE_METADATA,
     REQUEST_GAP_SECONDS,
@@ -68,6 +74,10 @@ class MeltemConnectionError(MeltemModbusError):
     this one: a dead transport must reach the coordinator instead of looking
     like "no change".
     """
+
+
+class MeltemReadQuarantinedError(MeltemModbusError):
+    """Raised when a read is skipped because an earlier read is still quarantined."""
 
 
 # ---------------------------------------------------------------------------
@@ -373,40 +383,17 @@ async def detect_slave_details(unit: ModbusUnit) -> UnitProbeResult:
 #  Entity-key / plausibility helpers
 # ---------------------------------------------------------------------------
 
-# Units with any sensor suffix also report these temperatures.
-_SUFFIX_ENTITY_KEYS = frozenset({"outdoor_air_temperature", "extract_air_temperature"})
-
-_CAPABILITY_ENTITY_KEYS: dict[str, frozenset[str]] = {
-    "humidity": frozenset(
-        {
-            "supply_air_temperature",
-            "humidity_extract_air",
-            "humidity_supply_air",
-            "absolute_humidity_extract_air",
-            "absolute_humidity_supply_air",
-            "humidity_starting_point",
-            "humidity_min_level",
-            "humidity_max_level",
-        }
-    ),
-    "co2": frozenset({"co2_extract_air", "co2_starting_point", "co2_min_level", "co2_max_level"}),
-    # Supply-air CO2 shares the VOC profile's register block, see ENTITY_PROFILES.
-    "voc": frozenset({"co2_supply_air", "voc_extract_air", "voc_supply_air"}),
-}
-
 
 def supported_entity_keys_for_profile(profile: str) -> list[str]:
     """Return the supported entity keys implied by one selected profile."""
 
-    metadata = PROFILE_METADATA.get(profile)
-    capabilities = metadata.capabilities if metadata is not None else frozenset()
-
-    entity_keys = set(BASE_SUPPORTED_ENTITY_KEYS)
-    if capabilities:
-        entity_keys |= _SUFFIX_ENTITY_KEYS
-    for capability in capabilities:
-        entity_keys |= _CAPABILITY_ENTITY_KEYS.get(capability, frozenset())
-    return sorted(entity_keys)
+    if profile not in PROFILE_METADATA:
+        return sorted(BASE_SUPPORTED_ENTITY_KEYS)
+    return sorted(
+        key
+        for key in ENTITY_DOMAIN_BY_KEY
+        if key != DATA_HEALTH_ENTITY_KEY and profile in ENTITY_PROFILES.get(key, ALL_PROFILES)
+    )
 
 
 def is_plausible(key: str, value: int | None) -> bool:
@@ -416,15 +403,28 @@ def is_plausible(key: str, value: int | None) -> bool:
     return value is not None and low <= value <= high
 
 
+def _normalize_stepped_setting(limits: tuple[int, int, int], value: int) -> int:
+    min_val, max_val, step = limits
+    clamped = max(min_val, min(max_val, value))
+    return min_val + ((clamped - min_val + step // 2) // step) * step
+
+
 def normalize_control_setting(setting_key: str, value: int) -> int:
     """Clamp one control setting to its limits and round it to the register step."""
 
     limits = CONTROL_SETTING_LIMITS.get(setting_key)
     if setting_key not in CONTROL_SETTING_REGISTERS or limits is None:
         raise MeltemModbusError(f"Unsupported control setting {setting_key!r}")
-    min_val, max_val, step = limits
-    clamped = max(min_val, min(max_val, value))
-    return min_val + ((clamped - min_val + step // 2) // step) * step
+    return _normalize_stepped_setting(limits, value)
+
+
+def normalize_external_input_setting(setting_key: str, value: int) -> int:
+    """Clamp one external-input setting to its limits and round it to the register step."""
+
+    limits = EXTERNAL_INPUT_LIMITS.get(setting_key)
+    if setting_key not in EXTERNAL_INPUT_REGISTERS or limits is None:
+        raise MeltemModbusError(f"Unknown external input setting {setting_key!r}")
+    return _normalize_stepped_setting(limits, value)
 
 
 def derive_balanced_airflow(

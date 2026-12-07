@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import time
 from unittest.mock import patch
 
@@ -101,7 +102,7 @@ async def test_real_rtu_tcp_client_reuses_connection_and_obeys_pacing(
     assert connections == 1
     assert not errors
     assert [int.from_bytes(request[2:4], "big") for request in requests] == [100, 200, 300]
-    assert all(later - earlier >= 0.24 for earlier, later in zip(received_at, received_at[1:]))
+    assert all(later - earlier >= 0.24 for earlier, later in itertools.pairwise(received_at))
 
 
 @pytest.mark.parametrize("setup", [True, False])

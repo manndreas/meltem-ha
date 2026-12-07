@@ -1,6 +1,71 @@
 # Changelog
 
-## 5.1.0
+## 6.0.0 - 2026-12-01
+
+### Breaking Changes (6.0.0)
+
+- **Breaking:** The optional external control input entities
+  (`external_input_level`, `external_input_on_delay`, `external_input_run_on`)
+  are now configurable `number` entities instead of read-only `sensor`
+  entities. Old `sensor` registry entries are removed automatically on startup;
+  update any dashboards or automations that referenced them to use the `number`
+  entities.
+
+### New Features (6.0.0)
+
+- **Ventilation service actions:** Add `meltem_ventilation.set_airflow` to set
+  supply and extract airflow directly in `m³/h` in a single command per unit,
+  and `meltem_ventilation.set_cross_ventilation` to run paired groups of units
+  in supply-only and extract-only cross ventilation with optional total-airflow
+  balancing and a frost-protection check.
+- **Heat recovery, heat loss, and dehumidification entities:** Add
+  **Dehumidification possible** and **Heat recovery efficiency** (`%`), plus
+  optional (disabled-by-default) **Heat recovery power** (`W`), **Recovered
+  heat energy** (`kWh`), **Heat loss power** (`W`), and **Lost heat energy**
+  (`kWh`, persisted across restarts for the Home Assistant Energy dashboard) on
+  `-F` and `-FC` profiles and matching gateway totals without extra Modbus
+  requests.
+- **Writable external control input settings:** Promote the optional external
+  control input airflow, switch-on delay, and run-on time (`42007..42009`) to
+  writable configuration `number` entities with step normalization and readback
+  confirmation.
+- **Reset diagnostic counters:** Add an optional gateway button to clear
+  persisted cumulative communication counters and start a new measurement
+  period without removing the integration entry.
+- **Interactive sensor repairs:** Missing-sensor repair notices can now update
+  the affected unit's model profile directly from **Settings -> Repairs**.
+- **Fan speed memory:** Directional fans now keep their last non-zero speed
+  across Home Assistant restarts and integration reloads.
+- **Network gateway tools:** The standalone scripts in `tools/` now connect to
+  `socket://HOST[:PORT]` (RTU over TCP) and `tcp://HOST[:PORT]` (Modbus
+  TCP/MBAP) endpoints in addition to local serial ports.
+
+### Fixes (6.0.0)
+
+- Avoid false unconfirmed command warnings and delayed threshold updates when
+  a command runs during a unit's five-second read recovery pause, and resume
+  normal polling immediately once a post-command readback answers during
+  gateway backoff.
+- Skip an extra readback attempt after a command already failed to open the
+  gateway connection, and mark airflow uncertain if a failed command's
+  readback was paused by read quarantine.
+- Redact serial device paths, network hostnames, and app setup codes from
+  **Read health** error attributes as well as System Health and diagnostics,
+  keep short network hostnames from mangling unrelated words in error
+  messages, and include per-unit write confirmation details in the diagnostics
+  download.
+- Update remaining serial-only error and options messages for network gateway
+  connections across all translations.
+- Fix the simulated Modbus TCP/MBAP mock bridge when listening on wildcard
+  addresses (`0.0.0.0` / `::`), preserve late-reply fault injection across
+  bridged MBAP requests, and guard `tools/` against writes to the gateway,
+  broadcast address, or unit bus-configuration registers.
+
+### Other Changes (6.0.0)
+
+- Document user-reported operation on `M-WRG-S` and `M-WRG-S/Z-T-F` units.
+
+## 5.1.0 - 2026-11-05
 
 ### New Features (5.1.0)
 
@@ -11,24 +76,9 @@
 ### Improvements (5.1.0)
 
 - Extend the local mock gateway with an optional MBAP-to-RTU bridge for
-  software testing. With `--mbap-bridge-exceptions`, it answers like most real
-  bridges with exception `0x0A` or `0x0B` when the gateway side is unreachable
-  or silent.
-- The README shows which type plate belongs to which profile, for example
-  `M-WRG-S/Z-T-F` → `M-WRG-S (-F)`.
+  software testing.
 
-### Fixes (5.1.0)
-
-- `-F` and `-FC` units read only the registers of their fitted sensors again,
-  as before 5.0.0. An `M-WRG-S/Z-T-F` refused the combined read of 5.0.0,
-  which left all of its temperature and humidity sensors unavailable. The
-  `O/VOC-AUL` profile still reads its sensors together and now reads the
-  supply air temperature separately.
-- Temperatures stay available when only the humidity, CO2, or VOC values of a
-  unit cannot be read. **Read health** and the diagnostics download show those
-  values as a separate `air_quality` group.
-
-## 5.0.0
+## 5.0.0 - 2026-11-04
 
 ### Breaking Changes (5.0.0)
 
@@ -110,7 +160,7 @@
 - The diagnostics download format has changed and now includes more unit and
   operating-mode details.
 
-## 4.6.1
+## 4.6.1 - 2026-10-22
 
 ### New Features (4.6.1)
 
@@ -126,7 +176,7 @@
 - Keep successful unit updates when optional gateway diagnostics return an
   invalid value, and improve recovery from invalid communication responses.
 
-## 4.6.0
+## 4.6.0 - 2026-10-21
 
 ### Improvements (4.6.0)
 
@@ -134,7 +184,7 @@
   match the listed units to their physical labels.
 - Improve how Home Assistant identifies units without losing existing details.
 
-## 4.5.1
+## 4.5.1 - 2026-10-21
 
 ### Improvements (4.5.1)
 
@@ -142,7 +192,7 @@
 - Show RF load with two decimal places, and mean response time and successful
   Modbus requests with no decimal places.
 
-## 4.5.0
+## 4.5.0 - 2026-10-21
 
 ### Requirements (4.5.0)
 
@@ -187,7 +237,7 @@
 - Add the gateway MAC address to its Home Assistant device information and
   update diagnostic labels, icons, and documentation.
 
-## 4.4.0
+## 4.4.0 - 2026-10-21
 
 ### New Features (4.4.0)
 
@@ -207,7 +257,7 @@
 Some of these diagnostics were removed or renamed in 4.5.0; see its migration
 notes above.
 
-## 4.3.1
+## 4.3.1 - 2026-10-17
 
 ### Documentation (4.3.1)
 
@@ -218,7 +268,7 @@ notes above.
 
 - Add automation examples for scheduled quick modes and Read health alerts.
 
-## 4.3.0
+## 4.3.0 - 2026-10-16
 
 ### Fixes (4.3.0)
 
@@ -244,7 +294,7 @@ notes above.
   recovery from connection and setup failures.
 - Show clearer, translated messages for gateway connection and command errors.
 
-## 4.2.0
+## 4.2.0 - 2026-10-16
 
 ### Fixes (4.2.0)
 
@@ -254,7 +304,7 @@ notes above.
 - Report unit outages and recoveries more consistently and reduce repeated
   messages in the logs.
 
-## 4.1.1
+## 4.1.1 - 2026-10-14
 
 ### Improvements (4.1.1)
 
@@ -274,7 +324,7 @@ notes above.
 - Expand the documentation for controls, updates, automations, filter changes,
   and removing the integration.
 
-## 4.1.0
+## 4.1.0 - 2026-10-09
 
 ### Improvements (4.1.0)
 
@@ -292,7 +342,7 @@ notes above.
 
 - Clear previous read-health errors when operating-mode status reads succeed.
 
-## 4.0.1
+## 4.0.1 - 2026-10-08
 
 ### Improvements (4.0.1)
 
@@ -307,7 +357,7 @@ notes above.
 - Clear an outdated intensive-ventilation read error when the shorter
   operating-mode read succeeds but intensive status is unavailable.
 
-## 4.0.0
+## 4.0.0 - 2026-10-03
 
 ### Requirements (4.0.0)
 
@@ -363,7 +413,7 @@ notes above.
 - Fix request-rate limits below one second, reloads after writes, and quick-mode
   feedback after a restart during intensive ventilation.
 
-## 3.1.0
+## 3.1.0 - 2026-09-30
 
 ### New Features (3.1.0)
 
@@ -373,19 +423,19 @@ notes above.
 
 - Prevent an error after repeated failures to read optional device information.
 
-## 3.0.2
+## 3.0.2 - 2026-08-18
 
 ### Improvements (3.0.2)
 
 - Update the airflow and operating-hours icons.
 
-## 3.0.1
+## 3.0.1 - 2026-08-18
 
 ### Compatibility (3.0.1)
 
 - Allow an earlier version of the Modbus library to be installed.
 
-## 3.0.0
+## 3.0.0 - 2026-08-07
 
 ### Migration
 
@@ -468,7 +518,7 @@ first start after the update.
 - Avoid adding the same gateway twice through automatic and manual discovery.
 - Include English translations for the integration's entities and setup.
 
-## 2.0.0
+## 2.0.0 - 2026-04-01
 
 ### New Features (2.0.0)
 
@@ -498,14 +548,14 @@ first start after the update.
 Airflow and intensive-ventilation controls changed again in 3.0.0; see its
 migration notes above.
 
-## 1.1.0
+## 1.1.0 - 2026-04-01
 
 ### Improvements (1.1.0)
 
 - Reduce gateway traffic by combining sensor readings and avoid unnecessary
   Home Assistant updates when values have not changed.
 
-## 1.0.0 - Initial version
+## 1.0.0 - 2026-03-16 (Initial version)
 
 ### Features (1.0.0)
 

@@ -45,16 +45,16 @@ Those tests are skipped on Windows.
 Run tests, formatting, lint, and the type check with:
 
 ```bash
-pytest
+pytest -n auto --dist worksteal
 ruff format --check custom_components tests tools
 ruff check custom_components tests tools
 mypy
 ```
 
-CI runs the tests as `pytest --cov --cov-report=term`, which fails below the
-coverage threshold configured in `pyproject.toml`. CI also runs Pyright on
-`custom_components`, `tests` and `tools`, Markdownlint, hassfest, and the HACS
-validation.
+CI runs the tests as `pytest -n auto --dist worksteal --cov --cov-report=term`,
+which fails below the coverage threshold configured in `pyproject.toml`. CI
+also runs Pyright on `custom_components`, `tests` and `tools`, Markdownlint,
+hassfest, and the HACS validation.
 
 Useful focused test runs:
 
@@ -77,24 +77,26 @@ pytest tests/components/meltem_ventilation/test_snapshots.py --snapshot-update
 
 ### Running the tests on Windows
 
-The Home Assistant test harness assumes a POSIX host. Two extra steps are
-needed, both local to your virtual environment and not part of the repository:
+The Home Assistant test harness assumes a POSIX host. The test suite handles
+both Windows incompatibilities automatically without modifying your virtual
+environment:
 
 - Home Assistant imports the POSIX-only modules `fcntl` and `resource` during
-  startup. Create `.venv/Lib/site-packages/fcntl.py` and
-  `.venv/Lib/site-packages/resource.py` as small shims exposing the names that
-  are actually used (`flock` and the `LOCK_*` constants for `fcntl`,
-  `getrlimit`, `setrlimit` and `RLIMIT_NOFILE` for `resource`).
+  startup. `tests/components/meltem_ventilation/_windows_shims.py` (loaded
+  early via `pyproject.toml`) registers minimal in-memory shims on `win32`
+  before `pytest-homeassistant` imports Home Assistant.
 - `pytest-socket` blocks `socket.socketpair()` on Windows because it is
   implemented through a real loopback connection. The integration's
-  `tests/components/meltem_ventilation/conftest.py` already
-  contains a narrow workaround for this; it only re-enables `socketpair` and
-  still blocks outbound sockets, so do not widen it.
+  `tests/components/meltem_ventilation/conftest.py` contains a narrow
+  workaround that only re-enables `socketpair` and still blocks outbound
+  sockets, so do not widen it.
 
 ## Working with a real gateway
 
-The scripts in `tools/` talk to a gateway on a local serial port without Home
-Assistant. Run them as modules from the repository root:
+The scripts in `tools/` talk to a gateway on a local serial port or over a
+network endpoint (`socket://HOST[:PORT]` for RTU over TCP, `tcp://HOST[:PORT]`
+for Modbus TCP/MBAP) without Home Assistant. Run them as modules from the
+repository root:
 
 ```bash
 python -m tools.raw_requests --help

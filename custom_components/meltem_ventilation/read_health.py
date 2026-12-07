@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import time
-from typing import NamedTuple
+from collections.abc import Callable
+from typing import NamedTuple, cast
 
 from homeassistant.util import dt as dt_util
 
@@ -230,7 +231,11 @@ def data_health_stale(
 
 
 def data_health_attributes(
-    room: RoomConfig, state: RoomState, write_attributes: dict[str, object]
+    room: RoomConfig,
+    state: RoomState,
+    write_attributes: dict[str, object],
+    *,
+    redact_error: Callable[[str | None], str | None] | None = None,
 ) -> dict[str, dict[str, object]]:
     """Return per-group read health and write outcomes for one room."""
 
@@ -239,14 +244,28 @@ def data_health_attributes(
         if not room.supports_any(entity_keys):
             continue
         health = state.read_health_for(group_key)
+        last_error = health.last_error if redact_error is None else redact_error(health.last_error)
         attributes[group_key] = {
             "last_attempt": health.last_attempt.isoformat() if health.last_attempt else None,
             "last_successful_read": health.last_successful_read.isoformat()
             if health.last_successful_read
             else None,
             "consecutive_failures": health.consecutive_failures,
-            "last_error": health.last_error,
+            "last_error": last_error,
             "stale": group_stale(state, group_key),
         }
-    attributes["writes"] = write_attributes
+    if redact_error is None:
+        attributes["writes"] = write_attributes
+    else:
+        attributes["writes"] = {
+            write_key: (
+                {
+                    **details,
+                    "last_error": redact_error(cast(str | None, details.get("last_error"))),
+                }
+                if isinstance(details, dict)
+                else details
+            )
+            for write_key, details in write_attributes.items()
+        }
     return attributes

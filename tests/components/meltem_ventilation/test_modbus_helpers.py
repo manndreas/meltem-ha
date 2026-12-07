@@ -561,5 +561,7 @@ class TestSupportedEntityKeysForProfile:
         keys = set(supported_entity_keys_for_profile("ii_plain"))
 
         assert keys == BASE_SUPPORTED_ENTITY_KEYS
+        assert "operation_mode" not in keys
         assert "outdoor_air_temperature" not in keys
         assert "extract_air_temperature" not in keys
+        assert "operation_mode" in supported_entity_keys_for_profile("ii_f")

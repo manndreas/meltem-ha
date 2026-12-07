@@ -24,14 +24,14 @@
           "connection_type": "Tipo de ligação",
           "port": "Porta série",
           "host": "Nome de anfitrião ou endereço IP do endpoint",
-          "network_port": "Porta da ponte RTU sobre TCP",
+          "network_port": "Porta TCP da ponte de rede",
           "modbus_tcp_port": "Porta Modbus TCP"
         },
         "data_description": {
           "connection_type": "Escolha a ligação utilizada para aceder ao gateway.",
           "port": "Caminho do dispositivo para a ligação série USB.",
           "host": "Nome de anfitrião ou endereço IP da ponte ou do endpoint Modbus TCP.",
-          "network_port": "Porta TCP da ponte de RTU em bruto sobre TCP (predefinição: 5020).",
+          "network_port": "Porta TCP da ponte de rede.",
           "modbus_tcp_port": "Porta TCP do endpoint Modbus TCP/MBAP (predefinição: 502)."
         }
       },
@@ -42,14 +42,14 @@
           "connection_type": "Tipo de ligação",
           "port": "Porta série",
           "host": "Nome de anfitrião ou endereço IP do endpoint",
-          "network_port": "Porta da ponte RTU sobre TCP",
+          "network_port": "Porta TCP da ponte de rede",
           "modbus_tcp_port": "Porta Modbus TCP"
         },
         "data_description": {
           "connection_type": "Escolha a ligação utilizada para aceder ao gateway.",
           "port": "Caminho do dispositivo para a ligação série USB.",
           "host": "Nome de anfitrião ou endereço IP da ponte ou do endpoint Modbus TCP.",
-          "network_port": "Porta TCP da ponte de RTU em bruto sobre TCP (predefinição: 5020).",
+          "network_port": "Porta TCP da ponte de rede.",
           "modbus_tcp_port": "Porta TCP do endpoint Modbus TCP/MBAP (predefinição: 502)."
         }
       },
@@ -137,7 +137,7 @@
       },
       "edit_request_rate": {
         "title": "Alterar a taxa de pedidos",
-        "description": "Defina o limite partilhado de pedidos de leitura Modbus para todas as unidades configuradas. O arranque das tarefas de consulta também está limitado a esta taxa; uma tarefa pode conter vários pedidos de leitura. As repetições e as leituras após uma escrita contam para o limite de pedidos. Para alterar a porta série, reconfigure a integração.",
+        "description": "Defina o limite partilhado de pedidos de leitura Modbus para todas as unidades configuradas. O arranque das tarefas de consulta também está limitado a esta taxa; uma tarefa pode conter vários pedidos de leitura. As repetições e as leituras após uma escrita contam para o limite de pedidos. Para alterar a ligação ao gateway, reconfigure a integração.",
         "data": {
           "max_requests_per_second": "Máximo de pedidos por segundo"
         },
@@ -261,14 +261,20 @@
       "absolute_humidity_supply_air": {
         "name": "Humidade absoluta do ar de insuflação"
       },
-      "external_input_level": {
-        "name": "Caudal de ar da entrada de comando externa"
+      "heat_recovery_efficiency": {
+        "name": "Eficiência de recuperação de calor"
       },
-      "external_input_on_delay": {
-        "name": "Atraso de ligação da entrada de comando externa"
+      "heat_recovery_power": {
+        "name": "Potência de recuperação de calor"
       },
-      "external_input_run_on": {
-        "name": "Tempo de funcionamento residual da entrada de comando externa"
+      "heat_recovery_energy": {
+        "name": "Energia térmica recuperada"
+      },
+      "heat_loss_power": {
+        "name": "Potência de perda de calor"
+      },
+      "heat_loss_energy": {
+        "name": "Energia térmica perdida"
       },
       "voc_extract_air": {
         "name": "COV do ar de extração"
@@ -345,6 +351,18 @@
       "gateway_airflow_delta": {
         "name": "Diferença total de caudal de ar"
       },
+      "gateway_heat_recovery_power": {
+        "name": "Potência total de recuperação de calor"
+      },
+      "gateway_heat_recovery_energy": {
+        "name": "Energia térmica recuperada total"
+      },
+      "gateway_heat_loss_power": {
+        "name": "Potência total de perda de calor"
+      },
+      "gateway_heat_loss_energy": {
+        "name": "Energia térmica perdida total"
+      },
       "gateway_uptime": {
         "name": "Tempo de atividade"
       },
@@ -383,6 +401,9 @@
       "filter_change_due": {
         "name": "Substituição do filtro necessária"
       },
+      "dehumidification_possible": {
+        "name": "Desumidificação possível"
+      },
       "rf_comm_status": {
         "name": "Estado da comunicação RF"
       },
@@ -400,6 +421,11 @@
       },
       "connectivity": {
         "name": "Acessível"
+      }
+    },
+    "button": {
+      "gateway_reset_diagnostics": {
+        "name": "Repor contadores de diagnóstico"
       }
     },
     "switch": {
@@ -425,6 +451,15 @@
       },
       "co2_max_level": {
         "name": "Nível máximo de CO2"
+      },
+      "external_input_level": {
+        "name": "Caudal de ar da entrada de comando externa"
+      },
+      "external_input_on_delay": {
+        "name": "Atraso de ligação da entrada de comando externa"
+      },
+      "external_input_run_on": {
+        "name": "Tempo de funcionamento residual da entrada de comando externa"
       }
     },
     "fan": {
@@ -468,6 +503,44 @@
       "stale_read_groups": "Grupos de leitura desatualizados"
     }
   },
+  "services": {
+    "set_airflow": {
+      "name": "Definir caudal de ar",
+      "description": "Define o caudal de insuflação e extração em m³/h para uma ou mais unidades Meltem num único comando.",
+      "fields": {
+        "supply_airflow": {
+          "name": "Caudal de insuflação",
+          "description": "Caudal pretendido de insuflação em m³/h (0 desliga a insuflação)."
+        },
+        "extract_airflow": {
+          "name": "Caudal de extração",
+          "description": "Caudal pretendido de extração em m³/h (0 desliga a extração)."
+        }
+      }
+    },
+    "set_cross_ventilation": {
+      "name": "Definir ventilação cruzada",
+      "description": "Coloca um grupo de unidades Meltem apenas em insuflação e outro apenas em extração para ventilação cruzada.",
+      "fields": {
+        "supply_devices": {
+          "name": "Unidades de insuflação",
+          "description": "Unidades Meltem que introduzem ar exterior no edifício."
+        },
+        "extract_devices": {
+          "name": "Unidades de extração",
+          "description": "Unidades Meltem que extraem ar interior do edifício."
+        },
+        "airflow": {
+          "name": "Caudal de ar",
+          "description": "Caudal pretendido em m³/h por unidade do grupo maior (ou por unidade sem equilíbrio)."
+        },
+        "balance_airflow": {
+          "name": "Equilibrar caudal total",
+          "description": "Distribui o caudal entre as unidades de insuflação e extração para igualar os caudais totais."
+        }
+      }
+    }
+  },
   "exceptions": {
     "write_failed": {
       "message": "Não foi possível enviar o comando para {unit}. Consulte o registo do Home Assistant para obter mais detalhes."
@@ -481,6 +554,21 @@
     "control_level_range": {
       "message": "O nível mínimo ({minimum} %) de {unit} não pode ser superior ao respetivo nível máximo ({maximum} %)."
     },
+    "no_valid_units": {
+      "message": "Selecione pelo menos uma unidade de ventilação Meltem carregada."
+    },
+    "invalid_unit_device": {
+      "message": "{device} não é uma unidade de ventilação Meltem carregada."
+    },
+    "airflow_out_of_range": {
+      "message": "O caudal {value} m³/h para {unit} deve estar entre {minimum} e {maximum} m³/h."
+    },
+    "overlapping_cross_ventilation_units": {
+      "message": "{unit} não pode ser selecionada simultaneamente como unidade de insuflação e de extração."
+    },
+    "cross_ventilation_frost_protection": {
+      "message": "Não é possível iniciar a ventilação cruzada enquanto a proteção antigelo estiver ativa em {unit}."
+    },
     "gateway_unavailable": {
       "message": "Não foi possível ligar ao gateway Meltem através de {port}. Verifique a ligação e, no caso do USB, as permissões de acesso."
     },
@@ -488,25 +576,129 @@
       "message": "A ligação ao gateway já está em utilização com definições diferentes."
     },
     "gateway_communication_failed": {
-      "message": "A comunicação com o gateway Meltem falhou. Verifique a ligação USB e a porta série."
+      "message": "A comunicação com o gateway Meltem falhou. Verifique a ligação ao gateway."
     }
   },
   "issues": {
     "missing_humidity_extract_air": {
       "title": "{unit}: a humidade do ar de extração não é comunicada",
-      "description": "O perfil {profile} de {unit} inclui um sensor de humidade do ar de extração, mas a unidade continua a comunicar que não há nenhuma leitura disponível, pelo que o sensor mostra «desconhecido».\n\nVerifique se o perfil selecionado para a unidade corresponde à respetiva placa de características e, se não corresponder, reconfigure a unidade. Se o perfil estiver correto, o sensor pode estar avariado. Esta mensagem desaparece assim que a unidade voltar a comunicar um valor."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Alterar o perfil de {unit}",
+            "description": "O perfil {profile} de {unit} inclui um sensor de humidade do ar de extração, mas a unidade continua a comunicar que não há nenhuma leitura disponível, pelo que o sensor mostra «desconhecido».\n\nVerifique a placa de características da unidade e selecione abaixo o perfil correspondente; a integração será recarregada em seguida. Se {profile} já corresponder à placa, feche esta janela: o sensor pode estar avariado e este aviso desaparecerá assim que a unidade voltar a comunicar um valor.",
+            "data": {
+              "profile": "Perfil"
+            },
+            "data_description": {
+              "profile": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Família de modelo diferente",
+            "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "data": {
+              "action": "Como pretende continuar?"
+            },
+            "data_description": {
+              "action": "Volte à seleção de perfis ou continue com os perfis selecionados."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Esta unidade já não está configurada."
+        }
+      }
     },
     "missing_humidity_supply_air": {
       "title": "{unit}: a humidade do ar de insuflação não é comunicada",
-      "description": "O perfil {profile} de {unit} inclui um sensor de humidade do ar de insuflação, mas a unidade continua a comunicar que não há nenhuma leitura disponível, pelo que o sensor mostra «desconhecido».\n\nVerifique se o perfil selecionado para a unidade corresponde à respetiva placa de características e, se não corresponder, reconfigure a unidade. Se o perfil estiver correto, o sensor pode estar avariado. Esta mensagem desaparece assim que a unidade voltar a comunicar um valor."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Alterar o perfil de {unit}",
+            "description": "O perfil {profile} de {unit} inclui um sensor de humidade do ar de insuflação, mas a unidade continua a comunicar que não há nenhuma leitura disponível, pelo que o sensor mostra «desconhecido».\n\nVerifique a placa de características da unidade e selecione abaixo o perfil correspondente; a integração será recarregada em seguida. Se {profile} já corresponder à placa, feche esta janela: o sensor pode estar avariado e este aviso desaparecerá assim que a unidade voltar a comunicar um valor.",
+            "data": {
+              "profile": "Perfil"
+            },
+            "data_description": {
+              "profile": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Família de modelo diferente",
+            "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "data": {
+              "action": "Como pretende continuar?"
+            },
+            "data_description": {
+              "action": "Volte à seleção de perfis ou continue com os perfis selecionados."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Esta unidade já não está configurada."
+        }
+      }
     },
     "missing_co2_extract_air": {
       "title": "{unit}: o CO2 do ar de extração não é comunicado",
-      "description": "O perfil {profile} de {unit} inclui um sensor de CO2 do ar de extração, mas a unidade continua a comunicar que não há nenhuma leitura disponível, pelo que o sensor mostra «desconhecido».\n\nVerifique se o perfil selecionado para a unidade corresponde à respetiva placa de características e, se não corresponder, reconfigure a unidade. Se o perfil estiver correto, o sensor pode estar avariado. Esta mensagem desaparece assim que a unidade voltar a comunicar um valor."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Alterar o perfil de {unit}",
+            "description": "O perfil {profile} de {unit} inclui um sensor de CO2 do ar de extração, mas a unidade continua a comunicar que não há nenhuma leitura disponível, pelo que o sensor mostra «desconhecido».\n\nVerifique a placa de características da unidade e selecione abaixo o perfil correspondente; a integração será recarregada em seguida. Se {profile} já corresponder à placa, feche esta janela: o sensor pode estar avariado e este aviso desaparecerá assim que a unidade voltar a comunicar um valor.",
+            "data": {
+              "profile": "Perfil"
+            },
+            "data_description": {
+              "profile": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Família de modelo diferente",
+            "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "data": {
+              "action": "Como pretende continuar?"
+            },
+            "data_description": {
+              "action": "Volte à seleção de perfis ou continue com os perfis selecionados."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Esta unidade já não está configurada."
+        }
+      }
     },
     "missing_voc_supply_air": {
       "title": "{unit}: os COV do ar de insuflação não são comunicados",
-      "description": "O perfil {profile} de {unit} inclui um sensor de COV do ar de insuflação, mas a unidade continua a comunicar que não há nenhuma leitura disponível, pelo que o sensor mostra «desconhecido».\n\nVerifique se o perfil selecionado para a unidade corresponde à respetiva placa de características e, se não corresponder, reconfigure a unidade. Se o perfil estiver correto, o sensor pode estar avariado. Esta mensagem desaparece assim que a unidade voltar a comunicar um valor."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Alterar o perfil de {unit}",
+            "description": "O perfil {profile} de {unit} inclui um sensor de COV do ar de insuflação, mas a unidade continua a comunicar que não há nenhuma leitura disponível, pelo que o sensor mostra «desconhecido».\n\nVerifique a placa de características da unidade e selecione abaixo o perfil correspondente; a integração será recarregada em seguida. Se {profile} já corresponder à placa, feche esta janela: o sensor pode estar avariado e este aviso desaparecerá assim que a unidade voltar a comunicar um valor.",
+            "data": {
+              "profile": "Perfil"
+            },
+            "data_description": {
+              "profile": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Família de modelo diferente",
+            "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "data": {
+              "action": "Como pretende continuar?"
+            },
+            "data_description": {
+              "action": "Volte à seleção de perfis ou continue com os perfis selecionados."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Esta unidade já não está configurada."
+        }
+      }
     },
     "new_units_found": {
       "title": "O gateway Meltem comunica unidades que não estão configuradas",

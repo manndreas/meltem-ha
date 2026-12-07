@@ -31,6 +31,7 @@ from .models import (
 from .read_health import group_fresh
 
 CONTROL_SETTING_WRITE_PREFIX = "control_setting:"
+EXTERNAL_INPUT_WRITE_PREFIX = "external_input:"
 
 _BASE_MODE_WRITES = frozenset({"airflow_levels", "operation_mode", "preset_mode"})
 _FLOW_CONTROL_WRITES = _BASE_MODE_WRITES | {"intensive"}
@@ -240,6 +241,18 @@ class WriteConfirmations:
             return False
         return self.set_status(room_key, write_key, "unconfirmed", error=error)
 
+    def confirm_external_input(self, room_key: str, setting_key: str, actual: int) -> bool:
+        """Judge an external-input write by an on-demand readback; return whether it changed."""
+
+        write_key = f"{EXTERNAL_INPUT_WRITE_PREFIX}{setting_key}"
+        confirmation = self.by_room.get(room_key, {}).get(write_key)
+        if confirmation is None or confirmation.status in _FINAL_STATUSES:
+            return False
+        status: WriteStatus = "confirmed" if confirmation.expected_value == actual else "mismatch"
+        if confirmation.status == status and confirmation.actual_value == actual:
+            return False
+        return self.set_status(room_key, write_key, status, actual_value=actual)
+
     def confirm(self, states: Mapping[str, RoomState]) -> bool:
         """Judge pending writes by the latest readbacks; return whether any changed."""
 
@@ -356,7 +369,7 @@ def _checked_confirmation(
 ) -> WriteConfirmation | None:
     """Return the new outcome of one write after a readback, or ``None`` if unchanged."""
 
-    if confirmation.status in _FINAL_STATUSES:
+    if confirmation.status in _FINAL_STATUSES or write_key.startswith(EXTERNAL_INPUT_WRITE_PREFIX):
         return None
     read_health = state.read_health_for(write_group(write_key))
     # Unchanged health means no read happened since the write.

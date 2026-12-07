@@ -11,12 +11,14 @@ mode with separate supply and extract targets.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.fan import FanEntity
 from homeassistant.components.fan.const import FanEntityFeature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util.percentage import (
     percentage_to_ranged_value,
     ranged_value_to_percentage,
@@ -26,6 +28,7 @@ from homeassistant.util.scaling import int_states_in_range
 from .const import (
     DIRECTION_EXTRACT,
     DIRECTION_SUPPLY,
+    LEVEL_SOURCE_PENDING,
     LEVEL_WRITE_FALLBACK_BALANCED,
     profile_max_airflow,
 )
@@ -58,7 +61,17 @@ async def async_setup_entry(
     )
 
 
-class MeltemDirectionalFanEntity(MeltemEntity, FanEntity):
+@dataclass(frozen=True, slots=True)
+class _FanExtraStoredData(ExtraStoredData):
+    """Persisted last non-zero fan speed across restarts and reloads."""
+
+    last_on_percentage: int | None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"last_on_percentage": self.last_on_percentage}
+
+
+class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
     """Airflow target for one direction of a Meltem unit."""
 
     _requires_fresh_read_group = False
@@ -79,6 +92,37 @@ class MeltemDirectionalFanEntity(MeltemEntity, FanEntity):
         self._level_range = (1, profile_max_airflow(room.profile))
         # One step per m3/h, so the slider cannot land between device values.
         self._attr_speed_count = int_states_in_range(self._level_range)
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData | None:
+        if self._last_on_percentage is None:
+            return None
+        return _FanExtraStoredData(self._last_on_percentage)
+
+    def _remember_current_speed(self) -> None:
+        state = self.room_state
+        if (
+            state.intensive_active
+            and state.operation_mode is None
+            and self.coordinator.level_source(self.room.key) != LEVEL_SOURCE_PENDING
+        ):
+            return
+        if (percentage := self.percentage) is not None and percentage > 0:
+            self._last_on_percentage = percentage
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._remember_current_speed()
+        if self._last_on_percentage is not None:
+            return
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            restored = extra.as_dict().get("last_on_percentage")
+            if (
+                isinstance(restored, int)
+                and not isinstance(restored, bool)
+                and 1 <= restored <= 100
+            ):
+                self._last_on_percentage = restored
 
     @property
     def is_on(self) -> bool | None:
@@ -143,8 +187,8 @@ class MeltemDirectionalFanEntity(MeltemEntity, FanEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        if self.coordinator.room_updated(self.room.key) and (percentage := self.percentage):
-            self._last_on_percentage = percentage
+        if self.coordinator.room_updated(self.room.key):
+            self._remember_current_speed()
         super()._handle_coordinator_update()
 
     def _directional_levels(self) -> tuple[int | None, int | None]:

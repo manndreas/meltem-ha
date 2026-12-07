@@ -18,6 +18,7 @@ from pymodbus.client import ModbusSerialClient
 class _StubPlatform(StrEnum):
     SENSOR = "sensor"
     BINARY_SENSOR = "binary_sensor"
+    BUTTON = "button"
     FAN = "fan"
     NUMBER = "number"
     SELECT = "select"

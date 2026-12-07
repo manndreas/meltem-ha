@@ -9,13 +9,13 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal, NamedTuple
-
-from homeassistant.config_entries import ConfigEntry
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
 from .const import READ_FAILURE_THRESHOLD
 
 if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+
     from .coordinator import MeltemDataUpdateCoordinator
 
 # A mode or preset name, a level, a flag, or a supply/extract level pair.
@@ -265,10 +265,8 @@ class RefreshPlan:
             groups.extend(("flow", "flow_control", "intensive"))
         if self.refresh_status:
             groups.append("status")
-        if self.refresh_temperatures:
+        if self.refresh_temperatures or self.refresh_environment:
             groups.append("temperature")
-        if self.refresh_environment:
-            groups.append("air_quality")
         if self.refresh_filter_change_due or self.refresh_filter_days:
             groups.append("filter")
         if self.refresh_operating_hours:
@@ -296,3 +294,65 @@ class MeltemRuntimeData:
 
 
 type MeltemIntegrationConfigEntry = ConfigEntry[MeltemRuntimeData]
+
+
+class CoordinatorClient(Protocol):
+    """Runtime Modbus client contract consumed by the coordinator."""
+
+    async def async_disconnect_gateway(self) -> None: ...
+
+    async def async_read_gateway_uptime(self) -> int: ...
+
+    async def async_read_gateway_mac(self) -> str: ...
+
+    async def async_read_gateway_utc_clock(self) -> int: ...
+
+    async def async_read_gateway_node_count(self) -> int: ...
+
+    async def async_read_gateway_rf_statistics(self) -> GatewayRfStatistics: ...
+
+    async def async_read_room_app_setup_code(self, room: RoomConfig) -> str | None: ...
+
+    async def async_read_external_input_setting(self, room: RoomConfig, key: str) -> int: ...
+
+    async def async_write_external_input_setting(
+        self, room: RoomConfig, key: str, value: int
+    ) -> int: ...
+
+    def seconds_since_successful_read(self, slave: int) -> float | None: ...
+
+    def transport_diagnostics(self) -> dict[str, float | int | None]: ...
+
+    async def discover_gateway_units(
+        self, start: int, end: int, *, strict: bool = False
+    ) -> list[int]: ...
+
+    async def probe_slave_details(self, slave: int) -> UnitProbeResult: ...
+
+    async def read_room(
+        self, room: RoomConfig, previous_state: RoomState, refresh_plan: RefreshPlan
+    ) -> RoomRead: ...
+
+    async def read_balanced_target_readback(self, room: RoomConfig) -> int | None: ...
+
+    async def write_level(self, room: RoomConfig, level: int) -> None: ...
+
+    async def write_unbalanced_levels(
+        self, room: RoomConfig, supply_level: int, extract_level: int
+    ) -> None: ...
+
+    async def write_operating_mode(
+        self, room: RoomConfig, operation_mode: str, balanced_level: int, extract_level: int
+    ) -> None: ...
+
+    async def write_preset_mode(self, room: RoomConfig, preset_mode: str) -> None: ...
+
+    async def clear_intensive(self, room: RoomConfig) -> None: ...
+
+    async def write_control_setting(
+        self, room: RoomConfig, setting_key: str, value: int
+    ) -> int: ...
+
+    def update_request_rate(self, max_requests_per_second: float) -> None: ...
+
+    def shutdown(self) -> None: ...

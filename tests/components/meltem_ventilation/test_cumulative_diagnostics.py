@@ -131,3 +131,33 @@ def test_save_after_initial_delay_schedules_remaining_interval(monkeypatch) -> N
     clock.now = 120.0
     diagnostics.record_request("success")
     assert store.async_delay_save.call_count == 2
+
+
+async def test_reset_clears_persisted_counters_and_notifies_listeners(hass: HomeAssistant) -> None:
+    diagnostics = await CumulativeDiagnostics.async_create(hass, "reset_entry")
+    diagnostics.record_request("no_answer")
+    diagnostics.record_link_recycle()
+    diagnostics.record_read_failure("room", "flow")
+    diagnostics.record_write_issue("room", "airflow_levels", "failed")
+    notified = 0
+
+    def _listener() -> None:
+        nonlocal notified
+        notified += 1
+
+    remove = diagnostics.add_reset_listener(_listener)
+    await diagnostics.async_reset()
+    assert notified == 1
+    assert diagnostics.request_attempts == 0
+    assert diagnostics.request_failures == 0
+    assert diagnostics.link_recycles == 0
+    assert diagnostics.failed_read_groups == 0
+    assert diagnostics.write_issues == 0
+
+    restored = await CumulativeDiagnostics.async_create(hass, "reset_entry")
+    assert restored.request_attempts == 0
+    assert restored.request_failures == 0
+
+    remove()
+    await diagnostics.async_reset()
+    assert notified == 1

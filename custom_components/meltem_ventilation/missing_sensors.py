@@ -46,9 +46,10 @@ class MissingSensorIssues:
         still has stays until a reading decides about it.
         """
 
+        rooms_by_key = {room.key: room for room in rooms}
         expected = {
             self._issue_id((room.key, sensor)): (room.key, sensor)
-            for room in rooms
+            for room in rooms_by_key.values()
             for sensor in placeholder_sensors(room)
         }
         prefix = f"missing_sensor_{self._entry_id}_"
@@ -61,10 +62,13 @@ class MissingSensorIssues:
             elif issue.active:
                 self._raised.add(key)
                 self._missing_reads[key] = MISSING_SENSOR_ISSUE_AFTER_READS
+                if not issue.is_fixable:
+                    self._create_issue(rooms_by_key[key[0]], key[1])
 
     def record(self, room: RoomConfig, outcome: ReadJobOutcome) -> None:
         """Count placeholder readings and raise or clear the matching issues."""
 
+        registry = ir.async_get(self._hass)
         for sensor in outcome.sensor_values & PROFILE_SENSORS:
             key = (room.key, sensor)
             self._missing_reads.pop(key, None)
@@ -73,22 +77,37 @@ class MissingSensorIssues:
                 ir.async_delete_issue(self._hass, DOMAIN, self._issue_id(key))
         for sensor in outcome.missing_sensor_values & PROFILE_SENSORS:
             key = (room.key, sensor)
+            if (
+                key in self._raised
+                and registry.async_get_issue(DOMAIN, self._issue_id(key)) is None
+            ):
+                # Cleared externally (e.g. a repair flow finished without removing the sensor).
+                self._raised.discard(key)
+                self._missing_reads[key] = 0
             count = self._missing_reads[key] = self._missing_reads.get(key, 0) + 1
             if count >= MISSING_SENSOR_ISSUE_AFTER_READS and key not in self._raised:
                 self._raised.add(key)
-                ir.async_create_issue(
-                    self._hass,
-                    DOMAIN,
-                    self._issue_id(key),
-                    config_entry_id=self._entry_id,
-                    is_fixable=False,
-                    severity=ir.IssueSeverity.WARNING,
-                    translation_key=f"missing_{sensor}",
-                    translation_placeholders={
-                        "unit": self._unit_name(room),
-                        "profile": profile_label(room.profile),
-                    },
-                )
+                self._create_issue(room, sensor)
+
+    def _create_issue(self, room: RoomConfig, sensor: str) -> None:
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            self._issue_id((room.key, sensor)),
+            config_entry_id=self._entry_id,
+            data={
+                "entry_id": self._entry_id,
+                "room_key": room.key,
+                "sensor": sensor,
+            },
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=f"missing_{sensor}",
+            translation_placeholders={
+                "unit": self._unit_name(room),
+                "profile": profile_label(room.profile),
+            },
+        )
 
     def _issue_id(self, key: tuple[str, str]) -> str:
         room_key, sensor = key

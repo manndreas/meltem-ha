@@ -1,0 +1,319 @@
+"""Service actions for the Meltem Modbus integration."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any, Final
+
+import probatio as vol
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
+from homeassistant.helpers.typing import VolDictType
+
+from .const import DOMAIN, profile_max_airflow
+from .coordinator import MeltemDataUpdateCoordinator
+from .models import EMPTY_ROOM_STATE, MeltemIntegrationConfigEntry, RoomConfig
+
+SERVICE_SET_AIRFLOW: Final = "set_airflow"
+SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
+
+ATTR_SUPPLY_AIRFLOW: Final = "supply_airflow"
+ATTR_EXTRACT_AIRFLOW: Final = "extract_airflow"
+ATTR_SUPPLY_DEVICES: Final = "supply_devices"
+ATTR_EXTRACT_DEVICES: Final = "extract_devices"
+ATTR_AIRFLOW: Final = "airflow"
+ATTR_BALANCE_AIRFLOW: Final = "balance_airflow"
+
+
+def _coerce_int(value: Any) -> int:
+    if isinstance(value, bool):
+        raise vol.Invalid("Expected an integer airflow value")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, (float, str)):
+        try:
+            numeric = float(value)
+        except (ValueError, OverflowError) as err:
+            raise vol.Invalid("Expected an integer airflow value") from err
+        if math.isfinite(numeric) and numeric.is_integer():
+            return int(numeric)
+    raise vol.Invalid("Expected an integer airflow value")
+
+
+_SET_AIRFLOW_FIELDS: VolDictType = {
+    **cv.TARGET_SERVICE_FIELDS,
+    vol.Required(ATTR_SUPPLY_AIRFLOW): _coerce_int,
+    vol.Required(ATTR_EXTRACT_AIRFLOW): _coerce_int,
+}
+SET_AIRFLOW_SCHEMA: Final = vol.Schema(_SET_AIRFLOW_FIELDS)
+
+_SET_CROSS_VENTILATION_FIELDS: VolDictType = {
+    vol.Required(ATTR_SUPPLY_DEVICES): vol.All(cv.ensure_list, [cv.string]),
+    vol.Required(ATTR_EXTRACT_DEVICES): vol.All(cv.ensure_list, [cv.string]),
+    vol.Required(ATTR_AIRFLOW): _coerce_int,
+    vol.Optional(ATTR_BALANCE_AIRFLOW, default=True): cv.boolean,
+}
+SET_CROSS_VENTILATION_SCHEMA: Final = vol.Schema(_SET_CROSS_VENTILATION_FIELDS)
+
+
+@dataclass(slots=True, frozen=True)
+class _ResolvedUnit:
+    coordinator: MeltemDataUpdateCoordinator
+    room: RoomConfig
+    display_name: str
+
+
+def _loaded_coordinators(hass: HomeAssistant) -> dict[str, MeltemDataUpdateCoordinator]:
+    coordinators: dict[str, MeltemDataUpdateCoordinator] = {}
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state is not ConfigEntryState.LOADED:
+            continue
+        typed_entry: MeltemIntegrationConfigEntry = entry
+        runtime_data = getattr(typed_entry, "runtime_data", None)
+        if runtime_data is not None:
+            coordinators[entry.entry_id] = runtime_data.coordinator
+    return coordinators
+
+
+def _unit_for_device(
+    device: dr.DeviceEntry | dr.ChildDeviceEntry,
+    coordinators: dict[str, MeltemDataUpdateCoordinator],
+) -> _ResolvedUnit | None:
+    if device.config_entry_id is None:
+        return None
+    coordinator = coordinators.get(device.config_entry_id)
+    if coordinator is None:
+        return None
+    for id_domain, key in device.identifiers:
+        if id_domain != DOMAIN:
+            continue
+        room = coordinator.room_config(key)
+        if room is not None:
+            display_name = device.name_by_user or device.name or room.name
+            return _ResolvedUnit(coordinator=coordinator, room=room, display_name=display_name)
+    return None
+
+
+def _resolve_target_units(hass: HomeAssistant, call: ServiceCall) -> list[_ResolvedUnit]:
+    selection = TargetSelection(call.data)
+    if not selection.has_any_target:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_valid_units",
+        )
+
+    selected = async_extract_referenced_entity_ids(hass, selection)
+    excluded_devices = (
+        async_extract_referenced_entity_ids(
+            hass, selection.exclude, primary_entities_only=False
+        ).referenced_devices
+        if selection.exclude is not None
+        else set()
+    )
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    device_ids = set(selected.referenced_devices)
+    for entity_id in selected.referenced | selected.indirectly_referenced:
+        entry = ent_reg.async_get(entity_id)
+        if (
+            entry is not None
+            and entry.platform == DOMAIN
+            and entry.domain == Platform.FAN
+            and entry.device_id is not None
+            and entry.device_id not in excluded_devices
+        ):
+            device_ids.add(entry.device_id)
+
+    coordinators = _loaded_coordinators(hass)
+    resolved: dict[tuple[str, str], _ResolvedUnit] = {}
+    for device_id in device_ids:
+        device = dev_reg.async_get(device_id)
+        if device is None or device.config_entry_id is None:
+            continue
+        coordinator = coordinators.get(device.config_entry_id)
+        if coordinator is None:
+            continue
+        if (
+            device_id in selection.device_ids
+            and (DOMAIN, coordinator.entry_id) in device.identifiers
+        ):
+            for room in coordinator.rooms:
+                unit_dev = dev_reg.async_get_device_by_identifier(
+                    (DOMAIN, room.key), coordinator.entry_id
+                )
+                if unit_dev is not None and unit_dev.id in excluded_devices:
+                    continue
+                display_name = (
+                    (unit_dev.name_by_user or unit_dev.name or room.name)
+                    if unit_dev is not None
+                    else room.name
+                )
+                resolved[(coordinator.entry_id, room.key)] = _ResolvedUnit(
+                    coordinator=coordinator, room=room, display_name=display_name
+                )
+            continue
+        unit = _unit_for_device(device, coordinators)
+        if unit is not None:
+            resolved[(unit.coordinator.entry_id, unit.room.key)] = unit
+
+    if not resolved:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_valid_units",
+        )
+    return sorted(resolved.values(), key=lambda item: (item.coordinator.entry_id, item.room.slave))
+
+
+def _resolve_device_list(
+    hass: HomeAssistant,
+    device_ids: list[str],
+) -> list[_ResolvedUnit]:
+    if not device_ids:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_valid_units",
+        )
+
+    dev_reg = dr.async_get(hass)
+    coordinators = _loaded_coordinators(hass)
+    seen: set[tuple[str, str]] = set()
+    units: list[_ResolvedUnit] = []
+    for device_id in device_ids:
+        device = dev_reg.async_get(device_id)
+        unit = None if device is None else _unit_for_device(device, coordinators)
+        if unit is None:
+            label = (
+                device_id if device is None else (device.name_by_user or device.name or device_id)
+            )
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_unit_device",
+                translation_placeholders={"device": label},
+            )
+        identity = (unit.coordinator.entry_id, unit.room.key)
+        if identity not in seen:
+            seen.add(identity)
+            units.append(unit)
+    return units
+
+
+def _validate_airflow_range(
+    unit: _ResolvedUnit,
+    value: int,
+    *,
+    minimum: int,
+) -> None:
+    maximum = profile_max_airflow(unit.room.profile)
+    if not minimum <= value <= maximum:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="airflow_out_of_range",
+            translation_placeholders={
+                "unit": unit.display_name,
+                "minimum": str(minimum),
+                "maximum": str(maximum),
+                "value": str(value),
+            },
+        )
+
+
+def _distribute_airflow(total: int, count: int) -> list[int]:
+    """Split ``total`` across ``count`` units so their integer sum equals ``total``."""
+
+    base, remainder = divmod(total, count)
+    return [base + (1 if index < remainder else 0) for index in range(count)]
+
+
+async def _async_handle_set_airflow(hass: HomeAssistant, call: ServiceCall) -> None:
+    units = _resolve_target_units(hass, call)
+    supply_airflow: int = call.data[ATTR_SUPPLY_AIRFLOW]
+    extract_airflow: int = call.data[ATTR_EXTRACT_AIRFLOW]
+
+    for unit in units:
+        _validate_airflow_range(unit, supply_airflow, minimum=0)
+        _validate_airflow_range(unit, extract_airflow, minimum=0)
+
+    for unit in units:
+        await unit.coordinator.async_set_airflow(unit.room.key, supply_airflow, extract_airflow)
+
+
+async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: ServiceCall) -> None:
+    supply_units = _resolve_device_list(hass, call.data[ATTR_SUPPLY_DEVICES])
+    extract_units = _resolve_device_list(hass, call.data[ATTR_EXTRACT_DEVICES])
+    airflow: int = call.data[ATTR_AIRFLOW]
+    balance_airflow: bool = call.data[ATTR_BALANCE_AIRFLOW]
+
+    supply_identities = {(u.coordinator.entry_id, u.room.key) for u in supply_units}
+    for unit in extract_units:
+        if (unit.coordinator.entry_id, unit.room.key) in supply_identities:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="overlapping_cross_ventilation_units",
+                translation_placeholders={"unit": unit.display_name},
+            )
+
+    for unit in (*supply_units, *extract_units):
+        if airflow < 1:
+            _validate_airflow_range(unit, airflow, minimum=1)
+        state = unit.coordinator.safe_data.get(unit.room.key, EMPTY_ROOM_STATE)
+        if (
+            unit.coordinator.read_group_fresh(unit.room.key, "status")
+            and state.frost_protection_active is True
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="cross_ventilation_frost_protection",
+                translation_placeholders={"unit": unit.display_name},
+            )
+
+    if balance_airflow:
+        total_flow = max(len(supply_units), len(extract_units)) * airflow
+        supply_flows = _distribute_airflow(total_flow, len(supply_units))
+        extract_flows = _distribute_airflow(total_flow, len(extract_units))
+    else:
+        supply_flows = [airflow] * len(supply_units)
+        extract_flows = [airflow] * len(extract_units)
+
+    for unit, flow in (
+        *zip(supply_units, supply_flows, strict=True),
+        *zip(extract_units, extract_flows, strict=True),
+    ):
+        _validate_airflow_range(unit, flow, minimum=1)
+
+    for unit, flow in zip(supply_units, supply_flows, strict=True):
+        await unit.coordinator.async_set_airflow(unit.room.key, flow, 0)
+    for unit, flow in zip(extract_units, extract_flows, strict=True):
+        await unit.coordinator.async_set_airflow(unit.room.key, 0, flow)
+
+
+@callback
+def async_register_services(hass: HomeAssistant) -> None:
+    """Register integration-level service actions once."""
+
+    async def handle_set_airflow(call: ServiceCall) -> None:
+        await _async_handle_set_airflow(hass, call)
+
+    async def handle_set_cross_ventilation(call: ServiceCall) -> None:
+        await _async_handle_set_cross_ventilation(hass, call)
+
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_AIRFLOW):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            handle_set_airflow,
+            schema=SET_AIRFLOW_SCHEMA,
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_CROSS_VENTILATION):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_CROSS_VENTILATION,
+            handle_set_cross_ventilation,
+            schema=SET_CROSS_VENTILATION_SCHEMA,
+        )

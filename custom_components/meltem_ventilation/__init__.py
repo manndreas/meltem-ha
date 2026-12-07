@@ -25,20 +25,20 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_MAX_REQUESTS_PER_SECOND,
     CONF_PORT,
     DEFAULT_MAX_REQUESTS_PER_SECOND,
     DOMAIN,
-    GATEWAY_ENTITY_PLATFORM_BY_KEY,
-    PLATFORMS,
 )
 from .coordinator import MeltemDataUpdateCoordinator
 from .cumulative_diagnostics import CumulativeDiagnostics
-from .entity import gateway_device_info, room_entity_platforms
+from .entity import gateway_device_info, gateway_entity_platforms, room_entity_platforms
 from .gateway_connection import (
     SerialGatewayConnection,
     gateway_connection_from_data,
@@ -57,11 +57,22 @@ from .modbus_helpers import (
     resolve_preferred_port_path,
 )
 from .models import MeltemIntegrationConfigEntry, MeltemRuntimeData, RoomConfig
+from .platforms import PLATFORMS
+from .services import async_register_services
 from .units import room_config, unit_subentries
 
-__all__ = ["async_migrate_entry"]
+__all__ = ["CONFIG_SCHEMA", "async_migrate_entry", "async_setup"]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register integration-level service actions."""
+
+    async_register_services(hass)
+    return True
 
 
 def _room_configs(entry: MeltemIntegrationConfigEntry) -> list[RoomConfig]:
@@ -112,7 +123,7 @@ def _async_remove_unsupported_entities(
     }
     expected.update(
         (gateway_entity_unique_id(entry.entry_id, key), platform.value)
-        for key, platform in GATEWAY_ENTITY_PLATFORM_BY_KEY.items()
+        for key, platform in gateway_entity_platforms(rooms).items()
     )
 
     registry = er.async_get(hass)

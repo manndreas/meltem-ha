@@ -22,8 +22,11 @@ from modbus_connection.tmodbus import ModbusConnection, TmodbusUnit
 from custom_components.meltem_ventilation.const import (
     DEFAULT_GATEWAY_DEVICE_ID,
     DEFAULT_MAX_REQUESTS_PER_SECOND,
+    DEFAULT_MODBUS_TCP_PORT,
+    DEFAULT_NETWORK_PORT,
     DEFAULT_PORT,
     FIXED_TIMEOUT,
+    NETWORK_TIMEOUT,
     REGISTER_APPLY,
     REGISTER_CURRENT_LEVEL,
     REGISTER_GATEWAY_NODE_ADDRESS_1,
@@ -31,6 +34,10 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE,
     REGISTER_MODE_STATUS,
     REQUEST_GAP_SECONDS,
+)
+from custom_components.meltem_ventilation.gateway_connection import (
+    ModbusTcpGatewayConnection,
+    RtuTcpGatewayConnection,
 )
 from custom_components.meltem_ventilation.modbus_helpers import (
     build_serial_params,
@@ -60,12 +67,44 @@ def test_link_settings_match_the_integration() -> None:
     """The tools keep their own copy, so it must not drift from the integration."""
 
     assert _link.serial_params("/dev/ttyX") == build_serial_params("/dev/ttyX")
+    assert _link.link_params("/dev/ttyX") == (build_serial_params("/dev/ttyX"), FIXED_TIMEOUT)
+    assert _link.link_params("socket://192.168.1.50") == (
+        RtuTcpGatewayConnection("192.168.1.50", DEFAULT_NETWORK_PORT).modbus_params(),
+        NETWORK_TIMEOUT,
+    )
+    assert _link.link_params("rtu-over-tcp://[fd00::1]:55020") == (
+        RtuTcpGatewayConnection("fd00::1", 55020).modbus_params(),
+        NETWORK_TIMEOUT,
+    )
+    assert _link.link_params("tcp://192.168.1.50") == (
+        ModbusTcpGatewayConnection("192.168.1.50", DEFAULT_MODBUS_TCP_PORT).modbus_params(),
+        NETWORK_TIMEOUT,
+    )
+    assert _link.link_params("modbus-tcp://192.168.1.50:1502") == (
+        ModbusTcpGatewayConnection("192.168.1.50", 1502).modbus_params(),
+        NETWORK_TIMEOUT,
+    )
     assert _link.TIMEOUT == FIXED_TIMEOUT
+    assert _link.NETWORK_TIMEOUT == NETWORK_TIMEOUT
     assert _link.REQUEST_GAP_SECONDS == REQUEST_GAP_SECONDS
     assert _link.DEFAULT_PORT == DEFAULT_PORT
+    assert _link.DEFAULT_NETWORK_PORT == DEFAULT_NETWORK_PORT
+    assert _link.DEFAULT_MODBUS_TCP_PORT == DEFAULT_MODBUS_TCP_PORT
     assert _link.GATEWAY_DEVICE_ID == DEFAULT_GATEWAY_DEVICE_ID
     assert _link.REGISTER_GATEWAY_NUMBER_OF_NODES == REGISTER_GATEWAY_NUMBER_OF_NODES
     assert _link.REGISTER_GATEWAY_NODE_ADDRESS_1 == REGISTER_GATEWAY_NODE_ADDRESS_1
+
+
+@pytest.mark.parametrize(
+    "bad_endpoint",
+    ["socket://", "tcp://[fd00::1", "tcp://[fd00::1]bad", "tcp://host:abc", "tcp://host:70000"],
+)
+async def test_invalid_network_endpoint_raises_link_open_error(bad_endpoint: str) -> None:
+    with pytest.raises(_link.LinkOpenError, match="invalid gateway connection"):
+        async with _link.open_link(bad_endpoint):
+            pass
+    with pytest.raises(_link.LinkOpenError, match="invalid gateway connection"):
+        bil.open_connection(bad_endpoint)
 
 
 class TestGatewaySetupBlockGuard:
@@ -125,6 +164,58 @@ class TestGatewaySetupBlockGuard:
 
         assert exit_info.value.code == 1
         assert "refusing to read 41030..41030 on the gateway" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ("unit_id", "address", "count"),
+        [
+            (0, 41120, 1),
+            (1, 41030, 1),
+            (1, 43901, 1),
+            (2, 30000, 1),
+            (2, 30002, 1),
+            (2, 29999, 2),
+        ],
+    )
+    def test_forbidden_writes_and_broadcast_are_refused(
+        self, unit_id: int, address: int, count: int
+    ) -> None:
+        with pytest.raises(_link.ForbiddenWriteError):
+            _link.check_write_allowed(unit_id, address, count)
+        if unit_id == 0:
+            with pytest.raises(_link.ForbiddenReadError):
+                _link.check_read_allowed(unit_id, address, count)
+
+    async def test_guarded_unit_refuses_forbidden_writes_and_allows_unit_mode_writes(
+        self,
+    ) -> None:
+        connection = _link.GuardedModbusConnection(_link.serial_params("/dev/ttyX"))
+        gateway = connection.for_unit(_link.GATEWAY_DEVICE_ID)
+        unit = connection.for_unit(2)
+        with (
+            patch.object(TmodbusUnit, "write_register", AsyncMock()) as write_single,
+            patch.object(TmodbusUnit, "write_registers", AsyncMock()) as write_multi,
+        ):
+            with pytest.raises(_link.ForbiddenWriteError):
+                await gateway.write_register(41030, 0)
+            with pytest.raises(_link.ForbiddenWriteError):
+                await unit.write_register(30000, 0)
+            with pytest.raises(_link.ForbiddenWriteError):
+                await unit.write_registers(30002, [5])
+            await unit.write_register(41120, 3)
+            await unit.write_registers(41120, [3, 80])
+
+        write_single.assert_awaited_once_with(41120, 3)
+        write_multi.assert_awaited_once_with(41120, [3, 80])
+
+    def test_run_reports_a_forbidden_write(self, capsys: pytest.CaptureFixture[str]) -> None:
+        async def bad_write_main() -> int:
+            _link.check_write_allowed(2, 30002)
+            return 0
+
+        with pytest.raises(SystemExit) as exit_info:
+            _link.run(bad_write_main)
+        assert exit_info.value.code == 1
+        assert "30000..30002" in capsys.readouterr().out
 
 
 def test_register_profile_scan_includes_mode_status_and_single_reads() -> None:

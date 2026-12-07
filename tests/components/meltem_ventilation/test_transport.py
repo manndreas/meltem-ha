@@ -123,6 +123,15 @@ class TestRetry:
         assert sleeps == []
         assert operation.await_count == 1
 
+    async def test_a_lost_write_link_is_retried_once_after_connection_delay(
+        self, policy: TransportPolicy, unit: AsyncMock, sleeps: list[float]
+    ) -> None:
+        operation = AsyncMock(side_effect=[ModbusConnectionError("gone"), None])
+
+        await policy.run(unit, 2, operation, 41120, 3, is_read=False)
+        assert sleeps == [_RETRY_DELAY]
+        assert operation.await_count == 2
+
     async def test_a_closed_link_is_not_retried(
         self, policy: TransportPolicy, unit: AsyncMock, sleeps: list[float]
     ) -> None:

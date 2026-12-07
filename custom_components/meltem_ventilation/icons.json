@@ -7,6 +7,9 @@
       "data_health": {
         "default": "mdi:fan-alert"
       },
+      "dehumidification_possible": {
+        "default": "mdi:water-check-outline"
+      },
       "error_status": {
         "default": "mdi:alert-circle-outline"
       },
@@ -29,6 +32,11 @@
         "default": "mdi:alert-circle-outline"
       }
     },
+    "button": {
+      "gateway_reset_diagnostics": {
+        "default": "mdi:restart"
+      }
+    },
     "fan": {
       "extract_level": {
         "default": "mdi:home-export-outline"
@@ -46,6 +54,15 @@
       },
       "co2_starting_point": {
         "default": "mdi:molecule-co2"
+      },
+      "external_input_level": {
+        "default": "mdi:fan"
+      },
+      "external_input_on_delay": {
+        "default": "mdi:timer-outline"
+      },
+      "external_input_run_on": {
+        "default": "mdi:timer-sand"
       },
       "humidity_max_level": {
         "default": "mdi:fan-plus"
@@ -135,6 +152,9 @@
       "gateway_write_issues_total": {
         "default": "mdi:alert-circle-outline"
       },
+      "heat_recovery_efficiency": {
+        "default": "mdi:heat-wave"
+      },
       "last_successful_update": {
         "default": "mdi:clock-check-outline"
       },
@@ -152,6 +172,14 @@
       "intensive": {
         "default": "mdi:fan-plus"
       }
+    }
+  },
+  "services": {
+    "set_airflow": {
+      "service": "mdi:fan"
+    },
+    "set_cross_ventilation": {
+      "service": "mdi:swap-horizontal"
     }
   }
 }

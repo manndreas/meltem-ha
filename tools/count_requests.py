@@ -21,7 +21,7 @@ from typing import Any
 from modbus_connection.tmodbus import ModbusConnection
 
 import tools.benchmark_integration_like as bil
-from tools._link import elapsed_ms, parse_addresses, run, tool_parser
+from tools._link import elapsed_ms, link_params, parse_addresses, run, tool_parser
 
 PLANS = {**bil.SCHEDULER_PLANS, "full": bil.RefreshPlan()}
 CSV_HEADER = ("time", "slave", "plan", "result", "requests", "latency_ms")
@@ -51,8 +51,9 @@ class CountingUnit:
 def counting_client(link: ModbusConnection, port: str) -> Any:
     """Return an integration client whose requests land in ``CountingUnit.counts``."""
 
+    _, timeout = link_params(port)
     return bil.MeltemModbusClient(
-        lambda slave: CountingUnit(link.for_unit(slave), slave), port=port
+        lambda slave: CountingUnit(link.for_unit(slave), slave), port=port, timeout=timeout
     )
 
 

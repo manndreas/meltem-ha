@@ -29,14 +29,18 @@ def _coordinator(state: RoomState) -> MagicMock:
     return coordinator
 
 
+_MANUAL_STATE = RoomState(operation_mode="manual")
+_MEDIUM_PRESET_STATE = RoomState(preset_mode="medium")
+
+
 def _operation_mode_select(
-    state: RoomState = RoomState(operation_mode="manual"), profile: str = "ii_fc"
+    state: RoomState = _MANUAL_STATE, profile: str = "ii_fc"
 ) -> MeltemOperationModeSelect:
     return MeltemOperationModeSelect(_coordinator(state), replace(_ROOM, profile=profile))
 
 
 def _preset_select(
-    state: RoomState = RoomState(preset_mode="medium"),
+    state: RoomState = _MEDIUM_PRESET_STATE,
 ) -> MeltemPresetModeSelect:
     return MeltemPresetModeSelect(_coordinator(state), _ROOM)
 

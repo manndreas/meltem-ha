@@ -23,7 +23,7 @@ from .const import (
     CONF_ROOMS,
     CONF_UNIT_KEY,
     DOMAIN,
-    ENTITY_PLATFORM_BY_KEY,
+    ENTITY_DOMAIN_BY_KEY,
 )
 from .identifiers import legacy_room_entity_unique_id, room_entity_unique_id
 from .models import MeltemIntegrationConfigEntry
@@ -103,7 +103,7 @@ def _async_migrate_units_to_subentries(
         )
         hass.config_entries.async_add_subentry(entry, subentry)
         # Renamed keys keep their old name here; the 2.2 step renames them.
-        for entity_key in (*ENTITY_PLATFORM_BY_KEY, *RENAMED_ENTITY_KEYS):
+        for entity_key in (*ENTITY_DOMAIN_BY_KEY, *RENAMED_ENTITY_KEYS):
             entity = entities.get(legacy_room_entity_unique_id(room_key, entity_key))
             if entity is not None:
                 entity_registry.async_update_entity(

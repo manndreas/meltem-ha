@@ -46,6 +46,7 @@ def _fake_coordinator(data: dict[str, RoomState] | None = None) -> MagicMock:
         "error_status": "status",
         "frost_protection_active": "status",
         "filter_change_due": "filter",
+        "dehumidification_possible": "temperature",
         "rf_comm_status": "status",
     }.get(key)
     coordinator.read_group_available.return_value = True
@@ -173,6 +174,13 @@ def _state_for_sensor(key: str, value: bool | None) -> RoomState:
         return RoomState(frost_protection_active=value)
     if key == "filter_change_due":
         return RoomState(filter_change_due=value)
+    if key == "dehumidification_possible":
+        if value is None:
+            return RoomState()
+        return RoomState(
+            absolute_humidity_extract_air=10.0,
+            absolute_humidity_supply_air=6.0 if value else 10.0,
+        )
     if key == "rf_comm_status":
         return RoomState(rf_comm_status=value)
     if key == "device_fault":

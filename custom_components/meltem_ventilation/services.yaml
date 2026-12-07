@@ -1,0 +1,61 @@
+set_airflow:
+  target:
+    device:
+      - integration: meltem_ventilation
+    entity:
+      - integration: meltem_ventilation
+        domain: fan
+  fields:
+    supply_airflow:
+      required: true
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "m³/h"
+    extract_airflow:
+      required: true
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "m³/h"
+
+set_cross_ventilation:
+  fields:
+    supply_devices:
+      required: true
+      selector:
+        device:
+          integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+          multiple: true
+    extract_devices:
+      required: true
+      selector:
+        device:
+          integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+          multiple: true
+    airflow:
+      required: true
+      default: 50
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          unit_of_measurement: "m³/h"
+    balance_airflow:
+      required: false
+      default: true
+      selector:
+        boolean:

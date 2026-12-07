@@ -24,14 +24,14 @@
           "connection_type": "Tipo di connessione",
           "port": "Porta seriale",
           "host": "Nome host o indirizzo IP dell'endpoint",
-          "network_port": "Porta del bridge RTU su TCP",
+          "network_port": "Porta TCP del bridge di rete",
           "modbus_tcp_port": "Porta Modbus TCP"
         },
         "data_description": {
           "connection_type": "Scegli la connessione usata per raggiungere il gateway.",
           "port": "Percorso del dispositivo per la connessione seriale USB.",
           "host": "Nome host o indirizzo IP del bridge o dell'endpoint Modbus TCP.",
-          "network_port": "Porta TCP del bridge RTU grezzo su TCP (predefinita: 5020).",
+          "network_port": "Porta TCP del bridge di rete.",
           "modbus_tcp_port": "Porta TCP dell'endpoint Modbus TCP/MBAP (predefinita: 502)."
         }
       },
@@ -42,14 +42,14 @@
           "connection_type": "Tipo di connessione",
           "port": "Porta seriale",
           "host": "Nome host o indirizzo IP dell'endpoint",
-          "network_port": "Porta del bridge RTU su TCP",
+          "network_port": "Porta TCP del bridge di rete",
           "modbus_tcp_port": "Porta Modbus TCP"
         },
         "data_description": {
           "connection_type": "Scegli la connessione usata per raggiungere il gateway.",
           "port": "Percorso del dispositivo per la connessione seriale USB.",
           "host": "Nome host o indirizzo IP del bridge o dell'endpoint Modbus TCP.",
-          "network_port": "Porta TCP del bridge RTU grezzo su TCP (predefinita: 5020).",
+          "network_port": "Porta TCP del bridge di rete.",
           "modbus_tcp_port": "Porta TCP dell'endpoint Modbus TCP/MBAP (predefinita: 502)."
         }
       },
@@ -137,7 +137,7 @@
       },
       "edit_request_rate": {
         "title": "Modifica la frequenza delle richieste",
-        "description": "Imposta il limite condiviso delle richieste di lettura Modbus per tutte le unità configurate. Anche l'avvio dei job di polling è limitato a questa frequenza; un job può contenere più richieste di lettura. I nuovi tentativi e le riletture dopo una scrittura contano ai fini del limite. Per cambiare la porta seriale, riconfigura l'integrazione.",
+        "description": "Imposta il limite condiviso delle richieste di lettura Modbus per tutte le unità configurate. Anche l'avvio dei job di polling è limitato a questa frequenza; un job può contenere più richieste di lettura. I nuovi tentativi e le riletture dopo una scrittura contano ai fini del limite. Per modificare la connessione al gateway, riconfigura l'integrazione.",
         "data": {
           "max_requests_per_second": "Richieste massime al secondo"
         },
@@ -261,14 +261,20 @@
       "absolute_humidity_supply_air": {
         "name": "Umidità assoluta dell'aria di mandata"
       },
-      "external_input_level": {
-        "name": "Portata d'aria dell'ingresso di comando esterno"
+      "heat_recovery_efficiency": {
+        "name": "Rendimento di recupero termico"
       },
-      "external_input_on_delay": {
-        "name": "Ritardo di attivazione dell'ingresso di comando esterno"
+      "heat_recovery_power": {
+        "name": "Potenza di recupero termico"
       },
-      "external_input_run_on": {
-        "name": "Tempo di funzionamento residuo dell'ingresso di comando esterno"
+      "heat_recovery_energy": {
+        "name": "Energia termica recuperata"
+      },
+      "heat_loss_power": {
+        "name": "Potenza di dispersione termica"
+      },
+      "heat_loss_energy": {
+        "name": "Energia termica dispersa"
       },
       "voc_extract_air": {
         "name": "COV dell'aria di estrazione"
@@ -345,6 +351,18 @@
       "gateway_airflow_delta": {
         "name": "Differenza totale di portata d'aria"
       },
+      "gateway_heat_recovery_power": {
+        "name": "Potenza totale di recupero termico"
+      },
+      "gateway_heat_recovery_energy": {
+        "name": "Energia termica recuperata totale"
+      },
+      "gateway_heat_loss_power": {
+        "name": "Potenza totale di dispersione termica"
+      },
+      "gateway_heat_loss_energy": {
+        "name": "Energia termica dispersa totale"
+      },
       "gateway_uptime": {
         "name": "Tempo di attività"
       },
@@ -383,6 +401,9 @@
       "filter_change_due": {
         "name": "Sostituzione del filtro necessaria"
       },
+      "dehumidification_possible": {
+        "name": "Deumidificazione possibile"
+      },
       "rf_comm_status": {
         "name": "Stato della comunicazione RF"
       },
@@ -400,6 +421,11 @@
       },
       "connectivity": {
         "name": "Raggiungibile"
+      }
+    },
+    "button": {
+      "gateway_reset_diagnostics": {
+        "name": "Azzera contatori diagnostici"
       }
     },
     "switch": {
@@ -425,6 +451,15 @@
       },
       "co2_max_level": {
         "name": "Livello massimo di CO2"
+      },
+      "external_input_level": {
+        "name": "Portata d'aria dell'ingresso di comando esterno"
+      },
+      "external_input_on_delay": {
+        "name": "Ritardo di attivazione dell'ingresso di comando esterno"
+      },
+      "external_input_run_on": {
+        "name": "Tempo di funzionamento residuo dell'ingresso di comando esterno"
       }
     },
     "fan": {
@@ -468,6 +503,44 @@
       "stale_read_groups": "Gruppi di lettura non aggiornati"
     }
   },
+  "services": {
+    "set_airflow": {
+      "name": "Imposta portata d'aria",
+      "description": "Imposta la portata di mandata ed estrazione in m³/h per una o più unità Meltem con un unico comando.",
+      "fields": {
+        "supply_airflow": {
+          "name": "Portata aria di mandata",
+          "description": "Portata obiettivo di mandata in m³/h (0 spegne la mandata)."
+        },
+        "extract_airflow": {
+          "name": "Portata aria di estrazione",
+          "description": "Portata obiettivo di estrazione in m³/h (0 spegne l'estrazione)."
+        }
+      }
+    },
+    "set_cross_ventilation": {
+      "name": "Imposta ventilazione trasversale",
+      "description": "Avvia un gruppo di unità Meltem in sola mandata e un altro gruppo in sola estrazione per la ventilazione trasversale.",
+      "fields": {
+        "supply_devices": {
+          "name": "Unità di mandata",
+          "description": "Unità Meltem che immettono aria esterna nell'edificio."
+        },
+        "extract_devices": {
+          "name": "Unità di estrazione",
+          "description": "Unità Meltem che estraggono aria interna dall'edificio."
+        },
+        "airflow": {
+          "name": "Portata d'aria",
+          "description": "Portata obiettivo in m³/h per unità del gruppo più numeroso (o per unità senza bilanciamento)."
+        },
+        "balance_airflow": {
+          "name": "Bilancia portata totale",
+          "description": "Distribuisce la portata tra le unità di mandata ed estrazione affinché i totali coincidano."
+        }
+      }
+    }
+  },
   "exceptions": {
     "write_failed": {
       "message": "Impossibile inviare il comando a {unit}. Controlla il log di Home Assistant per i dettagli."
@@ -481,6 +554,21 @@
     "control_level_range": {
       "message": "Il livello minimo ({minimum} %) di {unit} non deve essere superiore al suo livello massimo ({maximum} %)."
     },
+    "no_valid_units": {
+      "message": "Seleziona almeno un'unità di ventilazione Meltem attiva."
+    },
+    "invalid_unit_device": {
+      "message": "{device} non è un'unità di ventilazione Meltem attiva."
+    },
+    "airflow_out_of_range": {
+      "message": "La portata {value} m³/h per {unit} deve essere compresa tra {minimum} e {maximum} m³/h."
+    },
+    "overlapping_cross_ventilation_units": {
+      "message": "{unit} non può essere selezionata contemporaneamente come unità di mandata e di estrazione."
+    },
+    "cross_ventilation_frost_protection": {
+      "message": "Impossibile avviare la ventilazione trasversale mentre la protezione antigelo è attiva su {unit}."
+    },
     "gateway_unavailable": {
       "message": "Impossibile connettersi al gateway Meltem tramite {port}. Controlla la connessione e, per l'USB, i permessi di accesso."
     },
@@ -488,25 +576,129 @@
       "message": "La connessione al gateway è già in uso con impostazioni diverse."
     },
     "gateway_communication_failed": {
-      "message": "La comunicazione con il gateway Meltem non è riuscita. Controlla la connessione USB e la porta seriale."
+      "message": "La comunicazione con il gateway Meltem non è riuscita. Controlla la connessione al gateway."
     }
   },
   "issues": {
     "missing_humidity_extract_air": {
       "title": "{unit}: l'umidità dell'aria di estrazione non viene segnalata",
-      "description": "Il profilo {profile} di {unit} include un sensore di umidità dell'aria di estrazione, ma l'unità continua a segnalare che non è disponibile alcuna misurazione, quindi il sensore mostra «sconosciuto».\n\nVerifica che il profilo selezionato per l'unità corrisponda alla targhetta e, in caso contrario, riconfigura l'unità. Se il profilo è corretto, il sensore potrebbe essere difettoso. Questo messaggio scompare quando l'unità torna a segnalare un valore."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Cambia il profilo di {unit}",
+            "description": "Il profilo {profile} di {unit} include un sensore di umidità dell'aria di estrazione, ma l'unità continua a segnalare che non è disponibile alcuna misurazione, quindi il sensore mostra «sconosciuto».\n\nVerifica la targhetta dell'unità e seleziona qui sotto il profilo corrispondente; l'integrazione verrà ricaricata subito dopo. Se {profile} corrisponde già alla targhetta, chiudi questa finestra: il sensore potrebbe essere difettoso e questo avviso scomparirà quando l'unità tornerà a segnalare un valore.",
+            "data": {
+              "profile": "Profilo"
+            },
+            "data_description": {
+              "profile": "Il profilo del modello riportato sulla targhetta determina le entità dell'unità."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Famiglia di modello diversa",
+            "description": "I profili selezionati non corrispondono alle famiglie di modelli rilevate (indirizzo Modbus: famiglia rilevata → profilo selezionato):\n\n{mismatches}\n\nControlla la targhetta del dispositivo. Puoi modificare la selezione o continuare comunque.",
+            "data": {
+              "action": "Come vuoi procedere?"
+            },
+            "data_description": {
+              "action": "Torna alla selezione dei profili o continua con i profili selezionati."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Questa unità non è più configurata."
+        }
+      }
     },
     "missing_humidity_supply_air": {
       "title": "{unit}: l'umidità dell'aria di mandata non viene segnalata",
-      "description": "Il profilo {profile} di {unit} include un sensore di umidità dell'aria di mandata, ma l'unità continua a segnalare che non è disponibile alcuna misurazione, quindi il sensore mostra «sconosciuto».\n\nVerifica che il profilo selezionato per l'unità corrisponda alla targhetta e, in caso contrario, riconfigura l'unità. Se il profilo è corretto, il sensore potrebbe essere difettoso. Questo messaggio scompare quando l'unità torna a segnalare un valore."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Cambia il profilo di {unit}",
+            "description": "Il profilo {profile} di {unit} include un sensore di umidità dell'aria di mandata, ma l'unità continua a segnalare che non è disponibile alcuna misurazione, quindi il sensore mostra «sconosciuto».\n\nVerifica la targhetta dell'unità e seleziona qui sotto il profilo corrispondente; l'integrazione verrà ricaricata subito dopo. Se {profile} corrisponde già alla targhetta, chiudi questa finestra: il sensore potrebbe essere difettoso e questo avviso scomparirà quando l'unità tornerà a segnalare un valore.",
+            "data": {
+              "profile": "Profilo"
+            },
+            "data_description": {
+              "profile": "Il profilo del modello riportato sulla targhetta determina le entità dell'unità."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Famiglia di modello diversa",
+            "description": "I profili selezionati non corrispondono alle famiglie di modelli rilevate (indirizzo Modbus: famiglia rilevata → profilo selezionato):\n\n{mismatches}\n\nControlla la targhetta del dispositivo. Puoi modificare la selezione o continuare comunque.",
+            "data": {
+              "action": "Come vuoi procedere?"
+            },
+            "data_description": {
+              "action": "Torna alla selezione dei profili o continua con i profili selezionati."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Questa unità non è più configurata."
+        }
+      }
     },
     "missing_co2_extract_air": {
       "title": "{unit}: il CO2 dell'aria di estrazione non viene segnalato",
-      "description": "Il profilo {profile} di {unit} include un sensore di CO2 dell'aria di estrazione, ma l'unità continua a segnalare che non è disponibile alcuna misurazione, quindi il sensore mostra «sconosciuto».\n\nVerifica che il profilo selezionato per l'unità corrisponda alla targhetta e, in caso contrario, riconfigura l'unità. Se il profilo è corretto, il sensore potrebbe essere difettoso. Questo messaggio scompare quando l'unità torna a segnalare un valore."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Cambia il profilo di {unit}",
+            "description": "Il profilo {profile} di {unit} include un sensore di CO2 dell'aria di estrazione, ma l'unità continua a segnalare che non è disponibile alcuna misurazione, quindi il sensore mostra «sconosciuto».\n\nVerifica la targhetta dell'unità e seleziona qui sotto il profilo corrispondente; l'integrazione verrà ricaricata subito dopo. Se {profile} corrisponde già alla targhetta, chiudi questa finestra: il sensore potrebbe essere difettoso e questo avviso scomparirà quando l'unità tornerà a segnalare un valore.",
+            "data": {
+              "profile": "Profilo"
+            },
+            "data_description": {
+              "profile": "Il profilo del modello riportato sulla targhetta determina le entità dell'unità."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Famiglia di modello diversa",
+            "description": "I profili selezionati non corrispondono alle famiglie di modelli rilevate (indirizzo Modbus: famiglia rilevata → profilo selezionato):\n\n{mismatches}\n\nControlla la targhetta del dispositivo. Puoi modificare la selezione o continuare comunque.",
+            "data": {
+              "action": "Come vuoi procedere?"
+            },
+            "data_description": {
+              "action": "Torna alla selezione dei profili o continua con i profili selezionati."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Questa unità non è più configurata."
+        }
+      }
     },
     "missing_voc_supply_air": {
       "title": "{unit}: i COV dell'aria di mandata non vengono segnalati",
-      "description": "Il profilo {profile} di {unit} include un sensore di COV dell'aria di mandata, ma l'unità continua a segnalare che non è disponibile alcuna misurazione, quindi il sensore mostra «sconosciuto».\n\nVerifica che il profilo selezionato per l'unità corrisponda alla targhetta e, in caso contrario, riconfigura l'unità. Se il profilo è corretto, il sensore potrebbe essere difettoso. Questo messaggio scompare quando l'unità torna a segnalare un valore."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Cambia il profilo di {unit}",
+            "description": "Il profilo {profile} di {unit} include un sensore di COV dell'aria di mandata, ma l'unità continua a segnalare che non è disponibile alcuna misurazione, quindi il sensore mostra «sconosciuto».\n\nVerifica la targhetta dell'unità e seleziona qui sotto il profilo corrispondente; l'integrazione verrà ricaricata subito dopo. Se {profile} corrisponde già alla targhetta, chiudi questa finestra: il sensore potrebbe essere difettoso e questo avviso scomparirà quando l'unità tornerà a segnalare un valore.",
+            "data": {
+              "profile": "Profilo"
+            },
+            "data_description": {
+              "profile": "Il profilo del modello riportato sulla targhetta determina le entità dell'unità."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Famiglia di modello diversa",
+            "description": "I profili selezionati non corrispondono alle famiglie di modelli rilevate (indirizzo Modbus: famiglia rilevata → profilo selezionato):\n\n{mismatches}\n\nControlla la targhetta del dispositivo. Puoi modificare la selezione o continuare comunque.",
+            "data": {
+              "action": "Come vuoi procedere?"
+            },
+            "data_description": {
+              "action": "Torna alla selezione dei profili o continua con i profili selezionati."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Questa unità non è più configurata."
+        }
+      }
     },
     "new_units_found": {
       "title": "Il gateway Meltem segnala unità che non sono configurate",

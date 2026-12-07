@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN, PLATFORMS
+from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
 from custom_components.meltem_ventilation.diagnostics import (
     async_get_config_entry_diagnostics,
 )
@@ -27,6 +27,7 @@ from custom_components.meltem_ventilation.models import (
     RoomRead,
     RoomState,
 )
+from custom_components.meltem_ventilation.platforms import PLATFORMS
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
 _INIT = "custom_components.meltem_ventilation"
@@ -38,7 +39,6 @@ _GROUPS = (
     "intensive",
     "status",
     "temperature",
-    "air_quality",
     "filter",
     "hours",
     "fan_hours",

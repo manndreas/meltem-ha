@@ -443,14 +443,14 @@ class MockGatewayModel:
                 state += ", silent"
             details = [
                 f"unit {address}: {device.profile} ({state})",
-                "status {}/{}/{}".format(
-                    registers.get(REGISTER_MODE_STATUS),
-                    registers.get(REGISTER_SUPPLY_MODE_STATUS),
-                    registers.get(REGISTER_EXTRACT_MODE_STATUS),
+                (
+                    f"status {registers.get(REGISTER_MODE_STATUS)}/"
+                    f"{registers.get(REGISTER_SUPPLY_MODE_STATUS)}/"
+                    f"{registers.get(REGISTER_EXTRACT_MODE_STATUS)}"
                 ),
-                "airflow {}/{} m3/h".format(
-                    registers.get(REGISTER_EXTRACT_AIR_FLOW),
-                    registers.get(REGISTER_SUPPLY_AIR_FLOW),
+                (
+                    f"airflow {registers.get(REGISTER_EXTRACT_AIR_FLOW)}/"
+                    f"{registers.get(REGISTER_SUPPLY_AIR_FLOW)} m3/h"
                 ),
             ]
             if device.pending is not None:

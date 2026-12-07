@@ -31,7 +31,7 @@
           "connection_type": "Choose the connection used to reach the gateway.",
           "port": "Device path for the USB serial connection.",
           "host": "Hostname or IP address of the bridge or Modbus TCP endpoint.",
-          "network_port": "TCP port of the raw RTU-over-TCP bridge (default 5020).",
+          "network_port": "TCP port of the raw RTU-over-TCP bridge.",
           "modbus_tcp_port": "TCP port of the Modbus TCP/MBAP endpoint (default 502)."
         }
       },
@@ -49,7 +49,7 @@
           "connection_type": "Choose the connection used to reach the gateway.",
           "port": "Device path for the USB serial connection.",
           "host": "Hostname or IP address of the bridge or Modbus TCP endpoint.",
-          "network_port": "TCP port of the raw RTU-over-TCP bridge (default 5020).",
+          "network_port": "TCP port of the raw RTU-over-TCP bridge.",
           "modbus_tcp_port": "TCP port of the Modbus TCP/MBAP endpoint (default 502)."
         }
       },
@@ -137,7 +137,7 @@
       },
       "edit_request_rate": {
         "title": "Change request rate",
-        "description": "Set the shared cap for Modbus read requests across all configured units. Poll-job starts are also limited to this rate; one job can contain several read requests. Retries and post-write readbacks count toward the request cap. To change the serial port, reconfigure the integration.",
+        "description": "Set the shared cap for Modbus read requests across all configured units. Poll-job starts are also limited to this rate; one job can contain several read requests. Retries and post-write readbacks count toward the request cap. To change the gateway connection, reconfigure the integration.",
         "data": {
           "max_requests_per_second": "Maximum requests per second"
         },
@@ -261,14 +261,20 @@
       "absolute_humidity_supply_air": {
         "name": "Absolute supply air humidity"
       },
-      "external_input_level": {
-        "name": "External control input airflow"
+      "heat_recovery_efficiency": {
+        "name": "Heat recovery efficiency"
       },
-      "external_input_on_delay": {
-        "name": "External control input switch-on delay"
+      "heat_recovery_power": {
+        "name": "Heat recovery power"
       },
-      "external_input_run_on": {
-        "name": "External control input run-on time"
+      "heat_recovery_energy": {
+        "name": "Recovered heat energy"
+      },
+      "heat_loss_power": {
+        "name": "Heat loss power"
+      },
+      "heat_loss_energy": {
+        "name": "Lost heat energy"
       },
       "voc_extract_air": {
         "name": "Extract air VOC"
@@ -345,6 +351,18 @@
       "gateway_airflow_delta": {
         "name": "Total airflow delta"
       },
+      "gateway_heat_recovery_power": {
+        "name": "Total heat recovery power"
+      },
+      "gateway_heat_recovery_energy": {
+        "name": "Total recovered heat energy"
+      },
+      "gateway_heat_loss_power": {
+        "name": "Total heat loss power"
+      },
+      "gateway_heat_loss_energy": {
+        "name": "Total lost heat energy"
+      },
       "gateway_uptime": {
         "name": "Uptime"
       },
@@ -383,6 +401,9 @@
       "filter_change_due": {
         "name": "Filter change due"
       },
+      "dehumidification_possible": {
+        "name": "Dehumidification possible"
+      },
       "rf_comm_status": {
         "name": "RF communication status"
       },
@@ -400,6 +421,11 @@
       },
       "connectivity": {
         "name": "Reachable"
+      }
+    },
+    "button": {
+      "gateway_reset_diagnostics": {
+        "name": "Reset diagnostic counters"
       }
     },
     "switch": {
@@ -425,6 +451,15 @@
       },
       "co2_max_level": {
         "name": "CO2 maximum level"
+      },
+      "external_input_level": {
+        "name": "External control input airflow"
+      },
+      "external_input_on_delay": {
+        "name": "External control input switch-on delay"
+      },
+      "external_input_run_on": {
+        "name": "External control input run-on time"
       }
     },
     "fan": {
@@ -468,6 +503,44 @@
       "stale_read_groups": "Stale read groups"
     }
   },
+  "services": {
+    "set_airflow": {
+      "name": "Set airflow",
+      "description": "Sets supply and extract airflow in m³/h for one or more Meltem units in a single command.",
+      "fields": {
+        "supply_airflow": {
+          "name": "Supply airflow",
+          "description": "Target supply airflow in m³/h (0 switches supply air off)."
+        },
+        "extract_airflow": {
+          "name": "Extract airflow",
+          "description": "Target extract airflow in m³/h (0 switches extract air off)."
+        }
+      }
+    },
+    "set_cross_ventilation": {
+      "name": "Set cross ventilation",
+      "description": "Runs one group of Meltem units supply-only and another group extract-only for cross ventilation.",
+      "fields": {
+        "supply_devices": {
+          "name": "Supply-air units",
+          "description": "Meltem units that supply outdoor air into the building."
+        },
+        "extract_devices": {
+          "name": "Extract-air units",
+          "description": "Meltem units that extract indoor air out of the building."
+        },
+        "airflow": {
+          "name": "Airflow",
+          "description": "Target airflow in m³/h per unit on the larger group (or per unit when balancing is off)."
+        },
+        "balance_airflow": {
+          "name": "Balance total airflow",
+          "description": "Distribute airflow across supply and extract units so total supply equals total extract airflow."
+        }
+      }
+    }
+  },
   "exceptions": {
     "write_failed": {
       "message": "Could not send the command to {unit}. Check the Home Assistant log for details."
@@ -481,6 +554,21 @@
     "control_level_range": {
       "message": "The minimum level ({minimum} %) of {unit} must not be above its maximum level ({maximum} %)."
     },
+    "no_valid_units": {
+      "message": "Select at least one loaded Meltem ventilation unit."
+    },
+    "invalid_unit_device": {
+      "message": "{device} is not a loaded Meltem ventilation unit."
+    },
+    "airflow_out_of_range": {
+      "message": "Airflow {value} m³/h for {unit} must be between {minimum} and {maximum} m³/h."
+    },
+    "overlapping_cross_ventilation_units": {
+      "message": "{unit} cannot be selected as both a supply-air and an extract-air unit."
+    },
+    "cross_ventilation_frost_protection": {
+      "message": "Cross ventilation cannot be started while frost protection is active on {unit}."
+    },
     "gateway_unavailable": {
       "message": "Could not connect to the Meltem gateway via {port}. Check the connection and, for USB, access permissions."
     },
@@ -488,25 +576,129 @@
       "message": "The gateway connection is already in use with different settings."
     },
     "gateway_communication_failed": {
-      "message": "Communication with the Meltem gateway failed. Check the USB connection and serial port."
+      "message": "Communication with the Meltem gateway failed. Check the gateway connection."
     }
   },
   "issues": {
     "missing_humidity_extract_air": {
       "title": "{unit}: extract air humidity is not reported",
-      "description": "The profile {profile} of {unit} includes an extract air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck that the profile selected for the unit matches its type plate, and reconfigure the unit if it does not. If the profile is correct, the sensor may be faulty. This message disappears once the unit reports a value again."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Change the profile of {unit}",
+            "description": "The profile {profile} of {unit} includes an extract air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog—the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "data": {
+              "profile": "Profile"
+            },
+            "data_description": {
+              "profile": "The model profile on the type plate decides which entities the unit gets."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model family mismatch",
+            "description": "The selected profiles do not match the detected model families (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "data": {
+              "action": "How do you want to proceed?"
+            },
+            "data_description": {
+              "action": "Return to the profile selection or continue with the selected profiles."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "This unit is no longer configured."
+        }
+      }
     },
     "missing_humidity_supply_air": {
       "title": "{unit}: supply air humidity is not reported",
-      "description": "The profile {profile} of {unit} includes a supply air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck that the profile selected for the unit matches its type plate, and reconfigure the unit if it does not. If the profile is correct, the sensor may be faulty. This message disappears once the unit reports a value again."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Change the profile of {unit}",
+            "description": "The profile {profile} of {unit} includes a supply air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog—the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "data": {
+              "profile": "Profile"
+            },
+            "data_description": {
+              "profile": "The model profile on the type plate decides which entities the unit gets."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model family mismatch",
+            "description": "The selected profiles do not match the detected model families (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "data": {
+              "action": "How do you want to proceed?"
+            },
+            "data_description": {
+              "action": "Return to the profile selection or continue with the selected profiles."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "This unit is no longer configured."
+        }
+      }
     },
     "missing_co2_extract_air": {
       "title": "{unit}: extract air CO2 is not reported",
-      "description": "The profile {profile} of {unit} includes an extract air CO2 sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck that the profile selected for the unit matches its type plate, and reconfigure the unit if it does not. If the profile is correct, the sensor may be faulty. This message disappears once the unit reports a value again."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Change the profile of {unit}",
+            "description": "The profile {profile} of {unit} includes an extract air CO2 sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog—the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "data": {
+              "profile": "Profile"
+            },
+            "data_description": {
+              "profile": "The model profile on the type plate decides which entities the unit gets."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model family mismatch",
+            "description": "The selected profiles do not match the detected model families (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "data": {
+              "action": "How do you want to proceed?"
+            },
+            "data_description": {
+              "action": "Return to the profile selection or continue with the selected profiles."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "This unit is no longer configured."
+        }
+      }
     },
     "missing_voc_supply_air": {
       "title": "{unit}: supply air VOC is not reported",
-      "description": "The profile {profile} of {unit} includes a supply air VOC sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck that the profile selected for the unit matches its type plate, and reconfigure the unit if it does not. If the profile is correct, the sensor may be faulty. This message disappears once the unit reports a value again."
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Change the profile of {unit}",
+            "description": "The profile {profile} of {unit} includes a supply air VOC sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog—the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "data": {
+              "profile": "Profile"
+            },
+            "data_description": {
+              "profile": "The model profile on the type plate decides which entities the unit gets."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model family mismatch",
+            "description": "The selected profiles do not match the detected model families (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "data": {
+              "action": "How do you want to proceed?"
+            },
+            "data_description": {
+              "action": "Return to the profile selection or continue with the selected profiles."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "This unit is no longer configured."
+        }
+      }
     },
     "new_units_found": {
       "title": "The Meltem gateway reports units that are not set up",

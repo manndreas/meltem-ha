@@ -117,3 +117,92 @@ mode: single
 For examples using the integration's **Filter change due** trigger or
 condition, see the [trigger guide](./TRIGGER_FILTER_CHANGE_DUE.md) and
 [condition guide](./CONDITION_FILTER_CHANGE_DUE.md).
+
+## Summer night cross ventilation
+
+This example uses `meltem_ventilation.set_cross_ventilation` at 23:00 on warm
+evenings to supply cool outdoor air into two bedrooms (`40 m³/h` each) while
+extracting the matching `80 m³/h` through the bathroom unit, and restores
+balanced `25 m³/h` operation at 06:30 with `meltem_ventilation.set_airflow`.
+
+```yaml
+alias: Summer night cross ventilation
+description: Flush warm indoor air overnight while keeping total airflow balanced.
+triggers:
+  - trigger: time
+    at: "23:00:00"
+    id: start
+  - trigger: time
+    at: "06:30:00"
+    id: stop
+conditions: []
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: start
+        sequence:
+          - action: meltem_ventilation.set_cross_ventilation
+            data:
+              supply_devices:
+                - 0123456789abcdef0123456789abcdef
+                - fedcba9876543210fedcba9876543210
+              extract_devices:
+                - 11112222333344445555666677778888
+              airflow: 40
+              balance_airflow: true
+      - conditions:
+          - condition: trigger
+            id: stop
+        sequence:
+          - action: meltem_ventilation.set_airflow
+            target:
+              device_id:
+                - 0123456789abcdef0123456789abcdef
+                - fedcba9876543210fedcba9876543210
+                - 11112222333344445555666677778888
+            data:
+              supply_airflow: 25
+              extract_airflow: 25
+mode: single
+```
+
+## Quiet bathroom switch trigger overnight
+
+If a bathroom light switch is wired to the unit's external control input,
+enable the **External control input airflow** number entity on that device to
+lower the triggered airflow overnight and restore it in the morning.
+
+```yaml
+alias: Quiet external switch airflow at night
+description: Reduce external control input airflow overnight.
+triggers:
+  - trigger: time
+    at: "22:30:00"
+    id: quiet
+  - trigger: time
+    at: "07:00:00"
+    id: normal
+conditions: []
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: quiet
+        sequence:
+          - action: number.set_value
+            target:
+              entity_id: number.meltem_bathroom_external_control_input_airflow
+            data:
+              value: 20
+      - conditions:
+          - condition: trigger
+            id: normal
+        sequence:
+          - action: number.set_value
+            target:
+              entity_id: number.meltem_bathroom_external_control_input_airflow
+            data:
+              value: 60
+mode: single
+```

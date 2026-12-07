@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,6 +35,7 @@ class CumulativeDiagnostics:
         self._store = store
         self._last_save_scheduled_at: float | None = None
         self._save_pending = False
+        self._reset_listeners: dict[object, Callable[[], None]] = {}
         data = stored if isinstance(stored, Mapping) else {}
         self._period_started_at = self._valid_timestamp(data.get("period_started_at"))
 
@@ -187,6 +188,30 @@ class CumulativeDiagnostics:
             "read_failures": _copy_nested(self._read_failures),
             "write_issues": _copy_nested(self._write_issues),
         }
+
+    def add_reset_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call ``listener`` whenever the cumulative counters are reset."""
+
+        token = object()
+        self._reset_listeners[token] = listener
+
+        def remove() -> None:
+            self._reset_listeners.pop(token, None)
+
+        return remove
+
+    async def async_reset(self) -> None:
+        """Clear all cumulative counters, start a new period, and persist immediately."""
+
+        self._period_started_at = datetime.now(UTC).isoformat()
+        self._request_attempts = 0
+        self._request_failures = dict.fromkeys(REQUEST_FAILURE_CATEGORIES, 0)
+        self._link_recycles = 0
+        self._read_failures = {}
+        self._write_issues = {}
+        await self.async_flush()
+        for listener in tuple(self._reset_listeners.values()):
+            listener()
 
     async def async_flush(self) -> None:
         """Persist the latest snapshot during config-entry unload."""

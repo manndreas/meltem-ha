@@ -12,6 +12,9 @@ from ..const import (
     REGISTER_CURRENT_LEVEL,
     REGISTER_DAYS_UNTIL_FILTER_CHANGE,
     REGISTER_DEVICE_FAULT,
+    REGISTER_EXTERNAL_INPUT_LEVEL,
+    REGISTER_EXTERNAL_INPUT_ON_DELAY,
+    REGISTER_EXTERNAL_INPUT_RUN_ON,
     REGISTER_GATEWAY_NODE_ADDRESS_1,
     REGISTER_GATEWAY_NUMBER_OF_NODES,
     REGISTER_HUMIDITY_EXTRACT_AIR,
@@ -30,7 +33,6 @@ from .components import (
     AppSetupCode,
     Command,
     ControlSettings,
-    ExtractAirQuality,
     FanMotorHours,
     GatewayMac,
     GatewayUptime,
@@ -41,9 +43,9 @@ from .components import (
     ProductId,
     Register,
     Status,
-    SupplyAirQuality,
     SupplyTemperature,
     Temperatures,
+    WritableRegister,
 )
 from .components import GatewayRfStatistics as GatewayRfStatisticsComponent
 
@@ -71,6 +73,7 @@ class MeltemRoomDevice(Device):
         *,
         exhaust_temperature_only: bool,
         has_co2: bool = True,
+        has_voc: bool = True,
     ) -> None:
         super().__init__(unit)
         self.airflow = Airflow(unit)
@@ -79,14 +82,24 @@ class MeltemRoomDevice(Device):
             # Plain units only expose the exhaust temperature (unit matrix).
             _only(self.temperatures, "exhaust_temperature")
         self.supply_temperature = SupplyTemperature(unit)
-        # Only the O/VOC-AUL profile reads the merged block. -F and -FC read
-        # just the registers of their sensors, since an M-WRG-S/Z-T-F refused
-        # the merged block (HW-10).
         self.air_quality = AirQuality(unit)
-        self.extract_air_quality = ExtractAirQuality(unit)
-        if not has_co2:
-            _only(self.extract_air_quality, "humidity_extract_air")
-        self.supply_air_quality = SupplyAirQuality(unit)
+        if not has_co2 or not has_voc:
+            air_quality_fields = [
+                "humidity_extract_air",
+                "supply_air_temperature",
+                "humidity_supply_air",
+            ]
+            if has_co2:
+                air_quality_fields.append("co2_extract_air")
+            if has_voc:
+                air_quality_fields.extend(("voc_extract_air", "voc_supply_air"))
+            _only(self.air_quality, *air_quality_fields)
+            self.air_quality.register_ranges = (
+                (
+                    REGISTER_HUMIDITY_EXTRACT_AIR,
+                    REGISTER_VOC_SUPPLY_AIR if has_voc else REGISTER_HUMIDITY_SUPPLY_AIR,
+                ),
+            )
         self.status = Status(unit)
         self.days_until_filter_change = Register(
             unit, base_offset=REGISTER_DAYS_UNTIL_FILTER_CHANGE
@@ -114,6 +127,25 @@ class MeltemRoomDevice(Device):
         self.current_level_readback = Register(unit, base_offset=REGISTER_CURRENT_LEVEL)
         self.mode_status = ModeStatus(unit)
         self.command = Command(unit)
+        self.external_input_level = WritableRegister(
+            unit, base_offset=REGISTER_EXTERNAL_INPUT_LEVEL
+        )
+        self.external_input_on_delay = WritableRegister(
+            unit, base_offset=REGISTER_EXTERNAL_INPUT_ON_DELAY
+        )
+        self.external_input_run_on = WritableRegister(
+            unit, base_offset=REGISTER_EXTERNAL_INPUT_RUN_ON
+        )
+        self._external_inputs: dict[str, WritableRegister] = {
+            "external_input_level": self.external_input_level,
+            "external_input_on_delay": self.external_input_on_delay,
+            "external_input_run_on": self.external_input_run_on,
+        }
+
+    def external_input(self, key: str) -> WritableRegister:
+        """Return the single-register component for one external-input setting."""
+
+        return self._external_inputs[key]
 
     async def async_read_app_setup_code(self) -> str | None:
         """Read the six-digit DataMatrix code from the two identity registers."""

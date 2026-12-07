@@ -51,8 +51,8 @@ body:
       description: Add what you know; it is fine to leave unknown details out.
       placeholder: |
         Home Assistant: 2026.11.0
-        Meltem Modbus: 5.1.0
-        Gateway connection: USB, RTU-over-TCP bridge, or Modbus TCP (for example, ESP32)
+        Meltem Modbus: 6.0.0
+        Gateway connection: USB, RTU-over-TCP bridge, or Modbus TCP (MBAP)
     validations:
       required: false
 

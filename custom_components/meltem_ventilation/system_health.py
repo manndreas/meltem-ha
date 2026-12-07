@@ -9,8 +9,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
 from .coordinator import MeltemDataUpdateCoordinator
-from .diagnostics import redact_port
-from .gateway_connection import SerialGatewayConnection, gateway_connection_from_data
+from .diagnostics import connection_secret, redact_error
 from .models import MeltemRuntimeData
 
 
@@ -38,8 +37,7 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
     entry = entries[0]
     runtime_data: MeltemRuntimeData = entry.runtime_data
     coordinator = runtime_data.coordinator
-    connection = gateway_connection_from_data(entry.data)
-    port = connection.port if isinstance(connection, SerialGatewayConnection) else connection.host
+    port = connection_secret(entry.data)
     last_job_error = coordinator.last_job_error
 
     return {
@@ -49,7 +47,7 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
         "last_update_success": coordinator.last_update_success,
         # The page is often pasted into issues, and by-id paths carry serial numbers.
         "last_job_error": (
-            redact_port(str(last_job_error), port) if last_job_error is not None else "none"
+            redact_error(str(last_job_error), port) if last_job_error is not None else "none"
         ),
         "last_unit_errors": _last_unit_errors(coordinator, port),
         "unavailable_units": ", ".join(
@@ -66,7 +64,7 @@ def _last_unit_errors(coordinator: MeltemDataUpdateCoordinator, port: str) -> st
     errors = coordinator.last_room_errors
     return (
         "; ".join(
-            f"{room.key}: {redact_port(error.message, port)} "
+            f"{room.key}: {redact_error(error.message, port)} "
             f"({error.at.isoformat(timespec='seconds')})"
             for room in coordinator.rooms
             if (error := errors.get(room.key)) is not None

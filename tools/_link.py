@@ -10,7 +10,7 @@ import argparse
 import asyncio
 import statistics
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Protocol
@@ -19,14 +19,19 @@ from modbus_connection import (
     ModbusConnectionError,
     ModbusError,
     ModbusSerialParams,
+    ModbusTcpParams,
 )
 from modbus_connection.tmodbus import ModbusConnection, TmodbusUnit
 
 DEFAULT_PORT = "/dev/ttyACM0"
+DEFAULT_NETWORK_PORT = 5020
+DEFAULT_MODBUS_TCP_PORT = 502
 GATEWAY_DEVICE_ID = 1
 TIMEOUT = 0.8
+NETWORK_TIMEOUT = 5.0
 REQUEST_GAP_SECONDS = 0.1
 MAX_REGISTERS_PER_READ = 120
+_SOCKET_BAUDRATE = 115200
 
 REGISTER_GATEWAY_NUMBER_OF_NODES = 43901
 REGISTER_GATEWAY_NODE_ADDRESS_1 = 43902
@@ -34,6 +39,8 @@ REGISTER_GATEWAY_NODE_ADDRESS_1 = 43902
 # The Meltem app's gateway setup writes the cloud credential, the cloud URL and
 # a GUID field here (docs/dev/APK_ANALYSIS.md), so no tool may read the block.
 GATEWAY_SETUP_BLOCK = (41030, 41098)
+# Baud rate (30000) and Modbus slave address (30002); wrong values silence the unit.
+UNIT_BUS_CONFIG_BLOCK = (30000, 30002)
 
 
 class LinkOpenError(Exception):
@@ -44,9 +51,15 @@ class ForbiddenReadError(Exception):
     """A tool tried to read registers that must never be read."""
 
 
-def check_read_allowed(unit_id: int, address: int, count: int) -> None:
-    """Raise ``ForbiddenReadError`` if a read touches the gateway's setup block."""
+class ForbiddenWriteError(Exception):
+    """A tool tried to write registers or addresses that must never be written."""
 
+
+def check_read_allowed(unit_id: int, address: int, count: int) -> None:
+    """Raise ``ForbiddenReadError`` if a read uses broadcast or the gateway setup block."""
+
+    if unit_id == 0:
+        raise ForbiddenReadError("refusing to read from the Modbus broadcast address 0")
     first, last = GATEWAY_SETUP_BLOCK
     end = address + max(count, 1) - 1
     if unit_id == GATEWAY_DEVICE_ID and address <= last and end >= first:
@@ -56,8 +69,26 @@ def check_read_allowed(unit_id: int, address: int, count: int) -> None:
         )
 
 
+def check_write_allowed(unit_id: int, address: int, count: int = 1) -> None:
+    """Raise ``ForbiddenWriteError`` if a write targets broadcast, the gateway, or bus config."""
+
+    if unit_id == 0:
+        raise ForbiddenWriteError("refusing to write to the Modbus broadcast address 0")
+    end = address + max(count, 1) - 1
+    if unit_id == GATEWAY_DEVICE_ID:
+        raise ForbiddenWriteError(
+            f"refusing to write {address}..{end} on the gateway (unit {GATEWAY_DEVICE_ID})"
+        )
+    first, last = UNIT_BUS_CONFIG_BLOCK
+    if address <= last and end >= first:
+        raise ForbiddenWriteError(
+            f"refusing to write {address}..{end} on unit {unit_id}: "
+            f"{first}..{last} configure the unit's bus link and Modbus address"
+        )
+
+
 class GuardedUnit(TmodbusUnit):
-    """A unit that refuses reads of registers that must never be read."""
+    """A unit that refuses reads and writes of forbidden addresses or registers."""
 
     def __init__(self, connection: ModbusConnection, unit_id: int) -> None:
         super().__init__(connection, unit_id)
@@ -70,6 +101,14 @@ class GuardedUnit(TmodbusUnit):
     async def read_input_registers(self, address: int, count: int) -> list[int]:
         check_read_allowed(self._guarded_unit_id, address, count)
         return await super().read_input_registers(address, count)
+
+    async def write_register(self, address: int, value: int) -> None:
+        check_write_allowed(self._guarded_unit_id, address)
+        await super().write_register(address, value)
+
+    async def write_registers(self, address: int, values: Sequence[int]) -> None:
+        check_write_allowed(self._guarded_unit_id, address, len(values))
+        await super().write_registers(address, list(values))
 
 
 class GuardedModbusConnection(ModbusConnection):
@@ -102,23 +141,75 @@ def serial_params(port: str) -> ModbusSerialParams:
     return ModbusSerialParams(device=port, baudrate=19200, bytesize=8, parity="E", stopbits=1)
 
 
+def _split_host_port(endpoint: str, default_port: int) -> tuple[str, int]:
+    endpoint = endpoint.strip()
+    if not endpoint:
+        raise ValueError("network endpoint requires a host")
+    if endpoint.startswith("["):
+        host, bracket, rest = endpoint[1:].partition("]")
+        if not bracket or not host:
+            raise ValueError(f"invalid IPv6 endpoint {endpoint!r}")
+        if not rest:
+            return host, default_port
+        if not rest.startswith(":"):
+            raise ValueError(f"invalid IPv6 endpoint {endpoint!r}")
+        port_text = rest[1:]
+    elif endpoint.count(":") == 1:
+        host, _, port_text = endpoint.partition(":")
+        if not host:
+            raise ValueError(f"invalid network endpoint {endpoint!r}")
+    else:
+        return endpoint, default_port
+    try:
+        port = int(port_text)
+    except ValueError as err:
+        raise ValueError(f"invalid TCP port {port_text!r}") from err
+    if not 1 <= port <= 65535:
+        raise ValueError("TCP port must be between 1 and 65535")
+    return host, port
+
+
+def link_params(port: str) -> tuple[ModbusSerialParams | ModbusTcpParams, float]:
+    """Return connection parameters and timeout for serial, RTU-over-TCP, or Modbus TCP."""
+
+    for prefix in ("socket://", "rtu-over-tcp://"):
+        if port.startswith(prefix):
+            host, tcp_port = _split_host_port(port.removeprefix(prefix), DEFAULT_NETWORK_PORT)
+            bracketed = f"[{host}]" if ":" in host else host
+            return (
+                ModbusSerialParams(
+                    device=f"socket://{bracketed}:{tcp_port}",
+                    baudrate=_SOCKET_BAUDRATE,
+                    framer="rtu",
+                ),
+                NETWORK_TIMEOUT,
+            )
+    for prefix in ("tcp://", "modbus-tcp://"):
+        if port.startswith(prefix):
+            host, tcp_port = _split_host_port(port.removeprefix(prefix), DEFAULT_MODBUS_TCP_PORT)
+            return ModbusTcpParams(host=host, port=tcp_port), NETWORK_TIMEOUT
+    return serial_params(port), TIMEOUT
+
+
 @asynccontextmanager
 async def open_link(
     port: str, *, message_spacing: float | None = REQUEST_GAP_SECONDS
 ) -> AsyncIterator[ModbusConnection]:
-    """Open the serial link and close it again on exit.
+    """Open the gateway link and close it again on exit.
 
     Benchmarks pass ``message_spacing=None`` and sleep their own gap, so the gap
     never counts as latency.
     """
 
-    link = GuardedModbusConnection(
-        serial_params(port), timeout=TIMEOUT, message_spacing=message_spacing
-    )
+    try:
+        params, timeout = link_params(port)
+    except ValueError as err:
+        raise LinkOpenError(f"invalid gateway connection {port!r}: {err}") from err
+    link = GuardedModbusConnection(params, timeout=timeout, message_spacing=message_spacing)
     try:
         await link.connect()
     except ModbusConnectionError as err:
-        raise LinkOpenError(f"could not open serial connection on {port}: {err}") from err
+        raise LinkOpenError(f"could not open gateway connection on {port}: {err}") from err
     try:
         yield link
     finally:
@@ -183,8 +274,8 @@ def tool_parser(description: str, *, slave: bool = False) -> argparse.ArgumentPa
     parser.add_argument(
         "--port",
         default=DEFAULT_PORT,
-        help="Serial device, e.g. /dev/ttyACM0, /dev/serial/by-id/... or COM3 "
-        "(default: %(default)s).",
+        help="Serial device (/dev/ttyACM0, COM3), socket://HOST[:PORT] for RTU over TCP, "
+        "or tcp://HOST[:PORT] for Modbus TCP/MBAP (default: %(default)s).",
     )
     if slave:
         parser.add_argument("--slave", type=int, required=True, help="Modbus address of the unit.")
@@ -232,7 +323,7 @@ def run(
     except LinkOpenError as err:
         print(f"ERROR: {err}")
         exit_code = 2
-    except ForbiddenReadError as err:
+    except (ForbiddenReadError, ForbiddenWriteError) as err:
         print(f"ERROR: {err}")
         exit_code = 1
     except (ModbusConnectionError, *lost_link_errors) as err:

@@ -97,7 +97,7 @@ class TransportPolicy:
         return self._answered_requests
 
     def read_quarantined(self, unit_id: int) -> bool:
-        """Return whether unanswered traffic prevents further reads of a unit."""
+        """Return whether an unanswered read has not yet been cleared by a unit response."""
 
         return unit_id in self._unanswered_reads
 
@@ -107,6 +107,12 @@ class TransportPolicy:
         return time.monotonic() < self._unanswered_reads.get(unit_id, 0.0)
 
     async def _wait_for_read_slot(self) -> None:
+        """Space individual Modbus read telegrams from completion to start.
+
+        Complements the coordinator's start-to-start job pacing by throttling
+        multi-block room reads, retries, and raw tool reads on the wire.
+        """
+
         while self._last_read_finished is not None and not self._closed:
             remaining = self._last_read_finished + self._read_interval - time.monotonic()
             if remaining <= 0:

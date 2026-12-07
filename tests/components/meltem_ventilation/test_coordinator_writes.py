@@ -1,0 +1,1608 @@
+"""Tests for coordinator command writes, effective levels, and overlays."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+)
+
+from custom_components.meltem_ventilation.const import (
+    DIRECTION_EXTRACT,
+    DIRECTION_SUPPLY,
+    TARGET_OPTIMISTIC_SECONDS,
+    WRITE_CONFIRMATION_TIMEOUT_SECONDS,
+    WRITE_HEALTH_RETENTION_SECONDS,
+)
+from custom_components.meltem_ventilation.fan import MeltemDirectionalFanEntity
+from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
+from custom_components.meltem_ventilation.models import (
+    ReadHealth,
+    RefreshPlan,
+    RoomConfig,
+    RoomState,
+    WriteConfirmation,
+)
+
+from ._coordinator_test_helpers import (
+    _HUMIDITY_START_WRITE,
+    _UNIT_1,
+    _UNIT_F,
+    _build_coordinator,
+    _failing,
+    _fresh,
+    _skip_settle_delays,
+    _with_fresh_read_groups,
+    _write_status,
+)
+
+
+class TestEffectiveLevels:
+    def test_balanced_mode_reports_one_value_for_both_directions(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(operation_mode="manual", target_level=45),
+                "flow_control",
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (45, 45)
+
+    def test_unbalanced_mode_reports_both_targets(self, hass: HomeAssistant) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="unbalanced",
+                    target_level=60,
+                    extract_target_level=20,
+                ),
+                "flow_control",
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (60, 20)
+
+    def test_off_reports_zero(self, hass: HomeAssistant) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(operation_mode="off", target_level=40), "flow_control"
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (0, 0)
+
+    def test_falls_back_to_measured_airflow(self, hass: HomeAssistant) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="unbalanced",
+                    supply_air_flow=55,
+                    extract_air_flow=25,
+                ),
+                "flow_control",
+                "flow",
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (55, 25)
+
+    @pytest.mark.parametrize("sensor_mode", ["humidity_control", "co2_control", "automatic"])
+    def test_sensor_modes_report_measured_airflow(
+        self,
+        hass: HomeAssistant,
+        sensor_mode: str,
+    ) -> None:
+        """41121 holds the mode selector there, so it must not become a level."""
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode=sensor_mode,
+                    target_level=56,
+                    supply_air_flow=22,
+                    extract_air_flow=21,
+                ),
+                "flow_control",
+                "flow",
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (22, 21)
+
+    def test_unknown_mode_uses_independent_fresh_airflow_values(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    target_level=56,
+                    supply_air_flow=22,
+                    extract_air_flow=21,
+                ),
+                "flow_control",
+                "flow",
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (22, 21)
+
+    def test_unknown_mode_does_not_duplicate_one_fresh_airflow_value(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(target_level=56, supply_air_flow=22), "flow"
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (22, None)
+
+    def test_unknown_mode_does_not_use_stale_airflow_values(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        failed_at = dt_util.utcnow()
+        stale_at = failed_at - timedelta(seconds=40)
+        state = RoomState(
+            supply_air_flow=22,
+            extract_air_flow=21,
+        ).with_read_health(
+            "flow",
+            ReadHealth(
+                last_attempt=failed_at,
+                last_successful_read=stale_at,
+                consecutive_failures=1,
+                last_error="flow read failed",
+            ),
+        )
+        coordinator.data = {"unit_1": state}
+
+        assert coordinator.effective_levels("unit_1") == (None, None)
+
+    def test_pending_write_wins_over_stale_state(self, hass: HomeAssistant) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual", target_level=40)}
+
+        coordinator._optimistic_levels.set("unit_1", (80, 20))
+
+        assert coordinator.effective_levels("unit_1") == (80, 20)
+
+    async def test_small_step_and_aba_writes_are_not_settled_by_pre_write_cache(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=60))
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 62)
+
+        assert coordinator.effective_levels("unit_1") == (62, 60)
+        assert coordinator.level_source("unit_1") == "pending"
+
+        await coordinator.async_set_level("unit_1", 40)
+        await coordinator.async_set_level("unit_1", 60)
+        coordinator._confirm_pending_writes(coordinator.safe_data)
+
+        assert coordinator.effective_levels("unit_1") == (60, 60)
+        assert coordinator.level_source("unit_1") == "pending"
+        assert "unit_1" in coordinator._optimistic_levels._pending
+
+    def test_diverging_airflows_in_manual_mode_preserve_both_directions(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="manual",
+                    preset_mode="medium",
+                    target_level=None,
+                    supply_air_flow=0,
+                    extract_air_flow=40,
+                ),
+                "flow",
+                "flow_control",
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (0, 40)
+        assert coordinator.level_source("unit_1") == "measured"
+
+    def test_quick_mode_reports_measured_level_source_and_requires_fresh_flow(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="manual",
+                    preset_mode="medium",
+                    target_level=30,
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                ),
+                "flow",
+                "flow_control",
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (30, 30)
+        assert coordinator.level_source("unit_1") == "measured"
+
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="manual",
+                    preset_mode="medium",
+                    target_level=30,
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                ),
+                "flow_control",
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (None, None)
+        assert coordinator.level_source("unit_1") is None
+
+    def test_overlay_is_dropped_once_the_gateway_confirms(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="unbalanced",
+                    target_level=80,
+                    extract_target_level=20,
+                ),
+                "flow_control",
+            )
+        }
+
+        assert coordinator.effective_levels("unit_1") == (80, 20)
+        coordinator._confirm_pending_writes(coordinator.data)
+        assert coordinator._optimistic_levels.get("unit_1", None) is None
+        assert coordinator.level_source("unit_1") == "target"
+
+    def test_overlay_tolerates_rounding_between_percent_and_raw(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="unbalanced",
+                    target_level=79,
+                    extract_target_level=21,
+                ),
+                "flow_control",
+            )
+        }
+
+        coordinator._confirm_pending_writes(coordinator.data)
+        assert coordinator._optimistic_levels.get("unit_1", None) is None
+
+    def test_reading_the_levels_leaves_the_overlay_in_place(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(operation_mode="unbalanced", target_level=80, extract_target_level=20),
+                "flow_control",
+            )
+        }
+
+        coordinator.effective_levels("unit_1")
+
+        assert "unit_1" in coordinator._optimistic_levels._pending
+
+    async def test_an_expired_overlay_updates_the_entities(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        updates: list[None] = []
+        coordinator.async_add_listener(lambda: updates.append(None))
+        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        updates.clear()
+
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + timedelta(seconds=TARGET_OPTIMISTIC_SECONDS + 1)
+        )
+        await hass.async_block_till_done()
+
+        assert "unit_1" not in coordinator._optimistic_levels._pending
+        assert updates
+
+    async def test_shutdown_drops_pending_values_and_their_timers(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator._optimistic_presets.set("unit_1", "high")
+
+        await coordinator.async_shutdown()
+
+        assert coordinator.optimistic_preset_mode("unit_1") is None
+        assert not coordinator._optimistic_presets._cancel_expiry
+
+    def test_overlay_expires(self, hass: HomeAssistant) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(operation_mode="manual", target_level=40), "flow_control"
+            )
+        }
+        coordinator._optimistic_levels._pending["unit_1"] = ((80, 20), 0.0)
+
+        assert coordinator.effective_levels("unit_1") == (40, 40)
+
+    async def test_writes_show_pending_levels_and_reconcile_write_failures(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(operation_mode="manual", target_level=40), "flow_control"
+            )
+        }
+
+        await coordinator.async_set_unbalanced_levels("unit_1", 70, 30)
+        assert coordinator.effective_levels("unit_1") == (70, 30)
+        assert coordinator.level_source("unit_1") == "pending"
+        assert (
+            coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status == "pending"
+        )
+
+        client.write_unbalanced_levels = _failing()
+        client.next_read_state = RoomState(operation_mode="manual", target_level=40)
+        with pytest.raises(HomeAssistantError) as err:
+            await coordinator.async_set_unbalanced_levels("unit_1", 10, 90)
+
+        assert err.value.translation_key == "write_failed"
+        assert err.value.translation_placeholders == {"unit": _UNIT_1.name}
+        assert coordinator.effective_levels("unit_1") == (40, 40)
+        assert client.read_calls[-1][1] == RefreshPlan.only(refresh_airflow=True)
+        assert (
+            coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status == "failed"
+        )
+
+    async def test_failed_write_and_refresh_during_outage_keep_last_update_failed(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual", target_level=40)}
+        coordinator.last_update_success = False
+        client.write_unbalanced_levels = _failing("write offline")
+        client.read_room = _failing("read offline")  # type: ignore[method-assign]
+
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_set_unbalanced_levels("unit_1", 10, 90)
+
+        assert coordinator.last_update_success is False
+        assert coordinator.safe_data["unit_1"].read_health_for("flow").last_error == "read offline"
+
+    async def test_programming_errors_in_a_write_are_not_reported_as_write_failures(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(operation_mode="manual", target_level=40), "flow_control"
+            )
+        }
+        error = TypeError("bad argument")
+        client.write_unbalanced_levels = AsyncMock(side_effect=error)
+        reads_before = len(client.read_calls)
+
+        with pytest.raises(TypeError) as err:
+            await coordinator.async_set_unbalanced_levels("unit_1", 10, 90)
+
+        assert err.value is error
+        assert len(client.read_calls) == reads_before
+        assert "airflow_levels" not in coordinator.write_confirmations.by_room.get("unit_1", {})
+
+    async def test_mode_change_discards_a_pending_overlay(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual", target_level=40)}
+        coordinator._optimistic_levels.set("unit_1", (80, 20))
+
+        await coordinator.async_set_operation_mode("unit_1", "co2_control")
+
+        assert coordinator._optimistic_levels.get("unit_1", None) is None
+
+    async def test_manual_mode_without_any_known_airflow_is_refused(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """Guessing 0 m3/h would stop the unit instead of changing its mode."""
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(operation_mode="co2_control")}
+
+        with pytest.raises(HomeAssistantError) as err:
+            await coordinator.async_set_operation_mode("unit_1", "manual")
+
+        assert err.value.translation_key == "airflow_unknown"
+        assert client.write_operating_mode_calls == []
+
+    @pytest.mark.parametrize("mode", ["off", "manual", "unbalanced"])
+    async def test_inactive_keeps_a_fresh_direct_mode(
+        self,
+        hass: HomeAssistant,
+        mode: str,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(operation_mode=mode, target_level=40, extract_target_level=20)
+        )
+
+        await coordinator.async_set_operation_mode("unit_1", "inactive")
+
+        assert client.write_operating_mode_calls == []
+
+    async def test_inactive_does_not_skip_a_stale_direct_mode(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(operation_mode="manual", supply_air_flow=60, extract_air_flow=60),
+                "flow",
+            )
+        }
+
+        await coordinator.async_set_operation_mode("unit_1", "inactive")
+
+        assert client.write_operating_mode_calls == [("unit_1", "manual")]
+
+
+class TestDirectionalWrites:
+    """One fan direction changes without disturbing the other one."""
+
+    async def test_supply_write_keeps_the_extract_target(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(operation_mode="unbalanced", target_level=40, extract_target_level=30)
+        )
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+
+        assert client.write_unbalanced_calls == [("unit_1", 60, 30)]
+
+    async def test_extract_write_keeps_the_supply_target(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(operation_mode="unbalanced", target_level=40, extract_target_level=30)
+        )
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_EXTRACT, 60)
+
+        assert client.write_unbalanced_calls == [("unit_1", 40, 60)]
+
+    async def test_turning_off_one_direction_keeps_the_unit_running(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 0)
+
+        assert client.write_unbalanced_calls == [("unit_1", 0, 40)]
+        assert client.write_level_calls == []
+
+    async def test_turning_off_the_last_direction_switches_the_unit_off(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(operation_mode="unbalanced", target_level=40, extract_target_level=0)
+        )
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 0)
+
+        assert client.write_level_calls == [("unit_1", 0)]
+        assert client.write_unbalanced_calls == []
+
+    @pytest.mark.parametrize("extract_level", [40, 41])
+    async def test_matching_levels_are_written_as_balanced(
+        self,
+        hass: HomeAssistant,
+        extract_level: int,
+    ) -> None:
+        """One m3/h apart is a rounding artifact, not an intended imbalance."""
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(operation_mode="unbalanced", target_level=40, extract_target_level=60)
+        )
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_EXTRACT, extract_level)
+
+        assert client.write_level_calls == [("unit_1", extract_level)]
+        assert client.write_unbalanced_calls == []
+
+    async def test_starting_from_off_runs_both_directions(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="off"))
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 50)
+
+        assert client.write_level_calls == [("unit_1", 50)]
+
+    async def test_leaving_sensor_control_writes_a_balanced_level(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(operation_mode="co2_control", supply_air_flow=48, extract_air_flow=51)
+        )
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+
+        assert client.write_level_calls == [("unit_1", 60)]
+
+    async def test_turning_one_direction_off_under_sensor_control_keeps_the_unit_running(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(operation_mode="co2_control", supply_air_flow=48, extract_air_flow=51)
+        )
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 0)
+
+        assert client.write_unbalanced_calls == [("unit_1", 0, 51)]
+
+    async def test_close_measured_airflows_count_as_balanced(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """Without a target readback, measurement jitter must not force unbalanced."""
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(operation_mode="manual", supply_air_flow=60, extract_air_flow=58),
+                "flow",
+            )
+        }
+        assert coordinator.level_source("unit_1") == "measured"
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+
+        assert client.write_level_calls == [("unit_1", 60)]
+        assert client.write_unbalanced_calls == []
+
+    async def test_unknown_opposite_uses_a_balanced_fallback(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual")}
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+
+        assert client.write_level_calls == [("unit_1", 60)]
+        assert coordinator.level_write_fallback("unit_1") == "both_directions_balanced_manual"
+
+    async def test_unknown_opposite_refuses_to_switch_off_one_direction(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual")}
+
+        with pytest.raises(HomeAssistantError) as err:
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 0)
+
+        assert err.value.translation_key == "opposite_airflow_unknown"
+        assert client.write_level_calls == []
+        assert client.write_unbalanced_calls == []
+
+    async def test_unknown_mode_is_reported_after_an_explicit_write(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(supply_air_flow=40, extract_air_flow=30))
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+
+        assert client.write_unbalanced_calls == [("unit_1", 60, 30)]
+        assert coordinator.level_write_fallback("unit_1") == "unknown_mode_overridden"
+
+    async def test_fallback_is_cleared_by_the_next_successful_readback(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual")}
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+        assert coordinator.level_write_fallback("unit_1") is not None
+
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=60))
+        coordinator._confirm_pending_writes(coordinator.data)
+
+        assert coordinator.level_write_fallback("unit_1") is None
+        assert coordinator.room_runtime("unit_1").level_fallback is None
+
+    async def test_fallback_is_cleared_by_a_subsequent_non_fallback_write(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual")}
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+        assert coordinator.level_write_fallback("unit_1") == "both_directions_balanced_manual"
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_EXTRACT, 40)
+
+        assert coordinator.level_write_fallback("unit_1") is None
+
+    async def test_failed_write_records_no_fallback(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual")}
+
+        with (
+            patch.object(client, "write_level", new=AsyncMock(side_effect=MeltemModbusError("x"))),
+            patch("custom_components.meltem_ventilation.coordinator._LOGGER.warning") as warning,
+            pytest.raises(HomeAssistantError),
+        ):
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+
+        warning.assert_called_once()
+        assert warning.call_args is not None
+        assert warning.call_args.args[:2] == (
+            "Failed to send the command to %s: %s",
+            _UNIT_1.name,
+        )
+        assert isinstance(warning.call_args.args[2], MeltemModbusError)
+        assert coordinator.level_write_fallback("unit_1") is None
+        assert coordinator.room_runtime("unit_1").level_fallback is None
+
+    async def test_fan_shows_the_pending_level_right_after_a_write(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=60))
+        supply = MeltemDirectionalFanEntity(coordinator, _UNIT_1, DIRECTION_SUPPLY)
+
+        await supply.async_set_percentage(80)
+
+        assert supply.percentage == 80
+        assert supply.extra_state_attributes["level_source"] == "pending"
+
+    async def test_successive_fan_commands_build_on_each_other(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=60))
+        supply = MeltemDirectionalFanEntity(coordinator, _UNIT_1, DIRECTION_SUPPLY)
+        extract = MeltemDirectionalFanEntity(coordinator, _UNIT_1, DIRECTION_EXTRACT)
+
+        await supply.async_set_percentage(40)
+        await extract.async_set_percentage(40)
+
+        assert client.write_unbalanced_calls == [("unit_1", 40, 60)]
+        assert client.write_level_calls == [("unit_1", 40)]
+
+    async def test_replacement_validation_serializes_writes_and_releases_lock_on_cancel(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=60))
+        validation_started = asyncio.Event()
+        write_started = asyncio.Event()
+
+        async def validate() -> None:
+            validation_started.set()
+            await asyncio.Event().wait()
+
+        async def write() -> None:
+            write_started.set()
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 40)
+
+        validation = asyncio.create_task(coordinator.async_validate_replacement(validate))
+        pending_write: asyncio.Task[None] | None = None
+        try:
+            await asyncio.wait_for(validation_started.wait(), 5)
+            assert client.disconnect_calls == 1
+            pending_write = asyncio.create_task(write())
+            await asyncio.wait_for(write_started.wait(), 5)
+            assert not pending_write.done()
+            assert not client.write_unbalanced_calls
+            validation.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await validation
+            await asyncio.wait_for(pending_write, 5)
+        finally:
+            validation.cancel()
+            if pending_write is not None:
+                pending_write.cancel()
+            await asyncio.gather(
+                validation,
+                *([pending_write] if pending_write is not None else []),
+                return_exceptions=True,
+            )
+
+        assert client.write_unbalanced_calls == [("unit_1", 40, 60)]
+        assert not coordinator._gateway_lock.locked()
+
+    async def test_concurrent_fan_commands_from_a_scene_end_balanced(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=60))
+        supply = MeltemDirectionalFanEntity(coordinator, _UNIT_1, DIRECTION_SUPPLY)
+        extract = MeltemDirectionalFanEntity(coordinator, _UNIT_1, DIRECTION_EXTRACT)
+        started = asyncio.Event()
+        second_started = asyncio.Event()
+        release = asyncio.Event()
+        original_write = client.write_unbalanced_levels
+
+        async def blocked_write(room: RoomConfig, supply_level: int, extract_level: int) -> None:
+            started.set()
+            await release.wait()
+            await original_write(room, supply_level, extract_level)
+
+        async def change_extract() -> None:
+            second_started.set()
+            await extract.async_set_percentage(40)
+
+        client.write_unbalanced_levels = blocked_write
+        first = asyncio.create_task(supply.async_set_percentage(40))
+        second: asyncio.Task[None] | None = None
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            second = asyncio.create_task(change_extract())
+            await asyncio.wait_for(second_started.wait(), 5)
+            assert not second.done()
+            assert client.write_level_calls == []
+            release.set()
+            await asyncio.wait_for(asyncio.gather(first, second), 5)
+        finally:
+            release.set()
+            first.cancel()
+            if second is not None:
+                second.cancel()
+            await asyncio.gather(
+                first, *([second] if second is not None else []), return_exceptions=True
+            )
+
+        assert client.write_unbalanced_calls == [("unit_1", 40, 60)]
+        assert client.write_level_calls == [("unit_1", 40)]
+        assert coordinator.effective_levels("unit_1") == (40, 40)
+
+    @pytest.mark.parametrize(
+        ("change", "readback"),
+        [
+            (
+                "preset",
+                RoomState(
+                    operation_mode="manual",
+                    preset_mode="high",
+                    target_level=80,
+                    supply_air_flow=80,
+                    extract_air_flow=80,
+                ),
+            ),
+            (
+                "co2_control",
+                RoomState(operation_mode="co2_control", supply_air_flow=80, extract_air_flow=80),
+            ),
+            ("off", RoomState(operation_mode="off", target_level=0)),
+        ],
+    )
+    async def test_direction_write_waits_for_a_pending_mode_readback(
+        self,
+        hass: HomeAssistant,
+        change: str,
+        readback: RoomState,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=30))
+        client.next_read_state = readback
+        change_started = asyncio.Event()
+        release_change = asyncio.Event()
+        fan_started = asyncio.Event()
+        method_name = "write_preset_mode" if change == "preset" else "write_operating_mode"
+        original_write = getattr(client, method_name)
+
+        async def delayed_write(*args: object) -> None:
+            change_started.set()
+            await release_change.wait()
+            await original_write(*args)
+
+        async def write_direction() -> None:
+            fan_started.set()
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_EXTRACT, 40)
+
+        with patch.object(client, method_name, new=delayed_write):
+            change_task = asyncio.create_task(
+                coordinator.async_set_preset_mode("unit_1", "high")
+                if change == "preset"
+                else coordinator.async_set_operation_mode("unit_1", change)
+            )
+            fan_task: asyncio.Task[None] | None = None
+            try:
+                await asyncio.wait_for(change_started.wait(), 5)
+                fan_task = asyncio.create_task(write_direction())
+                await asyncio.wait_for(fan_started.wait(), 5)
+                release_change.set()
+                await asyncio.wait_for(asyncio.gather(change_task, fan_task), 5)
+            finally:
+                release_change.set()
+                change_task.cancel()
+                if fan_task is not None:
+                    fan_task.cancel()
+                await asyncio.gather(
+                    change_task,
+                    *([fan_task] if fan_task is not None else []),
+                    return_exceptions=True,
+                )
+
+        if change == "preset":
+            assert client.write_unbalanced_calls == [("unit_1", 80, 40)]
+            assert client.write_level_calls == []
+        else:
+            assert client.write_level_calls == [("unit_1", 40)]
+            assert client.write_unbalanced_calls == []
+
+    @pytest.mark.parametrize(
+        "operation_mode", ["off", "humidity_control", "co2_control", "automatic"]
+    )
+    @pytest.mark.parametrize("concurrent", [False, True], ids=("successive", "concurrent"))
+    @pytest.mark.parametrize("first_level", [40, 60], ids=("matches-measurement", "new-airflow"))
+    async def test_followup_direction_write_uses_the_pending_mode(
+        self,
+        hass: HomeAssistant,
+        operation_mode: str,
+        concurrent: bool,
+        first_level: int,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(operation_mode=operation_mode, supply_air_flow=40, extract_air_flow=40)
+        )
+        write_level = client.write_level
+
+        async def _yielding_write_level(room: RoomConfig, level: int) -> None:
+            await asyncio.sleep(0)
+            await write_level(room, level)
+
+        client.write_level = _yielding_write_level
+        if concurrent:
+            await asyncio.wait_for(
+                asyncio.gather(
+                    coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, first_level),
+                    coordinator.async_set_direction_level("unit_1", DIRECTION_EXTRACT, 30),
+                ),
+                5,
+            )
+        else:
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, first_level)
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_EXTRACT, 30)
+
+        assert client.write_level_calls == [("unit_1", first_level)]
+        assert client.write_unbalanced_calls == [("unit_1", first_level, 30)]
+        assert coordinator.effective_levels("unit_1") == (first_level, 30)
+
+    async def test_switching_off_one_direction_after_start_keeps_the_other_running(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="off"))
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_EXTRACT, 0)
+
+        assert client.write_level_calls == [("unit_1", 60)]
+        assert client.write_unbalanced_calls == [("unit_1", 60, 0)]
+        assert coordinator.effective_levels("unit_1") == (60, 0)
+
+    @pytest.mark.parametrize("initial_level", [0, 40])
+    async def test_restart_after_a_pending_off_write_starts_both_directions(
+        self,
+        hass: HomeAssistant,
+        initial_level: int,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=initial_level))
+
+        await coordinator.async_set_level("unit_1", 0)
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+
+        assert client.write_level_calls == [("unit_1", 0), ("unit_1", 60)]
+        assert client.write_unbalanced_calls == []
+        assert coordinator.effective_levels("unit_1") == (60, 60)
+
+
+class TestCancelledWrites:
+    async def test_preexisting_read_at_cancel_timestamp_is_not_fresh(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        state = _fresh(RoomState(operation_mode="manual", target_level=30))["unit_1"]
+        coordinator.async_set_updated_data({"unit_1": state})
+        read_at = state.read_health_for("flow_control").last_successful_read
+        assert read_at is not None
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+
+        with patch(
+            "custom_components.meltem_ventilation.coordinator.dt_util.utcnow", return_value=read_at
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await coordinator.async_set_level("unit_1", 80)
+            assert coordinator.effective_levels("unit_1") == (None, None)
+
+    async def test_a_read_after_a_cancelled_write_counts_after_the_clock_is_set_back(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The next read clears the uncertainty, even with an earlier wall-clock time."""
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        written_at = dt_util.utcnow() + timedelta(hours=1)
+        coordinator.async_set_updated_data(
+            {
+                "unit_1": RoomState(operation_mode="manual", target_level=30).with_read_health(
+                    "flow_control",
+                    ReadHealth(last_attempt=written_at, last_successful_read=written_at),
+                )
+            }
+        )
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        with (
+            patch(
+                "custom_components.meltem_ventilation.coordinator.dt_util.utcnow",
+                return_value=written_at,
+            ),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await coordinator.async_set_level("unit_1", 80)
+        assert coordinator.effective_levels("unit_1") == (None, None)
+
+        # The clock went back an hour; the next read carries an earlier timestamp.
+        coordinator.async_set_updated_data(
+            _fresh(RoomState(operation_mode="manual", target_level=80))
+        )
+
+        assert coordinator.effective_levels("unit_1") == (80, 80)
+        client.write_level = AsyncMock()
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 40)
+        assert client.write_unbalanced_calls == [("unit_1", 40, 80)]
+
+    @pytest.mark.parametrize("previous_write", [False, True])
+    async def test_cancelled_send_invalidates_previous_airflow(
+        self, hass: HomeAssistant, previous_write: bool
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.async_set_updated_data(
+            _fresh(RoomState(operation_mode="manual", target_level=30))
+        )
+        if previous_write:
+            await coordinator.async_set_level("unit_1", 60)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+
+        with pytest.raises(asyncio.CancelledError):
+            await coordinator.async_set_level("unit_1", 80)
+
+        assert coordinator.effective_levels("unit_1") == (None, None)
+        assert _write_status(coordinator, "airflow_levels") == "unconfirmed"
+        assert not coordinator._gateway_lock.locked()
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 40)
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_set_operation_mode("unit_1", "manual")
+        assert client.write_unbalanced_calls == []
+        assert client.write_operating_mode_calls == []
+
+    async def test_an_airflow_read_settles_a_cancelled_write_without_a_mode_status_map(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A unit that refuses 41100..41102 reports measured airflow instead."""
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        refused = ReadHealth(
+            last_attempt=dt_util.utcnow(), consecutive_failures=3, last_error="refused"
+        )
+        measured = RoomState(supply_air_flow=30, extract_air_flow=30)
+        coordinator.async_set_updated_data(
+            {
+                "unit_1": _with_fresh_read_groups(measured, "flow").with_read_health(
+                    "flow_control", refused
+                )
+            }
+        )
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        with pytest.raises(asyncio.CancelledError):
+            await coordinator.async_set_level("unit_1", 80)
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 40)
+
+        coordinator.async_set_updated_data(
+            {
+                "unit_1": _with_fresh_read_groups(
+                    RoomState(supply_air_flow=80, extract_air_flow=80), "flow"
+                ).with_read_health("flow_control", refused)
+            }
+        )
+
+        assert coordinator.effective_levels("unit_1") == (80, 80)
+        client.write_level = AsyncMock()
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 40)
+        assert client.write_unbalanced_calls == [("unit_1", 40, 80)]
+
+    async def test_an_airflow_read_alone_does_not_settle_a_unit_with_a_mode_status_map(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        state = _fresh(RoomState(operation_mode="manual", target_level=30))["unit_1"]
+        coordinator.async_set_updated_data({"unit_1": state})
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        with pytest.raises(asyncio.CancelledError):
+            await coordinator.async_set_level("unit_1", 80)
+
+        # Only the airflow was read again; the map from before the write is still fresh.
+        coordinator.async_set_updated_data(
+            {"unit_1": _with_fresh_read_groups(replace(state, supply_air_flow=50), "flow")}
+        )
+
+        assert coordinator.effective_levels("unit_1") == (None, None)
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 40)
+
+    async def test_cancelled_queued_write_does_not_invalidate_previous_write(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.async_set_updated_data(
+            _fresh(RoomState(operation_mode="manual", target_level=30))
+        )
+        await coordinator.async_set_level("unit_1", 60)
+        await coordinator._gateway_lock.acquire()
+        task = asyncio.create_task(coordinator.async_set_level("unit_1", 80))
+        try:
+            await asyncio.sleep(0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 5)
+        finally:
+            coordinator._gateway_lock.release()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+        assert client.write_level_calls == [("unit_1", 60)]
+        assert coordinator.effective_levels("unit_1") == (60, 60)
+        assert _write_status(coordinator, "airflow_levels") == "pending"
+
+    async def test_cancelled_control_setting_is_unconfirmed(self, hass: HomeAssistant) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_F])
+        client.write_control_setting = AsyncMock(side_effect=asyncio.CancelledError)
+
+        with pytest.raises(asyncio.CancelledError):
+            await coordinator.async_set_control_setting("unit_1", "humidity_starting_point", 60)
+
+        assert _write_status(coordinator, _HUMIDITY_START_WRITE) == "unconfirmed"
+        assert not coordinator._gateway_lock.locked()
+
+
+class TestAirflowWriteConfirmation:
+    @pytest.mark.parametrize(
+        ("initial_key", "replacement_key"),
+        [
+            ("airflow_levels", "operation_mode"),
+            ("airflow_levels", "preset_mode"),
+            ("operation_mode", "airflow_levels"),
+            ("operation_mode", "preset_mode"),
+            ("preset_mode", "airflow_levels"),
+            ("preset_mode", "operation_mode"),
+        ],
+    )
+    async def test_replaced_base_write_does_not_flag_data_health(
+        self,
+        hass: HomeAssistant,
+        initial_key: str,
+        replacement_key: str,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
+        client.next_read_state = coordinator.safe_data["unit_1"]
+        if initial_key == "airflow_levels":
+            await coordinator.async_set_level("unit_1", 70)
+        elif initial_key == "operation_mode":
+            await coordinator.async_set_operation_mode("unit_1", "co2_control")
+        else:
+            await coordinator.async_set_preset_mode("unit_1", "low")
+
+        if replacement_key == "airflow_levels":
+            await coordinator.async_set_level("unit_1", 80)
+        elif replacement_key == "operation_mode":
+            client.next_read_state = RoomState(operation_mode="automatic")
+            await coordinator.async_set_operation_mode("unit_1", "automatic")
+        else:
+            client.next_read_state = RoomState(operation_mode="manual", preset_mode="medium")
+            await coordinator.async_set_preset_mode("unit_1", "medium")
+
+        confirmation = coordinator.write_confirmations.by_room["unit_1"][initial_key]
+        coordinator.write_confirmations.by_room["unit_1"][initial_key] = replace(
+            confirmation,
+            started_at=dt_util.utcnow() - timedelta(seconds=WRITE_CONFIRMATION_TIMEOUT_SECONDS + 1),
+        )
+        readback_level = 80 if replacement_key == "airflow_levels" else 70
+        coordinator._confirm_pending_writes(
+            _fresh(
+                RoomState(
+                    operation_mode="manual",
+                    target_level=readback_level,
+                    balanced_target_readback=readback_level,
+                )
+            )
+        )
+
+        assert _write_status(coordinator, initial_key) == "superseded"
+        assert coordinator.data_health_stale("unit_1") is False
+        if initial_key == "preset_mode":
+            assert coordinator.optimistic_preset_mode("unit_1") is None
+
+    async def test_failed_replacement_does_not_supersede_the_previous_command(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
+        await coordinator.async_set_level("unit_1", 70)
+        client.write_operating_mode = _failing("write failed")
+        client.read_room = _failing("readback failed")
+
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_set_operation_mode("unit_1", "automatic")
+
+        confirmations = coordinator.write_confirmations.by_room["unit_1"]
+        assert confirmations["airflow_levels"].status == "unconfirmed"
+        assert confirmations["operation_mode"].status == "failed"
+        assert coordinator.data_health_stale("unit_1") is True
+
+    async def test_base_write_keeps_independent_write_confirmations(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
+        coordinator.write_confirmations.record_pending("unit_1", "intensive", True)
+        coordinator.write_confirmations.record_pending("unit_1", _HUMIDITY_START_WRITE, 70)
+
+        await coordinator.async_set_level("unit_1", 60)
+
+        confirmations = coordinator.write_confirmations.by_room["unit_1"]
+        assert confirmations["intensive"].status == "pending"
+        assert confirmations[_HUMIDITY_START_WRITE].status == "pending"
+
+    async def test_intensive_write_does_not_supersede_a_base_command(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
+        await coordinator.async_set_level("unit_1", 70)
+        client.next_read_state = RoomState(
+            operation_mode="manual", target_level=40, intensive_active=True
+        )
+
+        await coordinator.async_activate_intensive("unit_1")
+
+        confirmations = coordinator.write_confirmations.by_room["unit_1"]
+        assert confirmations["airflow_levels"].status == "unverifiable"
+        assert confirmations["intensive"].status == "confirmed"
+
+        coordinator._confirm_pending_writes(
+            _fresh(
+                RoomState(
+                    operation_mode="manual",
+                    target_level=70,
+                    balanced_target_readback=70,
+                    intensive_active=False,
+                )
+            )
+        )
+
+        assert confirmations["airflow_levels"].status == "confirmed"
+
+    async def test_poll_after_a_fan_write_confirms_it_without_failing_the_update(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=60))
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 70)
+        client.next_read_state = RoomState(
+            operation_mode="unbalanced", target_level=70, extract_target_level=60
+        )
+
+        await coordinator.async_refresh()
+
+        assert coordinator.last_update_success, coordinator.last_exception
+        assert (
+            coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
+            == "confirmed"
+        )
+        assert coordinator.level_source("unit_1") == "target"
+
+    def test_measured_airflow_does_not_confirm_a_level_write(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """41020/41021 lag behind the target, so only target registers count."""
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.write_confirmations.by_room["unit_1"] = {
+            "airflow_levels": WriteConfirmation(
+                expected_value=(70, 60),
+                started_at=dt_util.utcnow() - timedelta(seconds=1),
+            )
+        }
+        state = _fresh(RoomState(operation_mode="manual", supply_air_flow=70, extract_air_flow=60))
+
+        coordinator._confirm_pending_writes(state)
+
+        assert (
+            coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status == "pending"
+        )
+
+    def test_derived_target_does_not_confirm_a_level_write(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.write_confirmations.by_room["unit_1"] = {
+            "airflow_levels": WriteConfirmation(
+                expected_value=(30, 30),
+                started_at=dt_util.utcnow() - timedelta(seconds=1),
+            )
+        }
+        state = _fresh(
+            RoomState(
+                operation_mode="manual",
+                target_level=30,
+                supply_air_flow=30,
+                extract_air_flow=30,
+            )
+        )
+
+        coordinator._confirm_pending_writes(state)
+
+        assert (
+            coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status == "pending"
+        )
+
+    def test_balanced_target_readback_confirms_a_level_write(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.write_confirmations.by_room["unit_1"] = {
+            "airflow_levels": WriteConfirmation(
+                expected_value=(30, 30),
+                started_at=dt_util.utcnow() - timedelta(seconds=1),
+            )
+        }
+        state = _fresh(
+            RoomState(operation_mode="manual", target_level=30, balanced_target_readback=30)
+        )
+
+        coordinator._confirm_pending_writes(state)
+
+        assert (
+            coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
+            == "confirmed"
+        )
+
+    def test_level_write_hidden_by_intensive_is_not_a_mismatch(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.write_confirmations.by_room["unit_1"] = {
+            "airflow_levels": WriteConfirmation(
+                expected_value=(50, 50),
+                started_at=dt_util.utcnow() - timedelta(seconds=1),
+            )
+        }
+        state = _fresh(
+            RoomState(
+                operation_mode="manual",
+                target_level=30,
+                balanced_target_readback=30,
+                intensive_active=True,
+            )
+        )
+
+        coordinator._confirm_pending_writes(state)
+
+        assert (
+            coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
+            == "unverifiable"
+        )
+        assert not coordinator.write_confirmations.unhealthy("unit_1")
+
+    def test_preset_write_still_mismatches_while_intensive_is_reported(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """A quick-mode write clears intensive, so a remaining override is a real mismatch."""
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.write_confirmations.by_room["unit_1"] = {
+            "preset_mode": WriteConfirmation(
+                expected_value="low",
+                started_at=dt_util.utcnow() - timedelta(seconds=1),
+            )
+        }
+        state = _fresh(RoomState(preset_mode="medium", intensive_active=True))
+
+        coordinator._confirm_pending_writes(state)
+
+        assert coordinator.write_confirmations.by_room["unit_1"]["preset_mode"].status == "mismatch"
+
+    def test_old_write_failures_stop_flagging_data_health(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": _with_fresh_read_groups(RoomState(target_level=40), "flow")}
+        failed = WriteConfirmation(
+            expected_value=(40, 40),
+            started_at=dt_util.utcnow(),
+            status="failed",
+        )
+        coordinator.write_confirmations.by_room["unit_1"] = {"airflow_levels": failed}
+        assert coordinator.data_health_stale("unit_1") is True
+
+        coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"] = replace(
+            failed,
+            started_at=dt_util.utcnow() - timedelta(seconds=WRITE_HEALTH_RETENTION_SECONDS + 1),
+        )
+
+        assert coordinator.data_health_stale("unit_1") is False
+        assert _write_status(coordinator, "airflow_levels") == "failed"
+
+    def test_stale_read_group_flags_data_health(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        now = dt_util.utcnow()
+        state = RoomState(
+            group_read_health=(
+                (
+                    "flow",
+                    ReadHealth(
+                        last_attempt=now - timedelta(seconds=31),
+                        last_successful_read=now - timedelta(seconds=31),
+                    ),
+                ),
+                ("status", ReadHealth(last_attempt=now, last_successful_read=now)),
+            ),
+        )
+        coordinator.data = {"unit_1": state}
+
+        assert coordinator.read_group_stale("unit_1", "flow") is True
+        assert coordinator.data_health_stale("unit_1") is True
+
+        coordinator.data["unit_1"] = state.with_read_health(
+            "flow", ReadHealth(last_attempt=now, last_successful_read=now)
+        )
+        assert coordinator.data_health_stale("unit_1") is False
+
+
+class TestOptimisticPresetOverlay:
+    def test_missing_readback_is_not_reported_as_inactive(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(error_status=False)}
+
+        assert coordinator.optimistic_preset_mode("unit_1") is None
+
+    def test_overlay_is_returned_until_the_gateway_confirms(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(preset_mode="low")}
+
+        coordinator._optimistic_presets.set("unit_1", "high")
+        assert coordinator.optimistic_preset_mode("unit_1") == "high"
+
+        coordinator.data = _fresh(RoomState(preset_mode="high"))
+        assert coordinator.optimistic_preset_mode("unit_1") is None
+
+    def test_stale_matching_readback_does_not_clear_the_pending_selection(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        state = RoomState(preset_mode="high")
+        coordinator.data = {"unit_1": state}
+        coordinator._optimistic_presets.set("unit_1", "high")
+
+        coordinator._confirm_pending_writes(coordinator.safe_data)
+
+        assert coordinator.optimistic_preset_mode("unit_1") == "high"
+        assert "unit_1" in coordinator._optimistic_presets._pending
+
+    def test_overlay_expires(self, hass: HomeAssistant) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(preset_mode="low")}
+        coordinator._optimistic_presets._pending["unit_1"] = ("high", 0.0)
+
+        assert coordinator.optimistic_preset_mode("unit_1") is None
+
+    async def test_failed_preset_write_drops_the_overlay(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(preset_mode="low")}
+        client.write_preset_mode = _failing()
+
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_set_preset_mode("unit_1", "high")
+
+        assert coordinator.optimistic_preset_mode("unit_1") is None
+
+    async def test_successful_preset_write_shows_the_selection_until_confirmed(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(preset_mode="low")}
+        client.next_read_state = RoomState(preset_mode="low")
+
+        await coordinator.async_set_preset_mode("unit_1", "high")
+
+        assert coordinator.optimistic_preset_mode("unit_1") == "high"
+
+    async def test_clear_pending_preset_still_writes_manual_mode(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": RoomState(operation_mode="manual", preset_mode=None, target_level=30)
+        }
+        coordinator._optimistic_presets.set("unit_1", "low")
+
+        await coordinator.async_clear_preset_mode("unit_1")
+
+        assert client.write_operating_mode_calls == [("unit_1", "manual")]
+
+    async def test_clear_preset_is_noop_when_inactive(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {
+            "unit_1": RoomState(operation_mode="manual", preset_mode=None, target_level=30)
+        }
+
+        await coordinator.async_clear_preset_mode("unit_1")
+
+        assert client.write_operating_mode_calls == []
+
+
+class TestOptimisticIntensiveOverlay:
+    def test_overlay_is_returned_until_the_gateway_confirms(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(intensive_active=False)}
+
+        coordinator._optimistic_intensive.set("unit_1", True)
+        assert coordinator.optimistic_intensive("unit_1") is True
+
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(RoomState(intensive_active=True), "intensive")
+        }
+        assert coordinator.optimistic_intensive("unit_1") is None
+
+    @pytest.mark.parametrize("pending", [True, False])
+    def test_stale_matching_readback_does_not_clear_the_pending_override(
+        self,
+        hass: HomeAssistant,
+        pending: bool,
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(intensive_active=pending)}
+        coordinator._optimistic_intensive.set("unit_1", pending)
+
+        coordinator._confirm_pending_writes(coordinator.safe_data)
+
+        assert coordinator.optimistic_intensive("unit_1") is pending
+        assert "unit_1" in coordinator._optimistic_intensive._pending
+
+    def test_overlay_expires(self, hass: HomeAssistant) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(intensive_active=False)}
+        coordinator._optimistic_intensive._pending["unit_1"] = (True, 0.0)
+
+        assert coordinator.optimistic_intensive("unit_1") is None
+
+    async def test_failed_write_drops_the_overlay(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(intensive_active=False)}
+        client.write_preset_mode = _failing()
+
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_activate_intensive("unit_1")
+
+        assert coordinator.optimistic_intensive("unit_1") is None
+
+    async def test_successful_write_shows_the_switch_state_until_confirmed(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = {"unit_1": RoomState(intensive_active=False)}
+        client.next_read_state = RoomState(intensive_active=False)
+
+        await coordinator.async_activate_intensive("unit_1")
+
+        assert coordinator.optimistic_intensive("unit_1") is True
+
+
+_FIXTURES = (_skip_settle_delays,)

@@ -68,10 +68,16 @@ def _connection(device: str) -> ModbusConnection:
     return TmodbusConnection(params)
 
 
+def _open_pty() -> tuple[int, int, str]:
+    if sys.platform == "win32":
+        raise RuntimeError("Pseudo-terminals require POSIX")
+    master, slave = os.openpty()
+    return master, slave, os.ttyname(slave)
+
+
 class _RtuGateway:
     def __init__(self) -> None:
-        self.master, self.slave = os.openpty()
-        self.device = os.ttyname(self.slave)
+        self.master, self.slave, self.device = _open_pty()
         os.set_blocking(self.master, False)
         self.loop = asyncio.get_running_loop()
         self.loop.add_reader(self.master, self._read)

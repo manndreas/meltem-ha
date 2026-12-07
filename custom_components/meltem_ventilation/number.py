@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from operator import attrgetter
 
 from homeassistant.components.number import (
+    NumberDeviceClass,
     NumberEntity,
     NumberEntityDescription,
     NumberMode,
@@ -22,11 +23,12 @@ from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
     UnitOfRatio,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONTROL_SETTING_LIMITS
+from .const import CONTROL_SETTING_LIMITS, EXTERNAL_INPUT_LIMITS
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
 from .models import (
@@ -58,6 +60,27 @@ def _control_setting(key: str, unit: str = PERCENTAGE) -> MeltemControlSettingNu
     )
 
 
+def _external_input_setting(
+    key: str,
+    *,
+    unit: str,
+    device_class: NumberDeviceClass | None = None,
+) -> NumberEntityDescription:
+    """Describe one external-input setting within the manufacturer's limits."""
+
+    minimum, maximum, step = EXTERNAL_INPUT_LIMITS[key]
+    return NumberEntityDescription(
+        key=key,
+        device_class=device_class,
+        native_min_value=minimum,
+        native_max_value=maximum,
+        native_step=step,
+        native_unit_of_measurement=unit,
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+    )
+
+
 CONTROL_SETTING_DESCRIPTIONS: tuple[MeltemControlSettingNumberDescription, ...] = (
     _control_setting("humidity_starting_point"),
     _control_setting("humidity_min_level"),
@@ -65,6 +88,20 @@ CONTROL_SETTING_DESCRIPTIONS: tuple[MeltemControlSettingNumberDescription, ...] 
     _control_setting("co2_starting_point", UnitOfRatio.PARTS_PER_MILLION),
     _control_setting("co2_min_level"),
     _control_setting("co2_max_level"),
+)
+
+EXTERNAL_INPUT_NUMBER_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
+    _external_input_setting("external_input_level", unit=PERCENTAGE),
+    _external_input_setting(
+        "external_input_on_delay",
+        unit=UnitOfTime.MINUTES,
+        device_class=NumberDeviceClass.DURATION,
+    ),
+    _external_input_setting(
+        "external_input_run_on",
+        unit=UnitOfTime.MINUTES,
+        device_class=NumberDeviceClass.DURATION,
+    ),
 )
 
 
@@ -80,15 +117,21 @@ async def async_setup_entry(
     """Set up Meltem number entities."""
 
     coordinator = entry.runtime_data.coordinator
-    async_add_room_entities(
-        coordinator,
-        async_add_entities,
-        lambda room: (
+
+    def entities_of(room: RoomConfig) -> list[NumberEntity]:
+        entities: list[NumberEntity] = [
             MeltemControlSettingNumber(coordinator, room, description)
             for description in CONTROL_SETTING_DESCRIPTIONS
             if room_has_entity(room, description.key)
-        ),
-    )
+        ]
+        entities.extend(
+            MeltemExternalInputNumber(coordinator, room, description)
+            for description in EXTERNAL_INPUT_NUMBER_DESCRIPTIONS
+            if room_has_entity(room, description.key)
+        )
+        return entities
+
+    async_add_room_entities(coordinator, async_add_entities, entities_of)
 
 
 class MeltemControlSettingNumber(MeltemEntity, NumberEntity):
@@ -114,5 +157,48 @@ class MeltemControlSettingNumber(MeltemEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         await self.coordinator.async_set_control_setting(
+            self.room.key, self.entity_description.key, round(value)
+        )
+
+
+class MeltemExternalInputNumber(MeltemEntity, NumberEntity):
+    """Writable config number for one on-demand external-input setting."""
+
+    entity_description: NumberEntityDescription
+    _requires_fresh_read_group = False
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_mode = NumberMode.BOX
+
+    def __init__(
+        self,
+        coordinator: MeltemDataUpdateCoordinator,
+        room: RoomConfig,
+        description: NumberEntityDescription,
+    ) -> None:
+        super().__init__(coordinator, room, description.key)
+        self.entity_description = description
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        key = self.entity_description.key
+        self.coordinator.set_external_input_enabled(self.room.key, key, True)
+        self.async_on_remove(
+            lambda: self.coordinator.set_external_input_enabled(self.room.key, key, False)
+        )
+        self.async_on_remove(
+            self.coordinator.async_add_diagnostic_listener(self.async_write_ha_state)
+        )
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.native_value is not None
+
+    @property
+    def native_value(self) -> float | None:
+        value = self.coordinator.external_input_value(self.room.key, self.entity_description.key)
+        return float(value) if value is not None else None
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.coordinator.async_set_external_input_setting(
             self.room.key, self.entity_description.key, round(value)
         )

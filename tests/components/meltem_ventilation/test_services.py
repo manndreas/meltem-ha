@@ -1,0 +1,490 @@
+"""Tests for Meltem integration service actions."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from unittest.mock import AsyncMock
+
+import probatio as vol
+import pytest
+from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
+from custom_components.meltem_ventilation.models import (
+    GatewayRfStatistics,
+    ReadHealth,
+    ReadJobOutcome,
+    RoomRead,
+    RoomState,
+)
+from custom_components.meltem_ventilation.services import (
+    ATTR_AIRFLOW,
+    ATTR_BALANCE_AIRFLOW,
+    ATTR_EXTRACT_AIRFLOW,
+    ATTR_EXTRACT_DEVICES,
+    ATTR_SUPPLY_AIRFLOW,
+    ATTR_SUPPLY_DEVICES,
+    SERVICE_SET_AIRFLOW,
+    SERVICE_SET_CROSS_VENTILATION,
+    async_register_services,
+)
+from custom_components.meltem_ventilation.units import unit_subentry_data
+
+type SetupUnits = Callable[..., Awaitable[MockConfigEntry]]
+
+
+@pytest.fixture(name="setup_units")
+def setup_units_fixture(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> SetupUnits:
+    """Set up an entry with multiple configurable room profiles and mock writes."""
+
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.resolve_preferred_port_path",
+        lambda port: port,
+    )
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.MeltemModbusClient.async_validate_gateway",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_mac",
+        AsyncMock(return_value="02:00:00:00:00:01"),
+    )
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_node_count",
+        AsyncMock(return_value=4),
+    )
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_rf_statistics",
+        AsyncMock(return_value=GatewayRfStatistics(10, 20, 0.1, 0.1)),
+    )
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.MeltemModbusClient.read_room",
+        AsyncMock(return_value=RoomRead(RoomState(), ReadJobOutcome())),
+    )
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.coordinator."
+        "MeltemDataUpdateCoordinator.async_refresh",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.MeltemModbusClient.write_level",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.MeltemModbusClient.write_unbalanced_levels",
+        AsyncMock(),
+    )
+
+    async def _setup(*profiles: str) -> MockConfigEntry:
+        assert await async_setup_component(hass, DOMAIN, {})
+        rooms = [
+            {
+                "key": f"unit_{index}",
+                "name": f"Unit {index}",
+                "slave": index + 1,
+                "profile": profile,
+                "preview": "ID 1 | basic",
+            }
+            for index, profile in enumerate(profiles, start=1)
+        ]
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Meltem",
+            data={CONF_PORT: "/dev/ttyACM0"},
+            subentries_data=[unit_subentry_data(room) for room in rooms],
+            version=2,
+            source="user",
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        return entry
+
+    return _setup
+
+
+def _unit_device_id(hass: HomeAssistant, entry_id: str, room_key: str) -> str:
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, room_key), entry_id)
+    assert device is not None
+    return device.id
+
+
+def _gateway_device_id(hass: HomeAssistant, entry_id: str) -> str:
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, entry_id), entry_id)
+    assert device is not None
+    return device.id
+
+
+class TestSetAirflowService:
+    async def test_setup_registers_services_idempotently(self, hass: HomeAssistant) -> None:
+        assert await async_setup_component(hass, DOMAIN, {})
+        async_register_services(hass)
+
+        assert hass.services.has_service(DOMAIN, SERVICE_SET_AIRFLOW)
+        assert hass.services.has_service(DOMAIN, SERVICE_SET_CROSS_VENTILATION)
+
+    async def test_writes_balanced_unbalanced_and_off_in_single_commits(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        entry = await setup_units("ii_plain")
+        coordinator = entry.runtime_data.coordinator
+        write_level = coordinator.client.write_level
+        write_unbalanced = coordinator.client.write_unbalanced_levels
+        device_id = _unit_device_id(hass, entry.entry_id, "unit_1")
+
+        # Balanced non-zero airflow writes Mode 3 via write_level.
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: 35, ATTR_EXTRACT_AIRFLOW: 35},
+            target={ATTR_DEVICE_ID: device_id},
+            blocking=True,
+        )
+        write_level.assert_awaited_once_with(coordinator.rooms[0], 35)
+        write_unbalanced.assert_not_awaited()
+
+        # Unbalanced airflow writes Mode 4 via write_unbalanced_levels in one commit.
+        write_level.reset_mock()
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 55},
+            target={ATTR_DEVICE_ID: device_id},
+            blocking=True,
+        )
+        write_level.assert_not_awaited()
+        write_unbalanced.assert_awaited_once_with(coordinator.rooms[0], 30, 55)
+
+        # 0 / 0 switches the unit off via write_level(0).
+        write_unbalanced.reset_mock()
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: 0, ATTR_EXTRACT_AIRFLOW: 0},
+            target={ATTR_DEVICE_ID: device_id},
+            blocking=True,
+        )
+        write_level.assert_awaited_once_with(coordinator.rooms[0], 0)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_resolves_entity_and_gateway_targets(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        entry = await setup_units("ii_plain", "s_plain")
+        coordinator = entry.runtime_data.coordinator
+        write_level = coordinator.client.write_level
+        registry = er.async_get(hass)
+        fan_entity_id = registry.async_get_entity_id(
+            Platform.FAN, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_supply_level"
+        )
+        assert fan_entity_id is not None
+
+        # Entity target resolves its owning unit device.
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: 25, ATTR_EXTRACT_AIRFLOW: 25},
+            target={ATTR_ENTITY_ID: fan_entity_id},
+            blocking=True,
+        )
+        write_level.assert_awaited_once_with(coordinator.rooms[0], 25)
+
+        # Gateway device target expands to all child units behind the gateway,
+        # while respecting explicit excludes.
+        write_level.reset_mock()
+        gateway_id = _gateway_device_id(hass, entry.entry_id)
+        unit_2_id = _unit_device_id(hass, entry.entry_id, "unit_2")
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: 20, ATTR_EXTRACT_AIRFLOW: 20},
+            target={ATTR_DEVICE_ID: gateway_id},
+            blocking=True,
+        )
+        assert [call.args for call in write_level.await_args_list] == [
+            (coordinator.rooms[0], 20),
+            (coordinator.rooms[1], 20),
+        ]
+
+        write_level.reset_mock()
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: "25.0", ATTR_EXTRACT_AIRFLOW: 25.0},
+            target={ATTR_DEVICE_ID: gateway_id, "exclude": {ATTR_DEVICE_ID: unit_2_id}},
+            blocking=True,
+        )
+        write_level.assert_awaited_once_with(coordinator.rooms[0], 25)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_area_target_with_gateway_only_controls_units_in_that_area(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        from homeassistant.const import ATTR_AREA_ID
+        from homeassistant.helpers import area_registry as ar
+
+        entry = await setup_units("ii_plain", "s_plain")
+        coordinator = entry.runtime_data.coordinator
+        write_level = coordinator.client.write_level
+        area_reg = ar.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        utility = area_reg.async_create("Utility Room")
+        hallway = area_reg.async_create("Hallway")
+        bedroom = area_reg.async_create("Bedroom")
+
+        gateway_id = _gateway_device_id(hass, entry.entry_id)
+        unit_1_id = _unit_device_id(hass, entry.entry_id, "unit_1")
+        unit_2_id = _unit_device_id(hass, entry.entry_id, "unit_2")
+        dev_reg.async_update_device(gateway_id, area_id=utility.id)
+        dev_reg.async_update_device(unit_1_id, area_id=hallway.id)
+        dev_reg.async_update_device(unit_2_id, area_id=bedroom.id)
+
+        # Area containing only the gateway device has no ventilation units.
+        with pytest.raises(ServiceValidationError) as gateway_area_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 30},
+                target={ATTR_AREA_ID: utility.id},
+                blocking=True,
+            )
+        assert gateway_area_err.value.translation_key == "no_valid_units"
+        write_level.assert_not_awaited()
+
+        # Gateway sharing Hallway with Unit 1 must not spill over to Unit 2 in Bedroom.
+        dev_reg.async_update_device(gateway_id, area_id=hallway.id)
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 30},
+            target={ATTR_AREA_ID: hallway.id},
+            blocking=True,
+        )
+        write_level.assert_awaited_once_with(coordinator.rooms[0], 30)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_validates_targets_and_profile_maximum_before_writing(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        entry = await setup_units("ii_plain", "s_plain")
+        coordinator = entry.runtime_data.coordinator
+        write_level = coordinator.client.write_level
+        unit_1_id = _unit_device_id(hass, entry.entry_id, "unit_1")
+        unit_2_id = _unit_device_id(hass, entry.entry_id, "unit_2")
+
+        with pytest.raises(ServiceValidationError) as missing_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 30},
+                blocking=True,
+            )
+        assert missing_err.value.translation_key == "no_valid_units"
+
+        with pytest.raises(ServiceValidationError) as unknown_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 30},
+                target={ATTR_DEVICE_ID: "non-existent-device"},
+                blocking=True,
+            )
+        assert unknown_err.value.translation_key == "no_valid_units"
+
+        # M-WRG-S max airflow is 97 m³/h: 100 m³/h must fail before writing to Unit 1 too.
+        with pytest.raises(ServiceValidationError) as range_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 100, ATTR_EXTRACT_AIRFLOW: 30},
+                target={ATTR_DEVICE_ID: [unit_1_id, unit_2_id]},
+                blocking=True,
+            )
+        assert range_err.value.translation_key == "airflow_out_of_range"
+        write_level.assert_not_awaited()
+
+        for bad_airflow in (True, 35.9, "35.9", float("inf"), float("nan"), "abc", None):
+            with pytest.raises(vol.Invalid):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_SET_AIRFLOW,
+                    {ATTR_SUPPLY_AIRFLOW: bad_airflow, ATTR_EXTRACT_AIRFLOW: 30},
+                    target={ATTR_DEVICE_ID: unit_1_id},
+                    blocking=True,
+                )
+
+        # Non-fan entities do not resolve to fan targets.
+        sensor_entity_id = er.async_get(hass).async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_exhaust_temperature"
+        )
+        assert sensor_entity_id is not None
+        with pytest.raises(ServiceValidationError) as non_fan_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 30},
+                target={ATTR_ENTITY_ID: sensor_entity_id},
+                blocking=True,
+            )
+        assert non_fan_err.value.translation_key == "no_valid_units"
+
+        # Unloaded entries are ignored and rejected cleanly.
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        with pytest.raises(ServiceValidationError) as unloaded_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 30},
+                target={ATTR_DEVICE_ID: unit_1_id},
+                blocking=True,
+            )
+        assert unloaded_err.value.translation_key == "no_valid_units"
+
+
+class TestSetCrossVentilationService:
+    async def test_balances_airflow_across_unequal_unit_groups(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        entry = await setup_units("ii_plain", "ii_plain", "ii_plain", "ii_plain", "ii_plain")
+        coordinator = entry.runtime_data.coordinator
+        write_unbalanced = coordinator.client.write_unbalanced_levels
+        ids = [_unit_device_id(hass, entry.entry_id, f"unit_{i}") for i in range(1, 6)]
+
+        # 3 supply units and 2 extract units at 35 m³/h -> 105 m³/h per side (35*3 vs 53+52).
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_CROSS_VENTILATION,
+            {
+                ATTR_SUPPLY_DEVICES: [ids[0], ids[1], ids[2], ids[0]],
+                ATTR_EXTRACT_DEVICES: [ids[3], ids[4]],
+                ATTR_AIRFLOW: 35,
+            },
+            blocking=True,
+        )
+        assert [call.args for call in write_unbalanced.await_args_list] == [
+            (coordinator.rooms[0], 35, 0),
+            (coordinator.rooms[1], 35, 0),
+            (coordinator.rooms[2], 35, 0),
+            (coordinator.rooms[3], 0, 53),
+            (coordinator.rooms[4], 0, 52),
+        ]
+
+        # With balance_airflow=False each unit runs at the requested per-unit airflow.
+        write_unbalanced.reset_mock()
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_CROSS_VENTILATION,
+            {
+                ATTR_SUPPLY_DEVICES: [ids[0], ids[1]],
+                ATTR_EXTRACT_DEVICES: [ids[3]],
+                ATTR_AIRFLOW: 40,
+                ATTR_BALANCE_AIRFLOW: False,
+            },
+            blocking=True,
+        )
+        assert [call.args for call in write_unbalanced.await_args_list] == [
+            (coordinator.rooms[0], 40, 0),
+            (coordinator.rooms[1], 40, 0),
+            (coordinator.rooms[3], 0, 40),
+        ]
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_rejects_invalid_overlapping_excessive_or_frost_protected_units(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        entry = await setup_units("ii_plain", "ii_plain", "ii_plain")
+        coordinator = entry.runtime_data.coordinator
+        write_unbalanced = coordinator.client.write_unbalanced_levels
+        ids = [_unit_device_id(hass, entry.entry_id, f"unit_{i}") for i in range(1, 4)]
+        gateway_id = _gateway_device_id(hass, entry.entry_id)
+
+        with pytest.raises(ServiceValidationError) as empty_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {ATTR_SUPPLY_DEVICES: [], ATTR_EXTRACT_DEVICES: [ids[1]], ATTR_AIRFLOW: 40},
+                blocking=True,
+            )
+        assert empty_err.value.translation_key == "no_valid_units"
+
+        for bad_id in ("missing-device", gateway_id):
+            with pytest.raises(ServiceValidationError) as bad_dev_err:
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_SET_CROSS_VENTILATION,
+                    {
+                        ATTR_SUPPLY_DEVICES: [bad_id],
+                        ATTR_EXTRACT_DEVICES: [ids[1]],
+                        ATTR_AIRFLOW: 40,
+                    },
+                    blocking=True,
+                )
+            assert bad_dev_err.value.translation_key == "invalid_unit_device"
+
+        with pytest.raises(ServiceValidationError) as overlap_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [ids[0]],
+                    ATTR_EXTRACT_DEVICES: [ids[0], ids[1]],
+                    ATTR_AIRFLOW: 40,
+                },
+                blocking=True,
+            )
+        assert overlap_err.value.translation_key == "overlapping_cross_ventilation_units"
+
+        with pytest.raises(ServiceValidationError) as zero_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [ids[0]],
+                    ATTR_EXTRACT_DEVICES: [ids[1]],
+                    ATTR_AIRFLOW: 0,
+                },
+                blocking=True,
+            )
+        assert zero_err.value.translation_key == "airflow_out_of_range"
+
+        # 2 supply units at 60 m³/h = 120 m³/h exceeds 1 extract unit's 100 m³/h limit.
+        with pytest.raises(ServiceValidationError) as overflow_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [ids[0], ids[1]],
+                    ATTR_EXTRACT_DEVICES: [ids[2]],
+                    ATTR_AIRFLOW: 60,
+                },
+                blocking=True,
+            )
+        assert overflow_err.value.translation_key == "airflow_out_of_range"
+
+        # Active frost protection blocks cross ventilation before any write is sent.
+        now = dt_util.utcnow()
+        frost_state = RoomState(frost_protection_active=True).with_read_health(
+            "status", ReadHealth(last_attempt=now, last_successful_read=now)
+        )
+        coordinator.async_set_updated_data({"unit_2": frost_state})
+        with pytest.raises(ServiceValidationError) as frost_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [ids[0]],
+                    ATTR_EXTRACT_DEVICES: [ids[1]],
+                    ATTR_AIRFLOW: 40,
+                },
+                blocking=True,
+            )
+        assert frost_err.value.translation_key == "cross_ventilation_frost_protection"
+        write_unbalanced.assert_not_awaited()
+        assert await hass.config_entries.async_unload(entry.entry_id)
