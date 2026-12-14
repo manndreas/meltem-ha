@@ -1,5 +1,24 @@
 # Changelog
 
+## 6.0.1 - 2026-12-14
+
+### Fixes (6.0.1)
+
+- Restore split air-quality register reads on `-F` and `-FC` units so they no
+  longer request unfitted registers (`41007`/`41008`) that caused missing
+  humidity and temperature readings on `M-WRG-S (-F)` units in `6.0.0`.
+- Restore the separate `air_quality` read-health group so a refused humidity,
+  CO2, or VOC read leaves temperature entities available; derived
+  **Absolute extract/supply air humidity** and **Dehumidification possible**
+  entities now require both the `temperature` and `air_quality` read groups.
+- Fix `outdoor_air_temperature` being skipped during temperature-only refreshes
+  (it is read in the same `41000..41005` block as the other temperatures).
+- Restore `5.1.0` changes accidentally reverted in `6.0.0`: RTU-over-TCP port
+  translations (including default `5020`), README type-plate table,
+  `gateway_connection.py` cleanup, MBAP mock bridge exception/timeout options
+  (`--mbap-bridge-exceptions`, `--mbap-response-timeout`), and the CodeQL
+  workflow, and reset stray executable file permissions.
+
 ## 6.0.0 - 2026-12-07
 
 ### Breaking Changes (6.0.0)
@@ -76,7 +95,22 @@
 ### Improvements (5.1.0)
 
 - Extend the local mock gateway with an optional MBAP-to-RTU bridge for
-  software testing.
+  software testing. With `--mbap-bridge-exceptions`, it answers like most real
+  bridges with exception `0x0A` or `0x0B` when the gateway side is unreachable
+  or silent.
+- The README shows which type plate belongs to which profile, for example
+  `M-WRG-S/Z-T-F` → `M-WRG-S (-F)`.
+
+### Fixes (5.1.0)
+
+- `-F` and `-FC` units read only the registers of their fitted sensors again,
+  as before 5.0.0. An `M-WRG-S/Z-T-F` refused the combined read of 5.0.0,
+  which left all of its temperature and humidity sensors unavailable. The
+  `O/VOC-AUL` profile still reads its sensors together and now reads the
+  supply air temperature separately.
+- Temperatures stay available when only the humidity, CO2, or VOC values of a
+  unit cannot be read. **Read health** and the diagnostics download show those
+  values as a separate `air_quality` group.
 
 ## 5.0.0 - 2026-11-04
 

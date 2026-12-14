@@ -46,7 +46,7 @@ def _fake_coordinator(data: dict[str, RoomState] | None = None) -> MagicMock:
         "error_status": "status",
         "frost_protection_active": "status",
         "filter_change_due": "filter",
-        "dehumidification_possible": "temperature",
+        "dehumidification_possible": "air_quality",
         "rf_comm_status": "status",
     }.get(key)
     coordinator.read_group_available.return_value = True
@@ -215,3 +215,23 @@ class TestBinarySensorIsOn:
         coordinator.read_group_available.return_value = False
 
         assert _entity(coordinator, "error_status").available is False
+
+    @pytest.mark.parametrize(
+        ("key", "stale_group", "available"),
+        [
+            ("error_status", "status", False),
+            ("error_status", "temperature", True),
+            ("dehumidification_possible", "air_quality", False),
+            ("dehumidification_possible", "temperature", False),
+            ("dehumidification_possible", "flow", True),
+        ],
+    )
+    def test_binary_sensor_follows_the_freshness_of_its_required_read_groups(
+        self, key: str, stale_group: str, available: bool
+    ) -> None:
+        coordinator = _fake_coordinator(data={"unit_1": _state_for_sensor(key, True)})
+        coordinator.read_group_available.side_effect = lambda _room_key, group: group != stale_group
+        entity = _entity(coordinator, key)
+
+        assert entity.available is available
+        assert entity.is_on is True

@@ -43,6 +43,7 @@ class MeltemBinarySensorDescription(BinarySensorEntityDescription):
     """Describe a Meltem binary sensor."""
 
     value_fn: Callable[[RoomState], bool | None]
+    extra_read_groups: tuple[str, ...] = ()
 
 
 BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
@@ -62,6 +63,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
     ),
     MeltemBinarySensorDescription(
         key="dehumidification_possible",
+        extra_read_groups=("temperature",),
         value_fn=lambda state: dehumidification_possible(
             state.absolute_humidity_extract_air,
             state.absolute_humidity_supply_air,
@@ -175,6 +177,13 @@ class MeltemBinarySensorEntity(MeltemEntity, BinarySensorEntity):
     ) -> None:
         super().__init__(coordinator, room, description.key, description.key)
         self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        return super().available and all(
+            self.coordinator.read_group_available(self.room.key, group)
+            for group in self.entity_description.extra_read_groups
+        )
 
     @property
     def is_on(self) -> bool | None:

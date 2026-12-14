@@ -447,6 +447,7 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfDensity.GRAMS_PER_CUBIC_METER,
         suggested_display_precision=1,
         entity_registry_enabled_default=False,
+        extra_read_groups=("temperature",),
         value_fn=lambda state: state.absolute_humidity_extract_air,
     ),
     MeltemSensorDescription(
@@ -456,6 +457,7 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfDensity.GRAMS_PER_CUBIC_METER,
         suggested_display_precision=1,
         entity_registry_enabled_default=False,
+        extra_read_groups=("temperature",),
         value_fn=lambda state: state.absolute_humidity_supply_air,
     ),
     MeltemSensorDescription(
