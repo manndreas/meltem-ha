@@ -53,7 +53,10 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install ruff
-        run: python -m pip install --upgrade pip ruff==0.17.6
+        run: |
+          RUFF_SPEC="$(grep -E '^ruff==' requirements-test.txt)"
+          test -n "${RUFF_SPEC}"
+          python -m pip install --upgrade pip "${RUFF_SPEC}"
 
       - name: Run Ruff
         run: |
@@ -63,18 +66,8 @@ jobs:
       - name: Check repository hygiene
         run: |
           python - <<'PY'
-          import re
           import subprocess
           from pathlib import Path
-
-          ci_text = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-          req_text = Path("requirements-test.txt").read_text(encoding="utf-8")
-          ci_ruff = re.search(r"ruff==([0-9.]+)", ci_text)
-          req_ruff = re.search(r"^ruff==([0-9.]+)$", req_text, re.MULTILINE)
-          assert ci_ruff and req_ruff, "Could not locate pinned ruff versions"
-          assert ci_ruff.group(1) == req_ruff.group(1), (
-              f"ci.yml pins ruff=={ci_ruff.group(1)} while requirements-test.txt pins ruff=={req_ruff.group(1)}"
-          )
 
           assert Path(".github/workflows/codeql.yml").is_file(), "CodeQL workflow is missing"
 
