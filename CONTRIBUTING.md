@@ -130,12 +130,25 @@ python -m tools.raw_requests --help
   [docs/dev/LIVE_GATEWAY_TESTS.md](./docs/dev/LIVE_GATEWAY_TESTS.md#recording-results).
 - If you change release metadata, keep `custom_components/meltem_ventilation/manifest.json`, `pyproject.toml`, and `CHANGELOG.md` in sync.
 
-## Pull requests
+## Pull request expectations
 
-Please include:
-
-- a short summary of the change
-- why the change is needed
-- any hardware assumptions or test setup details
-- logs or screenshots if the change affects setup, discovery, or entities
-- confirmation that `pytest`, Ruff formatting and lint, and mypy pass
+- **Never push directly to `main`.** Work on a dedicated topic branch based on
+  the latest `main`, open a pull request, wait for `CI Gate` to turn green, and
+  squash-merge (deleting the branch afterward). CI (Ruff, mypy,
+  Pyright, pytest with coverage gate, Markdownlint, **Hassfest**, and
+  **HACS validation**) runs on every pull request and every push to `main`.
+- **One topic per pull request**, based on the latest `main`.
+- **Conventional Commits** for commit messages, for example
+  `feat(fan): add airflow preset` or `fix(coordinator): respect request cap`.
+- **Local check:** run `make check` before opening the pull request; it mirrors CI.
+- **Tests:** Add or update tests for behavior changes; the coverage gate is in
+  `pyproject.toml`. Review changed snapshots line by line.
+- **Changelog & docs:** Add a user-facing entry to [CHANGELOG.md](./CHANGELOG.md)
+  and update the affected docs.
+- Fill in the pull request template: summary, why, hardware assumptions or
+  test setup, and logs or screenshots if setup, discovery, or entities change.
+- **Releases** are handled by the maintainer: versions are bumped in
+  `manifest.json`, `pyproject.toml`, and `CHANGELOG.md` via a
+  `chore(release): …` pull request; after `CI` is green on `main`, the tag
+  `vX.Y.Z` triggers `release.yml`, which verifies the CI run and the versions
+  and publishes the GitHub release.
