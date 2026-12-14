@@ -52,15 +52,46 @@
 - Keep the `register_ranges` of the components unchanged unless a gateway benchmark backs the change; the parity test in `tests/components/meltem_ventilation/test_modbus_client.py` guards them
 - Do not remove or rewrite observed hardware quirks without checking `docs/dev/MELTEM.md` and `docs/dev/DEVELOPER.md`
 - Keep the link settings in `tools/_link.py` in line with `const.py`; `tests/components/meltem_ventilation/test_tools.py` checks them
-- When changing versioned release metadata, update `manifest.json`, `pyproject.toml`, and `CHANGELOG.md`; the release workflow rejects a tag that differs from the first two
+- When changing versioned release metadata, update `manifest.json`, `pyproject.toml`, and `CHANGELOG.md`; the release workflow rejects a tag that differs from the first two (see Git, PR & release workflow)
 
 ## Validation
 
 - Tests need Python 3.14; see `CONTRIBUTING.md` for the setup and the Windows workarounds
-- Run tests with `pytest -n auto --dist worksteal`, lint with `ruff check custom_components tests tools`, and type-check with `mypy`; CI runs all three, the tests as `pytest -n auto --dist worksteal --cov --cov-report=term` with the coverage threshold from `pyproject.toml`, plus `ruff format --check`, Pyright on `custom_components`, `tests` and `tools`, Markdownlint, hassfest, and the HACS validation
+- Run everything CI runs with `make check`. Run tests with `pytest -n auto --dist worksteal`, lint with `ruff check custom_components tests tools`, and type-check with `mypy`; CI runs all three, the tests as `pytest -n auto --dist worksteal --cov --cov-report=term` with the coverage threshold from `pyproject.toml`, plus `ruff format --check`, Pyright on `custom_components`, `tests` and `tools`, Markdownlint, hassfest, and the HACS validation, gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
 - Focused runs are usually enough while iterating, for example:
   - `pytest tests/components/meltem_ventilation/test_modbus_client.py`
   - `pytest tests/components/meltem_ventilation/test_transport.py`
   - `pytest tests/components/meltem_ventilation/test_config_flow.py`
   - `pytest tests/components/meltem_ventilation/test_entity_descriptions.py`
 - After an intended change to entities or the diagnostics download, regenerate the snapshots with `pytest tests/components/meltem_ventilation/test_snapshots.py --snapshot-update` and review the diff
+
+## Git, PR & release workflow
+
+- **Never commit or push directly to `main`.** Always work on a dedicated
+  feature, fix, docs, or chore branch created from up-to-date `main`
+  (e.g. `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `chore/<topic>`).
+- **Update changelog & docs in the same branch:** For every notable feature,
+  user-facing change, or fix, update `CHANGELOG.md` (a new `## Unreleased`
+  section above the latest release, written for users), `README.md`, and the
+  affected docs in `docs/` and `docs/dev/` before committing.
+- **Standard PR flow (end-to-end):**
+  1. Ensure `main` is up to date (`git checkout main && git pull --ff-only`)
+     and create a topic branch (`git checkout -b <type>/<topic>`).
+  2. Implement the change, update `CHANGELOG.md` and affected docs, and pass
+     the full local validation suite (`make check`).
+  3. Commit using Conventional Commits (`feat(scope): …`, `fix(scope): …`,
+     `docs: …`, `chore(scope): …`) and push the branch (`git push -u origin <branch>`).
+  4. Open a pull request (`gh pr create`) with a clear summary and validation
+     checklist.
+  5. Wait for all required GitHub Actions checks (including `CI Gate`) to pass
+     (`gh pr checks --watch`) — never merge with red or pending checks.
+  6. Merge cleanly via squash-merge and delete the remote/local branch
+     (`gh pr merge --squash --delete-branch`), then return to `main` and fast-forward
+     (`git checkout main && git pull --ff-only`).
+- **Versioning & releases:** Change the version in
+  `custom_components/meltem_ventilation/manifest.json`, `pyproject.toml`, and
+  `CHANGELOG.md` together via a release PR (`chore(release): …`). After the
+  release PR is merged and the `CI` run on `main` is green
+  (`gh run list --branch main --limit 3`), tag and push `vX.Y.Z` on `main`;
+  `release.yml` rejects tags that disagree with both version files or whose
+  `main` CI run has not passed.

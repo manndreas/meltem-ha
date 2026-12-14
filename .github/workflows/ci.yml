@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
@@ -154,3 +158,30 @@ jobs:
 
       - name: Run Pyright
         run: npx --yes pyright@1.1.414 --pythonpath "$(command -v python)" custom_components tests tools
+
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs:
+      - hassfest
+      - hacs
+      - ruff
+      - markdownlint
+      - pytest
+      - pyright
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Verify all required CI checks passed
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          echo "${NEEDS_JSON}" | python3 -c "
+          import json, sys
+          needs = json.load(sys.stdin)
+          failed = False
+          for name, data in needs.items():
+              print(f'{name}: {data[\"result\"]}')
+              failed |= data['result'] != 'success'
+          sys.exit(1 if failed else 0)
+          "
