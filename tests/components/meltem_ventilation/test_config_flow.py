@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.service_info.usb import UsbServiceInfo
 from modbus_connection import IllegalDataAddressError, ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection
 from pytest_homeassistant.common import MockConfigEntry
@@ -952,6 +953,30 @@ class TestUsbPortEdit:
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         assert _flow_entry(result).unique_id == "/dev/serial/by-id/ttyACM1"
         assert _flow_data(result)[CONF_PORT] == "/dev/serial/by-id/ttyACM1"
+
+    async def test_usb_discovery_uses_language_neutral_fallbacks_when_metadata_missing(
+        self, hass: HomeAssistant
+    ) -> None:
+        sparse_discovery = UsbServiceInfo(
+            device="/dev/ttyACM0",
+            pid="010A",
+            vid="10AC",
+            serial_number=None,
+            description=None,
+            manufacturer=None,
+        )
+        with _patch_resolve():
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": config_entries.SOURCE_USB}, data=sparse_discovery
+            )
+
+        assert result.get("type") == FlowResultType.FORM
+        assert result.get("step_id") == "confirm_usb"
+        assert _flow_placeholders(result) == {
+            "port": "/dev/serial/by-id/test",
+            "manufacturer": "—",
+            "description": "—",
+        }
 
 
 _FIXTURES = (entry_fixture, gateway_link_fixture)

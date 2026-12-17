@@ -1,17 +1,19 @@
 {
+  "conditions": {
+    "filter_change_due": {
+      "condition": "mdi:air-filter"
+    }
+  },
   "entity": {
     "binary_sensor": {
-      "connectivity": {
-        "default": "mdi:connection"
-      },
       "data_health": {
-        "default": "mdi:fan-alert"
+        "default": "mdi:fan",
+        "state": {
+          "on": "mdi:fan-alert"
+        }
       },
       "dehumidification_possible": {
         "default": "mdi:water-check-outline"
-      },
-      "error_status": {
-        "default": "mdi:alert-circle-outline"
       },
       "filter_change_due": {
         "default": "mdi:air-filter"
@@ -19,17 +21,11 @@
       "frost_protection_active": {
         "default": "mdi:snowflake-thermometer"
       },
-      "gateway_connectivity": {
-        "default": "mdi:connection"
-      },
       "rf_comm_status": {
-        "default": "mdi:wifi-alert"
-      },
-      "device_fault": {
-        "default": "mdi:alert-circle-outline"
-      },
-      "value_error_status": {
-        "default": "mdi:alert-circle-outline"
+        "default": "mdi:wifi-check",
+        "state": {
+          "on": "mdi:wifi-alert"
+        }
       }
     },
     "button": {
@@ -86,11 +82,11 @@
       "airflow_balance": {
         "default": "mdi:scale-balance"
       },
-      "days_until_filter_change": {
-        "default": "mdi:calendar-clock"
-      },
       "app_setup_code": {
         "default": "mdi:qrcode"
+      },
+      "days_until_filter_change": {
+        "default": "mdi:calendar-clock"
       },
       "extract_air_flow": {
         "default": "mdi:home-export-outline"
@@ -98,14 +94,20 @@
       "fan_motor_hours": {
         "default": "mdi:fan-clock"
       },
+      "gateway_airflow_delta": {
+        "default": "mdi:scale-balance"
+      },
       "gateway_connected_devices": {
         "default": "mdi:counter"
+      },
+      "gateway_extract_air_flow": {
+        "default": "mdi:home-export-outline"
       },
       "gateway_failed_read_groups_total": {
         "default": "mdi:database-alert-outline"
       },
-      "gateway_airflow_delta": {
-        "default": "mdi:scale-balance"
+      "gateway_last_answer": {
+        "default": "mdi:clock-check-outline"
       },
       "gateway_link_recycles_total": {
         "default": "mdi:sync-alert"
@@ -115,12 +117,6 @@
       },
       "gateway_modbus_failures_total": {
         "default": "mdi:alert-circle-outline"
-      },
-      "gateway_extract_air_flow": {
-        "default": "mdi:home-export-outline"
-      },
-      "gateway_last_answer": {
-        "default": "mdi:clock-check-outline"
       },
       "gateway_response_time": {
         "default": "mdi:timer-outline"
@@ -158,6 +154,12 @@
       "last_successful_update": {
         "default": "mdi:clock-check-outline"
       },
+      "modbus_device_path": {
+        "default": "mdi:connection"
+      },
+      "modbus_slave_id": {
+        "default": "mdi:numeric"
+      },
       "operating_hours": {
         "default": "mdi:fan-clock"
       },
@@ -180,6 +182,11 @@
     },
     "set_cross_ventilation": {
       "service": "mdi:swap-horizontal"
+    }
+  },
+  "triggers": {
+    "filter_change_due": {
+      "trigger": "mdi:air-filter"
     }
   }
 }

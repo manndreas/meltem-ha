@@ -129,7 +129,7 @@
     "step": {
       "init": {
         "title": "Configurar o Meltem Modbus",
-        "description": "Escolha se pretende alterar a taxa de pedidos ou procurar no gateway unidades novas, movidas ou removidas. Para alterar o perfil de uma única unidade, utilize Reconfigurar nessa unidade.",
+        "description": "Escolha se pretende alterar a taxa de pedidos ou procurar no gateway unidades novas, movidas ou removidas. Para alterar o perfil de uma única unidade, utilize **Alterar perfil** nessa unidade.",
         "menu_options": {
           "edit_request_rate": "Alterar a taxa de pedidos",
           "rescan_units": "Procurar novas unidades"

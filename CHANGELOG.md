@@ -127,6 +127,14 @@
   fields before the live gateway probe with a 10-second timeout; and guard
   `system_health_info()` against missing `runtime_data` while aggregating
   multiple loaded entries.
+- Let Home Assistant render dynamic state-aware icons for `CONNECTIVITY` and
+  generic `PROBLEM` binary sensors (`connectivity`, `gateway_connectivity`,
+  `error_status`, `device_fault`, `value_error_status`), add state-aware icons
+  for `data_health` and `rf_comm_status`, add icons for `modbus_device_path`,
+  `modbus_slave_id`, and the `filter_change_due` trigger and condition, and
+  align `options.step.init.description` across all 10 locales with each unit
+  subentry's localized **Change profile** action label (along with German
+  localization polish and language-neutral USB discovery fallbacks).
 
 ## 6.0.1 - 2026-12-14
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sys
@@ -45,6 +46,7 @@ from custom_components.meltem_ventilation.entity import (
     room_entity_platforms,
     room_has_entity,
 )
+from custom_components.meltem_ventilation.modbus_client import PROFILE_SENSORS
 from custom_components.meltem_ventilation.models import RoomConfig
 from custom_components.meltem_ventilation.number import (
     CONTROL_SETTING_DESCRIPTIONS,
@@ -534,9 +536,25 @@ class TestTranslations:
         expected_leaves = leaf_strings(strings)
         actual_leaves = leaf_strings(translations)
         for path, source_text in expected_leaves.items():
-            assert set(placeholders.findall(actual_leaves[path])) == set(
+            assert sorted(placeholders.findall(actual_leaves[path])) == sorted(
                 placeholders.findall(source_text)
             ), f"{language}:{path}"
+
+    @pytest.mark.parametrize("language", _LANGUAGES)
+    def test_ui_cross_references_match_localized_labels(self, language: str) -> None:
+        translations = _load_json(_COMPONENT_DIR / "translations" / f"{language}.json")
+        subentry_actions = translations["config_subentries"]["unit"]["initiate_flow"]
+        rescan_label = translations["options"]["step"]["init"]["menu_options"]["rescan_units"]
+
+        init_bolds = re.findall(
+            r"\*\*([^*]+)\*\*", translations["options"]["step"]["init"]["description"]
+        )
+        assert init_bolds == [subentry_actions["reconfigure"]], language
+
+        issue_bolds = re.findall(
+            r"\*\*([^*]+)\*\*", translations["issues"]["new_units_found"]["description"]
+        )
+        assert issue_bolds == [subentry_actions["user"], rescan_label], language
 
     def test_yaml_files_have_no_duplicate_keys(self) -> None:
         class UniqueKeyLoader(yaml.SafeLoader):
@@ -654,6 +672,63 @@ class TestTranslations:
         for service_key, config in services.items():
             assert set(strings[service_key]["fields"]) == set(config.get("fields", {}))
 
+    @pytest.mark.parametrize("section", ["triggers", "conditions"])
+    def test_automation_translations_match_yaml(self, section: str) -> None:
+        definitions = yaml.safe_load(
+            (_COMPONENT_DIR / f"{section}.yaml").read_text(encoding="utf-8")
+        )
+        strings = _load_json(_STRINGS)[section]
+
+        assert set(strings) == set(definitions)
+        for key, config in definitions.items():
+            assert set(strings[key]["fields"]) == set(config.get("fields", {}))
+
+    def test_system_health_issue_and_exception_translations_match_code(self) -> None:
+        strings = _load_json(_STRINGS)
+
+        # System health keys must match the dictionary keys returned by system_health_info.
+        sh_tree = ast.parse((_COMPONENT_DIR / "system_health.py").read_text(encoding="utf-8"))
+        sh_keys: set[str] = set()
+        for node in ast.walk(sh_tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and (
+                node.name == "system_health_info"
+            ):
+                for child in ast.walk(node):
+                    if isinstance(child, ast.Return) and isinstance(child.value, ast.Dict):
+                        for key_node in child.value.keys:
+                            if isinstance(key_node, ast.Constant) and isinstance(
+                                key_node.value, str
+                            ):
+                                sh_keys.add(key_node.value)
+        assert set(strings["system_health"]["info"]) == sh_keys
+
+        # Issue keys must match missing-sensor issues plus new_units_found.
+        expected_issues = {
+            "new_units_found",
+            *(f"missing_{sensor}" for sensor in PROFILE_SENSORS),
+        }
+        assert set(strings["issues"]) == expected_issues
+
+        # Exception keys must match every DOMAIN-scoped exception translation_key in code.
+        code_exception_keys: set[str] = set()
+        for path in sorted(_COMPONENT_DIR.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                kwargs = {kw.arg: kw.value for kw in node.keywords if kw.arg is not None}
+                domain_node = kwargs.get("translation_domain")
+                key_node = kwargs.get("translation_key")
+                if (
+                    isinstance(domain_node, ast.Name)
+                    and domain_node.id == "DOMAIN"
+                    and isinstance(key_node, ast.Constant)
+                    and isinstance(key_node.value, str)
+                    and path.name not in {"new_units.py", "missing_sensors.py"}
+                ):
+                    code_exception_keys.add(key_node.value)
+        assert set(strings["exceptions"]) == code_exception_keys
+
     def test_select_option_translations_match_the_offered_options(self) -> None:
         strings = _load_json(_STRINGS)["entity"]["select"]
 
@@ -663,80 +738,92 @@ class TestTranslations:
             *SENSOR_OPERATION_MODES,
         }
 
-    def test_icon_translations_cover_custom_entity_icons(self) -> None:
-        assert _load_json(_ICONS) == {
-            "entity": {
-                "binary_sensor": {
-                    "connectivity": {"default": "mdi:connection"},
-                    "data_health": {"default": "mdi:fan-alert"},
-                    "dehumidification_possible": {"default": "mdi:water-check-outline"},
-                    "error_status": {"default": "mdi:alert-circle-outline"},
-                    "filter_change_due": {"default": "mdi:air-filter"},
-                    "frost_protection_active": {"default": "mdi:snowflake-thermometer"},
-                    "gateway_connectivity": {"default": "mdi:connection"},
-                    "rf_comm_status": {"default": "mdi:wifi-alert"},
-                    "device_fault": {"default": "mdi:alert-circle-outline"},
-                    "value_error_status": {"default": "mdi:alert-circle-outline"},
-                },
-                "button": {
-                    "gateway_reset_diagnostics": {"default": "mdi:restart"},
-                },
-                "fan": {
-                    "extract_level": {"default": "mdi:home-export-outline"},
-                    "supply_level": {"default": "mdi:home-import-outline"},
-                },
-                "number": {
-                    "co2_max_level": {"default": "mdi:fan-plus"},
-                    "co2_min_level": {"default": "mdi:fan-minus"},
-                    "co2_starting_point": {"default": "mdi:molecule-co2"},
-                    "external_input_level": {"default": "mdi:fan"},
-                    "external_input_on_delay": {"default": "mdi:timer-outline"},
-                    "external_input_run_on": {"default": "mdi:timer-sand"},
-                    "humidity_max_level": {"default": "mdi:fan-plus"},
-                    "humidity_min_level": {"default": "mdi:fan-minus"},
-                    "humidity_starting_point": {"default": "mdi:water-percent"},
-                },
-                "select": {
-                    "operation_mode": {"default": "mdi:fan-auto"},
-                    "preset_mode": {"default": "mdi:flash-outline"},
-                },
-                "sensor": {
-                    "airflow_balance": {"default": "mdi:scale-balance"},
-                    "app_setup_code": {"default": "mdi:qrcode"},
-                    "days_until_filter_change": {"default": "mdi:calendar-clock"},
-                    "extract_air_flow": {"default": "mdi:home-export-outline"},
-                    "fan_motor_hours": {"default": "mdi:fan-clock"},
-                    "gateway_connected_devices": {"default": "mdi:counter"},
-                    "gateway_airflow_delta": {"default": "mdi:scale-balance"},
-                    "gateway_failed_read_groups_total": {"default": "mdi:database-alert-outline"},
-                    "gateway_extract_air_flow": {"default": "mdi:home-export-outline"},
-                    "gateway_last_answer": {"default": "mdi:clock-check-outline"},
-                    "gateway_link_recycles_total": {"default": "mdi:sync-alert"},
-                    "gateway_modbus_attempts_total": {"default": "mdi:counter"},
-                    "gateway_modbus_failures_total": {"default": "mdi:alert-circle-outline"},
-                    "gateway_response_time": {"default": "mdi:timer-outline"},
-                    "gateway_rf_load_current_hour": {"default": "mdi:access-point"},
-                    "gateway_rf_load_previous_hour": {"default": "mdi:access-point"},
-                    "gateway_rf_messages_current_hour": {"default": "mdi:counter"},
-                    "gateway_rf_messages_previous_hour": {"default": "mdi:counter"},
-                    "gateway_success_rate": {"default": "mdi:check-network-outline"},
-                    "gateway_supply_air_flow": {"default": "mdi:home-import-outline"},
-                    "gateway_uptime": {"default": "mdi:timer-outline"},
-                    "gateway_utc_clock": {"default": "mdi:clock-outline"},
-                    "gateway_write_issues_total": {"default": "mdi:alert-circle-outline"},
-                    "heat_recovery_efficiency": {"default": "mdi:heat-wave"},
-                    "last_successful_update": {"default": "mdi:clock-check-outline"},
-                    "operating_hours": {"default": "mdi:fan-clock"},
-                    "rf_last_seen_age_seconds": {"default": "mdi:timer-outline"},
-                    "supply_air_flow": {"default": "mdi:home-import-outline"},
-                },
-                "switch": {"intensive": {"default": "mdi:fan-plus"}},
-            },
-            "services": {
-                "set_airflow": {"service": "mdi:fan"},
-                "set_cross_ventilation": {"service": "mdi:swap-horizontal"},
-            },
-        }
+    def test_icon_translations_structure_and_invariants(self) -> None:
+        icons = _load_json(_ICONS)
+        strings = _load_json(_STRINGS)
+        mdi_pattern = re.compile(r"^mdi:[a-z0-9-]+$")
+
+        assert list(icons) == sorted(icons)
+        assert set(icons) == {"conditions", "entity", "services", "triggers"}
+
+        # Every leaf icon string must be a valid mdi:* identifier.
+        def check_mdi(payload: object, path: str = "") -> None:
+            if isinstance(payload, dict):
+                for key, value in payload.items():
+                    check_mdi(value, f"{path}.{key}" if path else key)
+            elif isinstance(payload, str):
+                assert mdi_pattern.match(payload), f"Invalid MDI icon at {path}: {payload!r}"
+            else:
+                pytest.fail(f"Unexpected non-string value at {path}: {payload!r}")
+
+        check_mdi(icons)
+
+        # Every entity platform section must be sorted and reference real entity keys.
+        entity_icons = icons["entity"]
+        assert list(entity_icons) == sorted(entity_icons)
+        for platform, mapping in entity_icons.items():
+            assert list(mapping) == sorted(mapping), f"Unsorted entity.{platform} icons"
+            assert set(mapping) <= set(strings["entity"][platform]), f"Unknown entity.{platform}"
+
+        # Services, triggers, and conditions must match their YAML definitions.
+        for section, icon_field in (
+            ("services", "service"),
+            ("triggers", "trigger"),
+            ("conditions", "condition"),
+        ):
+            definitions = yaml.safe_load(
+                (_COMPONENT_DIR / f"{section}.yaml").read_text(encoding="utf-8")
+            )
+            assert list(icons[section]) == sorted(icons[section]), f"Unsorted {section} icons"
+            assert set(icons[section]) == set(definitions), section
+            for key, entry in icons[section].items():
+                assert set(entry) == {icon_field}, f"{section}.{key}"
+
+        # Every entity without a device_class must define a custom icon.
+        all_sensors = (
+            *SENSOR_DESCRIPTIONS,
+            *THERMAL_ENERGY_DESCRIPTIONS,
+            *GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
+            *GATEWAY_SENSOR_DESCRIPTIONS,
+            *CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
+            *ROOM_DIAGNOSTIC_DESCRIPTIONS,
+            MODBUS_DEVICE_PATH_DESCRIPTION,
+            MODBUS_SLAVE_ID_DESCRIPTION,
+            APP_SETUP_CODE_DESCRIPTION,
+        )
+        for desc in all_sensors:
+            if desc.device_class is None:
+                assert desc.key in entity_icons["sensor"], f"Missing icon for sensor.{desc.key}"
+
+        for desc in (
+            *CONTROL_SETTING_DESCRIPTIONS,
+            *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
+        ):
+            if desc.device_class is None:
+                assert desc.key in entity_icons["number"], f"Missing icon for number.{desc.key}"
+
+        # Generic CONNECTIVITY and PROBLEM binary sensors use HA's state-aware defaults;
+        # domain-specific PROBLEM sensors with custom icons must provide state-aware mappings.
+        bs_icons = entity_icons["binary_sensor"]
+        assert not (
+            {
+                "connectivity",
+                "device_fault",
+                "error_status",
+                "gateway_connectivity",
+                "value_error_status",
+            }
+            & set(bs_icons)
+        )
+        for key in ("data_health", "rf_comm_status"):
+            assert bs_icons[key]["default"] != bs_icons[key]["state"]["on"], key
+        for desc in (
+            *BINARY_SENSOR_DESCRIPTIONS,
+            GATEWAY_CONNECTIVITY_DESCRIPTION,
+            ROOM_CONNECTIVITY_DESCRIPTION,
+        ):
+            if desc.device_class is None:
+                assert desc.key in bs_icons, f"Missing icon for binary_sensor.{desc.key}"
 
 
 class TestReleaseAndTestHarnessMetadata:
@@ -752,6 +839,31 @@ class TestReleaseAndTestHarnessMetadata:
         assert heading_match is not None
         assert manifest_version == pyproject_version
         assert heading_match.group(1) == manifest_version
+
+    def test_manifest_and_hacs_metadata_follow_hassfest_and_hacs_rules(self) -> None:
+        repo_root = _COMPONENT_DIR.parents[1]
+        manifest = _load_json(_COMPONENT_DIR / "manifest.json")
+        hacs = _load_json(repo_root / "hacs.json")
+        requirements_test = (repo_root / "requirements-test.txt").read_text(encoding="utf-8")
+
+        keys = list(manifest)
+        assert keys[:2] == ["domain", "name"]
+        assert keys[2:] == sorted(keys[2:])
+        assert manifest["domain"] == _COMPONENT_DIR.name
+        assert manifest["single_config_entry"] is True
+        assert manifest["integration_type"] == "hub"
+        assert manifest["iot_class"] == "local_polling"
+        assert manifest["codeowners"] and all(
+            owner.startswith("@") for owner in manifest["codeowners"]
+        )
+        for matcher in manifest["usb"]:
+            assert list(matcher) == sorted(matcher)
+            assert re.fullmatch(r"[0-9A-F]{4}", matcher["vid"])
+            assert re.fullmatch(r"[0-9A-F]{4}", matcher["pid"])
+
+        ha_pin_match = re.search(r"^homeassistant==(\S+)$", requirements_test, re.MULTILINE)
+        assert ha_pin_match is not None
+        assert hacs["homeassistant"] == ha_pin_match.group(1)
 
     def test_gateway_heat_recovery_entities_follow_unit_capabilities(self) -> None:
         plain_rooms = [_room("ii_plain")]

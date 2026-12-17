@@ -142,8 +142,8 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._connection = connection
         self._usb_title_placeholders = {
             "port": normalized_port,
-            "manufacturer": discovery_info.manufacturer or "Unknown",
-            "description": discovery_info.description or "Unknown USB device",
+            "manufacturer": discovery_info.manufacturer or "—",
+            "description": discovery_info.description or "—",
         }
 
         return await self.async_step_confirm_usb()
@@ -182,8 +182,8 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             description_placeholders=self._usb_title_placeholders
             or {
                 "port": shown_port,
-                "manufacturer": "Unknown",
-                "description": "Unknown USB device",
+                "manufacturer": "—",
+                "description": "—",
             },
         )
 
