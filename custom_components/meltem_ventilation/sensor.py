@@ -23,6 +23,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     UnitOfDensity,
     UnitOfPower,
@@ -90,6 +91,7 @@ class MeltemSensorDescription(SensorEntityDescription):
 
     value_fn: Callable[[RoomState], int | float | None]
     extra_read_groups: tuple[str, ...] = ()
+    requires_room_available: bool = True
 
 
 MODBUS_SLAVE_ID_DESCRIPTION = SensorEntityDescription(
@@ -100,7 +102,6 @@ MODBUS_SLAVE_ID_DESCRIPTION = SensorEntityDescription(
 
 MODBUS_DEVICE_PATH_DESCRIPTION = SensorEntityDescription(
     key="modbus_device_path",
-    translation_key="modbus_device_path",
     entity_category=EntityCategory.DIAGNOSTIC,
     entity_registry_enabled_default=False,
 )
@@ -135,7 +136,12 @@ _THERMAL_POWER_FUNCTIONS: dict[str, Callable[[RoomState], float | None]] = {
 }
 
 
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> _GatewayAggregate:
+    update_ok = coordinator.last_update_success
     if key == "airflow_delta":
         supply_total = 0
         extract_total = 0
@@ -146,18 +152,20 @@ def _gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> _G
             supply = getattr(state, "supply_air_flow", None)
             extract = getattr(state, "extract_air_flow", None)
             if (
-                not room.supports("supply_air_flow")
+                not update_ok
+                or not room.supports("supply_air_flow")
                 or not room.supports("extract_air_flow")
-                or not isinstance(supply, int)
-                or not isinstance(extract, int)
+                or not _is_int(supply)
+                or not _is_int(extract)
                 or not coordinator.room_available(room.key)
                 or not coordinator.read_group_available(room.key, "flow")
             ):
                 unknown_units[room.key] = room.name
                 continue
+            assert isinstance(supply, int) and isinstance(extract, int)
             has_rooms = True
-            supply_total += int(supply)
-            extract_total += int(extract)
+            supply_total += supply
+            extract_total += extract
         complete = has_rooms and not unknown_units
         return _GatewayAggregate(
             supply_total - extract_total if complete else None,
@@ -173,7 +181,8 @@ def _gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> _G
             state = coordinator.safe_data.get(room.key)
             power = None if state is None else power_fn(state)
             if (
-                power is None
+                not update_ok
+                or power is None
                 or not coordinator.room_available(room.key)
                 or not coordinator.read_group_available(room.key, "temperature")
                 or not coordinator.read_group_available(room.key, "flow")
@@ -194,15 +203,17 @@ def _gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> _G
         state = coordinator.safe_data.get(room.key)
         value = getattr(state, key, None)
         if (
-            not room.supports(key)
-            or not isinstance(value, int)
+            not update_ok
+            or not room.supports(key)
+            or not _is_int(value)
             or not coordinator.room_available(room.key)
             or group_key is None
             or not coordinator.read_group_available(room.key, group_key)
         ):
             unknown[room.key] = room.name
             continue
-        values[room.key] = int(value)
+        assert isinstance(value, int)
+        values[room.key] = value
     complete = bool(values) and not unknown
     attributes: dict[str, object] = {"complete": complete, "unknown_units": unknown}
     return _GatewayAggregate(sum(values.values()) if complete else None, attributes)
@@ -568,16 +579,18 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         suggested_display_precision=0,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        requires_room_available=False,
         value_fn=lambda state: state.rf_last_seen_age_seconds,
     ),
     MeltemSensorDescription(
         key="rf_signal_strength",
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement="dBm",
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         suggested_display_precision=0,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        requires_room_available=False,
         value_fn=lambda state: state.rf_signal_strength,
     ),
 )
@@ -662,6 +675,7 @@ class MeltemSensorEntity(MeltemEntity, SensorEntity):
     ) -> None:
         super().__init__(coordinator, room, description.key, description.key)
         self.entity_description = description
+        self._requires_room_available = description.requires_room_available
 
     @property
     def available(self) -> bool:
@@ -876,6 +890,10 @@ class MeltemModbusSlaveSensor(MeltemEntity, SensorEntity):
         key = MODBUS_SLAVE_ID_DESCRIPTION.key
         super().__init__(coordinator, room, key, key)
         self._attr_native_value = room.slave
+
+    @property
+    def available(self) -> bool:
+        return True
 
 
 class MeltemModbusDevicePathSensor(MeltemGatewayBaseEntity, SensorEntity):

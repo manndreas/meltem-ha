@@ -44,6 +44,7 @@ class MeltemBinarySensorDescription(BinarySensorEntityDescription):
 
     value_fn: Callable[[RoomState], bool | None]
     extra_read_groups: tuple[str, ...] = ()
+    requires_room_available: bool = True
 
 
 BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
@@ -81,6 +82,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        requires_room_available=False,
         value_fn=lambda state: state.device_fault,
     ),
     MeltemBinarySensorDescription(
@@ -88,6 +90,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        requires_room_available=False,
         value_fn=lambda state: state.value_error_status,
     ),
 )
@@ -177,6 +180,7 @@ class MeltemBinarySensorEntity(MeltemEntity, BinarySensorEntity):
     ) -> None:
         super().__init__(coordinator, room, description.key, description.key)
         self.entity_description = description
+        self._requires_room_available = description.requires_room_available
 
     @property
     def available(self) -> bool:

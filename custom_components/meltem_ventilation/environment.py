@@ -23,7 +23,12 @@ def absolute_humidity(temperature: float | None, humidity: int | None) -> float 
 
     if temperature is None or humidity is None:
         return None
-    if not math.isfinite(temperature) or temperature <= -243.5 or not 0 <= humidity <= 100:
+    if (
+        not _finite_number(temperature)
+        or not _finite_number(humidity)
+        or temperature <= -243.5
+        or not 0 <= humidity <= 100
+    ):
         _LOGGER.warning(
             "Cannot calculate absolute humidity from temperature %s and humidity %s",
             temperature,

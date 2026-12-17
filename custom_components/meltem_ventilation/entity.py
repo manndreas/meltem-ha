@@ -152,6 +152,7 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
 
     _attr_has_entity_name = True
     _requires_fresh_read_group = True
+    _requires_room_available = True
 
     def __init__(
         self,
@@ -199,7 +200,9 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
 
     @property
     def available(self) -> bool:
-        if not (super().available and self.coordinator.room_available(self.room.key)):
+        if not super().available:
+            return False
+        if self._requires_room_available and not self.coordinator.room_available(self.room.key):
             return False
         if not self._requires_fresh_read_group:
             return True

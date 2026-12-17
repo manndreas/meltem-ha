@@ -15,6 +15,7 @@ from custom_components.meltem_ventilation.binary_sensor import (
     MeltemRoomConnectivitySensor,
 )
 from custom_components.meltem_ventilation.const import DOMAIN
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.models import RoomConfig, RoomState
 
 from .common import TEST_ENTRY_ID, mock_coordinator
@@ -42,13 +43,9 @@ def _fake_coordinator(data: dict[str, RoomState] | None = None) -> MagicMock:
     )
     coordinator.last_update_success = True
     coordinator.async_add_listener = MagicMock(return_value=lambda: None)
-    coordinator.read_group_for_entity.side_effect = lambda key: {
-        "error_status": "status",
-        "frost_protection_active": "status",
-        "filter_change_due": "filter",
-        "dehumidification_possible": "air_quality",
-        "rf_comm_status": "status",
-    }.get(key)
+    coordinator.read_group_for_entity.side_effect = (
+        MeltemDataUpdateCoordinator.read_group_for_entity
+    )
     coordinator.read_group_available.return_value = True
     return coordinator
 
@@ -224,6 +221,10 @@ class TestBinarySensorIsOn:
             ("dehumidification_possible", "air_quality", False),
             ("dehumidification_possible", "temperature", False),
             ("dehumidification_possible", "flow", True),
+            ("device_fault", "device_fault", False),
+            ("device_fault", "status", True),
+            ("value_error_status", "value_error", False),
+            ("value_error_status", "status", True),
         ],
     )
     def test_binary_sensor_follows_the_freshness_of_its_required_read_groups(
@@ -235,3 +236,21 @@ class TestBinarySensorIsOn:
 
         assert entity.available is available
         assert entity.is_on is True
+
+    @pytest.mark.parametrize("key", ["device_fault", "value_error_status"])
+    def test_bridge_local_rf_binary_sensors_stay_available_during_unit_rf_outage(
+        self, key: str
+    ) -> None:
+        coordinator = _fake_coordinator(data={"unit_1": _state_for_sensor(key, True)})
+        coordinator.room_available.return_value = False
+        entity = _entity(coordinator, key)
+
+        assert entity.available is True
+        assert entity.is_on is True
+
+        coordinator.read_group_available.return_value = False
+        assert entity.available is False
+
+        coordinator.read_group_available.return_value = True
+        coordinator.last_update_success = False
+        assert entity.available is False

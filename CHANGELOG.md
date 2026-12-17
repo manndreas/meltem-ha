@@ -106,6 +106,16 @@
   values, keep the `filter_change_due` trigger and condition working when a
   user customizes the binary sensor's "Show as" `device_class`, and validate
   non-finite (`NaN`/`±inf`) number service inputs as `ServiceValidationError`.
+- Restore persisted `TOTAL_INCREASING` thermal energy totals before subscribing
+  to coordinator/timer updates, integrate elapsed time with `time.monotonic()`
+  while rejecting non-finite/negative power and validating/converting restored
+  energy units (including `Decimal`), and reset integrators when coordinator
+  updates fail or rooms become unavailable.
+- Keep bridge-local `401xx` RF diagnostic entities (`rf_last_seen_age_seconds`,
+  `rf_signal_strength`, `device_fault`, `value_error_status`) and the static
+  `modbus_slave_id` sensor available during unit RF outages while their gateway
+  reads remain fresh, respect `last_update_success` in gateway aggregate
+  sensors, and reject `bool` inputs consistently in `absolute_humidity()`.
 
 ## 6.0.1 - 2026-12-14
 

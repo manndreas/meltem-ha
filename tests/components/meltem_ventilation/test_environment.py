@@ -24,7 +24,18 @@ def test_absolute_humidity_known_values(temperature: float, humidity: int, expec
 
 @pytest.mark.parametrize(
     ("temperature", "humidity"),
-    [(None, 50), (20.0, None), (math.nan, 50), (-243.5, 50), (20.0, -1), (20.0, 101)],
+    [
+        (None, 50),
+        (20.0, None),
+        (math.nan, 50),
+        (-243.5, 50),
+        (20.0, -1),
+        (20.0, 101),
+        (True, 50),
+        (False, 50),
+        (20.0, True),
+        (20.0, False),
+    ],
 )
 def test_absolute_humidity_rejects_missing_or_invalid_inputs(
     temperature: float | None, humidity: int | None
