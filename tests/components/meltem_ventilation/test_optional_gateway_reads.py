@@ -555,7 +555,7 @@ class TestExternalInputDiagnostics:
             == "confirmed"
         )
 
-        # Mismatched device readback marks mismatch.
+        # Mismatched device readback marks mismatch and schedules an early retry.
         monkeypatch.setattr(client, "async_read_external_input_setting", AsyncMock(return_value=70))
         await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 40)
         assert (
@@ -564,11 +564,14 @@ class TestExternalInputDiagnostics:
             ].status
             == "mismatch"
         )
+        assert coordinator.optional_room_reads[
+            ("unit_1", "external_input_level")
+        ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
         await coordinator.async_shutdown()
 
     @pytest.mark.usefixtures("_skip_settle_delays")
     async def test_write_external_input_handles_failure_and_cancellation(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
     ) -> None:
         from homeassistant.exceptions import HomeAssistantError
 
@@ -590,19 +593,39 @@ class TestExternalInputDiagnostics:
             == "failed"
         )
 
+        # Send cancellation records normalized expected value (46 -> 50) and schedules early retry.
+        coordinator._optional_reads.store_external_input_value("unit_1", "external_input_level", 30)
         monkeypatch.setattr(
             client,
             "async_write_external_input_setting",
             AsyncMock(side_effect=asyncio.CancelledError),
         )
         with pytest.raises(asyncio.CancelledError):
-            await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 40)
-        assert (
-            coordinator.write_confirmations.by_room["unit_1"][
-                "external_input:external_input_level"
-            ].status
-            == "unconfirmed"
+            await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 46)
+        confirmation = coordinator.write_confirmations.by_room["unit_1"][
+            "external_input:external_input_level"
+        ]
+        assert confirmation.status == "unconfirmed"
+        assert confirmation.expected_value == 50
+        assert coordinator.optional_room_reads[
+            ("unit_1", "external_input_level")
+        ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
+
+        # Readback cancellation after write succeeded also schedules an early retry.
+        monkeypatch.setattr(
+            client, "async_write_external_input_setting", AsyncMock(return_value=50)
         )
+        monkeypatch.setattr(
+            client,
+            "async_read_external_input_setting",
+            AsyncMock(side_effect=asyncio.CancelledError),
+        )
+        coordinator._optional_reads.store_external_input_value("unit_1", "external_input_level", 30)
+        with pytest.raises(asyncio.CancelledError):
+            await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 50)
+        assert coordinator.optional_room_reads[
+            ("unit_1", "external_input_level")
+        ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
         await coordinator.async_shutdown()
 
     @pytest.mark.usefixtures("_skip_settle_delays")

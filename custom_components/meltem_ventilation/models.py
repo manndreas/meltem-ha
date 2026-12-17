@@ -148,6 +148,8 @@ class WriteConfirmation:
     # Read health of the confirming group when the write was accepted. Only a
     # later read changes it, so the order does not depend on the wall clock.
     baseline: ReadHealth = EMPTY_READ_HEALTH
+    # ``time.monotonic()`` when the write was recorded; ages it across wall-clock jumps.
+    started_monotonic: float | None = None
 
 
 @dataclass(slots=True, frozen=True)

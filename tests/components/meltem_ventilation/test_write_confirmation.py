@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from homeassistant.util import dt as dt_util
 
 from custom_components.meltem_ventilation.const import (
     OPERATION_MODE_MANUAL,
+    OPERATION_MODE_OFF,
     OPERATION_MODE_UNBALANCED,
+    PRESET_MODE_INACTIVE,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
 )
@@ -61,6 +65,7 @@ def test_timed_out_pending_write_is_counted_once_before_readback() -> None:
     confirmations.by_room["unit_1"][write_key] = replace(
         confirmations.by_room["unit_1"][write_key],
         started_at=started_at,
+        started_monotonic=time.monotonic() - (WRITE_CONFIRMATION_TIMEOUT_SECONDS + 1),
     )
 
     assert confirmations.confirm({"unit_1": RoomState()})
@@ -90,6 +95,7 @@ def test_late_mismatch_is_not_misclassified_as_unconfirmed() -> None:
     confirmations.by_room["unit_1"][write_key] = replace(
         confirmations.by_room["unit_1"][write_key],
         started_at=started_at,
+        started_monotonic=time.monotonic() - (WRITE_CONFIRMATION_TIMEOUT_SECONDS + 1),
     )
     read_at = dt_util.utcnow()
     state = RoomState(
@@ -201,6 +207,8 @@ def test_open_write_needs_confirmation_until_the_health_retention_ends(
     confirmations.by_room["unit_1"]["airflow_levels"] = replace(
         confirmation,
         started_at=confirmation.started_at - timedelta(seconds=WRITE_HEALTH_RETENTION_SECONDS + 1),
+        started_monotonic=(confirmation.started_monotonic or time.monotonic())
+        - (WRITE_HEALTH_RETENTION_SECONDS + 1),
     )
 
     assert not confirmations.needs_confirmation("unit_1", "airflow_levels")
@@ -264,3 +272,118 @@ def test_balanced_target_readback_persists_during_lag_and_clears_after_external_
     )
     assert not should_read
     assert cleared.balanced_target_readback is None
+
+
+def test_off_mode_confirms_zero_without_target_read_and_mismatches_nonzero_writes() -> None:
+    confirmations = WriteConfirmations()
+    now = dt_util.utcnow()
+    health = ReadHealth(last_attempt=now, last_successful_read=now)
+
+    # OFF confirms (0, 0) directly without needing register 41121.
+    confirmations.record_pending("unit_1", "airflow_levels", (0, 0))
+    off_state = RoomState(
+        operation_mode=OPERATION_MODE_OFF,
+        group_read_health=(("flow_control", health),),
+    )
+    prepared, should_read = confirmations.prepare_balanced_target_readback(
+        "unit_1", off_state, RoomState()
+    )
+    assert not should_read
+    assert confirmations.confirm({"unit_1": prepared}) is True
+    assert confirmations.by_room["unit_1"]["airflow_levels"].status == "confirmed"
+    assert confirmations.by_room["unit_1"]["airflow_levels"].actual_value == (0, 0)
+
+    # Non-zero write mismatches OFF even if register 41121 still held 60.
+    confirmations.record_pending("unit_1", "airflow_levels", (60, 60))
+    off_with_stale_set_register = replace(off_state, balanced_target_readback=60)
+    _, should_read = confirmations.prepare_balanced_target_readback(
+        "unit_1", off_with_stale_set_register, RoomState()
+    )
+    assert not should_read
+    assert confirmations.confirm({"unit_1": off_with_stale_set_register}) is True
+    assert confirmations.by_room["unit_1"]["airflow_levels"].status == "mismatch"
+    assert confirmations.by_room["unit_1"]["airflow_levels"].actual_value == (0, 0)
+
+
+def test_active_quick_mode_blocks_premature_balanced_target_confirmation() -> None:
+    confirmations = WriteConfirmations()
+    now = dt_util.utcnow()
+    health = ReadHealth(last_attempt=now, last_successful_read=now)
+    confirmations.record_pending("unit_1", "airflow_levels", (60, 60))
+    quick_mode_state = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        preset_mode="low",
+        balanced_target_readback=60,
+        group_read_health=(("flow_control", health),),
+    )
+
+    _, should_read = confirmations.prepare_balanced_target_readback(
+        "unit_1", quick_mode_state, RoomState()
+    )
+    assert not should_read
+    assert confirmations.confirm({"unit_1": quick_mode_state}) is False
+    assert confirmations.by_room["unit_1"]["airflow_levels"].status == "pending"
+
+
+def test_preset_readback_reports_inactive_mismatch_and_recovers_on_confirmation() -> None:
+    confirmations = WriteConfirmations()
+    now = dt_util.utcnow()
+    health1 = ReadHealth(last_attempt=now, last_successful_read=now)
+    confirmations.record_pending("unit_1", "preset_mode", "high")
+
+    manual_state = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        preset_mode=None,
+        group_read_health=(("flow_control", health1),),
+    )
+    assert confirmations.confirm({"unit_1": manual_state}) is True
+    confirmation = confirmations.by_room["unit_1"]["preset_mode"]
+    assert confirmation.status == "mismatch"
+    assert confirmation.actual_value == PRESET_MODE_INACTIVE
+
+    health2 = ReadHealth(
+        last_attempt=now + timedelta(seconds=1),
+        last_successful_read=now + timedelta(seconds=1),
+    )
+    preset_state = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        preset_mode="high",
+        group_read_health=(("flow_control", health2),),
+    )
+    assert confirmations.confirm({"unit_1": preset_state}) is True
+    assert confirmations.by_room["unit_1"]["preset_mode"].status == "confirmed"
+
+
+def test_confirmation_age_uses_monotonic_clock_and_expired_unverifiable_does_not_count_issue() -> (
+    None
+):
+    issues: list[tuple[str, str, str]] = []
+    confirmations = WriteConfirmations(on_issue=lambda *issue: issues.append(issue))
+    now = dt_util.utcnow()
+    confirmations.record_pending("unit_1", "operation_mode", "humidity_control")
+
+    # Forward wall-clock NTP jump does not prematurely time out or expire a recent write.
+    with patch(
+        "custom_components.meltem_ventilation.write_confirmation.dt_util.utcnow",
+        return_value=now + timedelta(hours=1),
+    ):
+        assert confirmations.needs_confirmation("unit_1", "operation_mode")
+        assert confirmations.confirm({"unit_1": RoomState()}) is False
+        assert issues == []
+
+    # An unverifiable write whose retention already expired does not count a new issue.
+    confirmations.set_status("unit_1", "operation_mode", "unverifiable")
+    entry = confirmations.by_room["unit_1"]["operation_mode"]
+    confirmations.by_room["unit_1"]["operation_mode"] = replace(
+        entry,
+        started_monotonic=(entry.started_monotonic or time.monotonic())
+        - (WRITE_HEALTH_RETENTION_SECONDS + 10),
+    )
+    health = ReadHealth(last_attempt=now, last_successful_read=now)
+    changed_state = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        group_read_health=(("flow_control", health),),
+    )
+    assert confirmations.confirm({"unit_1": changed_state}) is True
+    assert confirmations.by_room["unit_1"]["operation_mode"].status == "mismatch"
+    assert issues == []

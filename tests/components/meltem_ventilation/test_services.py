@@ -468,12 +468,22 @@ class TestSetCrossVentilationService:
             )
         assert overflow_err.value.translation_key == "airflow_out_of_range"
 
-        # Active frost protection blocks cross ventilation before any write is sent.
+        # Active frost protection blocks cross ventilation before any write is sent,
+        # including after a single transient status-read error while status stays available.
         now = dt_util.utcnow()
         frost_state = RoomState(frost_protection_active=True).with_read_health(
-            "status", ReadHealth(last_attempt=now, last_successful_read=now)
+            "status",
+            ReadHealth(
+                last_attempt=now,
+                last_successful_read=now,
+                consecutive_failures=1,
+                last_error="transient timeout",
+                last_error_timed_out=True,
+            ),
         )
         coordinator.async_set_updated_data({"unit_2": frost_state})
+        assert not coordinator.read_group_fresh("unit_2", "status")
+        assert coordinator.read_group_available("unit_2", "status")
         with pytest.raises(ServiceValidationError) as frost_err:
             await hass.services.async_call(
                 DOMAIN,
@@ -487,4 +497,30 @@ class TestSetCrossVentilationService:
             )
         assert frost_err.value.translation_key == "cross_ventilation_frost_protection"
         write_unbalanced.assert_not_awaited()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_mixed_model_remainder_distribution_is_order_independent(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        entry = await setup_units("s_plain", "ii_plain", "ii_plain", "ii_plain", "ii_plain")
+        coordinator = entry.runtime_data.coordinator
+        write_unbalanced = coordinator.client.write_unbalanced_levels
+        ids = [_unit_device_id(hass, entry.entry_id, f"unit_{i}") for i in range(1, 6)]
+
+        # 3 extract units at 65 m³/h = 195 m³/h across [M-WRG-S (max 97), M-WRG-II (max 100)]:
+        # remainder +1 goes to the M-WRG-II unit regardless of device selection order.
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_CROSS_VENTILATION,
+            {
+                ATTR_SUPPLY_DEVICES: [ids[0], ids[1]],
+                ATTR_EXTRACT_DEVICES: [ids[2], ids[3], ids[4]],
+                ATTR_AIRFLOW: 65,
+            },
+            blocking=True,
+        )
+        assert [call.args for call in write_unbalanced.await_args_list[:2]] == [
+            (coordinator.rooms[0], 97, 0),
+            (coordinator.rooms[1], 98, 0),
+        ]
         assert await hass.config_entries.async_unload(entry.entry_id)

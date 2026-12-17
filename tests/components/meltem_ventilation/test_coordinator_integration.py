@@ -884,6 +884,8 @@ class TestReadOneJob:
             confirmation,
             started_at=confirmation.started_at
             - timedelta(seconds=WRITE_HEALTH_RETENTION_SECONDS + 1),
+            started_monotonic=(confirmation.started_monotonic or time.monotonic())
+            - (WRITE_HEALTH_RETENTION_SECONDS + 1),
         )
 
         with patch.object(

@@ -42,6 +42,30 @@
   raised transport errors as timed-out in read health so optional diagnostic
   groups are not falsely marked unsupported, and avoid counting optional
   `fan_hours` refusals toward room unavailability when `hours` is backed off.
+- Prevent `OPERATION_MODE_OFF` and active quick modes (`preset_mode`) from
+  reading set-side register `41121` to confirm balanced airflow writes (so OFF
+  confirms `(0, 0)` directly and mismatches non-zero writes), and report known
+  inactive quick-mode readbacks (`preset_mode=None` with known `operation_mode`)
+  as `"mismatch"` instead of `"unconfirmed"`.
+- Supersede open `intensive` confirmations and clear `_optimistic_intensive`
+  only after intensive-clearing commands (`preset_mode`, `level == 0`,
+  `OPERATION_MODE_OFF`) succeed, clear unrelated overlays post-send to avoid
+  pre-write flicker and overlay loss on failures, and clear `uncertain_flow`
+  after accepted explicit airflow or OFF writes while allowing OFF and
+  sensor-control mode writes during uncertain flow.
+- Clear active gateway polling backoff on any accepted write, reschedule early
+  5-second recovery readbacks on cancelled `control_settings`/`external_input`
+  writes and mismatched `external_input` readbacks, normalize expected values
+  for stepped setting writes before sending, ignore stale `operation_mode` and
+  zero-airflow averaging in directional fan planning, and prevent `flow`-only
+  refreshes from prematurely settling `_optimistic_levels` against pre-write
+  `flow_control` targets.
+- Keep `set_cross_ventilation` frost-protection checks aligned with the
+  `frost_protection_active` binary sensor (`read_group_available`) across
+  transient status timeouts, make remainder distribution order-independent for
+  mixed `M-WRG-S`/`M-WRG-II` groups, track write-confirmation aging
+  monotonically without counting expired `unverifiable` writes as new issues,
+  and scope single-room write/overlay notifications to the affected unit.
 
 ## 6.0.1 - 2026-12-14
 
