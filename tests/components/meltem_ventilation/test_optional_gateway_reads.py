@@ -1037,4 +1037,20 @@ async def test_last_successful_room_update_ignores_bridge_local_rf_groups(
     await coordinator.async_shutdown()
 
 
+async def test_external_input_guards_for_unsupported_or_disabled_reads(
+    hass: HomeAssistant,
+) -> None:
+    coordinator, _ = _build(hass)
+    on_demand = coordinator._optional_reads
+
+    with pytest.raises(ValueError, match="Unsupported external input setting"):
+        on_demand.set_external_input_enabled("unit_1", "not_a_setting", True)
+
+    # Disabling a never-enabled external input read or scheduling a retry while disabled is a no-op.
+    on_demand.set_external_input_enabled("unit_1", "external_input_level", False)
+    assert ("unit_1", "external_input_level") not in on_demand.room_reads
+    on_demand.schedule_external_input_retry("unit_1", "external_input_level", 5.0)
+    await coordinator.async_shutdown()
+
+
 _FIXTURES = (_skip_settle_delays, clock_fixture)

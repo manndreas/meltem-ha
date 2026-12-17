@@ -70,6 +70,8 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
     REGISTER_PRODUCT_ID,
+    REGISTER_RF_SIGNAL_STRENGTH,
+    REGISTER_SOFTWARE_VERSION,
     REGISTER_SUPPLY_AIR_FLOW,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     REGISTER_SUPPLY_MODE_STATUS,
@@ -213,6 +215,9 @@ def unit_registers(profile: str, app_setup_code: int) -> dict[int, int]:
     registers.update(word_swapped_u32(REGISTER_PRODUCT_ID, product_id))
     registers[REGISTER_APP_SETUP_CODE] = app_setup_code
     registers[REGISTER_APP_SETUP_CODE + 1] = 0
+    registers[REGISTER_SOFTWARE_VERSION] = 2326
+    # Signed 16-bit two's complement for -43 dBm so E2E tests exercise negative RSSI decode.
+    registers[REGISTER_RF_SIGNAL_STRENGTH] = 0x10000 - 43
     has_humidity = "humidity" in capabilities
     has_voc = "voc" in capabilities
     registers[REGISTER_HUMIDITY_EXTRACT_AIR] = 48 if has_humidity else NO_HUMIDITY_VALUE

@@ -64,6 +64,8 @@ def parse_args() -> argparse.Namespace:
         help="Print only successful windows.",
     )
     args = parser.parse_args()
+    if not 0 <= args.start <= 0xFFFF or not 0 <= args.end <= 0xFFFF:
+        parser.error("--start and --end must be between 0 and 65535")
     if args.end < args.start:
         parser.error("--end must be >= --start")
     if not 1 <= args.window <= MAX_REGISTERS_PER_READ:

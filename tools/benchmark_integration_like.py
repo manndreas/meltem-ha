@@ -571,6 +571,24 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.mode in SINGLE_ROOM_MODES and args.room_index is None:
         parser.error(f"--room-index is required for --mode {args.mode}")
+    if args.gap < 0:
+        parser.error("--gap must be >= 0")
+    if args.rate < 0:
+        parser.error("--rate must be >= 0")
+    if args.cycles < 1:
+        parser.error("--cycles must be >= 1")
+    if args.max_polls < 1:
+        parser.error("--max-polls must be >= 1")
+    if args.sample_interval <= 0:
+        parser.error("--sample-interval must be > 0")
+    for flag, attr in (
+        ("--settle-seconds", "settle_seconds"),
+        ("--poll-interval", "poll_interval"),
+        ("--idle-seconds", "idle_seconds"),
+        ("--observe-seconds", "observe_seconds"),
+    ):
+        if getattr(args, attr) < 0:
+            parser.error(f"{flag} must be >= 0")
     return args
 
 
@@ -584,9 +602,13 @@ async def main() -> int:
     try:
         rooms = await discover_rooms(connection, args.port, dict(args.profile), gap=args.gap)
         print_rooms(rooms)
-        if args.mode in SINGLE_ROOM_MODES and not 1 <= args.room_index <= len(rooms):
-            print(f"ERROR: --room-index must be between 1 and {len(rooms)}")
-            return 2
+        if args.mode in SINGLE_ROOM_MODES:
+            if not rooms:
+                print("ERROR: no rooms discovered on the gateway")
+                return 2
+            if not 1 <= args.room_index <= len(rooms):
+                print(f"ERROR: --room-index must be between 1 and {len(rooms)}")
+                return 2
         print(f"mode: {args.mode}")
         print(f"gap: {args.gap}s")
         print(f"rate: {args.rate or 'unlimited'} req/s")

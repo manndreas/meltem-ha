@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -52,6 +53,7 @@ from custom_components.meltem_ventilation.sensor import (
     MeltemHeatRecoveryEnergySensor,
     MeltemModbusDevicePathSensor,
     MeltemModbusSlaveSensor,
+    MeltemRoomAppSetupCodeSensor,
     MeltemRoomDiagnosticSensor,
     MeltemSensorEntity,
 )
@@ -1345,3 +1347,35 @@ class TestHeatRecoverySensors:
             freezer.tick(timedelta(seconds=60))
             sensor._handle_coordinator_update()
             assert sensor.native_value == pytest.approx(2.0 + both_delta, abs=1e-4)
+
+
+class TestSensorEdgeFallbacks:
+    def test_cumulative_gateway_sensor_falls_back_when_diagnostics_absent(self) -> None:
+        coordinator = mock_coordinator()
+        coordinator.cumulative_diagnostics = None
+        entity = MeltemCumulativeGatewayDiagnosticSensor(
+            coordinator, TEST_ENTRY_ID, CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS[0]
+        )
+
+        assert entity.native_value == 0
+        assert entity.extra_state_attributes is None
+
+    async def test_app_setup_code_sensor_preserves_prior_value_and_propagates_cancel(self) -> None:
+        coordinator = mock_coordinator()
+        room = RoomConfig(
+            key="unit_1",
+            name="Unit 1",
+            profile="ii_plain",
+            slave=2,
+            app_setup_code="R000042",
+        )
+        sensor = MeltemRoomAppSetupCodeSensor(coordinator, room)
+        coordinator.async_read_room_app_setup_code.return_value = None
+        with patch.object(sensor, "async_write_ha_state") as write_state:
+            await sensor._async_read_setup_code()
+            assert sensor.native_value == "R000042"
+            write_state.assert_called_once()
+
+        coordinator.async_read_room_app_setup_code.side_effect = asyncio.CancelledError
+        with pytest.raises(asyncio.CancelledError):
+            await sensor._async_read_setup_code()

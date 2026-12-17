@@ -55,13 +55,36 @@ class ForbiddenWriteError(Exception):
     """A tool tried to write registers or addresses that must never be written."""
 
 
-def check_read_allowed(unit_id: int, address: int, count: int) -> None:
-    """Raise ``ForbiddenReadError`` if a read uses broadcast or the gateway setup block."""
-
+def _check_read_unit(unit_id: int) -> None:
     if unit_id == 0:
         raise ForbiddenReadError("refusing to read from the Modbus broadcast address 0")
+    if not 1 <= unit_id <= 247:
+        raise ForbiddenReadError(
+            f"refusing to read from invalid Modbus address {unit_id}; expected 1..247"
+        )
+
+
+def _check_write_unit(unit_id: int) -> None:
+    if unit_id == 0:
+        raise ForbiddenWriteError("refusing to write to the Modbus broadcast address 0")
+    if not 1 <= unit_id <= 247:
+        raise ForbiddenWriteError(
+            f"refusing to write to invalid Modbus address {unit_id}; expected 1..247"
+        )
+    if unit_id == GATEWAY_DEVICE_ID:
+        raise ForbiddenWriteError(f"refusing to write to the gateway (unit {GATEWAY_DEVICE_ID})")
+
+
+def check_read_allowed(unit_id: int, address: int, count: int) -> None:
+    """Raise ``ForbiddenReadError`` if a read uses broadcast, invalid bounds, or gateway setup."""
+
+    _check_read_unit(unit_id)
+    if count <= 0:
+        raise ForbiddenReadError(f"refusing read with non-positive register count {count}")
+    end = address + count - 1
+    if address < 0 or end > 0xFFFF:
+        raise ForbiddenReadError(f"refusing out-of-range register read {address}..{end}")
     first, last = GATEWAY_SETUP_BLOCK
-    end = address + max(count, 1) - 1
     if unit_id == GATEWAY_DEVICE_ID and address <= last and end >= first:
         raise ForbiddenReadError(
             f"refusing to read {address}..{end} on the gateway: "
@@ -74,7 +97,15 @@ def check_write_allowed(unit_id: int, address: int, count: int = 1) -> None:
 
     if unit_id == 0:
         raise ForbiddenWriteError("refusing to write to the Modbus broadcast address 0")
-    end = address + max(count, 1) - 1
+    if not 1 <= unit_id <= 247:
+        raise ForbiddenWriteError(
+            f"refusing to write to invalid Modbus address {unit_id}; expected 1..247"
+        )
+    if count <= 0:
+        raise ForbiddenWriteError(f"refusing write with non-positive register count {count}")
+    end = address + count - 1
+    if address < 0 or end > 0xFFFF:
+        raise ForbiddenWriteError(f"refusing out-of-range register write {address}..{end}")
     if unit_id == GATEWAY_DEVICE_ID:
         raise ForbiddenWriteError(
             f"refusing to write {address}..{end} on the gateway (unit {GATEWAY_DEVICE_ID})"
@@ -88,7 +119,7 @@ def check_write_allowed(unit_id: int, address: int, count: int = 1) -> None:
 
 
 class GuardedUnit(TmodbusUnit):
-    """A unit that refuses reads and writes of forbidden addresses or registers."""
+    """A unit that refuses reads and writes of forbidden addresses, registers, or functions."""
 
     def __init__(self, connection: ModbusConnection, unit_id: int) -> None:
         super().__init__(connection, unit_id)
@@ -102,6 +133,51 @@ class GuardedUnit(TmodbusUnit):
         check_read_allowed(self._guarded_unit_id, address, count)
         return await super().read_input_registers(address, count)
 
+    async def read_coils(self, address: int, count: int) -> list[bool]:
+        _check_read_unit(self._guarded_unit_id)
+        return await super().read_coils(address, count)
+
+    async def read_discrete_inputs(self, address: int, count: int) -> list[bool]:
+        _check_read_unit(self._guarded_unit_id)
+        return await super().read_discrete_inputs(address, count)
+
+    async def read_exception_status(self) -> int:
+        _check_read_unit(self._guarded_unit_id)
+        return await super().read_exception_status()
+
+    async def get_comm_event_counter(self) -> tuple[bool, int]:
+        _check_read_unit(self._guarded_unit_id)
+        return await super().get_comm_event_counter()
+
+    async def get_comm_event_log(self) -> bytes:
+        _check_read_unit(self._guarded_unit_id)
+        return await super().get_comm_event_log()
+
+    async def report_server_id(self) -> bytes:
+        _check_read_unit(self._guarded_unit_id)
+        return await super().report_server_id()
+
+    async def read_device_identification(self) -> dict[int, bytes]:
+        _check_read_unit(self._guarded_unit_id)
+        return await super().read_device_identification()
+
+    async def read_fifo_queue(self, address: int) -> list[int]:
+        _check_read_unit(self._guarded_unit_id)
+        return await super().read_fifo_queue(address)
+
+    async def read_file_record(self, file: int, record: int, length: int) -> list[int]:
+        _check_read_unit(self._guarded_unit_id)
+        return await super().read_file_record(file, record, length)
+
+    async def diagnostics(self, sub_function: int, data: int = 0) -> int:
+        _check_read_unit(self._guarded_unit_id)
+        if sub_function != 0:
+            raise ForbiddenWriteError(
+                f"refusing diagnostics sub-function {sub_function} on unit "
+                f"{self._guarded_unit_id}; only sub-function 0 (return query data) is safe"
+            )
+        return await super().diagnostics(sub_function, data)
+
     async def write_register(self, address: int, value: int) -> None:
         check_write_allowed(self._guarded_unit_id, address)
         await super().write_register(address, value)
@@ -109,6 +185,35 @@ class GuardedUnit(TmodbusUnit):
     async def write_registers(self, address: int, values: Sequence[int]) -> None:
         check_write_allowed(self._guarded_unit_id, address, len(values))
         await super().write_registers(address, list(values))
+
+    async def mask_write_register(self, address: int, and_mask: int, or_mask: int) -> None:
+        check_write_allowed(self._guarded_unit_id, address)
+        await super().mask_write_register(address, and_mask, or_mask)
+
+    async def read_write_registers(
+        self,
+        read_address: int,
+        read_count: int,
+        write_address: int,
+        write_values: list[int],
+    ) -> list[int]:
+        check_read_allowed(self._guarded_unit_id, read_address, read_count)
+        check_write_allowed(self._guarded_unit_id, write_address, len(write_values))
+        return await super().read_write_registers(
+            read_address, read_count, write_address, write_values
+        )
+
+    async def write_coil(self, address: int, value: bool) -> None:
+        _check_write_unit(self._guarded_unit_id)
+        await super().write_coil(address, value)
+
+    async def write_coils(self, address: int, values: list[bool]) -> None:
+        _check_write_unit(self._guarded_unit_id)
+        await super().write_coils(address, values)
+
+    async def write_file_record(self, file: int, record: int, values: list[int]) -> None:
+        _check_write_unit(self._guarded_unit_id)
+        await super().write_file_record(file, record, values)
 
 
 class GuardedModbusConnection(ModbusConnection):
@@ -235,11 +340,21 @@ async def discover_units(gateway: ModbusReader, *, gap: float = 0.0) -> list[int
 
     (node_count,) = await gateway.read_holding_registers(REGISTER_GATEWAY_NUMBER_OF_NODES, 1)
     await asyncio.sleep(gap)
+    if node_count <= 0:
+        return []
     addresses = await gateway.read_holding_registers(
-        REGISTER_GATEWAY_NODE_ADDRESS_1, max(1, min(32, node_count))
+        REGISTER_GATEWAY_NODE_ADDRESS_1, min(32, node_count)
     )
     await asyncio.sleep(gap)
-    return [int(address) for address in addresses if int(address) != 0]
+    discovered: list[int] = []
+    seen: set[int] = set()
+    for raw_address in addresses:
+        address = int(raw_address)
+        if not 2 <= address <= 247 or address in seen:
+            continue
+        seen.add(address)
+        discovered.append(address)
+    return discovered
 
 
 def elapsed_ms(start: float) -> float:
@@ -293,17 +408,26 @@ def parse_register_range(value: str) -> tuple[int, int]:
 
     if ":" in value:
         start_s, count_s = value.split(":", 1)
-        start, count = int(start_s), int(count_s)
+        try:
+            start, count = int(start_s), int(count_s)
+        except ValueError as err:
+            raise argparse.ArgumentTypeError(f"invalid register range {value!r}") from err
         if count <= 0:
             raise argparse.ArgumentTypeError("count must be > 0")
-        return start, start + count - 1
-    if "-" in value:
+        end = start + count - 1
+    elif "-" in value:
         start_s, end_s = value.split("-", 1)
-        start, end = int(start_s), int(end_s)
+        try:
+            start, end = int(start_s), int(end_s)
+        except ValueError as err:
+            raise argparse.ArgumentTypeError(f"invalid register range {value!r}") from err
         if end < start:
             raise argparse.ArgumentTypeError("end must be >= start")
-        return start, end
-    raise argparse.ArgumentTypeError("range must use start:count or start-end")
+    else:
+        raise argparse.ArgumentTypeError("range must use start:count or start-end")
+    if not 0 <= start <= end <= 0xFFFF:
+        raise argparse.ArgumentTypeError("register addresses must be between 0 and 65535")
+    return start, end
 
 
 def run(
@@ -327,7 +451,7 @@ def run(
         print(f"ERROR: {err}")
         exit_code = 1
     except (ModbusConnectionError, *lost_link_errors) as err:
-        print(f"ERROR: lost the serial connection: {err}")
+        print(f"ERROR: lost the gateway connection: {err}")
         exit_code = 2
     except ModbusError as err:
         print(f"ERROR: {type(err).__name__}: {err}")

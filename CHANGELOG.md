@@ -135,6 +135,13 @@
   align `options.step.init.description` across all 10 locales with each unit
   subentry's localized **Change profile** action label (along with German
   localization polish and language-neutral USB discovery fallbacks).
+- Harden the hardware CLI tools (`tools/_link.py`, `tools/write_registers.py`,
+  and sibling diagnostic/benchmark scripts) to guard all mutating `TmodbusUnit`
+  methods, unsafe FC `0x08` diagnostics sub-functions, broadcast `0`, and
+  pre-validated write sequences; propagate lost-link `ModbusConnectionError`
+  with exit code `2`; eliminate the `--single-client` backend race in
+  `tools/mock_gateway.py`'s MBAP bridge; and improve mock/test-double fidelity
+  and branch coverage.
 
 ## 6.0.1 - 2026-12-14
 

@@ -10,6 +10,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemModbusError,
+    normalize_control_setting,
     normalize_external_input_setting,
 )
 from custom_components.meltem_ventilation.models import (
@@ -34,11 +35,13 @@ def make_read_result(
     *,
     failed: Mapping[str, str] | None = None,
     answered: bool = True,
+    value_groups: Iterable[str] | None = None,
 ) -> RoomRead:
     """Return a room read whose ``ok`` groups the unit answered and ``failed`` groups did not."""
 
+    ok_groups = frozenset(ok)
     errors = dict(failed or {})
-    recorded = frozenset(ok) | frozenset(errors)
+    recorded = ok_groups | frozenset(errors)
     return RoomRead(
         state,
         ReadJobOutcome(
@@ -46,19 +49,28 @@ def make_read_result(
             recorded_groups=recorded,
             errors=errors,
             answered=answered and bool(recorded),
-            unit_success_groups=frozenset(ok),
+            unit_success_groups=ok_groups,
+            value_groups=ok_groups if value_groups is None else frozenset(value_groups),
         ),
     )
 
 
-def with_fresh_read_groups(state: RoomState, *group_keys: str) -> RoomState:
+def with_fresh_read_groups(
+    state: RoomState,
+    *group_keys: str,
+    monotonic: float | None = None,
+) -> RoomState:
     """Stamp ``group_keys`` on ``state`` as freshly read at ``utcnow()``."""
 
     read_at = dt_util.utcnow()
     for group_key in group_keys:
         state = state.with_read_health(
             group_key,
-            ReadHealth(last_attempt=read_at, last_successful_read=read_at),
+            ReadHealth(
+                last_attempt=read_at,
+                last_successful_read=read_at,
+                last_success_monotonic=monotonic,
+            ),
         )
     return state
 
@@ -78,11 +90,13 @@ class FakeCoordinatorClient:
         self._allow_optional_reads = allow_optional_reads
         self.disconnect_calls = 0
         self.discover_calls: list[tuple[int, int]] = []
+        self.discover_strict_calls: list[tuple[int, int, bool]] = []
         self.probe_calls: list[int] = []
         self.read_calls: list[tuple[str, RefreshPlan]] = []
         self.write_level_calls: list[tuple[str, int]] = []
         self.write_unbalanced_calls: list[tuple[str, int, int]] = []
         self.write_operating_mode_calls: list[tuple[str, str]] = []
+        self.write_operating_mode_details: list[tuple[str, str, int, int]] = []
         self.write_preset_mode_calls: list[tuple[str, str]] = []
         self.clear_intensive_calls: list[str] = []
         self.write_control_setting_calls: list[tuple[str, str, int]] = []
@@ -121,6 +135,7 @@ class FakeCoordinatorClient:
         if not self._allow_writes:
             raise AssertionError("Gateway discovery is not expected in coordinator polling tests")
         self.discover_calls.append((start, end))
+        self.discover_strict_calls.append((start, end, strict))
         return [2, 3, 4]
 
     async def async_read_gateway_uptime(self) -> int:
@@ -243,6 +258,9 @@ class FakeCoordinatorClient:
         if not self._allow_writes:
             raise AssertionError("Writes are not expected in coordinator polling tests")
         self.write_operating_mode_calls.append((room.key, operation_mode))
+        self.write_operating_mode_details.append(
+            (room.key, operation_mode, balanced_level, extract_level)
+        )
 
     async def write_preset_mode(self, room: RoomConfig, preset_mode: str) -> None:
         if not self._allow_writes:
@@ -258,7 +276,7 @@ class FakeCoordinatorClient:
         if not self._allow_writes:
             raise AssertionError("Writes are not expected in coordinator polling tests")
         self.write_control_setting_calls.append((room.key, setting_key, value))
-        return value
+        return normalize_control_setting(setting_key, value)
 
     def update_request_rate(self, max_requests_per_second: float) -> None:
         self.max_requests_per_second = max_requests_per_second

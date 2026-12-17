@@ -1888,3 +1888,27 @@ class TestModeDecoding:
         state = apply_mode_read(_PLAIN, RoomState(), ModeRead(MODE_UNBALANCED, -5, -1))
         assert state.target_level is None
         assert state.extract_target_level is None
+
+
+class TestMeltemGatewayMissingRegisterErrors:
+    async def test_none_component_values_raise_protocol_error(self) -> None:
+        link = MockModbusConnection()
+        gateway = MeltemGateway(link.for_unit(1))
+
+        with (
+            patch.object(gateway.rf_statistics, "async_update", AsyncMock()),
+            pytest.raises(ModbusProtocolError, match="RF counters"),
+        ):
+            await gateway.async_read_rf_statistics()
+
+        with (
+            patch.object(gateway.mac, "async_update", AsyncMock()),
+            pytest.raises(ModbusProtocolError, match="MAC registers"),
+        ):
+            await gateway.async_read_mac()
+
+        with (
+            patch.object(gateway.uptime, "async_update", AsyncMock()),
+            pytest.raises(ModbusProtocolError, match="uptime register"),
+        ):
+            await gateway.async_read_uptime()

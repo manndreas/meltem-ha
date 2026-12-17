@@ -11,8 +11,12 @@ from pathlib import Path
 from types import ModuleType
 
 import pymodbus
-from _pymodbus_compat import install_pymodbus_unit_keyword_compat
 from pymodbus.client import ModbusSerialClient
+
+try:
+    from tools._pymodbus_compat import install_pymodbus_unit_keyword_compat
+except ModuleNotFoundError:
+    from _pymodbus_compat import install_pymodbus_unit_keyword_compat
 
 
 class _StubPlatform(StrEnum):

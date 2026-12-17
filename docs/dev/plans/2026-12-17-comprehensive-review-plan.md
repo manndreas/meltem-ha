@@ -119,7 +119,7 @@ phase review before implementing fixes.
 | 08 | Sensor & Binary Sensor Platforms, Psychrometrics & Energy | ~1,554 | Done | [Phase 08](../reviews/2026-12-17-phase-08-sensors-psychrometrics-thermal.md) | 10 findings (P2-1..P2-3, P3-1..P3-5, P4-1..P4-2) fixed & validated |
 | 09 | Diagnostics, Cumulative Telemetry & System Health | ~604 | Done | [Phase 09](../reviews/2026-12-17-phase-09-diagnostics-telemetry-health.md) | 9 findings (P2-1..P2-4, P3-1..P3-4, P4-1) fixed & validated |
 | 10 | Translations, Icons, Metadata & Quality Scale (IQS) | Assets | Done | [Phase 10](../reviews/2026-12-17-phase-10-translations-icons-metadata-iqs.md) | 8 actionable findings (P2-1..P2-3, P3-1..P3-4, P4-1) fixed & validated; P3-5 informational |
-| 11 | Test Suite Quality, Mock Fidelity & Hardware Tools | Tools/Tests | Pending | — | P4 audit + `tools/` safety |
+| 11 | Test Suite Quality, Mock Fidelity & Hardware Tools | Tools/Tests | Done | [Phase 11](../reviews/2026-12-18-phase-11-tests-mocks-and-tools.md) | 10 findings (P2-1..P2-4, P3-1..P3-3, P4-1..P4-3) fixed & validated |
 | 12 | Documentation, CI/CD, Security & Final Verification | Docs/CI | Pending | — | Doc sync, Actions security, final `make check` |
 
 \* `coordinator.py` (1,688 LOC) is reviewed across Phases 3 and 4 by
@@ -445,6 +445,6 @@ orchestration/confirmation/overlay interactions in Phase 4).
 
 ## Current Checkpoint
 
-**Phase 10 complete** — all 8 actionable findings (P2-1..P2-3, P3-1..P3-4, P4-1)
-implemented, tested, and verified (P3-5 recorded as informational brand-asset
-note). Ready to begin **Phase 11**.
+**Phase 11 complete** — all 10 findings (P2-1..P2-4, P3-1..P3-3, P4-1..P4-3)
+implemented, tested, and verified (`1,896` tests, `99.14%` branch coverage).
+Ready to begin **Phase 12**.

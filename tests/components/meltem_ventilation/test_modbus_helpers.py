@@ -143,6 +143,41 @@ class TestResolvePreferredPortPath:
         ):
             assert resolve_preferred_port_path("/dev/ttyACM0") == str(link)
 
+    def test_skips_non_matching_and_broken_by_id_entries(self, tmp_path: Path) -> None:
+        serial_dir = tmp_path / "dev" / "serial" / "by-id"
+        serial_dir.mkdir(parents=True)
+        real_device = tmp_path / "dev" / "ttyACM0"
+        real_device.touch()
+        other_device = tmp_path / "dev" / "ttyACM1"
+        other_device.touch()
+        non_matching = serial_dir / "usb-other"
+        non_matching.touch()
+        broken = serial_dir / "usb-broken"
+        broken.touch()
+
+        real_path_cls = Path
+        real_resolve = Path.resolve
+        redirects = {"/dev/serial/by-id": serial_dir, "/dev/ttyACM0": real_device}
+
+        def _redirected_path(argument: object) -> Path:
+            return real_path_cls(redirects.get(str(argument), str(argument)))
+
+        def _selective_resolve(self: Path, strict: bool = False) -> Path:
+            if self == broken:
+                raise OSError("broken symlink")
+            if self == non_matching:
+                return other_device
+            return real_resolve(self, strict=strict)
+
+        with (
+            patch(
+                "custom_components.meltem_ventilation.modbus_helpers.Path",
+                side_effect=_redirected_path,
+            ),
+            patch.object(Path, "resolve", _selective_resolve),
+        ):
+            assert resolve_preferred_port_path("/dev/ttyACM0") == "/dev/ttyACM0"
+
 
 # ---------------------------------------------------------------------------
 #  Link parameters and unit preparation
@@ -627,3 +662,8 @@ class TestSupportedEntityKeysForProfile:
         assert "outdoor_air_temperature" not in keys
         assert "extract_air_temperature" not in keys
         assert "operation_mode" in supported_entity_keys_for_profile("ii_f")
+
+    def test_unknown_profile_falls_back_to_base_keys(self) -> None:
+        assert supported_entity_keys_for_profile("unknown_profile") == sorted(
+            BASE_SUPPORTED_ENTITY_KEYS
+        )

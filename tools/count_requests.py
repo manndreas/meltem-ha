@@ -32,9 +32,10 @@ class CountingUnit:
 
     counts: Counter[int] = Counter()
 
-    def __init__(self, unit: Any, slave: int) -> None:
+    def __init__(self, unit: Any, slave: int, *, counts: Counter[int] | None = None) -> None:
         self._unit = unit
         self._slave = slave
+        self._counts = CountingUnit.counts if counts is None else counts
 
     def __getattr__(self, name: str) -> Any:
         attr = getattr(self._unit, name)
@@ -42,18 +43,22 @@ class CountingUnit:
             return attr
 
         async def counted(*args: Any, **kwargs: Any) -> Any:
-            CountingUnit.counts[self._slave] += 1
+            self._counts[self._slave] += 1
             return await attr(*args, **kwargs)
 
         return counted
 
 
-def counting_client(link: ModbusConnection, port: str) -> Any:
-    """Return an integration client whose requests land in ``CountingUnit.counts``."""
+def counting_client(
+    link: ModbusConnection, port: str, *, counts: Counter[int] | None = None
+) -> Any:
+    """Return an integration client whose requests land in ``counts`` (or ``CountingUnit.counts``)."""
 
     _, timeout = link_params(port)
     return bil.MeltemModbusClient(
-        lambda slave: CountingUnit(link.for_unit(slave), slave), port=port, timeout=timeout
+        lambda slave: CountingUnit(link.for_unit(slave), slave, counts=counts),
+        port=port,
+        timeout=timeout,
     )
 
 
@@ -120,7 +125,14 @@ def parse_args() -> argparse.Namespace:
         help="Print the transport diagnostics and request counts every N rounds.",
     )
     parser.add_argument("--csv", type=Path, help="Also append one line per job to this file.")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be >= 1")
+    if args.interval < 0:
+        parser.error("--interval must be >= 0")
+    if args.diagnostics_every < 1:
+        parser.error("--diagnostics-every must be >= 1")
+    return args
 
 
 def describe(state: Any) -> str:
@@ -141,27 +153,29 @@ async def run_job(
     *,
     show_state: bool,
     writer: Any,
+    counts: Counter[int] | None = None,
 ) -> Any:
     """Read one plan for one room and print requests, latency, and failed groups."""
 
     plan = PLANS[plan_name]
-    requests_before = CountingUnit.counts[room.slave]
+    request_counts = CountingUnit.counts if counts is None else counts
+    requests_before = request_counts[room.slave]
     start = time.perf_counter()
     try:
-        state = await client.read_room_state(room, previous, plan)
+        state, outcome = await client.read_room(room, previous, plan)
     except bil.MeltemConnectionError:
         raise
     except Exception as err:
         state, result = previous, f"{type(err).__name__}: {err}"
     else:
         failures = [
-            f"{group}: {state.read_health_for(group).last_error}"
+            f"{group}: {outcome.errors[group]}"
             for group in plan.read_groups()
-            if state.read_health_for(group).consecutive_failures
+            if group in outcome.errors
         ]
         result = "; ".join(failures) or "ok"
     latency_ms = elapsed_ms(start)
-    requests = CountingUnit.counts[room.slave] - requests_before
+    requests = request_counts[room.slave] - requests_before
 
     print(
         f"  slave {room.slave:>2} {plan_name:<12} {requests:>2} req {latency_ms:7.1f} ms  {result}"
@@ -196,7 +210,8 @@ async def poll(args: argparse.Namespace, link: ModbusConnection, writer: Any) ->
     print()
 
     plans = args.plans or [ScheduledPlan("airflow", 1)]
-    client = counting_client(link, args.port)
+    counts: Counter[int] = Counter()
+    client = counting_client(link, args.port, counts=counts)
     states = {room.key: bil.RoomState() for room in rooms}
     for round_number in range(1, args.rounds + 1):
         round_start = time.monotonic()
@@ -212,10 +227,11 @@ async def poll(args: argparse.Namespace, link: ModbusConnection, writer: Any) ->
                     plan.name,
                     show_state=args.show_state,
                     writer=writer,
+                    counts=counts,
                 )
         if round_number % args.diagnostics_every == 0 or round_number == args.rounds:
             print(f"  transport: {client.transport_diagnostics()}")
-            print(f"  requests:  {dict(sorted(CountingUnit.counts.items()))}")
+            print(f"  requests:  {dict(sorted(counts.items()))}")
         if round_number < args.rounds:
             await asyncio.sleep(max(0.0, args.interval - (time.monotonic() - round_start)))
 
