@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import pytest
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.meltem_ventilation.models import RoomConfig, RoomState
 from custom_components.meltem_ventilation.number import (
@@ -61,6 +64,26 @@ class TestControlSettingNumber:
 
         async_set_control_setting.assert_awaited_once_with("unit_1", "humidity_min_level", 45)
 
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    async def test_rejects_non_finite_values(self, value: float) -> None:
+        number = _number()
+
+        with (
+            patch.object(
+                number.coordinator, "async_set_control_setting", new_callable=AsyncMock
+            ) as async_set,
+            pytest.raises(ServiceValidationError) as exc_info,
+        ):
+            await number.async_set_native_value(value)
+
+        assert exc_info.value.translation_domain == "number"
+        assert exc_info.value.translation_key == "out_of_range"
+        async_set.assert_not_awaited()
+
+    def test_all_number_descriptions_declare_config_category(self) -> None:
+        for description in (*CONTROL_SETTING_DESCRIPTIONS, *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS):
+            assert description.entity_category is EntityCategory.CONFIG
+
 
 class TestExternalInputNumber:
     async def test_enables_read_while_added_and_writes_rounded_value(
@@ -99,3 +122,23 @@ class TestExternalInputNumber:
         coordinator.set_external_input_enabled.assert_called_with(
             "unit_1", "external_input_level", False
         )
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    async def test_rejects_non_finite_values(self, value: float) -> None:
+        coordinator = mock_coordinator()
+        entity = MeltemExternalInputNumber(
+            coordinator, _ROOM, EXTERNAL_INPUT_NUMBER_DESCRIPTIONS[0]
+        )
+        entity.entity_id = "number.unit_1_external_input_level"
+
+        with (
+            patch.object(
+                coordinator, "async_set_external_input_setting", new_callable=AsyncMock
+            ) as async_set,
+            pytest.raises(ServiceValidationError) as exc_info,
+        ):
+            await entity.async_set_native_value(value)
+
+        assert exc_info.value.translation_domain == "number"
+        assert exc_info.value.translation_key == "out_of_range"
+        async_set.assert_not_awaited()

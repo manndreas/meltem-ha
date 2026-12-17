@@ -489,6 +489,93 @@ class TestSensorEntityCreation:
 
         registry.async_update_device.assert_not_called()
 
+    def test_coordinator_update_preserves_persisted_sw_version_before_hours_read(
+        self, hass: HomeAssistant
+    ) -> None:
+        sensor = _sensor("exhaust_temperature", RoomState(software_version=None))
+        sensor.hass = hass
+        registry = MagicMock()
+
+        with (
+            patch.object(
+                MeltemEntity,
+                "device_entry",
+                new_callable=PropertyMock,
+                return_value=SimpleNamespace(id="device-1", sw_version="42", hw_version="116852"),
+            ),
+            patch(
+                "custom_components.meltem_ventilation.entity.dr.async_get",
+                return_value=registry,
+            ),
+            patch(
+                "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
+                "._handle_coordinator_update"
+            ),
+        ):
+            sensor._handle_coordinator_update()
+
+        registry.async_update_device.assert_not_called()
+
+    def test_coordinator_update_pushes_hw_or_sw_version_without_wiping_the_other(
+        self, hass: HomeAssistant
+    ) -> None:
+        sensor_hw_only = _sensor("exhaust_temperature", RoomState(software_version=None))
+        sensor_hw_only.hass = hass
+        registry = MagicMock()
+
+        with (
+            patch.object(
+                MeltemEntity,
+                "device_entry",
+                new_callable=PropertyMock,
+                return_value=SimpleNamespace(id="device-1", sw_version="42", hw_version=None),
+            ),
+            patch(
+                "custom_components.meltem_ventilation.entity.dr.async_get",
+                return_value=registry,
+            ),
+            patch(
+                "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
+                "._handle_coordinator_update"
+            ),
+        ):
+            sensor_hw_only._handle_coordinator_update()
+
+        registry.async_update_device.assert_called_once_with(
+            "device-1", sw_version=UNDEFINED, hw_version="116852"
+        )
+
+        registry.reset_mock()
+        room_no_product = replace(_ROOM, product_id=None)
+        sensor_sw_only = MeltemSensorEntity(
+            _coordinator(RoomState(software_version=42)),
+            room_no_product,
+            _SENSORS["exhaust_temperature"],
+        )
+        sensor_sw_only.hass = hass
+
+        with (
+            patch.object(
+                MeltemEntity,
+                "device_entry",
+                new_callable=PropertyMock,
+                return_value=SimpleNamespace(id="device-1", sw_version=None, hw_version="116852"),
+            ),
+            patch(
+                "custom_components.meltem_ventilation.entity.dr.async_get",
+                return_value=registry,
+            ),
+            patch(
+                "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
+                "._handle_coordinator_update"
+            ),
+        ):
+            sensor_sw_only._handle_coordinator_update()
+
+        registry.async_update_device.assert_called_once_with(
+            "device-1", sw_version="42", hw_version=UNDEFINED
+        )
+
     @pytest.mark.parametrize("updated", [False, True])
     def test_update_for_another_unit_is_skipped(self, hass: HomeAssistant, updated: bool) -> None:
         coordinator = _coordinator(RoomState(software_version=42))

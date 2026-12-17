@@ -439,6 +439,64 @@ class TestPurposeSpecificAutomation:
 
         assert entities == {"binary_sensor.filter_due"}
 
+    async def test_trigger_and_condition_keep_matching_with_customized_device_class(
+        self, hass: HomeAssistant
+    ) -> None:
+        registry = er.async_get(hass)
+        filter_entry = registry.async_get_or_create(
+            "binary_sensor",
+            DOMAIN,
+            f"{DOMAIN}_unit_1_filter_change_due",
+            original_device_class=BinarySensorDeviceClass.PROBLEM,
+        )
+        registry.async_update_entity(
+            filter_entry.entity_id, device_class=BinarySensorDeviceClass.SAFETY
+        )
+        gateway_connectivity = registry.async_get_or_create(
+            "binary_sensor",
+            DOMAIN,
+            f"{DOMAIN}_entry_gateway_connectivity",
+            original_device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        ).entity_id
+        entities = {filter_entry.entity_id, gateway_connectivity, "sensor.living_room_humidity"}
+        target = {"entity_id": sorted(entities)}
+        trigger = FilterChangeDueTrigger(
+            hass, TriggerConfig(key=f"{DOMAIN}.filter_change_due", target=target, options={})
+        )
+        condition = FilterChangeDueCondition(
+            hass, ConditionConfig(target=target, options={"behavior": "any"})
+        )
+
+        assert trigger.entity_filter(entities) == {filter_entry.entity_id}
+        assert condition.entity_filter(entities) == {filter_entry.entity_id}
+        assert trigger.entity_filter({gateway_connectivity}) == set()
+        assert condition.entity_filter({gateway_connectivity}) == set()
+
+    async def test_trigger_and_condition_validate_device_target_and_options(
+        self, hass: HomeAssistant
+    ) -> None:
+        from datetime import timedelta
+
+        trigger_cfg = await FilterChangeDueTrigger.async_validate_config(
+            hass,
+            {
+                "target": {"device_id": "unit_device_1"},
+                "options": {"behavior": "each", "for": "00:05:00"},
+            },
+        )
+        condition_cfg = await FilterChangeDueCondition.async_validate_config(
+            hass,
+            {
+                "target": {"device_id": "unit_device_1"},
+                "options": {"behavior": "all", "for": {"minutes": 10}},
+            },
+        )
+
+        assert trigger_cfg["target"] == {"device_id": ["unit_device_1"]}
+        assert trigger_cfg["options"] == {"behavior": "each", "for": timedelta(minutes=5)}
+        assert condition_cfg["target"] == {"device_id": ["unit_device_1"]}
+        assert condition_cfg["options"] == {"behavior": "all", "for": timedelta(minutes=10)}
+
 
 # ---------------------------------------------------------------------------
 #  Translations

@@ -708,6 +708,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             return pending, LEVEL_SOURCE_PENDING
         return (reported if reported is not None else (None, None)), source
 
+    def flow_write_uncertain(self, room_key: str) -> bool:
+        """Return whether the room's airflow state is uncertain after an interrupted write."""
+
+        return self._flow_write_uncertain(room_key)
+
     def _flow_write_uncertain(self, room_key: str) -> bool:
         runtime = self._runtimes[room_key]
         if runtime.uncertain_flow is None:

@@ -94,6 +94,18 @@
   while preserving ignored status, prevent `entry_id` prefix collisions in
   missing-sensor restore and repair target resolution, and remove orphaned
   issues when the profile repair flow aborts with `unknown_unit`.
+- Keep directional fan state attributes (`operating_mode_known`,
+  `fan_write_may_override_mode`, and `next_write_fallback`) aligned with actual
+  write planning across stale `flow_control`, pending writes, and uncertain
+  flow, preserve pre-intensive restored fan speeds during sensor-controlled or
+  optimistic intensive activation and startup restore races, and avoid wiping
+  persisted device `sw_version`/`hw_version` registry fields before late version
+  reads complete.
+- Report unsupported sensor-control modes on mismatched unit profiles as
+  `unknown` instead of `"inactive"`, ignore unselectable optimistic preset
+  values, keep the `filter_change_due` trigger and condition working when a
+  user customizes the binary sensor's "Show as" `device_class`, and validate
+  non-finite (`NaN`/`±inf`) number service inputs as `ServiceValidationError`.
 
 ## 6.0.1 - 2026-12-14
 

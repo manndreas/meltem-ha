@@ -115,7 +115,7 @@ phase review before implementing fixes.
 | 04 | Write Orchestration, Overlays, Confirmation & Services | ~1,263* | Done | [Phase 04](../reviews/2026-12-17-phase-04-writes-overlays-services.md) | 14 findings (P2-1..P2-8, P3-1..P3-4, P5-1, P4-1) fixed & validated |
 | 05 | Config, Options & Subentry Flows | ~1,642 | Done | [Phase 05](../reviews/2026-12-17-phase-05-config-options-subentry-flows.md) | 7 findings (P1-1, P2-1..P2-2, P3-1..P3-2, P5-1, P4-1) fixed & validated |
 | 06 | Lifecycle, Migration, Identity, Units & Repairs | ~1,045 | Done | [Phase 06](../reviews/2026-12-17-phase-06-lifecycle-migration-repairs.md) | 10 findings (P2-1..P2-4, P3-1..P3-5, P4-1) fixed & validated |
-| 07 | Entity Base, Control Platforms & Automations | ~966 | Pending | — | Fans, selects, switches, numbers, buttons |
+| 07 | Entity Base, Control Platforms & Automations | ~966 | Done | [Phase 07](../reviews/2026-12-17-phase-07-entities-controls-automations.md) | 8 findings (P2-1, P3-1..P3-5, P4-1..P4-2) fixed & validated |
 | 08 | Sensor & Binary Sensor Platforms, Psychrometrics & Energy | ~1,554 | Pending | — | Physics formulas & `RestoreSensor` |
 | 09 | Diagnostics, Cumulative Telemetry & System Health | ~604 | Pending | — | Redaction, `Store` persistence, health |
 | 10 | Translations, Icons, Metadata & Quality Scale (IQS) | Assets | Pending | — | 10 locales, Hassfest/HACS, IQS re-audit |
@@ -445,5 +445,5 @@ orchestration/confirmation/overlay interactions in Phase 4).
 
 ## Current Checkpoint
 
-**Phase 06 complete** — all 10 findings (P2-1..P2-4, P3-1..P3-5, P4-1)
-implemented, tested, and verified. Ready to begin **Phase 07**.
+**Phase 07 complete** — all 8 findings (P2-1, P3-1..P3-5, P4-1..P4-2)
+implemented, tested, and verified. Ready to begin **Phase 08**.

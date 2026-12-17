@@ -13,6 +13,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import UNDEFINED
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
@@ -227,10 +228,14 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
             return
 
         self._exported_versions = versions
-        if versions == (getattr(device, "sw_version", None), getattr(device, "hw_version", None)):
+        sw_changed = sw_version is not None and sw_version != getattr(device, "sw_version", None)
+        hw_changed = hw_version is not None and hw_version != getattr(device, "hw_version", None)
+        if not sw_changed and not hw_changed:
             return
         dr.async_get(self.hass).async_update_device(
-            device.id, sw_version=sw_version, hw_version=hw_version
+            device.id,
+            sw_version=sw_version if sw_changed else UNDEFINED,
+            hw_version=hw_version if hw_changed else UNDEFINED,
         )
 
 

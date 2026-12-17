@@ -102,10 +102,8 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
     def _remember_current_speed(self) -> None:
         state = self.room_state
         if (
-            state.intensive_active
-            and state.operation_mode is None
-            and self.coordinator.level_source(self.room.key) != LEVEL_SOURCE_PENDING
-        ):
+            state.intensive_active or self.coordinator.optimistic_intensive(self.room.key)
+        ) and self.coordinator.level_source(self.room.key) != LEVEL_SOURCE_PENDING:
             return
         if (percentage := self.percentage) is not None and percentage > 0:
             self._last_on_percentage = percentage
@@ -118,7 +116,8 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
         if (extra := await self.async_get_last_extra_data()) is not None:
             restored = extra.as_dict().get("last_on_percentage")
             if (
-                isinstance(restored, int)
+                self._last_on_percentage is None
+                and isinstance(restored, int)
                 and not isinstance(restored, bool)
                 and 1 <= restored <= 100
             ):
@@ -144,17 +143,26 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
     def extra_state_attributes(self) -> dict[str, str | bool | int | None]:
         """Expose where the level comes from and when a write needs a fallback."""
 
-        _, other_level = self._directional_levels()
+        own_level, other_level = self._directional_levels()
+        level_source = self.coordinator.level_source(self.room.key)
         attributes: dict[str, str | bool | int | None] = {
             "opposite_airflow": other_level,
             "opposite_airflow_known": other_level is not None,
-            "level_source": self.coordinator.level_source(self.room.key),
+            "level_source": level_source,
         }
         if (fallback := self.coordinator.level_write_fallback(self.room.key)) is not None:
             attributes["last_write_fallback"] = fallback
-        elif other_level is None:
+        elif other_level is None and not self.coordinator.flow_write_uncertain(self.room.key):
             attributes["next_write_fallback"] = LEVEL_WRITE_FALLBACK_BALANCED
-        if self.room_state.operation_mode is None:
+        mode_known = (
+            level_source == LEVEL_SOURCE_PENDING
+            and own_level is not None
+            and other_level is not None
+        ) or (
+            self.room_state.operation_mode is not None
+            and self.coordinator.read_group_fresh(self.room.key, "flow_control")
+        )
+        if not mode_known:
             attributes["operating_mode_known"] = False
             attributes["fan_write_may_override_mode"] = True
         return attributes

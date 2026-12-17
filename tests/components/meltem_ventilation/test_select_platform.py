@@ -87,6 +87,12 @@ class TestMeltemOperationModeSelect:
 
         assert select.current_option == current_option
 
+    @pytest.mark.parametrize("operation_mode", ["co2_control", "automatic"])
+    def test_unsupported_sensor_mode_for_profile_reports_unknown(self, operation_mode: str) -> None:
+        select = _operation_mode_select(RoomState(operation_mode=operation_mode), profile="ii_f")
+
+        assert select.current_option is None
+
     async def test_select_option_delegates_to_coordinator(self) -> None:
         select = _operation_mode_select(profile="ii_fc_voc")
 
@@ -172,6 +178,12 @@ class TestMeltemPresetModeSelect:
                 PRESET_MODE_INACTIVE,
                 PRESET_MODE_INACTIVE,
                 id="pending-clear",
+            ),
+            pytest.param(
+                RoomState(preset_mode="medium"),
+                "intensive",
+                "medium",
+                id="unselectable-optimistic-ignored",
             ),
         ],
     )

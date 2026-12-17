@@ -1664,6 +1664,7 @@ class TestPhase04WriteEdgeCases:
         client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_level("unit_1", 80)
+        assert coordinator.flow_write_uncertain("unit_1") is True
         assert coordinator.effective_levels("unit_1") == (None, None)
 
         # Sensor control does not depend on airflow levels and is allowed during uncertain_flow.
@@ -1675,6 +1676,7 @@ class TestPhase04WriteEdgeCases:
         client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_level("unit_1", 80)
+        assert coordinator.flow_write_uncertain("unit_1") is True
         assert coordinator.effective_levels("unit_1") == (None, None)
 
         client.write_level = original_write_level
