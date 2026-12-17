@@ -66,6 +66,18 @@
   mixed `M-WRG-S`/`M-WRG-II` groups, track write-confirmation aging
   monotonically without counting expired `unverifiable` writes as new issues,
   and scope single-room write/overlay notifications to the affected unit.
+- Prevent gateway rescans from reusing a removed unit's internal key when a
+  newly paired unit takes its former Modbus address, ensuring the removal
+  confirmation dialog is shown instead of silently overwriting the removed
+  unit's subentry, device, and entity history.
+- Use strict gateway discovery across Config, Options, and Subentry flows so
+  connected-link timeouts and protocol errors report `cannot_connect` instead
+  of misleading `no_devices_found` / `no_new_units` messages.
+- Validate edited serial paths in USB discovery confirmation (`confirm_usb`)
+  without crashing on empty or URI-scheme inputs, resolve serial port paths
+  before mutating subentries during rescans (updating `unique_id` alongside
+  `port`), and pass explicit `reason="reconfigure_successful"` so custom
+  reconfigure abort translations are shown.
 
 ## 6.0.1 - 2026-12-14
 

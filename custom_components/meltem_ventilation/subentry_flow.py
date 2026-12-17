@@ -176,11 +176,17 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
             subentry = self._get_reconfigure_subentry()
             data_updates = {CONF_PROFILE: self._selected_profile}
             if entry.update_listeners:
-                return self.async_update_and_abort(entry, subentry, data_updates=data_updates)
+                return self.async_update_and_abort(
+                    entry,
+                    subentry,
+                    data_updates=data_updates,
+                    reason="reconfigure_successful",
+                )
             return self.async_update_reload_and_abort(
                 entry,
                 subentry,
                 data_updates=data_updates,
+                reason="reconfigure_successful",
                 reload_even_if_entry_is_unchanged=False,
             )
         return self._create_unit(self._slave, self._selected_profile)

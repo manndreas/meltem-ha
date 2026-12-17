@@ -1498,6 +1498,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             return await self.client.discover_gateway_units(
                 DEFAULT_SCAN_SLAVE_START,
                 DEFAULT_SCAN_SLAVE_END,
+                strict=True,
             )
 
     async def async_probe_slave_details(

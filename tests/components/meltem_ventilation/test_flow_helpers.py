@@ -7,6 +7,7 @@ from custom_components.meltem_ventilation.flow_helpers import (
     build_rooms_from_profiles,
     default_room_name,
     detected_profile_default,
+    match_existing_rooms,
     profile_field_key,
     profile_mismatches,
     stored_unit_probe,
@@ -65,6 +66,44 @@ class TestConfigFlowHelpers:
         assert (probe.product_id, probe.app_setup_code) == (116852, "R000001")
         probe = stored_unit_probe({"product_id": "116852", "app_setup_code": 123})
         assert (probe.product_id, probe.app_setup_code) == (None, None)
+        probe = stored_unit_probe({"product_id": True, "app_setup_code": "R000001"})
+        assert (probe.product_id, probe.app_setup_code) == (None, "R000001")
+
+    def test_match_existing_rooms_accepts_single_pass_iterable(self) -> None:
+        slaves = (slave for slave in (2, 3))
+        matched = match_existing_rooms(
+            slaves,
+            probe_results_by_slave={
+                2: UnitProbeResult("plain", None, app_setup_code="R0000BB"),
+                3: UnitProbeResult("plain", None, app_setup_code="R0000AA"),
+            },
+            existing_rooms_by_slave={
+                2: {"key": "unit_1", "slave": 2, "app_setup_code": "R0000AA"},
+                3: {"key": "unit_2", "slave": 3, "app_setup_code": "R0000BB"},
+            },
+        )
+        assert matched[2]["key"] == "unit_2"
+        assert matched[3]["key"] == "unit_1"
+
+    def test_build_rooms_reserves_keys_of_unmatched_existing_rooms(self) -> None:
+        # Unit A originally had key "slave_3" and later moved to slave 4; now
+        # Unit A is gone and a new unit took slave 3.
+        rooms = build_rooms_from_profiles(
+            [2, 3],
+            {"slave_2": "ii_plain", "slave_3": "ii_plain"},
+            probe_results_by_slave={
+                2: UnitProbeResult("plain", None, app_setup_code="R0000BB"),
+                3: UnitProbeResult("plain", None, app_setup_code="R0000CC"),
+            },
+            existing_rooms_by_slave={
+                2: {"key": "slave_2", "name": "Living", "app_setup_code": "R0000BB"},
+                4: {"key": "slave_3", "name": "Bedroom", "app_setup_code": "R0000AA"},
+            },
+        )
+        assert [(room["key"], room["slave"]) for room in rooms] == [
+            ("slave_2", 2),
+            ("slave_3_2", 3),
+        ]
 
     def test_build_rooms_from_profiles_preserves_existing_metadata(self) -> None:
         selected_profiles = {"slave_2": "ii_plain"}

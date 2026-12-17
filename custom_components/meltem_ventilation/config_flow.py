@@ -154,7 +154,14 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Confirm a discovered USB device before scanning units."""
 
         if user_input is not None:
-            self._connection = SerialGatewayConnection(str(user_input[CONF_PORT]))
+            raw_port = str(user_input[CONF_PORT])
+            try:
+                self._connection = SerialGatewayConnection(raw_port)
+            except ValueError:
+                return self._show_confirm_usb_form(
+                    errors={"base": "invalid_connection"},
+                    port=raw_port,
+                )
             return await self.async_step_scan()
 
         return self._show_confirm_usb_form()
@@ -163,17 +170,18 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         *,
         errors: dict[str, str] | None = None,
+        port: str | None = None,
     ) -> ConfigFlowResult:
         """Render the USB confirmation step."""
 
-        port = self._serial_port
+        shown_port = self._serial_port if port is None else port
         return self.async_show_form(
             step_id="confirm_usb",
-            data_schema=port_schema(port),
+            data_schema=port_schema(shown_port),
             errors=errors,
             description_placeholders=self._usb_title_placeholders
             or {
-                "port": port,
+                "port": shown_port,
                 "manufacturer": "Unknown",
                 "description": "Unknown USB device",
             },
@@ -202,10 +210,8 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return ModbusTcpGatewayConnection(
                 data.get(CONF_HOST, ""), data.get(CONF_MODBUS_TCP_PORT, DEFAULT_MODBUS_TCP_PORT)
             )
-        port = data.get(CONF_PORT, "").strip()
-        if not port:
-            raise ValueError("Serial device path is required")
-        return SerialGatewayConnection(await async_resolve_port(self.hass, port))
+        connection = SerialGatewayConnection(data.get(CONF_PORT, ""))
+        return SerialGatewayConnection(await async_resolve_port(self.hass, connection.port))
 
     async def _async_scan(self, connection: GatewayConnection) -> str | None:
         """Scan the gateway and keep its units; return the form error on failure."""
@@ -351,12 +357,16 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     } | connection.as_data()
                     if entry.update_listeners:
                         return self.async_update_and_abort(
-                            entry, unique_id=connection.unique_id, data=data
+                            entry,
+                            unique_id=connection.unique_id,
+                            data=data,
+                            reason="reconfigure_successful",
                         )
                     return self.async_update_reload_and_abort(
                         entry,
                         unique_id=connection.unique_id,
                         data=data,
+                        reason="reconfigure_successful",
                         reload_even_if_entry_is_unchanged=False,
                     )
                 current = connection

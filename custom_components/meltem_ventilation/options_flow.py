@@ -20,6 +20,7 @@ from .const import (
     CONF_SLAVE,
     CONF_UNIT_KEY,
     DEFAULT_MAX_REQUESTS_PER_SECOND,
+    DOMAIN,
 )
 from .coordinator import MeltemDataUpdateCoordinator
 from .flow_helpers import (
@@ -163,7 +164,6 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         self,
         slaves: list[int],
         user_input: Mapping[str, Any],
-        existing_rooms: Mapping[int, Mapping[str, Any]],
         *,
         resolve_port: bool = False,
     ) -> ConfigFlowResult:
@@ -174,9 +174,30 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         """
 
         entry = self.config_entry
+        resolved_port: str | None = None
+        if resolve_port and isinstance(
+            gateway_connection_from_data(entry.data), SerialGatewayConnection
+        ):
+            resolved_port = await async_resolve_port(self.hass, entry.data[CONF_PORT])
+
         rooms = build_rooms_from_profiles(
-            slaves, user_input, self._probe_results_by_slave, existing_rooms
+            slaves, user_input, self._probe_results_by_slave, self._existing_rooms
         )
+        if resolved_port is not None and resolved_port != entry.data[CONF_PORT]:
+            existing_for_port = self.hass.config_entries.async_entry_for_domain_unique_id(
+                DOMAIN, resolved_port
+            )
+            if existing_for_port is None or existing_for_port.entry_id == entry.entry_id:
+                self.hass.config_entries.async_update_entry(
+                    entry,
+                    data={**entry.data, CONF_PORT: resolved_port},
+                    unique_id=resolved_port,
+                )
+            else:
+                self.hass.config_entries.async_update_entry(
+                    entry,
+                    data={**entry.data, CONF_PORT: resolved_port},
+                )
         subentries = {
             str(subentry.data[CONF_UNIT_KEY]): subentry for subentry in unit_subentries(entry)
         }
@@ -205,11 +226,6 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
                     data=unit_data(room),
                     unique_id=str(room[CONF_SLAVE]),
                 )
-        if resolve_port and isinstance(
-            gateway_connection_from_data(entry.data), SerialGatewayConnection
-        ):
-            port = await async_resolve_port(self.hass, entry.data[CONF_PORT])
-            self.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_PORT: port})
         return self.async_create_entry(title="", data=self._options_payload())
 
     async def async_step_rescan_units(
@@ -264,11 +280,6 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         if not self._discovered_slaves:
             return await self.async_step_init()
 
-        existing_rooms = match_existing_rooms(
-            self._discovered_slaves,
-            self._probe_results_by_slave,
-            self._existing_rooms,
-        )
         if user_input is not None:
             self._selected_profiles = dict(user_input)
             self._profile_mismatches = profile_mismatches(
@@ -280,10 +291,15 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             )
             if self._profile_mismatches:
                 return await self.async_step_confirm_profile_mismatch()
-            return await self._async_finish_profiles(existing_rooms)
+            return await self._async_finish_profiles()
 
+        matched_rooms = match_existing_rooms(
+            self._discovered_slaves,
+            self._probe_results_by_slave,
+            self._existing_rooms,
+        )
         defaults = profile_defaults(
-            self._discovered_slaves, self._detected_profile_by_slave, existing_rooms
+            self._discovered_slaves, self._detected_profile_by_slave, matched_rooms
         )
         defaults.update(
             {
@@ -296,16 +312,14 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             "profiles",
             self._discovered_slaves,
             defaults,
-            existing_rooms,
+            matched_rooms,
         )
 
-    async def _async_finish_profiles(
-        self, existing_rooms: Mapping[int, Mapping[str, Any]]
-    ) -> ConfigFlowResult:
-        if self._stale_subentries(self._selected_profiles, existing_rooms):
+    async def _async_finish_profiles(self) -> ConfigFlowResult:
+        if self._stale_subentries(self._selected_profiles):
             return await self.async_step_confirm_remove()
         return await self._async_save_profiles(
-            self._discovered_slaves, self._selected_profiles, existing_rooms, resolve_port=True
+            self._discovered_slaves, self._selected_profiles, resolve_port=True
         )
 
     async def async_step_confirm_profile_mismatch(
@@ -316,10 +330,7 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             if user_input["action"] == "correct":
                 return await self.async_step_profiles()
-            existing_rooms = match_existing_rooms(
-                self._discovered_slaves, self._probe_results_by_slave, self._existing_rooms
-            )
-            return await self._async_finish_profiles(existing_rooms)
+            return await self._async_finish_profiles()
         return self.async_show_form(
             step_id="confirm_profile_mismatch",
             data_schema=PROFILE_MISMATCH_SCHEMA,
@@ -331,20 +342,14 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         """Name the units the rescan no longer found before removing them."""
 
-        existing_rooms = match_existing_rooms(
-            self._discovered_slaves,
-            self._probe_results_by_slave,
-            self._existing_rooms,
-        )
         if user_input is not None:
             return await self._async_save_profiles(
                 self._discovered_slaves,
                 self._selected_profiles,
-                existing_rooms,
                 resolve_port=True,
             )
 
-        stale = self._stale_subentries(self._selected_profiles, existing_rooms)
+        stale = self._stale_subentries(self._selected_profiles)
         slaves = [int(subentry.data[CONF_SLAVE]) for subentry in stale]
         names = device_names_by_slave(
             self.hass, self.config_entry.entry_id, self._existing_rooms.values()
@@ -373,7 +378,6 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
     def _stale_subentries(
         self,
         selected_profiles: Mapping[str, Any],
-        existing_rooms: Mapping[int, Mapping[str, Any]],
     ) -> list[ConfigSubentry]:
         """Return the unit subentries that saving the rescan would remove."""
 
@@ -381,7 +385,7 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             self._discovered_slaves,
             selected_profiles,
             self._probe_results_by_slave,
-            existing_rooms,
+            self._existing_rooms,
         )
         kept_keys = {str(room[CONF_UNIT_KEY]) for room in rooms}
         return [

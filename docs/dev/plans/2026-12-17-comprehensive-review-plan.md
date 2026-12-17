@@ -113,7 +113,7 @@ phase review before implementing fixes.
 | 02 | Modbus Client, Mode Codec & Discovery Helpers | ~1,633 | Done | [Phase 02](../reviews/2026-12-17-phase-02-client-codec-discovery.md) | 9 findings (P2-1..P4-1) fixed & validated |
 | 03 | Coordinator Core, Scheduler & Read Health | ~2,540* | Done | [Phase 03](../reviews/2026-12-17-phase-03-coordinator-scheduler-health.md) | 12 findings (P2-1..P2-7, P3-1..P3-3, P5-1, P4-1) fixed & validated |
 | 04 | Write Orchestration, Overlays, Confirmation & Services | ~1,263* | Done | [Phase 04](../reviews/2026-12-17-phase-04-writes-overlays-services.md) | 14 findings (P2-1..P2-8, P3-1..P3-4, P5-1, P4-1) fixed & validated |
-| 05 | Config, Options & Subentry Flows | ~1,642 | Pending | — | UI setup, reconfigure & rescans |
+| 05 | Config, Options & Subentry Flows | ~1,642 | Done | [Phase 05](../reviews/2026-12-17-phase-05-config-options-subentry-flows.md) | 7 findings (P1-1, P2-1..P2-2, P3-1..P3-2, P5-1, P4-1) fixed & validated |
 | 06 | Lifecycle, Migration, Identity, Units & Repairs | ~1,045 | Pending | — | Entry setup/unload & repair flows |
 | 07 | Entity Base, Control Platforms & Automations | ~966 | Pending | — | Fans, selects, switches, numbers, buttons |
 | 08 | Sensor & Binary Sensor Platforms, Psychrometrics & Energy | ~1,554 | Pending | — | Physics formulas & `RestoreSensor` |
@@ -445,5 +445,5 @@ orchestration/confirmation/overlay interactions in Phase 4).
 
 ## Current Checkpoint
 
-**Phase 04 complete** — all 14 findings (P2-1..P2-8, P3-1..P3-4, P5-1, P4-1)
-implemented, tested, and verified. Ready to begin **Phase 05**.
+**Phase 05 complete** — all 7 findings (P1-1, P2-1..P2-2, P3-1..P3-2, P5-1, P4-1)
+implemented, tested, and verified. Ready to begin **Phase 06**.
