@@ -1,157 +1,51 @@
 # Changelog
 
-## Unreleased
+## 6.0.2 - 2026-12-18
 
-### Fixes (Unreleased)
+### Fixes (6.0.2)
 
-- Prevent bridge-local `401xx` RF diagnostics from marking an unreachable unit
-  available before it has answered any real unit register.
-- Reject invalid IPv4-like hostnames (such as `192.168.1.999` or bare
-  integers), bracketed non-IPv6 hosts, empty serial paths, and `serialx` URI
-  schemes in serial gateway configuration.
-- Treat an unset gateway UTC clock value of `0` (`1970-01-01 UTC`) as unknown
-  and validate missing or out-of-range gateway node-list reads consistently.
-- Wake waiting read-rate and write-retry sleeps immediately when shutting down
-  the gateway transport policy, and enforce non-retry of failed reads
-  unconditionally.
-- Preserve cached airflow targets, balanced target readbacks, and derived
-  absolute-humidity values when a transient poll timeout or component backoff
-  produces no new register readings.
-- Surface quarantined gateway discovery and node-count reads as
-  `MeltemReadQuarantinedError` instead of reporting zero devices during
-  rescans, and classify TCP connect timeouts (`not unit.connected`) consistently
-  as `MeltemConnectionError` so failed writes skip redundant post-write
-  readbacks.
-- Prevent unread groups from being marked as freshly read in `group_read_health`,
-  anchor component and mode backoff timers to response completion rather than
-  poll start, validate control-setting profiles before writing, guard against
-  missing mode-status fields and negative target decodes, and handle `OSError`
-  safely when listing `/dev/serial/by-id`.
-- Restore normal poll intervals immediately when a silent unit recovers (or
-  answers a post-write readback), preventing airflow entities and **Read health**
-  from flapping back to stale 30 seconds after recovery, and reset per-room
-  read failure counts on successful post-write readbacks.
-- Retry scheduled poll jobs and optional gateway/external-input reads after the
-  5-second read-recovery pause when skipped due to read quarantine instead of
-  backing off for up to an hour or starving sibling units, and stop sending
-  optional gateway reads on idle/skipped ticks during active gateway backoff.
-- Guard optional gateway reads against concurrent disable races when a read
-  resolves, avoid polluting coordinator rate spacing when a read is cancelled
-  by disable, and reset optional-read failure backoff on disable.
-- Exclude bridge-local `401xx` RF groups from **Last successful update**, record
-  raised transport errors as timed-out in read health so optional diagnostic
-  groups are not falsely marked unsupported, and avoid counting optional
-  `fan_hours` refusals toward room unavailability when `hours` is backed off.
-- Prevent `OPERATION_MODE_OFF` and active quick modes (`preset_mode`) from
-  reading set-side register `41121` to confirm balanced airflow writes (so OFF
-  confirms `(0, 0)` directly and mismatches non-zero writes), and report known
-  inactive quick-mode readbacks (`preset_mode=None` with known `operation_mode`)
-  as `"mismatch"` instead of `"unconfirmed"`.
-- Supersede open `intensive` confirmations and clear `_optimistic_intensive`
-  only after intensive-clearing commands (`preset_mode`, `level == 0`,
-  `OPERATION_MODE_OFF`) succeed, clear unrelated overlays post-send to avoid
-  pre-write flicker and overlay loss on failures, and clear `uncertain_flow`
-  after accepted explicit airflow or OFF writes while allowing OFF and
-  sensor-control mode writes during uncertain flow.
-- Clear active gateway polling backoff on any accepted write, reschedule early
-  5-second recovery readbacks on cancelled `control_settings`/`external_input`
-  writes and mismatched `external_input` readbacks, normalize expected values
-  for stepped setting writes before sending, ignore stale `operation_mode` and
-  zero-airflow averaging in directional fan planning, and prevent `flow`-only
-  refreshes from prematurely settling `_optimistic_levels` against pre-write
-  `flow_control` targets.
-- Keep `set_cross_ventilation` frost-protection checks aligned with the
-  `frost_protection_active` binary sensor (`read_group_available`) across
-  transient status timeouts, make remainder distribution order-independent for
-  mixed `M-WRG-S`/`M-WRG-II` groups, track write-confirmation aging
-  monotonically without counting expired `unverifiable` writes as new issues,
-  and scope single-room write/overlay notifications to the affected unit.
-- Prevent gateway rescans from reusing a removed unit's internal key when a
-  newly paired unit takes its former Modbus address, ensuring the removal
-  confirmation dialog is shown instead of silently overwriting the removed
-  unit's subentry, device, and entity history.
-- Use strict gateway discovery across Config, Options, and Subentry flows so
-  connected-link timeouts and protocol errors report `cannot_connect` instead
-  of misleading `no_devices_found` / `no_new_units` messages.
-- Validate edited serial paths in USB discovery confirmation (`confirm_usb`)
-  without crashing on empty or URI-scheme inputs, resolve serial port paths
-  before mutating subentries during rescans (updating `unique_id` alongside
-  `port`), and pass explicit `reason="reconfigure_successful"` so custom
-  reconfigure abort translations are shown.
-- Guarantee Modbus client shutdown and cumulative-diagnostics flushing when
-  entry setup is cancelled or fails unexpectedly during gateway validation or
-  coordinator creation, skip optional gateway MAC reads after coordinator
-  shutdown, normalize trimmed serial paths without colliding with another
-  entry's `unique_id`, and raise `ConfigEntryError` for invalid stored
-  connection settings.
-- Guard v1-to-v2 entity migrations against existing target unique IDs and
-  missing legacy `rooms` data, ignore boolean `product_id` values and blank
-  `app_setup_code` strings when building unit configs/device identifiers, and
-  clear active `new_units` repair issues with empty/malformed placeholders on
-  restore.
-- Clear inactive post-restart missing-sensor issues when a sensor reports valid
-  readings again, refresh changed unit/profile placeholders on active issues
-  while preserving ignored status, prevent `entry_id` prefix collisions in
-  missing-sensor restore and repair target resolution, and remove orphaned
-  issues when the profile repair flow aborts with `unknown_unit`.
-- Keep directional fan state attributes (`operating_mode_known`,
-  `fan_write_may_override_mode`, and `next_write_fallback`) aligned with actual
-  write planning across stale `flow_control`, pending writes, and uncertain
-  flow, preserve pre-intensive restored fan speeds during sensor-controlled or
-  optimistic intensive activation and startup restore races, and avoid wiping
-  persisted device `sw_version`/`hw_version` registry fields before late version
-  reads complete.
-- Report unsupported sensor-control modes on mismatched unit profiles as
-  `unknown` instead of `"inactive"`, ignore unselectable optimistic preset
-  values, keep the `filter_change_due` trigger and condition working when a
-  user customizes the binary sensor's "Show as" `device_class`, and validate
-  non-finite (`NaN`/`±inf`) number service inputs as `ServiceValidationError`.
-- Restore persisted `TOTAL_INCREASING` thermal energy totals before subscribing
-  to coordinator/timer updates, integrate elapsed time with `time.monotonic()`
-  while rejecting non-finite/negative power and validating/converting restored
-  energy units (including `Decimal`), and reset integrators when coordinator
-  updates fail or rooms become unavailable.
-- Keep bridge-local `401xx` RF diagnostic entities (`rf_last_seen_age_seconds`,
-  `rf_signal_strength`, `device_fault`, `value_error_status`) and the static
-  `modbus_slave_id` sensor available during unit RF outages while their gateway
-  reads remain fresh, respect `last_update_success` in gateway aggregate
-  sensors, and reject `bool` inputs consistently in `absolute_humidity()`.
-- Close `CumulativeDiagnostics` and suppress late transport-policy callbacks on
-  shutdown so in-flight requests finishing after unload cannot schedule delayed
-  storage writes, clamp loaded `request_attempts` to at least the sum of loaded
-  `request_failures`, notify reset listeners even if flush fails, and preserve
-  concurrent save-throttling timestamps across `async_flush()`.
-- Harden diagnostics and System Health redaction for case-variant hostnames,
-  uppercase IPv6 literals, trailing-dot FQDNs, Windows COM ports, `entry.title`,
-  and partially invalid `entry.data`; snapshot all coordinator diagnostics
-  fields before the live gateway probe with a 10-second timeout; and guard
-  `system_health_info()` against missing `runtime_data` while aggregating
-  multiple loaded entries.
-- Let Home Assistant render dynamic state-aware icons for `CONNECTIVITY` and
-  generic `PROBLEM` binary sensors (`connectivity`, `gateway_connectivity`,
-  `error_status`, `device_fault`, `value_error_status`), add state-aware icons
-  for `data_health` and `rf_comm_status`, add icons for `modbus_device_path`,
-  `modbus_slave_id`, and the `filter_change_due` trigger and condition, and
-  align `options.step.init.description` across all 10 locales with each unit
-  subentry's localized **Change profile** action label (along with German
-  localization polish and language-neutral USB discovery fallbacks).
-- Harden the hardware CLI tools (`tools/_link.py`, `tools/write_registers.py`,
-  and sibling diagnostic/benchmark scripts) to guard all mutating `TmodbusUnit`
-  methods, unsafe FC `0x08` diagnostics sub-functions, broadcast `0`, and
-  pre-validated write sequences; propagate lost-link `ModbusConnectionError`
-  with exit code `2`; eliminate the `--single-client` backend race in
-  `tools/mock_gateway.py`'s MBAP bridge; and improve mock/test-double fidelity
-  and branch coverage.
+- **Availability and polling reliability:** Prevent gateway-side RF diagnostic
+  reads from falsely marking an unreachable unit as available or updating
+  **Last successful update**, while keeping bridge-local RF diagnostics and
+  **Modbus slave ID** available during unit RF outages. Restore normal polling
+  speed immediately when a silent unit answers again, avoid hour-long stalls
+  after a read-recovery pause, and treat an unset gateway **UTC clock** (`0`)
+  as unknown.
+- **Ventilation controls and command confirmation:** Fix false mismatches and
+  display flicker when switching units off, changing quick modes, or cancelling
+  intensive ventilation; preserve restored fan speeds across restarts and
+  intensive overrides; and align `meltem_ventilation.set_cross_ventilation`
+  frost-protection checks and multi-unit airflow distribution across mixed
+  `M-WRG-S` / `M-WRG-II` groups.
+- **Setup, rescans, and repairs:** Prevent gateway rescans from reusing a
+  removed unit's entry when a newly paired unit takes its former Modbus
+  address, ensuring the removal confirmation dialog is shown. Report connection
+  errors accurately instead of "no units found" during setup and rescans,
+  validate edited serial and network endpoints more strictly, and keep
+  missing-sensor and new-unit repair notices in sync across reloads and profile
+  changes.
+- **Sensors, thermal energy, and automations:** Restore saved cumulative heat
+  recovery and heat loss energy totals before live updates begin and use
+  monotonic timing so clock adjustments cannot skew energy totals or command
+  timeouts. Keep the **Filter change due** trigger and condition working when a
+  user customizes the sensor's **Show as** type, and report unsupported sensor
+  control modes as `unknown`.
+- **Diagnostics, privacy, and shutdown:** Harden redaction of hostnames, IPv6
+  addresses, Windows COM ports, and entry titles in diagnostics downloads and
+  System Health, limit live diagnostics gateway probes to a 10-second timeout,
+  and stop pending waits and flush communication counters cleanly on unload.
+- **Icons and translations:** Let Home Assistant render state-aware icons for
+  connectivity and generic problem binary sensors, add state-aware icons for
+  **Read health** and **RF communication status** (along with missing entity
+  and automation icons), and align options and localized strings with each
+  unit's **Change profile** action.
 
-### Other Changes (Unreleased)
+### Other Changes (6.0.2)
 
-- Align user and developer documentation (`README.md`, `CONTROLS.md`,
-  `DIAGNOSTICS.md`, `DEVELOPER.md`, `LIVE_GATEWAY_TESTS.md`,
-  `INTEGRATION_QUALITY_SCALE.md`, `TODO.md`) with post-review UI labels,
-  availability rules, and tool behavior; SHA-pin `github/codeql-action` in
-  `codeql.yml`, enforce strict `vX.Y.Z` tag validation in `release.yml`, set
-  `persist-credentials: false` on read-only workflow checkouts, and add the CI
-  repository-hygiene check to `Makefile` (`make check`).
+- Harden the standalone hardware CLI tools and local mock gateway (`tools/`),
+  expand automated test coverage to 99.1%, bring user and developer
+  documentation in line with current behavior, and harden CI, CodeQL, and
+  release workflows.
 
 ## 6.0.1 - 2026-12-14
 
