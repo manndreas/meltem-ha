@@ -143,6 +143,16 @@
   `tools/mock_gateway.py`'s MBAP bridge; and improve mock/test-double fidelity
   and branch coverage.
 
+### Other Changes (Unreleased)
+
+- Align user and developer documentation (`README.md`, `CONTROLS.md`,
+  `DIAGNOSTICS.md`, `DEVELOPER.md`, `LIVE_GATEWAY_TESTS.md`,
+  `INTEGRATION_QUALITY_SCALE.md`, `TODO.md`) with post-review UI labels,
+  availability rules, and tool behavior; SHA-pin `github/codeql-action` in
+  `codeql.yml`, enforce strict `vX.Y.Z` tag validation in `release.yml`, set
+  `persist-credentials: false` on read-only workflow checkouts, and add the CI
+  repository-hygiene check to `Makefile` (`make check`).
+
 ## 6.0.1 - 2026-12-14
 
 ### Fixes (6.0.1)

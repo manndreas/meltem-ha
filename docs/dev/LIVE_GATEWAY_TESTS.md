@@ -6,7 +6,7 @@ the Python tools also run on Linux/POSIX from the repository root with
 `.venv/bin/python` and a port such as `/dev/ttyACM0` or `/dev/serial/by-id/...`.
 Adapt only the shell-specific loops, paths, and process-control commands. The
 plan checks the hardware assumptions the integration relies on and works through
-the open items in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md) (HW-1 to HW-14),
+the open items in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md) (HW-1 to HW-15),
 [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), and [TODO.md](TODO.md). HW-7
 is the [post-release validation checklist](#hw-7--post-release-tmodbus-validation)
 for the tmodbus transport introduced in `4.0.0`.
@@ -49,7 +49,7 @@ assumptions or replace this plan.
   cannot run at the same time; run them one after another.
 - **Never write** `30000` (baud rate) or `30002` (slave address): a wrong value
   makes a unit unreachable on the bus. Never write `40xxx`, `41000..41099`,
-  `42006..42009`, `43xxx`, the shadow ranges `511xx` / `520xx`, or anything on
+  `42006`, `43xxx`, the shadow ranges `511xx` / `520xx`, or anything on
   the gateway itself (slave `1`).
 - **Never read** `41030..41098` on the gateway (slave `1`), not even in a
   window scan: the Meltem app's setup writes the gateway's credential and its
@@ -63,6 +63,9 @@ assumptions or replace this plan.
     or the traced values in [MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)
   - `42000..42005` within the documented limits; [W-15](#w-15--control-settings)
     names the one exception
+  - `42007..42009` (external control input airflow `10..100` in steps of `10`,
+    switch-on delay `0..240`, run-on time `0..240`) within the documented limits
+    when explicitly testing external-input configuration on a released unit
 - **Mode writes end with `41132 = 0`.** Only [W-6](#w-6--41132-commit-latch)
   and [W-19](#w-19--staged-registers-and-a-later-partial-commit) delay it on
   purpose, and still write it at the end.
@@ -592,7 +595,7 @@ Run R on every unit unless the test says otherwise.
 - **Run:**
   1. Start `& $py -m tools.watch_register_changes --port $port --slave $s --range 41020:2`
      in the background.
-  2. Run P-3: expect exit code `2` and "could not open serial connection".
+  2. Run P-3: expect exit code `2` and "could not open gateway connection".
   3. Stop the background process by PID (`Stop-Process` on Windows, `kill <PID>`
      on Linux), then run P-3 again.
   4. Run P-3 twenty times in a row.
@@ -763,7 +766,9 @@ Notes on the tools:
 - Client decode: `& $py -m tools.count_requests --port $port --slaves $s --show-state`
   reads an airflow plan and prints the decoded state (`operation_mode`,
   `preset_mode`, `target_level`, `intensive_active`, ...).
-- `write_registers` keeps going after a failed write. Check that every line
+- `write_registers` stops on the first failed write by default (so a trailing
+  `41132=0` never activates a half-written sequence); pass `--keep-going` only
+  when you explicitly want later writes to run anyway. Check that every line
   ends in `ok`.
 - `--delta` is added to the current airflow. Use a negative delta when the
   unit runs within 20 m³/h of its maximum, so the target stays in range.

@@ -4,23 +4,27 @@ RUFF := $(shell if [ -x "$(VENV)/bin/ruff" ]; then echo "$(VENV)/bin/ruff"; else
 MYPY := $(shell if [ -x "$(VENV)/bin/mypy" ]; then echo "$(VENV)/bin/mypy"; else echo mypy; fi)
 PYTEST := $(shell if [ -x "$(VENV)/bin/pytest" ]; then echo "$(VENV)/bin/pytest"; else echo pytest; fi)
 
-.PHONY: help check lint format mypy pyright test docs-lint
+.PHONY: help check lint hygiene format mypy pyright test docs-lint
 
 help:
 	@echo "Meltem developer targets:"
-	@echo "  make check      Run the full local CI mirror (lint, mypy, pyright, docs-lint, pytest)"
+	@echo "  make check      Run the full local CI mirror (lint, hygiene, mypy, pyright, docs-lint, test)"
 	@echo "  make lint       Run ruff format --check and ruff check"
+	@echo "  make hygiene    Run repository hygiene checks (CodeQL workflow and executable bits)"
 	@echo "  make format     Auto-format Python files with ruff"
 	@echo "  make mypy       Run strict mypy type checking"
 	@echo "  make pyright    Run pinned pyright type checking across code, tests, and tools"
 	@echo "  make test       Run pytest in parallel with the coverage gate from pyproject.toml"
 	@echo "  make docs-lint  Run pinned markdownlint-cli2 on all tracked Markdown files"
 
-check: lint mypy pyright docs-lint test
+check: lint hygiene mypy pyright docs-lint test
 
 lint:
 	$(RUFF) format --check custom_components tests tools
 	$(RUFF) check custom_components tests tools
+
+hygiene:
+	$(PYTHON) -c 'import subprocess; from pathlib import Path; assert Path(".github/workflows/codeql.yml").is_file(), "CodeQL workflow is missing"; bad = [p for line in subprocess.check_output(["git", "ls-files", "-s"], text=True).splitlines() for m, _, r in [line.split(" ", 2)] for _, p in [r.split("\t", 1)] if m == "100755" and not Path(p).read_bytes().startswith(b"#!")]; assert not bad, f"Unexpected executable bit on tracked files: {bad[:10]}"'
 
 format:
 	$(RUFF) format custom_components tests tools

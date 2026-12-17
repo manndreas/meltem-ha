@@ -112,9 +112,9 @@ command is not automatically confirmed; during intensive ventilation a
 base-mode write may temporarily be unverifiable. See the
 [diagnostics guide](DIAGNOSTICS.md#diagnostic-entities).
 
-On `-F` and `-FC` units, the integration derives additional entities from the
-existing temperature, humidity, and airflow readings without extra Modbus
-traffic:
+On `-F`, `-FC`, and `O/VOC-AUL` units, the integration derives additional
+entities from the existing temperature, humidity, and airflow readings without
+extra Modbus traffic:
 
 - **Dehumidification possible** (`binary_sensor`): on when supply air has a
   lower absolute humidity than extract air, matching the condition under which

@@ -1,6 +1,6 @@
 # Home Assistant Integration Quality Scale
 
-Repository review date: **December 17, 2026**.
+Repository review date: **December 18, 2026**.
 
 This document records an internal assessment against the official
 [Quality Scale](https://developers.home-assistant.io/docs/core/integration-quality-scale/),
@@ -92,7 +92,7 @@ checks the descriptions for every config and options flow field.
 | ✅ | [`log-when-unavailable`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/log-when-unavailable) | Each room is logged once at Info level when it reaches the failure threshold or has been silent too long, and once when it recovers. The check runs after every read job of the room, so availability queries from entities, diagnostics, and system health have no side effects. Single failed read jobs and gateway backoff changes are logged at Debug level. [coordinator.py](../../custom_components/meltem_ventilation/coordinator.py), [test_coordinator_and_config_helpers.py](../../tests/components/meltem_ventilation/test_coordinator_and_config_helpers.py) |
 | ✅ | [`parallel-updates`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/parallel-updates) | Entity platforms set `PARALLEL_UPDATES = 0`; serialization is handled centrally by the coordinator. Examples: [fan.py](../../custom_components/meltem_ventilation/fan.py), [sensor.py](../../custom_components/meltem_ventilation/sensor.py). |
 | ➖ | [`reauthentication-flow`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/reauthentication-flow) | There are no credentials or authentication to renew. |
-| ✅ | [`test-coverage`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/test-coverage) | The CI test run fails below 98% statement and branch coverage ([ci.yml](../../.github/workflows/ci.yml), threshold in [pyproject.toml](../../pyproject.toml)). The full POSIX test run reaches 98.71% total statement and branch coverage (27 of 47 modules at 100%, including [config_flow.py](../../custom_components/meltem_ventilation/config_flow.py), [options_flow.py](../../custom_components/meltem_ventilation/options_flow.py), and [migration.py](../../custom_components/meltem_ventilation/migration.py)). |
+| ✅ | [`test-coverage`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/test-coverage) | The CI test run fails below 98% statement and branch coverage ([ci.yml](../../.github/workflows/ci.yml), threshold in [pyproject.toml](../../pyproject.toml)). The full POSIX test run reaches 99.14% total statement and branch coverage (30 of 47 modules at 100%, including [config_flow.py](../../custom_components/meltem_ventilation/config_flow.py), [options_flow.py](../../custom_components/meltem_ventilation/options_flow.py), [migration.py](../../custom_components/meltem_ventilation/migration.py), [modbus_helpers.py](../../custom_components/meltem_ventilation/modbus_helpers.py), and [services.py](../../custom_components/meltem_ventilation/services.py)). |
 
 ## Gold
 
@@ -130,18 +130,16 @@ checks the descriptions for every config and options flow field.
 
 ## Verification
 
-Tests and static checks were last run on December 17, 2026, on macOS (POSIX)
+Tests and static checks were last run on December 18, 2026, on macOS (POSIX)
 with Python 3.14.8 and the test dependencies pinned by the repository:
 
-- **Coverage run:** 1,863 passed and 0 skipped (including the POSIX
+- **Coverage run:** 1,896 passed and 0 skipped (including the POSIX
   pseudo-terminal RTU protocol tests in `test_serial_protocol.py`, the
   `/dev/serial/by-id` symlink tests, and 153 snapshot tests covering every
   entity and the diagnostics download).
-- **Overall test coverage:** 98.71% of statements and branches; CI enforces at
-  least 98%. 27 of 47 modules are at 100%; modules below 98%:
-  `device/device.py` (96%), `binary_sensor.py` (97%), `gateway_reads.py` (97%),
-  `modbus_helpers.py` (97%), `sensor.py` (97%), `services.py` (97%), and
-  `subentry_flow.py` (97%).
+- **Overall test coverage:** 99.14% of statements and branches; CI enforces at
+  least 98%. 30 of 47 modules are at 100%; only two modules are below 98%:
+  `binary_sensor.py` (97%) and `subentry_flow.py` (97%).
 - **Flows:** `config_flow.py`, `options_flow.py`, and `migration.py` at 100% of
   statements and branches, `flow_helpers.py` at 99%, and `subentry_flow.py` at
   97%.

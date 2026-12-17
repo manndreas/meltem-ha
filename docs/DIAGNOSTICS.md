@@ -93,7 +93,11 @@ These RF and operating-hour room diagnostics use separate register reads and
 read-health groups; an unsupported diagnostic does not invalidate the existing
 measurements or controls. Their reads follow the normal supported-profile
 polling even when their entities are disabled; hiding them does not stop those
-reads.
+reads. Because `401xx` RF diagnostics (**RF last-seen age**, **RF RSSI**,
+**Device fault**, and **Value error**) are served directly by the gateway, they
+stay available during a unit RF outage as long as the gateway keeps returning
+fresh reads for them; **Modbus slave ID** likewise stays available as static
+configuration.
 
 **External control input airflow**, **switch-on delay**, and **run-on time**
 are configurable `number` entities for the unit's physical external control
@@ -146,8 +150,9 @@ Each unit also provides **Reachable**, enabled by default, and an optional
 an outage and refresh locally every 10 seconds without extra Modbus requests.
 **Reachable** is unknown before the
 first read attempt, then follows the unit availability rules above. **Last
-successful update** is the latest successful supported read group for that
-unit, not the time another unit was polled. It stays at the last successful
+successful update** is the latest successful supported read group answered by
+that unit itself (excluding bridge-local `401xx` RF diagnostics), not the time
+another unit was polled. It stays at the last successful
 time during an outage; it does not promise that every group is current.
 
 **Read health** stays available even when a unit or individual read group is
@@ -205,7 +210,7 @@ reload or check.
   humidity, extract-air CO2, or supply-air VOC sensor, but the unit reports
   that it has no reading
   for about three minutes in a row. The sensor shows unknown meanwhile instead
-  of its last value. Open the repair notice (or **Reconfigure** on the unit) to
+  of its last value. Open the repair notice (or **Change profile** on the unit) to
   choose the profile matching the type plate; if the profile is already
   correct, the sensor may be faulty. The notice disappears with the next real
   value.
@@ -227,6 +232,10 @@ The gateway device provides these overview and diagnostic entities:
 | Total supply air flow | Sum of measured supply airflow in m³/h | Yes |
 | Total extract air flow | Sum of measured extract airflow in m³/h | Yes |
 | Total airflow delta | Total supply minus total extract airflow in m³/h | Yes |
+| Total heat recovery power | Sum of estimated heat recovery power in W across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
+| Total recovered heat energy | Cumulative total recovered heat energy in kWh across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
+| Total heat loss power | Sum of estimated ventilation heat loss power in W across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
+| Total lost heat energy | Cumulative total ventilation heat loss energy in kWh across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
 | Mean response time | Mean successful request duration in milliseconds over the last 5 minutes | No |
 | Successful Modbus requests (5 min) | Successful attempts as a percentage of all attempts over the last 5 minutes | No |
 | Uptime | Gateway uptime, in days | No |
@@ -371,7 +380,8 @@ The clock is disabled by default, shares the gateway lock and read-rate limit,
 and is independent of uptime and room polling. Disabling the entity stops its
 reads. A failed read preserves the last observation until it becomes unavailable
 after more than 180 seconds without a successful clock read. It cannot make
-room entities unavailable. The upstream unknown value `0xFFFFFFFF` is rejected.
+room entities unavailable. The unset timestamp `0` (`1970-01-01 UTC`) and the
+upstream unknown value `0xFFFFFFFF` are rejected.
 
 ### Cumulative communication counters
 

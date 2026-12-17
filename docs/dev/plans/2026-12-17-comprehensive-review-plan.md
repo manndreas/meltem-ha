@@ -120,7 +120,7 @@ phase review before implementing fixes.
 | 09 | Diagnostics, Cumulative Telemetry & System Health | ~604 | Done | [Phase 09](../reviews/2026-12-17-phase-09-diagnostics-telemetry-health.md) | 9 findings (P2-1..P2-4, P3-1..P3-4, P4-1) fixed & validated |
 | 10 | Translations, Icons, Metadata & Quality Scale (IQS) | Assets | Done | [Phase 10](../reviews/2026-12-17-phase-10-translations-icons-metadata-iqs.md) | 8 actionable findings (P2-1..P2-3, P3-1..P3-4, P4-1) fixed & validated; P3-5 informational |
 | 11 | Test Suite Quality, Mock Fidelity & Hardware Tools | Tools/Tests | Done | [Phase 11](../reviews/2026-12-18-phase-11-tests-mocks-and-tools.md) | 10 findings (P2-1..P2-4, P3-1..P3-3, P4-1..P4-3) fixed & validated |
-| 12 | Documentation, CI/CD, Security & Final Verification | Docs/CI | Pending | — | Doc sync, Actions security, final `make check` |
+| 12 | Documentation, CI/CD, Security & Final Verification | Docs/CI | Done | [Phase 12](../reviews/2026-12-18-phase-12-docs-ci-security-and-final-verification.md) | 8 findings (P2-1..P2-4, P3-1..P3-4) fixed & final `make check` validated |
 
 \* `coordinator.py` (1,688 LOC) is reviewed across Phases 3 and 4 by
 responsibility (read/scheduling/availability in Phase 3; write
@@ -445,6 +445,9 @@ orchestration/confirmation/overlay interactions in Phase 4).
 
 ## Current Checkpoint
 
-**Phase 11 complete** — all 10 findings (P2-1..P2-4, P3-1..P3-3, P4-1..P4-3)
-implemented, tested, and verified (`1,896` tests, `99.14%` branch coverage).
-Ready to begin **Phase 12**.
+**All 12 phases complete** — 112 of 113 findings resolved (plus Phase 01
+`utc_clock == 0` hardening; Phase 10 `P3-5` remains informational), full
+cross-cutting verification green (`1,896` tests, `99.14%` statement + branch
+coverage, 30 of 47 modules at 100%). See the Executive Summary in
+[Phase 12](../reviews/2026-12-18-phase-12-docs-ci-security-and-final-verification.md#comprehensive-review-executive-summary-phases-0112).
+Branch `chore/comprehensive-review` is ready for final review and PR creation.

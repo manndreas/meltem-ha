@@ -39,6 +39,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+          persist-credentials: false
 
       - name: Resolve release commit
         id: release_commit
@@ -128,6 +129,11 @@ jobs:
             TAG_NAME="${RELEASE_TAG}"
           else
             TAG_NAME="${REF_NAME}"
+          fi
+
+          if ! [[ "${TAG_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '${TAG_NAME}'; expected semantic version tag starting with 'v' (for example v1.2.3)."
+            exit 1
           fi
 
           ZIP_NAME="meltem-ha-${TAG_NAME}.zip"
