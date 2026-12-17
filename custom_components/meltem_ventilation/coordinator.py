@@ -552,6 +552,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         # Repair issues stay: deleting them would forget that the user ignored them.
         await super().async_shutdown()
         if self.cumulative_diagnostics is not None:
+            self.cumulative_diagnostics.close()
             await self.cumulative_diagnostics.async_flush()
 
     async def async_reset_cumulative_diagnostics(self) -> None:

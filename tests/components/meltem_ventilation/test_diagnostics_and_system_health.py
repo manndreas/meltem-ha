@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import types
 from copy import deepcopy
@@ -548,6 +549,147 @@ class TestDiagnostics:
         assert result["coordinator"] is None
         assert result["entry"]["data"][CONF_PORT] == REDACTED
 
+    @pytest.mark.parametrize(
+        ("data", "message", "expected"),
+        [
+            (
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                    CONF_HOST: "private-bridge.local",
+                    CONF_NETWORK_PORT: 5020,
+                },
+                "Cannot connect to Private-Bridge.LOCAL:5020",
+                f"Cannot connect to {REDACTED}:5020",
+            ),
+            (
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                    CONF_HOST: "2001:db8::1a",
+                    CONF_NETWORK_PORT: 502,
+                },
+                "Failed to reach [2001:DB8::1A]:502",
+                f"Failed to reach [{REDACTED}]:502",
+            ),
+            (
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                    CONF_HOST: "private-bridge.local.",
+                    CONF_NETWORK_PORT: 5020,
+                },
+                "socket://private-bridge.local.:5020 failed for private-bridge.local and private-bridge.localhost",
+                f"socket://{REDACTED}:5020 failed for {REDACTED} and private-bridge.localhost",
+            ),
+            (
+                {CONF_PORT: "COM3"},
+                "could not open port 'com3'",
+                f"could not open port '{REDACTED}'",
+            ),
+            (
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                    CONF_HOST: "private-bridge.local",
+                },
+                "socket://private-bridge.local:5020 refused",
+                f"socket://{REDACTED}:5020 refused",
+            ),
+            (
+                {CONF_PORT: "socket://legacy-bridge.local:5020"},
+                "Lost socket://legacy-bridge.local:5020",
+                f"Lost {REDACTED}",
+            ),
+        ],
+    )
+    async def test_redacts_case_ipv6_trailing_dot_and_malformed_entry_secrets(
+        self,
+        hass: HomeAssistant,
+        data: dict[str, Any],
+        message: str,
+        expected: str,
+    ) -> None:
+        entry = _entry(hass)
+        hass.config_entries.async_update_entry(entry, data=data)
+        entry.mock_state(hass, ConfigEntryState.LOADED)
+        entry.runtime_data.coordinator.last_job_error = MeltemModbusError(message)
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+        info = await system_health_info(hass)
+
+        assert result["coordinator"]["last_job_error"] == expected
+        assert info["last_job_error"] == expected
+
+    @pytest.mark.parametrize("with_runtime", [False, True])
+    async def test_entry_title_redacts_connection_secret(
+        self, hass: HomeAssistant, with_runtime: bool
+    ) -> None:
+        title = f"Meltem ({_PORT})"
+        entry = _entry(hass, with_runtime=with_runtime)
+        hass.config_entries.async_update_entry(entry, title=title)
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+
+        assert _SECRET not in _dump(result)
+        assert result["entry"]["title"] == f"Meltem ({REDACTED})"
+        assert entry.title == title
+
+    async def test_snapshots_coordinator_state_before_discovery_probe(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(hass)
+        coordinator = entry.runtime_data.coordinator
+        coordinator.last_update_success = True
+        coordinator.last_job_error = None
+        coordinator.safe_data = {"unit_1": RoomState(target_level=40)}
+
+        async def _discover_with_concurrent_mutation() -> list[int]:
+            coordinator.last_update_success = False
+            coordinator.last_job_error = MeltemModbusError("concurrent poll error")
+            coordinator.safe_data = {"unit_1": RoomState(target_level=90)}
+            return [2]
+
+        coordinator.async_discover_gateway_units = AsyncMock(
+            side_effect=_discover_with_concurrent_mutation
+        )
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+        diagnostics = result["coordinator"]
+
+        assert diagnostics["gateway_units"] == [2]
+        assert diagnostics["last_update_success"] is True
+        assert diagnostics["last_job_error"] is None
+        assert diagnostics["room_states"]["unit_1"]["target_level"] == 40
+
+    async def test_gateway_probe_times_out_cleanly(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.diagnostics.DIAGNOSTICS_PROBE_TIMEOUT_SECONDS",
+            0.01,
+        )
+        entry = _entry(hass)
+
+        async def _hang() -> list[int]:
+            await asyncio.sleep(5)
+            return [2]
+
+        entry.runtime_data.coordinator.async_discover_gateway_units = AsyncMock(side_effect=_hang)
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+        diagnostics = result["coordinator"]
+
+        assert diagnostics["gateway_units"] is None
+        assert diagnostics["gateway_probe_error"] == "TimeoutError"
+
+    async def test_gateway_probe_propagates_external_cancellation(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(hass)
+        entry.runtime_data.coordinator.async_discover_gateway_units = AsyncMock(
+            side_effect=asyncio.CancelledError
+        )
+
+        with pytest.raises(asyncio.CancelledError):
+            await async_get_config_entry_diagnostics(hass, entry)
+
 
 class TestSystemHealth:
     @pytest.mark.parametrize("connection_type", [CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP])
@@ -681,3 +823,59 @@ class TestSystemHealth:
         async_register(hass, register)
 
         register.async_register_info.assert_called_once_with(system_health_info)
+
+    async def test_skips_loaded_entry_without_runtime_data(self, hass: HomeAssistant) -> None:
+        entry = _entry(hass, with_runtime=False)
+        entry.mock_state(hass, ConfigEntryState.LOADED)
+
+        assert await system_health_info(hass) == {"loaded_entries": 0}
+
+    async def test_aggregates_multiple_loaded_entries(self, hass: HomeAssistant) -> None:
+        entry_1 = _entry(hass)
+        hass.config_entries.async_update_entry(entry_1, title=f"Gateway A ({_PORT})")
+        entry_1.mock_state(hass, ConfigEntryState.LOADED)
+
+        entry_2 = MockConfigEntry(
+            domain=DOMAIN,
+            title="Gateway B",
+            data={
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: "bridge-b.local",
+                CONF_NETWORK_PORT: 502,
+            },
+            version=2,
+            source="user",
+        )
+        entry_2.add_to_hass(hass)
+        coordinator_2 = _coordinator()
+        unit_2 = replace(_ROOM, key="unit_2", slave=3)
+        unit_3 = replace(_ROOM, key="unit_3", slave=4)
+        coordinator_2.rooms = [unit_2, unit_3]
+        coordinator_2.state_room_count = 1
+        coordinator_2.last_update_success = False
+        coordinator_2.last_job_error = MeltemModbusError("Lost bridge-b.local")
+        at = datetime(2026, 11, 2, 12, 0, 5, tzinfo=UTC)
+        coordinator_2.last_room_errors = {
+            "unit_2": RoomReadError("bridge-b.local timeout", at),
+        }
+        coordinator_2.room_available.side_effect = lambda key: key != "unit_3"
+        coordinator_2.data_health_attributes.side_effect = lambda key: (
+            {"flow": {"stale": True}, "writes": {}} if key == "unit_2" else {}
+        )
+        entry_2.runtime_data = types.SimpleNamespace(coordinator=coordinator_2)
+        entry_2.mock_state(hass, ConfigEntryState.LOADED)
+
+        info = await system_health_info(hass)
+
+        assert _SECRET not in str(info)
+        assert "bridge-b.local" not in str(info)
+        assert info == {
+            "loaded_entries": 2,
+            "configured_units": 3,
+            "state_units": 2,
+            "last_update_success": False,
+            "last_job_error": f"Gateway B: Lost {REDACTED}",
+            "last_unit_errors": f"Gateway B: unit_2: {REDACTED} timeout (2026-11-02T12:00:05+00:00)",
+            "unavailable_units": "Gateway B: unit_3",
+            "stale_read_groups": "Gateway B: unit_2: flow",
+        }

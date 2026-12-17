@@ -196,7 +196,7 @@ class TransportPolicy:
         return "other"
 
     def _notify_request(self, outcome: RequestOutcome) -> None:
-        if self._on_request is None:
+        if self._on_request is None or self._closed:
             return
         try:
             self._on_request(outcome)
@@ -204,7 +204,7 @@ class TransportPolicy:
             _LOGGER.exception("Failed to record cumulative Modbus request diagnostics")
 
     def _notify_link_recycle(self) -> None:
-        if self._on_link_recycle is None:
+        if self._on_link_recycle is None or self._closed:
             return
         try:
             self._on_link_recycle()

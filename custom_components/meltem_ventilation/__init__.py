@@ -289,6 +289,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
                 if coordinator is not None:
                     await coordinator.async_shutdown()
                 else:
+                    cumulative_diagnostics.close()
                     await cumulative_diagnostics.async_flush()
             finally:
                 client.shutdown()

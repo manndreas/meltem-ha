@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components import system_health
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
@@ -30,46 +31,73 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
     coordinator already knows instead of putting extra load on the gateway.
     """
 
-    entries = hass.config_entries.async_loaded_entries(DOMAIN)
-    if not entries:
+    loaded: list[tuple[ConfigEntry[Any], MeltemDataUpdateCoordinator, str]] = []
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        runtime_data: MeltemRuntimeData | None = getattr(entry, "runtime_data", None)
+        if runtime_data is not None:
+            loaded.append((entry, runtime_data.coordinator, connection_secret(entry.data)))
+    if not loaded:
         return {"loaded_entries": 0}
 
-    entry = entries[0]
-    runtime_data: MeltemRuntimeData = entry.runtime_data
-    coordinator = runtime_data.coordinator
-    port = connection_secret(entry.data)
-    last_job_error = coordinator.last_job_error
+    if len(loaded) == 1:
+        _entry, coordinator, port = loaded[0]
+        last_job_error = coordinator.last_job_error
+        return {
+            "loaded_entries": 1,
+            "configured_units": len(coordinator.rooms),
+            "state_units": coordinator.state_room_count,
+            "last_update_success": coordinator.last_update_success,
+            # The page is often pasted into issues, and by-id paths carry serial numbers.
+            "last_job_error": (
+                redact_error(str(last_job_error), port) if last_job_error is not None else "none"
+            ),
+            "last_unit_errors": _last_unit_errors(coordinator, port) or "none",
+            "unavailable_units": _unavailable_units(coordinator) or "none",
+            "stale_read_groups": _stale_read_groups(coordinator) or "none",
+        }
+
+    job_errors: list[str] = []
+    unit_errors: list[str] = []
+    unavailable: list[str] = []
+    stale_groups: list[str] = []
+    for entry, coordinator, port in loaded:
+        label = redact_error(entry.title, port) or entry.entry_id
+        if coordinator.last_job_error is not None:
+            job_errors.append(f"{label}: {redact_error(str(coordinator.last_job_error), port)}")
+        if errors := _last_unit_errors(coordinator, port):
+            unit_errors.append(f"{label}: {errors}")
+        if unavailable_rooms := _unavailable_units(coordinator):
+            unavailable.append(f"{label}: {unavailable_rooms}")
+        if stale := _stale_read_groups(coordinator):
+            stale_groups.append(f"{label}: {stale}")
 
     return {
-        "loaded_entries": len(entries),
-        "configured_units": len(coordinator.rooms),
-        "state_units": coordinator.state_room_count,
-        "last_update_success": coordinator.last_update_success,
+        "loaded_entries": len(loaded),
+        "configured_units": sum(len(coordinator.rooms) for _, coordinator, _ in loaded),
+        "state_units": sum(coordinator.state_room_count for _, coordinator, _ in loaded),
+        "last_update_success": all(coordinator.last_update_success for _, coordinator, _ in loaded),
         # The page is often pasted into issues, and by-id paths carry serial numbers.
-        "last_job_error": (
-            redact_error(str(last_job_error), port) if last_job_error is not None else "none"
-        ),
-        "last_unit_errors": _last_unit_errors(coordinator, port),
-        "unavailable_units": ", ".join(
-            room.key for room in coordinator.rooms if not coordinator.room_available(room.key)
-        )
-        or "none",
-        "stale_read_groups": _stale_read_groups(coordinator),
+        "last_job_error": "; ".join(job_errors) or "none",
+        "last_unit_errors": "; ".join(unit_errors) or "none",
+        "unavailable_units": "; ".join(unavailable) or "none",
+        "stale_read_groups": "; ".join(stale_groups) or "none",
     }
+
+
+def _unavailable_units(coordinator: MeltemDataUpdateCoordinator) -> str:
+    return ", ".join(
+        room.key for room in coordinator.rooms if not coordinator.room_available(room.key)
+    )
 
 
 def _last_unit_errors(coordinator: MeltemDataUpdateCoordinator, port: str) -> str:
     """Summarize the most recent failed read of each unit with its time."""
 
     errors = coordinator.last_room_errors
-    return (
-        "; ".join(
-            f"{room.key}: {redact_error(error.message, port)} "
-            f"({error.at.isoformat(timespec='seconds')})"
-            for room in coordinator.rooms
-            if (error := errors.get(room.key)) is not None
-        )
-        or "none"
+    return "; ".join(
+        f"{room.key}: {redact_error(error.message, port)} ({error.at.isoformat(timespec='seconds')})"
+        for room in coordinator.rooms
+        if (error := errors.get(room.key)) is not None
     )
 
 
@@ -88,4 +116,4 @@ def _stale_read_groups(coordinator: MeltemDataUpdateCoordinator) -> str:
         ]
         if stale:
             units.append(f"{room.key}: {', '.join(stale)}")
-    return "; ".join(units) or "none"
+    return "; ".join(units)

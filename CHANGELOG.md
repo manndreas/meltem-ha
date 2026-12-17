@@ -116,6 +116,17 @@
   `modbus_slave_id` sensor available during unit RF outages while their gateway
   reads remain fresh, respect `last_update_success` in gateway aggregate
   sensors, and reject `bool` inputs consistently in `absolute_humidity()`.
+- Close `CumulativeDiagnostics` and suppress late transport-policy callbacks on
+  shutdown so in-flight requests finishing after unload cannot schedule delayed
+  storage writes, clamp loaded `request_attempts` to at least the sum of loaded
+  `request_failures`, notify reset listeners even if flush fails, and preserve
+  concurrent save-throttling timestamps across `async_flush()`.
+- Harden diagnostics and System Health redaction for case-variant hostnames,
+  uppercase IPv6 literals, trailing-dot FQDNs, Windows COM ports, `entry.title`,
+  and partially invalid `entry.data`; snapshot all coordinator diagnostics
+  fields before the live gateway probe with a 10-second timeout; and guard
+  `system_health_info()` against missing `runtime_data` while aggregating
+  multiple loaded entries.
 
 ## 6.0.1 - 2026-12-14
 
