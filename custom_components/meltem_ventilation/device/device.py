@@ -51,6 +51,8 @@ from .components import (
 )
 from .components import GatewayRfStatistics as GatewayRfStatisticsComponent
 
+_MAX_NODE_ADDRESS_READ = 125
+
 
 def _only[C: Component](component: C, *fields: str) -> C:
     component.restrict_fields(fields)
@@ -233,24 +235,38 @@ class MeltemGateway(Device):
         """Read how many units the gateway is configured for."""
 
         await self.node_count.async_update()
-        return int(self.node_count.value or 0)
+        if self.node_count.value is None:
+            raise ModbusProtocolError("The gateway node count register returned no value")
+        return int(self.node_count.value)
 
     async def async_read_utc_clock(self) -> int:
         """Read the gateway's UTC clock as Unix epoch seconds."""
 
         await self.utc_clock.async_update()
         value = self.utc_clock.value
-        if value is None or value == 0xFFFFFFFF:
+        if value is None or value in {0, 0xFFFFFFFF}:
             raise ModbusProtocolError("The gateway UTC clock returned no valid time")
         return int(value)
 
     async def async_read_node_addresses(self, count: int) -> list[int]:
         """Read the configured unit addresses in one block."""
 
+        if count == 0:
+            return []
+        if not 1 <= count <= _MAX_NODE_ADDRESS_READ:
+            raise ValueError(
+                f"Node address count must be between 0 and {_MAX_NODE_ADDRESS_READ}, got {count}"
+            )
         first = REGISTER_GATEWAY_NODE_ADDRESS_1
         block = ManualComponent(self.modbus_unit, holding_ranges=((first, first + count - 1),))
         keys = [str(index) for index in range(count)]
         for index, key in enumerate(keys):
             block.add(key, raw_register(first + index))
         values = await block.async_update()
-        return [int(values[key]) for key in keys]
+        addresses: list[int] = []
+        for key in keys:
+            value = values.get(key)
+            if value is None:
+                raise ModbusProtocolError("The gateway node address block returned no value")
+            addresses.append(int(value))
+        return addresses

@@ -100,23 +100,16 @@ Each phase follows the same six steps:
 
 ### Branching and PR Strategy
 
-Two delivery modes fit this plan (to be confirmed before Phase 1 starts):
-
-- **Option A (Recommended — one PR per phase or tightly related phase pair):**
-  Merge this plan PR first (or keep `chore/comprehensive-review` as tracking
-  reference), then cut a focused topic branch per phase from up-to-date `main`
-  (e.g., `fix/review-phase-01-transport`), open a PR, pass `CI Gate`
-  (including Hassfest and HACS), and squash-merge. Keeps diffs small, reviewable,
-  and strictly aligned with the "one topic per PR" rule in `CONTRIBUTING.md`.
-- **Option B (Single long-lived review branch):** Execute all phases as clean
-  per-phase commits on `chore/comprehensive-review` and open one combined PR at
-  the end (larger final diff, fewer PR round-trips).
+Agreed workflow: **Option B** — execute all 12 phases as sequential,
+cleanly scoped commits on `chore/comprehensive-review` and open one combined
+PR at the end, pausing at the **Approval Checkpoint** (Step 3) after each
+phase review before implementing fixes.
 
 ## Phase Progress Tracker
 
 | Phase | Area | Prod LOC | Status | Review Report | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 01 | Transport, Connection Models & Register Blocks | ~2,004 | Pending | — | Foundation / wire contract |
+| 01 | Transport, Connection Models & Register Blocks | ~2,004 | Done | [Phase 01](../reviews/2026-12-17-phase-01-transport-and-blocks.md) | 7 findings + `utc_clock == 0` fixed & validated |
 | 02 | Modbus Client, Mode Codec & Discovery Helpers | ~1,633 | Pending | — | I/O error handling & codecs |
 | 03 | Coordinator Core, Scheduler & Read Health | ~2,540* | Pending | — | Read/scheduler side of `coordinator.py` |
 | 04 | Write Orchestration, Overlays, Confirmation & Services | ~1,263* | Pending | — | Write side of `coordinator.py` + actions |
@@ -450,16 +443,7 @@ orchestration/confirmation/overlay interactions in Phase 4).
     untracked/stray artifacts, and write a concise executive summary linking
     all 12 phase reports and any deferred `TODO` or `HW` backlog items.
 
-## Next Step (Awaiting Approval)
+## Current Checkpoint
 
-Before starting **Phase 01**, please confirm:
-
-1. Are the **12 phases** and their grouping/order right, or would you like to
-   merge, split, or reprioritize any areas?
-2. Which delivery workflow do you prefer: **Option A** (one focused PR per
-   phase/pair from `main`) or **Option B** (all phases as sequential commits on
-   `chore/comprehensive-review`)?
-3. Should every phase pause at the **Approval Checkpoint** (Step 3) after
-   reporting findings and before implementing fixes, or should low-risk
-   fixes (e.g., clear bugs/typos/tests) be applied directly while pausing only
-   on behavioral or architectural changes?
+**Phase 01 complete** — all 7 findings plus the `utc_clock == 0` hardening
+implemented, tested, and verified. Ready to begin **Phase 02**.

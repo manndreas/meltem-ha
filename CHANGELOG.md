@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixes (Unreleased)
+
+- Prevent bridge-local `401xx` RF diagnostics from marking an unreachable unit
+  available before it has answered any real unit register.
+- Reject invalid IPv4-like hostnames (such as `192.168.1.999` or bare
+  integers), bracketed non-IPv6 hosts, empty serial paths, and `serialx` URI
+  schemes in serial gateway configuration.
+- Treat an unset gateway UTC clock value of `0` (`1970-01-01 UTC`) as unknown
+  and validate missing or out-of-range gateway node-list reads consistently.
+- Wake waiting read-rate and write-retry sleeps immediately when shutting down
+  the gateway transport policy, and enforce non-retry of failed reads
+  unconditionally.
+
 ## 6.0.1 - 2026-12-14
 
 ### Fixes (6.0.1)

@@ -11,7 +11,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.util import dt as dt_util
@@ -57,6 +57,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
+from custom_components.meltem_ventilation.device import MeltemGateway
 from custom_components.meltem_ventilation.device.components import FanMotorHours, GatewayUtcClock
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
@@ -326,7 +327,7 @@ async def test_fan_hours_have_independent_read_health(
     assert state.read_health_for("fan_hours").last_error is not None
 
 
-@pytest.mark.parametrize("seconds", [0, 1792580112, 0x12345678])
+@pytest.mark.parametrize("seconds", [1792580112, 0x12345678])
 async def test_gateway_utc_clock_reads_bridge_only(
     client: MeltemModbusClient, link: MockModbusConnection, unit: MockModbusUnit, seconds: int
 ) -> None:
@@ -338,13 +339,44 @@ async def test_gateway_utc_clock_reads_bridge_only(
     assert _reads(unit) == []
 
 
+@pytest.mark.parametrize(
+    "words",
+    [[0x0000, 0x0000], [0xFFFF, 0xFFFF]],
+    ids=["zero-unset", "all-ones-unknown"],
+)
 async def test_gateway_utc_clock_rejects_unknown_value(
-    client: MeltemModbusClient, link: MockModbusConnection
+    client: MeltemModbusClient, link: MockModbusConnection, words: list[int]
 ) -> None:
-    link.for_unit(1).holding[41015] = [0xFFFF, 0xFFFF]
+    link.for_unit(1).holding[41015] = words
 
     with pytest.raises(MeltemModbusError, match="no valid time"):
         await client.async_read_gateway_utc_clock()
+
+
+async def test_gateway_node_count_rejects_missing_value(link: MockModbusConnection) -> None:
+    gateway = MeltemGateway(link.for_unit(1))
+    with patch.object(gateway.node_count, "async_update", AsyncMock(return_value=None)):
+        with pytest.raises(ModbusProtocolError, match="node count"):
+            await gateway.async_read_node_count()
+
+
+async def test_gateway_node_addresses_validates_count_and_missing_values(
+    link: MockModbusConnection,
+) -> None:
+    gateway = MeltemGateway(link.for_unit(1))
+
+    assert await gateway.async_read_node_addresses(0) == []
+    with pytest.raises(ValueError, match="between 0 and 125"):
+        await gateway.async_read_node_addresses(-1)
+    with pytest.raises(ValueError, match="between 0 and 125"):
+        await gateway.async_read_node_addresses(126)
+
+    with patch(
+        "custom_components.meltem_ventilation.device.device.ManualComponent.async_update",
+        AsyncMock(return_value={"0": None}),
+    ):
+        with pytest.raises(ModbusProtocolError, match="node address"):
+            await gateway.async_read_node_addresses(1)
 
 
 def _seed(

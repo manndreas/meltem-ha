@@ -57,6 +57,7 @@ from custom_components.meltem_ventilation.modbus_helpers import (
 )
 from custom_components.meltem_ventilation.models import (
     ReadHealth,
+    RefreshPlan,
     RoomConfig,
     RoomState,
 )
@@ -1089,6 +1090,48 @@ class TestReadOneJob:
         )
 
         assert not RoomState().with_read_health("flow", failed_read).has_data
+
+    def test_bridge_rf_fields_alone_do_not_count_as_room_data(self) -> None:
+        bridge_only = RoomState(
+            rf_comm_status=True,
+            device_fault=False,
+            value_error_status=False,
+            rf_last_seen_age_seconds=120,
+            rf_signal_strength=20,
+        )
+
+        assert not bridge_only.has_data
+
+    async def test_bridge_only_status_answer_keeps_silent_unit_unavailable(
+        self, hass: HomeAssistant
+    ) -> None:
+        link = MockModbusConnection()
+        unit = link.for_unit(2)
+        unit.holding[REGISTER_RF_COMM_STATUS] = 1
+        orig_read = unit.read_holding_registers
+
+        async def _fail_unit_registers(address: int, count: int) -> list[int]:
+            if address != REGISTER_RF_COMM_STATUS:
+                raise AcknowledgeError()
+            return await orig_read(address, count)
+
+        unit.read_holding_registers = _fail_unit_registers  # type: ignore[method-assign]
+        client = MeltemModbusClient(link.for_unit, port="/dev/ttyACM0")
+        try:
+            state, outcome = await client.read_room(
+                _ROOM_1, RoomState(), RefreshPlan.only(refresh_status=True)
+            )
+            assert state.rf_comm_status is True
+            assert state.error_status is None
+            assert not state.has_data
+            assert not outcome.unit_success_groups
+
+            coordinator, _ = _build(hass)
+            coordinator.data = {"unit_1": state}
+            assert coordinator.room_available("unit_1") is False
+            await coordinator.async_shutdown()
+        finally:
+            client.shutdown()
 
     def test_failed_but_never_read_group_is_not_reported_as_healthy(
         self,

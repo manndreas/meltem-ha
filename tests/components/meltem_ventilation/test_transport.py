@@ -132,6 +132,84 @@ class TestRetry:
         assert sleeps == [_RETRY_DELAY]
         assert operation.await_count == 2
 
+    async def test_write_retry_delay_wakes_immediately_on_shutdown(
+        self,
+        policy: TransportPolicy,
+        unit: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        sleeping = asyncio.Event()
+        never_finishes = asyncio.Event()
+
+        async def _sleep(_seconds: float) -> None:
+            sleeping.set()
+            await never_finishes.wait()
+
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.device.transport.async_sleep", _sleep
+        )
+        operation = AsyncMock(side_effect=[ModbusConnectionError("gone"), None])
+        task = asyncio.create_task(policy.run(unit, 2, operation, 41120, 3, is_read=False))
+        try:
+            await asyncio.wait_for(sleeping.wait(), 5)
+            policy.shutdown()
+            with pytest.raises(ClientClosedError):
+                await asyncio.wait_for(task, 1)
+        finally:
+            never_finishes.set()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert operation.await_count == 1
+
+    async def test_write_retry_skips_delay_when_shutdown_during_failed_attempt(
+        self,
+        policy: TransportPolicy,
+        unit: AsyncMock,
+        sleeps: list[float],
+    ) -> None:
+        async def _fail_and_shutdown(*_args: object) -> None:
+            policy.shutdown()
+            raise ModbusConnectionError("gone")
+
+        with pytest.raises(ClientClosedError):
+            await policy.run(unit, 2, _fail_and_shutdown, 41120, 3, is_read=False)
+        assert sleeps == []
+
+    @pytest.mark.parametrize(
+        "error",
+        [ModbusConnectionError("gone"), ModbusTimeoutError("silent")],
+        ids=["connection-error", "timeout"],
+    )
+    async def test_read_is_not_retried_even_if_clock_passes_recovery_window(
+        self,
+        policy: TransportPolicy,
+        unit: AsyncMock,
+        clock: SimpleNamespace,
+        error: Exception,
+    ) -> None:
+        async def _fail_slowly(*_args: object) -> list[int]:
+            clock.now += TRANSPORT_READ_RECOVERY_SECONDS + 1.0
+            raise error
+
+        # Make the monotonic clock jump past the recovery pause right after quarantine is stored.
+        original_monotonic = clock.now
+        calls = 0
+
+        def _jumping_monotonic() -> float:
+            nonlocal calls
+            calls += 1
+            return original_monotonic + calls * (TRANSPORT_READ_RECOVERY_SECONDS + 1.0)
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(
+                "custom_components.meltem_ventilation.device.transport.time",
+                SimpleNamespace(monotonic=_jumping_monotonic),
+            )
+            operation = AsyncMock(side_effect=_fail_slowly)
+            with pytest.raises(type(error)):
+                await _run(policy, unit, operation)
+            assert operation.await_count == 1
+
     async def test_a_closed_link_is_not_retried(
         self, policy: TransportPolicy, unit: AsyncMock, sleeps: list[float]
     ) -> None:
@@ -544,9 +622,9 @@ class TestReadRequestRate:
             await asyncio.wait_for(waiting.wait(), 5)
             if shutdown:
                 policy.shutdown()
-                resume.set()
+                # Wakes immediately without waiting for the sleep to complete.
                 with pytest.raises(ClientClosedError):
-                    await asyncio.wait_for(task, 5)
+                    await asyncio.wait_for(task, 1)
             else:
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
