@@ -51,7 +51,7 @@ from .const import (
     product_metadata,
 )
 from .device import MeltemGateway, MeltemProbe, PolicyUnit, TransportPolicy
-from .device.transport import RequestOutcome
+from .device.transport import ReadQuarantinedError, RequestOutcome
 from .gateway_connection import SerialGatewayConnection
 from .models import UnitProbeResult
 
@@ -68,7 +68,7 @@ class MeltemModbusError(Exception):
 
 
 class MeltemConnectionError(MeltemModbusError):
-    """Raised when the serial connection to the gateway cannot be established.
+    """Raised when the connection to the gateway cannot be established.
 
     Room component and mode reads swallow ordinary Modbus errors, but never
     this one: a dead transport must reach the coordinator instead of looking
@@ -94,15 +94,16 @@ def resolve_preferred_port_path(port: str) -> str:
     serial_by_id_dir = Path("/dev/serial/by-id")
     port_path = Path(port)
 
-    if not serial_by_id_dir.exists() or not port_path.exists():
+    if not serial_by_id_dir.is_dir() or not port_path.exists():
         return port
 
     try:
         resolved_port = port_path.resolve()
+        candidates = sorted(serial_by_id_dir.iterdir())
     except OSError:
         return port
 
-    for candidate in sorted(serial_by_id_dir.iterdir()):
+    for candidate in candidates:
         try:
             if candidate.resolve() == resolved_port:
                 return str(candidate)
@@ -171,14 +172,21 @@ _MAX_NODE_ADDRESSES = 32
 async def read_gateway_node_count(unit: ModbusUnit) -> int:
     """Read how many units the gateway is configured for.
 
-    Raises ``MeltemConnectionError`` when the serial link cannot be opened and
+    Raises ``MeltemConnectionError`` when the gateway link cannot be opened,
+    ``MeltemReadQuarantinedError`` while reads are paused, and
     ``MeltemModbusError`` when the gateway does not answer.
     """
 
     try:
         return await MeltemGateway(unit).async_read_node_count()
+    except ReadQuarantinedError as err:
+        raise MeltemReadQuarantinedError(str(err)) from err
     except ModbusConnectionError as err:
         raise MeltemConnectionError(str(err)) from err
+    except ModbusTimeoutError as err:
+        if not unit.connected:
+            raise MeltemConnectionError(str(err)) from err
+        raise MeltemModbusError(str(err)) from err
     except ModbusError as err:
         raise MeltemModbusError(str(err)) from err
 
@@ -188,10 +196,11 @@ async def discover_gateway_nodes(
 ) -> list[int]:
     """Discover configured unit addresses via the Airios-style bridge registers.
 
-    Raises ``MeltemConnectionError`` when the serial link cannot be opened; a
-    gateway that does not answer just yields no units, unless ``strict`` asks
-    for a ``MeltemModbusError`` instead, so a failed check cannot pass for an
-    empty unit list.
+    Raises ``MeltemConnectionError`` when the gateway link cannot be opened and
+    ``MeltemReadQuarantinedError`` while reads are paused; a gateway that does
+    not answer just yields no units, unless ``strict`` asks for a
+    ``MeltemModbusError`` instead, so a failed check cannot pass for an empty
+    unit list.
     """
 
     gateway = MeltemGateway(unit)
@@ -232,8 +241,12 @@ async def discover_gateway_nodes(
 def _discovery_failed(
     err: ModbusError, unit: ModbusUnit, port: str, what: str, *, strict: bool
 ) -> list[int]:
-    """Raise a dead link as ``MeltemConnectionError``; log any other error as no units."""
+    """Raise a dead or paused link; log any other error as no units."""
 
+    if isinstance(err, ReadQuarantinedError):
+        raise MeltemReadQuarantinedError(
+            f"Skipped gateway {what} read on {port} because reads are paused: {err}"
+        ) from err
     if isinstance(err, ModbusConnectionError) or (
         isinstance(err, ModbusTimeoutError) and not unit.connected
     ):
@@ -350,7 +363,9 @@ async def detect_slave_details(unit: ModbusUnit) -> UnitProbeResult:
             break
         answered = True
         if outcome is _ProbeOutcome.VALUE:
-            values[name] = component.product_id if name == "product_id" else component.value
+            value = component.product_id if name == "product_id" else component.value
+            if value is not None:
+                values[name] = int(value)
 
     app_setup_code = None
     if not silent:

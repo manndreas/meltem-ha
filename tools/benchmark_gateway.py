@@ -6,7 +6,7 @@ import argparse
 import asyncio
 import time
 
-from modbus_connection import ModbusError
+from modbus_connection import ModbusConnectionError, ModbusError
 from modbus_connection.tmodbus import ModbusConnection
 
 from tools._link import (
@@ -62,6 +62,8 @@ async def read_block(unit: ModbusReader, address: int, count: int) -> Sample:
     start = time.perf_counter()
     try:
         registers = await unit.read_holding_registers(address, count)
+    except ModbusConnectionError:
+        raise
     except ModbusError as err:
         return Sample(False, elapsed_ms(start), f"{type(err).__name__}: {err}")
     return Sample(True, elapsed_ms(start), str(registers))
@@ -112,7 +114,12 @@ def parse_args() -> argparse.Namespace:
         default="auto",
         help="Comma-separated unit addresses, or 'auto' to read them from the gateway.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.cycles < 1:
+        parser.error("--cycles must be >= 1")
+    if args.gap < 0:
+        parser.error("--gap must be >= 0")
+    return args
 
 
 async def main() -> int:

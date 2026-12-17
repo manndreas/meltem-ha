@@ -96,17 +96,24 @@ def _max_requests_per_second(entry: MeltemIntegrationConfigEntry) -> float:
     return float(entry.options.get(CONF_MAX_REQUESTS_PER_SECOND, DEFAULT_MAX_REQUESTS_PER_SECOND))
 
 
-async def _async_normalize_port(hass: HomeAssistant, entry: MeltemIntegrationConfigEntry) -> str:
+async def _async_normalize_port(
+    hass: HomeAssistant, entry: MeltemIntegrationConfigEntry, raw_port: str
+) -> str:
     """Store and return the stable ``/dev/serial/by-id`` path of the gateway port.
 
     A by-id link can appear after setup, so this is a runtime fix-up, not a migration.
     """
 
     # Resolution walks /dev/serial/by-id, so it must not run in the event loop.
-    port = await hass.async_add_executor_job(resolve_preferred_port_path, entry.data[CONF_PORT])
-    if port != entry.data[CONF_PORT] or entry.unique_id != port:
+    port = await hass.async_add_executor_job(resolve_preferred_port_path, raw_port)
+    unique_id_taken = any(
+        other.entry_id != entry.entry_id and other.unique_id == port
+        for other in hass.config_entries.async_entries(DOMAIN)
+    )
+    target_unique_id = entry.unique_id if unique_id_taken else port
+    if port != entry.data.get(CONF_PORT) or entry.unique_id != target_unique_id:
         hass.config_entries.async_update_entry(
-            entry, data={**entry.data, CONF_PORT: port}, unique_id=port
+            entry, data={**entry.data, CONF_PORT: port}, unique_id=target_unique_id
         )
     return port
 
@@ -194,20 +201,32 @@ async def _async_initial_refresh_and_gateway_mac(
     """Run the first poll tick, which starts polling, then add the gateway MAC."""
 
     await coordinator.async_poll()
+    if coordinator.polling_stopped or hass.is_stopping:
+        return
     try:
         gateway_mac = await coordinator.async_read_gateway_mac()
     except MeltemModbusError as err:
         _LOGGER.debug("Unable to read optional gateway MAC address: %s", err)
     else:
-        _async_register_gateway_device(hass, entry, gateway_mac)
+        if (
+            not coordinator.polling_stopped
+            and not hass.is_stopping
+            and hass.config_entries.async_get_entry(entry.entry_id) is not None
+        ):
+            _async_register_gateway_device(hass, entry, gateway_mac)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigEntry) -> bool:
     """Set up Meltem Modbus from a config entry."""
 
-    connection = gateway_connection_from_data(entry.data)
+    try:
+        connection = gateway_connection_from_data(entry.data)
+    except ValueError as err:
+        raise ConfigEntryError(f"Invalid Meltem gateway connection configuration: {err}") from err
     if isinstance(connection, SerialGatewayConnection):
-        connection = SerialGatewayConnection(await _async_normalize_port(hass, entry))
+        connection = SerialGatewayConnection(
+            await _async_normalize_port(hass, entry, connection.port)
+        )
     port = connection.unique_id
     rooms = _room_configs(entry)
     max_requests_per_second = _max_requests_per_second(entry)
@@ -231,55 +250,57 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
         on_request=cumulative_diagnostics.record_request,
         on_link_recycle=cumulative_diagnostics.record_link_recycle,
     )
-    try:
-        await client.async_validate_gateway()
-    except MeltemModbusError as err:
-        client.shutdown()
-        await cumulative_diagnostics.async_flush()
-        _LOGGER.warning("Unable to connect to the Meltem gateway via %s: %s", port, err)
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="gateway_unavailable",
-            translation_placeholders={"port": port},
-        ) from err
-    except HomeAssistantError as err:
-        # Another integration already uses this port with other link settings.
-        client.shutdown()
-        await cumulative_diagnostics.async_flush()
-        _LOGGER.warning("Connection %s cannot be used by the Meltem gateway: %s", port, err)
-        raise ConfigEntryError(
-            translation_domain=DOMAIN,
-            translation_key="port_in_use",
-        ) from err
-
-    coordinator = MeltemDataUpdateCoordinator(
-        hass,
-        config_entry=entry,
-        client=client,
-        rooms=rooms,
-        max_requests_per_second=max_requests_per_second,
-        cumulative_diagnostics=cumulative_diagnostics,
-    )
-    entry.runtime_data = MeltemRuntimeData(
-        coordinator=coordinator, setup_snapshot=_setup_snapshot(entry)
-    )
+    coordinator: MeltemDataUpdateCoordinator | None = None
     forwarded = False
     try:
+        try:
+            await client.async_validate_gateway()
+        except MeltemModbusError as err:
+            _LOGGER.warning("Unable to connect to the Meltem gateway via %s: %s", port, err)
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="gateway_unavailable",
+                translation_placeholders={"port": port},
+            ) from err
+        except HomeAssistantError as err:
+            # Another integration already uses this port with other link settings.
+            _LOGGER.warning("Connection %s cannot be used by the Meltem gateway: %s", port, err)
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="port_in_use",
+            ) from err
+
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=client,
+            rooms=rooms,
+            max_requests_per_second=max_requests_per_second,
+            cumulative_diagnostics=cumulative_diagnostics,
+        )
+        entry.runtime_data = MeltemRuntimeData(
+            coordinator=coordinator, setup_snapshot=_setup_snapshot(entry)
+        )
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         forwarded = True
     finally:
         if not forwarded:
             try:
-                await coordinator.async_shutdown()
+                if coordinator is not None:
+                    await coordinator.async_shutdown()
+                else:
+                    cumulative_diagnostics.close()
+                    await cumulative_diagnostics.async_flush()
             finally:
                 client.shutdown()
-                # Home Assistant only drops runtime_data on unload, not after a failed setup.
-                del entry.runtime_data
+                if hasattr(entry, "runtime_data"):
+                    # Home Assistant only drops runtime_data on unload, not after a failed setup.
+                    del entry.runtime_data
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_on_change))
     entry.async_create_background_task(
         hass,
-        _async_initial_refresh_and_gateway_mac(hass, entry, coordinator),
+        _async_initial_refresh_and_gateway_mac(hass, entry, entry.runtime_data.coordinator),
         "meltem_first_refresh",
     )
     return True

@@ -3,9 +3,6 @@
 from homeassistant.components.binary_sensor.const import (
     DOMAIN as BINARY_SENSOR_DOMAIN,
 )
-from homeassistant.components.binary_sensor.const import (
-    BinarySensorDeviceClass,
-)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.automation import DomainSpec
@@ -13,9 +10,7 @@ from homeassistant.helpers.automation import DomainSpec
 from .const import DOMAIN
 
 FILTER_CHANGE_DUE_DOMAIN_SPECS: dict[str, DomainSpec] = {
-    BINARY_SENSOR_DOMAIN: DomainSpec(
-        device_class=BinarySensorDeviceClass.PROBLEM,
-    ),
+    BINARY_SENSOR_DOMAIN: DomainSpec(),
 }
 
 

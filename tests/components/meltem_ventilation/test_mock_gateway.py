@@ -201,6 +201,9 @@ async def test_mock_gateway_serves_discovery_profiles_and_committed_writes(
                 assert (await detect_slave_details(client.unit_for(3))).profile == "f"
 
                 room = RoomConfig(key="slave_2", name="Unit 2", profile="ii_fc_voc", slave=2)
+                state = await client.read_room_state(room)
+                assert state.software_version == 2326
+                assert state.rf_signal_strength == -43
                 await client.write_level(room, 50)
                 assert await client.unit_for(2).read_holding_registers(REGISTER_MODE_STATUS, 3) == [
                     MODE_MANUAL,
@@ -243,6 +246,9 @@ async def test_mock_gateway_serves_mbap_through_simulated_bridge(
                 assert (await detect_slave_details(client.unit_for(3))).profile == "f"
 
                 room = RoomConfig(key="slave_2", name="Unit 2", profile="ii_fc_voc", slave=2)
+                state = await client.read_room_state(room)
+                assert state.software_version == 2326
+                assert state.rf_signal_strength == -43
                 await client.write_level(room, 50)
                 assert await client.unit_for(2).read_holding_registers(REGISTER_MODE_STATUS, 3) == [
                     MODE_MANUAL,
@@ -553,6 +559,36 @@ async def test_cli_applies_single_client_limit_to_mbap_bridge(
                 writer.close()
                 await writer.wait_closed()
         await _stop_cli_gateway(process)
+
+
+async def test_mbap_bridge_single_client_serves_consecutive_requests_without_race(
+    socket_enabled: None,
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"}, single_client=True)
+    rtu_port = await gateway.start()
+    bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port, single_client=True)
+    mbap_port = await bridge.start()
+    reader, writer = await asyncio.open_connection("127.0.0.1", mbap_port)
+    second_writer: asyncio.StreamWriter | None = None
+    try:
+        for tx_id in range(1, 11):
+            writer.write(_mbap_read_request(tx_id, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            await writer.drain()
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (
+                tx_id,
+                b"\x03\x02\x000",
+            )
+
+        second_reader, second_writer = await asyncio.open_connection("127.0.0.1", mbap_port)
+        assert await asyncio.wait_for(second_reader.read(), 2) == b""
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        if second_writer is not None:
+            second_writer.close()
+            await second_writer.wait_closed()
+        await bridge.close()
+        await gateway.close()
 
 
 async def test_cli_passes_bridge_exceptions_to_the_mbap_bridge(

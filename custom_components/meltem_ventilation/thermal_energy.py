@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from decimal import Decimal
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -19,7 +20,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import callback
-from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import EnergyConverter
 
 from .const import TEMPERATURE_REFRESH_SECONDS
 from .coordinator import MeltemDataUpdateCoordinator
@@ -128,12 +129,21 @@ GATEWAY_THERMAL_ENERGY_DESCRIPTIONS: tuple[MeltemThermalEnergySensorDescription,
 def _restored_energy_kwh(restored: SensorExtraStoredData | None) -> float:
     """Extract a valid non-negative cumulative kWh total from restored sensor data."""
 
-    if restored is not None:
-        raw = restored.native_value
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-            numeric = float(raw)
-            if math.isfinite(numeric) and numeric >= 0.0:
-                return numeric
+    if restored is None:
+        return 0.0
+    raw = restored.native_value
+    if not isinstance(raw, (int, float, Decimal)) or isinstance(raw, bool):
+        return 0.0
+    numeric = float(raw)
+    if not math.isfinite(numeric) or numeric < 0.0:
+        return 0.0
+    unit = restored.native_unit_of_measurement
+    if unit is None or unit == UnitOfEnergy.KILO_WATT_HOUR:
+        return numeric
+    if unit in EnergyConverter.VALID_UNITS:
+        converted = float(EnergyConverter.convert(numeric, unit, UnitOfEnergy.KILO_WATT_HOUR))
+        if math.isfinite(converted) and converted >= 0.0:
+            return converted
     return 0.0
 
 
@@ -144,21 +154,26 @@ class _HeatRecoveryEnergyIntegrator:
 
     def __init__(self) -> None:
         self._last_power_w: float | None = None
-        self._last_sample_at: datetime | None = None
+        self._last_sample_at: float | None = None
 
     def reset(self) -> None:
         self._last_power_w = None
         self._last_sample_at = None
 
-    def sample(self, power_w: float | None, now: datetime) -> float:
+    def sample(self, power_w: float | None, now: float) -> float:
         """Record one fresh power reading and return incremental kWh."""
 
-        if power_w is None:
+        if (
+            power_w is None
+            or isinstance(power_w, bool)
+            or not math.isfinite(power_w)
+            or power_w < 0.0
+        ):
             self.reset()
             return 0.0
         delta_kwh = 0.0
         if self._last_power_w is not None and self._last_sample_at is not None:
-            elapsed = (now - self._last_sample_at).total_seconds()
+            elapsed = now - self._last_sample_at
             if 0.0 < elapsed <= HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS:
                 delta_kwh = ((self._last_power_w + power_w) / 2.0) * elapsed / 3_600_000.0
         self._last_power_w = power_w
@@ -183,9 +198,9 @@ class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
         self._integrator = _HeatRecoveryEnergyIntegrator()
 
     async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
         self._energy_kwh = _restored_energy_kwh(await self.async_get_last_sensor_data())
         self._sample_power()
+        await super().async_added_to_hass()
 
     @property
     def available(self) -> bool:
@@ -197,14 +212,16 @@ class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
 
     def _sample_power(self) -> None:
         if not (
-            self.coordinator.read_group_fresh(self.room.key, "temperature")
+            self.coordinator.last_update_success
+            and self.coordinator.room_available(self.room.key)
+            and self.coordinator.read_group_fresh(self.room.key, "temperature")
             and self.coordinator.read_group_fresh(self.room.key, "flow")
         ):
             self._integrator.reset()
             return
         self._energy_kwh += self._integrator.sample(
             self.entity_description.power_fn(self.room_state),
-            dt_util.utcnow(),
+            time.monotonic(),
         )
 
     @callback
@@ -238,9 +255,9 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
         return [room for room in self.coordinator.rooms if room_has_entity(room, room_key)]
 
     async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
         self._energy_kwh = _restored_energy_kwh(await self.async_get_last_sensor_data())
         self._sample_rooms(only_updated=False)
+        await super().async_added_to_hass()
 
     @property
     def available(self) -> bool:
@@ -258,7 +275,11 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
         return round(self._energy_kwh, 4)
 
     def _sample_rooms(self, *, only_updated: bool) -> bool:
-        now = dt_util.utcnow()
+        if not self.coordinator.last_update_success:
+            for integrator in self._integrators.values():
+                integrator.reset()
+            return True
+        now = time.monotonic()
         power_fn = self.entity_description.power_fn
         updated_any = False
         for room in self._capable_rooms():
@@ -267,7 +288,8 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
             updated_any = True
             integrator = self._integrators.setdefault(room.key, _HeatRecoveryEnergyIntegrator())
             if not (
-                self.coordinator.read_group_fresh(room.key, "temperature")
+                self.coordinator.room_available(room.key)
+                and self.coordinator.read_group_fresh(room.key, "temperature")
                 and self.coordinator.read_group_fresh(room.key, "flow")
             ):
                 integrator.reset()

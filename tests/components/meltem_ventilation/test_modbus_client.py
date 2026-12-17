@@ -11,7 +11,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.util import dt as dt_util
@@ -57,9 +57,16 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
+from custom_components.meltem_ventilation.device import MeltemGateway
 from custom_components.meltem_ventilation.device.components import FanMotorHours, GatewayUtcClock
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
+from custom_components.meltem_ventilation.mode_codec import (
+    ModeRead,
+    apply_mode_read,
+    scale_airflow_to_raw,
+    scale_raw_level_to_airflow,
+)
 from custom_components.meltem_ventilation.models import (
     EMPTY_ROOM_STATE,
     ReadHealth,
@@ -326,7 +333,7 @@ async def test_fan_hours_have_independent_read_health(
     assert state.read_health_for("fan_hours").last_error is not None
 
 
-@pytest.mark.parametrize("seconds", [0, 1792580112, 0x12345678])
+@pytest.mark.parametrize("seconds", [1792580112, 0x12345678])
 async def test_gateway_utc_clock_reads_bridge_only(
     client: MeltemModbusClient, link: MockModbusConnection, unit: MockModbusUnit, seconds: int
 ) -> None:
@@ -338,13 +345,44 @@ async def test_gateway_utc_clock_reads_bridge_only(
     assert _reads(unit) == []
 
 
+@pytest.mark.parametrize(
+    "words",
+    [[0x0000, 0x0000], [0xFFFF, 0xFFFF]],
+    ids=["zero-unset", "all-ones-unknown"],
+)
 async def test_gateway_utc_clock_rejects_unknown_value(
-    client: MeltemModbusClient, link: MockModbusConnection
+    client: MeltemModbusClient, link: MockModbusConnection, words: list[int]
 ) -> None:
-    link.for_unit(1).holding[41015] = [0xFFFF, 0xFFFF]
+    link.for_unit(1).holding[41015] = words
 
     with pytest.raises(MeltemModbusError, match="no valid time"):
         await client.async_read_gateway_utc_clock()
+
+
+async def test_gateway_node_count_rejects_missing_value(link: MockModbusConnection) -> None:
+    gateway = MeltemGateway(link.for_unit(1))
+    with patch.object(gateway.node_count, "async_update", AsyncMock(return_value=None)):
+        with pytest.raises(ModbusProtocolError, match="node count"):
+            await gateway.async_read_node_count()
+
+
+async def test_gateway_node_addresses_validates_count_and_missing_values(
+    link: MockModbusConnection,
+) -> None:
+    gateway = MeltemGateway(link.for_unit(1))
+
+    assert await gateway.async_read_node_addresses(0) == []
+    with pytest.raises(ValueError, match="between 0 and 125"):
+        await gateway.async_read_node_addresses(-1)
+    with pytest.raises(ValueError, match="between 0 and 125"):
+        await gateway.async_read_node_addresses(126)
+
+    with patch(
+        "custom_components.meltem_ventilation.device.device.ManualComponent.async_update",
+        AsyncMock(return_value={"0": None}),
+    ):
+        with pytest.raises(ModbusProtocolError, match="node address"):
+            await gateway.async_read_node_addresses(1)
 
 
 def _seed(
@@ -736,6 +774,45 @@ class TestMeasuredValues:
         assert failed.read_health_for("air_quality").last_error is not None
         assert failed.read_health_for("temperature").last_error is None
 
+    async def test_absolute_humidity_is_preserved_when_neither_input_component_updates(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        unit.holding.update(
+            {
+                REGISTER_EXTRACT_AIR_TEMPERATURE: (
+                    _float_words(20.0) + _float_words(5.5) + _float_words(19.0)
+                ),
+                REGISTER_SUPPLY_AIR_TEMPERATURE: _float_words(20.0),
+                REGISTER_HUMIDITY_EXTRACT_AIR: [50, 780],
+                REGISTER_HUMIDITY_SUPPLY_AIR: [40],
+            }
+        )
+        initial = await client.read_room_state(_F, RoomState(), _TEMPERATURES)
+        assert initial.absolute_humidity_extract_air == pytest.approx(8.639, abs=0.001)
+        assert initial.absolute_humidity_supply_air == pytest.approx(6.911, abs=0.001)
+
+        # A timeout on the first block aborts the poll before any component updates.
+        unit.fail_read(REGISTER_EXTRACT_AIR_TEMPERATURE, ModbusTimeoutError("silent"))
+        timed_out = await client.read_room_state(_F, initial, _TEMPERATURES)
+        assert timed_out.absolute_humidity_extract_air == initial.absolute_humidity_extract_air
+        assert timed_out.absolute_humidity_supply_air == initial.absolute_humidity_supply_air
+
+        # When every temperature and air-quality component is backed off, cached values stay.
+        client._policy._unanswered_reads.clear()
+        for register in (
+            REGISTER_EXTRACT_AIR_TEMPERATURE,
+            REGISTER_SUPPLY_AIR_TEMPERATURE,
+            REGISTER_HUMIDITY_EXTRACT_AIR,
+            REGISTER_HUMIDITY_SUPPLY_AIR,
+        ):
+            unit.fail_read(register, AcknowledgeError())
+        first_refusal = await client.read_room_state(_F, initial, _TEMPERATURES)
+        backed_off = await client.read_room_state(_F, first_refusal, _TEMPERATURES)
+        assert first_refusal.absolute_humidity_extract_air == initial.absolute_humidity_extract_air
+        assert first_refusal.absolute_humidity_supply_air == initial.absolute_humidity_supply_air
+        assert backed_off.absolute_humidity_extract_air == initial.absolute_humidity_extract_air
+        assert backed_off.absolute_humidity_supply_air == initial.absolute_humidity_supply_air
+
     async def test_refused_air_quality_read_leaves_the_temperatures_available(
         self, client: MeltemModbusClient, unit: MockModbusUnit
     ) -> None:
@@ -995,6 +1072,93 @@ class TestReadHealth:
         assert key not in backoff.until
         assert recovered.read_health_for("flow").consecutive_failures == 0
         assert recovered.read_health_for("flow").last_error is None
+
+    async def test_component_backoff_starts_when_poll_completes(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        clock = SimpleNamespace(now=100.0)
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.modbus_client.time",
+            SimpleNamespace(monotonic=lambda: clock.now),
+        )
+        original_read = unit.read_holding_registers
+
+        async def slow_read(address: int, count: int) -> list[int]:
+            if address == REGISTER_EXTRACT_AIR_FLOW:
+                clock.now += 15.0
+                raise AcknowledgeError()
+            return await original_read(address, count)
+
+        unit.read_holding_registers = slow_read
+        _seed(unit, mode=[MODE_MANUAL, 60, 0, 0, 0])
+
+        await _read_flow(client)
+
+        key = (2, "airflow")
+        assert client._component_backoff.is_active(key)
+        assert client._component_backoff.until[key] == pytest.approx(125.0)
+
+    async def test_unread_groups_are_not_recorded_as_fresh(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        unit.holding[REGISTER_EXTRACT_AIR_TEMPERATURE] = (
+            _float_words(20.0) + _float_words(5.0) + _float_words(21.0)
+        )
+
+        state, outcome = await client.read_room(_PLAIN, RoomState(), _TEMPERATURES)
+
+        assert state.read_health_for("temperature").last_successful_read is not None
+        assert state.read_health_for("air_quality").last_attempt is None
+        assert state.read_health_for("air_quality").last_successful_read is None
+        assert "air_quality" not in outcome.recorded_groups
+
+    async def test_fan_level_entity_keys_still_read_mode_status(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        room = replace(_PLAIN, supported_entity_keys=frozenset({"supply_level", "extract_level"}))
+        _seed(unit, mode=[MODE_MANUAL, 120, 0, 0, 0])
+
+        state, outcome = await client.read_room(room, RoomState(), _FLOW)
+
+        assert state.target_level == 60
+        assert (REGISTER_MODE_STATUS, 3) in _reads(unit)
+        assert "flow_control" in outcome.recorded_groups
+        assert state.read_health_for("flow_control").last_successful_read is not None
+
+    async def test_unanswered_flow_poll_preserves_target_and_readback(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, ModbusTimeoutError("silent"))
+        previous = RoomState(
+            extract_air_flow=30,
+            supply_air_flow=30,
+            operation_mode="manual",
+            target_level=60,
+            balanced_target_readback=60,
+        )
+
+        state = await _read_flow(client, previous)
+
+        assert state.operation_mode == "manual"
+        assert state.target_level == 60
+        assert state.balanced_target_readback == 60
+
+    async def test_mode_status_with_missing_fields_records_error(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        _seed(unit, flow=(30, 30))
+        device = client._room_device(_PLAIN)
+        with patch.object(device.mode_status, "async_update", AsyncMock(return_value=None)):
+            state, outcome = await client.read_room(_PLAIN, RoomState(), _FLOW)
+
+        for group in ("flow_control", "intensive"):
+            health = state.read_health_for(group)
+            assert health.last_error == "Invalid mode status readback"
+            assert health.last_successful_read is None
+            assert group not in outcome.unit_success_groups
 
     async def test_other_modbus_exceptions_do_not_back_off_airflow_reads(
         self, client: MeltemModbusClient, unit: MockModbusUnit
@@ -1710,3 +1874,41 @@ class TestModeDecoding:
             state = await _read_flow(client, state)
 
         assert state.preset_mode == "medium"
+
+    @pytest.mark.parametrize(("room", "max_airflow"), [(_PLAIN, 100), (_S_PLAIN, 97)])
+    def test_airflow_scaling_roundtrips_every_level(
+        self, room: RoomConfig, max_airflow: int
+    ) -> None:
+        for level in range(max_airflow + 1):
+            raw = scale_airflow_to_raw(room, level)
+            assert 0 <= raw <= 200
+            assert scale_raw_level_to_airflow(room, raw) == level
+
+    def test_negative_raw_target_levels_are_rejected(self) -> None:
+        state = apply_mode_read(_PLAIN, RoomState(), ModeRead(MODE_UNBALANCED, -5, -1))
+        assert state.target_level is None
+        assert state.extract_target_level is None
+
+
+class TestMeltemGatewayMissingRegisterErrors:
+    async def test_none_component_values_raise_protocol_error(self) -> None:
+        link = MockModbusConnection()
+        gateway = MeltemGateway(link.for_unit(1))
+
+        with (
+            patch.object(gateway.rf_statistics, "async_update", AsyncMock()),
+            pytest.raises(ModbusProtocolError, match="RF counters"),
+        ):
+            await gateway.async_read_rf_statistics()
+
+        with (
+            patch.object(gateway.mac, "async_update", AsyncMock()),
+            pytest.raises(ModbusProtocolError, match="MAC registers"),
+        ):
+            await gateway.async_read_mac()
+
+        with (
+            patch.object(gateway.uptime, "async_update", AsyncMock()),
+            pytest.raises(ModbusProtocolError, match="uptime register"),
+        ):
+            await gateway.async_read_uptime()

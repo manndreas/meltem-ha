@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -140,7 +141,8 @@ def build_output_path(output_dir: Path, *, family: str, slave: int, label: str) 
     """Build a timestamped output path for one capture."""
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    safe_label = "_".join(label.strip().split()) or "capture"
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", label.strip()).strip("._")
+    safe_label = cleaned or "capture"
     return output_dir / f"{family}-slave{slave}-{stamp}-{safe_label}.json"
 
 
@@ -286,7 +288,6 @@ async def main() -> int:
         if args.family is not None
         else FamilySpec(CUSTOM_FAMILY, "Ad-hoc register ranges.", tuple(args.ranges))
     )
-    args.output_dir.mkdir(parents=True, exist_ok=True)
     output_path = build_output_path(
         args.output_dir,
         family=family.name,
@@ -297,6 +298,7 @@ async def main() -> int:
     async with open_link(args.port) as link:
         values = await capture_snapshot(link.for_unit(args.slave), family)
 
+    args.output_dir.mkdir(parents=True, exist_ok=True)
     payload = build_payload(args, family, values)
     output_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     print(f"captured {family.name} snapshot to {output_path}")

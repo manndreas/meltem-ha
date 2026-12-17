@@ -37,13 +37,17 @@ def _normalize_host(host: str) -> str:
     """Normalize an IP literal or DNS hostname without resolving it."""
 
     host = host.strip()
-    if host.startswith("[") and host.endswith("]"):
+    bracketed = host.startswith("[") and host.endswith("]")
+    if bracketed:
         host = host[1:-1]
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        pass
+        if bracketed:
+            raise ValueError("Invalid gateway hostname or IP address") from None
     else:
+        if bracketed and not isinstance(address, ipaddress.IPv6Address):
+            raise ValueError("Invalid gateway hostname or IP address")
         if (
             isinstance(address, ipaddress.IPv6Address)
             and address.scope_id is not None
@@ -57,10 +61,12 @@ def _normalize_host(host: str) -> str:
     except UnicodeError as err:
         raise ValueError("Invalid gateway hostname or IP address") from err
     labels = hostname[:-1] if hostname.endswith(".") else hostname
+    parts = labels.split(".")
     if (
         not labels
         or len(labels) > 253
-        or any(not _HOST_LABEL.fullmatch(label) for label in labels.split("."))
+        or parts[-1].isdigit()
+        or any(not _HOST_LABEL.fullmatch(label) for label in parts)
     ):
         raise ValueError("Invalid gateway hostname or IP address")
     return hostname
@@ -71,6 +77,14 @@ class SerialGatewayConnection:
     """A gateway connected through a serial device."""
 
     port: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.port, str):
+            raise ValueError("Serial device path must be a string")
+        port = self.port.strip()
+        if not port or "://" in port:
+            raise ValueError("Serial device path must be a non-empty device path")
+        object.__setattr__(self, "port", port)
 
     @property
     def unique_id(self) -> str:
@@ -177,10 +191,7 @@ def gateway_connection_from_data(data: Mapping[str, Any]) -> GatewayConnection:
 
     connection_type = data.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL)
     if connection_type == CONNECTION_SERIAL:
-        port = data[CONF_PORT]
-        if not isinstance(port, str):
-            raise ValueError("Serial device path must be a string")
-        return SerialGatewayConnection(port)
+        return SerialGatewayConnection(data[CONF_PORT])
     if connection_type == CONNECTION_RTU_OVER_TCP:
         return RtuTcpGatewayConnection(data[CONF_HOST], data[CONF_NETWORK_PORT])
     if connection_type == CONNECTION_MODBUS_TCP:

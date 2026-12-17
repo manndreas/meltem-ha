@@ -69,6 +69,8 @@ from .modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
     MeltemReadQuarantinedError,
+    normalize_control_setting,
+    normalize_external_input_setting,
 )
 from .models import (
     EMPTY_READ_HEALTH,
@@ -140,6 +142,11 @@ _READBACK_PLANS: dict[str, RefreshPlan] = {
     "flow_control": AIRFLOW_REFRESH_PLAN,
     "control_settings": CONTROL_SETTINGS_REFRESH_PLAN,
 }
+# Bridge-local 401xx RF diagnostics answer from the gateway cache even while
+# the ventilation unit itself is powered off or out of RF range.
+_BRIDGE_LOCAL_READ_GROUPS: frozenset[str] = frozenset(
+    RefreshPlan.only(refresh_rf_diagnostics=True).read_groups()
+)
 
 
 def _levels_reported_since(
@@ -241,14 +248,14 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._optimistic_presets = OptimisticOverlay[str, str](
             hass,
             PRESET_OPTIMISTIC_SECONDS,
-            self.async_update_listeners,
+            self._notify_room_listeners,
             read_groups=("flow_control",),
             state_fn=self._room_state,
         )
         self._optimistic_intensive = OptimisticOverlay[bool, bool](
             hass,
             PRESET_OPTIMISTIC_SECONDS,
-            self.async_update_listeners,
+            self._notify_room_listeners,
             matches=operator.is_,
             read_groups=("intensive",),
             state_fn=self._room_state,
@@ -256,10 +263,13 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._optimistic_levels = OptimisticOverlay[tuple[int, int], LevelPair](
             hass,
             TARGET_OPTIMISTIC_SECONDS,
-            self.async_update_listeners,
+            self._notify_room_listeners,
             matches=levels_reached,
-            read_groups=("flow", "flow_control"),
+            read_groups=("flow_control", "flow"),
             state_fn=self._room_state,
+            read_since_fn=lambda state, baselines: _levels_reported_since(
+                state, baselines[0], baselines[1]
+            ),
         )
         # A write under one of these keys shows its value until the readback confirms it.
         self._overlays: dict[str, OptimisticOverlay[Any, Any]] = {
@@ -335,6 +345,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         if self.last_update_success:
             self._updated_rooms = frozenset(room_keys)
 
+    def _notify_room_listeners(self, room_key: str) -> None:
+        """Notify listeners for changes affecting a single unit."""
+
+        self._limit_next_update_to((room_key,))
+        self.async_update_listeners()
+
     @property
     def next_poll_delay(self) -> float:
         """Return the seconds the scheduler waits after the current poll tick."""
@@ -346,6 +362,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Return whether a poll tick is waiting for its time."""
 
         return self._cancel_poll_timer is not None
+
+    @property
+    def polling_stopped(self) -> bool:
+        """Return whether coordinator shutdown has stopped polling."""
+
+        return self._polling_stopped
 
     async def async_poll(self) -> None:
         """Run one poll tick now and schedule the next one.
@@ -530,6 +552,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         # Repair issues stay: deleting them would forget that the user ignored them.
         await super().async_shutdown()
         if self.cumulative_diagnostics is not None:
+            self.cumulative_diagnostics.close()
             await self.cumulative_diagnostics.async_flush()
 
     async def async_reset_cumulative_diagnostics(self) -> None:
@@ -616,6 +639,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 health.last_successful_read
                 for group, health in state.group_read_health
                 if health.last_successful_read is not None
+                and group not in _BRIDGE_LOCAL_READ_GROUPS
                 and room.supports_any(READ_GROUP_ENTITY_KEYS[group])
             ),
             default=None,
@@ -685,6 +709,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             return pending, LEVEL_SOURCE_PENDING
         return (reported if reported is not None else (None, None)), source
 
+    def flow_write_uncertain(self, room_key: str) -> bool:
+        """Return whether the room's airflow state is uncertain after an interrupted write."""
+
+        return self._flow_write_uncertain(room_key)
+
     def _flow_write_uncertain(self, room_key: str) -> bool:
         runtime = self._runtimes[room_key]
         if runtime.uncertain_flow is None:
@@ -722,7 +751,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         if fallback is None:
             if runtime.level_fallback is not None:
                 runtime.level_fallback = None
-                self.async_update_listeners()
+                self._notify_room_listeners(room.key)
             return
         if fallback == LEVEL_WRITE_FALLBACK_BALANCED:
             _LOGGER.warning(
@@ -740,7 +769,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 room.slave,
             )
         runtime.level_fallback = (fallback, self._group_health(room.key, "flow_control"))
-        self.async_update_listeners()
+        self._notify_room_listeners(room.key)
 
     def read_group_fresh(self, room_key: str, group_key: str) -> bool:
         """Return whether the group's most recent attempt succeeded recently."""
@@ -757,9 +786,17 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 now = time.monotonic()
                 job, startup = self._select_poll_job(now)
                 if job is None:
-                    optional_rooms = await self._async_read_optional_gateway_values_due()
+                    optional_rooms = (
+                        set()
+                        if self._backoff_seconds is not None
+                        else await self._async_read_optional_gateway_values_due()
+                    )
                     self._schedule_next_tick()
                     if self._startup_states:
+                        if self._backoff_seconds is None:
+                            self._async_set_next_poll_delay(
+                                max(TRANSPORT_BACKOFF_START_SECONDS, self._next_poll_delay)
+                            )
                         raise UpdateFailed(
                             translation_domain=DOMAIN,
                             translation_key="gateway_communication_failed",
@@ -769,21 +806,32 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
                 # Move the job forward before running it so a failing read
                 # cannot get stuck at the front of the queue forever.
+                previous_read_started = self._last_read_started
+                was_silent = self._room_silent(job.room_key)
                 job.next_due = now + self._job_interval(job)
                 self._last_read_started = now
                 self._last_job_error = None
                 job_result = await self._async_execute_job(
                     self.safe_data or self._startup_states, job
                 )
+                if not job_result.attempted:
+                    self._last_read_started = previous_read_started
                 updated_data = job_result.states
                 optional_rooms = (
                     set()
                     if job_result.link_failure
+                    or (not job_result.attempted and self._backoff_seconds is not None)
                     else await self._async_read_optional_gateway_values_due()
                 )
-                never_read = job.never_read(self._rooms_by_key[job.room_key], updated_data)
-                if startup or never_read:
-                    job.next_due = time.monotonic() + self._job_interval(job, never_read=never_read)
+                room = self._rooms_by_key[job.room_key]
+                never_read = job.never_read(room, updated_data)
+                completed_at = time.monotonic()
+                if not job_result.attempted and self.client.read_quarantined(room.slave):
+                    job.next_due = min(job.next_due, completed_at + TRANSPORT_READ_RECOVERY_SECONDS)
+                elif startup or never_read:
+                    job.next_due = completed_at + self._job_interval(job, never_read=never_read)
+                if was_silent and not self._room_silent(job.room_key):
+                    self._restore_room_job_cadence(job.room_key, completed_at)
                 if not any(state.has_data for state in updated_data.values()):
                     self._startup_states = updated_data
                     startup_without_values = True
@@ -861,6 +909,13 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             silent_for = time.monotonic() - self._started_at
         return silent_for > ROOM_SILENT_AFTER_SECONDS
 
+    def _restore_room_job_cadence(self, room_key: str, now: float) -> None:
+        """Clamp stretched jobs of a unit that just recovered from silence."""
+
+        for room_job in self.poll_jobs:
+            if room_job.room_key == room_key:
+                room_job.next_due = min(room_job.next_due, now + room_job.interval_seconds)
+
     def _schedule_next_tick(self) -> None:
         """Sleep until the next job is due instead of waking up on every tick."""
 
@@ -926,9 +981,6 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Write a balanced level while holding the gateway lock."""
 
         room = self._rooms_by_key[room_key]
-        self._optimistic_presets.clear(room_key)
-        if level == 0:
-            self._optimistic_intensive.clear(room_key)
         await self._async_write_with_confirmation_locked(
             room,
             "airflow_levels",
@@ -936,6 +988,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             self.client.write_level,
             room,
             level,
+            clear_overlays=("preset_mode", "intensive") if level == 0 else ("preset_mode",),
+            extra_supersede=("intensive",) if level == 0 else (),
         )
 
     async def async_set_unbalanced_levels(
@@ -969,7 +1023,6 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Write separate levels while holding the gateway lock."""
 
         room = self._rooms_by_key[room_key]
-        self._optimistic_presets.clear(room_key)
         await self._async_write_with_confirmation_locked(
             room,
             "airflow_levels",
@@ -978,6 +1031,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             room,
             supply_level,
             extract_level,
+            clear_overlays=("preset_mode",),
         )
 
     async def async_set_direction_level(self, room_key: str, direction: str, level: int) -> None:
@@ -1017,7 +1071,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
         room = self._rooms_by_key[room_key]
         state = self.safe_data.get(room.key, EMPTY_ROOM_STATE)
-        if self._flow_write_uncertain(room_key):
+        if operation_mode in (
+            OPERATION_MODE_INACTIVE,
+            OPERATION_MODE_MANUAL,
+            OPERATION_MODE_UNBALANCED,
+        ) and self._flow_write_uncertain(room_key):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="airflow_unknown",
@@ -1041,9 +1099,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 translation_placeholders={"unit": room.name},
             )
 
-        if operation_mode == OPERATION_MODE_OFF:
-            self._optimistic_intensive.clear(room_key)
-        self._optimistic_levels.clear(room_key)
+        clears_intensive = operation_mode == OPERATION_MODE_OFF
         await self._async_write_with_confirmation_locked(
             room,
             "operation_mode",
@@ -1054,6 +1110,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             int(balanced_level or 0),
             int(extract_level or 0),
             read_back=True,
+            clear_overlays=(
+                ("airflow_levels", "intensive") if clears_intensive else ("airflow_levels",)
+            ),
+            extra_supersede=("intensive",) if clears_intensive else (),
         )
 
     async def async_set_preset_mode(self, room_key: str, preset_mode: str) -> None:
@@ -1061,7 +1121,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
         async with self._gateway_lock:
             room = self._rooms_by_key[room_key]
-            self._optimistic_levels.clear(room_key)
+            clears_intensive = preset_mode != PRESET_MODE_INTENSIVE
             await self._async_write_with_confirmation_locked(
                 room,
                 "preset_mode",
@@ -1070,6 +1130,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 room,
                 preset_mode,
                 read_back=True,
+                clear_overlays=(
+                    ("airflow_levels", "intensive") if clears_intensive else ("airflow_levels",)
+                ),
+                extra_supersede=("intensive",) if clears_intensive else (),
             )
 
     async def async_clear_preset_mode(self, room_key: str) -> None:
@@ -1126,10 +1190,14 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Write one humidity/CO2 control setting and refresh it afterwards."""
 
         room = self._rooms_by_key[room_key]
+        try:
+            expected_value = normalize_control_setting(setting_key, value)
+        except MeltemModbusError:
+            expected_value = value
         await self._async_write_with_confirmation(
             room,
             f"{CONTROL_SETTING_WRITE_PREFIX}{setting_key}",
-            value,
+            expected_value,
             self.client.write_control_setting,
             room,
             setting_key,
@@ -1147,6 +1215,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         *write_args: object,
         baseline: ReadHealth = EMPTY_READ_HEALTH,
         use_write_result: bool = False,
+        clear_overlays: tuple[str, ...] = (),
+        extra_supersede: tuple[str, ...] = (),
         on_cancelled: Callable[[], None] | None = None,
         on_failed: Callable[[MeltemModbusError | HomeAssistantError], Awaitable[None]]
         | None = None,
@@ -1160,18 +1230,18 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             if on_cancelled is not None:
                 on_cancelled()
             elif overlay is not None:
-                overlay.clear(room.key)
-            self.write_confirmations.supersede(room.key, write_key)
+                overlay.clear(room.key, notify=False)
+            self.write_confirmations.supersede(room.key, write_key, extra_keys=extra_supersede)
             self.write_confirmations.record_pending(
                 room.key, write_key, expected_value, baseline=baseline
             )
             self.write_confirmations.mark_unconfirmed(room.key, write_key, "Write was cancelled")
-            self.async_update_listeners()
+            self._notify_room_listeners(room.key)
             raise
         except (MeltemModbusError, HomeAssistantError) as err:
             # A failed write makes any earlier pending value doubtful.
             if overlay is not None:
-                overlay.clear(room.key)
+                overlay.clear(room.key, notify=False)
             self.write_confirmations.record_pending(
                 room.key, write_key, expected_value, baseline=baseline
             )
@@ -1185,18 +1255,21 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 translation_placeholders={"unit": room.name},
             ) from err
 
+        self._on_transport_success()
         confirmed_expected = (
             write_result
             if use_write_result and isinstance(write_result, (str, int, bool))
             else expected_value
         )
-        superseded = self.write_confirmations.supersede(room.key, write_key)
+        superseded = self.write_confirmations.supersede(
+            room.key, write_key, extra_keys=extra_supersede
+        )
         self.write_confirmations.record_pending(
             room.key, write_key, confirmed_expected, baseline=baseline
         )
-        for previous_key in superseded:
-            if previous_overlay := self._overlays.get(previous_key):
-                previous_overlay.clear(room.key)
+        for previous_key in (*superseded, *clear_overlays):
+            if previous_key != write_key and (previous_overlay := self._overlays.get(previous_key)):
+                previous_overlay.clear(room.key, notify=False)
         return confirmed_expected
 
     async def async_set_external_input_setting(
@@ -1209,37 +1282,46 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
         room = self._rooms_by_key[room_key]
         write_key = f"{EXTERNAL_INPUT_WRITE_PREFIX}{setting_key}"
+        try:
+            expected_value = normalize_external_input_setting(setting_key, value)
+        except MeltemModbusError:
+            expected_value = value
 
         async def _handle_failed(_err: MeltemModbusError | HomeAssistantError) -> None:
             self._optional_reads.schedule_external_input_retry(
                 room.key, setting_key, TRANSPORT_READ_RECOVERY_SECONDS
             )
-            self._limit_next_update_to((room.key,))
-            self.async_update_listeners()
+            self._notify_room_listeners(room.key)
 
         async with self._gateway_lock:
             await self._async_send_write_locked(
                 room,
                 write_key,
-                value,
+                expected_value,
                 self.client.async_write_external_input_setting,
                 room,
                 setting_key,
                 value,
                 use_write_result=True,
-                on_cancelled=lambda: self._limit_next_update_to((room.key,)),
+                on_cancelled=lambda: self._optional_reads.schedule_external_input_retry(
+                    room.key, setting_key, TRANSPORT_READ_RECOVERY_SECONDS
+                ),
                 on_failed=_handle_failed,
             )
-            await async_sleep(CONTROL_SETTING_SETTLE_SECONDS)
-            await self._async_wait_for_read_slot()
             try:
+                await async_sleep(CONTROL_SETTING_SETTLE_SECONDS)
+                await self._async_wait_for_read_slot()
                 actual = await self.client.async_read_external_input_setting(room, setting_key)
+            except asyncio.CancelledError:
+                self._optional_reads.schedule_external_input_retry(
+                    room.key, setting_key, TRANSPORT_READ_RECOVERY_SECONDS
+                )
+                raise
             except MeltemReadQuarantinedError:
                 self._optional_reads.schedule_external_input_retry(
                     room.key, setting_key, TRANSPORT_READ_RECOVERY_SECONDS
                 )
-                self._limit_next_update_to((room.key,))
-                self.async_update_listeners()
+                self._notify_room_listeners(room.key)
                 return
             except MeltemModbusError as err:
                 _LOGGER.warning(
@@ -1252,15 +1334,18 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 self._optional_reads.schedule_external_input_retry(
                     room.key, setting_key, TRANSPORT_READ_RECOVERY_SECONDS
                 )
-                self._limit_next_update_to((room.key,))
-                self.async_update_listeners()
+                self._notify_room_listeners(room.key)
                 return
 
             self._on_transport_success()
             self._optional_reads.store_external_input_value(room.key, setting_key, actual)
             self.write_confirmations.confirm_external_input(room.key, setting_key, actual)
-            self._limit_next_update_to((room.key,))
-            self.async_update_listeners()
+            confirmation = self.write_confirmations.by_room.get(room.key, {}).get(write_key)
+            if confirmation is not None and confirmation.status == "mismatch":
+                self._optional_reads.schedule_external_input_retry(
+                    room.key, setting_key, TRANSPORT_READ_RECOVERY_SECONDS
+                )
+            self._notify_room_listeners(room.key)
 
     async def _async_write_with_confirmation(
         self,
@@ -1271,6 +1356,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         *write_args: object,
         read_back: bool = False,
         use_write_result: bool = False,
+        clear_overlays: tuple[str, ...] = (),
+        extra_supersede: tuple[str, ...] = (),
     ) -> None:
         """Serialize one setting write and its readback."""
 
@@ -1283,6 +1370,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 *write_args,
                 read_back=read_back,
                 use_write_result=use_write_result,
+                clear_overlays=clear_overlays,
+                extra_supersede=extra_supersede,
             )
 
     async def _async_write_with_confirmation_locked(
@@ -1294,6 +1383,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         *write_args: object,
         read_back: bool = False,
         use_write_result: bool = False,
+        clear_overlays: tuple[str, ...] = (),
+        extra_supersede: tuple[str, ...] = (),
     ) -> None:
         """Write and verify one setting while holding the gateway lock.
 
@@ -1317,10 +1408,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             if group == "flow_control":
                 self._mark_flow_write_uncertain(room.key, baseline)
             elif overlay is not None:
-                overlay.clear(room.key)
+                overlay.clear(room.key, notify=False)
+            self._reschedule_readback_job(room.key, readback_plan)
 
         async def _handle_failed(err: MeltemModbusError | HomeAssistantError) -> None:
-            self.async_update_listeners()
+            self._notify_room_listeners(room.key)
             attempted = await self._async_refresh_room_after_write(
                 room,
                 refresh_plan=readback_plan,
@@ -1329,10 +1421,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             if not attempted:
                 if group == "flow_control":
                     self._mark_flow_write_uncertain(room.key, baseline)
-                    self.async_update_listeners()
+                    self._notify_room_listeners(room.key)
                 self._reschedule_readback_job(room.key, readback_plan)
 
-        await self._async_send_write_locked(
+        confirmed_expected = await self._async_send_write_locked(
             room,
             write_key,
             expected_value,
@@ -1340,28 +1432,40 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             *write_args,
             baseline=baseline,
             use_write_result=use_write_result,
+            clear_overlays=clear_overlays,
+            extra_supersede=extra_supersede,
             on_cancelled=_handle_cancelled,
             on_failed=_handle_failed,
         )
+        if write_key == "airflow_levels" or (
+            write_key == "operation_mode" and confirmed_expected == OPERATION_MODE_OFF
+        ):
+            self._runtimes[room.key].uncertain_flow = None
         if overlay is not None:
-            overlay.set(room.key, expected_value)
+            overlay.set(room.key, confirmed_expected)
         else:
-            self.async_update_listeners()
+            self._notify_room_listeners(room.key)
 
         if not read_back:
             return
 
-        await async_sleep(
-            CONTROL_SETTING_SETTLE_SECONDS if group == "control_settings" else WRITE_SETTLE_SECONDS
-        )
-        attempted = await self._async_refresh_room_after_write(room, refresh_plan=readback_plan)
+        try:
+            await async_sleep(
+                CONTROL_SETTING_SETTLE_SECONDS
+                if group == "control_settings"
+                else WRITE_SETTLE_SECONDS
+            )
+            attempted = await self._async_refresh_room_after_write(room, refresh_plan=readback_plan)
+        except asyncio.CancelledError:
+            self._reschedule_readback_job(room.key, readback_plan)
+            raise
         if not attempted:
             self._reschedule_readback_job(room.key, readback_plan)
             return
         if self.write_confirmations.mark_unconfirmed(
             room.key, write_key, "No matching device readback was received"
         ):
-            self.async_update_listeners()
+            self._notify_room_listeners(room.key)
 
     def _mark_flow_write_uncertain(self, room_key: str, baseline: ReadHealth) -> None:
         self._runtimes[room_key].uncertain_flow = (
@@ -1370,7 +1474,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         )
         for previous_key, flow_overlay in self._overlays.items():
             if write_group(previous_key) == "flow_control":
-                flow_overlay.clear(room_key)
+                flow_overlay.clear(room_key, notify=False)
 
     def _reschedule_readback_job(self, room_key: str, refresh_plan: RefreshPlan) -> None:
         """Run a skipped readback's poll job once the unit's read pause ends."""
@@ -1406,6 +1510,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             return await self.client.discover_gateway_units(
                 DEFAULT_SCAN_SLAVE_START,
                 DEFAULT_SCAN_SLAVE_END,
+                strict=True,
             )
 
     async def async_probe_slave_details(
@@ -1430,8 +1535,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """
 
         previous_state = self.safe_data.get(room.key, EMPTY_ROOM_STATE)
+        was_silent = self._room_silent(room.key)
         failed = False
         attempted = True
+        succeeded = False
         if connection_error is not None:
             refreshed_room = read_health.record_read_failures(
                 previous_state,
@@ -1447,6 +1554,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                     room, previous_state, refresh_plan
                 )
                 attempted = read_health.job_read_attempted(room, outcome, refresh_plan)
+                succeeded = read_health.job_read_succeeded(room, outcome, refresh_plan)
                 if outcome.answered:
                     self._on_transport_success()
             except MeltemModbusError as err:
@@ -1463,13 +1571,23 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 )
                 failed = True
 
+        recovered = False
+        if not failed and succeeded:
+            runtime = self._runtimes[room.key]
+            recovered = runtime.read_failures >= ROOM_UNAVAILABLE_AFTER_FAILURES or was_silent
+            runtime.read_failures = 0
+            self._log_room_availability(room.key, refreshed_room, None)
+            if was_silent and not self._room_silent(room.key):
+                self._restore_room_job_cadence(room.key, time.monotonic())
+                self._schedule_next_tick()
+
         if not failed and attempted and refresh_plan.refresh_airflow:
             refreshed_room = await self._read_balanced_target_if_pending(
                 room, refreshed_room, previous_state
             )
 
         updated_states = {**self.safe_data, room.key: refreshed_room}
-        if refreshed_room != previous_state:
+        if refreshed_room != previous_state or recovered:
             self._confirm_pending_writes(updated_states, notify=False)
             self._limit_next_update_to((room.key,))
             if failed and not self.last_update_success:
@@ -1652,10 +1770,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             link_failure = read_health.job_read_unanswered(room, outcome, plan)
             if failure is not None:
                 _LOGGER.debug("Failed to read room %s for job %s: %s", room.key, job.key, error)
-                optional_rejection = not failure.link_failure and all(
-                    group in OPTIONAL_DIAGNOSTIC_READ_GROUPS
-                    for group in plan.read_groups()
-                    if room.supports_any(READ_GROUP_ENTITY_KEYS[group])
+                recorded_errors = outcome.recorded_groups & outcome.errors.keys()
+                optional_rejection = (
+                    not failure.link_failure
+                    and bool(recorded_errors)
+                    and recorded_errors.issubset(OPTIONAL_DIAGNOSTIC_READ_GROUPS)
                 )
                 if read_health.job_read_received_values(room, outcome, plan):
                     runtime.read_failures = 0

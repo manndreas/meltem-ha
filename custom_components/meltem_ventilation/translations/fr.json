@@ -129,7 +129,7 @@
     "step": {
       "init": {
         "title": "Configurer Meltem Modbus",
-        "description": "Choisissez de modifier la fréquence des requêtes ou de rechercher sur la passerelle des unités nouvelles, déplacées ou supprimées. Pour modifier le profil d'une seule unité, utilisez Reconfigurer sur cette unité.",
+        "description": "Choisissez de modifier la fréquence des requêtes ou de rechercher sur la passerelle des unités nouvelles, déplacées ou supprimées. Pour modifier le profil d'une seule unité, utilisez **Modifier le profil** sur cette unité.",
         "menu_options": {
           "edit_request_rate": "Modifier la fréquence des requêtes",
           "rescan_units": "Rechercher de nouvelles unités"

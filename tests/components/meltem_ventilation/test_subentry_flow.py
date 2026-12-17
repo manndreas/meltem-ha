@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import probatio
@@ -18,18 +18,25 @@ from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.field_visibility import is_field_visible
+from modbus_connection import ModbusTimeoutError
+from modbus_connection.mock import MockModbusConnection
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.const import (
+    DEFAULT_GATEWAY_DEVICE_ID,
     DOMAIN,
     SUBENTRY_TYPE_UNIT,
 )
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
+from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
+    MeltemReadQuarantinedError,
 )
 from custom_components.meltem_ventilation.models import UnitProbeResult
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
+from ._coordinator_test_helpers import _UNIT_1
 from ._flow_helpers import (
     _attach_coordinator,
     _flow_placeholders,
@@ -63,6 +70,11 @@ class TestUnitSubentryFlow:
                 "cannot_connect",
                 id="gateway-error",
             ),
+            pytest.param(
+                AsyncMock(side_effect=MeltemReadQuarantinedError("paused")),
+                "cannot_connect",
+                id="gateway-quarantined",
+            ),
             pytest.param(AsyncMock(return_value=[2]), "no_new_units", id="all-set-up"),
         ],
     )
@@ -80,6 +92,27 @@ class TestUnitSubentryFlow:
         assert result.get("type") == FlowResultType.ABORT
         assert result.get("reason") == reason
         probe.assert_not_awaited()
+
+    async def test_adding_a_unit_aborts_cannot_connect_on_connected_link_timeout(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        entry.mock_state(hass, ConfigEntryState.LOADED)
+        link = MockModbusConnection()
+        link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).fail_requests(ModbusTimeoutError("silent gateway"))
+        client = MeltemModbusClient(link.for_unit, port="/dev/ttyACM0")
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=client,
+            rooms=[_UNIT_1],
+            max_requests_per_second=2.0,
+        )
+        entry.runtime_data = SimpleNamespace(coordinator=coordinator)
+
+        result = await _async_start_add_unit(hass, entry)
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "cannot_connect"
 
     async def test_a_single_new_unit_goes_straight_to_its_profile(
         self, hass: HomeAssistant, entry: MockConfigEntry
@@ -393,6 +426,7 @@ class TestUnitSubentryFlow:
 
         assert result.get("type") == FlowResultType.ABORT
         assert result.get("reason") == "reconfigure_successful"
+        assert result.get("translation_domain") is None
         assert dict(_units(entry)[0].data) == {**unit.data, "profile": "ii_fc"}
         # Without a loaded entry there is no update listener to reload it.
         mock_reload.assert_called_once_with(entry.entry_id)
@@ -441,6 +475,7 @@ class TestUnitSubentryFlow:
             await hass.async_block_till_done()
 
         assert result.get("reason") == "reconfigure_successful"
+        assert result.get("translation_domain") is None
         assert _units(entry)[0].data["profile"] == "ii_f"
         mock_reload.assert_not_called()
         listener.assert_awaited_once_with(hass, entry)

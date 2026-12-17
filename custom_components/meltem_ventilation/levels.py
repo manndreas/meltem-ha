@@ -152,7 +152,7 @@ def plan_direction_write(
             )
         return level, LEVEL_WRITE_FALLBACK_BALANCED
 
-    operation_mode = state.operation_mode
+    operation_mode = state.operation_mode if group_fresh(state, "flow_control") else None
     if source == LEVEL_SOURCE_PENDING and supply is not None and extract is not None:
         operation_mode = (
             OPERATION_MODE_OFF
@@ -165,6 +165,8 @@ def plan_direction_write(
         source == LEVEL_SOURCE_MEASURED
         and supply is not None
         and extract is not None
+        and supply > 0
+        and extract > 0
         and abs(supply - extract) <= LEVEL_CONFIRM_TOLERANCE
     ):
         # Measured airflow jitters around one balanced target.

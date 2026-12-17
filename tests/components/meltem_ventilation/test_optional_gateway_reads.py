@@ -17,11 +17,13 @@ from custom_components.meltem_ventilation.const import (
     DOMAIN,
     EXTERNAL_INPUT_REFRESH_SECONDS,
     OPTIONAL_READ_RETRY_SECONDS,
+    TRANSPORT_READ_RECOVERY_SECONDS,
 )
 from custom_components.meltem_ventilation.gateway_reads import OptionalGatewayRead
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemModbusError,
+    MeltemReadQuarantinedError,
 )
 from custom_components.meltem_ventilation.models import (
     GatewayRfStatistics,
@@ -313,6 +315,131 @@ class TestExternalInputDiagnostics:
         assert delays[:5] == pytest.approx([5.0, 10.0, 20.0, 40.0, 60.0])
         assert delays[4:] == pytest.approx([60.0] * (len(delays) - 4))
 
+    async def test_cancelling_poll_task_cancels_inner_optional_read_before_releasing_lock(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        coordinator, client = _build(hass)
+        coordinator.data = {"unit_1": RoomState(target_level=30)}
+        skip_startup(coordinator)
+        _set_jobs_due(coordinator, 999_999_999.0)
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def wait_forever() -> int:
+            started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            return 0
+
+        monkeypatch.setattr(client, "async_read_gateway_uptime", wait_forever)
+        coordinator.set_optional_gateway_read_enabled("uptime", "gateway_uptime", True)
+
+        refresh = asyncio.create_task(coordinator._async_update_data())
+        await started.wait()
+        refresh.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await refresh
+
+        assert cancelled.is_set()
+        assert not coordinator._gateway_lock.locked()
+        assert not coordinator.optional_gateway_reads["uptime"].reading
+        await coordinator.async_shutdown()
+
+    async def test_completed_optional_read_ignores_result_after_concurrent_disable(
+        self, hass: HomeAssistant
+    ) -> None:
+        observed: list[int] = []
+
+        async def read_and_disable() -> int:
+            optional.set_enabled("sensor", False)
+            return 99
+
+        optional = OptionalGatewayRead(
+            hass,
+            "uptime",
+            read_and_disable,
+            refresh_seconds=60.0,
+            stale_seconds=120.0,
+            on_value=observed.append,
+            clear_on_disable=True,
+        )
+        optional.set_enabled("sensor", True)
+
+        await optional.async_read_if_due()
+
+        assert optional.value is None
+        assert observed == []
+
+    async def test_disabling_optional_read_resets_failure_backoff(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        read = AsyncMock(side_effect=MeltemModbusError("refused"))
+        optional = OptionalGatewayRead(
+            hass,
+            "uptime",
+            read,
+            refresh_seconds=3600.0,
+            stale_seconds=7200.0,
+            retry_seconds=OPTIONAL_READ_RETRY_SECONDS,
+        )
+        optional.set_enabled("sensor", True)
+        for _ in range(3):
+            await optional.async_read_if_due()
+            clock.now += 4000.0
+        assert optional.seconds_until_due() is not None
+
+        optional.set_enabled("sensor", False)
+        optional.set_enabled("sensor", True)
+        await optional.async_read_if_due()
+
+        assert optional.seconds_until_due() == pytest.approx(OPTIONAL_READ_RETRY_SECONDS)
+
+    async def test_quarantined_optional_reads_retry_shortly_and_do_not_starve_siblings(
+        self, hass: HomeAssistant, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        coordinator, client = _build(hass, _ROOM_1, _ROOM_2)
+        coordinator.data = {
+            "unit_1": RoomState(target_level=30),
+            "unit_2": RoomState(target_level=30),
+        }
+        skip_startup(coordinator)
+        _set_jobs_due(coordinator, clock.now + 99_999)
+        coordinator.optional_gateway_reads["unit_list"].set_enabled("new_unit_issue", False)
+        coordinator.set_optional_gateway_read_enabled("uptime", "gateway_uptime", True)
+        client.uptime_error = MeltemReadQuarantinedError("paused")
+        coordinator._last_read_started = clock.now - 10.0
+
+        await coordinator.async_refresh()
+
+        uptime = coordinator.optional_gateway_reads["uptime"]
+        assert uptime.seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
+        # Skipped quarantined read does not pollute rate spacing.
+        assert coordinator._last_read_started == clock.now - 10.0
+
+        # Sibling external-input read on unit_2 still runs when unit_1 is quarantined.
+        coordinator.set_optional_gateway_read_enabled("uptime", "gateway_uptime", False)
+        coordinator.set_external_input_enabled("unit_1", "external_input_level", True)
+        clock.now += 0.1
+        coordinator.set_external_input_enabled("unit_2", "external_input_level", True)
+        orig_read = client.async_read_external_input_setting
+
+        async def _read_room(room: RoomConfig, key: str) -> int:
+            if room.key == "unit_1":
+                raise MeltemReadQuarantinedError("unit 1 paused")
+            return await orig_read(room, key)
+
+        monkeypatch.setattr(client, "async_read_external_input_setting", _read_room)
+        await coordinator.async_refresh()
+
+        assert coordinator.external_input_value("unit_2", "external_input_level") == 60
+        assert coordinator.optional_room_reads[
+            ("unit_1", "external_input_level")
+        ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
+        await coordinator.async_shutdown()
+
     async def test_optional_read_updates_its_room_alongside_another_rooms_job(
         self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
@@ -428,7 +555,7 @@ class TestExternalInputDiagnostics:
             == "confirmed"
         )
 
-        # Mismatched device readback marks mismatch.
+        # Mismatched device readback marks mismatch and schedules an early retry.
         monkeypatch.setattr(client, "async_read_external_input_setting", AsyncMock(return_value=70))
         await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 40)
         assert (
@@ -437,11 +564,14 @@ class TestExternalInputDiagnostics:
             ].status
             == "mismatch"
         )
+        assert coordinator.optional_room_reads[
+            ("unit_1", "external_input_level")
+        ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
         await coordinator.async_shutdown()
 
     @pytest.mark.usefixtures("_skip_settle_delays")
     async def test_write_external_input_handles_failure_and_cancellation(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
     ) -> None:
         from homeassistant.exceptions import HomeAssistantError
 
@@ -463,19 +593,39 @@ class TestExternalInputDiagnostics:
             == "failed"
         )
 
+        # Send cancellation records normalized expected value (46 -> 50) and schedules early retry.
+        coordinator._optional_reads.store_external_input_value("unit_1", "external_input_level", 30)
         monkeypatch.setattr(
             client,
             "async_write_external_input_setting",
             AsyncMock(side_effect=asyncio.CancelledError),
         )
         with pytest.raises(asyncio.CancelledError):
-            await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 40)
-        assert (
-            coordinator.write_confirmations.by_room["unit_1"][
-                "external_input:external_input_level"
-            ].status
-            == "unconfirmed"
+            await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 46)
+        confirmation = coordinator.write_confirmations.by_room["unit_1"][
+            "external_input:external_input_level"
+        ]
+        assert confirmation.status == "unconfirmed"
+        assert confirmation.expected_value == 50
+        assert coordinator.optional_room_reads[
+            ("unit_1", "external_input_level")
+        ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
+
+        # Readback cancellation after write succeeded also schedules an early retry.
+        monkeypatch.setattr(
+            client, "async_write_external_input_setting", AsyncMock(return_value=50)
         )
+        monkeypatch.setattr(
+            client,
+            "async_read_external_input_setting",
+            AsyncMock(side_effect=asyncio.CancelledError),
+        )
+        coordinator._optional_reads.store_external_input_value("unit_1", "external_input_level", 30)
+        with pytest.raises(asyncio.CancelledError):
+            await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 50)
+        assert coordinator.optional_room_reads[
+            ("unit_1", "external_input_level")
+        ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
         await coordinator.async_shutdown()
 
     @pytest.mark.usefixtures("_skip_settle_delays")
@@ -858,6 +1008,49 @@ async def test_room_diagnostic_values_are_isolated(hass: HomeAssistant) -> None:
     coordinator.room_runtime("unit_1").read_failures = 3
     assert coordinator.room_connectivity("unit_1") is False
     assert coordinator.last_successful_room_update("unit_1") == now
+
+
+async def test_last_successful_room_update_ignores_bridge_local_rf_groups(
+    hass: HomeAssistant,
+) -> None:
+    coordinator, _ = _build(hass)
+    t0 = dt_util.utcnow()
+    t1 = t0 + timedelta(seconds=60)
+    t2 = t0 + timedelta(seconds=120)
+
+    bridge_only = _with_health(
+        RoomState(),
+        ("rf_last_seen", "rf_signal", "device_fault", "value_error"),
+        _read_ok(t1),
+    )
+    coordinator.async_set_updated_data({"unit_1": bridge_only})
+    assert coordinator.last_successful_room_update("unit_1") is None
+
+    with_flow = bridge_only.with_read_health("flow", _read_ok(t0))
+    coordinator.async_set_updated_data({"unit_1": with_flow})
+    assert coordinator.last_successful_room_update("unit_1") == t0
+
+    # Unit-backed optional groups such as fan_hours still count as a real unit response.
+    with_fan_hours = with_flow.with_read_health("fan_hours", _read_ok(t2))
+    coordinator.async_set_updated_data({"unit_1": with_fan_hours})
+    assert coordinator.last_successful_room_update("unit_1") == t2
+    await coordinator.async_shutdown()
+
+
+async def test_external_input_guards_for_unsupported_or_disabled_reads(
+    hass: HomeAssistant,
+) -> None:
+    coordinator, _ = _build(hass)
+    on_demand = coordinator._optional_reads
+
+    with pytest.raises(ValueError, match="Unsupported external input setting"):
+        on_demand.set_external_input_enabled("unit_1", "not_a_setting", True)
+
+    # Disabling a never-enabled external input read or scheduling a retry while disabled is a no-op.
+    on_demand.set_external_input_enabled("unit_1", "external_input_level", False)
+    assert ("unit_1", "external_input_level") not in on_demand.room_reads
+    on_demand.schedule_external_input_retry("unit_1", "external_input_level", 5.0)
+    await coordinator.async_shutdown()
 
 
 _FIXTURES = (_skip_settle_delays, clock_fixture)

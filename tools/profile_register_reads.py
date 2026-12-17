@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
-from modbus_connection import ModbusError, ModbusExceptionError
+from modbus_connection import ModbusConnectionError, ModbusError, ModbusExceptionError
 
 from tools._link import (
     GATEWAY_DEVICE_ID,
@@ -50,7 +50,12 @@ def parse_args() -> argparse.Namespace:
     parser = tool_parser("Profile register reads across all Meltem units.")
     parser.add_argument("--gap", type=float, default=0.1)
     parser.add_argument("--cycles", type=int, default=2)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.cycles < 1:
+        parser.error("--cycles must be >= 1")
+    if args.gap < 0:
+        parser.error("--gap must be >= 0")
+    return args
 
 
 async def main() -> int:
@@ -78,6 +83,8 @@ async def main() -> int:
                         registers = await modbus_unit.read_holding_registers(
                             spec.address, spec.count
                         )
+                    except ModbusConnectionError:
+                        raise
                     except ModbusExceptionError as err:
                         # The unit answered, just with an exception code.
                         status, answered, detail = "ERR", True, f"{type(err).__name__}: {err}"
@@ -106,7 +113,7 @@ async def main() -> int:
             f"  {spec.label:<24} total={total:<3} failures={failures[spec.label]:<3} "
             f"avg_ms={avg:>6.1f}"
         )
-    return 0
+    return 1 if any(failures.values()) else 0
 
 
 if __name__ == "__main__":

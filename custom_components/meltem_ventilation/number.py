@@ -9,6 +9,7 @@ entity shows the value the unit actually stored after step normalization.
 # pyright: reportIncompatibleVariableOverride=false
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from operator import attrgetter
@@ -19,6 +20,7 @@ from homeassistant.components.number import (
     NumberEntityDescription,
     NumberMode,
 )
+from homeassistant.components.number.const import DOMAIN as NUMBER_DOMAIN
 from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
@@ -26,6 +28,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import CONTROL_SETTING_LIMITS, EXTERNAL_INPUT_LIMITS
@@ -55,6 +58,7 @@ def _control_setting(key: str, unit: str = PERCENTAGE) -> MeltemControlSettingNu
         native_max_value=maximum,
         native_step=step,
         native_unit_of_measurement=unit,
+        entity_category=EntityCategory.CONFIG,
         # Setting keys double as RoomState field names.
         value_fn=attrgetter(key),
     )
@@ -134,11 +138,27 @@ async def async_setup_entry(
     async_add_room_entities(coordinator, async_add_entities, entities_of)
 
 
+def _coerce_native_int(entity: NumberEntity, value: float) -> int:
+    """Validate that a number service value is finite before rounding it to an integer."""
+
+    if not math.isfinite(value):
+        raise ServiceValidationError(
+            translation_domain=NUMBER_DOMAIN,
+            translation_key="out_of_range",
+            translation_placeholders={
+                "value": str(value),
+                "entity_id": entity.entity_id or entity.entity_description.key,
+                "min_value": str(entity.native_min_value),
+                "max_value": str(entity.native_max_value),
+            },
+        )
+    return round(value)
+
+
 class MeltemControlSettingNumber(MeltemEntity, NumberEntity):
     """Writable config number for humidity/CO2 automation thresholds."""
 
     entity_description: MeltemControlSettingNumberDescription
-    _attr_entity_category = EntityCategory.CONFIG
     _attr_mode = NumberMode.BOX
 
     def __init__(
@@ -157,7 +177,7 @@ class MeltemControlSettingNumber(MeltemEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         await self.coordinator.async_set_control_setting(
-            self.room.key, self.entity_description.key, round(value)
+            self.room.key, self.entity_description.key, _coerce_native_int(self, value)
         )
 
 
@@ -166,7 +186,6 @@ class MeltemExternalInputNumber(MeltemEntity, NumberEntity):
 
     entity_description: NumberEntityDescription
     _requires_fresh_read_group = False
-    _attr_entity_category = EntityCategory.CONFIG
     _attr_mode = NumberMode.BOX
 
     def __init__(
@@ -200,5 +219,5 @@ class MeltemExternalInputNumber(MeltemEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         await self.coordinator.async_set_external_input_setting(
-            self.room.key, self.entity_description.key, round(value)
+            self.room.key, self.entity_description.key, _coerce_native_int(self, value)
         )

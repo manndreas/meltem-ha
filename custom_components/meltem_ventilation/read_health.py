@@ -18,18 +18,17 @@ from .modbus_helpers import MeltemModbusError
 from .models import ReadHealth, ReadJobOutcome, RefreshPlan, RoomConfig, RoomState
 from .polling import READ_GROUP_INTERVAL_SECONDS
 
+_ENTITY_READ_GROUP: dict[str, str] = {
+    entity_key: group_key
+    for group_key, entity_keys in READ_GROUP_ENTITY_KEYS.items()
+    for entity_key in entity_keys
+}
+
 
 def read_group_for_entity(entity_key: str) -> str | None:
     """Return the read group that delivers one entity's value."""
 
-    return next(
-        (
-            group_key
-            for group_key, entity_keys in READ_GROUP_ENTITY_KEYS.items()
-            if entity_key in entity_keys
-        ),
-        None,
-    )
+    return _ENTITY_READ_GROUP.get(entity_key)
 
 
 def read_too_old(group_key: str, health: ReadHealth) -> bool:
@@ -102,7 +101,12 @@ def group_stale(state: RoomState, group_key: str) -> bool | None:
 
 
 def record_read_failures(
-    state: RoomState, room: RoomConfig, refresh_plan: RefreshPlan, error: Exception
+    state: RoomState,
+    room: RoomConfig,
+    refresh_plan: RefreshPlan,
+    error: Exception,
+    *,
+    timed_out: bool = True,
 ) -> RoomState:
     """Record a failed read for the groups of a plan that the room has."""
 
@@ -110,7 +114,10 @@ def record_read_failures(
     for group_key in refresh_plan.read_groups():
         if room.supports_any(READ_GROUP_ENTITY_KEYS[group_key]):
             state = state.with_read_health(
-                group_key, state.read_health_for(group_key).failed(attempted_at, str(error))
+                group_key,
+                state.read_health_for(group_key).failed(
+                    attempted_at, str(error), timed_out=timed_out
+                ),
             )
     return state
 
@@ -126,7 +133,8 @@ def mode_read_since(state: RoomState, baseline: ReadHealth) -> bool:
     return (
         health.last_error is None
         and health.last_successful_read is not None
-        and health.last_successful_read != baseline.last_successful_read
+        and (health.last_successful_read, health.last_success_monotonic)
+        != (baseline.last_successful_read, baseline.last_success_monotonic)
     )
 
 

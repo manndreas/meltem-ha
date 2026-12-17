@@ -129,7 +129,7 @@
     "step": {
       "init": {
         "title": "Konfiguracja Meltem Modbus",
-        "description": "Wybierz, czy chcesz zmienić częstotliwość zapytań, czy przeszukać bramę pod kątem nowych, przeniesionych lub usuniętych jednostek. Aby zmienić profil pojedynczej jednostki, użyj opcji Skonfiguruj ponownie przy tej jednostce.",
+        "description": "Wybierz, czy chcesz zmienić częstotliwość zapytań, czy przeszukać bramę pod kątem nowych, przeniesionych lub usuniętych jednostek. Aby zmienić profil pojedynczej jednostki, użyj opcji **Zmień profil** przy tej jednostce.",
         "menu_options": {
           "edit_request_rate": "Zmień częstotliwość zapytań",
           "rescan_units": "Wyszukaj nowe jednostki"

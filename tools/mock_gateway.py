@@ -767,6 +767,46 @@ class MbapRtuTcpMockBridge:
         peer = writer.get_extra_info("peername")
         print(f"MBAP client connected: {peer}", flush=True)
         late_response: bytes | None = None
+        backend: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+
+        async def close_backend() -> None:
+            nonlocal backend
+            if backend is None:
+                return
+            _, backend_writer = backend
+            backend = None
+            self._writers.discard(backend_writer)
+            backend_writer.close()
+            # The exchange is over, so a failed close must not replace its result.
+            with contextlib.suppress(OSError):
+                await backend_writer.wait_closed()
+
+        async def exchange_backend(req_unit_id: int, req_pdu: bytes) -> bytes | None:
+            nonlocal backend
+            if backend is None:
+                try:
+                    backend = await self._open_backend()
+                except OSError:
+                    if not self.bridge_exceptions:
+                        raise
+                    return _exception_pdu(req_pdu[0], EXCEPTION_FAULTS["gateway-path"])
+                self._writers.add(backend[1])
+            try:
+                return await asyncio.wait_for(
+                    self._exchange_on(backend[0], backend[1], req_unit_id, req_pdu),
+                    timeout=self.backend_timeout,
+                )
+            except TimeoutError:
+                await close_backend()
+                if not self.bridge_exceptions:
+                    return None
+                return _exception_pdu(req_pdu[0], EXCEPTION_FAULTS["gateway-target"])
+            except OSError, asyncio.IncompleteReadError:
+                await close_backend()
+                if not self.bridge_exceptions:
+                    raise
+                return _exception_pdu(req_pdu[0], EXCEPTION_FAULTS["gateway-target"])
+
         try:
             while True:
                 try:
@@ -781,15 +821,12 @@ class MbapRtuTcpMockBridge:
                     print(f"Closing malformed MBAP client {peer}.", flush=True)
                     return
                 pdu = await reader.readexactly(length - 1)
+                if len(pdu) != 5 or pdu[0] not in (3, 6):
+                    raise ValueError("mock MBAP bridge supports 5-byte 0x03 and 0x06 requests")
                 hold_late = self._gateway is not None and self._gateway.take_late_fault(unit_id)
-                try:
-                    response_pdu = await asyncio.wait_for(
-                        self._exchange(unit_id, pdu), timeout=self.backend_timeout
-                    )
-                except TimeoutError:
-                    if not self.bridge_exceptions:
-                        continue
-                    response_pdu = _exception_pdu(pdu[0], EXCEPTION_FAULTS["gateway-target"])
+                response_pdu = await exchange_backend(unit_id, pdu)
+                if response_pdu is None:
+                    continue
                 response = (
                     transaction_id
                     + b"\x00\x00"
@@ -813,6 +850,7 @@ class MbapRtuTcpMockBridge:
         except (ConnectionError, OSError, ValueError, asyncio.IncompleteReadError) as err:
             print(f"MBAP bridge request from {peer} failed: {err}", flush=True)
         finally:
+            await close_backend()
             self._writers.discard(writer)
             self._active_clients -= 1
             writer.close()
@@ -822,28 +860,16 @@ class MbapRtuTcpMockBridge:
     async def _open_backend(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         return await asyncio.open_connection(self.backend_host, self.backend_port)
 
-    async def _exchange(self, unit_id: int, pdu: bytes) -> bytes:
-        if len(pdu) != 5 or pdu[0] not in (3, 6):
-            raise ValueError("mock MBAP bridge supports 5-byte 0x03 and 0x06 requests")
-        try:
-            reader, writer = await self._open_backend()
-        except OSError:
-            if not self.bridge_exceptions:
-                raise
-            return _exception_pdu(pdu[0], EXCEPTION_FAULTS["gateway-path"])
-        try:
-            writer.write(rtu_frame(bytes((unit_id,)) + pdu))
-            await writer.drain()
-            response = await self._read_rtu_response(reader, unit_id, pdu[0])
-        except OSError, asyncio.IncompleteReadError:
-            if not self.bridge_exceptions:
-                raise
-            return _exception_pdu(pdu[0], EXCEPTION_FAULTS["gateway-target"])
-        finally:
-            writer.close()
-            # The exchange is over, so a failed close must not replace its result.
-            with contextlib.suppress(OSError):
-                await writer.wait_closed()
+    async def _exchange_on(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        unit_id: int,
+        pdu: bytes,
+    ) -> bytes:
+        writer.write(rtu_frame(bytes((unit_id,)) + pdu))
+        await writer.drain()
+        response = await self._read_rtu_response(reader, unit_id, pdu[0])
         return response[1:-2]
 
     async def _read_rtu_response(

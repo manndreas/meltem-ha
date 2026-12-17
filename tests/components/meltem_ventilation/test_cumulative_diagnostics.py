@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
@@ -14,6 +16,7 @@ from custom_components.meltem_ventilation.cumulative_diagnostics import (
     STORAGE_VERSION,
     CumulativeDiagnostics,
 )
+from custom_components.meltem_ventilation.device.transport import TransportPolicy
 
 
 async def test_counters_are_restored_after_recreation(hass: HomeAssistant) -> None:
@@ -161,3 +164,178 @@ async def test_reset_clears_persisted_counters_and_notifies_listeners(hass: Home
     remove()
     await diagnostics.async_reset()
     assert notified == 1
+
+
+async def test_request_attempts_clamped_to_loaded_failures(hass: HomeAssistant) -> None:
+    store: Store[dict[str, object]] = Store(
+        hass,
+        STORAGE_VERSION,
+        f"{STORAGE_KEY_PREFIX}_inconsistent",
+    )
+    await store.async_save(
+        {
+            "period_started_at": "2026-11-02T12:00:00+00:00",
+            "transport": {
+                "request_attempts": "bad",
+                "request_failures": {"no_answer": 3, "other": 2},
+                "link_recycles": 1,
+            },
+        }
+    )
+
+    diagnostics = await CumulativeDiagnostics.async_create(hass, "inconsistent")
+
+    assert diagnostics.request_attempts == 5
+    assert diagnostics.request_failures == 5
+    assert (
+        diagnostics.sensor_attributes("gateway_modbus_attempts_total")["successful_attempts"] == 0
+    )
+    transport = diagnostics.diagnostics()["transport"]
+    assert isinstance(transport, dict)
+    assert transport["successful_attempts"] == 0
+
+
+async def test_async_create_recovers_from_load_errors_and_non_mapping_data(
+    hass: HomeAssistant,
+) -> None:
+    with patch.object(Store, "async_load", new=AsyncMock(return_value=["not-a-mapping"])):
+        malformed = await CumulativeDiagnostics.async_create(hass, "malformed")
+    assert malformed.request_attempts == 0
+    assert malformed.request_failures == 0
+
+    with patch.object(Store, "async_load", new=AsyncMock(side_effect=OSError("disk error"))):
+        errored = await CumulativeDiagnostics.async_create(hass, "errored")
+    assert errored.request_attempts == 0
+    assert errored.request_failures == 0
+
+
+async def test_async_remove_deletes_persisted_counters(hass: HomeAssistant) -> None:
+    diagnostics = await CumulativeDiagnostics.async_create(hass, "removable")
+    diagnostics.record_request("no_answer")
+    await diagnostics.async_flush()
+
+    await CumulativeDiagnostics.async_remove(hass, "removable")
+
+    recreated = await CumulativeDiagnostics.async_create(hass, "removable")
+    assert recreated.request_attempts == 0
+    assert recreated.request_failures == 0
+
+
+async def test_sensor_values_attributes_and_ignored_write_statuses(hass: HomeAssistant) -> None:
+    diagnostics = await CumulativeDiagnostics.async_create(hass, "sensors")
+    diagnostics.record_request("success")
+    diagnostics.record_request("no_answer")
+    diagnostics.record_link_recycle()
+    diagnostics.record_read_failure("room", "flow")
+    diagnostics.record_write_issue("room", "airflow_levels", "confirmed")
+    diagnostics.record_write_issue("room", "airflow_levels", "failed")
+
+    assert diagnostics.sensor_value("gateway_modbus_attempts_total") == 2
+    assert diagnostics.sensor_value("gateway_modbus_failures_total") == 1
+    assert diagnostics.sensor_value("gateway_link_recycles_total") == 1
+    assert diagnostics.sensor_value("gateway_failed_read_groups_total") == 1
+    assert diagnostics.sensor_value("gateway_write_issues_total") == 1
+    assert diagnostics.sensor_attributes("gateway_modbus_attempts_total") == {
+        "period_started_at": diagnostics.period_started_at,
+        "failures_by_category": {"no_answer": 1, "modbus_exception": 0, "other": 0},
+        "successful_attempts": 1,
+    }
+    assert diagnostics.sensor_attributes("gateway_failed_read_groups_total") == {
+        "period_started_at": diagnostics.period_started_at,
+        "by_room_and_group": {"room": {"flow": 1}},
+    }
+    assert diagnostics.sensor_attributes("gateway_write_issues_total") == {
+        "period_started_at": diagnostics.period_started_at,
+        "by_room_category_and_command": {"room": {"send_failure": {"airflow_levels": 1}}},
+    }
+
+
+def test_closed_diagnostics_ignores_late_updates_and_never_schedules_save() -> None:
+    store = MagicMock()
+    diagnostics = CumulativeDiagnostics(store, None)
+    diagnostics.close()
+
+    diagnostics.record_request("no_answer")
+    diagnostics.record_link_recycle()
+    diagnostics.record_read_failure("room", "flow")
+    diagnostics.record_write_issue("room", "airflow_levels", "failed")
+    diagnostics._schedule_save()
+
+    assert diagnostics.request_attempts == 0
+    assert diagnostics.request_failures == 0
+    assert diagnostics.link_recycles == 0
+    assert diagnostics.failed_read_groups == 0
+    assert diagnostics.write_issues == 0
+    store.async_delay_save.assert_not_called()
+
+
+async def test_late_transport_callback_after_shutdown_does_not_schedule_save() -> None:
+    store = MagicMock()
+    diagnostics = CumulativeDiagnostics(store, None)
+    policy = TransportPolicy(
+        disconnect_after_timeouts=3,
+        link_quiet_seconds=10.0,
+        connection_retry_delay=0.05,
+        on_request=diagnostics.record_request,
+        on_link_recycle=diagnostics.record_link_recycle,
+    )
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _slow_op() -> str:
+        started.set()
+        await release.wait()
+        return "ok"
+
+    task = asyncio.create_task(policy.run(MagicMock(), 2, _slow_op, is_read=True))
+    await started.wait()
+
+    diagnostics.close()
+    policy.shutdown()
+    release.set()
+    assert await task == "ok"
+
+    assert diagnostics.request_attempts == 0
+    store.async_delay_save.assert_not_called()
+
+
+async def test_reset_notifies_listeners_even_if_flush_raises() -> None:
+    store = MagicMock()
+    store.async_save = AsyncMock(side_effect=RuntimeError("save failed"))
+    diagnostics = CumulativeDiagnostics(store, None)
+    diagnostics.record_request("no_answer")
+    notified = 0
+
+    def _listener() -> None:
+        nonlocal notified
+        notified += 1
+
+    diagnostics.add_reset_listener(_listener)
+
+    with pytest.raises(RuntimeError, match="save failed"):
+        await diagnostics.async_reset()
+
+    assert notified == 1
+    assert diagnostics.request_attempts == 0
+    assert diagnostics.request_failures == 0
+
+
+async def test_flush_preserves_concurrent_schedule_save_timestamp(monkeypatch) -> None:
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.cumulative_diagnostics.time",
+        SimpleNamespace(monotonic=lambda: clock.now),
+    )
+    store = MagicMock()
+    diagnostics = CumulativeDiagnostics(store, None)
+
+    async def _async_save(_data: dict[str, object]) -> None:
+        clock.now = 105.0
+        diagnostics.record_request("success")
+
+    store.async_save = AsyncMock(side_effect=_async_save)
+
+    await diagnostics.async_flush()
+
+    assert store.async_delay_save.call_count == 1
+    assert diagnostics._last_save_scheduled_at == 150.0

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import sys
-from argparse import Namespace
+from argparse import ArgumentTypeError, Namespace
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -15,7 +15,12 @@ from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from modbus_connection import IllegalDataAddressError, IllegalDataValueError, ModbusTimeoutError
+from modbus_connection import (
+    IllegalDataAddressError,
+    IllegalDataValueError,
+    ModbusConnectionError,
+    ModbusTimeoutError,
+)
 from modbus_connection.mock import MockModbusConnection, WriteEvent
 from modbus_connection.tmodbus import ModbusConnection, TmodbusUnit
 
@@ -50,7 +55,18 @@ from custom_components.meltem_ventilation.models import (
     RoomRead,
     RoomState,
 )
-from tools import _link, raw_requests, write_registers
+from tools import (
+    _link,
+    benchmark_gateway,
+    capture_setting_family,
+    count_requests,
+    probe_airios_bridge,
+    profile_register_reads,
+    raw_requests,
+    scan_register_windows,
+    watch_register_changes,
+    write_registers,
+)
 from tools import benchmark_integration_like as bil
 from tools._pymodbus_compat import install_pymodbus_unit_keyword_compat
 from tools.profile_register_reads import SPECS as PROFILE_READ_SPECS
@@ -680,3 +696,333 @@ class TestWriteRegisters:
 
         assert await self._run("--keep-going") == 1
         assert [event.address for event in written] == [REGISTER_MODE, REGISTER_APPLY]
+
+    async def test_forbidden_later_write_aborts_before_opening_link(
+        self, link: MockModbusConnection
+    ) -> None:
+        written: list[WriteEvent] = []
+        link.for_unit(2).on_write(written.append)
+        argv = [
+            "write_registers",
+            "--slave",
+            "2",
+            "--write",
+            f"{REGISTER_MODE}=3",
+            "--write",
+            "30000=1",
+        ]
+        with (
+            patch.object(sys, "argv", argv),
+            pytest.raises(_link.ForbiddenWriteError, match="30000..30002"),
+        ):
+            await write_registers.main()
+        assert written == []
+
+    async def test_lost_link_raises_modbus_connection_error(
+        self, link: MockModbusConnection
+    ) -> None:
+        link.for_unit(2).fail_write(REGISTER_MODE, ModbusConnectionError("port gone"))
+        with pytest.raises(ModbusConnectionError):
+            await self._run("--keep-going")
+
+    @pytest.mark.parametrize(
+        "bad", ["41120", "abc=1", "-1=0", "70000=0", "41120=-1", "41120=70000"]
+    )
+    def test_parse_write_rejects_invalid_or_out_of_range_values(self, bad: str) -> None:
+        with pytest.raises(ArgumentTypeError):
+            write_registers.parse_write(bad)
+
+
+class TestExtendedGuardsAndLinkHelpers:
+    async def test_guarded_unit_blocks_extra_mutating_methods_and_unsafe_diagnostics(self) -> None:
+        connection = _link.GuardedModbusConnection(_link.serial_params("/dev/ttyX"))
+        broadcast = connection.for_unit(0)
+        gateway = connection.for_unit(_link.GATEWAY_DEVICE_ID)
+        unit = connection.for_unit(2)
+        with (
+            patch.object(TmodbusUnit, "mask_write_register", AsyncMock()) as mask_write,
+            patch.object(
+                TmodbusUnit, "read_write_registers", AsyncMock(return_value=[1])
+            ) as rw_regs,
+            patch.object(TmodbusUnit, "write_coil", AsyncMock()) as write_coil,
+            patch.object(TmodbusUnit, "write_coils", AsyncMock()) as write_coils,
+            patch.object(TmodbusUnit, "write_file_record", AsyncMock()) as write_file,
+            patch.object(TmodbusUnit, "diagnostics", AsyncMock(return_value=0x1234)) as diag,
+            patch.object(TmodbusUnit, "report_server_id", AsyncMock(return_value=b"ok")),
+            patch.object(
+                TmodbusUnit, "read_device_identification", AsyncMock(return_value={0: b"x"})
+            ),
+        ):
+            with pytest.raises(_link.ForbiddenWriteError):
+                await unit.mask_write_register(30000, 0xFFFF, 0)
+            with pytest.raises(_link.ForbiddenWriteError):
+                await gateway.mask_write_register(41120, 0xFFFF, 0)
+            with pytest.raises(_link.ForbiddenReadError):
+                await gateway.read_write_registers(41030, 1, 41120, [1])
+            with pytest.raises(_link.ForbiddenWriteError):
+                await unit.read_write_registers(41020, 1, 30002, [5])
+            with pytest.raises(_link.ForbiddenWriteError):
+                await gateway.write_coil(0, True)
+            with pytest.raises(_link.ForbiddenWriteError):
+                await broadcast.write_coils(0, [True])
+            with pytest.raises(_link.ForbiddenWriteError):
+                await gateway.write_file_record(1, 0, [1])
+            with pytest.raises(_link.ForbiddenWriteError, match="sub-function 4"):
+                await unit.diagnostics(4, 0)
+            with pytest.raises(_link.ForbiddenReadError, match="broadcast"):
+                await broadcast.diagnostics(0, 0x1234)
+            with pytest.raises(_link.ForbiddenReadError, match="broadcast"):
+                await broadcast.report_server_id()
+            with pytest.raises(_link.ForbiddenReadError, match="broadcast"):
+                await broadcast.read_device_identification()
+
+            assert await unit.diagnostics(0, 0x1234) == 0x1234
+            await unit.mask_write_register(41120, 0xFFFF, 0)
+            assert await unit.read_write_registers(41020, 1, 41120, [3]) == [1]
+            await unit.write_coil(1, True)
+            await unit.write_coils(1, [True])
+            await unit.write_file_record(1, 0, [1])
+
+        diag.assert_awaited_once_with(0, 0x1234)
+        mask_write.assert_awaited_once_with(41120, 0xFFFF, 0)
+        rw_regs.assert_awaited_once_with(41020, 1, 41120, [3])
+        write_coil.assert_awaited_once_with(1, True)
+        write_coils.assert_awaited_once_with(1, [True])
+        write_file.assert_awaited_once_with(1, 0, [1])
+
+    @pytest.mark.parametrize("unit_id", [-1, 248])
+    def test_invalid_modbus_unit_ids_are_rejected(self, unit_id: int) -> None:
+        with pytest.raises(_link.ForbiddenReadError, match="1..247"):
+            _link.check_read_allowed(unit_id, 41020, 1)
+        with pytest.raises(_link.ForbiddenWriteError, match="1..247"):
+            _link.check_write_allowed(unit_id, 41120, 1)
+
+    async def test_discover_units_handles_zero_nodes_and_filters_invalid_entries(self) -> None:
+        link = MockModbusConnection()
+        gateway = link.for_unit(1)
+        gateway.holding[REGISTER_GATEWAY_NUMBER_OF_NODES] = 0
+        # Stale address left in slot 1 must not be read when node_count == 0.
+        gateway.holding[REGISTER_GATEWAY_NODE_ADDRESS_1] = 7
+
+        assert await _link.discover_units(gateway) == []
+        assert [(e.address, e.count) for e in gateway.read_events] == [
+            (REGISTER_GATEWAY_NUMBER_OF_NODES, 1)
+        ]
+
+        gateway.holding[REGISTER_GATEWAY_NUMBER_OF_NODES] = 6
+        gateway.holding[REGISTER_GATEWAY_NODE_ADDRESS_1] = [0, 1, 4, 2, 4, 250]
+        assert await _link.discover_units(gateway) == [4, 2]
+
+    @pytest.mark.parametrize("bad", ["x:1", "1:0", "10-5", "-1:2", "65530:10", "0-70000", "41100"])
+    def test_parse_register_range_validates_bounds(self, bad: str) -> None:
+        with pytest.raises(ArgumentTypeError):
+            _link.parse_register_range(bad)
+
+    def test_run_exits_2_with_transport_neutral_lost_link_message(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        async def fail_link() -> int:
+            raise ModbusConnectionError("reset by peer")
+
+        with pytest.raises(SystemExit) as exit_info:
+            _link.run(fail_link)
+
+        assert exit_info.value.code == 2
+        assert "lost the gateway connection" in capsys.readouterr().out
+
+
+class TestAdditionalCliTools:
+    async def test_raw_requests_duplicate_reads_keep_separate_tallies_and_propagate_link_loss(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        link = MockModbusConnection()
+        link.for_unit(2).holding[41020] = [30, 30]
+
+        @asynccontextmanager
+        async def _open(_port: str) -> AsyncIterator[MockModbusConnection]:
+            yield link
+
+        with (
+            patch.object(raw_requests, "open_link", _open),
+            patch.object(
+                sys,
+                "argv",
+                ["raw_requests", "--slave", "2", "--read", "41020:2", "--read", "41020:2"],
+            ),
+        ):
+            assert await raw_requests.main() == 0
+
+        summary_lines = capsys.readouterr().out.split("summary:\n", 1)[1].splitlines()
+        assert len(summary_lines) == 2
+        assert all("ok=1/1" in line for line in summary_lines)
+
+        link.for_unit(2).fail_read(41020, ModbusConnectionError("gone"))
+        with (
+            patch.object(raw_requests, "open_link", _open),
+            patch.object(sys, "argv", ["raw_requests", "--slave", "2", "--read", "41020:2"]),
+            pytest.raises(ModbusConnectionError),
+        ):
+            await raw_requests.main()
+
+    async def test_count_requests_isolates_counts_and_ignores_stale_group_errors(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        link = MockModbusConnection()
+        unit = link.for_unit(2)
+        unit.holding.update({41020: [30, 30], REGISTER_MODE_STATUS: [3, 60, 0]})
+        counts: count_requests.Counter[int] = count_requests.Counter()
+        client = count_requests.counting_client(
+            _benchmark_connection(link), "/dev/ttyX", counts=counts
+        )
+        room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
+        stale_state = RoomState(target_level=30).with_read_health(
+            "flow_control",
+            ReadHealth(
+                last_attempt=datetime.now(UTC) - timedelta(minutes=1),
+                consecutive_failures=2,
+                last_error="old error",
+            ),
+        )
+        read = RoomRead(stale_state, ReadJobOutcome(attempted_groups=frozenset({"flow"})))
+        with patch.object(client, "read_room", new=AsyncMock(return_value=read)):
+            await count_requests.run_job(
+                client, room, stale_state, "airflow", show_state=False, writer=None, counts=counts
+            )
+        assert "  ok\n" in capsys.readouterr().out
+        assert "old error" not in capsys.readouterr().out
+        assert count_requests.CountingUnit.counts == count_requests.Counter()
+
+        with (
+            patch.object(sys, "argv", ["count_requests", "--diagnostics-every", "0"]),
+            pytest.raises(SystemExit),
+        ):
+            count_requests.parse_args()
+
+    async def test_benchmark_gateway_and_profile_reads_propagate_connection_loss(self) -> None:
+        link = MockModbusConnection()
+        link.for_unit(1).holding.update({REGISTER_GATEWAY_NUMBER_OF_NODES: 1, 43902: [2]})
+        link.for_unit(2).fail_requests(ModbusConnectionError("disconnected"))
+
+        with pytest.raises(ModbusConnectionError):
+            await benchmark_gateway.read_block(link.for_unit(2), 41020, 2)
+
+        @asynccontextmanager
+        async def _open(_port: str, **_kwargs: object) -> AsyncIterator[MockModbusConnection]:
+            yield link
+
+        with (
+            patch.object(profile_register_reads, "open_link", _open),
+            patch.object(sys, "argv", ["profile_register_reads", "--cycles", "1", "--gap", "0"]),
+            pytest.raises(ModbusConnectionError),
+        ):
+            await profile_register_reads.main()
+
+        link.for_unit(2).fail_requests(None)
+        link.for_unit(2).fail_read(41020, IllegalDataAddressError())
+        with (
+            patch.object(profile_register_reads, "open_link", _open),
+            patch.object(sys, "argv", ["profile_register_reads", "--cycles", "1", "--gap", "0"]),
+        ):
+            assert await profile_register_reads.main() == 1
+
+    async def test_capture_setting_family_sanitizes_labels_and_defers_mkdir(
+        self, tmp_path: Path
+    ) -> None:
+        path = capture_setting_family.build_output_path(
+            tmp_path, family="humidity", slave=2, label="../low/60 %%"
+        )
+        assert path.parent == tmp_path
+        assert "/" not in path.name
+        assert ".." not in path.name
+
+        out_dir = tmp_path / "never-created"
+
+        @asynccontextmanager
+        async def _failing_open(_port: str) -> AsyncIterator[MockModbusConnection]:
+            raise _link.LinkOpenError("busy")
+            yield  # pragma: no cover
+
+        with (
+            patch.object(capture_setting_family, "open_link", _failing_open),
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "capture_setting_family",
+                    "--slave",
+                    "2",
+                    "--family",
+                    "humidity",
+                    "--label",
+                    "base",
+                    "--output-dir",
+                    str(out_dir),
+                ],
+            ),
+            pytest.raises(_link.LinkOpenError),
+        ):
+            await capture_setting_family.main()
+        assert not out_dir.exists()
+
+    async def test_scan_windows_probe_bridge_and_watch_cli_guards(self) -> None:
+        link = MockModbusConnection()
+        unit = link.for_unit(2)
+        unit.holding[41020] = [30, 30]
+        ok = await scan_register_windows.read_window(
+            unit, start=41020, end=41021, function_name="holding"
+        )
+        assert ok.status == "ok"
+        assert ok.sample == (30, 30)
+        unit.fail_read(41020, ModbusTimeoutError("silent"))
+        timed_out = await scan_register_windows.read_window(
+            unit, start=41020, end=41021, function_name="holding"
+        )
+        assert timed_out.status == "none"
+
+        with (
+            patch.object(
+                sys,
+                "argv",
+                ["scan_register_windows", "--slave", "2", "--start", "-1", "--end", "5"],
+            ),
+            pytest.raises(SystemExit),
+        ):
+            scan_register_windows.parse_args()
+
+        # watch_register_changes default ranges do not overlap.
+        seen: set[int] = set()
+        for reg_range in watch_register_changes.DEFAULT_RANGES:
+            addrs = set(range(reg_range.start, reg_range.start + reg_range.count))
+            assert seen.isdisjoint(addrs)
+            seen.update(addrs)
+        with (
+            patch.object(
+                sys, "argv", ["watch_register_changes", "--slave", "2", "--interval", "-1"]
+            ),
+            pytest.raises(SystemExit),
+        ):
+            watch_register_changes.parse_args()
+
+        gw_link = MockModbusConnection()
+        gw_link.for_unit(1).holding[REGISTER_GATEWAY_NUMBER_OF_NODES] = 1
+        gw_link.for_unit(1).holding[REGISTER_GATEWAY_NODE_ADDRESS_1] = [2] + [0] * 15
+
+        @asynccontextmanager
+        async def _open_gw(_port: str, **_kwargs: object) -> AsyncIterator[MockModbusConnection]:
+            yield gw_link
+
+        with (
+            patch.object(probe_airios_bridge, "open_link", _open_gw),
+            patch.object(sys, "argv", ["probe_airios_bridge"]),
+        ):
+            assert await probe_airios_bridge.main() == 0
+
+        with (
+            patch.object(
+                sys,
+                "argv",
+                ["benchmark_integration_like", "--sample-interval", "0"],
+            ),
+            pytest.raises(SystemExit),
+        ):
+            bil.parse_args()

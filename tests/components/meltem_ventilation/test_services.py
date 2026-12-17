@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 import probatio as vol
@@ -468,12 +470,22 @@ class TestSetCrossVentilationService:
             )
         assert overflow_err.value.translation_key == "airflow_out_of_range"
 
-        # Active frost protection blocks cross ventilation before any write is sent.
+        # Active frost protection blocks cross ventilation before any write is sent,
+        # including after a single transient status-read error while status stays available.
         now = dt_util.utcnow()
         frost_state = RoomState(frost_protection_active=True).with_read_health(
-            "status", ReadHealth(last_attempt=now, last_successful_read=now)
+            "status",
+            ReadHealth(
+                last_attempt=now,
+                last_successful_read=now,
+                consecutive_failures=1,
+                last_error="transient timeout",
+                last_error_timed_out=True,
+            ),
         )
         coordinator.async_set_updated_data({"unit_2": frost_state})
+        assert not coordinator.read_group_fresh("unit_2", "status")
+        assert coordinator.read_group_available("unit_2", "status")
         with pytest.raises(ServiceValidationError) as frost_err:
             await hass.services.async_call(
                 DOMAIN,
@@ -487,4 +499,71 @@ class TestSetCrossVentilationService:
             )
         assert frost_err.value.translation_key == "cross_ventilation_frost_protection"
         write_unbalanced.assert_not_awaited()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_mixed_model_remainder_distribution_is_order_independent(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        entry = await setup_units("s_plain", "ii_plain", "ii_plain", "ii_plain", "ii_plain")
+        coordinator = entry.runtime_data.coordinator
+        write_unbalanced = coordinator.client.write_unbalanced_levels
+        ids = [_unit_device_id(hass, entry.entry_id, f"unit_{i}") for i in range(1, 6)]
+
+        # 3 extract units at 65 m³/h = 195 m³/h across [M-WRG-S (max 97), M-WRG-II (max 100)]:
+        # remainder +1 goes to the M-WRG-II unit regardless of device selection order.
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_CROSS_VENTILATION,
+            {
+                ATTR_SUPPLY_DEVICES: [ids[0], ids[1]],
+                ATTR_EXTRACT_DEVICES: [ids[2], ids[3], ids[4]],
+                ATTR_AIRFLOW: 65,
+            },
+            blocking=True,
+        )
+        assert [call.args for call in write_unbalanced.await_args_list[:2]] == [
+            (coordinator.rooms[0], 97, 0),
+            (coordinator.rooms[1], 98, 0),
+        ]
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_non_meltem_and_unloaded_devices_are_ignored(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        entry = await setup_units("ii_plain")
+        foreign_entry = MockConfigEntry(domain="other_domain", title="Other")
+        foreign_entry.add_to_hass(hass)
+        device_registry = dr.async_get(hass)
+        foreign_device = device_registry.async_get_or_create(
+            config_entry_id=foreign_entry.entry_id,
+            identifiers={("other_domain", "dev-1")},
+            name="Other Device",
+        )
+        non_meltem_on_entry = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={("other_domain", "not-meltem")},
+            name="Non-Meltem Identifier",
+        )
+        # Also test a loaded entry missing runtime_data and a device without config_entry_id.
+        from custom_components.meltem_ventilation.services import (
+            _loaded_coordinators,
+            _unit_for_device,
+        )
+
+        coordinators = _loaded_coordinators(hass)
+        assert _unit_for_device(foreign_device, coordinators) is None
+        assert _unit_for_device(non_meltem_on_entry, coordinators) is None
+
+        orphan = cast(
+            dr.DeviceEntry,
+            SimpleNamespace(config_entry_id=None, identifiers={(DOMAIN, "unit_1")}),
+        )
+        assert _unit_for_device(orphan, coordinators) is None
+
+        saved_runtime = entry.runtime_data
+        delattr(entry, "runtime_data")
+        try:
+            assert _loaded_coordinators(hass) == {}
+        finally:
+            entry.runtime_data = saved_runtime
         assert await hass.config_entries.async_unload(entry.entry_id)

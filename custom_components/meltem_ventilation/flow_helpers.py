@@ -288,7 +288,9 @@ def stored_unit_probe(room: Mapping[str, Any]) -> UnitProbeResult:
     return UnitProbeResult(
         profile="",
         preview=None,
-        product_id=product_id if isinstance(product_id, int) else None,
+        product_id=(
+            product_id if isinstance(product_id, int) and not isinstance(product_id, bool) else None
+        ),
         app_setup_code=setup_code if isinstance(setup_code, str) else None,
     )
 
@@ -364,6 +366,7 @@ def match_existing_rooms(
 ) -> dict[int, dict[str, Any]]:
     """Match discovered unit addresses to existing rooms by setup code, then address."""
 
+    slave_list = list(slaves)
     probe_results = probe_results_by_slave or {}
     existing = existing_rooms_by_slave or {}
     stored_codes = Counter(
@@ -373,7 +376,7 @@ def match_existing_rooms(
     )
     probed_codes = Counter(
         result.app_setup_code
-        for slave in slaves
+        for slave in slave_list
         if (result := probe_results.get(slave)) is not None and result.app_setup_code is not None
     )
     by_code = {
@@ -384,14 +387,14 @@ def match_existing_rooms(
 
     matched: dict[int, dict[str, Any]] = {}
     claimed: set[int] = set()
-    for slave in slaves:
+    for slave in slave_list:
         result = probe_results.get(slave)
         code = result.app_setup_code if result is not None else None
         if code is not None and probed_codes[code] == 1 and code in by_code:
             old_slave, room = by_code[code]
             matched[slave] = {**room, CONF_SLAVE: slave}
             claimed.add(old_slave)
-    for slave in slaves:
+    for slave in slave_list:
         if slave not in matched and slave not in claimed:
             if (same_slave := existing.get(slave)) is not None:
                 matched[slave] = {**same_slave, CONF_SLAVE: slave}
@@ -421,10 +424,13 @@ def build_rooms_from_profiles(
     }
     used_room_keys: set[str] = set()
     # A unit matched to an existing room keeps that room's key, wherever its
-    # address now sorts; a new unit must not take it first.
+    # address now sorts; a new unit must not take any existing room's key,
+    # including unmatched subentries awaiting removal confirmation.
     reserved_room_keys = {
-        str(room["key"]) for room in matched_rooms.values() if room.get("key") is not None
-    }
+        str(room["key"])
+        for room in (existing_rooms_by_slave or {}).values()
+        if room.get("key") is not None
+    } | {str(room["key"]) for room in matched_rooms.values() if room.get("key") is not None}
     # Kept units keep their names, so a new unit must not reuse one.
     used_names = {
         str(matched_rooms[slave]["name"])
@@ -568,6 +574,7 @@ async def async_discover_units(
             endpoint,
             start=DEFAULT_SCAN_SLAVE_START,
             end=DEFAULT_SCAN_SLAVE_END,
+            strict=True,
         )
 
         async def probe(slave: int) -> UnitProbeResult:

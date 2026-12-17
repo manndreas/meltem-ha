@@ -77,16 +77,24 @@ def room_config(subentry: ConfigSubentry) -> RoomConfig:
 
     data = subentry.data
     profile = str(data[CONF_PROFILE])
+    raw_product_id = data.get("product_id")
+    product_id = (
+        int(raw_product_id)
+        if raw_product_id is not None and not isinstance(raw_product_id, bool)
+        else None
+    )
+    raw_app_setup_code = data.get("app_setup_code")
+    app_setup_code = (
+        str(raw_app_setup_code).strip() or None if raw_app_setup_code is not None else None
+    )
     return RoomConfig(
         key=str(data[CONF_UNIT_KEY]),
         name=subentry.title,
         profile=profile,
         slave=int(data[CONF_SLAVE]),
         preview=data.get("preview"),
-        product_id=int(data["product_id"]) if data.get("product_id") is not None else None,
-        app_setup_code=(
-            str(data["app_setup_code"]) if data.get("app_setup_code") is not None else None
-        ),
+        product_id=product_id,
+        app_setup_code=app_setup_code,
         supported_entity_keys=frozenset(supported_entity_keys_for_profile(profile)),
         subentry_id=subentry.subentry_id,
         name_is_device_name=data.get(CONF_NAME_IS_DEVICE_NAME) is True,

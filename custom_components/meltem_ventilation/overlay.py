@@ -27,11 +27,12 @@ class OptimisticOverlay[T, C]:
         self,
         hass: HomeAssistant,
         ttl_seconds: float,
-        on_change: Callable[[], None],
+        on_change: Callable[[str], None],
         matches: Callable[[C, T], bool] = operator.eq,
         *,
         read_groups: tuple[str, ...],
         state_fn: Callable[[str], RoomState | None],
+        read_since_fn: Callable[[RoomState, tuple[ReadHealth, ...]], bool] | None = None,
     ) -> None:
         self._hass = hass
         self._ttl_seconds = ttl_seconds
@@ -39,6 +40,7 @@ class OptimisticOverlay[T, C]:
         self._matches = matches
         self._read_groups = read_groups
         self._state_fn = state_fn
+        self._read_since_fn = read_since_fn
         self._pending: dict[str, tuple[T, float]] = {}
         # Read health of each read group when the value was set. Reads and
         # writes share the gateway lock, so only a later read changes it.
@@ -62,13 +64,13 @@ class OptimisticOverlay[T, C]:
                 cancel_on_shutdown=True,
             ),
         )
-        self._on_change()
+        self._on_change(room_key)
 
-    def clear(self, room_key: str) -> None:
+    def clear(self, room_key: str, *, notify: bool = True) -> None:
         self._stop_expiry(room_key)
         self._baseline.pop(room_key, None)
-        if self._pending.pop(room_key, None) is not None:
-            self._on_change()
+        if self._pending.pop(room_key, None) is not None and notify:
+            self._on_change(room_key)
 
     def read_since_set(self, room_key: str, state: RoomState | None) -> bool:
         """Return whether a fresh read of ``read_groups`` arrived after ``set``."""
@@ -76,6 +78,8 @@ class OptimisticOverlay[T, C]:
         baseline = self._baseline.get(room_key)
         if state is None or baseline is None:
             return False
+        if self._read_since_fn is not None:
+            return self._read_since_fn(state, baseline)
         return any(
             read_since(state, group_key, group_baseline)
             for group_key, group_baseline in zip(self._read_groups, baseline, strict=True)
@@ -134,4 +138,4 @@ class OptimisticOverlay[T, C]:
         self._cancel_expiry.pop(room_key, None)
         self._baseline.pop(room_key, None)
         if self._pending.pop(room_key, None) is not None:
-            self._on_change()
+            self._on_change(room_key)

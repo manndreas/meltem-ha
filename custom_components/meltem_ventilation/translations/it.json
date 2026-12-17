@@ -129,7 +129,7 @@
     "step": {
       "init": {
         "title": "Configura Meltem Modbus",
-        "description": "Scegli se modificare la frequenza delle richieste o cercare nel gateway unità nuove, spostate o rimosse. Per modificare il profilo di una singola unità, usa Riconfigura su quell'unità.",
+        "description": "Scegli se modificare la frequenza delle richieste o cercare nel gateway unità nuove, spostate o rimosse. Per modificare il profilo di una singola unità, usa **Cambia profilo** su quell'unità.",
         "menu_options": {
           "edit_request_rate": "Modifica la frequenza delle richieste",
           "rescan_units": "Cerca nuove unità"

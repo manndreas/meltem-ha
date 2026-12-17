@@ -28,8 +28,9 @@ from .const import (
     GATEWAY_UTC_CLOCK_REFRESH_SECONDS,
     GATEWAY_UTC_CLOCK_STALE_SECONDS,
     OPTIONAL_READ_RETRY_SECONDS,
+    TRANSPORT_READ_RECOVERY_SECONDS,
 )
-from .modbus_helpers import MeltemModbusError
+from .modbus_helpers import MeltemModbusError, MeltemReadQuarantinedError
 from .models import CoordinatorClient, GatewayRfStatistics, RoomConfig
 from .new_units import NEW_UNIT_CHECK_FIRST_DELAY_SECONDS, NEW_UNIT_CHECK_SECONDS, NewUnitIssue
 
@@ -123,6 +124,7 @@ class OptionalGatewayRead[T]:
             self._next_due = time.monotonic() + self._first_read_delay
         else:
             self._disable_generation += 1
+            self._failures = 0
             if self._clear_on_disable:
                 self._value = None
                 self._read_at = None
@@ -158,17 +160,31 @@ class OptionalGatewayRead[T]:
         if not self.enabled or time.monotonic() < self._next_due:
             return False
         generation = self._disable_generation
-        self._task = self._hass.async_create_task(self._read(), f"Meltem gateway {self.name}")
+        task = self._hass.async_create_task(self._read(), f"Meltem gateway {self.name}")
+        self._task = task
         delay = self._refresh_seconds
+        attempted = True
         try:
-            self._value = value = await self._task
-            self._read_at = time.monotonic()
-            self._failures = 0
-            if self._on_value is not None:
-                self._on_value(value)
+            value = await task
+            if self._disable_generation == generation:
+                self._value = value
+                self._read_at = time.monotonic()
+                self._failures = 0
+                if self._on_value is not None:
+                    self._on_value(value)
         except asyncio.CancelledError:
             if self._disable_generation == generation:
                 raise
+            attempted = False
+        except MeltemReadQuarantinedError as err:
+            attempted = False
+            delay = TRANSPORT_READ_RECOVERY_SECONDS
+            _LOGGER.debug(
+                "Optional gateway %s read skipped while reads are paused, retrying in %.0f s: %s",
+                self.name,
+                delay,
+                err,
+            )
         except MeltemModbusError as err:
             self._failures = min(self._failures + 1, self._max_failures)
             delay = min(self._refresh_seconds, self._retry_seconds * 2 ** (self._failures - 1))
@@ -180,7 +196,7 @@ class OptionalGatewayRead[T]:
             if self.enabled and self._disable_generation != generation:
                 delay = self._first_read_delay
             self._next_due = time.monotonic() + delay
-        return True
+        return attempted
 
 
 class OnDemandReads:
@@ -322,8 +338,7 @@ class OnDemandReads:
             for (room_key, _key), read in self.room_reads.items()
             if (due := read.seconds_until_due()) is not None and due <= 0
         ]
-        if due_reads:
-            _, room_key, read = min(due_reads, key=lambda item: item[0])
+        for _, room_key, read in sorted(due_reads, key=lambda item: item[0]):
             if await read.async_read_if_due():
                 on_read()
                 return {room_key}

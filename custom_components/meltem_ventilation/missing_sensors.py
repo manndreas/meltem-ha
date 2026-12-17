@@ -53,17 +53,31 @@ class MissingSensorIssues:
             for sensor in placeholder_sensors(room)
         }
         prefix = f"missing_sensor_{self._entry_id}_"
+        other_prefixes = tuple(
+            f"missing_sensor_{other.entry_id}_"
+            for other in self._hass.config_entries.async_entries(DOMAIN)
+            if other.entry_id != self._entry_id and other.entry_id.startswith(f"{self._entry_id}_")
+        )
         registry = ir.async_get(self._hass)
         for (domain, issue_id), issue in tuple(registry.issues.items()):
             if domain != DOMAIN or not issue_id.startswith(prefix):
+                continue
+            if issue.config_entry_id is not None and issue.config_entry_id != self._entry_id:
+                continue
+            if (
+                isinstance(issue.data, dict)
+                and isinstance(data_entry_id := issue.data.get("entry_id"), str)
+                and data_entry_id != self._entry_id
+            ):
+                continue
+            if other_prefixes and issue_id.startswith(other_prefixes):
                 continue
             if (key := expected.get(issue_id)) is None:
                 ir.async_delete_issue(self._hass, DOMAIN, issue_id)
             elif issue.active:
                 self._raised.add(key)
                 self._missing_reads[key] = MISSING_SENSOR_ISSUE_AFTER_READS
-                if not issue.is_fixable:
-                    self._create_issue(rooms_by_key[key[0]], key[1])
+                self._create_issue(rooms_by_key[key[0]], key[1])
 
     def record(self, room: RoomConfig, outcome: ReadJobOutcome) -> None:
         """Count placeholder readings and raise or clear the matching issues."""
@@ -72,20 +86,20 @@ class MissingSensorIssues:
         for sensor in outcome.sensor_values & PROFILE_SENSORS:
             key = (room.key, sensor)
             self._missing_reads.pop(key, None)
-            if key in self._raised:
-                self._raised.discard(key)
-                ir.async_delete_issue(self._hass, DOMAIN, self._issue_id(key))
+            self._raised.discard(key)
+            issue_id = self._issue_id(key)
+            if registry.async_get_issue(DOMAIN, issue_id) is not None:
+                ir.async_delete_issue(self._hass, DOMAIN, issue_id)
         for sensor in outcome.missing_sensor_values & PROFILE_SENSORS:
             key = (room.key, sensor)
-            if (
-                key in self._raised
-                and registry.async_get_issue(DOMAIN, self._issue_id(key)) is None
-            ):
+            if key in self._raised:
+                if registry.async_get_issue(DOMAIN, self._issue_id(key)) is not None:
+                    continue
                 # Cleared externally (e.g. a repair flow finished without removing the sensor).
                 self._raised.discard(key)
                 self._missing_reads[key] = 0
             count = self._missing_reads[key] = self._missing_reads.get(key, 0) + 1
-            if count >= MISSING_SENSOR_ISSUE_AFTER_READS and key not in self._raised:
+            if count >= MISSING_SENSOR_ISSUE_AFTER_READS:
                 self._raised.add(key)
                 self._create_issue(room, sensor)
 

@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from modbus_connection import ModbusError
+from modbus_connection import ModbusConnectionError, ModbusError
 
 from tools._link import ModbusReader, elapsed_ms, open_link, parse_register_range, run, tool_parser
 
@@ -95,7 +95,12 @@ def parse_args() -> argparse.Namespace:
         default=0.0,
         help="Seconds from the start of one round to the start of the next.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be >= 1")
+    if args.interval < 0:
+        parser.error("--interval must be >= 0")
+    return args
 
 
 def build_requests(args: argparse.Namespace) -> list[Request]:
@@ -112,7 +117,7 @@ def build_requests(args: argparse.Namespace) -> list[Request]:
 async def main() -> int:
     args = parse_args()
     requests = build_requests(args)
-    tallies = {request.label: Tally() for request in requests}
+    tallies = [Tally() for _ in requests]
 
     async with open_link(args.port) as link:
         unit = link.for_unit(args.slave)
@@ -120,11 +125,12 @@ async def main() -> int:
             round_start = time.monotonic()
             if args.rounds > 1:
                 print(f"round {round_number}/{args.rounds}")
-            for request in requests:
-                tally = tallies[request.label]
+            for request, tally in zip(requests, tallies, strict=True):
                 start = time.perf_counter()
                 try:
                     result: object = await request.send(unit)
+                except ModbusConnectionError:
+                    raise
                 except ModbusError as err:
                     result = f"{type(err).__name__}: {err}"
                     tally.errors[type(err).__name__] += 1
@@ -140,13 +146,13 @@ async def main() -> int:
 
     print()
     print("summary:")
-    for label, tally in tallies.items():
+    for request, tally in zip(requests, tallies, strict=True):
         errors = " ".join(f"{name}={count}" for name, count in tally.errors.items())
         print(
-            f"  {label:<14} ok={tally.ok}/{args.rounds}  "
+            f"  {request.label:<14} ok={tally.ok}/{args.rounds}  "
             f"total={tally.total_ms:.1f} ms  {errors}".rstrip()
         )
-    return 1 if any(tally.errors for tally in tallies.values()) else 0
+    return 1 if any(tally.errors for tally in tallies) else 0
 
 
 if __name__ == "__main__":

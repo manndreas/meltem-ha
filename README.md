@@ -122,7 +122,7 @@ units.
 - **Add unit** on the integration page adds a unit that was paired in the
   Meltem app after the initial setup. Home Assistant shows a repair notice when
   the gateway reports such a unit.
-- **Reconfigure** on a unit changes its profile. The integration reloads
+- **Change profile** on a unit changes its profile. The integration reloads
   afterwards.
 - Deleting a unit removes its device and entities. A later **Scan for new
   units** adds it again if the gateway still reports it.

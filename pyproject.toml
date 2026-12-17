@@ -1,6 +1,6 @@
 [project]
 name = "meltem-modbus"
-version = "6.0.1"
+version = "6.0.2"
 requires-python = ">=3.14"
 
 [tool.pytest.ini_options]

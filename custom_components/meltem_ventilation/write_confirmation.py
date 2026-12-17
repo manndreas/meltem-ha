@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import time
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
+from datetime import datetime
 
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
@@ -14,6 +16,7 @@ from .const import (
     OPERATION_MODE_MANUAL,
     OPERATION_MODE_OFF,
     OPERATION_MODE_UNBALANCED,
+    PRESET_MODE_INACTIVE,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
 )
@@ -58,13 +61,27 @@ def write_group(write_key: str) -> str:
     raise ValueError(f"Unknown write confirmation key: {write_key}")
 
 
+def _age_seconds(
+    confirmation: WriteConfirmation,
+    *,
+    now: datetime | None = None,
+    now_monotonic: float | None = None,
+) -> float:
+    """Return the write age, preferring the monotonic clock when available."""
+
+    if confirmation.started_monotonic is not None:
+        current = time.monotonic() if now_monotonic is None else now_monotonic
+        return current - confirmation.started_monotonic
+    current_wall = dt_util.utcnow() if now is None else now
+    return (current_wall - confirmation.started_at).total_seconds()
+
+
 def confirmation_status(confirmation: WriteConfirmation) -> WriteStatus:
     """Return the status, treating a write that stays pending too long as unconfirmed."""
 
     if (
         confirmation.status == "pending"
-        and (dt_util.utcnow() - confirmation.started_at).total_seconds()
-        > WRITE_CONFIRMATION_TIMEOUT_SECONDS
+        and _age_seconds(confirmation) > WRITE_CONFIRMATION_TIMEOUT_SECONDS
     ):
         return "unconfirmed"
     return confirmation.status
@@ -98,19 +115,29 @@ class WriteConfirmations:
             expected_value=expected_value,
             started_at=dt_util.utcnow(),
             baseline=baseline,
+            started_monotonic=time.monotonic(),
         )
 
-    def supersede(self, room_key: str, write_key: str) -> tuple[str, ...]:
-        """Finish earlier base-mode writes replaced by an accepted command."""
+    def supersede(
+        self,
+        room_key: str,
+        write_key: str,
+        *,
+        extra_keys: Iterable[str] = (),
+    ) -> tuple[str, ...]:
+        """Finish earlier writes replaced by an accepted command."""
 
-        if write_key not in _BASE_MODE_WRITES:
+        replaceable = (
+            _BASE_MODE_WRITES if write_key in _BASE_MODE_WRITES else frozenset[str]()
+        ) | frozenset(extra_keys)
+        if not replaceable:
             return ()
         superseded: list[str] = []
         confirmations = self.by_room.get(room_key, {})
         for previous_key, confirmation in confirmations.items():
             if (
                 previous_key != write_key
-                and previous_key in _BASE_MODE_WRITES
+                and previous_key in replaceable
                 and confirmation.status not in _FINAL_STATUSES
             ):
                 confirmations[previous_key] = replace(confirmation, status="superseded")
@@ -165,11 +192,10 @@ class WriteConfirmations:
     ) -> tuple[RoomState, bool]:
         """Return the state and whether register 41121 must be read to confirm a write."""
 
-        if (
-            not group_fresh(state, "flow_control")
-            or state.intensive_active
-            or state.operation_mode not in (OPERATION_MODE_MANUAL, OPERATION_MODE_OFF)
-        ):
+        if not group_fresh(state, "flow_control") or state.intensive_active:
+            return state, False
+        if state.operation_mode != OPERATION_MODE_MANUAL:
+            self._balanced_flow_converged.discard(room_key)
             return state, False
 
         if not self.needs_confirmation(room_key, "airflow_levels"):
@@ -201,6 +227,8 @@ class WriteConfirmations:
             self._balanced_flow_converged.discard(room_key)
             return state, False
 
+        if state.preset_mode is not None:
+            return state, False
         return state, True
 
     def _has_recent_write(self, room_key: str, write_key: str) -> bool:
@@ -258,6 +286,7 @@ class WriteConfirmations:
 
         changed = False
         now = dt_util.utcnow()
+        now_monotonic = time.monotonic()
         for room_key, confirmations in self.by_room.items():
             state = states.get(room_key)
             if state is None:
@@ -265,7 +294,11 @@ class WriteConfirmations:
             for write_key, confirmation in tuple(confirmations.items()):
                 checked = _checked_confirmation(state, write_key, confirmation)
                 if checked is not None:
-                    if checked.status in _UNHEALTHY_STATUSES and not confirmation.issue_counted:
+                    if (
+                        checked.status in _UNHEALTHY_STATUSES
+                        and not confirmation.issue_counted
+                        and _recent(confirmation, now=now, now_monotonic=now_monotonic)
+                    ):
                         checked = replace(checked, issue_counted=True)
                         if self._on_issue:
                             self._on_issue(room_key, write_key, checked.status)
@@ -275,7 +308,7 @@ class WriteConfirmations:
                 if (
                     confirmation.status == "pending"
                     and not confirmation.issue_counted
-                    and (now - confirmation.started_at).total_seconds()
+                    and _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
                     > WRITE_CONFIRMATION_TIMEOUT_SECONDS
                 ):
                     confirmation = replace(confirmation, issue_counted=True)
@@ -325,9 +358,16 @@ class WriteConfirmations:
         }
 
 
-def _recent(confirmation: WriteConfirmation) -> bool:
-    age = (dt_util.utcnow() - confirmation.started_at).total_seconds()
-    return age <= WRITE_HEALTH_RETENTION_SECONDS
+def _recent(
+    confirmation: WriteConfirmation,
+    *,
+    now: datetime | None = None,
+    now_monotonic: float | None = None,
+) -> bool:
+    return (
+        _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
+        <= WRITE_HEALTH_RETENTION_SECONDS
+    )
 
 
 def _flow_reached_readback(state: RoomState, previous_state: RoomState, readback: int) -> bool:
@@ -398,7 +438,11 @@ def _checked_confirmation(
 
 def _readback_value(state: RoomState, write_key: str) -> WriteValue | None:
     if write_key == "airflow_levels":
-        if state.operation_mode in (OPERATION_MODE_MANUAL, OPERATION_MODE_OFF):
+        if state.operation_mode == OPERATION_MODE_OFF:
+            return 0, 0
+        if state.operation_mode == OPERATION_MODE_MANUAL:
+            if state.preset_mode is not None:
+                return None
             readback = state.balanced_target_readback
             return (readback, readback) if readback is not None else None
         if state.operation_mode != OPERATION_MODE_UNBALANCED:
@@ -410,7 +454,9 @@ def _readback_value(state: RoomState, write_key: str) -> WriteValue | None:
     if write_key == "operation_mode":
         return state.operation_mode
     if write_key == "preset_mode":
-        return state.preset_mode
+        if state.preset_mode is not None:
+            return state.preset_mode
+        return PRESET_MODE_INACTIVE if state.operation_mode is not None else None
     if write_key == "intensive":
         return state.intensive_active
     if write_key.startswith(CONTROL_SETTING_WRITE_PREFIX):

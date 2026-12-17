@@ -50,8 +50,8 @@ class NewUnitIssue:
             for item in placeholders.get("addresses", "").split(",")
             if (part := item.strip()).isdigit()
         ]
-        self._reported = tuple(sorted(set(reported)))
-        self.update(self._reported, configured)
+        self._reported = tuple(sorted(set(reported))) or None
+        self.update(reported, configured)
 
     def update(self, reported: Iterable[int], configured: Iterable[int]) -> None:
         """Raise, update, or clear the issue for the latest unit list of the gateway."""

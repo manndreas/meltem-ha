@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
     CO2_PROFILES,
+    DIRECT_OPERATION_MODES,
     HUMIDITY_PROFILES,
     OPERATION_MODE_AUTOMATIC,
     OPERATION_MODE_CO2_CONTROL,
@@ -76,7 +77,9 @@ class MeltemOperationModeSelect(MeltemEntity, SelectEntity):
         if operation_mode is None or operation_mode in self._attr_options:
             return operation_mode
         # Any manual airflow state means no sensor control is running.
-        return OPERATION_MODE_INACTIVE
+        if operation_mode in DIRECT_OPERATION_MODES:
+            return OPERATION_MODE_INACTIVE
+        return None
 
     async def async_select_option(self, option: str) -> None:
         await self.coordinator.async_set_operation_mode(self.room.key, option)
@@ -94,7 +97,7 @@ class MeltemPresetModeSelect(MeltemEntity, SelectEntity):
     @property
     def current_option(self) -> str | None:
         optimistic = self.coordinator.optimistic_preset_mode(self.room.key)
-        if optimistic is not None:
+        if optimistic is not None and optimistic in self._attr_options:
             return optimistic
         if not self.coordinator.read_group_fresh(self.room.key, "flow_control"):
             return None

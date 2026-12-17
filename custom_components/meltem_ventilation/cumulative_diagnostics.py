@@ -10,6 +10,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .device.transport import RequestOutcome
@@ -35,6 +36,7 @@ class CumulativeDiagnostics:
         self._store = store
         self._last_save_scheduled_at: float | None = None
         self._save_pending = False
+        self._closed = False
         self._reset_listeners: dict[object, Callable[[], None]] = {}
         data = stored if isinstance(stored, Mapping) else {}
         self._period_started_at = self._valid_timestamp(data.get("period_started_at"))
@@ -42,7 +44,6 @@ class CumulativeDiagnostics:
         transport = data.get("transport")
         if not isinstance(transport, Mapping):
             transport = {}
-        self._request_attempts = _count(transport.get("request_attempts"))
         stored_failures = transport.get("request_failures")
         if not isinstance(stored_failures, Mapping):
             stored_failures = {}
@@ -50,6 +51,10 @@ class CumulativeDiagnostics:
             category: _count(stored_failures.get(category))
             for category in REQUEST_FAILURE_CATEGORIES
         }
+        self._request_attempts = max(
+            _count(transport.get("request_attempts")),
+            sum(self._request_failures.values()),
+        )
         self._link_recycles = _count(transport.get("link_recycles"))
         self._read_failures = _nested_counters(data.get("read_failures"))
         self._write_issues = _nested_counters(data.get("write_issues"), depth=3)
@@ -120,6 +125,8 @@ class CumulativeDiagnostics:
     def record_request(self, outcome: RequestOutcome) -> None:
         """Record one completed transport attempt, including retries."""
 
+        if self._closed:
+            return
         self._request_attempts += 1
         if outcome != "success":
             category = outcome if outcome in self._request_failures else "other"
@@ -129,18 +136,24 @@ class CumulativeDiagnostics:
     def record_link_recycle(self) -> None:
         """Record one forced transport-link recycle."""
 
+        if self._closed:
+            return
         self._link_recycles += 1
         self._schedule_save()
 
     def record_read_failure(self, room_key: str, group_key: str) -> None:
         """Record one failed room read group after its retry policy completed."""
 
+        if self._closed:
+            return
         self._increment_nested(self._read_failures, room_key, group_key)
         self._schedule_save()
 
     def record_write_issue(self, room_key: str, write_key: str, status: str) -> None:
         """Record one first-seen problematic command outcome."""
 
+        if self._closed:
+            return
         category = WRITE_ISSUE_CATEGORIES.get(status)
         if category is None:
             return
@@ -166,7 +179,9 @@ class CumulativeDiagnostics:
         attributes: dict[str, object] = {"period_started_at": self._period_started_at}
         if key in ("gateway_modbus_attempts_total", "gateway_modbus_failures_total"):
             attributes["failures_by_category"] = dict(self._request_failures)
-            attributes["successful_attempts"] = self._request_attempts - self.request_failures
+            attributes["successful_attempts"] = max(
+                0, self._request_attempts - self.request_failures
+            )
         elif key == "gateway_failed_read_groups_total":
             attributes["by_room_and_group"] = _copy_nested(self._read_failures)
         elif key == "gateway_write_issues_total":
@@ -182,7 +197,7 @@ class CumulativeDiagnostics:
                 "request_attempts": self._request_attempts,
                 "request_failures": self.request_failures,
                 "request_failures_by_category": dict(self._request_failures),
-                "successful_attempts": self._request_attempts - self.request_failures,
+                "successful_attempts": max(0, self._request_attempts - self.request_failures),
                 "link_recycles": self._link_recycles,
             },
             "read_failures": _copy_nested(self._read_failures),
@@ -200,26 +215,35 @@ class CumulativeDiagnostics:
 
         return remove
 
+    def close(self) -> None:
+        """Stop accepting late updates or scheduling delayed saves after unload."""
+
+        self._closed = True
+
     async def async_reset(self) -> None:
         """Clear all cumulative counters, start a new period, and persist immediately."""
 
-        self._period_started_at = datetime.now(UTC).isoformat()
+        self._period_started_at = dt_util.utcnow().isoformat()
         self._request_attempts = 0
         self._request_failures = dict.fromkeys(REQUEST_FAILURE_CATEGORIES, 0)
         self._link_recycles = 0
         self._read_failures = {}
         self._write_issues = {}
-        await self.async_flush()
-        for listener in tuple(self._reset_listeners.values()):
-            listener()
+        try:
+            await self.async_flush()
+        finally:
+            for listener in tuple(self._reset_listeners.values()):
+                listener()
 
     async def async_flush(self) -> None:
         """Persist the latest snapshot during config-entry unload."""
 
-        await self._store.async_save(self._stored_data())
         self._last_save_scheduled_at = time.monotonic()
+        await self._store.async_save(self._stored_data())
 
     def _schedule_save(self) -> None:
+        if self._closed:
+            return
         now = time.monotonic()
         if (
             self._save_pending
@@ -266,7 +290,7 @@ class CumulativeDiagnostics:
             else:
                 if parsed.tzinfo is not None:
                     return parsed.astimezone(UTC).isoformat()
-        return datetime.now(UTC).isoformat()
+        return dt_util.utcnow().isoformat()
 
 
 def _count(value: object) -> int:

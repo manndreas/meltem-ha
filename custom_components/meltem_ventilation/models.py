@@ -148,6 +148,8 @@ class WriteConfirmation:
     # Read health of the confirming group when the write was accepted. Only a
     # later read changes it, so the order does not depend on the wall clock.
     baseline: ReadHealth = EMPTY_READ_HEALTH
+    # ``time.monotonic()`` when the write was recorded; ages it across wall-clock jumps.
+    started_monotonic: float | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -209,7 +211,10 @@ class RoomState:
     def read_health_for(self, group_key: str) -> ReadHealth:
         """Return the last recorded health for one read group."""
 
-        return dict(self.group_read_health).get(group_key, EMPTY_READ_HEALTH)
+        for key, health in self.group_read_health:
+            if key == group_key:
+                return health
+        return EMPTY_READ_HEALTH
 
     def with_read_health(self, group_key: str, health: ReadHealth) -> RoomState:
         """Return a copy with one group's health replaced."""
@@ -218,10 +223,21 @@ class RoomState:
         return replace(self, group_read_health=tuple(sorted(group_health.items())))
 
 
+# Bridge-local 401xx fields come from the gateway even when the unit itself has
+# never answered over RF, so they do not count as real unit data.
+_NON_UNIT_DATA_FIELDS: frozenset[str] = frozenset(
+    {
+        "group_read_health",
+        "mode_status_raw",
+        "rf_comm_status",
+        "device_fault",
+        "value_error_status",
+        "rf_last_seen_age_seconds",
+        "rf_signal_strength",
+    }
+)
 _ROOM_VALUE_FIELDS: tuple[str, ...] = tuple(
-    item.name
-    for item in fields(RoomState)
-    if item.name not in {"group_read_health", "mode_status_raw"}
+    item.name for item in fields(RoomState) if item.name not in _NON_UNIT_DATA_FIELDS
 )
 EMPTY_ROOM_STATE = RoomState()
 
@@ -322,6 +338,8 @@ class CoordinatorClient(Protocol):
     ) -> int: ...
 
     def seconds_since_successful_read(self, slave: int) -> float | None: ...
+
+    def read_quarantined(self, slave: int) -> bool: ...
 
     def transport_diagnostics(self) -> dict[str, float | int | None]: ...
 

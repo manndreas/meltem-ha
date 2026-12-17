@@ -136,6 +136,7 @@ def test_absolute_and_relative_hostnames_have_distinct_endpoints() -> None:
     [
         "",
         " ",
+        ".",
         "socket://bridge:5020",
         "bridge/path",
         "bad host",
@@ -143,11 +144,37 @@ def test_absolute_and_relative_hostnames_have_distinct_endpoints() -> None:
         "bridge..",
         "-bridge",
         "fe80::1%bad@host",
+        "192.168.1.999",
+        "999.999.999.999",
+        "192.168.1.1.",
+        "12345",
+        "[example.com]",
+        "[192.168.1.1]",
     ],
 )
 def test_invalid_network_host_is_rejected(host: str) -> None:
     with pytest.raises(ValueError, match="hostname or IP"):
         RtuTcpGatewayConnection(host)
+
+
+@pytest.mark.parametrize("host", ["bridge", "esp-01", "bridge."])
+def test_single_label_lan_hostnames_are_accepted(host: str) -> None:
+    connection = RtuTcpGatewayConnection(host)
+
+    assert connection.host == host
+
+
+@pytest.mark.parametrize("port", ["", "   ", "socket://bridge:5020", "tcp://bridge:502"])
+def test_invalid_serial_device_path_is_rejected(port: str) -> None:
+    with pytest.raises(ValueError, match="Serial device path"):
+        SerialGatewayConnection(port)
+
+
+def test_serial_device_path_is_trimmed() -> None:
+    connection = SerialGatewayConnection(" /dev/ttyACM0 ")
+
+    assert connection.port == "/dev/ttyACM0"
+    assert connection.unique_id == "/dev/ttyACM0"
 
 
 @pytest.mark.parametrize("port", [0, -1, 65536, True, "5020"])

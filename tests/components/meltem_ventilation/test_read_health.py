@@ -298,3 +298,33 @@ def test_unsupported_optional_group_does_not_flag_data_health_stale() -> None:
         read_health.data_health_stale(timed_out_state, writes_unhealthy=False, has_writes=False)
         is True
     )
+
+
+def test_record_read_failures_marks_transport_errors_as_timed_out() -> None:
+    state = RoomState()
+    rf_plan = RefreshPlan.only(refresh_rf_diagnostics=True)
+    status_plan = RefreshPlan.only(refresh_status=True)
+
+    state = read_health.record_read_failures(state, _ROOM, status_plan, RuntimeError("link lost"))
+    assert state.read_health_for("status").last_error_timed_out is True
+    assert read_health.group_stale(state, "status") is None
+
+    for _ in range(READ_FAILURE_THRESHOLD):
+        state = read_health.record_read_failures(state, _ROOM, rf_plan, RuntimeError("link lost"))
+    assert state.read_health_for("rf_signal").last_error_timed_out is True
+    assert read_health.group_stale(state, "rf_signal") is True
+
+
+def test_mode_read_since_detects_new_monotonic_read_at_same_wall_clock() -> None:
+    baseline = ReadHealth(
+        last_attempt=_NOW, last_successful_read=_NOW, last_success_monotonic=100.0
+    )
+    later = ReadHealth(last_attempt=_NOW, last_successful_read=_NOW, last_success_monotonic=110.0)
+    assert not read_health.mode_read_since(
+        RoomState().with_read_health("flow_control", baseline), baseline
+    )
+    assert read_health.mode_read_since(
+        RoomState().with_read_health("flow_control", later), baseline
+    )
+    assert read_health.read_group_for_entity("supply_air_flow") == "flow"
+    assert read_health.read_group_for_entity("unknown_entity") is None

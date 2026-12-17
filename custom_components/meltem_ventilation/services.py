@@ -224,11 +224,21 @@ def _validate_airflow_range(
         )
 
 
-def _distribute_airflow(total: int, count: int) -> list[int]:
-    """Split ``total`` across ``count`` units so their integer sum equals ``total``."""
+def _distribute_airflow(total: int, capacities: list[int]) -> list[int]:
+    """Split ``total`` across units so their integer sum equals ``total``.
 
+    Any remainder m³/h is assigned to higher-capacity units first (preserving
+    input order on ties) so mixed M-WRG-S / M-WRG-II groups do not depend on
+    selection order.
+    """
+
+    count = len(capacities)
     base, remainder = divmod(total, count)
-    return [base + (1 if index < remainder else 0) for index in range(count)]
+    flows = [base] * count
+    order = sorted(range(count), key=lambda index: (-capacities[index], index))
+    for index in order[:remainder]:
+        flows[index] += 1
+    return flows
 
 
 async def _async_handle_set_airflow(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -264,7 +274,7 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
             _validate_airflow_range(unit, airflow, minimum=1)
         state = unit.coordinator.safe_data.get(unit.room.key, EMPTY_ROOM_STATE)
         if (
-            unit.coordinator.read_group_fresh(unit.room.key, "status")
+            unit.coordinator.read_group_available(unit.room.key, "status")
             and state.frost_protection_active is True
         ):
             raise ServiceValidationError(
@@ -275,8 +285,12 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
 
     if balance_airflow:
         total_flow = max(len(supply_units), len(extract_units)) * airflow
-        supply_flows = _distribute_airflow(total_flow, len(supply_units))
-        extract_flows = _distribute_airflow(total_flow, len(extract_units))
+        supply_flows = _distribute_airflow(
+            total_flow, [profile_max_airflow(unit.room.profile) for unit in supply_units]
+        )
+        extract_flows = _distribute_airflow(
+            total_flow, [profile_max_airflow(unit.room.profile) for unit in extract_units]
+        )
     else:
         supply_flows = [airflow] * len(supply_units)
         extract_flows = [airflow] * len(extract_units)

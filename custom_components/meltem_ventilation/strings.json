@@ -129,7 +129,7 @@
     "step": {
       "init": {
         "title": "Configure Meltem Modbus",
-        "description": "Choose whether to change the request rate or to scan the gateway for new, moved, or removed units. To change the profile of a single unit, use Reconfigure on that unit.",
+        "description": "Choose whether to change the request rate or to scan the gateway for new, moved, or removed units. To change the profile of a single unit, use **Change profile** on that unit.",
         "menu_options": {
           "edit_request_rate": "Change request rate",
           "rescan_units": "Scan for new units"

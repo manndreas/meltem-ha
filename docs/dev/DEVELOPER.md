@@ -73,8 +73,8 @@ that room only.
 
 Absolute humidity is computed only when the matching temperature and humidity
 arrive in the same room read; a partial or invalid pair clears the derived
-value instead of combining fresh and stale inputs. On the same `-F` and `-FC`
-profiles, `environment.py` also derives `dehumidification_possible`
+value instead of combining fresh and stale inputs. On the same `-F`, `-FC`, and
+`O/VOC-AUL` profiles, `environment.py` also derives `dehumidification_possible`
 (`supply < extract` absolute humidity), `heat_recovery_efficiency`, and
 default-disabled `heat_recovery_power` and `heat_loss_power` (`0.34 Wh/(m³·K)`
 sensible heating recovery and remaining ventilation heat loss; `heat_loss_power`
@@ -155,7 +155,8 @@ The gateway MAC (`41012..41014`) is read once after the initial coordinator
 refresh, through the shared coordinator lock and transport policy; failure is
 best-effort and leaves the gateway device without that connection. Gateway
 uptime (`41019..41020`, low-word-first U32 seconds), UTC clock
-(`41015..41016`), registered-device count (`43901`), and RF statistics
+(`41015..41016`, rejecting both unset `0` and `0xFFFFFFFF` as unknown),
+registered-device count (`43901`), and RF statistics
 (`42100..42105`) use optional 60-second reads on gateway unit `1` through the
 same lock and policy. Their errors are isolated from room availability/backoff
 counters. Cached observations expire after 180 seconds. Uptime, clock, and RF
@@ -566,7 +567,11 @@ alone is not a healthy reading. Existing confirmed failures and stale values
 continue to flag a problem during startup.
 
 Read-only entities are available only while their own group's last successful
-read is fresh. Airflow uses a 30-second freshness limit; other groups use three
+read is fresh. Bridge-local `401xx` RF diagnostic entities (`rf_last_seen`,
+`rf_signal`, `device_fault`, `value_error`) stay available while their
+gateway-side read group is fresh even during unit RF outages, and
+`modbus_slave_id` stays available as static configuration. Airflow uses a
+30-second freshness limit; other groups use three
 times their polling interval. Control entities (fans, selects, the intensive
 switch) stay available while the unit answers and report `unknown` values
 instead, so a command can still be sent. The `data_health` diagnostic binary
@@ -591,7 +596,9 @@ pending value. Failed, mismatched, or unconfirmed writes flag `data_health` for
 An accepted airflow, operating-mode, or quick-mode command marks earlier
 unsettled commands of the other two kinds as `superseded` and clears their
 pending displays. This outcome is final and does not flag `data_health`.
-Failed replacements do not supersede earlier commands. Intensive and control
+Failed replacements do not supersede earlier commands. Accepted
+intensive-clearing writes (`preset_mode`, `level == 0`, `OPERATION_MODE_OFF`)
+also supersede open `intensive` confirmations; other intensive and control
 setting writes remain independent.
 
 Cancellation while sending is different from a definite failure: the device
@@ -624,8 +631,10 @@ refused fan changes after the system clock was set back, until it caught up
 again. The freshness limits of the read groups use the monotonic clock as well
 (`ReadHealth.last_success_monotonic`, `read_health.read_too_old`), so a forward
 jump, such as the first NTP sync of a host without a real-time clock, does not
-make every group stale until its next read. Wall-clock times are still used for
-the confirmation timeout, the health retention, and the displayed times.
+make every group stale until its next read. Write confirmation timeouts and
+health retention likewise prefer the monotonic clock (`started_monotonic`,
+`completed_monotonic`), falling back to wall-clock timestamps only when
+monotonic timestamps are absent; wall-clock times remain for displayed times.
 
 `MeltemModbusClient.read_room` returns the new state together with a
 `ReadJobOutcome`: the groups it attempted and recorded, their errors, whether
@@ -894,8 +903,9 @@ only now and then.
 
 A read job changes the state of one unit only, so the listener update after it
 skips the entities of every other unit (`coordinator.room_updated`); gateway
-entities always update. An update after a failed coordinator update, and
-updates from overlays and write outcomes, still reach every entity. Diagnostics
+entities always update. Single-room write and overlay updates likewise notify
+only the affected unit and gateway entities (`_notify_room_updated`), while an
+update after a failed coordinator refresh still reaches every entity. Diagnostics
 that age without a read, such as connectivity and the last Modbus answer, share
 one 10-second timer (`async_add_diagnostic_listener`) instead of one per
 entity.
@@ -1004,7 +1014,7 @@ unit's initial name, its unique ID is the Modbus address, and its data holds
 the room key, address, profile, and the identity values of the setup probe.
 Home Assistant shows each unit as its own entry under the gateway, with
 **Add unit** (`subentry_flow.MeltemUnitSubentryFlow.async_step_user`) and
-**Reconfigure** for the profile (`async_step_reconfigure`). The options flow
+**Change profile** (`async_step_reconfigure`). The options flow
 (`options_flow.py`) keeps the request rate and **Scan for new units**, which adds, updates, and removes unit subentries in one
 step. Before it removes units the gateway no longer reports, the
 `confirm_remove` step names them; closing the dialog keeps them. Deleting a

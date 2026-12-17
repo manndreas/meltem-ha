@@ -35,11 +35,13 @@ def _resolve_missing_sensor_target(
     entry_id = str(data["entry_id"]) if data and isinstance(data.get("entry_id"), str) else None
     if entry_id is None and issue is not None:
         entry_id = issue.config_entry_id
-    entries = (
-        [entry]
-        if entry_id is not None and (entry := hass.config_entries.async_get_entry(entry_id))
-        else hass.config_entries.async_entries(DOMAIN)
-    )
+    if entry_id is not None:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None:
+            return None
+        entries = [entry]
+    else:
+        entries = hass.config_entries.async_entries(DOMAIN)
     room_key = str(data["room_key"]) if data and isinstance(data.get("room_key"), str) else None
     for candidate in entries:
         prefix = f"{_MISSING_SENSOR_PREFIX}{candidate.entry_id}_"
@@ -49,7 +51,7 @@ def _resolve_missing_sensor_target(
         for subentry in unit_subentries(candidate):
             unit_key = str(subentry.data[CONF_UNIT_KEY])
             valid_remainders = {f"{unit_key}_{sensor}" for sensor in PROFILE_SENSORS}
-            if room_key == unit_key or (room_key is None and remainder in valid_remainders):
+            if remainder in valid_remainders and (room_key is None or room_key == unit_key):
                 return candidate, subentry
     return None
 
@@ -75,6 +77,7 @@ class MissingSensorRepairFlow(RepairsFlow):
 
         target = _resolve_missing_sensor_target(self.hass, self.issue_id, self._issue_data)
         if target is None:
+            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
             return self.async_abort(reason="unknown_unit")
         entry, subentry = target
         current_profile = str(subentry.data[CONF_PROFILE])
@@ -123,6 +126,7 @@ class MissingSensorRepairFlow(RepairsFlow):
                 return await self.async_step_profile()
             target = _resolve_missing_sensor_target(self.hass, self.issue_id, self._issue_data)
             if target is None or self._selected_profile is None:
+                ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
                 return self.async_abort(reason="unknown_unit")
             entry, subentry = target
             return self._apply_profile(entry, subentry, self._selected_profile)

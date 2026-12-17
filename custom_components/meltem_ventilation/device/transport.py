@@ -31,7 +31,6 @@ async_sleep = asyncio.sleep
 # The gateway answered for a unit behind it that did not.
 _GATEWAY_TARGET_ERRORS = (GatewayTargetError, GatewayPathUnavailableError)
 NO_ANSWER_ERRORS = (ModbusTimeoutError, ModbusProtocolError)
-_RETRYABLE_ERRORS = (*_GATEWAY_TARGET_ERRORS, *NO_ANSWER_ERRORS)
 COMMUNICATION_WINDOW_SECONDS = 300.0
 RequestOutcome = Literal["success", "no_answer", "modbus_exception", "other"]
 
@@ -71,11 +70,11 @@ class TransportPolicy:
         self._last_read_answer: dict[int, float] = {}
         self._link_recycles = 0
         self._operation_lock = asyncio.Lock()
-        self._request_lock = asyncio.Lock()
         self._unanswered_reads: dict[int, float] = {}
         self._read_interval = 0.0
         self._last_read_finished: float | None = None
         self._closed = False
+        self._closed_event = asyncio.Event()
         self._request_samples: deque[tuple[float, float | None]] = deque(maxlen=10000)
 
     def update_request_rate(self, max_requests_per_second: float) -> None:
@@ -86,9 +85,32 @@ class TransportPolicy:
         self._read_interval = 1.0 / max_requests_per_second
 
     def shutdown(self) -> None:
-        """Reject requests still waiting for a read slot."""
+        """Reject requests still waiting for a read slot or retry delay."""
 
         self._closed = True
+        self._closed_event.set()
+
+    async def _sleep_until_closed(self, seconds: float) -> None:
+        """Sleep for ``seconds`` unless ``shutdown()`` wakes the waiter early."""
+
+        if self._closed:
+            return
+        sleep_task: asyncio.Task[Any] = asyncio.create_task(async_sleep(seconds))
+        closed_task: asyncio.Task[Any] = asyncio.create_task(self._closed_event.wait())
+        try:
+            done, pending = await asyncio.wait(
+                (sleep_task, closed_task), return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            if sleep_task in done:
+                sleep_task.result()
+        except BaseException:
+            for task in (sleep_task, closed_task):
+                task.cancel()
+            await asyncio.gather(sleep_task, closed_task, return_exceptions=True)
+            raise
 
     @property
     def answered_requests(self) -> int:
@@ -117,7 +139,7 @@ class TransportPolicy:
             remaining = self._last_read_finished + self._read_interval - time.monotonic()
             if remaining <= 0:
                 return
-            await async_sleep(remaining)
+            await self._sleep_until_closed(remaining)
 
     def seconds_since_read_answer(self, unit_id: int) -> float | None:
         """Return the age of the last successful register read for one unit."""
@@ -174,7 +196,7 @@ class TransportPolicy:
         return "other"
 
     def _notify_request(self, outcome: RequestOutcome) -> None:
-        if self._on_request is None:
+        if self._on_request is None or self._closed:
             return
         try:
             self._on_request(outcome)
@@ -182,7 +204,7 @@ class TransportPolicy:
             _LOGGER.exception("Failed to record cumulative Modbus request diagnostics")
 
     def _notify_link_recycle(self) -> None:
-        if self._on_link_recycle is None:
+        if self._on_link_recycle is None or self._closed:
             return
         try:
             self._on_link_recycle()
@@ -207,12 +229,14 @@ class TransportPolicy:
             except ClientClosedError:
                 raise
             except ModbusConnectionError:
-                if is_read and self.read_delayed(unit_id):
+                if is_read:
                     raise
-                await async_sleep(self._connection_retry_delay)
+                await self._sleep_until_closed(self._connection_retry_delay)
                 result = await self._attempt(unit, unit_id, operation, *args, is_read=is_read)
-            except _RETRYABLE_ERRORS:
-                if is_read and self.read_delayed(unit_id):
+            except _GATEWAY_TARGET_ERRORS:
+                result = await self._attempt(unit, unit_id, operation, *args, is_read=is_read)
+            except NO_ANSWER_ERRORS:
+                if is_read:
                     raise
                 result = await self._attempt(unit, unit_id, operation, *args, is_read=is_read)
 
@@ -240,38 +264,37 @@ class TransportPolicy:
         """Run one serialized request and update link health."""
 
         try:
-            async with self._request_lock:
+            if is_read:
+                await self._wait_for_read_slot()
+            if self._closed:
+                raise ClientClosedError("The Meltem gateway client was shut down")
+            started_at = time.monotonic()
+            try:
+                result = await operation(*args)
+            except asyncio.CancelledError:
                 if is_read:
-                    await self._wait_for_read_slot()
-                if self._closed:
-                    raise ClientClosedError("The Meltem gateway client was shut down")
-                started_at = time.monotonic()
-                try:
-                    result = await operation(*args)
-                except asyncio.CancelledError:
-                    if is_read:
-                        self._unanswered_reads[unit_id] = (
-                            time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS
-                        )
-                    raise
-                except ClientClosedError:
-                    raise
-                except Exception as err:
-                    if is_read and isinstance(err, (*NO_ANSWER_ERRORS, ModbusConnectionError)):
-                        self._unanswered_reads[unit_id] = (
-                            time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS
-                        )
-                    self._record_request(started_at, success=False)
-                    self._notify_request(self._request_outcome(err))
-                    raise
-                else:
-                    self._record_request(started_at, success=True)
-                    self._notify_request("success")
-                finally:
-                    if is_read:
-                        # Completion-based spacing also covers a slow connect
-                        # or time spent waiting inside the underlying link.
-                        self._last_read_finished = time.monotonic()
+                    self._unanswered_reads[unit_id] = (
+                        time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS
+                    )
+                raise
+            except ClientClosedError:
+                raise
+            except Exception as err:
+                if is_read and isinstance(err, (*NO_ANSWER_ERRORS, ModbusConnectionError)):
+                    self._unanswered_reads[unit_id] = (
+                        time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS
+                    )
+                self._record_request(started_at, success=False)
+                self._notify_request(self._request_outcome(err))
+                raise
+            else:
+                self._record_request(started_at, success=True)
+                self._notify_request("success")
+            finally:
+                if is_read:
+                    # Completion-based spacing also covers a slow connect
+                    # or time spent waiting inside the underlying link.
+                    self._last_read_finished = time.monotonic()
         except ModbusExceptionError:
             self._link_answered()
             raise

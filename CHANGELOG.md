@@ -1,5 +1,52 @@
 # Changelog
 
+## 6.0.2 - 2026-12-18
+
+### Fixes (6.0.2)
+
+- **Availability and polling reliability:** Prevent gateway-side RF diagnostic
+  reads from falsely marking an unreachable unit as available or updating
+  **Last successful update**, while keeping bridge-local RF diagnostics and
+  **Modbus slave ID** available during unit RF outages. Restore normal polling
+  speed immediately when a silent unit answers again, avoid hour-long stalls
+  after a read-recovery pause, and treat an unset gateway **UTC clock** (`0`)
+  as unknown.
+- **Ventilation controls and command confirmation:** Fix false mismatches and
+  display flicker when switching units off, changing quick modes, or cancelling
+  intensive ventilation; preserve restored fan speeds across restarts and
+  intensive overrides; and align `meltem_ventilation.set_cross_ventilation`
+  frost-protection checks and multi-unit airflow distribution across mixed
+  `M-WRG-S` / `M-WRG-II` groups.
+- **Setup, rescans, and repairs:** Prevent gateway rescans from reusing a
+  removed unit's entry when a newly paired unit takes its former Modbus
+  address, ensuring the removal confirmation dialog is shown. Report connection
+  errors accurately instead of "no units found" during setup and rescans,
+  validate edited serial and network endpoints more strictly, and keep
+  missing-sensor and new-unit repair notices in sync across reloads and profile
+  changes.
+- **Sensors, thermal energy, and automations:** Restore saved cumulative heat
+  recovery and heat loss energy totals before live updates begin and use
+  monotonic timing so clock adjustments cannot skew energy totals or command
+  timeouts. Keep the **Filter change due** trigger and condition working when a
+  user customizes the sensor's **Show as** type, and report unsupported sensor
+  control modes as `unknown`.
+- **Diagnostics, privacy, and shutdown:** Harden redaction of hostnames, IPv6
+  addresses, Windows COM ports, and entry titles in diagnostics downloads and
+  System Health, limit live diagnostics gateway probes to a 10-second timeout,
+  and stop pending waits and flush communication counters cleanly on unload.
+- **Icons and translations:** Let Home Assistant render state-aware icons for
+  connectivity and generic problem binary sensors, add state-aware icons for
+  **Read health** and **RF communication status** (along with missing entity
+  and automation icons), and align options and localized strings with each
+  unit's **Change profile** action.
+
+### Other Changes (6.0.2)
+
+- Harden the standalone hardware CLI tools and local mock gateway (`tools/`),
+  expand automated test coverage to 99.1%, bring user and developer
+  documentation in line with current behavior, and harden CI, CodeQL, and
+  release workflows.
+
 ## 6.0.1 - 2026-12-14
 
 ### Fixes (6.0.1)

@@ -129,7 +129,7 @@
     "step": {
       "init": {
         "title": "Meltem Modbus'u yapılandır",
-        "description": "İstek hızını değiştirmek mi yoksa ağ geçidinde yeni, taşınmış veya kaldırılmış üniteleri taramak mı istediğinizi seçin. Tek bir ünitenin profilini değiştirmek için o ünitedeki Yeniden yapılandır seçeneğini kullanın.",
+        "description": "İstek hızını değiştirmek mi yoksa ağ geçidinde yeni, taşınmış veya kaldırılmış üniteleri taramak mı istediğinizi seçin. Tek bir ünitenin profilini değiştirmek için o ünitedeki **Profili değiştir** seçeneğini kullanın.",
         "menu_options": {
           "edit_request_rate": "İstek hızını değiştir",
           "rescan_units": "Yeni üniteleri tara"

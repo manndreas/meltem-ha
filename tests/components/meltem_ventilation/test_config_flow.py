@@ -7,9 +7,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.service_info.usb import UsbServiceInfo
 from modbus_connection import IllegalDataAddressError, ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection
 from pytest_homeassistant.common import MockConfigEntry
@@ -47,6 +49,7 @@ from ._flow_helpers import (
     _async_submit_port,
     _async_submit_profiles,
     _async_submit_usb_port,
+    _attach_coordinator,
     _conflicting_unit,
     _flow_data,
     _flow_entry,
@@ -204,6 +207,18 @@ class TestConfigFlowUser:
                 result["flow_id"],
                 {CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP, CONF_HOST: "bridge.local"},
             )
+        assert result.get("errors") == {"base": "cannot_connect"}
+
+    async def test_connected_gateway_timeout_reports_cannot_connect_not_no_devices(
+        self, hass: HomeAssistant, gateway_link: MockModbusConnection
+    ) -> None:
+        gateway_link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).fail_requests(
+            ModbusTimeoutError("silent gateway")
+        )
+        with _patch_resolve():
+            result = await _async_submit_port(hass)
+
+        assert result.get("type") == FlowResultType.FORM
         assert result.get("errors") == {"base": "cannot_connect"}
 
     async def test_serial_setup_ignores_hidden_network_fields(self, hass: HomeAssistant) -> None:
@@ -733,6 +748,7 @@ class TestReconfigureFlow:
 
         assert result.get("type") == FlowResultType.ABORT
         assert result.get("reason") == "reconfigure_successful"
+        assert result.get("translation_domain") is None
         assert entry.data[CONF_PORT] == "/dev/serial/by-id/new-port"
         assert entry.unique_id == "/dev/serial/by-id/new-port"
         validate_connection.assert_awaited_once()
@@ -809,8 +825,112 @@ class TestReconfigureFlow:
         mock_reload.assert_not_called()
         assert entry.data[CONF_PORT] == _STABLE_PORT
 
+    async def test_reconfigure_invalid_connection_shows_error(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        result = await entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_CONNECTION_TYPE: CONNECTION_SERIAL, CONF_PORT: "socket://bridge:5020"},
+        )
+        assert result.get("type") == FlowResultType.FORM
+        assert result.get("errors") == {"base": "invalid_connection"}
+        assert _flow_schema(result)({})[CONF_PORT] == "socket://bridge:5020"
+
+    async def test_reconfigure_loaded_network_entry_validates_through_coordinator(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        hass.config_entries.async_update_entry(
+            entry,
+            unique_id="rtu-over-tcp://bridge.local:5020",
+            data={
+                CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                CONF_HOST: "bridge.local",
+                CONF_NETWORK_PORT: 5020,
+            },
+        )
+        entry.mock_state(hass, ConfigEntryState.LOADED)
+        validated = False
+
+        async def _validate_replacement(validate) -> None:
+            nonlocal validated
+            validated = True
+            await validate()
+
+        coordinator = _attach_coordinator(
+            entry,
+            async_validate_replacement=AsyncMock(side_effect=_validate_replacement),
+        )
+        listener = AsyncMock()
+        entry.add_update_listener(listener)
+
+        with _patch_validate_ok():
+            result = await entry.start_reconfigure_flow(hass)
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                    CONF_HOST: "bridge.local",
+                    CONF_MODBUS_TCP_PORT: 502,
+                },
+            )
+            await hass.async_block_till_done()
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "reconfigure_successful"
+        assert result.get("translation_domain") is None
+        assert validated
+        coordinator.async_validate_replacement.assert_awaited_once()
+        assert entry.unique_id == "modbus-tcp://bridge.local:502"
+        listener.assert_awaited_once_with(hass, entry)
+
 
 class TestUsbPortEdit:
+    @pytest.mark.parametrize("bad_port", ["", "   ", "socket://bridge.local:5020"])
+    async def test_confirm_usb_rejects_invalid_serial_path_and_preserves_input(
+        self, hass: HomeAssistant, bad_port: str
+    ) -> None:
+        with _patch_resolve():
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": config_entries.SOURCE_USB}, data=_USB_DISCOVERY
+            )
+        assert result.get("step_id") == "confirm_usb"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PORT: bad_port}
+        )
+
+        assert result.get("type") == FlowResultType.FORM
+        assert result.get("step_id") == "confirm_usb"
+        assert result.get("errors") == {"base": "invalid_connection"}
+        assert _flow_schema(result)({})[CONF_PORT] == bad_port
+        result = await _async_retry_usb_flow(hass, result["flow_id"])
+        assert result.get("type") == FlowResultType.CREATE_ENTRY
+
+    async def test_confirm_usb_aborts_when_edited_to_already_configured_port(
+        self, hass: HomeAssistant
+    ) -> None:
+        with patch(
+            f"{_PATCHES_BASE}.resolve_preferred_port_path",
+            side_effect=lambda port: f"/dev/serial/by-id/{port.rsplit('/', 1)[-1]}",
+        ):
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": config_entries.SOURCE_USB}, data=_USB_DISCOVERY
+            )
+            assert result.get("step_id") == "confirm_usb"
+            MockConfigEntry(
+                domain=DOMAIN,
+                unique_id="/dev/serial/by-id/ttyACM1",
+                data={CONF_PORT: "/dev/serial/by-id/ttyACM1"},
+                version=2,
+            ).add_to_hass(hass)
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PORT: "/dev/ttyACM1"}
+            )
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "already_configured"
+
     async def test_editing_the_discovered_port_updates_the_unique_id(
         self, hass: HomeAssistant
     ) -> None:
@@ -833,6 +953,30 @@ class TestUsbPortEdit:
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         assert _flow_entry(result).unique_id == "/dev/serial/by-id/ttyACM1"
         assert _flow_data(result)[CONF_PORT] == "/dev/serial/by-id/ttyACM1"
+
+    async def test_usb_discovery_uses_language_neutral_fallbacks_when_metadata_missing(
+        self, hass: HomeAssistant
+    ) -> None:
+        sparse_discovery = UsbServiceInfo(
+            device="/dev/ttyACM0",
+            pid="010A",
+            vid="10AC",
+            serial_number=None,
+            description=None,
+            manufacturer=None,
+        )
+        with _patch_resolve():
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": config_entries.SOURCE_USB}, data=sparse_discovery
+            )
+
+        assert result.get("type") == FlowResultType.FORM
+        assert result.get("step_id") == "confirm_usb"
+        assert _flow_placeholders(result) == {
+            "port": "/dev/serial/by-id/test",
+            "manufacturer": "—",
+            "description": "—",
+        }
 
 
 _FIXTURES = (entry_fixture, gateway_link_fixture)

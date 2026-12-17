@@ -29,7 +29,6 @@ class RegisterRange:
 
 DEFAULT_RANGES: tuple[RegisterRange, ...] = (
     RegisterRange(41016, 6),
-    RegisterRange(41020, 2),
     RegisterRange(41120, 3),
     RegisterRange(41132, 1),
     RegisterRange(42000, 10),
@@ -53,7 +52,10 @@ def parse_args() -> argparse.Namespace:
         type=parse_range,
         help="Register range to watch, e.g. 41120:3 or 42000-42009. Repeatable.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.interval < 0:
+        parser.error("--interval must be >= 0")
+    return args
 
 
 async def main() -> int:

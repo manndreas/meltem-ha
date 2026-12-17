@@ -27,6 +27,9 @@ def _coordinator(levels: tuple[int | None, int | None] = (40, 40)) -> MagicMock:
     coordinator.hass = None
     coordinator.last_update_success = True
     coordinator.room_available.return_value = True
+    coordinator.read_group_fresh.return_value = True
+    coordinator.optimistic_intensive.return_value = None
+    coordinator.flow_write_uncertain.return_value = False
     coordinator.effective_levels.return_value = levels
     coordinator.level_source.return_value = None
     coordinator.level_write_fallback.return_value = None
@@ -248,6 +251,78 @@ class TestTurnOn:
         await fan.async_turn_on()
         _assert_written(coordinator, DIRECTION_SUPPLY, 35)
 
+    async def test_intensive_during_sensor_mode_keeps_pre_intensive_speed(self) -> None:
+        coordinator = _coordinator((35, 35))
+        coordinator.level_source.return_value = "measured"
+        coordinator.safe_data = {
+            "unit_1": RoomState(
+                operation_mode="co2_control",
+                intensive_active=False,
+                supply_air_flow=35,
+                extract_air_flow=35,
+            )
+        }
+        fan = _fan(coordinator)
+        with patch.object(fan, "async_write_ha_state"):
+            fan._handle_coordinator_update()
+
+        coordinator.effective_levels.return_value = (100, 100)
+        coordinator.safe_data = {
+            "unit_1": RoomState(
+                operation_mode="co2_control",
+                intensive_active=True,
+                supply_air_flow=100,
+                extract_air_flow=100,
+            )
+        }
+        with patch.object(fan, "async_write_ha_state"):
+            fan._handle_coordinator_update()
+
+        coordinator.effective_levels.return_value = (0, 0)
+        await fan.async_turn_on()
+        _assert_written(coordinator, DIRECTION_SUPPLY, 35)
+
+    async def test_optimistic_intensive_keeps_pre_intensive_speed(self) -> None:
+        coordinator = _coordinator((40, 40))
+        coordinator.level_source.return_value = "measured"
+        fan = _fan(coordinator)
+        with patch.object(fan, "async_write_ha_state"):
+            fan._handle_coordinator_update()
+
+        coordinator.optimistic_intensive.return_value = True
+        coordinator.effective_levels.return_value = (95, 95)
+        with patch.object(fan, "async_write_ha_state"):
+            fan._handle_coordinator_update()
+
+        coordinator.optimistic_intensive.return_value = None
+        coordinator.effective_levels.return_value = (0, 0)
+        await fan.async_turn_on()
+        _assert_written(coordinator, DIRECTION_SUPPLY, 40)
+
+    async def test_live_update_during_restore_is_not_overwritten_by_stale_extra_data(
+        self,
+    ) -> None:
+        from homeassistant.helpers.restore_state import RestoredExtraData
+
+        coordinator = _coordinator((0, 0))
+        fan = _fan(coordinator)
+
+        async def _restore_while_live_arrives() -> RestoredExtraData:
+            coordinator.effective_levels.return_value = (80, 80)
+            with patch.object(fan, "async_write_ha_state"):
+                fan._handle_coordinator_update()
+            return RestoredExtraData({"last_on_percentage": 35})
+
+        with (
+            patch("homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"),
+            patch("homeassistant.helpers.restore_state.RestoreEntity.async_added_to_hass"),
+            patch.object(fan, "async_get_last_extra_data", side_effect=_restore_while_live_arrives),
+        ):
+            await fan.async_added_to_hass()
+
+        assert fan.extra_restore_state_data is not None
+        assert fan.extra_restore_state_data.as_dict() == {"last_on_percentage": 80}
+
 
 class TestAttributes:
     def test_level_source_and_opposite_airflow_are_exposed(self) -> None:
@@ -265,6 +340,35 @@ class TestAttributes:
         attributes = _fan(_coordinator((40, None))).extra_state_attributes
 
         assert attributes["next_write_fallback"] == "both_directions_balanced_manual"
+
+    def test_uncertain_flow_omits_balanced_next_write_fallback(self) -> None:
+        coordinator = _coordinator((None, None))
+        coordinator.flow_write_uncertain.return_value = True
+
+        attributes = _fan(coordinator).extra_state_attributes
+
+        assert "next_write_fallback" not in attributes
+
+    def test_stale_flow_control_reports_unknown_operating_mode(self) -> None:
+        coordinator = _coordinator((40, 40))
+        coordinator.read_group_fresh.return_value = False
+        coordinator.safe_data = {"unit_1": RoomState(operation_mode="co2_control")}
+
+        attributes = _fan(coordinator).extra_state_attributes
+
+        assert attributes["operating_mode_known"] is False
+        assert attributes["fan_write_may_override_mode"] is True
+
+    def test_pending_write_with_known_levels_clears_unknown_mode_warning(self) -> None:
+        coordinator = _coordinator((60, 60))
+        coordinator.level_source.return_value = "pending"
+        coordinator.read_group_fresh.return_value = False
+        coordinator.safe_data = {"unit_1": RoomState(operation_mode=None)}
+
+        attributes = _fan(coordinator).extra_state_attributes
+
+        assert "operating_mode_known" not in attributes
+        assert "fan_write_may_override_mode" not in attributes
 
     def test_last_write_fallback_comes_from_the_coordinator(self) -> None:
         coordinator = _coordinator((60, 60))
