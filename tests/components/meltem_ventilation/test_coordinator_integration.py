@@ -1161,5 +1161,25 @@ class TestReadOneJob:
             sensor._handle_coordinator_update()
         assert sensor.is_on is True
 
+    async def test_refused_fan_hours_while_hours_is_skipped_does_not_increment_room_failures(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.models import ReadJobOutcome, RoomRead
+
+        coordinator, client = _build(hass)
+        state = RoomState(target_level=30)
+        coordinator.data = {"unit_1": state}
+        outcome = ReadJobOutcome(
+            attempted_groups=frozenset({"fan_hours"}),
+            recorded_groups=frozenset({"fan_hours"}),
+            errors={"fan_hours": "illegal address"},
+            answered=True,
+        )
+        with patch.object(client, "read_room", return_value=RoomRead(state, outcome)):
+            await run_job(coordinator, coordinator.data, _due_job("hours"))
+
+        assert coordinator.room_runtime("unit_1").read_failures == 0
+        await coordinator.async_shutdown()
+
 
 _FIXTURES = (_skip_settle_delays, clock_fixture)

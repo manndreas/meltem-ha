@@ -140,6 +140,11 @@ _READBACK_PLANS: dict[str, RefreshPlan] = {
     "flow_control": AIRFLOW_REFRESH_PLAN,
     "control_settings": CONTROL_SETTINGS_REFRESH_PLAN,
 }
+# Bridge-local 401xx RF diagnostics answer from the gateway cache even while
+# the ventilation unit itself is powered off or out of RF range.
+_BRIDGE_LOCAL_READ_GROUPS: frozenset[str] = frozenset(
+    RefreshPlan.only(refresh_rf_diagnostics=True).read_groups()
+)
 
 
 def _levels_reported_since(
@@ -616,6 +621,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 health.last_successful_read
                 for group, health in state.group_read_health
                 if health.last_successful_read is not None
+                and group not in _BRIDGE_LOCAL_READ_GROUPS
                 and room.supports_any(READ_GROUP_ENTITY_KEYS[group])
             ),
             default=None,
@@ -757,9 +763,17 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 now = time.monotonic()
                 job, startup = self._select_poll_job(now)
                 if job is None:
-                    optional_rooms = await self._async_read_optional_gateway_values_due()
+                    optional_rooms = (
+                        set()
+                        if self._backoff_seconds is not None
+                        else await self._async_read_optional_gateway_values_due()
+                    )
                     self._schedule_next_tick()
                     if self._startup_states:
+                        if self._backoff_seconds is None:
+                            self._async_set_next_poll_delay(
+                                max(TRANSPORT_BACKOFF_START_SECONDS, self._next_poll_delay)
+                            )
                         raise UpdateFailed(
                             translation_domain=DOMAIN,
                             translation_key="gateway_communication_failed",
@@ -769,21 +783,32 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
                 # Move the job forward before running it so a failing read
                 # cannot get stuck at the front of the queue forever.
+                previous_read_started = self._last_read_started
+                was_silent = self._room_silent(job.room_key)
                 job.next_due = now + self._job_interval(job)
                 self._last_read_started = now
                 self._last_job_error = None
                 job_result = await self._async_execute_job(
                     self.safe_data or self._startup_states, job
                 )
+                if not job_result.attempted:
+                    self._last_read_started = previous_read_started
                 updated_data = job_result.states
                 optional_rooms = (
                     set()
                     if job_result.link_failure
+                    or (not job_result.attempted and self._backoff_seconds is not None)
                     else await self._async_read_optional_gateway_values_due()
                 )
-                never_read = job.never_read(self._rooms_by_key[job.room_key], updated_data)
-                if startup or never_read:
-                    job.next_due = time.monotonic() + self._job_interval(job, never_read=never_read)
+                room = self._rooms_by_key[job.room_key]
+                never_read = job.never_read(room, updated_data)
+                completed_at = time.monotonic()
+                if not job_result.attempted and self.client.read_quarantined(room.slave):
+                    job.next_due = min(job.next_due, completed_at + TRANSPORT_READ_RECOVERY_SECONDS)
+                elif startup or never_read:
+                    job.next_due = completed_at + self._job_interval(job, never_read=never_read)
+                if was_silent and not self._room_silent(job.room_key):
+                    self._restore_room_job_cadence(job.room_key, completed_at)
                 if not any(state.has_data for state in updated_data.values()):
                     self._startup_states = updated_data
                     startup_without_values = True
@@ -860,6 +885,13 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             # Never answered since startup.
             silent_for = time.monotonic() - self._started_at
         return silent_for > ROOM_SILENT_AFTER_SECONDS
+
+    def _restore_room_job_cadence(self, room_key: str, now: float) -> None:
+        """Clamp stretched jobs of a unit that just recovered from silence."""
+
+        for room_job in self.poll_jobs:
+            if room_job.room_key == room_key:
+                room_job.next_due = min(room_job.next_due, now + room_job.interval_seconds)
 
     def _schedule_next_tick(self) -> None:
         """Sleep until the next job is due instead of waking up on every tick."""
@@ -1430,8 +1462,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """
 
         previous_state = self.safe_data.get(room.key, EMPTY_ROOM_STATE)
+        was_silent = self._room_silent(room.key)
         failed = False
         attempted = True
+        succeeded = False
         if connection_error is not None:
             refreshed_room = read_health.record_read_failures(
                 previous_state,
@@ -1447,6 +1481,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                     room, previous_state, refresh_plan
                 )
                 attempted = read_health.job_read_attempted(room, outcome, refresh_plan)
+                succeeded = read_health.job_read_succeeded(room, outcome, refresh_plan)
                 if outcome.answered:
                     self._on_transport_success()
             except MeltemModbusError as err:
@@ -1463,13 +1498,23 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 )
                 failed = True
 
+        recovered = False
+        if not failed and succeeded:
+            runtime = self._runtimes[room.key]
+            recovered = runtime.read_failures >= ROOM_UNAVAILABLE_AFTER_FAILURES or was_silent
+            runtime.read_failures = 0
+            self._log_room_availability(room.key, refreshed_room, None)
+            if was_silent and not self._room_silent(room.key):
+                self._restore_room_job_cadence(room.key, time.monotonic())
+                self._schedule_next_tick()
+
         if not failed and attempted and refresh_plan.refresh_airflow:
             refreshed_room = await self._read_balanced_target_if_pending(
                 room, refreshed_room, previous_state
             )
 
         updated_states = {**self.safe_data, room.key: refreshed_room}
-        if refreshed_room != previous_state:
+        if refreshed_room != previous_state or recovered:
             self._confirm_pending_writes(updated_states, notify=False)
             self._limit_next_update_to((room.key,))
             if failed and not self.last_update_success:
@@ -1652,10 +1697,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             link_failure = read_health.job_read_unanswered(room, outcome, plan)
             if failure is not None:
                 _LOGGER.debug("Failed to read room %s for job %s: %s", room.key, job.key, error)
-                optional_rejection = not failure.link_failure and all(
-                    group in OPTIONAL_DIAGNOSTIC_READ_GROUPS
-                    for group in plan.read_groups()
-                    if room.supports_any(READ_GROUP_ENTITY_KEYS[group])
+                recorded_errors = outcome.recorded_groups & outcome.errors.keys()
+                optional_rejection = (
+                    not failure.link_failure
+                    and bool(recorded_errors)
+                    and recorded_errors.issubset(OPTIONAL_DIAGNOSTIC_READ_GROUPS)
                 )
                 if read_health.job_read_received_values(room, outcome, plan):
                     runtime.read_failures = 0

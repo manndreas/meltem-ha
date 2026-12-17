@@ -204,7 +204,10 @@ class FakeCoordinatorClient:
             if self.fresh_read_groups is None
             else tuple(g for g in self.fresh_read_groups if g in refresh_plan.read_groups())
         )
-        return make_read_result(with_fresh_read_groups(self.next_read_state, *groups), groups)
+        return make_read_result(
+            with_fresh_read_groups(self.next_read_state, *groups),
+            refresh_plan.read_groups(),
+        )
 
     async def read_balanced_target_readback(self, room: RoomConfig) -> int | None:
         self.target_read_calls.append(room.key)

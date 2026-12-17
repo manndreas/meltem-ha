@@ -27,6 +27,21 @@
   poll start, validate control-setting profiles before writing, guard against
   missing mode-status fields and negative target decodes, and handle `OSError`
   safely when listing `/dev/serial/by-id`.
+- Restore normal poll intervals immediately when a silent unit recovers (or
+  answers a post-write readback), preventing airflow entities and **Read health**
+  from flapping back to stale 30 seconds after recovery, and reset per-room
+  read failure counts on successful post-write readbacks.
+- Retry scheduled poll jobs and optional gateway/external-input reads after the
+  5-second read-recovery pause when skipped due to read quarantine instead of
+  backing off for up to an hour or starving sibling units, and stop sending
+  optional gateway reads on idle/skipped ticks during active gateway backoff.
+- Guard optional gateway reads against concurrent disable races when a read
+  resolves, avoid polluting coordinator rate spacing when a read is cancelled
+  by disable, and reset optional-read failure backoff on disable.
+- Exclude bridge-local `401xx` RF groups from **Last successful update**, record
+  raised transport errors as timed-out in read health so optional diagnostic
+  groups are not falsely marked unsupported, and avoid counting optional
+  `fan_hours` refusals toward room unavailability when `hours` is backed off.
 
 ## 6.0.1 - 2026-12-14
 

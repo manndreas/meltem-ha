@@ -403,6 +403,7 @@ class TestFirstRefresh:
         assert coordinator._consecutive_transport_failures == 1
         assert client.uptime_calls == 1
         assert coordinator.optional_gateway_value("uptime") == 123
+        assert coordinator.next_poll_delay >= TRANSPORT_BACKOFF_START_SECONDS
 
     async def test_optional_gateway_read_updates_coordinator_read_spacing(
         self,
@@ -877,6 +878,144 @@ class TestSchedulerWakeups:
 
         assert _update_interval_seconds(coordinator) == TRANSPORT_BACKOFF_MAX_SECONDS
 
+    async def test_silent_room_recovery_restores_normal_flow_interval(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        coordinator, client = _build(hass)
+        coordinator.data = {"unit_1": RoomState(target_level=30)}
+        skip_startup(coordinator)
+        client.silent_seconds_by_slave[_ROOM_1.slave] = 180.0
+        flow = next(job for job in coordinator.poll_jobs if job.key == "flow")
+        status = next(job for job in coordinator.poll_jobs if job.key == "status")
+        _set_jobs_due(coordinator, clock.now + 3600.0)
+        flow.next_due = clock.now
+        orig_read = client.read_room
+
+        async def _recover(
+            room: RoomConfig, previous_state: RoomState, refresh_plan: RefreshPlan
+        ) -> RoomRead:
+            client.silent_seconds_by_slave[room.slave] = 0.0
+            return await orig_read(room, previous_state, refresh_plan)
+
+        with patch.object(client, "read_room", side_effect=_recover):
+            await run_tick(coordinator)
+
+        assert flow.next_due == pytest.approx(clock.now + flow.interval_seconds)
+
+        # Recovering on another job (e.g. status) also un-stretches a stretched flow job.
+        client.silent_seconds_by_slave[_ROOM_1.slave] = 180.0
+        flow.next_due = clock.now + 60.0
+        status.next_due = clock.now
+        allow_next_read(coordinator)
+        with patch.object(client, "read_room", side_effect=_recover):
+            await run_tick(coordinator)
+
+        assert flow.next_due == pytest.approx(clock.now + flow.interval_seconds)
+        await coordinator.async_shutdown()
+
+    async def test_quarantined_slow_job_retries_after_recovery_without_burning_rate_slot(
+        self, hass: HomeAssistant, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.device.transport.time",
+            SimpleNamespace(monotonic=lambda: clock.now),
+        )
+
+        async def _advance(seconds: float) -> None:
+            clock.now += seconds
+
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.device.transport.async_sleep", _advance
+        )
+        link = MockModbusConnection()
+        unit_1 = link.for_unit(_ROOM_1.slave)
+        unit_2 = link.for_unit(_ROOM_2.slave)
+        unit_1.fail_read(REGISTER_EXTRACT_AIR_FLOW, ModbusTimeoutError("silent"))
+        unit_2.holding.update(
+            {REGISTER_EXTRACT_AIR_FLOW: [30, 30], REGISTER_MODE_STATUS: [3, 60, 0]}
+        )
+        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
+        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
+        entry.add_to_hass(hass)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=client,
+            rooms=[_ROOM_1, _ROOM_2],
+            max_requests_per_second=0.5,
+        )
+        coordinator.data = {
+            "unit_1": RoomState(target_level=30),
+            "unit_2": RoomState(target_level=30),
+        }
+        skip_startup(coordinator)
+        try:
+            # Trigger a 5 s read quarantine on unit_1.
+            await client.read_room(_ROOM_1, RoomState(), AIRFLOW_REFRESH_PLAN)
+            assert client.read_quarantined(_ROOM_1.slave)
+
+            _set_jobs_due(coordinator, clock.now + 9999.0)
+            hours_1 = next(
+                job
+                for job in coordinator.poll_jobs
+                if job.room_key == "unit_1" and job.key == "hours"
+            )
+            flow_2 = next(
+                job
+                for job in coordinator.poll_jobs
+                if job.room_key == "unit_2" and job.key == "flow"
+            )
+            hours_1.next_due = clock.now
+            flow_2.next_due = clock.now + 0.1
+            allow_next_read(coordinator)
+            coordinator._last_read_started = clock.now - 10.0
+
+            await run_tick(coordinator)
+
+            # Slow job retries after quarantine instead of 3600 s, and did not consume a rate slot.
+            assert hours_1.next_due == pytest.approx(clock.now + TRANSPORT_READ_RECOVERY_SECONDS)
+            assert coordinator._last_read_started == clock.now - 10.0
+
+            clock.now += 0.1
+            updated = await run_tick(coordinator)
+            assert updated["unit_2"].supply_air_flow == 30
+        finally:
+            await coordinator.async_shutdown()
+            client.shutdown()
+
+    async def test_optional_gateway_reads_skipped_during_gateway_backoff(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        coordinator, client = _build(hass)
+        coordinator.data = {"unit_1": RoomState(target_level=30)}
+        skip_startup(coordinator)
+        _set_jobs_due(coordinator, clock.now + 9999.0)
+        coordinator.set_optional_gateway_read_enabled("uptime", "gateway_uptime", True)
+        for _ in range(3):
+            coordinator._on_transport_failure()
+        assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
+
+        # Idle tick during backoff must not hammer the gateway with optional reads.
+        await run_tick(coordinator)
+        assert client.uptime_calls == 0
+
+        # A skipped room job during backoff also skips optional reads.
+        flow = next(job for job in coordinator.poll_jobs if job.key == "flow")
+        flow.next_due = clock.now
+        with patch.object(
+            client, "read_room", return_value=RoomRead(coordinator.data["unit_1"], ReadJobOutcome())
+        ):
+            await run_tick(coordinator)
+        assert client.uptime_calls == 0
+
+        # Once a room job succeeds, backoff clears and optional reads run again.
+        flow.next_due = clock.now
+        allow_next_read(coordinator)
+        await run_tick(coordinator)
+        assert coordinator.backoff_seconds is None
+        assert client.uptime_calls == 1
+        await coordinator.async_shutdown()
+
 
 class TestJobScheduling:
     def test_jobs_of_one_group_are_staggered_across_rooms(
@@ -989,6 +1128,49 @@ class TestPostWriteRefresh:
         await coordinator._async_refresh_room_after_write(_ROOM_1)
 
         assert coordinator.backoff_seconds is None
+
+    async def test_successful_post_write_readback_recovers_unavailable_room(
+        self,
+        hass: HomeAssistant,
+        clock: SimpleNamespace,
+    ) -> None:
+        coordinator, client = _build(hass)
+        state = RoomState(target_level=42)
+        coordinator.data = {"unit_1": state}
+        client.next_read_state = state
+        runtime = coordinator.room_runtime("unit_1")
+        runtime.read_failures = 3
+        runtime.unavailable_logged = True
+        client.silent_seconds_by_slave[_ROOM_1.slave] = 180.0
+        flow = next(job for job in coordinator.poll_jobs if job.key == "flow")
+        flow.next_due = clock.now + 60.0
+        assert not coordinator.room_available("unit_1")
+
+        notified: list[bool] = []
+        coordinator.async_add_listener(
+            lambda: notified.append(coordinator.room_available("unit_1"))
+        )
+        orig_read = client.read_room
+
+        async def _recover(
+            room: RoomConfig, previous_state: RoomState, refresh_plan: RefreshPlan
+        ) -> RoomRead:
+            client.silent_seconds_by_slave[room.slave] = 0.0
+            return await orig_read(room, previous_state, refresh_plan)
+
+        with (
+            patch.object(client, "read_room", side_effect=_recover),
+            patch("custom_components.meltem_ventilation.coordinator._LOGGER.info") as info,
+        ):
+            await coordinator._async_refresh_room_after_write(_ROOM_1)
+
+        assert runtime.read_failures == 0
+        assert not runtime.unavailable_logged
+        assert coordinator.room_available("unit_1")
+        assert flow.next_due == pytest.approx(clock.now + flow.interval_seconds)
+        assert notified == [True]
+        info.assert_called_once_with("Meltem room %s reachable again", "unit_1")
+        await coordinator.async_shutdown()
 
     async def test_post_write_readback_during_read_pause_stays_pending_and_reschedules(
         self,

@@ -111,7 +111,7 @@ phase review before implementing fixes.
 | --- | --- | --- | --- | --- | --- |
 | 01 | Transport, Connection Models & Register Blocks | ~2,004 | Done | [Phase 01](../reviews/2026-12-17-phase-01-transport-and-blocks.md) | 7 findings + `utc_clock == 0` fixed & validated |
 | 02 | Modbus Client, Mode Codec & Discovery Helpers | ~1,633 | Done | [Phase 02](../reviews/2026-12-17-phase-02-client-codec-discovery.md) | 9 findings (P2-1..P4-1) fixed & validated |
-| 03 | Coordinator Core, Scheduler & Read Health | ~2,540* | Pending | — | Read/scheduler side of `coordinator.py` |
+| 03 | Coordinator Core, Scheduler & Read Health | ~2,540* | Done | [Phase 03](../reviews/2026-12-17-phase-03-coordinator-scheduler-health.md) | 12 findings (P2-1..P2-7, P3-1..P3-3, P5-1, P4-1) fixed & validated |
 | 04 | Write Orchestration, Overlays, Confirmation & Services | ~1,263* | Pending | — | Write side of `coordinator.py` + actions |
 | 05 | Config, Options & Subentry Flows | ~1,642 | Pending | — | UI setup, reconfigure & rescans |
 | 06 | Lifecycle, Migration, Identity, Units & Repairs | ~1,045 | Pending | — | Entry setup/unload & repair flows |
@@ -445,5 +445,5 @@ orchestration/confirmation/overlay interactions in Phase 4).
 
 ## Current Checkpoint
 
-**Phase 02 complete** — all 9 findings (P2-1..P2-5, P3-1..P3-3, P4-1)
-implemented, tested, and verified. Ready to begin **Phase 03**.
+**Phase 03 complete** — all 12 findings (P2-1..P2-7, P3-1..P3-3, P5-1, P4-1)
+implemented, tested, and verified. Ready to begin **Phase 04**.
