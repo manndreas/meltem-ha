@@ -363,6 +363,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
         return self._cancel_poll_timer is not None
 
+    @property
+    def polling_stopped(self) -> bool:
+        """Return whether coordinator shutdown has stopped polling."""
+
+        return self._polling_stopped
+
     async def async_poll(self) -> None:
         """Run one poll tick now and schedule the next one.
 

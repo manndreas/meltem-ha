@@ -22,7 +22,7 @@ def room_identifiers(room: RoomConfig) -> set[tuple[str, str]]:
     """
 
     identifiers = {(DOMAIN, room.key)}
-    if room.app_setup_code is not None:
+    if room.app_setup_code:
         identifiers.add((DOMAIN, f"{APP_SETUP_CODE_IDENTIFIER_PREFIX}{room.app_setup_code}"))
     return identifiers
 

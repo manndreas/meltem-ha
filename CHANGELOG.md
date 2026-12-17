@@ -78,6 +78,22 @@
   before mutating subentries during rescans (updating `unique_id` alongside
   `port`), and pass explicit `reason="reconfigure_successful"` so custom
   reconfigure abort translations are shown.
+- Guarantee Modbus client shutdown and cumulative-diagnostics flushing when
+  entry setup is cancelled or fails unexpectedly during gateway validation or
+  coordinator creation, skip optional gateway MAC reads after coordinator
+  shutdown, normalize trimmed serial paths without colliding with another
+  entry's `unique_id`, and raise `ConfigEntryError` for invalid stored
+  connection settings.
+- Guard v1-to-v2 entity migrations against existing target unique IDs and
+  missing legacy `rooms` data, ignore boolean `product_id` values and blank
+  `app_setup_code` strings when building unit configs/device identifiers, and
+  clear active `new_units` repair issues with empty/malformed placeholders on
+  restore.
+- Clear inactive post-restart missing-sensor issues when a sensor reports valid
+  readings again, refresh changed unit/profile placeholders on active issues
+  while preserving ignored status, prevent `entry_id` prefix collisions in
+  missing-sensor restore and repair target resolution, and remove orphaned
+  issues when the profile repair flow aborts with `unknown_unit`.
 
 ## 6.0.1 - 2026-12-14
 

@@ -197,6 +197,7 @@ def setup_mocks(hass: HomeAssistant) -> Iterator[_SetupMocks]:
     ):
         client_cls.return_value.async_read_gateway_mac.return_value = None
         client_cls.return_value.read_quarantined.return_value = False
+        coordinator_cls.return_value.polling_stopped = False
 
         async def _read_gateway_mac() -> str | None:
             return await client_cls.return_value.async_read_gateway_mac()
@@ -378,17 +379,138 @@ class TestAsyncSetupEntry:
         assert err.value.translation_placeholders == {"port": _PORT}
         client.shutdown.assert_called_once()
 
+    @pytest.mark.parametrize("error", [RuntimeError("unexpected"), asyncio.CancelledError()])
+    async def test_validation_unexpected_error_or_cancellation_cleans_up(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+        error: BaseException,
+    ) -> None:
+        client = setup_mocks.client_cls.return_value
+        client.async_validate_gateway.side_effect = error
+        entry = _entry(hass)
+
+        with (
+            patch.object(CumulativeDiagnostics, "async_flush", new=AsyncMock()) as flush,
+            pytest.raises(type(error)) as raised,
+        ):
+            await async_setup_entry(hass, entry)
+
+        assert raised.value is error
+        client.shutdown.assert_called_once()
+        flush.assert_awaited_once()
+        assert not hasattr(entry, "runtime_data")
+
+    async def test_coordinator_construction_error_cleans_up_client_and_diagnostics(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+    ) -> None:
+        client = setup_mocks.client_cls.return_value
+        setup_mocks.coordinator_cls.side_effect = RuntimeError("coordinator init failed")
+        entry = _entry(hass)
+
+        with (
+            patch.object(CumulativeDiagnostics, "async_flush", new=AsyncMock()) as flush,
+            pytest.raises(RuntimeError, match="coordinator init failed"),
+        ):
+            await async_setup_entry(hass, entry)
+
+        client.shutdown.assert_called_once()
+        flush.assert_awaited_once()
+        assert not hasattr(entry, "runtime_data")
+
+    async def test_invalid_stored_connection_raises_config_entry_error(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(hass, port="   ")
+
+        with pytest.raises(ConfigEntryError):
+            await async_setup_entry(hass, entry)
+
     async def test_setup_normalizes_port_path(
         self,
         hass: HomeAssistant,
         setup_mocks: _SetupMocks,
     ) -> None:
         setup_mocks.resolve_port.side_effect = lambda _port: "/dev/serial/by-id/normalized"
-        entry = _entry(hass, port="/dev/ttyACM0")
+        entry = _entry(hass, port=" /dev/ttyACM0 ")
 
         await async_setup_entry(hass, entry)
 
+        setup_mocks.resolve_port.assert_called_once_with("/dev/ttyACM0")
         assert entry.data[CONF_PORT] == entry.unique_id == "/dev/serial/by-id/normalized"
+
+    async def test_setup_normalize_port_preserves_unique_id_on_collision(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+    ) -> None:
+        other = _entry(hass, port="/dev/serial/by-id/shared", entry_id="other-entry-id")
+        hass.config_entries.async_update_entry(other, unique_id="/dev/serial/by-id/shared")
+        entry = _entry(hass, port="/dev/ttyACM0", entry_id="primary-entry-id")
+        hass.config_entries.async_update_entry(entry, unique_id="/dev/ttyACM0")
+        setup_mocks.resolve_port.side_effect = lambda _port: "/dev/serial/by-id/shared"
+
+        await async_setup_entry(hass, entry)
+
+        assert entry.data[CONF_PORT] == "/dev/serial/by-id/shared"
+        assert entry.unique_id == "/dev/ttyACM0"
+
+    async def test_setup_normalizes_boolean_product_id_and_blank_app_setup_code(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+    ) -> None:
+        entry = _entry(
+            hass,
+            rooms=[{**_ROOM, "product_id": True, "app_setup_code": "   "}],
+        )
+
+        await async_setup_entry(hass, entry)
+
+        room = setup_mocks.coordinator_cls.call_args.kwargs["rooms"][0]
+        assert room.product_id is None
+        assert room.app_setup_code is None
+        assert room_identifiers(room) == {(DOMAIN, "unit_1")}
+        assert room_identifiers(
+            RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2, app_setup_code="")
+        ) == {(DOMAIN, "unit_1")}
+
+    @pytest.mark.usefixtures("setup_mocks")
+    async def test_setup_removes_v6_legacy_external_input_sensor_for_number_replacement(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """v6.0.0 moved external_input_* from sensor to number with the same unique_id."""
+        entry = _entry(hass, rooms=[{**_ROOM, "profile": "ii_plain"}])
+        legacy_sensor = _register_entity(hass, entry, "sensor", "external_input_level")
+        current_number = _register_entity(hass, entry, "number", "external_input_level")
+
+        await async_setup_entry(hass, entry)
+
+        registry = er.async_get(hass)
+        assert registry.async_get(legacy_sensor.entity_id) is None
+        assert registry.async_get(current_number.entity_id) is not None
+
+    async def test_initial_refresh_skips_gateway_mac_when_coordinator_already_stopped(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+    ) -> None:
+        setup_mocks.coordinator_cls.return_value.polling_stopped = True
+        setup_mocks.client_cls.return_value.async_read_gateway_mac.return_value = _TEST_GATEWAY_MAC
+        entry = _entry(hass)
+
+        assert await async_setup_entry(hass, entry) is True
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        setup_mocks.coordinator_cls.return_value.async_read_gateway_mac.assert_not_awaited()
+        gateway = dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, entry.entry_id), entry.entry_id
+        )
+        assert gateway is not None
+        assert not gateway.connections
 
     async def test_setup_derives_missing_entity_keys_from_the_profile(
         self,
@@ -804,6 +926,46 @@ class TestAsyncMigrateEntry:
 
         units = sorted(entry.subentries.values(), key=lambda unit: unit.data["key"])
         assert [unit.unique_id for unit in units] == ["2", None]
+
+    async def test_migration_skips_legacy_entity_when_target_unique_id_already_exists(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _legacy_entry(hass)
+        registry = er.async_get(hass)
+        legacy = _register_legacy_entity(hass, entry, "fan", "supply_level")
+        existing_target = registry.async_get_or_create(
+            "fan",
+            DOMAIN,
+            room_entity_unique_id(entry.entry_id, "unit_1", "supply_level"),
+            config_entry=entry,
+        )
+
+        assert await async_migrate_entry(hass, entry) is True
+
+        kept_legacy = registry.async_get(legacy.entity_id)
+        kept_target = registry.async_get(existing_target.entity_id)
+        assert kept_legacy is not None and kept_legacy.unique_id == legacy.unique_id
+        assert kept_target is not None and kept_target.unique_id == existing_target.unique_id
+        assert (entry.version, entry.minor_version) == (2, 2)
+
+    async def test_migration_handles_missing_rooms_key_in_v1_entry(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Meltem",
+            data={CONF_PORT: _PORT},
+            entry_id="empty-v1-entry",
+            version=1,
+            minor_version=1,
+            source="user",
+        )
+        entry.add_to_hass(hass)
+
+        assert await async_migrate_entry(hass, entry) is True
+        assert (entry.version, entry.minor_version) == (2, 2)
+        assert CONF_ROOMS not in entry.data
+        assert not entry.subentries
 
     async def test_migration_rejects_a_newer_major_version(self, hass: HomeAssistant) -> None:
         entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: _PORT}, version=3)

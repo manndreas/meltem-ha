@@ -60,12 +60,15 @@ async def async_migrate_entry(hass: HomeAssistant, entry: MeltemIntegrationConfi
 
         if entry.minor_version < 4:
             data = dict(entry.data)
-            data[CONF_ROOMS] = [_migrate_room_identity_fields(room) for room in data[CONF_ROOMS]]
+            if CONF_ROOMS in data:
+                data[CONF_ROOMS] = [
+                    _migrate_room_identity_fields(room) for room in data[CONF_ROOMS]
+                ]
             hass.config_entries.async_update_entry(entry, data=data, minor_version=4)
 
         _async_migrate_units_to_subentries(hass, entry)
 
-    if entry.minor_version < 2:
+    if entry.version == 2 and entry.minor_version < 2:
         _async_migrate_renamed_entity_keys(hass, entry)
 
     return True
@@ -84,10 +87,9 @@ def _async_migrate_units_to_subentries(
 
     entity_registry = er.async_get(hass)
     device_registry = dr.async_get(hass)
-    entities = {
-        entity.unique_id: entity
-        for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
-    }
+    entities_by_unique_id: dict[str, list[er.RegistryEntry]] = {}
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        entities_by_unique_id.setdefault(entity.unique_id, []).append(entity)
     used_unique_ids: set[str | None] = set()
     for room in entry.data.get(CONF_ROOMS, []):
         room_key = str(room[CONF_UNIT_KEY])
@@ -104,11 +106,14 @@ def _async_migrate_units_to_subentries(
         hass.config_entries.async_add_subentry(entry, subentry)
         # Renamed keys keep their old name here; the 2.2 step renames them.
         for entity_key in (*ENTITY_DOMAIN_BY_KEY, *RENAMED_ENTITY_KEYS):
-            entity = entities.get(legacy_room_entity_unique_id(room_key, entity_key))
-            if entity is not None:
+            legacy_unique_id = legacy_room_entity_unique_id(room_key, entity_key)
+            new_unique_id = room_entity_unique_id(entry.entry_id, room_key, entity_key)
+            for entity in entities_by_unique_id.get(legacy_unique_id, ()):
+                if entity_registry.async_get_entity_id(entity.domain, DOMAIN, new_unique_id):
+                    continue
                 entity_registry.async_update_entity(
                     entity.entity_id,
-                    new_unique_id=room_entity_unique_id(entry.entry_id, room_key, entity_key),
+                    new_unique_id=new_unique_id,
                     config_subentry_id=subentry.subentry_id,
                 )
         device = device_registry.async_get_device_by_identifier((DOMAIN, room_key), entry.entry_id)
@@ -153,17 +158,17 @@ def _async_migrate_data_health_entities(
     """Rename the airflow-only diagnostic while preserving registry settings."""
 
     registry = er.async_get(hass)
-    entry_entities = {
-        entity.unique_id: entity
-        for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
-    }
-    for room in entry.data[CONF_ROOMS]:
-        old_entity = entry_entities.get(f"{DOMAIN}_{room['key']}_airflow_data_stale")
-        new_unique_id = f"{DOMAIN}_{room['key']}_data_health"
-        if old_entity is None or new_unique_id in entry_entities:
-            continue
-        registry.async_update_entity(old_entity.entity_id, new_unique_id=new_unique_id)
-        entry_entities[new_unique_id] = old_entity
+    entry_entities: dict[str, list[er.RegistryEntry]] = {}
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        entry_entities.setdefault(entity.unique_id, []).append(entity)
+    for room in entry.data.get(CONF_ROOMS, []):
+        room_key = str(room[CONF_UNIT_KEY])
+        old_unique_id = legacy_room_entity_unique_id(room_key, "airflow_data_stale")
+        new_unique_id = legacy_room_entity_unique_id(room_key, "data_health")
+        for old_entity in entry_entities.get(old_unique_id, ()):
+            if registry.async_get_entity_id(old_entity.domain, DOMAIN, new_unique_id) is not None:
+                continue
+            registry.async_update_entity(old_entity.entity_id, new_unique_id=new_unique_id)
 
 
 def _async_migrate_renamed_entity_keys(
@@ -178,15 +183,13 @@ def _async_migrate_renamed_entity_keys(
 
     registry = er.async_get(hass)
     entities = er.async_entries_for_config_entry(registry, entry.entry_id)
-    unique_ids = {entity.unique_id for entity in entities}
     for entity in entities:
         for old_key, new_key in RENAMED_ENTITY_KEYS.items():
             old_suffix = f"_{old_key}"
             if not entity.unique_id.endswith(old_suffix):
                 continue
             new_unique_id = f"{entity.unique_id.removesuffix(old_suffix)}_{new_key}"
-            if new_unique_id in unique_ids:
+            if registry.async_get_entity_id(entity.domain, DOMAIN, new_unique_id) is not None:
                 continue
             registry.async_update_entity(entity.entity_id, new_unique_id=new_unique_id)
-            unique_ids.add(new_unique_id)
     hass.config_entries.async_update_entry(entry, minor_version=2)

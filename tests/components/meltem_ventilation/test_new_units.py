@@ -103,6 +103,27 @@ async def test_restore_drops_units_that_were_configured_before_reload(
     assert _issue(hass, entry) is None
 
 
+async def test_restore_deletes_active_issue_with_empty_or_malformed_addresses(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"new_units_{entry.entry_id}",
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="new_units_found",
+        translation_placeholders={"count": "0", "addresses": "not-a-number"},
+    )
+
+    restored = NewUnitIssue(hass, entry.entry_id)
+    restored.restore([2])
+
+    assert _issue(hass, entry) is None
+    assert restored.new_units == ()
+
+
 async def test_removing_the_entry_removes_the_issue(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
