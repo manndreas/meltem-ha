@@ -35,6 +35,7 @@ from custom_components.meltem_ventilation.device.transport import ReadQuarantine
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
+    MeltemReadQuarantinedError,
     build_serial_params,
     derive_balanced_airflow,
     detect_slave_details,
@@ -89,10 +90,30 @@ class TestResolvePreferredPortPath:
 
     def test_returns_original_when_no_serial_dir(self) -> None:
         with patch(
-            "custom_components.meltem_ventilation.modbus_helpers.Path.exists",
+            "custom_components.meltem_ventilation.modbus_helpers.Path.is_dir",
             return_value=False,
         ):
             assert resolve_preferred_port_path(_PORT) == _PORT
+
+    def test_returns_original_when_iterdir_raises_oserror(self, tmp_path: Path) -> None:
+        serial_dir = tmp_path / "dev" / "serial" / "by-id"
+        serial_dir.mkdir(parents=True)
+        real_device = tmp_path / "dev" / "ttyACM0"
+        real_device.touch()
+        real_path_cls = Path
+        redirects = {"/dev/serial/by-id": serial_dir, "/dev/ttyACM0": real_device}
+
+        def _redirected_path(argument: object) -> Path:
+            return real_path_cls(redirects.get(str(argument), str(argument)))
+
+        with (
+            patch(
+                "custom_components.meltem_ventilation.modbus_helpers.Path",
+                side_effect=_redirected_path,
+            ),
+            patch.object(Path, "iterdir", side_effect=PermissionError("denied")),
+        ):
+            assert resolve_preferred_port_path("/dev/ttyACM0") == "/dev/ttyACM0"
 
     @pytest.mark.skipif(
         sys.platform == "win32",
@@ -171,6 +192,21 @@ class TestReadGatewayNodeCount:
             await read_gateway_node_count(gateway)
 
         assert not isinstance(err.value, MeltemConnectionError)
+
+    async def test_connect_timeout_is_a_connection_error(self) -> None:
+        link = MockModbusConnection()
+        gateway = link.for_unit(1)
+        with patch.object(
+            link, "_connect_client", new=AsyncMock(side_effect=ModbusTimeoutError("open"))
+        ):
+            with pytest.raises(MeltemConnectionError):
+                await read_gateway_node_count(gateway)
+
+    async def test_quarantined_read_raises_quarantined_error(self, gateway: MockModbusUnit) -> None:
+        gateway.fail_requests(ReadQuarantinedError("paused"))
+
+        with pytest.raises(MeltemReadQuarantinedError):
+            await read_gateway_node_count(gateway)
 
 
 class TestDiscoverGatewayNodes:
@@ -262,6 +298,19 @@ class TestDiscoverGatewayNodes:
         gateway.holding[REGISTER_GATEWAY_NUMBER_OF_NODES] = 0
 
         assert await discover_gateway_nodes(gateway, _PORT, start=2, end=16, strict=True) == []
+
+    @pytest.mark.parametrize("strict", [False, True])
+    @pytest.mark.parametrize(
+        "register", [REGISTER_GATEWAY_NUMBER_OF_NODES, REGISTER_GATEWAY_NODE_ADDRESS_1]
+    )
+    async def test_quarantined_discovery_raises_quarantined_error(
+        self, gateway: MockModbusUnit, strict: bool, register: int
+    ) -> None:
+        gateway.holding[REGISTER_GATEWAY_NUMBER_OF_NODES] = 2
+        gateway.fail_read(register, ReadQuarantinedError("paused"))
+
+        with pytest.raises(MeltemReadQuarantinedError, match="paused"):
+            await discover_gateway_nodes(gateway, _PORT, start=2, end=16, strict=strict)
 
 
 # ---------------------------------------------------------------------------
@@ -510,6 +559,19 @@ class TestDetectSlaveDetails:
 
         with pytest.raises(MeltemConnectionError):
             await detect_slave_details(unit)
+
+    async def test_probe_skips_none_component_values(self, unit: MockModbusUnit) -> None:
+        with patch(
+            "custom_components.meltem_ventilation.device.device.ProductId.async_update",
+            AsyncMock(return_value=None),
+        ):
+            for register in _CAPABILITY_REGISTERS:
+                unit.fail_read(register, IllegalDataAddressError())
+            unit.fail_read(REGISTER_APP_SETUP_CODE, IllegalDataAddressError())
+
+            result = await detect_slave_details(unit)
+
+        assert result == UnitProbeResult("plain", "basic", product_id=None, app_setup_code=None)
 
 
 # ---------------------------------------------------------------------------

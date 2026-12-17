@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
@@ -61,6 +62,7 @@ _PORT = "/dev/ttyACM0"
 _TEST_GATEWAY_MAC = "02:00:00:00:00:01"
 _ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
 _ROOM_S = RoomConfig(key="unit_s", name="Unit S", profile="s_plain", slave=3)
+_ROOM_F = RoomConfig(key="unit_f", name="Unit F", profile="ii_f", slave=5)
 _ROOM_FC_VOC = RoomConfig(key="unit_v", name="Unit V", profile="ii_fc_voc", slave=4)
 _AIRFLOW = RefreshPlan.only(refresh_airflow=True)
 
@@ -362,6 +364,40 @@ class TestReadFailures:
             await client.write_level(_ROOM, 40)
 
         assert link.for_unit(2).read_events == []
+
+    async def test_external_input_after_shutdown_does_not_acquire_unit(
+        self, link: MockModbusConnection
+    ) -> None:
+        requested: list[int] = []
+
+        def _factory(unit_id: int) -> MockModbusUnit:
+            requested.append(unit_id)
+            return link.for_unit(unit_id)
+
+        client = MeltemModbusClient(_factory, port=_PORT)
+        client.shutdown()
+
+        with pytest.raises(MeltemConnectionError, match="shut down"):
+            await client.async_read_external_input_setting(_ROOM, "external_input_level")
+        with pytest.raises(MeltemConnectionError, match="shut down"):
+            await client.async_write_external_input_setting(_ROOM, "external_input_level", 60)
+
+        assert requested == []
+
+    async def test_connect_timeout_on_gateway_and_writes_raises_connection_error(
+        self, client: MeltemModbusClient, link: MockModbusConnection
+    ) -> None:
+        with patch.object(
+            link, "_connect_client", new=AsyncMock(side_effect=ModbusTimeoutError("open"))
+        ):
+            with pytest.raises(MeltemConnectionError, match=_PORT):
+                await client.async_read_gateway_uptime()
+            with pytest.raises(MeltemConnectionError, match=_PORT):
+                await client.write_level(_ROOM, 40)
+            with pytest.raises(MeltemConnectionError, match=_PORT):
+                await client.write_control_setting(_ROOM_FC_VOC, "humidity_starting_point", 60)
+            with pytest.raises(MeltemConnectionError, match=_PORT):
+                await client.async_write_external_input_setting(_ROOM, "external_input_level", 60)
 
 
 # ---------------------------------------------------------------------------
@@ -805,6 +841,28 @@ class TestWriteControlSetting:
     async def test_unknown_setting_is_rejected(self, client: MeltemModbusClient) -> None:
         with pytest.raises(MeltemModbusError, match="Unsupported control setting"):
             await client.write_control_setting(_ROOM_FC_VOC, "turbo", 1)
+
+    @pytest.mark.parametrize(
+        ("room", "setting_key", "value"),
+        [
+            pytest.param(_ROOM, "humidity_starting_point", 60, id="plain-humidity"),
+            pytest.param(_ROOM_F, "co2_starting_point", 800, id="f-co2"),
+        ],
+    )
+    async def test_setting_unsupported_by_profile_is_rejected_without_writing(
+        self,
+        client: MeltemModbusClient,
+        link: MockModbusConnection,
+        room: RoomConfig,
+        setting_key: str,
+        value: int,
+    ) -> None:
+        events = _writes(link, room)
+
+        with pytest.raises(MeltemModbusError, match="Unsupported control setting"):
+            await client.write_control_setting(room, setting_key, value)
+
+        assert events == []
 
 
 # ---------------------------------------------------------------------------

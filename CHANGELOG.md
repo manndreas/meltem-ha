@@ -14,6 +14,19 @@
 - Wake waiting read-rate and write-retry sleeps immediately when shutting down
   the gateway transport policy, and enforce non-retry of failed reads
   unconditionally.
+- Preserve cached airflow targets, balanced target readbacks, and derived
+  absolute-humidity values when a transient poll timeout or component backoff
+  produces no new register readings.
+- Surface quarantined gateway discovery and node-count reads as
+  `MeltemReadQuarantinedError` instead of reporting zero devices during
+  rescans, and classify TCP connect timeouts (`not unit.connected`) consistently
+  as `MeltemConnectionError` so failed writes skip redundant post-write
+  readbacks.
+- Prevent unread groups from being marked as freshly read in `group_read_health`,
+  anchor component and mode backoff timers to response completion rather than
+  poll start, validate control-setting profiles before writing, guard against
+  missing mode-status fields and negative target decodes, and handle `OSError`
+  safely when listing `/dev/serial/by-id`.
 
 ## 6.0.1 - 2026-12-14
 

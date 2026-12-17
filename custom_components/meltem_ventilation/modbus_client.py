@@ -18,13 +18,14 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any
 
 from modbus_connection import (
     AcknowledgeError,
     ModbusConnectionError,
     ModbusError,
     ModbusExceptionError,
+    ModbusTimeoutError,
     ModbusUnit,
 )
 
@@ -92,7 +93,9 @@ _COMPONENT_READ_BACKOFF_MAX_SECONDS = 60.0
 _COMPONENT_READ_BACKOFF_MAX_FAILURES = 4
 
 _MODE_GROUPS: tuple[str, ...] = ("flow_control", "intensive")
-_MODE_ENTITY_KEYS: tuple[str, ...] = ("operation_mode", "preset_mode", "intensive")
+_MODE_ENTITY_KEYS: frozenset[str] = (
+    READ_GROUP_ENTITY_KEYS["flow_control"] | READ_GROUP_ENTITY_KEYS["intensive"]
+)
 
 # Fields of 0/1 registers that ``RoomState`` holds as bool.
 _FLAG_FIELDS = frozenset(
@@ -333,7 +336,9 @@ class MeltemModbusClient:
         return device
 
     @asynccontextmanager
-    async def _gateway_operation(self, description: str) -> AsyncIterator[None]:
+    async def _gateway_operation(
+        self, description: str, *, slave: int | None = None
+    ) -> AsyncIterator[None]:
         """Run one gateway operation and translate its errors."""
 
         if self._shut_down:
@@ -350,6 +355,13 @@ class MeltemModbusClient:
             raise MeltemConnectionError(
                 f"Lost the Meltem gateway on {self._port} while {description}: {err}"
             ) from err
+        except ModbusTimeoutError as err:
+            unit = self._units.get(slave) if slave is not None else None
+            if unit is not None and not unit.connected:
+                raise MeltemConnectionError(
+                    f"Lost the Meltem gateway on {self._port} while {description}: {err}"
+                ) from err
+            raise MeltemModbusError(f"Modbus error while {description}: {err}") from err
         except ModbusError as err:
             raise MeltemModbusError(f"Modbus error while {description}: {err}") from err
         except Exception:
@@ -359,13 +371,17 @@ class MeltemModbusClient:
     async def async_read_gateway_uptime(self) -> int:
         """Read the gateway's uptime register pair."""
 
-        async with self._gateway_operation("reading gateway uptime"):
+        async with self._gateway_operation(
+            "reading gateway uptime", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
             return await MeltemGateway(self._unit(DEFAULT_GATEWAY_DEVICE_ID)).async_read_uptime()
 
     async def async_read_room_app_setup_code(self, room: RoomConfig) -> str | None:
         """Read one room's DataMatrix code without adding it to regular polling."""
 
-        async with self._gateway_operation(f"reading app setup code for room {room.key}"):
+        async with self._gateway_operation(
+            f"reading app setup code for room {room.key}", slave=room.slave
+        ):
             return await self._room_device(room).async_read_app_setup_code()
 
     async def async_read_external_input_setting(self, room: RoomConfig, key: str) -> int:
@@ -373,8 +389,8 @@ class MeltemModbusClient:
 
         if key not in EXTERNAL_INPUT_REGISTERS:
             raise MeltemModbusError(f"Unknown external input setting {key!r}")
-        register = self._room_device(room).external_input(key)
-        async with self._gateway_operation(f"reading {key} for room {room.key}"):
+        async with self._gateway_operation(f"reading {key} for room {room.key}", slave=room.slave):
+            register = self._room_device(room).external_input(key)
             await register.async_update()
         value = register.value
         minimum, maximum, _step = EXTERNAL_INPUT_LIMITS[key]
@@ -388,15 +404,17 @@ class MeltemModbusClient:
         """Write one documented external-input setting register."""
 
         stepped = normalize_external_input_setting(key, value)
-        register = self._room_device(room).external_input(key)
-        async with self._gateway_operation(f"writing {key} for room {room.key}"):
+        async with self._gateway_operation(f"writing {key} for room {room.key}", slave=room.slave):
+            register = self._room_device(room).external_input(key)
             await register.write("value", stepped)
         return stepped
 
     async def async_read_gateway_node_count(self) -> int:
         """Read how many devices are registered with the gateway."""
 
-        async with self._gateway_operation("reading gateway device count"):
+        async with self._gateway_operation(
+            "reading gateway device count", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
             return await MeltemGateway(
                 self._unit(DEFAULT_GATEWAY_DEVICE_ID)
             ).async_read_node_count()
@@ -404,7 +422,9 @@ class MeltemModbusClient:
     async def async_read_gateway_rf_statistics(self) -> GatewayRfStatistics:
         """Read the gateway's hourly RF message counters and load."""
 
-        async with self._gateway_operation("reading gateway RF statistics"):
+        async with self._gateway_operation(
+            "reading gateway RF statistics", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
             return await MeltemGateway(
                 self._unit(DEFAULT_GATEWAY_DEVICE_ID)
             ).async_read_rf_statistics()
@@ -412,13 +432,17 @@ class MeltemModbusClient:
     async def async_read_gateway_mac(self) -> str:
         """Read the gateway's Ethernet MAC address."""
 
-        async with self._gateway_operation("reading gateway MAC address"):
+        async with self._gateway_operation(
+            "reading gateway MAC address", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
             return await MeltemGateway(self._unit(DEFAULT_GATEWAY_DEVICE_ID)).async_read_mac()
 
     async def async_read_gateway_utc_clock(self) -> int:
         """Read the gateway's UTC clock register pair."""
 
-        async with self._gateway_operation("reading gateway UTC clock"):
+        async with self._gateway_operation(
+            "reading gateway UTC clock", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
             return await MeltemGateway(self._unit(DEFAULT_GATEWAY_DEVICE_ID)).async_read_utc_clock()
 
     async def async_validate_gateway(self) -> None:
@@ -505,7 +529,8 @@ class MeltemModbusClient:
                 state = replace(previous_state, **_fresh_values(device, due, updated, job))
                 if refresh_plan.refresh_airflow:
                     block = await self._read_mode_block(room, device, job)
-                    state = apply_mode_read(room, state, block)
+                    if block is not None or "airflow" in updated:
+                        state = apply_mode_read(room, state, block)
             job.had_answer = self._policy.answered_requests > answered_before
             group_health, recorded = _updated_read_health(room, previous_state, refresh_plan, job)
             supported = frozenset(
@@ -535,7 +560,8 @@ class MeltemModbusClient:
         """
 
         async with self._gateway_operation(
-            f"reading balanced airflow target register {REGISTER_CURRENT_LEVEL} for room {room.key}"
+            f"reading balanced airflow target register {REGISTER_CURRENT_LEVEL} for room {room.key}",
+            slave=room.slave,
         ):
             readback = self._room_device(room).current_level_readback
             await readback.async_update()
@@ -574,7 +600,6 @@ class MeltemModbusClient:
         for groups in active_reads.values():
             job.attempted_groups.update(groups)
 
-        started_at = time.monotonic()
         try:
             report = await device.async_poll(list(active_reads))
         except ModbusConnectionError:
@@ -587,6 +612,7 @@ class MeltemModbusClient:
                 self._component_backoff.clear((slave, component))
                 job.record_error(groups, err)
             return set()
+        finished_at = time.monotonic()
         for component, groups in active_reads.items():
             error = report.failed.get(component)
             if error is None:
@@ -605,7 +631,7 @@ class MeltemModbusClient:
                 component in _OPTIONAL_DIAGNOSTIC_COMPONENTS
                 and isinstance(error, ModbusExceptionError)
             ):
-                self._component_backoff.mark_failure((slave, component), now=started_at)
+                self._component_backoff.mark_failure((slave, component), now=finished_at)
             else:
                 self._component_backoff.clear((slave, component))
         return report.updated
@@ -685,7 +711,14 @@ class MeltemModbusClient:
         """Write one humidity/CO2 control setting register."""
 
         stepped = normalize_control_setting(setting_key, value)
-        async with self._gateway_operation(f"writing control setting for room {room.key}"):
+        profiles = HUMIDITY_PROFILES if setting_key.startswith("humidity_") else CO2_PROFILES
+        if room.profile not in profiles:
+            raise MeltemModbusError(
+                f"Unsupported control setting {setting_key!r} for room {room.key}"
+            )
+        async with self._gateway_operation(
+            f"writing control setting for room {room.key}", slave=room.slave
+        ):
             await self._room_device(room).control_settings.write(setting_key, stepped)
         # Allow the coordinator's immediate confirmation read after this write.
         self._component_backoff.clear((room.slave, "control_settings"))
@@ -704,7 +737,7 @@ class MeltemModbusClient:
         staged = self._staged_mode_registers.get(room.slave, frozenset())
         written: list[str] = []
         try:
-            async with self._gateway_operation(f"{action} for room {room.key}"):
+            async with self._gateway_operation(f"{action} for room {room.key}", slave=room.slave):
                 device = self._room_device(room)
                 for name, value in writes:
                     try:
@@ -760,7 +793,6 @@ class MeltemModbusClient:
 
         status = device.mode_status
         job.attempted_groups.update(_MODE_GROUPS)
-        started_at = time.monotonic()
         try:
             await status.async_update()
         except ModbusConnectionError:
@@ -769,16 +801,24 @@ class MeltemModbusClient:
             if isinstance(err, NO_ANSWER_ERRORS):
                 job.silent_error = err
             elif isinstance(err, ModbusExceptionError):
-                self._mode_backoff.mark_failure(key, now=started_at)
+                self._mode_backoff.mark_failure(key)
             job.record_error(_MODE_GROUPS, err)
+            return None
+
+        if (
+            status.mode is None
+            or status.current_level is None
+            or status.extract_target_level is None
+        ):
+            job.record_error(_MODE_GROUPS, "Invalid mode status readback")
             return None
 
         self._mode_backoff.clear(key)
         job.unit_success_groups.update(_MODE_GROUPS)
         return ModeRead(
-            mode=cast(int, status.mode),
-            current_level=cast(int, status.current_level),
-            extract_target_level=cast(int, status.extract_target_level),
+            mode=int(status.mode),
+            current_level=int(status.current_level),
+            extract_target_level=int(status.extract_target_level),
         )
 
 
@@ -945,7 +985,11 @@ def _fresh_values(
         ("absolute_humidity_extract_air", "extract_air_temperature", "humidity_extract_air"),
         ("absolute_humidity_supply_air", "supply_air_temperature", "humidity_supply_air"),
     ):
-        if temperature_key in due or humidity_key in due:
+        temp_source = due.get(temperature_key)
+        hum_source = due.get(humidity_key)
+        if (temp_source is not None and temp_source.component in updated) or (
+            hum_source is not None and hum_source.component in updated
+        ):
             values[result_key] = absolute_humidity(
                 values.get(temperature_key), values.get(humidity_key)
             )
@@ -980,7 +1024,7 @@ def _updated_read_health(
                 now, error, timed_out=group_key in job.timeouts
             )
             recorded.add(group_key)
-        elif group_key not in job.skipped_groups:
+        elif group_key in job.attempted_groups and group_key not in job.skipped_groups:
             group_health[group_key] = ReadHealth(
                 last_attempt=now, last_successful_read=now, last_success_monotonic=time.monotonic()
             )

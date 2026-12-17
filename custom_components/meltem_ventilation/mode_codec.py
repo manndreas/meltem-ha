@@ -152,9 +152,9 @@ def apply_mode_read(room: RoomConfig, state: RoomState, block: ModeRead | None) 
 def _decode_target_level(room: RoomConfig, raw_level: int | None) -> int | None:
     """Decode a raw 0..200 target or app ``200 + airflow / 10`` preset value."""
 
-    if raw_level is None:
+    if raw_level is None or raw_level < 0:
         return None
-    if 0 <= raw_level <= 200:
+    if raw_level <= 200:
         return scale_raw_level_to_airflow(room, raw_level)
     airflow = (raw_level - APP_UNBALANCED_PRESET_BASE) * 10
     return airflow if airflow <= profile_max_airflow(room.profile) else None
