@@ -14,6 +14,10 @@
   one step directly from **Settings** → **System** → **Repairs**.
 - **Dashboard guide:** Added copy-pasteable Home Assistant room and whole-house
   dashboard card examples in [docs/DASHBOARD.md](./docs/DASHBOARD.md).
+- **Documentation screenshots:** Added theme-adaptive light/dark screenshots
+  across [README.md](./README.md), [docs/DASHBOARD.md](./docs/DASHBOARD.md),
+  and [docs/SETUP.md](./docs/SETUP.md), along with a reproducible local capture
+  script (`make screenshots`).
 
 ### Changed
 

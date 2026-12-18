@@ -1,0 +1,23 @@
+homeassistant:
+  name: Meltem Demo
+  unit_system: metric
+  time_zone: Europe/Berlin
+
+http:
+  server_port: 18124
+
+# Explicit offline components instead of default_config so local LAN
+# discovery (zeroconf/ssdp/dhcp/bluetooth) never leaks personal devices.
+config:
+diagnostics:
+frontend:
+history:
+logbook:
+lovelace:
+my:
+person:
+recorder:
+repairs:
+system_health:
+
+automation: !include automations.yaml

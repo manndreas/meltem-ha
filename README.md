@@ -13,6 +13,12 @@ Use this integration at your own risk. It is an unofficial project and comes
 with no warranty. The authors are not liable for damage to Meltem devices,
 gateways, Home Assistant hosts, or other connected equipment.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-overview-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-overview-light.png">
+  <img alt="Meltem Modbus Home Assistant ventilation dashboard" src="./docs/images/screenshots/dashboard-overview-dark.png">
+</picture>
+
 ## Features
 
 - **Device support:** Connect Meltem `M-WRG-S` and `M-WRG-II` units through
@@ -54,6 +60,22 @@ Use the **Filter change due** trigger and condition to create filter-change
 automations. See the [trigger guide](./docs/TRIGGER_FILTER_CHANGE_DUE.md),
 [condition guide](./docs/CONDITION_FILTER_CHANGE_DUE.md), and
 [ventilation automation example](./docs/AUTOMATION_EXAMPLES.md).
+
+## Screenshots
+
+All screenshots adapt automatically to your GitHub light/dark theme. The four
+views below complement the ventilation dashboard above; additional dashboard
+and setup screenshots live in the
+[dashboard guide](./docs/DASHBOARD.md#screenshots) and
+[setup guide](./docs/SETUP.md#screenshots).
+
+| Room Unit Device Page (`M-WRG-II -FC`) | Gateway Device Page (`M-WRG-GW`) |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-unit-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-unit-light.png"><img alt="Meltem room unit device page showing controls, sensors, and automations" src="./docs/images/screenshots/device-unit-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-gateway-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-gateway-light.png"><img alt="Meltem gateway device page showing whole-house airflow totals and connection status" src="./docs/images/screenshots/device-gateway-dark.png"></picture> |
+
+| Integration & Unit Subentries | Setup — Unit Discovery & Profiles |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/integration-overview-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/integration-overview-light.png"><img alt="Meltem Modbus integration overview page with gateway hub and unit subentries" src="./docs/images/screenshots/integration-overview-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/setup-profiles-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/setup-profiles-light.png"><img alt="Meltem Modbus setup wizard showing detected units and model profile assignment" src="./docs/images/screenshots/setup-profiles-dark.png"></picture> |
 
 ## Installation
 

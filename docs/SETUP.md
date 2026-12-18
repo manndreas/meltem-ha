@@ -75,3 +75,15 @@ Open the options via `Settings` -> `Devices & Services` -> `Meltem Modbus` ->
   reported, you are asked whether to keep them (the safe default, for example
   when a unit is temporarily switched off) or remove them together with their
   devices and entities.
+
+## Screenshots
+
+All screenshots adapt automatically to your GitHub light/dark theme:
+
+| Setup Wizard — Gateway Connection | Setup Wizard — Unit Profiles |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-connection-dark.png"><source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-connection-light.png"><img alt="Meltem Modbus setup wizard gateway connection step" src="./images/screenshots/setup-connection-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-profiles-dark.png"><source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-profiles-light.png"><img alt="Meltem Modbus setup wizard detected units and profile assignment" src="./images/screenshots/setup-profiles-dark.png"></picture> |
+
+| Integration & Unit Subentries | Gateway Device Page |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/integration-overview-dark.png"><source media="(prefers-color-scheme: light)" srcset="./images/screenshots/integration-overview-light.png"><img alt="Meltem Modbus integration overview with gateway hub and unit subentries" src="./images/screenshots/integration-overview-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/device-gateway-dark.png"><source media="(prefers-color-scheme: light)" srcset="./images/screenshots/device-gateway-light.png"><img alt="Meltem Gateway M-WRG-GW device page" src="./images/screenshots/device-gateway-dark.png"></picture> |

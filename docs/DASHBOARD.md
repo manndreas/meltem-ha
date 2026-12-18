@@ -123,3 +123,14 @@ cards:
 
 In the **All units 25 m³/h** button, replace `00000000000000000000000000000001`
 with the device ID of your **Meltem Gateway M-WRG-GW** device.
+
+## Screenshots
+
+Both examples combined on a Home Assistant Sections dashboard (adapts
+automatically to light and dark themes):
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-overview-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-overview-light.png">
+  <img alt="Meltem Modbus room and whole-house Home Assistant dashboard" src="./images/screenshots/dashboard-overview-dark.png">
+</picture>
