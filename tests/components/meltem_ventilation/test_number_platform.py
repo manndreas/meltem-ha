@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.components.number import NumberMode
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -83,6 +84,32 @@ class TestControlSettingNumber:
     def test_all_number_descriptions_declare_config_category(self) -> None:
         for description in (*CONTROL_SETTING_DESCRIPTIONS, *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS):
             assert description.entity_category is EntityCategory.CONFIG
+
+    def test_coarse_percent_levels_use_slider_and_exact_settings_use_box(self) -> None:
+        coordinator = mock_coordinator()
+        modes = {
+            desc.key: MeltemControlSettingNumber(coordinator, _ROOM, desc).mode
+            for desc in CONTROL_SETTING_DESCRIPTIONS
+        } | {
+            desc.key: MeltemExternalInputNumber(coordinator, _ROOM, desc).mode
+            for desc in EXTERNAL_INPUT_NUMBER_DESCRIPTIONS
+        }
+
+        for slider_key in (
+            "humidity_min_level",
+            "humidity_max_level",
+            "co2_min_level",
+            "co2_max_level",
+            "external_input_level",
+        ):
+            assert modes[slider_key] is NumberMode.SLIDER
+        for box_key in (
+            "humidity_starting_point",
+            "co2_starting_point",
+            "external_input_on_delay",
+            "external_input_run_on",
+        ):
+            assert modes[box_key] is NumberMode.BOX
 
 
 class TestExternalInputNumber:

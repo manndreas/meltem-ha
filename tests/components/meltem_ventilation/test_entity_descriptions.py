@@ -345,7 +345,7 @@ class TestDescriptionMetadata:
             ("rf_comm_status", "diagnostic"),
             ("error_status", None),
             ("frost_protection_active", None),
-            ("filter_change_due", None),
+            ("filter_change_due", "diagnostic"),
         ],
     )
     def test_entity_category(self, key: str, entity_category: str | None) -> None:
@@ -368,7 +368,16 @@ class TestPurposeSpecificAutomation:
     def test_filter_change_targets_only_integration_devices(self, filename: str) -> None:
         config = yaml.safe_load((_COMPONENT_DIR / filename).read_text(encoding="utf-8"))
 
-        assert config["filter_change_due"]["target"] == {"device": [{"integration": DOMAIN}]}
+        assert config["filter_change_due"]["target"] == {
+            "entity": [
+                {
+                    "integration": DOMAIN,
+                    "domain": "binary_sensor",
+                    "device_class": "problem",
+                }
+            ],
+            "primary_entities_only": False,
+        }
 
     def test_trigger_and_condition_match_filter_due_state(self) -> None:
         hass = MagicMock()
@@ -499,6 +508,42 @@ class TestPurposeSpecificAutomation:
         assert condition_cfg["target"] == {"device_id": ["unit_device_1"]}
         assert condition_cfg["options"] == {"behavior": "all", "for": timedelta(minutes=10)}
 
+    async def test_filter_condition_matches_diagnostic_entity_via_device_target(
+        self, hass: HomeAssistant
+    ) -> None:
+        from homeassistant.const import EntityCategory
+        from homeassistant.helpers import device_registry as dr
+        from pytest_homeassistant.common import MockConfigEntry
+
+        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
+        entry.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, "unit_1")},
+            name="Living Room",
+        )
+        filter_entry = er.async_get(hass).async_get_or_create(
+            "binary_sensor",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_unit_1_filter_change_due",
+            config_entry=entry,
+            device_id=device.id,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            original_device_class=BinarySensorDeviceClass.PROBLEM,
+        )
+        hass.states.async_set(filter_entry.entity_id, STATE_ON)
+
+        condition = FilterChangeDueCondition(
+            hass,
+            ConditionConfig(
+                target={"device_id": [device.id]},
+                options={"behavior": "any"},
+            ),
+        )
+        assert condition._async_check() is True
+        hass.states.async_set(filter_entry.entity_id, STATE_OFF)
+        assert condition._async_check() is False
+
 
 # ---------------------------------------------------------------------------
 #  Translations
@@ -544,17 +589,11 @@ class TestTranslations:
     def test_ui_cross_references_match_localized_labels(self, language: str) -> None:
         translations = _load_json(_COMPONENT_DIR / "translations" / f"{language}.json")
         subentry_actions = translations["config_subentries"]["unit"]["initiate_flow"]
-        rescan_label = translations["options"]["step"]["init"]["menu_options"]["rescan_units"]
 
         init_bolds = re.findall(
             r"\*\*([^*]+)\*\*", translations["options"]["step"]["init"]["description"]
         )
         assert init_bolds == [subentry_actions["reconfigure"]], language
-
-        issue_bolds = re.findall(
-            r"\*\*([^*]+)\*\*", translations["issues"]["new_units_found"]["description"]
-        )
-        assert issue_bolds == [subentry_actions["user"], rescan_label], language
 
     def test_yaml_files_have_no_duplicate_keys(self) -> None:
         class UniqueKeyLoader(yaml.SafeLoader):
@@ -597,10 +636,21 @@ class TestTranslations:
             translations["config"]["step"]["profiles"]["data"],
             translations["options"]["step"]["profiles"]["data"],
             translations["config_subentries"]["unit"]["step"]["user"]["data"],
+            translations["issues"]["new_units_found"]["fix_flow"]["step"]["profiles"]["data"],
+        )
+        desc_sets = (
+            translations["config"]["step"]["profiles"]["data_description"],
+            translations["options"]["step"]["profiles"]["data_description"],
+            translations["config_subentries"]["unit"]["step"]["user"]["data_description"],
+            translations["issues"]["new_units_found"]["fix_flow"]["step"]["profiles"][
+                "data_description"
+            ],
         )
         for slave in range(DEFAULT_SCAN_SLAVE_START, DEFAULT_SCAN_SLAVE_END + 1):
             for labels in label_sets:
                 assert f"{{slave_{slave}_details}}" in labels[f"slave_{slave}"]
+            for descriptions in desc_sets:
+                assert f"{{slave_{slave}_sensors}}" in descriptions[f"slave_{slave}"]
 
     def test_german_setup_shows_the_compact_unit_label(self) -> None:
         translations = _load_json(_COMPONENT_DIR / "translations" / "de.json")
@@ -662,7 +712,7 @@ class TestTranslations:
         }
         assert set(strings["fan"]) == {"supply_level", "extract_level"}
         assert set(strings["select"]) == {"operation_mode", "preset_mode"}
-        assert set(strings["switch"]) == {"intensive"}
+        assert set(strings["switch"]) == {"intensive", "link_airflow"}
 
     def test_service_translations_match_services_yaml(self) -> None:
         services = yaml.safe_load((_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8"))
@@ -705,6 +755,7 @@ class TestTranslations:
         # Issue keys must match missing-sensor issues plus new_units_found.
         expected_issues = {
             "new_units_found",
+            "missing_multiple_sensors",
             *(f"missing_{sensor}" for sensor in PROFILE_SENSORS),
         }
         assert set(strings["issues"]) == expected_issues

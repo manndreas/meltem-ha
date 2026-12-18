@@ -10,6 +10,7 @@ from custom_components.meltem_ventilation.environment import (
     dehumidification_possible,
     heat_loss_power,
     heat_recovery_efficiency,
+    heat_recovery_efficiency_status,
     heat_recovery_power,
 )
 
@@ -168,3 +169,28 @@ def test_heat_loss_power(
         assert actual is None
     else:
         assert actual == pytest.approx(expected, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("outdoor", "extract", "supply", "supply_flow", "extract_flow", "expected"),
+    [
+        (4.0, 21.5, 19.0, 40, 40, "ok"),
+        (4.0, 21.5, 19.0, 0, 40, "fans_stopped"),
+        (4.0, 21.5, 19.0, 40, 0, "fans_stopped"),
+        (20.0, 21.5, 21.0, 40, 40, "temperature_spread_too_small"),
+        (None, 21.5, 19.0, 40, 40, "missing_readings"),
+        (4.0, 21.5, math.nan, 40, 40, "missing_readings"),
+    ],
+)
+def test_heat_recovery_efficiency_status(
+    outdoor: float | None,
+    extract: float | None,
+    supply: float | None,
+    supply_flow: int | None,
+    extract_flow: int | None,
+    expected: str,
+) -> None:
+    assert (
+        heat_recovery_efficiency_status(outdoor, extract, supply, supply_flow, extract_flow)
+        == expected
+    )

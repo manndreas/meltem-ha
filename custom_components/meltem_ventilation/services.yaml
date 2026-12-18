@@ -1,5 +1,7 @@
 set_airflow:
   target:
+    device:
+      - integration: meltem_ventilation
     entity:
       - integration: meltem_ventilation
         domain: fan
@@ -45,7 +47,7 @@ set_cross_ventilation:
           multiple: true
     airflow:
       required: true
-      default: 50
+      default: 30
       selector:
         number:
           min: 1

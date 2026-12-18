@@ -162,7 +162,7 @@ class TestConfigFlowUser:
                 CONF_NETWORK_PORT: 5020,
             },
         )
-        assert result.get("errors") == {"base": "invalid_connection"}
+        assert result.get("errors") == {CONF_HOST: "invalid_host"}
         assert _flow_schema(result)({})[CONF_HOST] == "bad host"
         _assert_connection_visibility(result)
 
@@ -173,7 +173,7 @@ class TestConfigFlowUser:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP}
         )
-        assert result.get("errors") == {"base": "invalid_connection"}
+        assert result.get("errors") == {CONF_HOST: "invalid_host"}
 
     async def test_blank_serial_port_shows_error_and_rtu_port_defaults(
         self, hass: HomeAssistant
@@ -185,7 +185,7 @@ class TestConfigFlowUser:
             result["flow_id"],
             {CONF_CONNECTION_TYPE: CONNECTION_SERIAL, CONF_PORT: "   "},
         )
-        assert result.get("errors") == {"base": "invalid_connection"}
+        assert result.get("errors") == {CONF_PORT: "invalid_serial_port"}
 
         flow = MeltemVentilationConfigFlow()
         flow.hass = hass
@@ -342,7 +342,7 @@ class TestConfigFlowUser:
         # The silent unit is given up after its first unanswered probe.
         assert len(gateway_link.for_unit(3).read_events) == 1
 
-    async def test_catalog_series_is_only_a_hint_in_profile_selection(
+    async def test_catalog_series_preselects_older_family_and_shows_detected_sensors(
         self, hass: HomeAssistant, gateway_link: MockModbusConnection
     ) -> None:
         gateway_link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).holding.update({43901: 1, 43902: [2]})
@@ -353,8 +353,9 @@ class TestConfigFlowUser:
 
         with _patch_resolve():
             result = await _async_submit_port(hass)
-            assert _flow_schema(result)({}) == {"slave_2": "ii_plain"}
+            assert _flow_schema(result)({}) == {"slave_2": "s_plain"}
             assert _flow_placeholders(result)["slave_2_details"] == ": M-WRG"
+            assert _flow_placeholders(result)["slave_2_sensors"] == "—"
             result = await _async_submit_profiles(hass, result, {"slave_2": "s_plain"})
 
         assert _units(_flow_entry(result))[0].data["profile"] == "s_plain"
@@ -834,7 +835,7 @@ class TestReconfigureFlow:
             {CONF_CONNECTION_TYPE: CONNECTION_SERIAL, CONF_PORT: "socket://bridge:5020"},
         )
         assert result.get("type") == FlowResultType.FORM
-        assert result.get("errors") == {"base": "invalid_connection"}
+        assert result.get("errors") == {CONF_PORT: "invalid_serial_port"}
         assert _flow_schema(result)({})[CONF_PORT] == "socket://bridge:5020"
 
     async def test_reconfigure_loaded_network_entry_validates_through_coordinator(
@@ -902,7 +903,7 @@ class TestUsbPortEdit:
 
         assert result.get("type") == FlowResultType.FORM
         assert result.get("step_id") == "confirm_usb"
-        assert result.get("errors") == {"base": "invalid_connection"}
+        assert result.get("errors") == {CONF_PORT: "invalid_serial_port"}
         assert _flow_schema(result)({})[CONF_PORT] == bad_port
         result = await _async_retry_usb_flow(hass, result["flow_id"])
         assert result.get("type") == FlowResultType.CREATE_ENTRY

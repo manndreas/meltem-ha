@@ -5,13 +5,19 @@
       "options": {
         "serial": "Połączenie szeregowe USB",
         "rtu_over_tcp": "RTU przez TCP",
-        "modbus_tcp": "Modbus TCP (MBAP)"
+        "modbus_tcp": "Modbus TCP (MBAP, eksperymentalny)"
       }
     },
     "profile_mismatch_action": {
       "options": {
         "correct": "Zmień wybór profili",
         "confirm": "Kontynuuj mimo to"
+      }
+    },
+    "confirm_remove_action": {
+      "options": {
+        "keep": "Zachowaj brakujące jednostki",
+        "remove": "Usuń brakujące jednostki"
       }
     }
   },
@@ -29,10 +35,10 @@
         },
         "data_description": {
           "connection_type": "Wybierz połączenie używane do komunikacji z bramą.",
-          "port": "Ścieżka urządzenia dla połączenia szeregowego USB.",
+          "port": "Wybierz wykryty port szeregowy lub wprowadź własną ścieżkę urządzenia.",
           "host": "Nazwa hosta lub adres IP mostka lub punktu końcowego Modbus TCP.",
           "network_port": "Port TCP mostka przesyłającego surowe RTU przez TCP (domyślnie: 5020).",
-          "modbus_tcp_port": "Port TCP punktu końcowego Modbus TCP/MBAP (domyślnie: 502)."
+          "modbus_tcp_port": "Port TCP eksperymentalnego punktu końcowego Modbus TCP/MBAP (domyślnie 502; praca ciągła i zapisy nie są zweryfikowane sprzętowo)."
         }
       },
       "reconfigure": {
@@ -47,10 +53,10 @@
         },
         "data_description": {
           "connection_type": "Wybierz połączenie używane do komunikacji z bramą.",
-          "port": "Ścieżka urządzenia dla połączenia szeregowego USB.",
+          "port": "Wybierz wykryty port szeregowy lub wprowadź własną ścieżkę urządzenia.",
           "host": "Nazwa hosta lub adres IP mostka lub punktu końcowego Modbus TCP.",
           "network_port": "Port TCP mostka przesyłającego surowe RTU przez TCP (domyślnie: 5020).",
-          "modbus_tcp_port": "Port TCP punktu końcowego Modbus TCP/MBAP (domyślnie: 502)."
+          "modbus_tcp_port": "Port TCP eksperymentalnego punktu końcowego Modbus TCP/MBAP (domyślnie 502; praca ciągła i zapisy nie są zweryfikowane sprzętowo)."
         }
       },
       "confirm_usb": {
@@ -65,7 +71,7 @@
       },
       "profiles": {
         "title": "Wykryte jednostki Meltem M-WRG",
-        "description": "Integracja znalazła jednostki Meltem M-WRG (liczba: {device_count}). Wybierz odpowiedni profil dla każdej wykrytej jednostki. Numery urządzeń odpowiadają adresom Modbus.",
+        "description": "Znalezione jednostki Meltem M-WRG: {device_count}. Wybierz pasujący profil dla każdej jednostki. Numery to adresy Modbus; kod w nawiasie odpowiada etykiecie DataMatrix lub aplikacji Meltem.",
         "data": {
           "slave_2": "Urządzenie 2{slave_2_details}",
           "slave_3": "Urządzenie 3{slave_3_details}",
@@ -84,26 +90,26 @@
           "slave_16": "Urządzenie 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_3": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_4": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_5": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_6": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_7": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_8": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_9": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_10": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_11": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_12": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_13": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_14": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_15": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_16": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki."
+          "slave_2": "Wykryte czujniki: {slave_2_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_3": "Wykryte czujniki: {slave_3_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_4": "Wykryte czujniki: {slave_4_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_5": "Wykryte czujniki: {slave_5_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_6": "Wykryte czujniki: {slave_6_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_7": "Wykryte czujniki: {slave_7_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_8": "Wykryte czujniki: {slave_8_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_9": "Wykryte czujniki: {slave_9_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_10": "Wykryte czujniki: {slave_10_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_11": "Wykryte czujniki: {slave_11_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_12": "Wykryte czujniki: {slave_12_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_13": "Wykryte czujniki: {slave_13_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_14": "Wykryte czujniki: {slave_14_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_15": "Wykryte czujniki: {slave_15_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_16": "Wykryte czujniki: {slave_16_sensors}. Zweryfikuj z tabliczką znamionową."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Niezgodna rodzina modeli",
-        "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+        "description": "Wybrany profil nie pasuje do wykrytej rodziny modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
         "data": {
           "action": "Co chcesz zrobić?"
         },
@@ -114,7 +120,8 @@
     },
     "error": {
       "cannot_connect": "Nie udało się połączyć z bramą Meltem.",
-      "invalid_connection": "Podaj prawidłową ścieżkę urządzenia szeregowego albo nazwę hosta sieciowego i port TCP.",
+      "invalid_host": "Wprowadź prawidłową nazwę hosta lub adres IP.",
+      "invalid_serial_port": "Wprowadź prawidłową ścieżkę portu szeregowego.",
       "no_devices_found": "Na bramie nie znaleziono żadnych obsługiwanych jednostek Meltem M-WRG. Upewnij się, że jednostki zostały już dodane i skonfigurowane w bramie M-WRG-GW, zanim skonfigurujesz je w Home Assistant.",
       "port_in_use": "Inna integracja już używa tego połączenia z innymi ustawieniami.",
       "unknown": "Nieoczekiwany błąd. Szczegóły znajdziesz w dzienniku Home Assistant."
@@ -132,30 +139,36 @@
         "description": "Wybierz, czy chcesz zmienić częstotliwość zapytań, czy przeszukać bramę pod kątem nowych, przeniesionych lub usuniętych jednostek. Aby zmienić profil pojedynczej jednostki, użyj opcji **Zmień profil** przy tej jednostce.",
         "menu_options": {
           "edit_request_rate": "Zmień częstotliwość zapytań",
-          "rescan_units": "Wyszukaj nowe jednostki"
+          "rescan_units": "Ponownie przeskanuj jednostki"
         }
       },
       "edit_request_rate": {
         "title": "Zmień częstotliwość zapytań",
-        "description": "Ustaw wspólny limit zapytań odczytu Modbus dla wszystkich skonfigurowanych jednostek. Uruchamianie zadań odpytywania jest również ograniczone tą częstotliwością; jedno zadanie może zawierać kilka zapytań odczytu. Ponowne próby i odczyty po zapisie wliczają się do limitu zapytań. Aby zmienić połączenie z bramą, skonfiguruj integrację ponownie.",
+        "description": "Ustaw wspólny limit żądań odczytu Modbus dla wszystkich jednostek (domyślnie: 4 żądania/s). Zmniejsz go przy przekroczeniach limitu czasu lub współdzielonym porcie szeregowym; zwiększ dla szybszych odświeżeń przy wielu jednostkach. Aby zmienić połączenie z bramą, użyj ponownej konfiguracji integracji.",
         "data": {
           "max_requests_per_second": "Maksymalna liczba zapytań na sekundę"
         },
         "data_description": {
-          "max_requests_per_second": "Maksymalna częstotliwość pojedynczych zapytań odczytu dla wszystkich jednostek, wraz z ponownymi próbami i odczytami po zapisie. Uruchamianie zadań odpytywania jest również ograniczone tą częstotliwością; sekwencje zapisu używają oddzielnych czasów sprzętowych."
+          "max_requests_per_second": "Maksymalna liczba żądań odczytu Modbus na sekundę (0,5–10, domyślnie 4). Ponowienia i odczyty po zapisie wliczają się do limitu; zapisy używają własnego taktowania sprzętowego."
         }
       },
       "rescan_units": {
-        "title": "Wyszukaj nowe jednostki Meltem M-WRG",
-        "description": "Przeszukaj bramę Meltem pod kątem skonfigurowanych jednostek Meltem M-WRG i zaktualizuj zapisane profile. Jednostki, których brama już nie zgłasza, zostaną usunięte wraz z urządzeniami po potwierdzeniu."
+        "title": "Ponownie przeskanuj jednostki Meltem",
+        "description": "Przeskanuj bramę Meltem w poszukiwaniu skonfigurowanych jednostek Meltem M-WRG i zaktualizuj ich profile. Jeśli wcześniej skonfigurowane jednostki nie są zgłaszane, możesz wybrać, czy je zachować, czy usunąć."
       },
       "confirm_remove": {
-        "title": "Usuń jednostki",
-        "description": "Brama nie zgłasza już części skonfigurowanych jednostek (liczba: {removed_count}). Zatwierdź, aby usunąć je wraz z urządzeniami, encjami i ustawieniami encji:\n\n{removed_units}\n\nJeśli jednostka jest tylko wyłączona lub poza zasięgiem radiowym, zamknij to okno i wyszukaj ponownie później."
+        "title": "Jednostki niezgłaszane przez bramę",
+        "description": "Nie są już zgłaszane przez bramę ({removed_count}):\n\n{removed_units}\n\nWybierz, czy zachować te jednostki (np. gdy urządzenie jest tymczasowo wyłączone lub poza zasięgiem radiowym), czy usunąć je wraz z urządzeniami, encjami i ustawieniami.",
+        "data": {
+          "action": "Jak postąpić z brakującymi jednostkami?"
+        },
+        "data_description": {
+          "action": "Zachowaj istniejące wpisy lub usuń je wraz z urządzeniami i encjami."
+        }
       },
       "profiles": {
         "title": "Wykryte jednostki Meltem M-WRG",
-        "description": "Ponowne wyszukiwanie znalazło jednostki Meltem M-WRG (liczba: {device_count}). Wybierz odpowiedni profil dla każdej wykrytej jednostki. Numery urządzeń odpowiadają adresom Modbus.",
+        "description": "Jednostki Meltem M-WRG znalezione podczas ponownego skanowania: {device_count}. Wybierz pasujący profil dla każdej jednostki. Numery to adresy Modbus; kod w nawiasie odpowiada etykiecie DataMatrix lub aplikacji Meltem.",
         "data": {
           "slave_2": "Urządzenie 2{slave_2_details}",
           "slave_3": "Urządzenie 3{slave_3_details}",
@@ -174,26 +187,26 @@
           "slave_16": "Urządzenie 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_3": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_4": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_5": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_6": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_7": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_8": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_9": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_10": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_11": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_12": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_13": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_14": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_15": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki.",
-          "slave_16": "Wybierz dokładny profil modelu jednostki pod tym adresem Modbus. Sprawdź tabliczkę jednostki."
+          "slave_2": "Wykryte czujniki: {slave_2_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_3": "Wykryte czujniki: {slave_3_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_4": "Wykryte czujniki: {slave_4_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_5": "Wykryte czujniki: {slave_5_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_6": "Wykryte czujniki: {slave_6_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_7": "Wykryte czujniki: {slave_7_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_8": "Wykryte czujniki: {slave_8_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_9": "Wykryte czujniki: {slave_9_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_10": "Wykryte czujniki: {slave_10_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_11": "Wykryte czujniki: {slave_11_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_12": "Wykryte czujniki: {slave_12_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_13": "Wykryte czujniki: {slave_13_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_14": "Wykryte czujniki: {slave_14_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_15": "Wykryte czujniki: {slave_15_sensors}. Zweryfikuj z tabliczką znamionową.",
+          "slave_16": "Wykryte czujniki: {slave_16_sensors}. Zweryfikuj z tabliczką znamionową."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Niezgodna rodzina modeli",
-        "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+        "description": "Wybrany profil nie pasuje do wykrytej rodziny modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
         "data": {
           "action": "Co chcesz zrobić?"
         },
@@ -349,7 +362,7 @@
         "name": "Całkowity przepływ powietrza wywiewanego"
       },
       "gateway_airflow_delta": {
-        "name": "Całkowita różnica przepływów powietrza"
+        "name": "Całkowity bilans przepływów powietrza"
       },
       "gateway_heat_recovery_power": {
         "name": "Całkowita moc odzysku ciepła"
@@ -431,6 +444,9 @@
     "switch": {
       "intensive": {
         "name": "Wentylacja intensywna"
+      },
+      "link_airflow": {
+        "name": "Połącz nawiew i wywiew"
       }
     },
     "number": {
@@ -506,7 +522,7 @@
   "services": {
     "set_airflow": {
       "name": "Ustaw przepływ powietrza",
-      "description": "Ustawia przepływ nawiewu i wywiewu w m³/h dla jednego lub większej liczby urządzeń Meltem w jednym poleceniu.",
+      "description": "Ustawia przepływ nawiewu i wywiewu w m³/h dla jednej lub wielu jednostek Meltem w jednym poleceniu. Wybierz urządzenia jednostek, dowolną encję wentylatora jednostki lub urządzenie bramy dla wszystkich jednostek.",
       "fields": {
         "supply_airflow": {
           "name": "Przepływ nawiewu",
@@ -532,7 +548,7 @@
         },
         "airflow": {
           "name": "Przepływ powietrza",
-          "description": "Docelowy przepływ w m³/h na urządzenie w większej grupie (lub na urządzenie bez równoważenia)."
+          "description": "Docelowy przepływ w m³/h na jednostkę w większej grupie lub na jednostkę bez równoważenia (np. 2 nawiewne + 1 wywiewna przy 30 m³/h ustawia 30 m³/h nawiewu i 60 m³/h wywiewu)."
         },
         "balance_airflow": {
           "name": "Zrównoważ całkowity przepływ",
@@ -577,6 +593,9 @@
     },
     "gateway_communication_failed": {
       "message": "Komunikacja z bramą Meltem nie powiodła się. Sprawdź połączenie z bramą."
+    },
+    "partial_write_failed": {
+      "message": "Nie udało się wysłać polecenia do {unit}. Poprzednie jednostki zostały już zaktualizowane ({updated_units}). Sprawdź logi Home Assistant, aby uzyskać szczegóły."
     }
   },
   "issues": {
@@ -596,7 +615,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Niezgodna rodzina modeli",
-            "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "description": "Wybrany profil nie pasuje do wykrytej rodziny modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
             "data": {
               "action": "Co chcesz zrobić?"
             },
@@ -607,6 +626,9 @@
         },
         "abort": {
           "unknown_unit": "Ta jednostka nie jest już skonfigurowana."
+        },
+        "error": {
+          "profile_unchanged": "Wybierz inny profil lub zamknij to okno i zignoruj powiadomienie, jeśli obecny profil zgadza się z tabliczką znamionową."
         }
       }
     },
@@ -626,7 +648,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Niezgodna rodzina modeli",
-            "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "description": "Wybrany profil nie pasuje do wykrytej rodziny modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
             "data": {
               "action": "Co chcesz zrobić?"
             },
@@ -637,6 +659,9 @@
         },
         "abort": {
           "unknown_unit": "Ta jednostka nie jest już skonfigurowana."
+        },
+        "error": {
+          "profile_unchanged": "Wybierz inny profil lub zamknij to okno i zignoruj powiadomienie, jeśli obecny profil zgadza się z tabliczką znamionową."
         }
       }
     },
@@ -656,7 +681,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Niezgodna rodzina modeli",
-            "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "description": "Wybrany profil nie pasuje do wykrytej rodziny modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
             "data": {
               "action": "Co chcesz zrobić?"
             },
@@ -667,6 +692,9 @@
         },
         "abort": {
           "unknown_unit": "Ta jednostka nie jest już skonfigurowana."
+        },
+        "error": {
+          "profile_unchanged": "Wybierz inny profil lub zamknij to okno i zignoruj powiadomienie, jeśli obecny profil zgadza się z tabliczką znamionową."
         }
       }
     },
@@ -686,7 +714,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Niezgodna rodzina modeli",
-            "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "description": "Wybrany profil nie pasuje do wykrytej rodziny modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
             "data": {
               "action": "Co chcesz zrobić?"
             },
@@ -697,12 +725,104 @@
         },
         "abort": {
           "unknown_unit": "Ta jednostka nie jest już skonfigurowana."
+        },
+        "error": {
+          "profile_unchanged": "Wybierz inny profil lub zamknij to okno i zignoruj powiadomienie, jeśli obecny profil zgadza się z tabliczką znamionową."
         }
       }
     },
     "new_units_found": {
-      "title": "Brama Meltem zgłasza jednostki, które nie są skonfigurowane",
-      "description": "Brama zgłasza jednostki Meltem M-WRG, których Home Assistant jeszcze nie ma (liczba: {count}), pod adresem Modbus {addresses}.\n\nAby je dodać, otwórz integrację Meltem Modbus i wybierz **Dodaj jednostkę** albo uruchom **Wyszukaj nowe jednostki** w jej opcjach. Profilu nie można wiarygodnie wykryć, więc wybierasz go na podstawie tabliczki znamionowej każdej jednostki. Ten komunikat zniknie, gdy wszystkie jednostki zgłaszane przez bramę zostaną skonfigurowane."
+      "title": "Nieskonfigurowane jednostki Meltem M-WRG w bramie ({count})",
+      "fix_flow": {
+        "step": {
+          "profiles": {
+            "title": "Dodaj wykryte jednostki Meltem M-WRG",
+            "description": "Nowe jednostki Meltem M-WRG zgłaszane przez bramę: {device_count}. Wybierz pasujący profil dla każdej jednostki. Numery to adresy Modbus; kod w nawiasie odpowiada etykiecie DataMatrix lub aplikacji Meltem.",
+            "data": {
+              "slave_2": "Urządzenie 2{slave_2_details}",
+              "slave_3": "Urządzenie 3{slave_3_details}",
+              "slave_4": "Urządzenie 4{slave_4_details}",
+              "slave_5": "Urządzenie 5{slave_5_details}",
+              "slave_6": "Urządzenie 6{slave_6_details}",
+              "slave_7": "Urządzenie 7{slave_7_details}",
+              "slave_8": "Urządzenie 8{slave_8_details}",
+              "slave_9": "Urządzenie 9{slave_9_details}",
+              "slave_10": "Urządzenie 10{slave_10_details}",
+              "slave_11": "Urządzenie 11{slave_11_details}",
+              "slave_12": "Urządzenie 12{slave_12_details}",
+              "slave_13": "Urządzenie 13{slave_13_details}",
+              "slave_14": "Urządzenie 14{slave_14_details}",
+              "slave_15": "Urządzenie 15{slave_15_details}",
+              "slave_16": "Urządzenie 16{slave_16_details}"
+            },
+            "data_description": {
+              "slave_2": "Wykryte czujniki: {slave_2_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_3": "Wykryte czujniki: {slave_3_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_4": "Wykryte czujniki: {slave_4_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_5": "Wykryte czujniki: {slave_5_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_6": "Wykryte czujniki: {slave_6_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_7": "Wykryte czujniki: {slave_7_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_8": "Wykryte czujniki: {slave_8_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_9": "Wykryte czujniki: {slave_9_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_10": "Wykryte czujniki: {slave_10_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_11": "Wykryte czujniki: {slave_11_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_12": "Wykryte czujniki: {slave_12_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_13": "Wykryte czujniki: {slave_13_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_14": "Wykryte czujniki: {slave_14_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_15": "Wykryte czujniki: {slave_15_sensors}. Zweryfikuj z tabliczką znamionową.",
+              "slave_16": "Wykryte czujniki: {slave_16_sensors}. Zweryfikuj z tabliczką znamionową."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Niezgodna rodzina modeli",
+            "description": "Wybrany profil nie pasuje do wykrytej rodziny modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "data": {
+              "action": "Co chcesz zrobić?"
+            },
+            "data_description": {
+              "action": "Wróć do wyboru profili lub kontynuuj z wybranymi profilami."
+            }
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Brama Meltem nie jest załadowana. Jednostki można dodawać tylko wtedy, gdy brama jest połączona.",
+          "cannot_connect": "Nie udało się połączyć z bramą Meltem.",
+          "no_new_units": "Brama nie zgłasza jednostek, które nie są jeszcze skonfigurowane. Najpierw dodaj jednostkę w aplikacji Meltem."
+        }
+      }
+    },
+    "missing_multiple_sensors": {
+      "title": "{unit}: wiele czujników nie jest zgłaszanych ({count})",
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Zmień profil jednostki {unit}",
+            "description": "Profil {profile} jednostki {unit} obejmuje czujniki, które nadal nie zgłaszają pomiarów i pokazują wartość „Nieznany”.\n\nSprawdź tabliczkę znamionową jednostki i wybierz poniżej pasujący profil; integracja zostanie następnie przeładowana. Jeśli {profile} już odpowiada tabliczce znamionowej, zamknij to okno i zignoruj powiadomienie — czujniki mogą być uszkodzone, a powiadomienie zniknie, gdy jednostka ponownie zgłosi wartości.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Niezgodna rodzina modeli",
+            "description": "Wybrany profil nie pasuje do wykrytej rodziny modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+            "data": {
+              "action": "Co chcesz zrobić?"
+            },
+            "data_description": {
+              "action": "Wróć do wyboru profili lub kontynuuj z wybranymi profilami."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Ta jednostka nie jest już skonfigurowana."
+        },
+        "error": {
+          "profile_unchanged": "Wybierz inny profil lub zamknij to okno i zignoruj powiadomienie, jeśli obecny profil zgadza się z tabliczką znamionową."
+        }
+      }
     }
   },
   "config_subentries": {
@@ -715,7 +835,7 @@
       "step": {
         "user": {
           "title": "Dodaj jednostkę Meltem M-WRG",
-          "description": "Brama zgłasza jednostki, które nie są jeszcze skonfigurowane (liczba: {device_count}). Wybierz adres Modbus i dokładny profil modelu jednostki do dodania. Sprawdź tabliczkę jednostki.\n\nUrządzenia (adres Modbus):\n\n{unit_details}",
+          "description": "Nieskonfigurowane jednostki Meltem M-WRG w bramie: {device_count}. Wybierz jednostkę i jej dokładny profil modelu (kod w nawiasie odpowiada etykiecie DataMatrix lub aplikacji Meltem).\n\nJednostki (adres Modbus):\n\n{unit_details}",
           "data": {
             "slave": "Adres Modbus",
             "slave_2": "Urządzenie 2{slave_2_details}",
@@ -736,26 +856,26 @@
           },
           "data_description": {
             "slave": "Adres Modbus jednostki do dodania, zgodnie z listą powyżej.",
-            "slave_2": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_3": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_4": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_5": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_6": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_7": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_8": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_9": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_10": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_11": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_12": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_13": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_14": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_15": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka.",
-            "slave_16": "Profil modelu z tabliczki znamionowej decyduje o tym, jakie encje otrzyma jednostka."
+            "slave_2": "Wykryte czujniki: {slave_2_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_3": "Wykryte czujniki: {slave_3_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_4": "Wykryte czujniki: {slave_4_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_5": "Wykryte czujniki: {slave_5_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_6": "Wykryte czujniki: {slave_6_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_7": "Wykryte czujniki: {slave_7_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_8": "Wykryte czujniki: {slave_8_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_9": "Wykryte czujniki: {slave_9_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_10": "Wykryte czujniki: {slave_10_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_11": "Wykryte czujniki: {slave_11_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_12": "Wykryte czujniki: {slave_12_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_13": "Wykryte czujniki: {slave_13_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_14": "Wykryte czujniki: {slave_14_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_15": "Wykryte czujniki: {slave_15_sensors}. Zweryfikuj z tabliczką znamionową.",
+            "slave_16": "Wykryte czujniki: {slave_16_sensors}. Zweryfikuj z tabliczką znamionową."
           }
         },
         "profile": {
           "title": "Profil jednostki pod adresem Modbus {slave}",
-          "description": "Wybierz dokładny profil modelu nowej jednostki. Sprawdź tabliczkę jednostki.\n\nUrządzenie {slave}{unit_details}",
+          "description": "Wybierz dokładny profil modelu nowej jednostki. Sprawdź tabliczkę znamionową.\n\nUrządzenie {slave}{unit_details}\nWykryte czujniki: {detected_sensors}",
           "data": {
             "profile": "Profil"
           },
@@ -775,7 +895,7 @@
         },
         "confirm_profile_mismatch": {
           "title": "Niezgodna rodzina modeli",
-          "description": "Wybrane profile nie pasują do wykrytych rodzin modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
+          "description": "Wybrany profil nie pasuje do wykrytej rodziny modeli (adres Modbus: wykryta rodzina → wybrany profil):\n\n{mismatches}\n\nSprawdź tabliczkę znamionową. Możesz zmienić wybór lub mimo to kontynuować.",
           "data": {
             "action": "Co chcesz zrobić?"
           },

@@ -542,7 +542,7 @@ ENTITY_DOMAIN_BY_KEY: dict[str, EntityDomain] = {
     **dict.fromkeys(("supply_level", "extract_level"), "fan"),
     **dict.fromkeys((*CONTROL_SETTING_REGISTERS, *EXTERNAL_INPUT_REGISTERS), "number"),
     **dict.fromkeys(("operation_mode", "preset_mode"), "select"),
-    "intensive": "switch",
+    **dict.fromkeys(("intensive", "link_airflow"), "switch"),
 }
 
 # Entities that only units with the matching hardware carry; every other entity

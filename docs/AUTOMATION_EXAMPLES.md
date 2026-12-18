@@ -86,16 +86,16 @@ mode: single
 The option values in YAML are lowercase (`low`, `medium`); they correspond to
 the `Low` and `Medium` choices shown in Home Assistant.
 
-## Notify when Read health stays on
+## Notify when Read health reports a problem
 
-The **Read health** binary sensor turns on when a read group is stale or a
-recent command has failed, mismatched, or remained unconfirmed. This example
-waits five minutes before creating a persistent notification to avoid
+The **Read health** binary sensor reports a problem (`on`) when a read group is
+stale or a recent command has failed, mismatched, or remained unconfirmed. This
+example waits five minutes before creating a persistent notification to avoid
 notifying on brief problems.
 
 ```yaml
 alias: Notify when Meltem read health needs attention
-description: Alert if Meltem read health stays on for five minutes.
+description: Alert if Meltem read health reports a problem for five minutes.
 triggers:
   - trigger: state
     entity_id: binary_sensor.meltem_bathroom_read_health
@@ -107,8 +107,8 @@ actions:
     data:
       title: Meltem read health
       message: >-
-        Read health has been on for five minutes. Check the entity attributes
-        and download the integration diagnostics.
+        Read health has reported a problem for five minutes. Check the entity
+        attributes and download the integration diagnostics.
 mode: single
 ```
 

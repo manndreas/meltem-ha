@@ -143,7 +143,7 @@ def _expected(profile: str) -> dict[Platform, set[str]]:
         Platform.NUMBER: numbers,
         Platform.SELECT: selects,
         Platform.FAN: {"supply_level", "extract_level"},
-        Platform.SWITCH: {"intensive"},
+        Platform.SWITCH: {"intensive", "link_airflow"},
     }
 
 

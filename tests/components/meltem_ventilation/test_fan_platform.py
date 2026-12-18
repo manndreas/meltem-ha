@@ -379,3 +379,14 @@ class TestAttributes:
 
         assert attributes["last_write_fallback"] == "unknown_mode_overridden"
         assert attributes["operating_mode_known"] is False
+
+    def test_linked_airflow_omits_fallback_and_unknown_mode_warnings(self) -> None:
+        coordinator = _coordinator((40, None))
+        coordinator.airflow_linked.return_value = True
+        coordinator.read_group_fresh.return_value = False
+
+        attributes = _fan(coordinator).extra_state_attributes
+
+        assert "next_write_fallback" not in attributes
+        assert "operating_mode_known" not in attributes
+        assert "fan_write_may_override_mode" not in attributes

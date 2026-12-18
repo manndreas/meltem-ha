@@ -653,6 +653,54 @@ class TestDirectionalWrites:
         assert client.write_level_calls == []
         assert client.write_unbalanced_calls == []
 
+    async def test_linked_airflow_writes_balanced_and_switches_off_both_directions(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(operation_mode="manual", target_level=30, extract_target_level=30)
+        )
+        assert coordinator.airflow_linked("unit_1") is False
+
+        coordinator.set_airflow_linked("unit_1", True)
+        # Idempotent toggle does not error.
+        coordinator.set_airflow_linked("unit_1", True)
+        assert coordinator.airflow_linked("unit_1") is True
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+        assert client.write_level_calls == [("unit_1", 60)]
+        assert client.write_unbalanced_calls == []
+
+        # Turning off one fan switches off both directions cleanly even if opposite is unknown.
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual")}
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 0)
+        assert client.write_level_calls == [("unit_1", 60), ("unit_1", 0)]
+        assert coordinator.level_write_fallback("unit_1") is None
+
+        coordinator.set_airflow_linked("unit_1", False)
+        assert coordinator.airflow_linked("unit_1") is False
+
+    async def test_errors_use_user_renamed_device_name(self, hass: HomeAssistant) -> None:
+        from homeassistant.helpers import device_registry as dr
+
+        from custom_components.meltem_ventilation.const import DOMAIN
+
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=coordinator.entry_id,
+            identifiers={(DOMAIN, _UNIT_1.key)},
+            name=_UNIT_1.name,
+        )
+        dr.async_get(hass).async_update_device(device.id, name_by_user="Bathroom")
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual")}
+
+        with pytest.raises(HomeAssistantError) as err:
+            await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 0)
+
+        assert err.value.translation_key == "opposite_airflow_unknown"
+        assert err.value.translation_placeholders == {"unit": "Bathroom"}
+
     async def test_unknown_mode_is_reported_after_an_explicit_write(
         self,
         hass: HomeAssistant,

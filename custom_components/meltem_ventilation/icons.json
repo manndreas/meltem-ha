@@ -13,7 +13,10 @@
         }
       },
       "dehumidification_possible": {
-        "default": "mdi:water-check-outline"
+        "default": "mdi:water-off-outline",
+        "state": {
+          "on": "mdi:water-check-outline"
+        }
       },
       "filter_change_due": {
         "default": "mdi:air-filter"
@@ -72,10 +75,22 @@
     },
     "select": {
       "operation_mode": {
-        "default": "mdi:fan-auto"
+        "default": "mdi:fan-auto",
+        "state": {
+          "automatic": "mdi:fan-auto",
+          "co2_control": "mdi:molecule-co2",
+          "humidity_control": "mdi:water-percent",
+          "inactive": "mdi:fan-off"
+        }
       },
       "preset_mode": {
-        "default": "mdi:flash-outline"
+        "default": "mdi:tune",
+        "state": {
+          "high": "mdi:fan-speed-3",
+          "inactive": "mdi:tune",
+          "low": "mdi:fan-speed-1",
+          "medium": "mdi:fan-speed-2"
+        }
       }
     },
     "sensor": {
@@ -172,7 +187,13 @@
     },
     "switch": {
       "intensive": {
-        "default": "mdi:fan-plus"
+        "default": "mdi:fan-chevron-up"
+      },
+      "link_airflow": {
+        "default": "mdi:link-variant-off",
+        "state": {
+          "on": "mdi:link-variant"
+        }
       }
     }
   },

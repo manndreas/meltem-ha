@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from .const import DOMAIN
 from .coordinator import MeltemDataUpdateCoordinator
 from .diagnostics import connection_secret, redact_error
-from .models import MeltemRuntimeData
+from .models import MeltemRuntimeData, RoomConfig
 
 
 @callback
@@ -52,8 +52,8 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
                 redact_error(str(last_job_error), port) if last_job_error is not None else "none"
             ),
             "last_unit_errors": _last_unit_errors(coordinator, port) or "none",
-            "unavailable_units": _unavailable_units(coordinator) or "none",
-            "stale_read_groups": _stale_read_groups(coordinator) or "none",
+            "unavailable_units": _unavailable_units(coordinator, port) or "none",
+            "stale_read_groups": _stale_read_groups(coordinator, port) or "none",
         }
 
     job_errors: list[str] = []
@@ -66,9 +66,9 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
             job_errors.append(f"{label}: {redact_error(str(coordinator.last_job_error), port)}")
         if errors := _last_unit_errors(coordinator, port):
             unit_errors.append(f"{label}: {errors}")
-        if unavailable_rooms := _unavailable_units(coordinator):
+        if unavailable_rooms := _unavailable_units(coordinator, port):
             unavailable.append(f"{label}: {unavailable_rooms}")
-        if stale := _stale_read_groups(coordinator):
+        if stale := _stale_read_groups(coordinator, port):
             stale_groups.append(f"{label}: {stale}")
 
     return {
@@ -84,9 +84,17 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
     }
 
 
-def _unavailable_units(coordinator: MeltemDataUpdateCoordinator) -> str:
+def _unit_label(coordinator: MeltemDataUpdateCoordinator, room: RoomConfig, port: str) -> str:
+    """Return a user-facing room label with secrets and R-codes redacted."""
+
+    return redact_error(coordinator.unit_display_name(room), port) or room.key
+
+
+def _unavailable_units(coordinator: MeltemDataUpdateCoordinator, port: str) -> str:
     return ", ".join(
-        room.key for room in coordinator.rooms if not coordinator.room_available(room.key)
+        _unit_label(coordinator, room, port)
+        for room in coordinator.rooms
+        if not coordinator.room_available(room.key)
     )
 
 
@@ -95,13 +103,14 @@ def _last_unit_errors(coordinator: MeltemDataUpdateCoordinator, port: str) -> st
 
     errors = coordinator.last_room_errors
     return "; ".join(
-        f"{room.key}: {redact_error(error.message, port)} ({error.at.isoformat(timespec='seconds')})"
+        f"{_unit_label(coordinator, room, port)}: {redact_error(error.message, port)}"
+        f" ({error.at.isoformat(timespec='seconds')})"
         for room in coordinator.rooms
         if (error := errors.get(room.key)) is not None
     )
 
 
-def _stale_read_groups(coordinator: MeltemDataUpdateCoordinator) -> str:
+def _stale_read_groups(coordinator: MeltemDataUpdateCoordinator, port: str) -> str:
     """Summarize stale read groups per unit.
 
     The system information dialog only renders plain values, not nested dicts.
@@ -115,5 +124,5 @@ def _stale_read_groups(coordinator: MeltemDataUpdateCoordinator) -> str:
             if group_key != "writes" and health.get("stale") is True
         ]
         if stale:
-            units.append(f"{room.key}: {', '.join(stale)}")
+            units.append(f"{_unit_label(coordinator, room, port)}: {', '.join(stale)}")
     return "; ".join(units)

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -58,7 +57,6 @@ class MeltemOperationModeSelect(MeltemEntity, SelectEntity):
     """
 
     _requires_fresh_read_group = False
-    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
         super().__init__(coordinator, room, "operation_mode", "operation_mode")

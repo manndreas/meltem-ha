@@ -94,8 +94,11 @@ class TestOptionsFlow:
                 result["flow_id"], {"slave_3": "ii_plain"}
             )
         assert result.get("step_id") == "confirm_remove"
+        assert _flow_schema(result)({}) == {"action": "keep"}
         assert [unit.unique_id for unit in _units(entry)] == ["2"]
-        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"action": "remove"}
+        )
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         assert _units(entry)[0].data["profile"] == (
             "ii_plain" if action == "correct" else "s_plain"
@@ -206,7 +209,9 @@ class TestOptionsFlow:
         # Unit 2 (R0000BB) is reported nowhere anymore, so its removal needs a confirmation.
         assert result.get("step_id") == "confirm_remove"
         assert _flow_placeholders(result)["removed_units"] == ("- **3**: Unit 2 (R0000BB)")
-        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"action": "remove"}
+        )
 
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         codes = {unit.data["slave"]: unit.data.get("app_setup_code") for unit in _units(entry)}
@@ -490,13 +495,16 @@ class TestOptionsFlow:
         # Nothing is removed before the user confirms the named units.
         assert result.get("type") == FlowResultType.FORM
         assert result.get("step_id") == "confirm_remove"
+        assert _flow_schema(result)({}) == {"action": "keep"}
         assert _flow_placeholders(result) == {
             "removed_count": "1",
             "removed_units": "- **2**: Bathroom",
         }
         assert [unit.data["key"] for unit in _units(entry)] == ["unit_1"]
 
-        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"action": "remove"}
+        )
 
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         (unit,) = _units(entry)
@@ -656,7 +664,9 @@ class TestOptionsFlow:
             "removed_units": "- **4**: Bedroom (R0000AA)",
         }
 
-        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"action": "remove"}
+        )
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         by_slave = {unit.data["slave"]: unit for unit in _units(entry)}
         assert set(by_slave) == {2, 3}
@@ -664,6 +674,72 @@ class TestOptionsFlow:
         assert by_slave[3].subentry_id != moved_unit.subentry_id
         assert by_slave[3].data["key"] == "slave_3_2"
         assert by_slave[3].data["app_setup_code"] == "R0000CC"
+
+    async def test_rescan_can_keep_missing_units_while_adding_new_ones(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        from types import MappingProxyType
+
+        from homeassistant.config_entries import ConfigSubentry
+
+        from custom_components.meltem_ventilation.units import unit_subentry_data
+
+        (unit_1,) = _units(entry)
+        hass.config_entries.async_update_subentry(
+            entry, unit_1, data={**unit_1.data, "app_setup_code": "R0000AA"}
+        )
+        for key, name, slave, code in (
+            ("unit_2", "Bedroom", 3, "R0000BB"),
+            ("unit_3", "Office", 5, "R0000DD"),
+        ):
+            sub = unit_subentry_data(
+                {
+                    "key": key,
+                    "name": name,
+                    "slave": slave,
+                    "profile": "ii_plain",
+                    "app_setup_code": code,
+                }
+            )
+            hass.config_entries.async_add_subentry(
+                entry,
+                ConfigSubentry(
+                    data=MappingProxyType(sub["data"]),
+                    subentry_type=sub["subentry_type"],
+                    title=sub["title"],
+                    unique_id=sub["unique_id"],
+                ),
+            )
+        # unit_1 (R0000AA) moved from address 2 -> 3 and slave 4 is newly paired;
+        # unit_2 (formerly at 3) and unit_3 (at 5) are temporarily missing.
+        probes = {
+            3: UnitProbeResult("f", "R-Code R0000AA | humidity", app_setup_code="R0000AA"),
+            4: UnitProbeResult("plain", "R-Code R0000CC | basic", app_setup_code="R0000CC"),
+        }
+        _attach_coordinator(
+            entry,
+            async_discover_gateway_units=AsyncMock(return_value=[3, 4]),
+            async_probe_slave_details=AsyncMock(side_effect=probes.__getitem__),
+        )
+
+        result = await _async_open_option(hass, entry, "rescan_units")
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"slave_3": "ii_f", "slave_4": "ii_plain"}
+        )
+        assert result.get("step_id") == "confirm_remove"
+        assert _flow_schema(result)({}) == {"action": "keep"}
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"action": "keep"}
+        )
+        assert result.get("type") == FlowResultType.CREATE_ENTRY
+        by_key = {unit.data["key"]: unit for unit in _units(entry)}
+        assert set(by_key) == {"unit_1", "unit_2", "unit_3", "slave_4"}
+        assert by_key["unit_1"].unique_id == "3"
+        assert by_key["unit_2"].unique_id is None
+        assert by_key["unit_3"].unique_id == "5"
+        assert by_key["slave_4"].unique_id == "4"
 
     async def test_rescan_resolves_port_before_mutating_subentries_and_updates_unique_id(
         self, hass: HomeAssistant, entry: MockConfigEntry

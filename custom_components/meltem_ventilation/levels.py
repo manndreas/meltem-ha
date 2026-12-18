@@ -137,8 +137,14 @@ def plan_direction_write(
     source: LevelSource | None,
     direction: str,
     level: int,
+    *,
+    unit_name: str | None = None,
+    linked: bool = False,
 ) -> tuple[tuple[int, int] | int, LevelWriteFallback | None]:
     """Plan a directional fan write as either one balanced level or a pair."""
+
+    if linked:
+        return level, None
 
     supply, extract = levels
     other = extract if direction == DIRECTION_SUPPLY else supply
@@ -148,7 +154,7 @@ def plan_direction_write(
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="opposite_airflow_unknown",
-                translation_placeholders={"unit": room.name},
+                translation_placeholders={"unit": unit_name or room.name},
             )
         return level, LEVEL_WRITE_FALLBACK_BALANCED
 

@@ -71,9 +71,10 @@ successful unit response.
 
 ## Diagnostic entities
 
-**Days until filter change** and **Read health** are enabled by default.
-**Operating hours**, **RF communication status**, **Modbus slave ID**, and
-**Modbus endpoint** remain disabled by default. **App setup code** is also
+**Filter change due**, **Days until filter change**, and **Read health** are
+enabled diagnostic entities by default. **Operating hours**, **RF communication
+status**, **Modbus slave ID**, and **Modbus endpoint** remain disabled by
+default. **App setup code** is also
 disabled by default; enabling it reads the two identity registers `40000..40001`
 once for that entity load and exposes the R-code printed below the unit's
 DataMatrix. This is an app-setup identifier, not the manufacturer's serial
@@ -198,22 +199,23 @@ you ignore stays ignored across reloads of the integration. Notices that no
 longer apply, for example after a profile change, disappear with the next
 reload or check.
 
-- **The Meltem gateway reports units that are not set up**: about five minutes
-  after startup and then hourly, the integration reads the unit list from the
-  gateway (two small requests). A unit that is paired in the Meltem app but not
-  set up in Home Assistant raises this notice with its Modbus address. Add it
-  with **Add unit** on the integration page, or run **Scan for new units** in
-  the options. The notice disappears once every reported unit is set up. A
-  check the gateway does not answer keeps the notice as it is and is repeated
-  after a minute.
-- **A sensor of a unit is not reported**: the selected profile includes a
+- **Unconfigured Meltem M-WRG units on gateway**: about five minutes after
+  startup and then hourly, the integration reads the unit list from the gateway
+  (two small requests). Units paired in the Meltem app that are not yet set up
+  in Home Assistant raise an interactive repair notice. Open the repair notice
+  to probe the new units and assign their profiles in one step (or use **Add
+  unit** / **Rescan gateway units** on the integration page). The notice
+  disappears once every reported unit is set up. A check the gateway does not
+  answer keeps the notice as it is and is repeated after a minute.
+- **Sensors of a unit are not reported**: the selected profile includes a
   humidity, extract-air CO2, or supply-air VOC sensor, but the unit reports
-  that it has no reading
-  for about three minutes in a row. The sensor shows unknown meanwhile instead
-  of its last value. Open the repair notice (or **Change profile** on the unit) to
-  choose the profile matching the type plate; if the profile is already
-  correct, the sensor may be faulty. The notice disappears with the next real
-  value.
+  that it has no reading for about three minutes in a row. Multiple missing
+  sensors on the same unit are grouped into one repair notice. Each missing
+  sensor shows unknown meanwhile instead of its last value. Open the repair
+  notice (or **Change profile** on the unit) to choose the profile matching the
+  type plate; if the profile is already correct, close the dialog and ignore
+  the notice (the sensor may be faulty). The notice disappears with the next
+  real value.
 
 ### Gateway diagnostics
 
@@ -231,7 +233,7 @@ The gateway device provides these overview and diagnostic entities:
 | RF load previous hour | Gateway-reported previous-hour RF load in percent | No |
 | Total supply air flow | Sum of measured supply airflow in m³/h | Yes |
 | Total extract air flow | Sum of measured extract airflow in m³/h | Yes |
-| Total airflow delta | Total supply minus total extract airflow in m³/h | Yes |
+| Total airflow balance | Total supply minus total extract airflow in m³/h | Yes |
 | Total heat recovery power | Sum of estimated heat recovery power in W across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
 | Total recovered heat energy | Cumulative total recovered heat energy in kWh across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
 | Total heat loss power | Sum of estimated ventilation heat loss power in W across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |

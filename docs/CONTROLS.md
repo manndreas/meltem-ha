@@ -7,11 +7,23 @@ Each unit is exposed as two `fan` entities:
 - **Supply air** — target airflow of the supply fan
 - **Extract air** — target airflow of the extract fan
 
-Setting both to the same value runs the unit balanced. Setting them to
-different values switches it to unbalanced operation. Setting one to zero
-runs the unit extract-only or supply-only, like the `Abluft` / `Zuluft`
-shortcuts of the Meltem app but with the airflow you set. When both are zero,
-the unit is switched off; turning it back on starts both directions again.
+Each unit also provides a **Link supply and extract air** switch (off by
+default, restored across Home Assistant restarts):
+
+- When **off** (default), setting both fans to the same value runs the unit
+  balanced, setting them to different values runs unbalanced operation, and
+  setting one to zero runs extract-only or supply-only (like the `Abluft` /
+  `Zuluft` shortcuts of the Meltem app, with the airflow you set). When both
+  are zero, the unit is switched off; turning either direction back on starts
+  both directions again.
+- When **on**, adjusting or toggling either **Supply air** or **Extract air**
+  writes balanced airflow to both directions in one Modbus command, and turning
+  either fan off switches the whole unit off (`0/0`). External commands such as
+  `meltem_ventilation.set_airflow`, `meltem_ventilation.set_cross_ventilation`,
+  or the Meltem app can still set unbalanced airflow at any time.
+
+See the [dashboard examples](./DASHBOARD.md) for ready-to-copy Lovelace room
+and whole-house cards.
 
 A new fan value is shown immediately. The `level_source` attribute identifies
 whether the displayed airflow is a `pending` write, a confirmed `target`, or
@@ -84,7 +96,10 @@ Meltem units:
 
 - `supply_devices`: units to run supply-only (`extract = 0 m³/h`).
 - `extract_devices`: units to run extract-only (`supply = 0 m³/h`).
-- `airflow`: target airflow in m³/h (`1..100 m³/h`).
+- `airflow`: target airflow in m³/h (`1..100 m³/h`, default `30 m³/h`), per
+  unit on the larger group when balancing is enabled (for example, 2 supply +
+  1 extract at `30 m³/h` sets `30 m³/h` per supply unit and `60 m³/h` on the
+  extract unit).
 - `balance_airflow` (optional, default `true`): when enabled, distributes
   airflow so total supply m³/h matches total extract m³/h even when the two
   groups contain different numbers of units. When `false`, every unit runs at
@@ -94,8 +109,8 @@ The action validates every unit's model-specific maximum airflow and refuses
 to start cross ventilation if frost protection is currently active on any
 participating unit, before sending any Modbus writes. Multi-unit actions write
 to each unit sequentially over the shared gateway link and stop on the first
-failed write, so a communication error mid-way can leave earlier units already
-updated.
+failed write; if earlier units were already updated before the error, the error
+message lists those updated units so you know the system is in a partial state.
 
 ## Measured airflow, heat recovery, and command feedback
 
@@ -122,7 +137,9 @@ extra Modbus traffic:
 - **Heat recovery efficiency** (`%`): sensible temperature-transfer ratio
   $(T_{\text{supply}} - T_{\text{outdoor}}) / (T_{\text{extract}} - T_{\text{outdoor}})$,
   clamped to `0..100 %` while both fans run and the indoor-to-outdoor spread is
-  at least `2 °C` (`unknown` otherwise).
+  at least `2 °C` (`unknown` otherwise; the `calculation_status` attribute
+  reports `ok`, `fans_stopped`, `temperature_spread_too_small`, or
+  `missing_readings`).
 - **Heat recovery power** (`W`) and **Recovered heat energy** (`kWh`, both
   disabled by default): estimated sensible heating power recovered from extract
   air and its cumulative integral (compatible with the Home Assistant Energy

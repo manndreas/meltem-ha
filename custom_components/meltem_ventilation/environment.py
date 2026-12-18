@@ -63,6 +63,37 @@ def dehumidification_possible(
     return absolute_humidity_supply < absolute_humidity_extract
 
 
+def heat_recovery_efficiency_status(
+    outdoor_temperature: float | None,
+    extract_temperature: float | None,
+    supply_temperature: float | None,
+    supply_air_flow: int | None,
+    extract_air_flow: int | None,
+) -> str:
+    """Explain why sensible heat recovery efficiency is available or unknown."""
+
+    if not (
+        _finite_number(outdoor_temperature)
+        and _finite_number(extract_temperature)
+        and _finite_number(supply_temperature)
+        and _finite_number(supply_air_flow)
+        and _finite_number(extract_air_flow)
+    ):
+        return "missing_readings"
+    assert (
+        outdoor_temperature is not None
+        and extract_temperature is not None
+        and supply_temperature is not None
+        and supply_air_flow is not None
+        and extract_air_flow is not None
+    )
+    if supply_air_flow <= 0 or extract_air_flow <= 0:
+        return "fans_stopped"
+    if abs(extract_temperature - outdoor_temperature) < MIN_EFFICIENCY_DELTA_T_C:
+        return "temperature_spread_too_small"
+    return "ok"
+
+
 def heat_recovery_efficiency(
     outdoor_temperature: float | None,
     extract_temperature: float | None,

@@ -50,7 +50,15 @@ class NewUnitIssue:
             for item in placeholders.get("addresses", "").split(",")
             if (part := item.strip()).isdigit()
         ]
-        self._reported = tuple(sorted(set(reported))) or None
+        self._reported = (
+            tuple(sorted(set(reported))) or None
+            if (
+                issue.is_fixable
+                and isinstance(issue.data, dict)
+                and issue.data.get("entry_id") == self._entry_id
+            )
+            else None
+        )
         self.update(reported, configured)
 
     def update(self, reported: Iterable[int], configured: Iterable[int]) -> None:
@@ -68,7 +76,8 @@ class NewUnitIssue:
             DOMAIN,
             self._issue_id,
             config_entry_id=self._entry_id,
-            is_fixable=False,
+            data={"entry_id": self._entry_id},
+            is_fixable=True,
             severity=ir.IssueSeverity.WARNING,
             translation_key="new_units_found",
             translation_placeholders={

@@ -113,6 +113,46 @@ def resolve_preferred_port_path(port: str) -> str:
     return port
 
 
+def discover_serial_ports() -> list[str]:
+    """Return local USB/serial device paths, preferring stable /dev/serial/by-id links."""
+
+    ports: list[str] = []
+    seen_targets: set[Path] = set()
+
+    serial_by_id_dir = Path("/dev/serial/by-id")
+    if serial_by_id_dir.is_dir():
+        try:
+            candidates = sorted(serial_by_id_dir.iterdir())
+        except OSError:
+            candidates = []
+        for candidate in candidates:
+            try:
+                resolved = candidate.resolve(strict=True)
+            except OSError:
+                continue
+            ports.append(str(candidate))
+            seen_targets.add(resolved)
+
+    dev_dir = Path("/dev")
+    if dev_dir.is_dir():
+        for pattern in ("ttyACM*", "ttyUSB*", "cu.usb*"):
+            try:
+                matches = sorted(dev_dir.glob(pattern))
+            except OSError:
+                continue
+            for candidate in matches:
+                try:
+                    resolved = candidate.resolve(strict=True)
+                except OSError:
+                    continue
+                if resolved in seen_targets:
+                    continue
+                ports.append(str(candidate))
+                seen_targets.add(resolved)
+
+    return ports
+
+
 def build_serial_params(port: str) -> ModbusSerialParams:
     """Return the fixed serial link parameters of the Meltem gateway."""
 

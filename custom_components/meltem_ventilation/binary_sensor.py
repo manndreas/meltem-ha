@@ -60,6 +60,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
     MeltemBinarySensorDescription(
         key="filter_change_due",
         device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda state: state.filter_change_due,
     ),
     MeltemBinarySensorDescription(

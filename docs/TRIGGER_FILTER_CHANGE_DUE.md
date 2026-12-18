@@ -53,6 +53,6 @@ actions:
   - action: persistent_notification.create
     data:
       title: Meltem filter change
-      message: "Filter change due for {{ trigger.entity_id }}."
+      message: "Filter change due for {{ device_attr(trigger.entity_id, 'name') }}."
 mode: single
 ```
