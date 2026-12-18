@@ -720,6 +720,11 @@ class TestTranslations:
 
         assert set(strings) == set(services)
         for service_key, config in services.items():
+            target = config.get("target")
+            if isinstance(target, dict):
+                assert "device" not in target, (
+                    f"Hassfest forbids target.device on service {service_key!r}; use target.entity"
+                )
             assert set(strings[service_key]["fields"]) == set(config.get("fields", {}))
 
     @pytest.mark.parametrize("section", ["triggers", "conditions"])

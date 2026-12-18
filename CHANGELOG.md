@@ -30,12 +30,11 @@
   now consolidate into a single repair notice per unit, and submitting an
   unchanged profile in the repair flow displays an inline hint instead of
   silently clearing and re-raising the notice.
-- **Services and automation targets:** Enabled selecting the gateway device
-  directly in the `meltem_ventilation.set_airflow` target picker, excluded the
-  gateway device from the **Filter change due** trigger and condition pickers,
-  lowered the `set_cross_ventilation` default airflow from `50` to `30 m³/h`
-  with a calculation example, and reported already-updated units when a
-  multi-unit service write fails mid-way.
+- **Services and automation targets:** Excluded the gateway device from the
+  **Filter change due** trigger and condition pickers, lowered the
+  `set_cross_ventilation` default airflow from `50` to `30 m³/h` with a
+  calculation example, and reported already-updated units when a multi-unit
+  service write fails mid-way.
 - **Entities, icons, and translations:** Used each unit's renamed Home
   Assistant device name across error toasts, gateway aggregate attributes, and
   System Health; moved **Sensor control** from Configuration to primary
