@@ -1,5 +1,51 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Airflow coupling switch:** Added a per-unit **Link supply and extract air**
+  switch (off by default for backwards compatibility, restored across restarts).
+  When enabled, adjusting or toggling either **Supply air** or **Extract air**
+  applies balanced airflow to both directions in one Modbus write and switches
+  both fans off together.
+- **Interactive new-units repair flow:** Newly detected gateway units now raise
+  a fixable repair notice so all newly paired units can be probed and added in
+  one step directly from **Settings** → **System** → **Repairs**.
+- **Dashboard guide:** Added copy-pasteable Home Assistant room and whole-house
+  dashboard card examples in [docs/DASHBOARD.md](./docs/DASHBOARD.md).
+
+### Changed
+
+- **Setup, options, and subentry flows:** Added a local serial port picker with
+  custom-value entry, field-specific connection validation errors, an
+  experimental label for Modbus TCP (MBAP), `M-WRG-S` profile preselection when
+  the older product family is detected, per-unit detected-sensor hints in
+  profile forms, descriptive unit labels in the **Add unit** radio list, and
+  clearer **Change request rate** guidance with `1/s` unit display.
+- **Safe rescan removal:** Renamed **Scan for new units** to **Rescan gateway
+  units** and changed the missing-unit confirmation step to default to keeping
+  missing units rather than deleting them on submit.
+- **Grouped missing-sensor repairs:** Multiple missing sensors on the same unit
+  now consolidate into a single repair notice per unit, and submitting an
+  unchanged profile in the repair flow displays an inline hint instead of
+  silently clearing and re-raising the notice.
+- **Services and automation targets:** Excluded the gateway device from the
+  **Filter change due** trigger and condition pickers, lowered the
+  `set_cross_ventilation` default airflow from `50` to `30 m³/h` with a
+  calculation example, and reported already-updated units when a multi-unit
+  service write fails mid-way.
+- **Entities, icons, and translations:** Used each unit's renamed Home
+  Assistant device name across error toasts, gateway aggregate attributes, and
+  System Health; moved **Sensor control** from Configuration to primary
+  Controls; grouped **Filter change due** with **Days until filter change**
+  under Diagnostics; exposed `calculation_status` on **Heat recovery
+  efficiency**; switched coarse 10 % control-level numbers to slider mode;
+  added state-aware icons for **Dehumidification possible**, **Quick mode**,
+  **Sensor control**, and **Link supply and extract air**; aligned
+  **Total airflow balance** naming and fixed singular/plural wording across all
+  10 languages.
+
 ## 6.0.2 - 2026-12-18
 
 ### Fixes (6.0.2)

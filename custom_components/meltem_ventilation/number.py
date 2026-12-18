@@ -155,11 +155,18 @@ def _coerce_native_int(entity: NumberEntity, value: float) -> int:
     return round(value)
 
 
+def _number_mode(description: NumberEntityDescription) -> NumberMode:
+    """Use a slider for coarse 10 % airflow-step settings and a box for exact inputs."""
+
+    if description.native_unit_of_measurement == PERCENTAGE and description.native_step == 10:
+        return NumberMode.SLIDER
+    return NumberMode.BOX
+
+
 class MeltemControlSettingNumber(MeltemEntity, NumberEntity):
     """Writable config number for humidity/CO2 automation thresholds."""
 
     entity_description: MeltemControlSettingNumberDescription
-    _attr_mode = NumberMode.BOX
 
     def __init__(
         self,
@@ -169,6 +176,7 @@ class MeltemControlSettingNumber(MeltemEntity, NumberEntity):
     ) -> None:
         super().__init__(coordinator, room, description.key)
         self.entity_description = description
+        self._attr_mode = _number_mode(description)
 
     @property
     def native_value(self) -> float | None:
@@ -186,7 +194,6 @@ class MeltemExternalInputNumber(MeltemEntity, NumberEntity):
 
     entity_description: NumberEntityDescription
     _requires_fresh_read_group = False
-    _attr_mode = NumberMode.BOX
 
     def __init__(
         self,
@@ -196,6 +203,7 @@ class MeltemExternalInputNumber(MeltemEntity, NumberEntity):
     ) -> None:
         super().__init__(coordinator, room, description.key)
         self.entity_description = description
+        self._attr_mode = _number_mode(description)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

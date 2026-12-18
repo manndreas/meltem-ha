@@ -33,6 +33,7 @@ from .flow_helpers import (
     unit_detail,
     unit_detail_placeholders,
     unit_details,
+    unit_detected_sensors,
 )
 from .modbus_helpers import MeltemModbusError
 from .models import MeltemRuntimeData, UnitProbeResult
@@ -101,7 +102,13 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
                 {
                     slave_field: selector.SelectSelector(
                         selector.SelectSelectorConfig(
-                            options=[str(slave) for slave in self._slaves],
+                            options=[
+                                selector.SelectOptionDict(
+                                    value=str(slave),
+                                    label=f"{slave}{unit_detail(self._probe_results_by_slave.get(slave))}",
+                                )
+                                for slave in self._slaves
+                            ],
                             mode=selector.SelectSelectorMode.LIST,
                         )
                     ),
@@ -111,7 +118,9 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
                             default=(
                                 self._selected_profile
                                 if slave == self._slave and self._selected_profile is not None
-                                else detected_profile_default(slave, detected_profiles)
+                                else detected_profile_default(
+                                    slave, detected_profiles, self._probe_results_by_slave
+                                )
                             ),
                             visible={"field": CONF_SLAVE, "value": str(slave)},
                         ): PROFILE_SELECTOR
@@ -143,7 +152,9 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
                         CONF_PROFILE,
                         default=self._selected_profile
                         or detected_profile_default(
-                            slave, probe_profiles(self._probe_results_by_slave)
+                            slave,
+                            probe_profiles(self._probe_results_by_slave),
+                            self._probe_results_by_slave,
                         ),
                     ): PROFILE_SELECTOR
                 }
@@ -151,6 +162,7 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
             description_placeholders={
                 "slave": str(slave),
                 "unit_details": unit_detail(self._probe_results_by_slave.get(slave)),
+                "detected_sensors": unit_detected_sensors(self._probe_results_by_slave.get(slave)),
             },
         )
 

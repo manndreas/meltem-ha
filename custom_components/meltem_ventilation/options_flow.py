@@ -24,6 +24,7 @@ from .const import (
 )
 from .coordinator import MeltemDataUpdateCoordinator
 from .flow_helpers import (
+    CONFIRM_REMOVE_SCHEMA,
     MAX_REQUEST_RATE_SELECTOR,
     PROFILE_MISMATCH_SCHEMA,
     async_probe_units,
@@ -166,11 +167,12 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         user_input: Mapping[str, Any],
         *,
         resolve_port: bool = False,
+        remove_stale: bool = True,
     ) -> ConfigFlowResult:
         """Store the rescanned units as subentries; the update listener reloads the entry.
 
-        A unit the gateway no longer reports loses its subentry, and with it
-        its device and entities.
+        When ``remove_stale`` is true, a unit the gateway no longer reports
+        loses its subentry, and with it its device and entities.
         """
 
         entry = self.config_entry
@@ -202,8 +204,14 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             str(subentry.data[CONF_UNIT_KEY]): subentry for subentry in unit_subentries(entry)
         }
         kept = [(subentries.pop(str(room[CONF_UNIT_KEY]), None), room) for room in rooms]
-        for stale in subentries.values():
-            self.hass.config_entries.async_remove_subentry(entry, stale.subentry_id)
+        if remove_stale:
+            for stale in subentries.values():
+                self.hass.config_entries.async_remove_subentry(entry, stale.subentry_id)
+        else:
+            new_slave_ids = {str(room[CONF_SLAVE]) for _, room in kept}
+            for stale in subentries.values():
+                if stale.unique_id in new_slave_ids:
+                    self.hass.config_entries.async_update_subentry(entry, stale, unique_id=None)
         for existing, room in kept:
             if existing is not None and existing.unique_id != str(room[CONF_SLAVE]):
                 self.hass.config_entries.async_update_subentry(entry, existing, unique_id=None)
@@ -299,7 +307,10 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             self._existing_rooms,
         )
         defaults = profile_defaults(
-            self._discovered_slaves, self._detected_profile_by_slave, matched_rooms
+            self._discovered_slaves,
+            self._detected_profile_by_slave,
+            matched_rooms,
+            probes_by_slave=self._probe_results_by_slave,
         )
         defaults.update(
             {
@@ -340,13 +351,14 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
     async def async_step_confirm_remove(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Name the units the rescan no longer found before removing them."""
+        """Name the units the rescan no longer found and ask whether to keep or remove them."""
 
         if user_input is not None:
             return await self._async_save_profiles(
                 self._discovered_slaves,
                 self._selected_profiles,
                 resolve_port=True,
+                remove_stale=user_input["action"] == "remove",
             )
 
         stale = self._stale_subentries(self._selected_profiles)
@@ -356,7 +368,7 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         )
         return self.async_show_form(
             step_id="confirm_remove",
-            data_schema=vol.Schema({}),
+            data_schema=CONFIRM_REMOVE_SCHEMA,
             description_placeholders={
                 "removed_count": str(len(stale)),
                 "removed_units": unit_details(

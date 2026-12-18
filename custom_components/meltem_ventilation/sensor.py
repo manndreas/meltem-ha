@@ -67,6 +67,7 @@ from .thermal_energy import (
     MeltemThermalEnergySensorDescription,
     room_heat_loss_power,
     room_heat_recovery_efficiency,
+    room_heat_recovery_efficiency_status,
     room_heat_recovery_power,
 )
 
@@ -90,6 +91,7 @@ class MeltemSensorDescription(SensorEntityDescription):
     """Describe a Meltem sensor."""
 
     value_fn: Callable[[RoomState], int | float | None]
+    extra_state_attributes_fn: Callable[[RoomState], Mapping[str, object] | None] | None = None
     extra_read_groups: tuple[str, ...] = ()
     requires_room_available: bool = True
 
@@ -160,7 +162,7 @@ def _gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> _G
                 or not coordinator.room_available(room.key)
                 or not coordinator.read_group_available(room.key, "flow")
             ):
-                unknown_units[room.key] = room.name
+                unknown_units[room.key] = coordinator.unit_display_name(room)
                 continue
             assert isinstance(supply, int) and isinstance(extract, int)
             has_rooms = True
@@ -187,7 +189,7 @@ def _gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> _G
                 or not coordinator.read_group_available(room.key, "temperature")
                 or not coordinator.read_group_available(room.key, "flow")
             ):
-                unknown_power[room.key] = room.name
+                unknown_power[room.key] = coordinator.unit_display_name(room)
                 continue
             power_values[room.key] = power
         complete = bool(power_values) and not unknown_power
@@ -210,7 +212,7 @@ def _gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> _G
             or group_key is None
             or not coordinator.read_group_available(room.key, group_key)
         ):
-            unknown[room.key] = room.name
+            unknown[room.key] = coordinator.unit_display_name(room)
             continue
         assert isinstance(value, int)
         values[room.key] = value
@@ -478,6 +480,9 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         suggested_display_precision=1,
         extra_read_groups=("flow",),
         value_fn=room_heat_recovery_efficiency,
+        extra_state_attributes_fn=lambda state: {
+            "calculation_status": room_heat_recovery_efficiency_status(state)
+        },
     ),
     MeltemSensorDescription(
         key="heat_recovery_power",
@@ -687,6 +692,12 @@ class MeltemSensorEntity(MeltemEntity, SensorEntity):
     @property
     def native_value(self) -> int | float | None:
         return self.entity_description.value_fn(self.room_state)
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, object] | None:
+        if self.entity_description.extra_state_attributes_fn is None:
+            return None
+        return self.entity_description.extra_state_attributes_fn(self.room_state)
 
 
 class MeltemRoomDiagnosticSensor(MeltemRoomDiagnosticEntity, SensorEntity):

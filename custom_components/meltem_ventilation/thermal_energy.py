@@ -25,8 +25,25 @@ from homeassistant.util.unit_conversion import EnergyConverter
 from .const import TEMPERATURE_REFRESH_SECONDS
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, MeltemGatewayEntity, room_has_entity
-from .environment import heat_loss_power, heat_recovery_efficiency, heat_recovery_power
+from .environment import (
+    heat_loss_power,
+    heat_recovery_efficiency,
+    heat_recovery_efficiency_status,
+    heat_recovery_power,
+)
 from .models import RoomConfig, RoomState
+
+
+def room_heat_recovery_efficiency_status(state: RoomState) -> str:
+    """Return why sensible heat recovery efficiency is available or unknown for one room."""
+
+    return heat_recovery_efficiency_status(
+        state.outdoor_air_temperature,
+        state.extract_air_temperature,
+        state.supply_air_temperature,
+        state.supply_air_flow,
+        state.extract_air_flow,
+    )
 
 
 def room_heat_recovery_efficiency(state: RoomState) -> float | None:

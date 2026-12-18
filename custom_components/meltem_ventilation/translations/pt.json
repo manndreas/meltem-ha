@@ -5,13 +5,19 @@
       "options": {
         "serial": "Série USB",
         "rtu_over_tcp": "RTU sobre TCP",
-        "modbus_tcp": "Modbus TCP (MBAP)"
+        "modbus_tcp": "Modbus TCP (MBAP, experimental)"
       }
     },
     "profile_mismatch_action": {
       "options": {
         "correct": "Alterar os perfis",
         "confirm": "Continuar na mesma"
+      }
+    },
+    "confirm_remove_action": {
+      "options": {
+        "keep": "Manter unidades ausentes",
+        "remove": "Remover unidades ausentes"
       }
     }
   },
@@ -29,10 +35,10 @@
         },
         "data_description": {
           "connection_type": "Escolha a ligação utilizada para aceder ao gateway.",
-          "port": "Caminho do dispositivo para a ligação série USB.",
+          "port": "Escolha uma porta série detetada ou introduza um caminho de dispositivo personalizado.",
           "host": "Nome de anfitrião ou endereço IP da ponte ou do endpoint Modbus TCP.",
           "network_port": "Porta TCP da ponte de RTU em bruto sobre TCP (predefinição: 5020).",
-          "modbus_tcp_port": "Porta TCP do endpoint Modbus TCP/MBAP (predefinição: 502)."
+          "modbus_tcp_port": "Porta TCP do ponto final experimental Modbus TCP/MBAP (predefinição: 502; funcionamento contínuo e escritas não verificados em hardware)."
         }
       },
       "reconfigure": {
@@ -47,10 +53,10 @@
         },
         "data_description": {
           "connection_type": "Escolha a ligação utilizada para aceder ao gateway.",
-          "port": "Caminho do dispositivo para a ligação série USB.",
+          "port": "Escolha uma porta série detetada ou introduza um caminho de dispositivo personalizado.",
           "host": "Nome de anfitrião ou endereço IP da ponte ou do endpoint Modbus TCP.",
           "network_port": "Porta TCP da ponte de RTU em bruto sobre TCP (predefinição: 5020).",
-          "modbus_tcp_port": "Porta TCP do endpoint Modbus TCP/MBAP (predefinição: 502)."
+          "modbus_tcp_port": "Porta TCP do ponto final experimental Modbus TCP/MBAP (predefinição: 502; funcionamento contínuo e escritas não verificados em hardware)."
         }
       },
       "confirm_usb": {
@@ -65,7 +71,7 @@
       },
       "profiles": {
         "title": "Unidades Meltem M-WRG detetadas",
-        "description": "A integração encontrou {device_count} unidades Meltem M-WRG. Escolha o perfil correspondente para cada unidade detetada. Os números das unidades correspondem aos endereços Modbus.",
+        "description": "Unidades Meltem M-WRG encontradas: {device_count}. Escolha o perfil correto para cada unidade. Os números são endereços Modbus; o código entre parênteses corresponde à etiqueta DataMatrix ou à aplicação Meltem.",
         "data": {
           "slave_2": "Unidade 2{slave_2_details}",
           "slave_3": "Unidade 3{slave_3_details}",
@@ -84,26 +90,26 @@
           "slave_16": "Unidade 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_3": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_4": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_5": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_6": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_7": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_8": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_9": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_10": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_11": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_12": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_13": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_14": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_15": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_16": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade."
+          "slave_2": "Sensores detetados: {slave_2_sensors}. Confirme na placa do dispositivo.",
+          "slave_3": "Sensores detetados: {slave_3_sensors}. Confirme na placa do dispositivo.",
+          "slave_4": "Sensores detetados: {slave_4_sensors}. Confirme na placa do dispositivo.",
+          "slave_5": "Sensores detetados: {slave_5_sensors}. Confirme na placa do dispositivo.",
+          "slave_6": "Sensores detetados: {slave_6_sensors}. Confirme na placa do dispositivo.",
+          "slave_7": "Sensores detetados: {slave_7_sensors}. Confirme na placa do dispositivo.",
+          "slave_8": "Sensores detetados: {slave_8_sensors}. Confirme na placa do dispositivo.",
+          "slave_9": "Sensores detetados: {slave_9_sensors}. Confirme na placa do dispositivo.",
+          "slave_10": "Sensores detetados: {slave_10_sensors}. Confirme na placa do dispositivo.",
+          "slave_11": "Sensores detetados: {slave_11_sensors}. Confirme na placa do dispositivo.",
+          "slave_12": "Sensores detetados: {slave_12_sensors}. Confirme na placa do dispositivo.",
+          "slave_13": "Sensores detetados: {slave_13_sensors}. Confirme na placa do dispositivo.",
+          "slave_14": "Sensores detetados: {slave_14_sensors}. Confirme na placa do dispositivo.",
+          "slave_15": "Sensores detetados: {slave_15_sensors}. Confirme na placa do dispositivo.",
+          "slave_16": "Sensores detetados: {slave_16_sensors}. Confirme na placa do dispositivo."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Família de modelo diferente",
-        "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+        "description": "A seleção de perfil não corresponde à família de modelos detetada (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
         "data": {
           "action": "Como pretende continuar?"
         },
@@ -114,7 +120,8 @@
     },
     "error": {
       "cannot_connect": "Não foi possível ligar ao gateway Meltem.",
-      "invalid_connection": "Introduza um caminho de dispositivo série válido ou um nome de anfitrião de rede e uma porta TCP.",
+      "invalid_host": "Introduza um nome de anfitrião ou endereço IP válido.",
+      "invalid_serial_port": "Introduza um caminho de porta série válido.",
       "no_devices_found": "Não foram encontradas unidades Meltem M-WRG suportadas no gateway. Certifique-se de que as unidades já estão adicionadas e configuradas no gateway M-WRG-GW antes de as configurar no Home Assistant.",
       "port_in_use": "Outra integração já utiliza esta ligação com definições diferentes.",
       "unknown": "Erro inesperado. Consulte o registo do Home Assistant para obter mais detalhes."
@@ -132,30 +139,36 @@
         "description": "Escolha se pretende alterar a taxa de pedidos ou procurar no gateway unidades novas, movidas ou removidas. Para alterar o perfil de uma única unidade, utilize **Alterar perfil** nessa unidade.",
         "menu_options": {
           "edit_request_rate": "Alterar a taxa de pedidos",
-          "rescan_units": "Procurar novas unidades"
+          "rescan_units": "Voltar a pesquisar unidades"
         }
       },
       "edit_request_rate": {
         "title": "Alterar a taxa de pedidos",
-        "description": "Defina o limite partilhado de pedidos de leitura Modbus para todas as unidades configuradas. O arranque das tarefas de consulta também está limitado a esta taxa; uma tarefa pode conter vários pedidos de leitura. As repetições e as leituras após uma escrita contam para o limite de pedidos. Para alterar a ligação ao gateway, reconfigure a integração.",
+        "description": "Defina o limite partilhado de pedidos de leitura Modbus para todas as unidades (predefinição: 4 pedidos/s). Reduza-o em caso de tempos limite ou porta série partilhada; aumente-o para atualizações mais rápidas com muitas unidades. Para alterar a ligação do gateway, reconfigure a integração.",
         "data": {
           "max_requests_per_second": "Máximo de pedidos por segundo"
         },
         "data_description": {
-          "max_requests_per_second": "Taxa máxima de pedidos de leitura individuais em todas as unidades, incluindo repetições e leituras após uma escrita. O arranque das tarefas de consulta também está limitado a esta taxa; as sequências de escrita utilizam temporizações de hardware separadas."
+          "max_requests_per_second": "Número máximo de pedidos de leitura Modbus por segundo (0,5–10, predefinição 4). Repetições e releituras após escrita contam para este limite; as escritas usam temporização de hardware separada."
         }
       },
       "rescan_units": {
-        "title": "Procurar novas unidades Meltem M-WRG",
-        "description": "Procure no gateway Meltem as unidades Meltem M-WRG configuradas e atualize os perfis guardados. As unidades que o gateway deixou de comunicar são removidas, juntamente com os respetivos dispositivos, depois de as confirmar."
+        "title": "Voltar a pesquisar unidades Meltem",
+        "description": "Pesquise no gateway Meltem as unidades Meltem M-WRG configuradas e atualize os respetivos perfis. Se unidades já configuradas não forem comunicadas, poderá escolher mantê-las ou removê-las."
       },
       "confirm_remove": {
-        "title": "Remover unidades",
-        "description": "O gateway deixou de comunicar {removed_count} das unidades configuradas. Submeta para as remover juntamente com os respetivos dispositivos, entidades e definições de entidades:\n\n{removed_units}\n\nSe uma unidade estiver apenas desligada ou fora do alcance de rádio, feche esta caixa de diálogo e volte a procurar mais tarde."
+        "title": "Unidades não comunicadas pelo gateway",
+        "description": "Deixaram de ser comunicadas pelo gateway ({removed_count}):\n\n{removed_units}\n\nEscolha se pretende manter estas unidades (por exemplo, se uma unidade estiver temporariamente desligada ou fora de alcance rádio) ou removê-las juntamente com os seus dispositivos, entidades e definições.",
+        "data": {
+          "action": "Como pretende tratar as unidades ausentes?"
+        },
+        "data_description": {
+          "action": "Manter as entradas existentes ou removê-las juntamente com os seus dispositivos e entidades."
+        }
       },
       "profiles": {
         "title": "Unidades Meltem M-WRG detetadas",
-        "description": "A nova procura encontrou {device_count} unidades Meltem M-WRG. Escolha o perfil correspondente para cada unidade detetada. Os números das unidades correspondem aos endereços Modbus.",
+        "description": "Unidades Meltem M-WRG encontradas na nova pesquisa: {device_count}. Escolha o perfil correto para cada unidade. Os números são endereços Modbus; o código entre parênteses corresponde à etiqueta DataMatrix ou à aplicação Meltem.",
         "data": {
           "slave_2": "Unidade 2{slave_2_details}",
           "slave_3": "Unidade 3{slave_3_details}",
@@ -174,26 +187,26 @@
           "slave_16": "Unidade 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_3": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_4": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_5": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_6": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_7": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_8": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_9": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_10": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_11": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_12": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_13": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_14": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_15": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade.",
-          "slave_16": "Selecione o perfil exato do modelo da unidade neste endereço Modbus. Verifique a etiqueta da unidade."
+          "slave_2": "Sensores detetados: {slave_2_sensors}. Confirme na placa do dispositivo.",
+          "slave_3": "Sensores detetados: {slave_3_sensors}. Confirme na placa do dispositivo.",
+          "slave_4": "Sensores detetados: {slave_4_sensors}. Confirme na placa do dispositivo.",
+          "slave_5": "Sensores detetados: {slave_5_sensors}. Confirme na placa do dispositivo.",
+          "slave_6": "Sensores detetados: {slave_6_sensors}. Confirme na placa do dispositivo.",
+          "slave_7": "Sensores detetados: {slave_7_sensors}. Confirme na placa do dispositivo.",
+          "slave_8": "Sensores detetados: {slave_8_sensors}. Confirme na placa do dispositivo.",
+          "slave_9": "Sensores detetados: {slave_9_sensors}. Confirme na placa do dispositivo.",
+          "slave_10": "Sensores detetados: {slave_10_sensors}. Confirme na placa do dispositivo.",
+          "slave_11": "Sensores detetados: {slave_11_sensors}. Confirme na placa do dispositivo.",
+          "slave_12": "Sensores detetados: {slave_12_sensors}. Confirme na placa do dispositivo.",
+          "slave_13": "Sensores detetados: {slave_13_sensors}. Confirme na placa do dispositivo.",
+          "slave_14": "Sensores detetados: {slave_14_sensors}. Confirme na placa do dispositivo.",
+          "slave_15": "Sensores detetados: {slave_15_sensors}. Confirme na placa do dispositivo.",
+          "slave_16": "Sensores detetados: {slave_16_sensors}. Confirme na placa do dispositivo."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Família de modelo diferente",
-        "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+        "description": "A seleção de perfil não corresponde à família de modelos detetada (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
         "data": {
           "action": "Como pretende continuar?"
         },
@@ -349,7 +362,7 @@
         "name": "Caudal total do ar de extração"
       },
       "gateway_airflow_delta": {
-        "name": "Diferença total de caudal de ar"
+        "name": "Equilíbrio total dos caudais de ar"
       },
       "gateway_heat_recovery_power": {
         "name": "Potência total de recuperação de calor"
@@ -431,6 +444,9 @@
     "switch": {
       "intensive": {
         "name": "Ventilação intensiva"
+      },
+      "link_airflow": {
+        "name": "Associar ar de insuflação e extração"
       }
     },
     "number": {
@@ -506,7 +522,7 @@
   "services": {
     "set_airflow": {
       "name": "Definir caudal de ar",
-      "description": "Define o caudal de insuflação e extração em m³/h para uma ou mais unidades Meltem num único comando.",
+      "description": "Define os caudais de insuflação e extração em m³/h para uma ou mais unidades Meltem num único comando. Selecione dispositivos de unidade, qualquer entidade de ventilador de uma unidade ou o dispositivo gateway para atualizar todas as unidades.",
       "fields": {
         "supply_airflow": {
           "name": "Caudal de insuflação",
@@ -532,7 +548,7 @@
         },
         "airflow": {
           "name": "Caudal de ar",
-          "description": "Caudal pretendido em m³/h por unidade do grupo maior (ou por unidade sem equilíbrio)."
+          "description": "Caudal pretendido em m³/h por unidade do grupo maior, ou por unidade sem equilíbrio (por ex., 2 insuflação + 1 extração a 30 m³/h define 30 m³/h de insuflação e 60 m³/h de extração)."
         },
         "balance_airflow": {
           "name": "Equilibrar caudal total",
@@ -577,6 +593,9 @@
     },
     "gateway_communication_failed": {
       "message": "A comunicação com o gateway Meltem falhou. Verifique a ligação ao gateway."
+    },
+    "partial_write_failed": {
+      "message": "Não foi possível enviar o comando para {unit}. As unidades anteriores já foram atualizadas ({updated_units}). Consulte o registo do Home Assistant para mais detalhes."
     }
   },
   "issues": {
@@ -596,7 +615,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Família de modelo diferente",
-            "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "description": "O perfil selecionado não corresponde à família de modelos detetada (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
             "data": {
               "action": "Como pretende continuar?"
             },
@@ -607,6 +626,9 @@
         },
         "abort": {
           "unknown_unit": "Esta unidade já não está configurada."
+        },
+        "error": {
+          "profile_unchanged": "Selecione um perfil diferente ou feche esta caixa de diálogo e ignore o aviso se o perfil atual corresponder à placa do dispositivo."
         }
       }
     },
@@ -626,7 +648,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Família de modelo diferente",
-            "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "description": "O perfil selecionado não corresponde à família de modelos detetada (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
             "data": {
               "action": "Como pretende continuar?"
             },
@@ -637,6 +659,9 @@
         },
         "abort": {
           "unknown_unit": "Esta unidade já não está configurada."
+        },
+        "error": {
+          "profile_unchanged": "Selecione um perfil diferente ou feche esta caixa de diálogo e ignore o aviso se o perfil atual corresponder à placa do dispositivo."
         }
       }
     },
@@ -656,7 +681,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Família de modelo diferente",
-            "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "description": "O perfil selecionado não corresponde à família de modelos detetada (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
             "data": {
               "action": "Como pretende continuar?"
             },
@@ -667,6 +692,9 @@
         },
         "abort": {
           "unknown_unit": "Esta unidade já não está configurada."
+        },
+        "error": {
+          "profile_unchanged": "Selecione um perfil diferente ou feche esta caixa de diálogo e ignore o aviso se o perfil atual corresponder à placa do dispositivo."
         }
       }
     },
@@ -686,7 +714,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Família de modelo diferente",
-            "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "description": "O perfil selecionado não corresponde à família de modelos detetada (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
             "data": {
               "action": "Como pretende continuar?"
             },
@@ -697,12 +725,104 @@
         },
         "abort": {
           "unknown_unit": "Esta unidade já não está configurada."
+        },
+        "error": {
+          "profile_unchanged": "Selecione um perfil diferente ou feche esta caixa de diálogo e ignore o aviso se o perfil atual corresponder à placa do dispositivo."
         }
       }
     },
     "new_units_found": {
-      "title": "O gateway Meltem comunica unidades que não estão configuradas",
-      "description": "O gateway comunica {count} unidades Meltem M-WRG que o Home Assistant ainda não tem, no endereço Modbus {addresses}.\n\nPara as adicionar, abra a integração Meltem Modbus e escolha **Adicionar unidade**, ou execute **Procurar novas unidades** nas respetivas opções. O perfil não pode ser detetado de forma fiável, por isso escolhe-o a partir da placa de características de cada unidade. Esta mensagem desaparece quando todas as unidades comunicadas pelo gateway estiverem configuradas."
+      "title": "Unidades Meltem M-WRG não configuradas no gateway ({count})",
+      "fix_flow": {
+        "step": {
+          "profiles": {
+            "title": "Adicionar unidades Meltem M-WRG detetadas",
+            "description": "Novas unidades Meltem M-WRG comunicadas pelo gateway: {device_count}. Escolha o perfil correto para cada unidade. Os números são endereços Modbus; o código entre parênteses corresponde à etiqueta DataMatrix ou à aplicação Meltem.",
+            "data": {
+              "slave_2": "Unidade 2{slave_2_details}",
+              "slave_3": "Unidade 3{slave_3_details}",
+              "slave_4": "Unidade 4{slave_4_details}",
+              "slave_5": "Unidade 5{slave_5_details}",
+              "slave_6": "Unidade 6{slave_6_details}",
+              "slave_7": "Unidade 7{slave_7_details}",
+              "slave_8": "Unidade 8{slave_8_details}",
+              "slave_9": "Unidade 9{slave_9_details}",
+              "slave_10": "Unidade 10{slave_10_details}",
+              "slave_11": "Unidade 11{slave_11_details}",
+              "slave_12": "Unidade 12{slave_12_details}",
+              "slave_13": "Unidade 13{slave_13_details}",
+              "slave_14": "Unidade 14{slave_14_details}",
+              "slave_15": "Unidade 15{slave_15_details}",
+              "slave_16": "Unidade 16{slave_16_details}"
+            },
+            "data_description": {
+              "slave_2": "Sensores detetados: {slave_2_sensors}. Confirme na placa do dispositivo.",
+              "slave_3": "Sensores detetados: {slave_3_sensors}. Confirme na placa do dispositivo.",
+              "slave_4": "Sensores detetados: {slave_4_sensors}. Confirme na placa do dispositivo.",
+              "slave_5": "Sensores detetados: {slave_5_sensors}. Confirme na placa do dispositivo.",
+              "slave_6": "Sensores detetados: {slave_6_sensors}. Confirme na placa do dispositivo.",
+              "slave_7": "Sensores detetados: {slave_7_sensors}. Confirme na placa do dispositivo.",
+              "slave_8": "Sensores detetados: {slave_8_sensors}. Confirme na placa do dispositivo.",
+              "slave_9": "Sensores detetados: {slave_9_sensors}. Confirme na placa do dispositivo.",
+              "slave_10": "Sensores detetados: {slave_10_sensors}. Confirme na placa do dispositivo.",
+              "slave_11": "Sensores detetados: {slave_11_sensors}. Confirme na placa do dispositivo.",
+              "slave_12": "Sensores detetados: {slave_12_sensors}. Confirme na placa do dispositivo.",
+              "slave_13": "Sensores detetados: {slave_13_sensors}. Confirme na placa do dispositivo.",
+              "slave_14": "Sensores detetados: {slave_14_sensors}. Confirme na placa do dispositivo.",
+              "slave_15": "Sensores detetados: {slave_15_sensors}. Confirme na placa do dispositivo.",
+              "slave_16": "Sensores detetados: {slave_16_sensors}. Confirme na placa do dispositivo."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Família de modelo diferente",
+            "description": "A seleção de perfil não corresponde à família de modelos detetada (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "data": {
+              "action": "Como pretende continuar?"
+            },
+            "data_description": {
+              "action": "Volte à seleção de perfis ou continue com os perfis selecionados."
+            }
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "O gateway Meltem não está carregado. As unidades só podem ser adicionadas enquanto este estiver ligado.",
+          "cannot_connect": "Não foi possível ligar ao gateway Meltem.",
+          "no_new_units": "O gateway não comunica unidades que ainda não estejam configuradas. Adicione primeiro a unidade na aplicação Meltem."
+        }
+      }
+    },
+    "missing_multiple_sensors": {
+      "title": "{unit}: vários sensores não são comunicados ({count})",
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "Alterar o perfil de {unit}",
+            "description": "O perfil {profile} de {unit} inclui sensores que continuam sem comunicar leituras, apresentando por isso «Desconhecido».\n\nVerifique a placa do dispositivo e selecione abaixo o perfil correspondente; a integração será recarregada de seguida. Se {profile} já corresponder à placa, feche esta janela e ignore o aviso: os sensores podem estar avariados e este aviso desaparecerá assim que a unidade voltar a comunicar valores.",
+            "data": {
+              "profile": "Perfil"
+            },
+            "data_description": {
+              "profile": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Família de modelo diferente",
+            "description": "O perfil selecionado não corresponde à família de modelos detetada (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+            "data": {
+              "action": "Como pretende continuar?"
+            },
+            "data_description": {
+              "action": "Volte à seleção de perfis ou continue com os perfis selecionados."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Esta unidade já não está configurada."
+        },
+        "error": {
+          "profile_unchanged": "Selecione um perfil diferente ou feche esta caixa de diálogo e ignore o aviso se o perfil atual corresponder à placa do dispositivo."
+        }
+      }
     }
   },
   "config_subentries": {
@@ -715,7 +835,7 @@
       "step": {
         "user": {
           "title": "Adicionar uma unidade Meltem M-WRG",
-          "description": "O gateway comunica {device_count} unidades que ainda não estão configuradas. Escolha o endereço Modbus e o perfil exato do modelo da unidade a adicionar. Verifique a etiqueta da unidade.\n\nDispositivos (endereço Modbus):\n\n{unit_details}",
+          "description": "Unidades Meltem M-WRG não configuradas no gateway: {device_count}. Escolha a unidade e o respetivo perfil de modelo exato (o código entre parênteses corresponde à etiqueta DataMatrix ou à aplicação Meltem).\n\nUnidades (endereço Modbus):\n\n{unit_details}",
           "data": {
             "slave": "Endereço Modbus",
             "slave_2": "Unidade 2{slave_2_details}",
@@ -736,26 +856,26 @@
           },
           "data_description": {
             "slave": "Endereço Modbus da unidade a adicionar, conforme indicado acima.",
-            "slave_2": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_3": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_4": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_5": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_6": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_7": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_8": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_9": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_10": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_11": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_12": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_13": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_14": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_15": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe.",
-            "slave_16": "O perfil do modelo indicado na placa de características determina as entidades que a unidade recebe."
+            "slave_2": "Sensores detetados: {slave_2_sensors}. Confirme na placa do dispositivo.",
+            "slave_3": "Sensores detetados: {slave_3_sensors}. Confirme na placa do dispositivo.",
+            "slave_4": "Sensores detetados: {slave_4_sensors}. Confirme na placa do dispositivo.",
+            "slave_5": "Sensores detetados: {slave_5_sensors}. Confirme na placa do dispositivo.",
+            "slave_6": "Sensores detetados: {slave_6_sensors}. Confirme na placa do dispositivo.",
+            "slave_7": "Sensores detetados: {slave_7_sensors}. Confirme na placa do dispositivo.",
+            "slave_8": "Sensores detetados: {slave_8_sensors}. Confirme na placa do dispositivo.",
+            "slave_9": "Sensores detetados: {slave_9_sensors}. Confirme na placa do dispositivo.",
+            "slave_10": "Sensores detetados: {slave_10_sensors}. Confirme na placa do dispositivo.",
+            "slave_11": "Sensores detetados: {slave_11_sensors}. Confirme na placa do dispositivo.",
+            "slave_12": "Sensores detetados: {slave_12_sensors}. Confirme na placa do dispositivo.",
+            "slave_13": "Sensores detetados: {slave_13_sensors}. Confirme na placa do dispositivo.",
+            "slave_14": "Sensores detetados: {slave_14_sensors}. Confirme na placa do dispositivo.",
+            "slave_15": "Sensores detetados: {slave_15_sensors}. Confirme na placa do dispositivo.",
+            "slave_16": "Sensores detetados: {slave_16_sensors}. Confirme na placa do dispositivo."
           }
         },
         "profile": {
           "title": "Perfil da unidade no endereço Modbus {slave}",
-          "description": "Escolha o perfil exato do modelo da nova unidade. Verifique a etiqueta da unidade.\n\nUnidade {slave}{unit_details}",
+          "description": "Escolha o perfil de modelo exato da nova unidade. Verifique a placa do dispositivo.\n\nUnidade {slave}{unit_details}\nSensores detetados: {detected_sensors}",
           "data": {
             "profile": "Perfil"
           },
@@ -775,7 +895,7 @@
         },
         "confirm_profile_mismatch": {
           "title": "Família de modelo diferente",
-          "description": "Os perfis selecionados não correspondem às famílias de modelos detetadas (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
+          "description": "O perfil selecionado não corresponde à família de modelos detetada (endereço Modbus: família detetada → perfil selecionado):\n\n{mismatches}\n\nVerifique a placa do dispositivo. Pode alterar a seleção ou continuar na mesma.",
           "data": {
             "action": "Como pretende continuar?"
           },

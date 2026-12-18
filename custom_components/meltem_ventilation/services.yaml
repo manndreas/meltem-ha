@@ -45,7 +45,7 @@ set_cross_ventilation:
           multiple: true
     airflow:
       required: true
-      default: 50
+      default: 30
       selector:
         number:
           min: 1

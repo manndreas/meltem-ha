@@ -78,7 +78,7 @@ def _assert_connection_visibility(result: ConfigFlowResult) -> None:
     markers = {
         marker.schema: marker
         for marker in _flow_schema(result).schema
-        if isinstance(marker, data_entry_flow.Optional)
+        if isinstance(marker, data_entry_flow.Required) and marker.visible is not None
     }
     assert set(markers) == {CONF_PORT, CONF_HOST, CONF_NETWORK_PORT, CONF_MODBUS_TCP_PORT}
     for connection_type, visible in (

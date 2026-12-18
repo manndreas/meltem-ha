@@ -5,13 +5,19 @@
       "options": {
         "serial": "USB seri",
         "rtu_over_tcp": "TCP üzerinden RTU",
-        "modbus_tcp": "Modbus TCP (MBAP)"
+        "modbus_tcp": "Modbus TCP (MBAP, deneysel)"
       }
     },
     "profile_mismatch_action": {
       "options": {
         "correct": "Profil seçimini değiştir",
         "confirm": "Yine de devam et"
+      }
+    },
+    "confirm_remove_action": {
+      "options": {
+        "keep": "Eksik üniteleri koru",
+        "remove": "Eksik üniteleri kaldır"
       }
     }
   },
@@ -29,10 +35,10 @@
         },
         "data_description": {
           "connection_type": "Ağ geçidine ulaşmak için kullanılacak bağlantıyı seçin.",
-          "port": "USB seri bağlantısı için aygıt yolu.",
+          "port": "Algılanan bir seri bağlantı noktası seçin veya özel bir cihaz yolu girin.",
           "host": "Ağ köprüsünün veya Modbus TCP uç noktasının ana bilgisayar adı ya da IP adresi.",
           "network_port": "TCP üzerinden ham RTU köprüsünün TCP bağlantı noktası (varsayılan: 5020).",
-          "modbus_tcp_port": "Modbus TCP/MBAP uç noktasının TCP bağlantı noktası (varsayılan: 502)."
+          "modbus_tcp_port": "Deneysel Modbus TCP/MBAP uç noktasının TCP bağlantı noktası (varsayılan: 502; sürekli çalışma ve yazma işlemleri donanımda doğrulanmamıştır)."
         }
       },
       "reconfigure": {
@@ -47,10 +53,10 @@
         },
         "data_description": {
           "connection_type": "Ağ geçidine ulaşmak için kullanılacak bağlantıyı seçin.",
-          "port": "USB seri bağlantısı için aygıt yolu.",
+          "port": "Algılanan bir seri bağlantı noktası seçin veya özel bir cihaz yolu girin.",
           "host": "Ağ köprüsünün veya Modbus TCP uç noktasının ana bilgisayar adı ya da IP adresi.",
           "network_port": "TCP üzerinden ham RTU köprüsünün TCP bağlantı noktası (varsayılan: 5020).",
-          "modbus_tcp_port": "Modbus TCP/MBAP uç noktasının TCP bağlantı noktası (varsayılan: 502)."
+          "modbus_tcp_port": "Deneysel Modbus TCP/MBAP uç noktasının TCP bağlantı noktası (varsayılan: 502; sürekli çalışma ve yazma işlemleri donanımda doğrulanmamıştır)."
         }
       },
       "confirm_usb": {
@@ -65,7 +71,7 @@
       },
       "profiles": {
         "title": "Algılanan Meltem M-WRG üniteleri",
-        "description": "Entegrasyon {device_count} Meltem M-WRG ünitesi buldu. Algılanan her ünite için uygun profili seçin. Cihaz numaraları Modbus adreslerine karşılık gelir.",
+        "description": "Bulunan Meltem M-WRG üniteleri: {device_count}. Her ünite için uygun profili seçin. Numaralar Modbus adresleridir; parantez içindeki kod DataMatrix etiketi veya Meltem uygulamasıyla eşleşir.",
         "data": {
           "slave_2": "Cihaz 2{slave_2_details}",
           "slave_3": "Cihaz 3{slave_3_details}",
@@ -84,26 +90,26 @@
           "slave_16": "Cihaz 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_3": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_4": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_5": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_6": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_7": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_8": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_9": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_10": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_11": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_12": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_13": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_14": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_15": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_16": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin."
+          "slave_2": "Algılanan sensörler: {slave_2_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_3": "Algılanan sensörler: {slave_3_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_4": "Algılanan sensörler: {slave_4_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_5": "Algılanan sensörler: {slave_5_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_6": "Algılanan sensörler: {slave_6_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_7": "Algılanan sensörler: {slave_7_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_8": "Algılanan sensörler: {slave_8_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_9": "Algılanan sensörler: {slave_9_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_10": "Algılanan sensörler: {slave_10_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_11": "Algılanan sensörler: {slave_11_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_12": "Algılanan sensörler: {slave_12_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_13": "Algılanan sensörler: {slave_13_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_14": "Algılanan sensörler: {slave_14_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_15": "Algılanan sensörler: {slave_15_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_16": "Algılanan sensörler: {slave_16_sensors}. Bilgi etiketiyle karşılaştırın."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Model ailesi uyuşmazlığı",
-        "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+        "description": "Seçilen profil algılanan model ailesiyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
         "data": {
           "action": "Nasıl devam etmek istiyorsunuz?"
         },
@@ -114,7 +120,8 @@
     },
     "error": {
       "cannot_connect": "Meltem ağ geçidine bağlanılamadı.",
-      "invalid_connection": "Geçerli bir seri aygıt yolu veya ağ ana bilgisayar adı ile TCP bağlantı noktası girin.",
+      "invalid_host": "Geçerli bir ana bilgisayar adı veya IP adresi girin.",
+      "invalid_serial_port": "Geçerli bir seri cihaz yolu girin.",
       "no_devices_found": "Ağ geçidinde desteklenen Meltem M-WRG ünitesi bulunamadı. Üniteleri Home Assistant'ta kurmadan önce M-WRG-GW ağ geçidine eklenmiş ve yapılandırılmış olduklarından emin olun.",
       "port_in_use": "Başka bir entegrasyon bu bağlantıyı zaten farklı ayarlarla kullanıyor.",
       "unknown": "Beklenmeyen hata. Ayrıntılar için Home Assistant günlüğüne bakın."
@@ -132,30 +139,36 @@
         "description": "İstek hızını değiştirmek mi yoksa ağ geçidinde yeni, taşınmış veya kaldırılmış üniteleri taramak mı istediğinizi seçin. Tek bir ünitenin profilini değiştirmek için o ünitedeki **Profili değiştir** seçeneğini kullanın.",
         "menu_options": {
           "edit_request_rate": "İstek hızını değiştir",
-          "rescan_units": "Yeni üniteleri tara"
+          "rescan_units": "Üniteleri yeniden tara"
         }
       },
       "edit_request_rate": {
         "title": "İstek hızını değiştir",
-        "description": "Yapılandırılmış tüm üniteler için Modbus okuma isteklerinin ortak üst sınırını belirleyin. Sorgulama işlerinin başlatılması da bu hızla sınırlıdır; bir iş birden fazla okuma isteği içerebilir. Yeniden denemeler ve yazma sonrası geri okumalar istek sınırına dahildir. Ağ geçidi bağlantısını değiştirmek için entegrasyonu yeniden yapılandırın.",
+        "description": "Tüm üniteler için ortak Modbus okuma isteği sınırını belirleyin (varsayılan: 4 istek/sn). Zaman aşımı veya paylaşılan seri port durumunda düşürün; çok sayıda ünitede daha hızlı yenileme için artırın. Ağ geçidi bağlantısını değiştirmek için entegrasyonu yeniden yapılandırın.",
         "data": {
           "max_requests_per_second": "Saniyedeki en yüksek istek sayısı"
         },
         "data_description": {
-          "max_requests_per_second": "Yeniden denemeler ve yazma sonrası geri okumalar dahil, tüm ünitelerdeki tekil okuma istekleri için en yüksek hız. Sorgulama işlerinin başlatılması da bu hızla sınırlıdır; yazma dizileri ayrı donanım zamanlaması kullanır."
+          "max_requests_per_second": "Saniyedeki maksimum Modbus okuma isteği (0,5–10, varsayılan 4). Yeniden denemeler ve yazma sonrası okumalar bu sınıra dahildir; yazmalar ayrı donanım zamanlaması kullanır."
         }
       },
       "rescan_units": {
-        "title": "Yeni Meltem M-WRG ünitelerini tara",
-        "description": "Meltem ağ geçidinde yapılandırılmış Meltem M-WRG ünitelerini tarayın ve kayıtlı profilleri güncelleyin. Ağ geçidinin artık bildirmediği üniteler, onayınızdan sonra cihazlarıyla birlikte kaldırılır."
+        "title": "Meltem ünitelerini yeniden tara",
+        "description": "Yapılandırılmış Meltem M-WRG üniteleri için Meltem ağ geçidini tarayın ve profilleri güncelleyin. Önceden yapılandırılmış üniteler bildirilmezse bunları korumayı veya kaldırmayı seçebilirsiniz."
       },
       "confirm_remove": {
-        "title": "Üniteleri kaldır",
-        "description": "Ağ geçidi, yapılandırılmış ünitelerden {removed_count} tanesini artık bildirmiyor. Bunları cihazları, varlıkları ve varlık ayarlarıyla birlikte kaldırmak için gönderin:\n\n{removed_units}\n\nBir ünite yalnızca kapalıysa veya radyo menzilinin dışındaysa bu iletişim kutusunu kapatın ve daha sonra yeniden tarayın."
+        "title": "Ağ geçidi tarafından bildirilmeyen üniteler",
+        "description": "Ağ geçidi tarafından artık bildirilmiyor ({removed_count}):\n\n{removed_units}\n\nBu üniteleri korumayı (ör. bir ünite geçici olarak kapalıysa veya telsiz menzili dışındaysa) ya da cihazları, varlıkları ve ayarlarıyla birlikte kaldırmayı seçin.",
+        "data": {
+          "action": "Eksik ünitelerle ne yapılsın?"
+        },
+        "data_description": {
+          "action": "Mevcut kayıtları koruyun veya cihazları ve varlıklarıyla birlikte kaldırın."
+        }
       },
       "profiles": {
         "title": "Algılanan Meltem M-WRG üniteleri",
-        "description": "Yeniden tarama {device_count} Meltem M-WRG ünitesi buldu. Algılanan her ünite için uygun profili seçin. Cihaz numaraları Modbus adreslerine karşılık gelir.",
+        "description": "Yeniden taramada bulunan Meltem M-WRG üniteleri: {device_count}. Her ünite için uygun profili seçin. Numaralar Modbus adresleridir; parantez içindeki kod DataMatrix etiketi veya Meltem uygulamasıyla eşleşir.",
         "data": {
           "slave_2": "Cihaz 2{slave_2_details}",
           "slave_3": "Cihaz 3{slave_3_details}",
@@ -174,26 +187,26 @@
           "slave_16": "Cihaz 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_3": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_4": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_5": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_6": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_7": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_8": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_9": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_10": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_11": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_12": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_13": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_14": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_15": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.",
-          "slave_16": "Bu Modbus adresindeki ünitenin tam model profilini seçin. Ünite etiketini kontrol edin."
+          "slave_2": "Algılanan sensörler: {slave_2_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_3": "Algılanan sensörler: {slave_3_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_4": "Algılanan sensörler: {slave_4_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_5": "Algılanan sensörler: {slave_5_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_6": "Algılanan sensörler: {slave_6_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_7": "Algılanan sensörler: {slave_7_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_8": "Algılanan sensörler: {slave_8_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_9": "Algılanan sensörler: {slave_9_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_10": "Algılanan sensörler: {slave_10_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_11": "Algılanan sensörler: {slave_11_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_12": "Algılanan sensörler: {slave_12_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_13": "Algılanan sensörler: {slave_13_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_14": "Algılanan sensörler: {slave_14_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_15": "Algılanan sensörler: {slave_15_sensors}. Bilgi etiketiyle karşılaştırın.",
+          "slave_16": "Algılanan sensörler: {slave_16_sensors}. Bilgi etiketiyle karşılaştırın."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Model ailesi uyuşmazlığı",
-        "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+        "description": "Seçilen profil algılanan model ailesiyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
         "data": {
           "action": "Nasıl devam etmek istiyorsunuz?"
         },
@@ -349,7 +362,7 @@
         "name": "Toplam egzoz havası debisi"
       },
       "gateway_airflow_delta": {
-        "name": "Toplam hava debisi farkı"
+        "name": "Toplam hava debisi dengesi"
       },
       "gateway_heat_recovery_power": {
         "name": "Toplam ısı geri kazanım gücü"
@@ -431,6 +444,9 @@
     "switch": {
       "intensive": {
         "name": "Yoğun havalandırma"
+      },
+      "link_airflow": {
+        "name": "Besleme ve egzoz havasını bağla"
       }
     },
     "number": {
@@ -506,7 +522,7 @@
   "services": {
     "set_airflow": {
       "name": "Hava debisini ayarla",
-      "description": "Bir veya daha fazla Meltem ünitesi için üfleme ve emiş hava debisini m³/h cinsinden tek komutla ayarlar.",
+      "description": "Tek bir komutta bir veya daha fazla Meltem ünitesi için m³/h cinsinden besleme ve egzoz hava debisini ayarlar. Tüm üniteleri güncellemek için ünite cihazlarını, bir ünitenin herhangi bir fan varlığını veya ağ geçidi cihazını seçin.",
       "fields": {
         "supply_airflow": {
           "name": "Üfleme hava debisi",
@@ -532,7 +548,7 @@
         },
         "airflow": {
           "name": "Hava debisi",
-          "description": "Büyük gruptaki ünite başına m³/h cinsinden hedef debi (veya dengeleme kapalıysa ünite başına)."
+          "description": "Daha büyük gruptaki ünite başına veya dengeleme kapalıyken ünite başına m³/h cinsinden hedef hava debisi (ör. 30 m³/h ile 2 besleme + 1 egzoz ünitesi, 30 m³/h besleme ve 60 m³/h egzoz ayarlar)."
         },
         "balance_airflow": {
           "name": "Toplam debiyi dengele",
@@ -577,6 +593,9 @@
     },
     "gateway_communication_failed": {
       "message": "Meltem ağ geçidiyle iletişim başarısız oldu. Ağ geçidi bağlantısını kontrol edin."
+    },
+    "partial_write_failed": {
+      "message": "{unit} için komut gönderilemedi. Önceki üniteler zaten güncellendi ({updated_units}). Ayrıntılar için Home Assistant günlüğünü kontrol edin."
     }
   },
   "issues": {
@@ -596,7 +615,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Model ailesi uyuşmazlığı",
-            "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "description": "Seçilen profil algılanan model ailesiyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
             "data": {
               "action": "Nasıl devam etmek istiyorsunuz?"
             },
@@ -607,6 +626,9 @@
         },
         "abort": {
           "unknown_unit": "Bu ünite artık yapılandırılmış değil."
+        },
+        "error": {
+          "profile_unchanged": "Farklı bir profil seçin veya mevcut profil bilgi etiketiyle eşleşiyorsa bu pencereyi kapatıp uyarıyı yoksayın."
         }
       }
     },
@@ -626,7 +648,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Model ailesi uyuşmazlığı",
-            "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "description": "Seçilen profil algılanan model ailesiyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
             "data": {
               "action": "Nasıl devam etmek istiyorsunuz?"
             },
@@ -637,6 +659,9 @@
         },
         "abort": {
           "unknown_unit": "Bu ünite artık yapılandırılmış değil."
+        },
+        "error": {
+          "profile_unchanged": "Farklı bir profil seçin veya mevcut profil bilgi etiketiyle eşleşiyorsa bu pencereyi kapatıp uyarıyı yoksayın."
         }
       }
     },
@@ -656,7 +681,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Model ailesi uyuşmazlığı",
-            "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "description": "Seçilen profil algılanan model ailesiyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
             "data": {
               "action": "Nasıl devam etmek istiyorsunuz?"
             },
@@ -667,6 +692,9 @@
         },
         "abort": {
           "unknown_unit": "Bu ünite artık yapılandırılmış değil."
+        },
+        "error": {
+          "profile_unchanged": "Farklı bir profil seçin veya mevcut profil bilgi etiketiyle eşleşiyorsa bu pencereyi kapatıp uyarıyı yoksayın."
         }
       }
     },
@@ -686,7 +714,7 @@
           },
           "confirm_profile_mismatch": {
             "title": "Model ailesi uyuşmazlığı",
-            "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "description": "Seçilen profil algılanan model ailesiyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
             "data": {
               "action": "Nasıl devam etmek istiyorsunuz?"
             },
@@ -697,12 +725,104 @@
         },
         "abort": {
           "unknown_unit": "Bu ünite artık yapılandırılmış değil."
+        },
+        "error": {
+          "profile_unchanged": "Farklı bir profil seçin veya mevcut profil bilgi etiketiyle eşleşiyorsa bu pencereyi kapatıp uyarıyı yoksayın."
         }
       }
     },
     "new_units_found": {
-      "title": "Meltem ağ geçidi kurulmamış üniteler bildiriyor",
-      "description": "Ağ geçidi, Home Assistant'ta henüz bulunmayan {count} Meltem M-WRG ünitesini Modbus adresi {addresses} üzerinde bildiriyor.\n\nBunları eklemek için Meltem Modbus entegrasyonunu açıp **Ünite ekle**'yi seçin veya seçeneklerinde **Yeni üniteleri tara**'yı çalıştırın. Profil güvenilir şekilde algılanamaz; bu yüzden profili her ünitenin tip etiketine bakarak siz seçersiniz. Ağ geçidinin bildirdiği tüm üniteler kurulduğunda bu mesaj kaybolur."
+      "title": "Ağ geçidinde yapılandırılmamış Meltem M-WRG üniteleri ({count})",
+      "fix_flow": {
+        "step": {
+          "profiles": {
+            "title": "Algılanan Meltem M-WRG ünitelerini ekle",
+            "description": "Ağ geçidinin bildirdiği yeni Meltem M-WRG üniteleri: {device_count}. Her ünite için uygun profili seçin. Numaralar Modbus adresleridir; parantez içindeki kod DataMatrix etiketi veya Meltem uygulamasıyla eşleşir.",
+            "data": {
+              "slave_2": "Cihaz 2{slave_2_details}",
+              "slave_3": "Cihaz 3{slave_3_details}",
+              "slave_4": "Cihaz 4{slave_4_details}",
+              "slave_5": "Cihaz 5{slave_5_details}",
+              "slave_6": "Cihaz 6{slave_6_details}",
+              "slave_7": "Cihaz 7{slave_7_details}",
+              "slave_8": "Cihaz 8{slave_8_details}",
+              "slave_9": "Cihaz 9{slave_9_details}",
+              "slave_10": "Cihaz 10{slave_10_details}",
+              "slave_11": "Cihaz 11{slave_11_details}",
+              "slave_12": "Cihaz 12{slave_12_details}",
+              "slave_13": "Cihaz 13{slave_13_details}",
+              "slave_14": "Cihaz 14{slave_14_details}",
+              "slave_15": "Cihaz 15{slave_15_details}",
+              "slave_16": "Cihaz 16{slave_16_details}"
+            },
+            "data_description": {
+              "slave_2": "Algılanan sensörler: {slave_2_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_3": "Algılanan sensörler: {slave_3_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_4": "Algılanan sensörler: {slave_4_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_5": "Algılanan sensörler: {slave_5_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_6": "Algılanan sensörler: {slave_6_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_7": "Algılanan sensörler: {slave_7_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_8": "Algılanan sensörler: {slave_8_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_9": "Algılanan sensörler: {slave_9_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_10": "Algılanan sensörler: {slave_10_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_11": "Algılanan sensörler: {slave_11_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_12": "Algılanan sensörler: {slave_12_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_13": "Algılanan sensörler: {slave_13_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_14": "Algılanan sensörler: {slave_14_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_15": "Algılanan sensörler: {slave_15_sensors}. Bilgi etiketiyle karşılaştırın.",
+              "slave_16": "Algılanan sensörler: {slave_16_sensors}. Bilgi etiketiyle karşılaştırın."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model ailesi uyuşmazlığı",
+            "description": "Seçilen profil algılanan model ailesiyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "data": {
+              "action": "Nasıl devam etmek istiyorsunuz?"
+            },
+            "data_description": {
+              "action": "Profil seçimine dönün veya seçilen profillerle devam edin."
+            }
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Meltem ağ geçidi yüklenmedi. Üniteler yalnızca ağ geçidi bağlıyken eklenebilir.",
+          "cannot_connect": "Meltem ağ geçidine bağlanılamadı.",
+          "no_new_units": "Ağ geçidi henüz kurulmamış ünite bildirmiyor. Önce üniteyi Meltem uygulamasında ekleyin."
+        }
+      }
+    },
+    "missing_multiple_sensors": {
+      "title": "{unit}: birden fazla sensör bildirilmiyor ({count})",
+      "fix_flow": {
+        "step": {
+          "profile": {
+            "title": "{unit} ünitesinin profilini değiştir",
+            "description": "{unit} için seçilen {profile} profili ölçüm bildirmeyen sensörler içeriyor, bu nedenle «Bilinmiyor» görünüyorlar.\n\nÜnitenin bilgi etiketini kontrol edin ve aşağıdan uygun profili seçin; entegrasyon ardından yeniden yüklenir. {profile} zaten etiketle eşleşiyorsa bu pencereyi kapatıp uyarıyı yoksayın — sensörler arızalı olabilir ve ünite yeniden değer bildirdiğinde bu uyarı kaybolur.",
+            "data": {
+              "profile": "Profil"
+            },
+            "data_description": {
+              "profile": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler."
+            }
+          },
+          "confirm_profile_mismatch": {
+            "title": "Model ailesi uyuşmazlığı",
+            "description": "Seçilen profil algılanan model ailesiyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+            "data": {
+              "action": "Nasıl devam etmek istiyorsunuz?"
+            },
+            "data_description": {
+              "action": "Profil seçimine dönün veya seçilen profillerle devam edin."
+            }
+          }
+        },
+        "abort": {
+          "unknown_unit": "Bu ünite artık yapılandırılmış değil."
+        },
+        "error": {
+          "profile_unchanged": "Farklı bir profil seçin veya mevcut profil bilgi etiketiyle eşleşiyorsa bu pencereyi kapatıp uyarıyı yoksayın."
+        }
+      }
     }
   },
   "config_subentries": {
@@ -715,7 +835,7 @@
       "step": {
         "user": {
           "title": "Meltem M-WRG ünitesi ekle",
-          "description": "Ağ geçidi henüz kurulmamış {device_count} ünite bildiriyor. Eklenecek ünitenin Modbus adresini ve tam model profilini seçin. Ünite etiketini kontrol edin.\n\nCihazlar (Modbus adresi):\n\n{unit_details}",
+          "description": "Ağ geçidinde yapılandırılmamış Meltem M-WRG üniteleri: {device_count}. Üniteyi ve tam model profilini seçin (parantez içindeki kod DataMatrix etiketi veya Meltem uygulamasıyla eşleşir).\n\nÜniteler (Modbus adresi):\n\n{unit_details}",
           "data": {
             "slave": "Modbus adresi",
             "slave_2": "Cihaz 2{slave_2_details}",
@@ -736,26 +856,26 @@
           },
           "data_description": {
             "slave": "Eklenecek ünitenin yukarıda listelenen Modbus adresi.",
-            "slave_2": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_3": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_4": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_5": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_6": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_7": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_8": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_9": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_10": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_11": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_12": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_13": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_14": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_15": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler.",
-            "slave_16": "Tip etiketindeki model profili, ünitenin hangi varlıkları alacağını belirler."
+            "slave_2": "Algılanan sensörler: {slave_2_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_3": "Algılanan sensörler: {slave_3_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_4": "Algılanan sensörler: {slave_4_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_5": "Algılanan sensörler: {slave_5_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_6": "Algılanan sensörler: {slave_6_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_7": "Algılanan sensörler: {slave_7_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_8": "Algılanan sensörler: {slave_8_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_9": "Algılanan sensörler: {slave_9_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_10": "Algılanan sensörler: {slave_10_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_11": "Algılanan sensörler: {slave_11_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_12": "Algılanan sensörler: {slave_12_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_13": "Algılanan sensörler: {slave_13_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_14": "Algılanan sensörler: {slave_14_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_15": "Algılanan sensörler: {slave_15_sensors}. Bilgi etiketiyle karşılaştırın.",
+            "slave_16": "Algılanan sensörler: {slave_16_sensors}. Bilgi etiketiyle karşılaştırın."
           }
         },
         "profile": {
           "title": "Modbus adresi {slave} üzerindeki ünitenin profili",
-          "description": "Yeni ünitenin tam model profilini seçin. Ünite etiketini kontrol edin.\n\nCihaz {slave}{unit_details}",
+          "description": "Yeni ünitenin tam model profilini seçin. Bilgi etiketini kontrol edin.\n\nCihaz {slave}{unit_details}\nAlgılanan sensörler: {detected_sensors}",
           "data": {
             "profile": "Profil"
           },
@@ -775,7 +895,7 @@
         },
         "confirm_profile_mismatch": {
           "title": "Model ailesi uyuşmazlığı",
-          "description": "Seçilen profiller algılanan model aileleriyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
+          "description": "Seçilen profil algılanan model ailesiyle eşleşmiyor (Modbus adresi: algılanan aile → seçilen profil):\n\n{mismatches}\n\nCihazın bilgi etiketini kontrol edin. Seçimi değiştirebilir veya yine de devam edebilirsiniz.",
           "data": {
             "action": "Nasıl devam etmek istiyorsunuz?"
           },

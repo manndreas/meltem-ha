@@ -269,6 +269,7 @@
             'humidity_supply_air',
             'intensive',
             'last_successful_update',
+            'link_airflow',
             'modbus_slave_id',
             'operating_hours',
             'operation_mode',
@@ -549,7 +550,7 @@
     'device_id': <DeviceEntry identifiers=[('meltem_ventilation', 'app_setup_code:R000001'), ('meltem_ventilation', 'slave_2')]>,
     'disabled_by': None,
     'domain': 'binary_sensor',
-    'entity_category': None,
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'binary_sensor.meltem_modbus_unit_1_filter_change_due',
     'has_entity_name': True,
     'hidden_by': None,
@@ -1120,7 +1121,7 @@
     'capabilities': dict({
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 10,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
     }),
     'config_entry_id': <ANY>,
@@ -1159,7 +1160,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 CO2 maximum level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 10,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
@@ -1180,7 +1181,7 @@
     'capabilities': dict({
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
     }),
     'config_entry_id': <ANY>,
@@ -1219,7 +1220,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 CO2 minimum level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
@@ -1300,7 +1301,7 @@
     'capabilities': dict({
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 10,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
     }),
     'config_entry_id': <ANY>,
@@ -1339,7 +1340,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 External control input airflow',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 10,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
@@ -1482,7 +1483,7 @@
     'capabilities': dict({
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 10,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
     }),
     'config_entry_id': <ANY>,
@@ -1521,7 +1522,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Humidity maximum level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 10,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
@@ -1542,7 +1543,7 @@
     'capabilities': dict({
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
     }),
     'config_entry_id': <ANY>,
@@ -1581,7 +1582,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Humidity minimum level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
@@ -1736,7 +1737,7 @@
     'device_id': <DeviceEntry identifiers=[('meltem_ventilation', 'app_setup_code:R000001'), ('meltem_ventilation', 'slave_2')]>,
     'disabled_by': None,
     'domain': 'select',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_category': None,
     'entity_id': 'select.meltem_modbus_unit_1_sensor_control',
     'has_entity_name': True,
     'hidden_by': None,
@@ -2523,7 +2524,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_entities[sensor][sensor.meltem_gateway_m_wrg_gw_total_airflow_delta-entry]
+# name: test_entities[sensor][sensor.meltem_gateway_m_wrg_gw_total_airflow_balance-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2539,7 +2540,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.meltem_gateway_m_wrg_gw_total_airflow_delta',
+    'entity_id': 'sensor.meltem_gateway_m_wrg_gw_total_airflow_balance',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2547,7 +2548,7 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Total airflow delta',
+    'object_id_base': 'Total airflow balance',
     'options': dict({
       'sensor': dict({
         'suggested_display_precision': 0,
@@ -2555,7 +2556,7 @@
     }),
     'original_device_class': <SensorDeviceClass.VOLUME_FLOW_RATE: 'volume_flow_rate'>,
     'original_icon': None,
-    'original_name': 'Total airflow delta',
+    'original_name': 'Total airflow balance',
     'platform': 'meltem_ventilation',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2565,19 +2566,19 @@
     'unit_of_measurement': <UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR: 'm³/h'>,
   })
 # ---
-# name: test_entities[sensor][sensor.meltem_gateway_m_wrg_gw_total_airflow_delta-state]
+# name: test_entities[sensor][sensor.meltem_gateway_m_wrg_gw_total_airflow_balance-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       'complete': True,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'volume_flow_rate',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Gateway M-WRG-GW Total airflow delta',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Gateway M-WRG-GW Total airflow balance',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR: 'm³/h'>,
       'unknown_units': dict({
       }),
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.meltem_gateway_m_wrg_gw_total_airflow_delta',
+    'entity_id': 'sensor.meltem_gateway_m_wrg_gw_total_airflow_balance',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -3894,6 +3895,7 @@
 # name: test_entities[sensor][sensor.meltem_modbus_unit_1_heat_recovery_efficiency-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'calculation_status': 'ok',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Heat recovery efficiency',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
@@ -4738,6 +4740,56 @@
     }),
     'context': <ANY>,
     'entity_id': 'switch.meltem_modbus_unit_1_intensive_ventilation',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_entities[switch][switch.meltem_modbus_unit_1_link_supply_and_extract_air-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='unit' title='Unit 1'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('meltem_ventilation', 'app_setup_code:R000001'), ('meltem_ventilation', 'slave_2')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.meltem_modbus_unit_1_link_supply_and_extract_air',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Link supply and extract air',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Link supply and extract air',
+    'platform': 'meltem_ventilation',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'link_airflow',
+    'unique_id': 'meltem_ventilation_01JMELTEMSNAPSHOTENTRY0000_slave_2_link_airflow',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_entities[switch][switch.meltem_modbus_unit_1_link_supply_and_extract_air-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Link supply and extract air',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.meltem_modbus_unit_1_link_supply_and_extract_air',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

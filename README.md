@@ -34,15 +34,17 @@ gateways, Home Assistant hosts, or other connected equipment.
   such as operating hours, and receive repair notices for newly detected units
   or sensors that report no value.
 
-See the [control guide](./docs/CONTROLS.md) and
+See the [control guide](./docs/CONTROLS.md),
+[dashboard examples](./docs/DASHBOARD.md), and
 [diagnostics guide](./docs/DIAGNOSTICS.md) for details.
 
 ## Controls
 
-Each unit has separate supply-air and extract-air `fan` entities. Quick mode,
-sensor control, intensive ventilation, external-input configuration numbers,
-and the `meltem_ventilation.set_airflow` and
-`meltem_ventilation.set_cross_ventilation` actions complement the fans. See
+Each unit has separate supply-air and extract-air `fan` entities plus a
+**Link supply and extract air** switch (off by default) for single-slider
+balanced control. Quick mode, sensor control, intensive ventilation,
+external-input configuration numbers, and the `meltem_ventilation.set_airflow`
+and `meltem_ventilation.set_cross_ventilation` actions complement the fans. See
 the [control guide](./docs/CONTROLS.md) for how these controls interact,
 including balanced and one-sided airflow, cross ventilation, and sensor modes.
 
@@ -71,17 +73,10 @@ automations. See the [trigger guide](./docs/TRIGGER_FILTER_CHANGE_DUE.md),
 > units. After pairing, it communicates locally with the gateway, so ongoing
 > use of the integration does not require internet access or the Meltem cloud.
 
-The **RTU over TCP** option uses raw RTU frames; **Modbus TCP** uses MBAP
-framing. They are separate protocols and require a bridge that supports the
-selected one. The M-WRG Modbus bus itself is RTU, and the M-WRG-GW is not
-documented as a native Modbus TCP/MBAP server. A brief read-only MBAP
-comparison with a real gateway returned matching values, but later connections
-were refused; sustained operation and writes remain unverified. The
-integration's MBAP path and simulated bridge are tested in software, not with a
-real bridge in normal operation. See the
-[hardware notes](./docs/dev/MELTEM.md#read-only-modbus-tcp-comparison-on-2026-11-03).
-Network connections have no encryption or authentication: use them only on a
-trusted local network. Reports from users who test real bridges are welcome.
+Network connections (**RTU over TCP** and experimental **Modbus TCP (MBAP)**)
+have no encryption or authentication and should only be used on a trusted local
+network; see the [setup guide](./docs/SETUP.md#network-bridges-and-protocols)
+for bridge requirements and MBAP limitations.
 
 ### Marketplace
 
@@ -119,13 +114,13 @@ units.
 
 ### Units
 
-- **Add unit** on the integration page adds a unit that was paired in the
-  Meltem app after the initial setup. Home Assistant shows a repair notice when
-  the gateway reports such a unit.
+- **Add unit** on the integration page (or the interactive repair notice under
+  **Settings** -> **System** -> **Repairs**) adds units paired in the Meltem
+  app after the initial setup.
 - **Change profile** on a unit changes its profile. The integration reloads
   afterwards.
-- Deleting a unit removes its device and entities. A later **Scan for new
-  units** adds it again if the gateway still reports it.
+- Deleting a unit removes its device and entities. A later **Rescan gateway
+  units** or **Add unit** adds it again if the gateway still reports it.
 
 ## Supported profiles
 
@@ -170,8 +165,9 @@ Open the integration options via `Settings` -> `Devices & Services` -> `Meltem M
 
 - **Change request rate** — adjust how often the integration queries the
   gateway.
-- **Scan for new units** — find changes to units registered with the gateway.
-  You are asked before units that are no longer reported are removed.
+- **Rescan gateway units** — find changes to units registered with the gateway.
+  If previously configured units are not reported, you can choose whether to
+  keep or remove them.
 
 To change the gateway connection, choose `Reconfigure` in the integration
 menu. Existing units and entity IDs remain. See the

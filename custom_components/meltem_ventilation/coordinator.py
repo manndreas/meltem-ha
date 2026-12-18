@@ -234,6 +234,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._entry_id = config_entry.entry_id
         self._rooms_by_key = {room.key: room for room in rooms}
         self._runtimes = {room.key: RoomRuntime(room) for room in rooms}
+        self._linked_airflow: dict[str, bool] = {}
         self._tick_seconds = 1.0 / max(0.1, max_requests_per_second)
         self._gateway_lock = asyncio.Lock()
         self._last_job_error: MeltemModbusError | None = None
@@ -242,7 +243,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         # Outcome of each write per unit, judged by the readbacks after it.
         self.write_confirmations = WriteConfirmations(on_issue=self._record_write_issue)
         self.missing_sensors = MissingSensorIssues(
-            hass, config_entry.entry_id, self._unit_display_name
+            hass, config_entry.entry_id, self.unit_display_name
         )
         self.missing_sensors.restore(rooms)
         self._optimistic_presets = OptimisticOverlay[str, str](
@@ -514,7 +515,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         )
         return device.id if device is not None else None
 
-    def _unit_display_name(self, room: RoomConfig) -> str:
+    def unit_display_name(self, room: RoomConfig) -> str:
         """Return the name the user sees for a unit's device."""
 
         device = dr.async_get(self.hass).async_get_device_by_identifier(
@@ -523,6 +524,19 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         if device is not None and (name := device.name_by_user or device.name):
             return name
         return room.name
+
+    def airflow_linked(self, room_key: str) -> bool:
+        """Return whether directional fan controls write balanced airflow."""
+
+        return self._linked_airflow.get(room_key, False)
+
+    def set_airflow_linked(self, room_key: str, linked: bool) -> None:
+        """Enable or disable balanced coupling for one unit's directional fans."""
+
+        if self._linked_airflow.get(room_key, False) == linked:
+            return
+        self._linked_airflow[room_key] = linked
+        self._notify_room_listeners(room_key)
 
     async def async_read_room_app_setup_code(self, room_key: str) -> str | None:
         """Read a unit's app setup code under the shared gateway lock."""
@@ -1042,18 +1056,29 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """
 
         room = self._rooms_by_key[room_key]
+        unit_name = self.unit_display_name(room)
         async with self._gateway_lock:
-            if self._flow_write_uncertain(room_key):
+            linked = self.airflow_linked(room_key)
+            if not linked and self._flow_write_uncertain(room_key):
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
                     translation_key="airflow_unknown",
-                    translation_placeholders={"unit": room.name},
+                    translation_placeholders={"unit": unit_name},
                 )
             levels, source = self._resolve_levels(room_key)
             if (pending := self._optimistic_levels.get(room_key, None)) is not None:
                 levels, source = pending, LEVEL_SOURCE_PENDING
             state = self.safe_data.get(room_key, EMPTY_ROOM_STATE)
-            planned, fallback = plan_direction_write(room, state, levels, source, direction, level)
+            planned, fallback = plan_direction_write(
+                room,
+                state,
+                levels,
+                source,
+                direction,
+                level,
+                unit_name=unit_name,
+                linked=linked,
+            )
             if isinstance(planned, tuple):
                 await self._async_set_unbalanced_levels_locked(room_key, *planned)
             else:
@@ -1070,6 +1095,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Resolve the airflow and write a mode while holding the gateway lock."""
 
         room = self._rooms_by_key[room_key]
+        unit_name = self.unit_display_name(room)
         state = self.safe_data.get(room.key, EMPTY_ROOM_STATE)
         if operation_mode in (
             OPERATION_MODE_INACTIVE,
@@ -1079,7 +1105,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="airflow_unknown",
-                translation_placeholders={"unit": room.name},
+                translation_placeholders={"unit": unit_name},
             )
         if operation_mode == OPERATION_MODE_INACTIVE:
             if state.operation_mode in DIRECT_OPERATION_MODES and read_health.group_fresh(
@@ -1096,7 +1122,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="airflow_unknown",
-                translation_placeholders={"unit": room.name},
+                translation_placeholders={"unit": unit_name},
             )
 
         clears_intensive = operation_mode == OPERATION_MODE_OFF
@@ -1252,7 +1278,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="write_failed",
-                translation_placeholders={"unit": room.name},
+                translation_placeholders={"unit": self.unit_display_name(room)},
             ) from err
 
         self._on_transport_success()
@@ -1402,6 +1428,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 self.safe_data.get(room.key, EMPTY_ROOM_STATE),
                 write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX),
                 expected_value,
+                unit_name=self.unit_display_name(room),
             )
 
         def _handle_cancelled() -> None:

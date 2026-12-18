@@ -5,12 +5,17 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.core import State
 
 from custom_components.meltem_ventilation.coordinator import (
     MeltemDataUpdateCoordinator,
 )
 from custom_components.meltem_ventilation.models import RoomConfig, RoomState
-from custom_components.meltem_ventilation.switch import MeltemIntensiveSwitch
+from custom_components.meltem_ventilation.switch import (
+    MeltemIntensiveSwitch,
+    MeltemLinkAirflowSwitch,
+)
 
 from .common import TEST_ENTRY_ID, mock_coordinator
 
@@ -94,3 +99,52 @@ async def test_turning_off_cancels_the_override() -> None:
 
 def test_unique_id_uses_the_intensive_key() -> None:
     assert _switch().unique_id == f"meltem_ventilation_{TEST_ENTRY_ID}_unit_1_intensive"
+
+
+class TestLinkAirflowSwitch:
+    def test_defaults_off_stays_available_and_toggles_coordinator(self) -> None:
+        coordinator = mock_coordinator()
+        coordinator.last_update_success = False
+        coordinator.room_available.return_value = False
+        coordinator.airflow_linked.return_value = False
+        switch = MeltemLinkAirflowSwitch(coordinator, _ROOM)
+
+        assert switch.unique_id == f"meltem_ventilation_{TEST_ENTRY_ID}_unit_1_link_airflow"
+        assert switch.available is True
+        assert switch.is_on is False
+
+    async def test_turn_on_and_off_update_coordinator(self) -> None:
+        coordinator = mock_coordinator()
+        switch = MeltemLinkAirflowSwitch(coordinator, _ROOM)
+
+        await switch.async_turn_on()
+        coordinator.set_airflow_linked.assert_called_with("unit_1", True)
+
+        await switch.async_turn_off()
+        coordinator.set_airflow_linked.assert_called_with("unit_1", False)
+
+    @pytest.mark.parametrize(
+        ("last_state", "expected"),
+        [
+            (State("switch.unit_1_link_airflow", STATE_ON), True),
+            (State("switch.unit_1_link_airflow", STATE_OFF), False),
+            (None, None),
+        ],
+    )
+    async def test_restores_previous_state_on_startup(
+        self, last_state: State | None, expected: bool | None
+    ) -> None:
+        coordinator = mock_coordinator()
+        switch = MeltemLinkAirflowSwitch(coordinator, _ROOM)
+
+        with (
+            patch("homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"),
+            patch("homeassistant.helpers.restore_state.RestoreEntity.async_added_to_hass"),
+            patch.object(switch, "async_get_last_state", new=AsyncMock(return_value=last_state)),
+        ):
+            await switch.async_added_to_hass()
+
+        if expected is None:
+            coordinator.set_airflow_linked.assert_not_called()
+        else:
+            coordinator.set_airflow_linked.assert_called_once_with("unit_1", expected)

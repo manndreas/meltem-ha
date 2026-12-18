@@ -10,7 +10,7 @@ import probatio as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -241,6 +241,27 @@ def _distribute_airflow(total: int, capacities: list[int]) -> list[int]:
     return flows
 
 
+async def _async_apply_airflow_writes(writes: list[tuple[_ResolvedUnit, int, int]]) -> None:
+    """Apply sequential airflow writes and report earlier updates on partial failure."""
+
+    updated: list[str] = []
+    for unit, supply_airflow, extract_airflow in writes:
+        try:
+            await unit.coordinator.async_set_airflow(unit.room.key, supply_airflow, extract_airflow)
+        except HomeAssistantError as err:
+            if updated:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="partial_write_failed",
+                    translation_placeholders={
+                        "unit": unit.display_name,
+                        "updated_units": ", ".join(updated),
+                    },
+                ) from err
+            raise
+        updated.append(unit.display_name)
+
+
 async def _async_handle_set_airflow(hass: HomeAssistant, call: ServiceCall) -> None:
     units = _resolve_target_units(hass, call)
     supply_airflow: int = call.data[ATTR_SUPPLY_AIRFLOW]
@@ -250,8 +271,7 @@ async def _async_handle_set_airflow(hass: HomeAssistant, call: ServiceCall) -> N
         _validate_airflow_range(unit, supply_airflow, minimum=0)
         _validate_airflow_range(unit, extract_airflow, minimum=0)
 
-    for unit in units:
-        await unit.coordinator.async_set_airflow(unit.room.key, supply_airflow, extract_airflow)
+    await _async_apply_airflow_writes([(unit, supply_airflow, extract_airflow) for unit in units])
 
 
 async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -301,10 +321,12 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
     ):
         _validate_airflow_range(unit, flow, minimum=1)
 
-    for unit, flow in zip(supply_units, supply_flows, strict=True):
-        await unit.coordinator.async_set_airflow(unit.room.key, flow, 0)
-    for unit, flow in zip(extract_units, extract_flows, strict=True):
-        await unit.coordinator.async_set_airflow(unit.room.key, 0, flow)
+    await _async_apply_airflow_writes(
+        [
+            *((unit, flow, 0) for unit, flow in zip(supply_units, supply_flows, strict=True)),
+            *((unit, 0, flow) for unit, flow in zip(extract_units, extract_flows, strict=True)),
+        ]
+    )
 
 
 @callback

@@ -12,6 +12,7 @@ class FilterChangeDueCondition(EntityStateConditionBase):
 
     _domain_specs = FILTER_CHANGE_DUE_DOMAIN_SPECS
     _states = {STATE_ON}
+    _primary_entities_only = False
 
     def entity_filter(self, entities: set[str]) -> set[str]:
         """Restrict targets to the Meltem filter status entity."""

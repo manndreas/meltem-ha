@@ -56,6 +56,7 @@ from .modbus_helpers import (
     MeltemModbusError,
     detect_slave_details,
     discover_gateway_nodes,
+    discover_serial_ports,
     new_transport_policy,
     prepare_unit,
     read_gateway_node_count,
@@ -65,12 +66,24 @@ from .models import UnitProbeResult
 
 _LOGGER = logging.getLogger(__name__)
 
-# Probed sensor suffix to the preselected profile; the series stays M-WRG-II.
+# Probed sensor suffix to the preselected profile per detected model family.
 _SUFFIX_DEFAULT_PROFILES: dict[str, str] = {
     "plain": "ii_plain",
     "f": "ii_f",
     "fc": "ii_fc",
     "fc_voc": "ii_fc_voc",
+}
+_M_WRG_SUFFIX_DEFAULT_PROFILES: dict[str, str] = {
+    "plain": "s_plain",
+    "f": "s_f",
+    "fc": "s_fc",
+    "fc_voc": "s_fc",
+}
+_DETECTED_SENSORS_BY_SUFFIX: dict[str, str] = {
+    "plain": "—",
+    "f": "rH",
+    "fc": "rH, CO2",
+    "fc_voc": "rH, CO2, VOC",
 }
 
 PROFILE_SELECTOR = selector.SelectSelector(
@@ -94,11 +107,23 @@ PROFILE_MISMATCH_SCHEMA = vol.Schema(
     {vol.Required("action", default="correct"): PROFILE_MISMATCH_SELECTOR}
 )
 
+CONFIRM_REMOVE_SELECTOR = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        mode=selector.SelectSelectorMode.DROPDOWN,
+        translation_key="confirm_remove_action",
+        options=["keep", "remove"],
+    )
+)
+CONFIRM_REMOVE_SCHEMA = vol.Schema(
+    {vol.Required("action", default="keep"): CONFIRM_REMOVE_SELECTOR}
+)
+
 MAX_REQUEST_RATE_SELECTOR = selector.NumberSelector(
     selector.NumberSelectorConfig(
         min=MIN_MAX_REQUESTS_PER_SECOND,
         max=MAX_MAX_REQUESTS_PER_SECOND,
         step=0.5,
+        unit_of_measurement="1/s",
         mode=selector.NumberSelectorMode.BOX,
     )
 )
@@ -111,7 +136,9 @@ def port_schema(default: str) -> vol.Schema:
 
 
 def connection_schema(
-    connection: GatewayConnection, values: Mapping[str, Any] | None = None
+    connection: GatewayConnection,
+    values: Mapping[str, Any] | None = None,
+    serial_ports: Iterable[str] | None = None,
 ) -> vol.Schema:
     """Build the form for either a local serial device or a network bridge."""
 
@@ -128,6 +155,11 @@ def connection_schema(
         serial_port = connection.port
         host = ""
     values = values or {}
+    port_default = values.get(CONF_PORT, serial_port)
+    port_options: list[str] = []
+    for candidate in (*(serial_ports or ()), serial_port, port_default):
+        if isinstance(candidate, str) and candidate.strip() and candidate not in port_options:
+            port_options.append(candidate)
     rtu_port = values.get(
         CONF_NETWORK_PORT,
         connection.port
@@ -156,17 +188,23 @@ def connection_schema(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            data_entry_flow.Optional(
+            data_entry_flow.Required(
                 CONF_PORT,
-                default=values.get(CONF_PORT, serial_port),
+                default=port_default,
                 visible={"field": CONF_CONNECTION_TYPE, "value": CONNECTION_SERIAL},
-            ): str,
-            data_entry_flow.Optional(
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=port_options,
+                    custom_value=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            data_entry_flow.Required(
                 CONF_HOST,
                 default=values.get(CONF_HOST, host),
                 visible=network_visibility,
             ): str,
-            data_entry_flow.Optional(
+            data_entry_flow.Required(
                 CONF_NETWORK_PORT,
                 default=rtu_port,
                 visible={
@@ -174,7 +212,7 @@ def connection_schema(
                     "value": CONNECTION_RTU_OVER_TCP,
                 },
             ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
-            data_entry_flow.Optional(
+            data_entry_flow.Required(
                 CONF_MODBUS_TCP_PORT,
                 default=modbus_tcp_port,
                 visible={
@@ -264,20 +302,29 @@ def unit_detail(probe: UnitProbeResult | None, name: str | None = None) -> str:
     return f": {' · '.join(details)}" if details else ""
 
 
+def unit_detected_sensors(probe: UnitProbeResult | None) -> str:
+    """Return a language-neutral summary of sensors detected during probing."""
+
+    if probe is None or probe.preview is None:
+        return "?"
+    return _DETECTED_SENSORS_BY_SUFFIX.get(probe.profile, "—")
+
+
 def unit_detail_placeholders(
     slaves: Iterable[int],
     probes_by_slave: Mapping[int, UnitProbeResult],
     names_by_slave: Mapping[int, str] | None = None,
 ) -> dict[str, str]:
-    """Supply each translated profile field with its unit's identity."""
+    """Supply each translated profile field with its unit's identity and probe summary."""
 
     names = names_by_slave or {}
-    return {
-        f"{profile_field_key(slave)}_details": unit_detail(
-            probes_by_slave.get(slave), names.get(slave)
-        )
-        for slave in slaves
-    }
+    placeholders: dict[str, str] = {}
+    for slave in slaves:
+        probe = probes_by_slave.get(slave)
+        field = profile_field_key(slave)
+        placeholders[f"{field}_details"] = unit_detail(probe, names.get(slave))
+        placeholders[f"{field}_sensors"] = unit_detected_sensors(probe)
+    return placeholders
 
 
 def stored_unit_probe(room: Mapping[str, Any]) -> UnitProbeResult:
@@ -335,10 +382,17 @@ def device_names_by_slave(
     return names
 
 
-def detected_profile_default(slave: int, detected_profiles_by_slave: Mapping[int, str]) -> str:
+def detected_profile_default(
+    slave: int,
+    detected_profiles_by_slave: Mapping[int, str],
+    probes_by_slave: Mapping[int, UnitProbeResult] | None = None,
+) -> str:
     """Return the default profile selection for a detected unit."""
 
     detected_profile = detected_profiles_by_slave.get(slave) or ""
+    probe = (probes_by_slave or {}).get(slave)
+    if probe is not None and probe.product_id == PRODUCT_ID_M_WRG:
+        return _M_WRG_SUFFIX_DEFAULT_PROFILES.get(detected_profile, "s_plain")
     return _SUFFIX_DEFAULT_PROFILES.get(detected_profile, "ii_plain")
 
 
@@ -346,6 +400,7 @@ def profile_defaults(
     slaves: list[int],
     detected_profiles_by_slave: Mapping[int, str] | None = None,
     existing_rooms_by_slave: Mapping[int, Mapping[str, Any]] | None = None,
+    probes_by_slave: Mapping[int, UnitProbeResult] | None = None,
 ) -> dict[int, str]:
     """Return the default profile per unit, preferring an already stored selection."""
 
@@ -353,7 +408,8 @@ def profile_defaults(
     existing = existing_rooms_by_slave or {}
     return {
         slave: str(
-            existing.get(slave, {}).get("profile") or detected_profile_default(slave, detected)
+            existing.get(slave, {}).get("profile")
+            or detected_profile_default(slave, detected, probes_by_slave)
         )
         for slave in slaves
     }
@@ -600,6 +656,15 @@ async def async_resolve_port(hass: HomeAssistant, port: str) -> str:
     return cast(
         str,
         await hass.async_add_executor_job(resolve_preferred_port_path, port),
+    )
+
+
+async def async_serial_port_options(hass: HomeAssistant) -> list[str]:
+    """Discover local serial device paths off the event loop."""
+
+    return cast(
+        list[str],
+        await hass.async_add_executor_job(discover_serial_ports),
     )
 
 

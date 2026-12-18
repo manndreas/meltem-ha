@@ -745,7 +745,7 @@ class TestSystemHealth:
         self, hass: HomeAssistant
     ) -> None:
         coordinator = _loaded_coordinator(hass)
-        unit_2 = replace(_ROOM, key="unit_2", slave=3)
+        unit_2 = replace(_ROOM, key="unit_2", name="Meltem M-WRG-II (R00AB12)", slave=3)
         coordinator.rooms = [_ROOM, unit_2]
         at = datetime(2026, 11, 2, 12, 0, 5, 123456, tzinfo=UTC)
         coordinator.last_room_errors = {
@@ -755,9 +755,10 @@ class TestSystemHealth:
 
         info = await system_health_info(hass)
 
+        assert "R00AB12" not in info["last_unit_errors"]
         assert info["last_unit_errors"] == (
-            f"unit_1: timeout (2026-11-02T12:00:05+00:00); "
-            f"unit_2: Lost {REDACTED} (2026-11-02T12:00:05+00:00)"
+            f"Unit 1: timeout (2026-11-02T12:00:05+00:00); "
+            f"Meltem M-WRG-II ({REDACTED}): Lost {REDACTED} (2026-11-02T12:00:05+00:00)"
         )
 
     async def test_names_unavailable_units(self, hass: HomeAssistant) -> None:
@@ -765,7 +766,7 @@ class TestSystemHealth:
 
         info = await system_health_info(hass)
 
-        assert info["unavailable_units"] == "unit_1"
+        assert info["unavailable_units"] == "Unit 1"
 
     async def test_redacts_the_serial_port_in_the_last_error(
         self,
@@ -789,7 +790,7 @@ class TestSystemHealth:
                     "temperature": {"stale": True},
                     "writes": {},
                 },
-                "unit_1: flow, temperature",
+                "Unit 1: flow, temperature",
             ),
             ({"flow": {"stale": False}, "writes": {}}, "none"),
         ],
@@ -848,8 +849,8 @@ class TestSystemHealth:
         )
         entry_2.add_to_hass(hass)
         coordinator_2 = _coordinator()
-        unit_2 = replace(_ROOM, key="unit_2", slave=3)
-        unit_3 = replace(_ROOM, key="unit_3", slave=4)
+        unit_2 = replace(_ROOM, key="unit_2", name="Unit 2", slave=3)
+        unit_3 = replace(_ROOM, key="unit_3", name="Unit 3", slave=4)
         coordinator_2.rooms = [unit_2, unit_3]
         coordinator_2.state_room_count = 1
         coordinator_2.last_update_success = False
@@ -875,7 +876,7 @@ class TestSystemHealth:
             "state_units": 2,
             "last_update_success": False,
             "last_job_error": f"Gateway B: Lost {REDACTED}",
-            "last_unit_errors": f"Gateway B: unit_2: {REDACTED} timeout (2026-11-02T12:00:05+00:00)",
-            "unavailable_units": "Gateway B: unit_3",
-            "stale_read_groups": "Gateway B: unit_2: flow",
+            "last_unit_errors": f"Gateway B: Unit 2: {REDACTED} timeout (2026-11-02T12:00:05+00:00)",
+            "unavailable_units": "Gateway B: Unit 3",
+            "stale_read_groups": "Gateway B: Unit 2: flow",
         }

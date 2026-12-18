@@ -159,7 +159,13 @@ class WriteConfirmations:
         return None
 
     def check_control_level_range(
-        self, room: RoomConfig, state: RoomState, setting_key: str, value: int
+        self,
+        room: RoomConfig,
+        state: RoomState,
+        setting_key: str,
+        value: int,
+        *,
+        unit_name: str | None = None,
     ) -> None:
         """Refuse a minimum level above the maximum level of the same sensor control."""
 
@@ -181,7 +187,7 @@ class WriteConfirmations:
                     translation_domain=DOMAIN,
                     translation_key="control_level_range",
                     translation_placeholders={
-                        "unit": room.name,
+                        "unit": unit_name or room.name,
                         "minimum": str(minimum),
                         "maximum": str(maximum),
                     },

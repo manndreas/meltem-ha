@@ -667,3 +667,58 @@ class TestSupportedEntityKeysForProfile:
         assert supported_entity_keys_for_profile("unknown_profile") == sorted(
             BASE_SUPPORTED_ENTITY_KEYS
         )
+
+
+class TestDiscoverSerialPorts:
+    def test_prefers_by_id_links_deduplicates_dev_nodes_and_skips_broken_links(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from custom_components.meltem_ventilation import modbus_helpers as mh
+
+        dev_dir = tmp_path / "dev"
+        by_id_dir = dev_dir / "serial" / "by-id"
+        by_id_dir.mkdir(parents=True)
+        acm0 = dev_dir / "ttyACM0"
+        usb0 = dev_dir / "ttyUSB0"
+        acm0.write_text("", encoding="utf-8")
+        usb0.write_text("", encoding="utf-8")
+        by_id_link = by_id_dir / "usb-Honeywell_Modbus"
+        by_id_link.symlink_to(acm0)
+        broken_link = by_id_dir / "usb-broken"
+        broken_link.symlink_to(dev_dir / "missing")
+        broken_dev = dev_dir / "ttyUSB9"
+        broken_dev.symlink_to(dev_dir / "missing-usb")
+
+        real_path = Path
+
+        def _mapped_path(raw: str) -> Path:
+            if raw == "/dev/serial/by-id":
+                return by_id_dir
+            if raw == "/dev":
+                return dev_dir
+            return real_path(raw)
+
+        monkeypatch.setattr(mh, "Path", _mapped_path)
+        assert mh.discover_serial_ports() == [str(by_id_link), str(usb0)]
+
+    def test_handles_missing_or_unreadable_directories(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from custom_components.meltem_ventilation import modbus_helpers as mh
+
+        missing = tmp_path / "nope"
+        monkeypatch.setattr(mh, "Path", lambda _raw: missing)
+        assert mh.discover_serial_ports() == []
+
+        class _UnreadableDir:
+            def is_dir(self) -> bool:
+                return True
+
+            def iterdir(self) -> list[Path]:
+                raise OSError("permission denied")
+
+            def glob(self, _pattern: str) -> list[Path]:
+                raise OSError("permission denied")
+
+        monkeypatch.setattr(mh, "Path", lambda _raw: _UnreadableDir())
+        assert mh.discover_serial_ports() == []

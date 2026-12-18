@@ -567,3 +567,61 @@ class TestSetCrossVentilationService:
         finally:
             entry.runtime_data = saved_runtime
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_partial_write_failure_lists_already_updated_units(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        from homeassistant.exceptions import HomeAssistantError
+
+        entry = await setup_units("ii_plain", "ii_plain")
+        coordinator = entry.runtime_data.coordinator
+        ids = [_unit_device_id(hass, entry.entry_id, f"unit_{i}") for i in (1, 2)]
+
+        # First unit succeeds, second unit fails -> raises partial_write_failed.
+        async def _fail_second(room_key: str, _supply: int, _extract: int) -> None:
+            if room_key == "unit_2":
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="write_failed",
+                    translation_placeholders={"unit": "Unit 2"},
+                )
+
+        coordinator.async_set_airflow = AsyncMock(side_effect=_fail_second)
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [ids[0]],
+                    ATTR_EXTRACT_DEVICES: [ids[1]],
+                    ATTR_AIRFLOW: 30,
+                },
+                blocking=True,
+            )
+
+        assert err.value.translation_key == "partial_write_failed"
+        assert err.value.translation_placeholders == {
+            "unit": "Meltem Modbus Unit 2",
+            "updated_units": "Meltem Modbus Unit 1",
+        }
+
+        # Failure on the very first unit re-raises the original write error unchanged.
+        async def _fail_first(_room_key: str, _supply: int, _extract: int) -> None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={"unit": "Unit 1"},
+            )
+
+        coordinator.async_set_airflow = AsyncMock(side_effect=_fail_first)
+        with pytest.raises(HomeAssistantError) as first_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 30},
+                target={ATTR_DEVICE_ID: ids[0]},
+                blocking=True,
+            )
+
+        assert first_err.value.translation_key == "write_failed"
+        assert await hass.config_entries.async_unload(entry.entry_id)

@@ -114,7 +114,7 @@ class TestReadOneJob:
         coordinator = MeltemDataUpdateCoordinator(
             hass, config_entry=entry, client=client, rooms=[_ROOM_2], max_requests_per_second=1000
         )
-        issue_id = f"missing_sensor_{entry.entry_id}_unit_2_co2_extract_air"
+        issue_id = f"missing_sensors_{entry.entry_id}_unit_2"
         issues = ir.async_get(hass)
         try:
             for _ in range(MISSING_SENSOR_ISSUE_AFTER_READS):

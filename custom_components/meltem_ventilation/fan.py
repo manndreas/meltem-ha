@@ -150,9 +150,14 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
             "opposite_airflow_known": other_level is not None,
             "level_source": level_source,
         }
+        linked = self.coordinator.airflow_linked(self.room.key)
         if (fallback := self.coordinator.level_write_fallback(self.room.key)) is not None:
             attributes["last_write_fallback"] = fallback
-        elif other_level is None and not self.coordinator.flow_write_uncertain(self.room.key):
+        elif (
+            not linked
+            and other_level is None
+            and not self.coordinator.flow_write_uncertain(self.room.key)
+        ):
             attributes["next_write_fallback"] = LEVEL_WRITE_FALLBACK_BALANCED
         mode_known = (
             level_source == LEVEL_SOURCE_PENDING
@@ -162,7 +167,7 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
             self.room_state.operation_mode is not None
             and self.coordinator.read_group_fresh(self.room.key, "flow_control")
         )
-        if not mode_known:
+        if not mode_known and not linked:
             attributes["operating_mode_known"] = False
             attributes["fan_write_may_override_mode"] = True
         return attributes

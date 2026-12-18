@@ -8,6 +8,7 @@ The heavier runtime reads happen only after the config entry is created.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
@@ -28,6 +29,7 @@ from .const import (
     CONF_PORT,
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
+    CONNECTION_SERIAL,
     DEFAULT_MODBUS_TCP_PORT,
     DEFAULT_NETWORK_PORT,
     DEFAULT_PORT,
@@ -39,6 +41,7 @@ from .flow_helpers import (
     PROFILE_MISMATCH_SCHEMA,
     async_discover_units,
     async_resolve_port,
+    async_serial_port_options,
     async_validate_port,
     build_rooms_from_profiles,
     connection_error,
@@ -63,6 +66,14 @@ from .subentry_flow import MeltemUnitSubentryFlow
 from .units import unit_subentry_data
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _connection_field_error(user_input: Mapping[str, Any]) -> tuple[str, str]:
+    """Map an invalid connection submission to the field that needs correction."""
+
+    if user_input.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL) == CONNECTION_SERIAL:
+        return CONF_PORT, "invalid_serial_port"
+    return CONF_HOST, "invalid_host"
 
 
 class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -114,7 +125,8 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 connection = await self._async_connection(user_input)
             except ValueError:
-                errors["base"] = "invalid_connection"
+                field, error_key = _connection_field_error(user_input)
+                errors[field] = error_key
             else:
                 self._connection = connection
                 await self.async_set_unique_id(connection.unique_id)
@@ -123,9 +135,14 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return await self.async_step_profiles()
                 errors["base"] = error
 
+        serial_ports = await async_serial_port_options(self.hass)
         return self.async_show_form(
             step_id="user",
-            data_schema=connection_schema(self._connection, user_input if errors else None),
+            data_schema=connection_schema(
+                self._connection,
+                user_input if errors else None,
+                serial_ports=serial_ports,
+            ),
             errors=errors,
         )
 
@@ -159,7 +176,7 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._connection = SerialGatewayConnection(raw_port)
             except ValueError:
                 return self._show_confirm_usb_form(
-                    errors={"base": "invalid_connection"},
+                    errors={CONF_PORT: "invalid_serial_port"},
                     port=raw_port,
                 )
             return await self.async_step_scan()
@@ -258,7 +275,11 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_confirm_profile_mismatch()
             return self._create_profiles()
 
-        defaults = profile_defaults(self._discovered_slaves, self._detected_profile_by_slave)
+        defaults = profile_defaults(
+            self._discovered_slaves,
+            self._detected_profile_by_slave,
+            probes_by_slave=self._probe_results_by_slave,
+        )
         defaults.update(
             {
                 slave: str(self._selected_profiles[profile_field_key(slave)])
@@ -315,7 +336,8 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 connection = await self._async_connection(user_input)
             except ValueError:
-                errors["base"] = "invalid_connection"
+                field, error_key = _connection_field_error(user_input)
+                errors[field] = error_key
             else:
                 if isinstance(current, SerialGatewayConnection):
                     current = SerialGatewayConnection(
@@ -371,8 +393,13 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                 current = connection
 
+        serial_ports = await async_serial_port_options(self.hass)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=connection_schema(current, user_input if errors else None),
+            data_schema=connection_schema(
+                current,
+                user_input if errors else None,
+                serial_ports=serial_ports,
+            ),
             errors=errors,
         )

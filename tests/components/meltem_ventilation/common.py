@@ -306,6 +306,8 @@ def mock_coordinator() -> MagicMock:
     coordinator.entry_id = TEST_ENTRY_ID
     coordinator.hass = None
     coordinator.last_update_success = True
+    coordinator.airflow_linked.return_value = False
+    coordinator.unit_display_name.side_effect = lambda room: room.name
     return coordinator
 
 

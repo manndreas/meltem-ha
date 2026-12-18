@@ -48,6 +48,13 @@ def _preset_select(
 @pytest.mark.parametrize(
     "build", [_operation_mode_select, _preset_select], ids=("operation-mode", "preset")
 )
+def test_select_entities_are_primary_controls(build) -> None:
+    assert build().entity_category is None
+
+
+@pytest.mark.parametrize(
+    "build", [_operation_mode_select, _preset_select], ids=("operation-mode", "preset")
+)
 def test_available_while_flow_control_is_stale(build) -> None:
     select = build()
     with (

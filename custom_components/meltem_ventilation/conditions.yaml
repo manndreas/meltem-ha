@@ -1,7 +1,10 @@
 filter_change_due:
   target:
-    device:
+    entity:
       - integration: meltem_ventilation
+        domain: binary_sensor
+        device_class: problem
+    primary_entities_only: false
   fields:
     behavior:
       required: true
