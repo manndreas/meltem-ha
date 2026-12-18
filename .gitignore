@@ -139,6 +139,7 @@ celerybeat.pid
 .env
 .envrc
 .venv
+.venv-screenshots
 env/
 venv/
 ENV/
@@ -213,3 +214,18 @@ Thumbs.db
 
 # Raw captures and logs from live gateway tests
 tmp/
+
+# Demo / screenshot runtime artifacts
+tools/demo_config/.storage/
+tools/demo_config/.HA_VERSION
+tools/demo_config/.ha_run.lock
+tools/demo_config/.cloud/
+tools/demo_config/automations.yaml
+tools/demo_config/blueprints/
+tools/demo_config/custom_components/
+tools/demo_config/deps/
+tools/demo_config/tts/
+tools/demo_config/www/
+tools/demo_config/home-assistant_v2.db*
+tools/demo_config/home-assistant.log*
+

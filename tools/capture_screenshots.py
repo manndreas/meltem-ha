@@ -1,0 +1,1098 @@
+"""Generate compact, high-quality README and docs screenshots using local HA + Playwright."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import math
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from custom_components.meltem_ventilation.const import (
+    MODE_HUMIDITY_CONTROL_VALUE,
+    MODE_MANUAL,
+    MODE_SENSOR_CONTROL,
+    REGISTER_CO2_EXTRACT_AIR,
+    REGISTER_CURRENT_LEVEL,
+    REGISTER_DAYS_UNTIL_FILTER_CHANGE,
+    REGISTER_EXHAUST_AIR_TEMPERATURE,
+    REGISTER_EXTRACT_AIR_FLOW,
+    REGISTER_EXTRACT_AIR_TARGET_LEVEL,
+    REGISTER_EXTRACT_AIR_TEMPERATURE,
+    REGISTER_EXTRACT_MODE_STATUS,
+    REGISTER_HUMIDITY_EXTRACT_AIR,
+    REGISTER_HUMIDITY_SUPPLY_AIR,
+    REGISTER_MODE,
+    REGISTER_MODE_STATUS,
+    REGISTER_OUTDOOR_AIR_TEMPERATURE,
+    REGISTER_RF_SIGNAL_STRENGTH,
+    REGISTER_SUPPLY_AIR_FLOW,
+    REGISTER_SUPPLY_AIR_TEMPERATURE,
+    REGISTER_SUPPLY_MODE_STATUS,
+)
+from tools._mock_model import word_swapped_float
+from tools.mock_gateway import RtuTcpMockGateway
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page  # pyright: ignore[reportMissingImports]
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEMO_CONFIG_DIR = REPO_ROOT / "tools" / "demo_config"
+OUTPUT_DIR = REPO_ROOT / "docs" / "images" / "screenshots"
+
+MOCK_GATEWAY_HOST = "127.0.0.1"
+MOCK_GATEWAY_PORT = 15020
+BASE_URL = "http://127.0.0.1:18124"
+CLIENT_ID = f"{BASE_URL}/"
+
+VIEWPORT_MAIN = {"width": 1200, "height": 820}
+VIEWPORT_DEVICE = {"width": 1200, "height": 860}
+VIEWPORT_INTEGRATION = {"width": 1200, "height": 860}
+VIEWPORT_DIALOG = {"width": 1000, "height": 740}
+
+
+def _http_json(
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    token: str | None = None,
+) -> Any:
+    url = f"{BASE_URL}{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else {}
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {err.code} on {method} {path}: {detail}") from err
+
+
+def _post_form(path: str, form: dict[str, str]) -> Any:
+    url = f"{BASE_URL}{path}"
+    data = urllib.parse.urlencode(form).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _build_demo_register_map() -> dict[str, Any]:
+    """Build a realistic multi-room register map for Living Room, Bedroom, and Bathroom."""
+
+    def _unit_temps(
+        extract_c: float, outdoor_c: float, supply_c: float, exhaust_c: float
+    ) -> dict[str, int]:
+        regs: dict[int, int] = {}
+        regs.update(word_swapped_float(REGISTER_EXTRACT_AIR_TEMPERATURE, extract_c))
+        regs.update(word_swapped_float(REGISTER_OUTDOOR_AIR_TEMPERATURE, outdoor_c))
+        regs.update(word_swapped_float(REGISTER_SUPPLY_AIR_TEMPERATURE, supply_c))
+        regs.update(word_swapped_float(REGISTER_EXHAUST_AIR_TEMPERATURE, exhaust_c))
+        return {str(addr): val for addr, val in regs.items()}
+
+    # Unit 2: Living Room — M-WRG-II (-FC), balanced 40/40 m³/h, 84.7 % heat recovery
+    living_regs: dict[str, int] = {
+        **_unit_temps(extract_c=21.8, outdoor_c=7.4, supply_c=19.6, exhaust_c=9.8),
+        str(REGISTER_HUMIDITY_EXTRACT_AIR): 48,
+        str(REGISTER_HUMIDITY_SUPPLY_AIR): 42,
+        str(REGISTER_CO2_EXTRACT_AIR): 685,
+        str(REGISTER_SUPPLY_AIR_FLOW): 40,
+        str(REGISTER_EXTRACT_AIR_FLOW): 40,
+        str(REGISTER_DAYS_UNTIL_FILTER_CHANGE): 142,
+        str(REGISTER_RF_SIGNAL_STRENGTH): 0x10000 - 43,
+        str(REGISTER_MODE_STATUS): MODE_MANUAL,
+        str(REGISTER_SUPPLY_MODE_STATUS): 80,
+        str(REGISTER_EXTRACT_MODE_STATUS): 80,
+        str(REGISTER_MODE): MODE_MANUAL,
+        str(REGISTER_CURRENT_LEVEL): 80,
+        str(REGISTER_EXTRACT_AIR_TARGET_LEVEL): 80,
+    }
+
+    # Unit 3: Bedroom — M-WRG-II (-F), balanced 25/25 m³/h, 85.8 % heat recovery
+    bedroom_regs: dict[str, int] = {
+        **_unit_temps(extract_c=19.4, outdoor_c=7.4, supply_c=17.7, exhaust_c=9.5),
+        str(REGISTER_HUMIDITY_EXTRACT_AIR): 51,
+        str(REGISTER_HUMIDITY_SUPPLY_AIR): 43,
+        str(REGISTER_SUPPLY_AIR_FLOW): 25,
+        str(REGISTER_EXTRACT_AIR_FLOW): 25,
+        str(REGISTER_DAYS_UNTIL_FILTER_CHANGE): 88,
+        str(REGISTER_RF_SIGNAL_STRENGTH): 0x10000 - 51,
+        str(REGISTER_MODE_STATUS): MODE_MANUAL,
+        str(REGISTER_SUPPLY_MODE_STATUS): 50,
+        str(REGISTER_EXTRACT_MODE_STATUS): 50,
+        str(REGISTER_MODE): MODE_MANUAL,
+        str(REGISTER_CURRENT_LEVEL): 50,
+        str(REGISTER_EXTRACT_AIR_TARGET_LEVEL): 50,
+    }
+
+    # Unit 4: Bathroom — M-WRG-S (-F), humidity sensor control, 30/35 m³/h
+    bathroom_regs: dict[str, int] = {
+        **_unit_temps(extract_c=22.6, outdoor_c=7.4, supply_c=19.8, exhaust_c=10.9),
+        str(REGISTER_HUMIDITY_EXTRACT_AIR): 62,
+        str(REGISTER_HUMIDITY_SUPPLY_AIR): 44,
+        str(REGISTER_SUPPLY_AIR_FLOW): 30,
+        str(REGISTER_EXTRACT_AIR_FLOW): 35,
+        str(REGISTER_DAYS_UNTIL_FILTER_CHANGE): 45,
+        str(REGISTER_RF_SIGNAL_STRENGTH): 0x10000 - 56,
+        str(REGISTER_MODE_STATUS): MODE_SENSOR_CONTROL,
+        str(REGISTER_SUPPLY_MODE_STATUS): MODE_HUMIDITY_CONTROL_VALUE,
+        str(REGISTER_EXTRACT_MODE_STATUS): 0,
+        str(REGISTER_MODE): MODE_SENSOR_CONTROL,
+        str(REGISTER_CURRENT_LEVEL): MODE_HUMIDITY_CONTROL_VALUE,
+        str(REGISTER_EXTRACT_AIR_TARGET_LEVEL): 0,
+    }
+
+    return {
+        "format": 1,
+        "units": {
+            "2": {"profile": "ii_fc", "paired": True, "registers": living_regs},
+            "3": {"profile": "ii_f", "paired": True, "registers": bedroom_regs},
+            "4": {"profile": "s_f", "paired": True, "registers": bathroom_regs},
+        },
+    }
+
+
+class _MockGatewayThread:
+    """Run ``RtuTcpMockGateway`` in a background asyncio thread for the screenshot run."""
+
+    def __init__(self, host: str, port: int) -> None:
+        self._host = host
+        self._port = port
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop_event: asyncio.Event | None = None
+        self._ready = threading.Event()
+        self._error: BaseException | None = None
+        self._thread = threading.Thread(target=self._run, name="mock-gateway", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+        if not self._ready.wait(timeout=15.0):
+            raise TimeoutError("Mock Meltem gateway did not start in time")
+        if self._error is not None:
+            raise RuntimeError("Mock Meltem gateway failed to start") from self._error
+
+    def stop(self) -> None:
+        if self._loop is not None and self._stop_event is not None:
+            self._loop.call_soon_threadsafe(self._stop_event.set)
+        self._thread.join(timeout=5.0)
+
+    def _run(self) -> None:
+        try:
+            asyncio.run(self._serve())
+        except BaseException as err:
+            self._error = err
+            self._ready.set()
+
+    async def _serve(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._stop_event = asyncio.Event()
+        gateway = RtuTcpMockGateway(
+            {2: "ii_fc", 3: "ii_f", 4: "s_f"},
+            register_maps=[_build_demo_register_map()],
+        )
+        await gateway.start(self._host, self._port)
+        self._ready.set()
+        try:
+            await self._stop_event.wait()
+        finally:
+            await gateway.close()
+
+
+def _prepare_demo_dir() -> None:
+    """Reset runtime state so every screenshot run is deterministic."""
+    for name in (
+        ".storage",
+        ".HA_VERSION",
+        ".ha_run.lock",
+        "blueprints",
+        "deps",
+        "tts",
+        "www",
+        ".cloud",
+    ):
+        target = DEMO_CONFIG_DIR / name
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+            if target.exists():
+                target.unlink()
+    for pattern in ("home-assistant_v2.db*", "home-assistant.log*"):
+        for f in DEMO_CONFIG_DIR.glob(pattern):
+            f.unlink(missing_ok=True)
+    (DEMO_CONFIG_DIR / "automations.yaml").write_text("[]\n", encoding="utf-8")
+
+    cc_dir = DEMO_CONFIG_DIR / "custom_components"
+    cc_dir.mkdir(exist_ok=True)
+    link_path = cc_dir / "meltem_ventilation"
+    if link_path.is_symlink() or link_path.exists():
+        if link_path.is_symlink():
+            link_path.unlink()
+        else:
+            shutil.rmtree(link_path)
+    link_path.symlink_to(REPO_ROOT / "custom_components" / "meltem_ventilation")
+
+
+def _wait_for_ha(timeout_s: float = 90.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            _http_json("GET", "/api/onboarding")
+            return
+        except OSError, urllib.error.URLError, json.JSONDecodeError, ValueError:
+            time.sleep(0.5)
+    raise TimeoutError("Home Assistant did not become ready in time")
+
+
+def _complete_onboarding() -> dict[str, Any]:
+    user_resp = _http_json(
+        "POST",
+        "/api/onboarding/users",
+        {
+            "client_id": CLIENT_ID,
+            "name": "Meltem Demo",
+            "username": "demo",
+            "password": "demo-password-123",
+            "language": "en",
+        },
+    )
+    tokens = _post_form(
+        "/auth/token",
+        {
+            "grant_type": "authorization_code",
+            "code": user_resp["auth_code"],
+            "client_id": CLIENT_ID,
+        },
+    )
+    access_token = tokens["access_token"]
+    _http_json("POST", "/api/onboarding/core_config", {}, token=access_token)
+    _http_json("POST", "/api/onboarding/analytics", {}, token=access_token)
+    _http_json(
+        "POST",
+        "/api/onboarding/integration",
+        {"client_id": CLIENT_ID, "redirect_uri": CLIENT_ID},
+        token=access_token,
+    )
+    return dict(tokens)
+
+
+def _wait_for_populated_entities(
+    token: str, required_suffixes: tuple[str, ...], timeout_s: float = 45.0
+) -> list[dict[str, Any]]:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        states = _http_json("GET", "/api/states", token=token)
+        populated = [
+            s
+            for s in states
+            if s["state"] not in (None, "", "unknown", "unavailable") and "meltem" in s["entity_id"]
+        ]
+        eids = [s["entity_id"] for s in populated]
+        if all(any(eid.endswith(suffix) for eid in eids) for suffix in required_suffixes):
+            return states
+        time.sleep(0.5)
+    raise TimeoutError(f"Timed out waiting for populated Meltem entities: {required_suffixes}")
+
+
+def _inject_auth(page: Page, tokens: dict[str, Any], *, dark: bool = False) -> None:
+    hass_tokens = json.dumps(
+        {
+            "hassUrl": BASE_URL,
+            "clientId": CLIENT_ID,
+            "expires": int(time.time() * 1000) + 1800_000,
+            "access_token": tokens["access_token"],
+            "refresh_token": tokens["refresh_token"],
+            "token_type": "Bearer",
+        }
+    )
+    selected_theme = json.dumps({"dark": dark})
+    page.add_init_script(
+        f"""
+        localStorage.setItem('hassTokens', {json.dumps(hass_tokens)});
+        localStorage.setItem('selectedTheme', {json.dumps(selected_theme)});
+        localStorage.setItem('dockedSidebar', '"always_hidden"');
+        """
+    )
+
+
+def _dismiss_http_confirm_if_present(page: Page) -> None:
+    confirm_btn = page.get_by_role("button", name="Confirm")
+    try:
+        confirm_btn.wait_for(timeout=3000)
+        confirm_btn.click()
+        page.wait_for_timeout(500)
+    except Exception:
+        pass
+
+
+def _settle_ui(page: Page, extra_ms: int = 1200) -> None:
+    page.wait_for_load_state("networkidle")
+    page.wait_for_timeout(extra_ms)
+
+
+def _open_setup_flow_and_capture(page: Page, *, mode: str, submit_final: bool) -> None:
+    """Open the Meltem Modbus config flow, capture Step 1 & Step 2, and optionally finish setup."""
+    page.set_viewport_size(VIEWPORT_DIALOG)
+    page.goto(f"{BASE_URL}/config/integrations/dashboard")
+    page.locator("ha-config-integrations-dashboard").first.wait_for(timeout=20000)
+    _dismiss_http_confirm_if_present(page)
+    _settle_ui(page, 1200)
+
+    # Open Add Integration dialog and select Meltem Modbus
+    page.get_by_role("button", name="Add integration").first.click()
+    page.wait_for_timeout(600)
+    search_input = page.locator("input[placeholder*='Search'], ha-textfield input").first
+    search_input.wait_for(timeout=15000)
+    search_input.fill("Meltem Modbus")
+    page.wait_for_timeout(600)
+    page.get_by_text("Meltem Modbus").first.click()
+
+    # Wait for Step 1 (connection form)
+    page.get_by_text("Connection type").first.wait_for(timeout=20000)
+    _settle_ui(page, 900)
+    page.screenshot(path=str(OUTPUT_DIR / f"setup-connection-{mode}.png"))
+
+    # Switch Connection type to RTU over TCP and enter mock gateway endpoint
+    page.locator("ha-select").first.click()
+    page.wait_for_timeout(400)
+    rtu_option = page.locator(
+        "ha-dropdown-item, ha-list-item, mwc-list-item, md-select-option, "
+        "[role='menuitem'], [role='option']"
+    ).filter(has_text="RTU over TCP")
+    rtu_option.first.click()
+    page.wait_for_timeout(500)
+
+    host_field = page.locator("input[name='host']").or_(
+        page.get_by_label("TCP endpoint hostname or IP address")
+    )
+    host_field.first.wait_for(timeout=15000)
+    host_field.first.fill(MOCK_GATEWAY_HOST)
+
+    port_field = page.locator("input[type='number']")
+    port_field.first.wait_for(timeout=15000)
+    port_field.first.fill(str(MOCK_GATEWAY_PORT))
+    page.wait_for_timeout(200)
+
+    page.get_by_role("button", name="Submit").first.click()
+
+    # Wait for Step 2 (Detected Meltem M-WRG units & profile assignment)
+    page.get_by_text("Detected Meltem M-WRG units").first.wait_for(timeout=25000)
+    _settle_ui(page, 1000)
+    page.screenshot(path=str(OUTPUT_DIR / f"setup-profiles-{mode}.png"))
+
+    if submit_final:
+        page.get_by_role("button", name="Submit").first.click()
+        page.get_by_role("button", name="Finish").first.wait_for(timeout=25000)
+        page.get_by_role("button", name="Finish").first.click()
+        _settle_ui(page, 1200)
+    else:
+        close_btn = page.get_by_role("button", name="Close").or_(
+            page.locator("ha-dialog-header ha-icon-button").first
+        )
+        close_btn.first.click()
+        page.wait_for_timeout(500)
+
+
+def _configure_demo_devices_and_dashboard(page: Page, token: str) -> dict[str, Any]:
+    """Rename units, assign areas, create demo automation, and save the Lovelace dashboard."""
+    page.goto(f"{BASE_URL}/config/integrations/integration/meltem_ventilation")
+    page.locator("ha-config-integration-page").first.wait_for(timeout=20000)
+    _settle_ui(page, 1000)
+
+    metadata: dict[str, Any] = page.evaluate(
+        """async () => {
+            const ha = document.querySelector('home-assistant');
+            const areas = await ha.hass.callWS({ type: 'config/area_registry/list' });
+            const ensureArea = async (name, icon) => {
+                let area = areas.find(a => a.name === name);
+                if (!area) {
+                    area = await ha.hass.callWS({
+                        type: 'config/area_registry/create',
+                        name,
+                        icon,
+                    });
+                }
+                return area.area_id;
+            };
+
+            const areaIds = {
+                living: await ensureArea('Living Room', 'mdi:sofa'),
+                bedroom: await ensureArea('Bedroom', 'mdi:bed-king'),
+                bathroom: await ensureArea('Bathroom', 'mdi:shower'),
+                utility: await ensureArea('Utility Room', 'mdi:home-automation'),
+            };
+
+            const devices = await ha.hass.callWS({ type: 'config/device_registry/list' });
+            const meltemDevices = devices.filter(d => d.manufacturer === 'Meltem');
+
+            let gatewayId = null;
+            const unitBySlave = {};
+            for (const d of meltemDevices) {
+                const name = d.name || '';
+                if (name.includes('Gateway')) {
+                    gatewayId = d.id;
+                    await ha.hass.callWS({
+                        type: 'config/device_registry/update',
+                        device_id: d.id,
+                        area_id: areaIds.utility,
+                    });
+                } else if (name.includes('R00A002')) {
+                    unitBySlave['2'] = d.id;
+                    await ha.hass.callWS({
+                        type: 'config/device_registry/update',
+                        device_id: d.id,
+                        name_by_user: 'Living Room',
+                        area_id: areaIds.living,
+                    });
+                } else if (name.includes('R00A003')) {
+                    unitBySlave['3'] = d.id;
+                    await ha.hass.callWS({
+                        type: 'config/device_registry/update',
+                        device_id: d.id,
+                        name_by_user: 'Bedroom',
+                        area_id: areaIds.bedroom,
+                    });
+                } else if (name.includes('R00A004')) {
+                    unitBySlave['4'] = d.id;
+                    await ha.hass.callWS({
+                        type: 'config/device_registry/update',
+                        device_id: d.id,
+                        name_by_user: 'Bathroom',
+                        area_id: areaIds.bathroom,
+                    });
+                }
+            }
+
+            const entities = await ha.hass.callWS({ type: 'config/entity_registry/list' });
+            const byDevice = {};
+            for (const e of entities) {
+                if (!e.device_id || e.disabled_by) continue;
+                if (!byDevice[e.device_id]) byDevice[e.device_id] = {};
+                const tk = e.translation_key || e.entity_id;
+                byDevice[e.device_id][tk] = e.entity_id;
+            }
+
+            return { gatewayId, unitBySlave, byDevice };
+        }"""
+    )
+
+    living_id = metadata["unitBySlave"]["2"]
+    bedroom_id = metadata["unitBySlave"]["3"]
+    bathroom_id = metadata["unitBySlave"]["4"]
+    gateway_id = metadata["gatewayId"]
+
+    living_entities = metadata["byDevice"][living_id]
+    gateway_entities = metadata["byDevice"][gateway_id]
+
+    # Enable "Link supply and extract air" on Living Room & apply a balanced command
+    # so the device Activity card shows crisp recent events.
+    link_switch = living_entities["link_airflow"]
+    _http_json("POST", "/api/services/switch/turn_on", {"entity_id": link_switch}, token=token)
+    time.sleep(0.6)
+    _http_json(
+        "POST",
+        "/api/services/meltem_ventilation/set_airflow",
+        {
+            "device_id": living_id,
+            "supply_airflow": 40,
+            "extract_airflow": 40,
+        },
+        token=token,
+    )
+    time.sleep(1.5)
+
+    # Create a demo Filter change reminder automation linked to the units
+    _http_json(
+        "POST",
+        "/api/config/automation/config/meltem_demo_filter_reminder",
+        {
+            "alias": "Ventilation: Filter change reminder",
+            "description": "Notify when a Meltem unit reports that a filter change is due.",
+            "triggers": [
+                {
+                    "trigger": "meltem_ventilation.filter_change_due",
+                    "target": {"device_id": [living_id, bedroom_id, bathroom_id]},
+                }
+            ],
+            "conditions": [],
+            "actions": [
+                {
+                    "action": "persistent_notification.create",
+                    "data": {
+                        "title": "Meltem Ventilation · Filter Change Due",
+                        "message": "Replace the G4/F7 filters on the reported Meltem unit.",
+                    },
+                }
+            ],
+            "mode": "single",
+        },
+        token=token,
+    )
+
+    # Create a demo whole-house night setback automation linked to the gateway device
+    _http_json(
+        "POST",
+        "/api/config/automation/config/meltem_demo_night_setback",
+        {
+            "alias": "Ventilation: Quiet night airflow (25 m³/h)",
+            "description": "Reduce all Meltem units to quiet balanced airflow at 22:30.",
+            "triggers": [{"trigger": "time", "at": "22:30:00"}],
+            "conditions": [],
+            "actions": [
+                {
+                    "action": "meltem_ventilation.set_airflow",
+                    "target": {"device_id": gateway_id},
+                    "data": {"supply_airflow": 25, "extract_airflow": 25},
+                }
+            ],
+            "mode": "single",
+        },
+        token=token,
+    )
+
+    # Save Lovelace dashboard mirroring docs/DASHBOARD.md + 24h heat-recovery temperature graph
+    dashboard_config: dict[str, Any] = {
+        "title": "Ventilation",
+        "views": [
+            {
+                "title": "Ventilation",
+                "path": "ventilation",
+                "type": "sections",
+                "max_columns": 2,
+                "sections": [
+                    {
+                        "type": "grid",
+                        "cards": [
+                            {
+                                "type": "heading",
+                                "heading": "Living room ventilation",
+                                "heading_style": "title",
+                                "icon": "mdi:air-filter",
+                            },
+                            {
+                                "type": "tile",
+                                "entity": living_entities["supply_level"],
+                                "name": "Supply air",
+                                "features": [{"type": "fan-speed"}],
+                                "grid_options": {"columns": 6, "rows": 2},
+                            },
+                            {
+                                "type": "tile",
+                                "entity": living_entities["extract_level"],
+                                "name": "Extract air",
+                                "features": [{"type": "fan-speed"}],
+                                "grid_options": {"columns": 6, "rows": 2},
+                            },
+                            {
+                                "type": "tile",
+                                "entity": living_entities["link_airflow"],
+                                "name": "Link supply & extract",
+                                "grid_options": {"columns": 6, "rows": 1},
+                            },
+                            {
+                                "type": "tile",
+                                "entity": living_entities["intensive"],
+                                "name": "Intensive",
+                                "grid_options": {"columns": 6, "rows": 1},
+                            },
+                            {
+                                "type": "tile",
+                                "entity": living_entities["preset_mode"],
+                                "name": "Quick mode",
+                                "features": [{"type": "select-options"}],
+                                "grid_options": {"columns": 6, "rows": 2},
+                            },
+                            {
+                                "type": "tile",
+                                "entity": living_entities["operation_mode"],
+                                "name": "Sensor control",
+                                "features": [{"type": "select-options"}],
+                                "grid_options": {"columns": 6, "rows": 2},
+                            },
+                            {
+                                "type": "entities",
+                                "grid_options": {"columns": "full"},
+                                "entities": [
+                                    {
+                                        "entity": living_entities["extract_air_temperature"],
+                                        "name": "Indoor temperature",
+                                    },
+                                    {
+                                        "entity": living_entities["outdoor_air_temperature"],
+                                        "name": "Outdoor temperature",
+                                    },
+                                    {
+                                        "entity": living_entities["humidity_extract_air"],
+                                        "name": "Indoor humidity",
+                                    },
+                                    {
+                                        "entity": living_entities["co2_extract_air"],
+                                        "name": "CO2",
+                                    },
+                                    {
+                                        "entity": living_entities["heat_recovery_efficiency"],
+                                        "name": "Heat recovery efficiency",
+                                    },
+                                    {
+                                        "entity": living_entities["dehumidification_possible"],
+                                        "name": "Dehumidification possible",
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                    {
+                        "type": "grid",
+                        "cards": [
+                            {
+                                "type": "heading",
+                                "heading": "Whole-house ventilation",
+                                "heading_style": "title",
+                                "icon": "mdi:home-thermometer-outline",
+                            },
+                            {
+                                "type": "grid",
+                                "columns": 3,
+                                "square": False,
+                                "grid_options": {"columns": "full"},
+                                "cards": [
+                                    {
+                                        "type": "tile",
+                                        "entity": gateway_entities["gateway_supply_air_flow"],
+                                        "name": "Total supply",
+                                    },
+                                    {
+                                        "type": "tile",
+                                        "entity": gateway_entities["gateway_extract_air_flow"],
+                                        "name": "Total extract",
+                                    },
+                                    {
+                                        "type": "tile",
+                                        "entity": gateway_entities["gateway_airflow_delta"],
+                                        "name": "Balance",
+                                    },
+                                ],
+                            },
+                            {
+                                "type": "entities",
+                                "grid_options": {"columns": "full"},
+                                "entities": [
+                                    {
+                                        "entity": gateway_entities["gateway_connectivity"],
+                                        "name": "Gateway connection",
+                                    },
+                                    {
+                                        "entity": gateway_entities["gateway_connected_devices"],
+                                        "name": "Connected units",
+                                    },
+                                ],
+                            },
+                            {
+                                "type": "button",
+                                "name": "All units 25 m³/h",
+                                "icon": "mdi:fan",
+                                "show_state": False,
+                                "grid_options": {"columns": 6, "rows": 2},
+                                "tap_action": {
+                                    "action": "perform-action",
+                                    "perform_action": "meltem_ventilation.set_airflow",
+                                    "target": {"device_id": gateway_id},
+                                    "data": {"supply_airflow": 25, "extract_airflow": 25},
+                                },
+                            },
+                            {
+                                "type": "button",
+                                "name": "Night cross-ventilation",
+                                "icon": "mdi:swap-horizontal",
+                                "show_state": False,
+                                "grid_options": {"columns": 6, "rows": 2},
+                                "tap_action": {
+                                    "action": "perform-action",
+                                    "perform_action": "meltem_ventilation.set_cross_ventilation",
+                                    "data": {
+                                        "supply_devices": [living_id, bedroom_id],
+                                        "extract_devices": [bathroom_id],
+                                        "airflow": 30,
+                                        "balance_airflow": True,
+                                    },
+                                },
+                            },
+                            {
+                                "type": "history-graph",
+                                "title": "Heat recovery (24 h)",
+                                "hours_to_show": 24,
+                                "grid_options": {"columns": "full"},
+                                "entities": [
+                                    {
+                                        "entity": living_entities["extract_air_temperature"],
+                                        "name": "Indoor",
+                                    },
+                                    {
+                                        "entity": living_entities["supply_air_temperature"],
+                                        "name": "Supply",
+                                    },
+                                    {
+                                        "entity": living_entities["outdoor_air_temperature"],
+                                        "name": "Outdoor",
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            }
+        ],
+    }
+
+    page.evaluate(
+        """async (cfg) => {
+            const ha = document.querySelector('home-assistant');
+            const dashboards = await ha.hass.callWS({ type: 'lovelace/dashboards/list' });
+            if (!dashboards.some(d => d.url_path === 'dashboard-ventilation')) {
+                await ha.hass.callWS({
+                    type: 'lovelace/dashboards/create',
+                    url_path: 'dashboard-ventilation',
+                    title: 'Ventilation',
+                    icon: 'mdi:air-filter',
+                    require_admin: false,
+                    show_in_sidebar: true,
+                });
+            }
+            await ha.hass.callWS({
+                type: 'lovelace/config/save',
+                url_path: 'dashboard-ventilation',
+                config: cfg,
+            });
+        }""",
+        dashboard_config,
+    )
+
+    return metadata
+
+
+def _seed_recorder_history(living_entities: dict[str, str]) -> None:
+    """Insert 24h of realistic temperature telemetry into Recorder SQLite."""
+    db_path = DEMO_CONFIG_DIR / "home-assistant_v2.db"
+    if not db_path.exists():
+        return
+
+    now_ts = time.time()
+    steps = 48
+    step_s = 1800  # 30 minutes -> 24h window
+
+    def _indoor_temp(i: int) -> float:
+        frac = i / (steps - 1)
+        val = 21.3 + 0.5 * math.cos((1.0 - frac) * 2.0 * math.pi)
+        return round(21.8 if i == steps - 1 else val, 1)
+
+    def _outdoor_temp(i: int) -> float:
+        frac = i / (steps - 1)
+        val = 5.4 + 2.0 * math.cos((1.0 - frac) * 2.0 * math.pi)
+        return round(7.4 if i == steps - 1 else val, 1)
+
+    def _supply_temp(i: int) -> float:
+        indoor = _indoor_temp(i)
+        outdoor = _outdoor_temp(i)
+        # Realistic ~84.7% sensible heat recovery efficiency
+        val = outdoor + 0.847 * (indoor - outdoor)
+        return round(19.6 if i == steps - 1 else val, 1)
+
+    curves = {
+        living_entities["extract_air_temperature"]: _indoor_temp,
+        living_entities["supply_air_temperature"]: _supply_temp,
+        living_entities["outdoor_air_temperature"]: _outdoor_temp,
+    }
+
+    conn = sqlite3.connect(str(db_path), timeout=15)
+    try:
+        for entity_id, fn in curves.items():
+            row = conn.execute(
+                "SELECT metadata_id FROM states_meta WHERE entity_id = ?",
+                (entity_id,),
+            ).fetchone()
+            if row is None:
+                continue
+            metadata_id = row[0]
+            attr_row = conn.execute(
+                "SELECT attributes_id FROM states WHERE metadata_id = ? "
+                "ORDER BY state_id DESC LIMIT 1",
+                (metadata_id,),
+            ).fetchone()
+            attributes_id = attr_row[0] if attr_row else None
+
+            rows_to_insert = []
+            for i in range(steps):
+                ts = now_ts - (steps - i) * step_s - 60.0
+                rows_to_insert.append((str(fn(i)), ts, ts, ts, attributes_id, 0, metadata_id))
+            conn.executemany(
+                "INSERT INTO states "
+                "(state, last_changed_ts, last_reported_ts, last_updated_ts, "
+                "attributes_id, origin_idx, metadata_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                rows_to_insert,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]) -> None:
+    """Capture dashboard, integration overview, unit device, and gateway device for one theme."""
+    # 1) Lovelace Ventilation Dashboard (hero screenshot)
+    page.set_viewport_size(VIEWPORT_MAIN)
+    page.goto(f"{BASE_URL}/dashboard-ventilation/ventilation")
+    _dismiss_http_confirm_if_present(page)
+    page.get_by_text("Living room ventilation").first.wait_for(timeout=25000)
+    page.get_by_text("Heat recovery (24 h)").first.wait_for(timeout=25000)
+    _settle_ui(page, 2200)
+    page.screenshot(path=str(OUTPUT_DIR / f"dashboard-overview-{mode}.png"))
+
+    # 2) Integration overview page (hub + unit subentries)
+    page.set_viewport_size(VIEWPORT_INTEGRATION)
+    page.goto(f"{BASE_URL}/config/integrations/integration/meltem_ventilation")
+    page.locator("ha-config-integration-page").first.wait_for(timeout=20000)
+    _settle_ui(page, 1400)
+    page.screenshot(path=str(OUTPUT_DIR / f"integration-overview-{mode}.png"))
+
+    # 3) Living Room unit device page (Controls, Sensors, Related Automations, Activity)
+    living_id = metadata["unitBySlave"]["2"]
+    page.set_viewport_size(VIEWPORT_DEVICE)
+    page.goto(f"{BASE_URL}/config/devices/device/{living_id}")
+    page.locator("ha-config-device-page").first.wait_for(timeout=20000)
+    _settle_ui(page, 1400)
+    page.screenshot(path=str(OUTPUT_DIR / f"device-unit-{mode}.png"))
+
+    # 4) Gateway device page (whole-house totals, connection health, diagnostics)
+    gateway_id = metadata["gatewayId"]
+    page.set_viewport_size(VIEWPORT_DEVICE)
+    page.goto(f"{BASE_URL}/config/devices/device/{gateway_id}")
+    page.locator("ha-config-device-page").first.wait_for(timeout=20000)
+    _settle_ui(page, 1400)
+    page.screenshot(path=str(OUTPUT_DIR / f"device-gateway-{mode}.png"))
+
+
+def _optimize_png(path: Path, *, lossless: bool = False) -> tuple[int, int]:
+    """Shrink a PNG offline via pngquant/Pillow + oxipng/optipng."""
+    before = path.stat().st_size
+
+    if not lossless:
+        pngquant = shutil.which("pngquant")
+        if pngquant:
+            tmp_path = path.with_suffix(".quant.tmp.png")
+            try:
+                res = subprocess.run(
+                    [
+                        pngquant,
+                        "--quality=75-92",
+                        "--speed",
+                        "1",
+                        "--strip",
+                        "--force",
+                        "--output",
+                        str(tmp_path),
+                        "--",
+                        str(path),
+                    ],
+                    check=False,
+                    capture_output=True,
+                )
+                if res.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size < before:
+                    tmp_path.replace(path)
+            finally:
+                tmp_path.unlink(missing_ok=True)
+        else:
+            from PIL import Image  # pyright: ignore[reportMissingImports]
+
+            with Image.open(path) as img:
+                rgba = img.convert("RGBA") if img.mode not in ("RGB", "RGBA") else img
+                quantized = rgba.quantize(
+                    colors=256,
+                    method=Image.Quantize.FASTOCTREE,
+                    dither=Image.Dither.FLOYDSTEINBERG,
+                )
+                buf = io.BytesIO()
+                quantized.save(buf, format="PNG", optimize=True, compress_level=9)
+                q_data = buf.getvalue()
+            if len(q_data) < path.stat().st_size:
+                path.write_bytes(q_data)
+
+    oxipng = shutil.which("oxipng")
+    if oxipng:
+        subprocess.run(
+            [oxipng, "-o", "4", "--strip", "safe", "--quiet", str(path)],
+            check=False,
+            capture_output=True,
+        )
+        return before, path.stat().st_size
+
+    optipng = shutil.which("optipng")
+    if optipng:
+        subprocess.run(
+            [optipng, "-o2", "-quiet", str(path)],
+            check=False,
+            capture_output=True,
+        )
+        return before, path.stat().st_size
+
+    from PIL import Image  # pyright: ignore[reportMissingImports]
+
+    current_size = path.stat().st_size
+    with Image.open(path) as img:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True, compress_level=9)
+        data = buf.getvalue()
+    if len(data) < current_size:
+        path.write_bytes(data)
+
+    return before, path.stat().st_size
+
+
+def _optimize_screenshots(directory: Path = OUTPUT_DIR, *, lossless: bool = False) -> None:
+    """Optimize all generated light/dark PNG screenshots in ``directory``."""
+    targets = sorted(
+        p for p in directory.glob("*.png") if p.name.endswith(("-light.png", "-dark.png"))
+    )
+    if not targets:
+        return
+    total_before = 0
+    total_after = 0
+    for png in targets:
+        b, a = _optimize_png(png, lossless=lossless)
+        total_before += b
+        total_after += a
+    saved_pct = (100.0 * (total_before - total_after) / total_before) if total_before else 0.0
+    print(
+        f"Optimized {len(targets)} PNGs: "
+        f"{total_before / 1024:.0f} KB -> {total_after / 1024:.0f} KB (-{saved_pct:.0f}%)"
+    )
+
+
+def _capture_all(tokens: dict[str, Any], *, lossless: bool = False) -> None:
+    from playwright.sync_api import sync_playwright  # pyright: ignore[reportMissingImports]
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    token = tokens["access_token"]
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+
+        # Phase 1: Setup wizard screenshots in light (cancel) then dark (submit to create entry)
+        for mode, dark, submit_final in (("light", False, False), ("dark", True, True)):
+            print(f"Capturing {mode} setup wizard screenshots...")
+            ctx = browser.new_context(
+                viewport=VIEWPORT_DIALOG,
+                device_scale_factor=1,
+                color_scheme="dark" if dark else "light",
+            )
+            page = ctx.new_page()
+            _inject_auth(page, tokens, dark=dark)
+            _open_setup_flow_and_capture(page, mode=mode, submit_final=submit_final)
+            ctx.close()
+
+        # Phase 2: Wait for Modbus polling, rename rooms, create automation & dashboard, seed history
+        print("Waiting for Meltem entities to populate from mock gateway...")
+        _wait_for_populated_entities(
+            token,
+            (
+                "extract_air_temperature",
+                "supply_air_temperature",
+                "outdoor_air_temperature",
+                "heat_recovery_efficiency",
+                "days_until_filter_change",
+                "total_supply_air_flow",
+            ),
+        )
+
+        setup_ctx = browser.new_context(viewport=VIEWPORT_MAIN, device_scale_factor=1)
+        setup_page = setup_ctx.new_page()
+        _inject_auth(setup_page, tokens, dark=False)
+        metadata = _configure_demo_devices_and_dashboard(setup_page, token)
+        setup_ctx.close()
+
+        time.sleep(2.0)
+        print("Seeding 24h Recorder history for heat-recovery chart...")
+        living_id = metadata["unitBySlave"]["2"]
+        _seed_recorder_history(metadata["byDevice"][living_id])
+
+        # Phase 3: Capture configured views in light and dark modes
+        for mode, dark in (("light", False), ("dark", True)):
+            print(f"Capturing {mode} dashboard & device screenshots...")
+            ctx = browser.new_context(
+                viewport=VIEWPORT_MAIN,
+                device_scale_factor=1,
+                color_scheme="dark" if dark else "light",
+            )
+            page = ctx.new_page()
+            _inject_auth(page, tokens, dark=dark)
+            _capture_configured_theme(page, mode=mode, metadata=metadata)
+            ctx.close()
+
+        browser.close()
+
+    _optimize_screenshots(OUTPUT_DIR, lossless=lossless)
+
+
+def main() -> int:
+    lossless = "--lossless" in sys.argv[1:]
+    if "--optimize-only" in sys.argv[1:]:
+        _optimize_screenshots(OUTPUT_DIR, lossless=lossless)
+        return 0
+
+    hass_bin = Path(sys.executable).parent / "hass"
+    if not hass_bin.exists():
+        print(f"ERROR: hass binary not found at {hass_bin}", file=sys.stderr)
+        return 1
+
+    _prepare_demo_dir()
+    mock_gw = _MockGatewayThread(MOCK_GATEWAY_HOST, MOCK_GATEWAY_PORT)
+    print(f"Starting mock Meltem gateway on {MOCK_GATEWAY_HOST}:{MOCK_GATEWAY_PORT}...")
+    mock_gw.start()
+
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    proc = subprocess.Popen(
+        [str(hass_bin), "-c", str(DEMO_CONFIG_DIR)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
+    )
+    try:
+        print("Starting local Home Assistant demo instance...")
+        _wait_for_ha(timeout_s=90.0)
+        print("Completing onboarding...")
+        tokens = _complete_onboarding()
+        print("Capturing screenshots with Playwright...")
+        _capture_all(tokens, lossless=lossless)
+        print(f"Done! Screenshots saved to {OUTPUT_DIR}")
+        return 0
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+        mock_gw.stop()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

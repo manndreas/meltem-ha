@@ -13,6 +13,7 @@ pythonpath = ["."]
 [tool.ruff]
 target-version = "py314"
 line-length = 100
+extend-exclude = ["tools/demo_config"]
 
 [tool.ruff.lint]
 # Deliberately close to the ruff default plus high-signal bug/async/modernization
@@ -28,6 +29,7 @@ strict = true
 
 [tool.pyright]
 include = ["custom_components", "tests", "tools"]
+exclude = ["tools/demo_config"]
 pythonVersion = "3.14"
 
 [tool.coverage.run]
