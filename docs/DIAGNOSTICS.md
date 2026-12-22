@@ -194,7 +194,7 @@ adds no register reads.
 
 ### Repair notices
 
-Home Assistant shows these notices under **Settings** → **Repairs**. A notice
+Home Assistant shows these notices under **Settings** → **System** → **Repairs**. A notice
 you ignore stays ignored across reloads of the integration. Notices that no
 longer apply, for example after a profile change, disappear with the next
 reload or check.
@@ -291,7 +291,7 @@ a simultaneous measurement of every unit. **Airflow balance** on each unit is
 measured supply minus extract airflow in m³/h: positive means more supply,
 negative means more extract. Both directions must be known and the flow group
 must be available. This is an ordinary measurement, not a command or diagnostic.
-The gateway **Total airflow delta** is calculated from its two complete airflow
+The gateway **Total airflow balance** is calculated from its two complete airflow
 totals using the same sign convention; positive means net supply airflow.
 
 ### Communication quality

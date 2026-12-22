@@ -1,2 +1,0 @@
-// Meltem Modbus Frontend Bundle (TypeScript + Lit + esbuild). Edit frontend/src/ and run `npm run build`.
-import{K as e}from"./chunk-LMQA4BS5.js";var r=class{constructor(t){this._id=null;this._ms=0;t.addController(this)}get running(){return this._id!==null}get intervalMs(){return this._ms}ensure(t,i){this._id!==null&&this._ms===i||(this.stop(),this._id=setInterval(t,i),this._ms=i,e(this._id))}stop(){this._id!==null&&(clearInterval(this._id),this._id=null),this._ms=0}hostDisconnected(){this.stop()}};export{r as a};

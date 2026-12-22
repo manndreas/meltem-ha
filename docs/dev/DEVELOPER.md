@@ -1017,11 +1017,13 @@ the room key, address, profile, and the identity values of the setup probe.
 Home Assistant shows each unit as its own entry under the gateway, with
 **Add unit** (`subentry_flow.MeltemUnitSubentryFlow.async_step_user`) and
 **Change profile** (`async_step_reconfigure`). The options flow
-(`options_flow.py`) keeps the request rate and **Scan for new units**, which adds, updates, and removes unit subentries in one
-step. Before it removes units the gateway no longer reports, the
-`confirm_remove` step names them; closing the dialog keeps them. Deleting a
-unit subentry lets Home Assistant remove its device and
-entities.
+(`options_flow.py`) provides **Change request rate**, **Dashboard settings**
+(toggling the built-in sidebar dashboard), and **Rescan gateway units**, which
+adds, updates, and removes unit subentries in one step. Before removing units
+the gateway no longer reports, the `confirm_remove` step names them and
+defaults to keeping missing units with unused addresses (while removing any
+missing unit whose Modbus address was reassigned to another detected unit).
+Deleting a unit subentry lets Home Assistant remove its device and entities.
 
 The entities and the device of a unit belong to its subentry: the platforms
 add them per unit with `config_subentry_id` (`entity.async_add_room_entities`).
@@ -1033,8 +1035,9 @@ entry. Units of a second gateway therefore no longer collide with the first;
 lifting `single_config_entry` is a separate product decision.
 
 An update listener reloads the entry when the gateway connection or unit subentries
-differ from what setup used (`_setup_snapshot`). A new request rate applies
-without a reload, and a rescan that changes several units schedules one reload.
+differ from what setup used (`_setup_snapshot`). Request-rate and dashboard
+settings apply live without a reload, and a rescan that changes several units
+schedules one reload.
 Flows that change a loaded entry therefore finish with `async_update_and_abort`
 and leave the reload to the listener; for an entry that is not loaded they
 reload directly.

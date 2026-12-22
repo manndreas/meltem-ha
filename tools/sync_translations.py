@@ -17,6 +17,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, Final
 
@@ -75,12 +76,12 @@ def _check_value_parity(
         return errors
 
     if isinstance(base_val, str):
-        base_ph = set(_PLACEHOLDER_RE.findall(base_val))
-        target_ph = set(_PLACEHOLDER_RE.findall(target_val))
+        base_ph = Counter(_PLACEHOLDER_RE.findall(base_val))
+        target_ph = Counter(_PLACEHOLDER_RE.findall(target_val))
         if base_ph != target_ph:
             errors.append(
-                f"{rel} [{key}]: placeholder mismatch expected={sorted(base_ph)} "
-                f"got={sorted(target_ph)}"
+                f"{rel} [{key}]: placeholder mismatch expected={dict(sorted(base_ph.items()))} "
+                f"got={dict(sorted(target_ph.items()))}"
             )
     elif isinstance(base_val, list):
         if len(target_val) != len(base_val):
@@ -264,6 +265,13 @@ def main(argv: list[str] | None = None) -> int:
 
     translation_files = sorted(TRANSLATIONS_DIR.glob("*.json"))
     locale_files = sorted(LOCALE_DIR.glob("*.json"))
+    translation_codes = {p.stem for p in translation_files}
+    locale_codes = {p.stem for p in locale_files}
+    if translation_codes != locale_codes:
+        errors.append(
+            f"Locale code mismatch between translations/ ({sorted(translation_codes)}) "
+            f"and locale/ ({sorted(locale_codes)})"
+        )
 
     errors.extend(validate_json_tree_parity(STRINGS_PATH, translation_files))
     errors.extend(validate_json_tree_parity(LOCALE_DIR / "en.json", locale_files))
