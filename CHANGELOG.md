@@ -26,11 +26,12 @@
     room assignment, real-time frost-protection and capacity guards, live
     distribution preview matching `meltem_ventilation.set_cross_ventilation`,
     direction swap, optional YAML scene presets, and one-tap balanced return.
-  - **`custom:meltem-heat-recovery-card`** in room detail subviews (`-F`, `-FC`,
-    `O/VOC-AUL`): 4-airstream SVG+HTML heat-exchanger schematic with
-    flow-proportional animation (respecting `prefers-reduced-motion`), central
-    HRV efficiency badge with `calculation_status` tooltip, `ΔT` temperature
-    gain, dehumidification margin (`g/m³`), and opt-in thermal `W`/`kWh` KPIs.
+  - **`custom:meltem-heat-recovery-card`** in room detail subviews and the
+    **Climate & HRV** tab (`-F`, `-FC`, `O/VOC-AUL`): 4-airstream SVG+HTML
+    heat-exchanger schematic with room badge, flow-proportional animation
+    (respecting `prefers-reduced-motion`), central HRV efficiency badge with
+    `calculation_status` tooltip, `ΔT` temperature gain, dehumidification margin
+    (`g/m³`), and opt-in thermal `W`/`kWh` KPIs.
   - **`custom:meltem-climate-chart-card`** & **Climate & HRV** dashboard tab:
     interactive `6h`/`24h` (`history`) and `7d` (`recorder` statistics) SVG
     trend charts for room or whole-house airflow, HRV temperatures (with shaded

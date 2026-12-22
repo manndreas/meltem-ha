@@ -71,11 +71,21 @@ automations. See the [trigger guide](./docs/TRIGGER_FILTER_CHANGE_DUE.md),
 
 ## Screenshots
 
-All screenshots adapt automatically to your GitHub light/dark theme. The four
-views below complement the ventilation dashboard above; additional dashboard
-and setup screenshots live in the
+All screenshots adapt automatically to your GitHub light/dark theme. The hero
+image above shows the built-in **Meltem** sidebar dashboard (**Overview** tab
+with `meltem-house-control-card` and `meltem-room-card` tiles); the views below
+cover the remaining dashboard tabs, custom cards, devices, and setup wizard.
+Full-size dashboard views are also listed in the
 [dashboard guide](./docs/DASHBOARD.md#screenshots) and
 [setup guide](./docs/SETUP.md#screenshots).
+
+| Room Detail (`room-card`, `unit-settings-card`, `heat-recovery-card`, `climate-chart-card`) | Cross-Ventilation Studio (`cross-ventilation-card`, `climate-chart-card`) |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-room-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-room-light.png"><img alt="Meltem room detail view showing full room control, sensor control curves, heat recovery schematic, and history chart" src="./docs/images/screenshots/dashboard-room-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-cross-vent-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-cross-vent-light.png"><img alt="Meltem Cross-ventilation Studio showing room supply/extract assignments, live balanced flow preview, and whole-house airflow history" src="./docs/images/screenshots/dashboard-cross-vent-dark.png"></picture> |
+
+| Climate & HRV (`climate-chart-card`, `heat-recovery-card`) | Maintenance & System (`health-maintenance-card`) |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-climate-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-climate-light.png"><img alt="Meltem Climate and HRV tab showing 24-hour heat recovery temperature chart and room heat exchanger schematics" src="./docs/images/screenshots/dashboard-climate-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-maintenance-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-maintenance-light.png"><img alt="Meltem Maintenance and System tab showing gateway link KPIs, filter countdown bars, and expandable per-unit read health" src="./docs/images/screenshots/dashboard-maintenance-dark.png"></picture> |
 
 | Room Unit Device Page (`M-WRG-II -FC`) | Gateway Device Page (`M-WRG-GW`) |
 | --- | --- |

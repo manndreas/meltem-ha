@@ -62,7 +62,11 @@ MOCK_GATEWAY_PORT = 15020
 BASE_URL = "http://127.0.0.1:18124"
 CLIENT_ID = f"{BASE_URL}/"
 
-VIEWPORT_MAIN = {"width": 1200, "height": 820}
+VIEWPORT_MAIN = {"width": 1320, "height": 990}
+VIEWPORT_ROOM = {"width": 1280, "height": 1220}
+VIEWPORT_CROSS_VENT = {"width": 1280, "height": 820}
+VIEWPORT_CLIMATE = {"width": 1280, "height": 1180}
+VIEWPORT_MAINTENANCE = {"width": 1280, "height": 1220}
 VIEWPORT_DEVICE = {"width": 1200, "height": 860}
 VIEWPORT_INTEGRATION = {"width": 1200, "height": 860}
 VIEWPORT_DIALOG = {"width": 1000, "height": 740}
@@ -164,7 +168,7 @@ def _build_demo_register_map() -> dict[str, Any]:
         str(REGISTER_HUMIDITY_SUPPLY_AIR): 44,
         str(REGISTER_SUPPLY_AIR_FLOW): 30,
         str(REGISTER_EXTRACT_AIR_FLOW): 35,
-        str(REGISTER_DAYS_UNTIL_FILTER_CHANGE): 45,
+        str(REGISTER_DAYS_UNTIL_FILTER_CHANGE): 22,
         str(REGISTER_RF_SIGNAL_STRENGTH): 0x10000 - 56,
         str(REGISTER_MODE_STATUS): MODE_SENSOR_CONTROL,
         str(REGISTER_SUPPLY_MODE_STATUS): MODE_HUMIDITY_CONTROL_VALUE,
@@ -522,10 +526,9 @@ def _configure_demo_devices_and_dashboard(page: Page, token: str) -> dict[str, A
     gateway_id = metadata["gatewayId"]
 
     living_entities = metadata["byDevice"][living_id]
-    gateway_entities = metadata["byDevice"][gateway_id]
 
     # Enable "Link supply and extract air" on Living Room & apply a balanced command
-    # so the device Activity card shows crisp recent events.
+    # so the device Activity card and Maintenance recent-writes section show crisp events.
     link_switch = living_entities["link_airflow"]
     _http_json("POST", "/api/services/switch/turn_on", {"entity_id": link_switch}, token=token)
     time.sleep(0.6)
@@ -590,223 +593,6 @@ def _configure_demo_devices_and_dashboard(page: Page, token: str) -> dict[str, A
         token=token,
     )
 
-    # Save Lovelace dashboard mirroring docs/DASHBOARD.md + 24h heat-recovery temperature graph
-    dashboard_config: dict[str, Any] = {
-        "title": "Ventilation",
-        "views": [
-            {
-                "title": "Ventilation",
-                "path": "ventilation",
-                "type": "sections",
-                "max_columns": 2,
-                "sections": [
-                    {
-                        "type": "grid",
-                        "cards": [
-                            {
-                                "type": "heading",
-                                "heading": "Living room ventilation",
-                                "heading_style": "title",
-                                "icon": "mdi:air-filter",
-                            },
-                            {
-                                "type": "tile",
-                                "entity": living_entities["supply_level"],
-                                "name": "Supply air",
-                                "features": [{"type": "fan-speed"}],
-                                "grid_options": {"columns": 6, "rows": 2},
-                            },
-                            {
-                                "type": "tile",
-                                "entity": living_entities["extract_level"],
-                                "name": "Extract air",
-                                "features": [{"type": "fan-speed"}],
-                                "grid_options": {"columns": 6, "rows": 2},
-                            },
-                            {
-                                "type": "tile",
-                                "entity": living_entities["link_airflow"],
-                                "name": "Link supply & extract",
-                                "grid_options": {"columns": 6, "rows": 1},
-                            },
-                            {
-                                "type": "tile",
-                                "entity": living_entities["intensive"],
-                                "name": "Intensive",
-                                "grid_options": {"columns": 6, "rows": 1},
-                            },
-                            {
-                                "type": "tile",
-                                "entity": living_entities["preset_mode"],
-                                "name": "Quick mode",
-                                "features": [{"type": "select-options"}],
-                                "grid_options": {"columns": 6, "rows": 2},
-                            },
-                            {
-                                "type": "tile",
-                                "entity": living_entities["operation_mode"],
-                                "name": "Sensor control",
-                                "features": [{"type": "select-options"}],
-                                "grid_options": {"columns": 6, "rows": 2},
-                            },
-                            {
-                                "type": "entities",
-                                "grid_options": {"columns": "full"},
-                                "entities": [
-                                    {
-                                        "entity": living_entities["extract_air_temperature"],
-                                        "name": "Indoor temperature",
-                                    },
-                                    {
-                                        "entity": living_entities["outdoor_air_temperature"],
-                                        "name": "Outdoor temperature",
-                                    },
-                                    {
-                                        "entity": living_entities["humidity_extract_air"],
-                                        "name": "Indoor humidity",
-                                    },
-                                    {
-                                        "entity": living_entities["co2_extract_air"],
-                                        "name": "CO2",
-                                    },
-                                    {
-                                        "entity": living_entities["heat_recovery_efficiency"],
-                                        "name": "Heat recovery efficiency",
-                                    },
-                                    {
-                                        "entity": living_entities["dehumidification_possible"],
-                                        "name": "Dehumidification possible",
-                                    },
-                                ],
-                            },
-                        ],
-                    },
-                    {
-                        "type": "grid",
-                        "cards": [
-                            {
-                                "type": "heading",
-                                "heading": "Whole-house ventilation",
-                                "heading_style": "title",
-                                "icon": "mdi:home-thermometer-outline",
-                            },
-                            {
-                                "type": "grid",
-                                "columns": 3,
-                                "square": False,
-                                "grid_options": {"columns": "full"},
-                                "cards": [
-                                    {
-                                        "type": "tile",
-                                        "entity": gateway_entities["gateway_supply_air_flow"],
-                                        "name": "Total supply",
-                                    },
-                                    {
-                                        "type": "tile",
-                                        "entity": gateway_entities["gateway_extract_air_flow"],
-                                        "name": "Total extract",
-                                    },
-                                    {
-                                        "type": "tile",
-                                        "entity": gateway_entities["gateway_airflow_delta"],
-                                        "name": "Balance",
-                                    },
-                                ],
-                            },
-                            {
-                                "type": "entities",
-                                "grid_options": {"columns": "full"},
-                                "entities": [
-                                    {
-                                        "entity": gateway_entities["gateway_connectivity"],
-                                        "name": "Gateway connection",
-                                    },
-                                    {
-                                        "entity": gateway_entities["gateway_connected_devices"],
-                                        "name": "Connected units",
-                                    },
-                                ],
-                            },
-                            {
-                                "type": "button",
-                                "name": "All units 25 m³/h",
-                                "icon": "mdi:fan",
-                                "show_state": False,
-                                "grid_options": {"columns": 6, "rows": 2},
-                                "tap_action": {
-                                    "action": "perform-action",
-                                    "perform_action": "meltem_ventilation.set_airflow",
-                                    "target": {"device_id": gateway_id},
-                                    "data": {"supply_airflow": 25, "extract_airflow": 25},
-                                },
-                            },
-                            {
-                                "type": "button",
-                                "name": "Night cross-ventilation",
-                                "icon": "mdi:swap-horizontal",
-                                "show_state": False,
-                                "grid_options": {"columns": 6, "rows": 2},
-                                "tap_action": {
-                                    "action": "perform-action",
-                                    "perform_action": "meltem_ventilation.set_cross_ventilation",
-                                    "data": {
-                                        "supply_devices": [living_id, bedroom_id],
-                                        "extract_devices": [bathroom_id],
-                                        "airflow": 30,
-                                        "balance_airflow": True,
-                                    },
-                                },
-                            },
-                            {
-                                "type": "history-graph",
-                                "title": "Heat recovery (24 h)",
-                                "hours_to_show": 24,
-                                "grid_options": {"columns": "full"},
-                                "entities": [
-                                    {
-                                        "entity": living_entities["extract_air_temperature"],
-                                        "name": "Indoor",
-                                    },
-                                    {
-                                        "entity": living_entities["supply_air_temperature"],
-                                        "name": "Supply",
-                                    },
-                                    {
-                                        "entity": living_entities["outdoor_air_temperature"],
-                                        "name": "Outdoor",
-                                    },
-                                ],
-                            },
-                        ],
-                    },
-                ],
-            }
-        ],
-    }
-
-    page.evaluate(
-        """async (cfg) => {
-            const ha = document.querySelector('home-assistant');
-            const dashboards = await ha.hass.callWS({ type: 'lovelace/dashboards/list' });
-            if (!dashboards.some(d => d.url_path === 'dashboard-ventilation')) {
-                await ha.hass.callWS({
-                    type: 'lovelace/dashboards/create',
-                    url_path: 'dashboard-ventilation',
-                    title: 'Ventilation',
-                    icon: 'mdi:air-filter',
-                    require_admin: false,
-                    show_in_sidebar: true,
-                });
-            }
-            await ha.hass.callWS({
-                type: 'lovelace/config/save',
-                url_path: 'dashboard-ventilation',
-                config: cfg,
-            });
-        }""",
-        dashboard_config,
-    )
-
     return metadata
 
 
@@ -840,6 +626,18 @@ def _seed_recorder_history(
         val = outdoor + 0.847 * (indoor - outdoor)
         return round(19.6 if i == steps - 1 else val, 1)
 
+    def _exhaust_temp(i: int) -> float:
+        indoor = _indoor_temp(i)
+        outdoor = _outdoor_temp(i)
+        val = outdoor + 0.17 * (indoor - outdoor)
+        return round(9.8 if i == steps - 1 else val, 1)
+
+    def _hrv_efficiency(i: int) -> float:
+        if i == steps - 1:
+            return 84.7
+        frac = i / (steps - 1)
+        return round(84.2 + 1.1 * math.sin(frac * 2.0 * math.pi), 1)
+
     def _living_flow(i: int) -> int:
         if i == steps - 1:
             return 40
@@ -850,6 +648,9 @@ def _seed_recorder_history(
 
     def _house_extract(i: int) -> int:
         return _living_flow(i) + 60
+
+    def _house_delta(i: int) -> int:
+        return _house_supply(i) - _house_extract(i)
 
     def _living_co2(i: int) -> int:
         if i == steps - 1:
@@ -863,14 +664,20 @@ def _seed_recorder_history(
         frac = i / (steps - 1)
         return round(47 + 6 * math.sin(frac * math.pi))
 
+    def _living_balance(_i: int) -> int:
+        return 0
+
     curves: dict[str, Any] = {
         living_entities["extract_air_temperature"]: _indoor_temp,
         living_entities["supply_air_temperature"]: _supply_temp,
         living_entities["outdoor_air_temperature"]: _outdoor_temp,
     }
     for key, fn in (
+        ("exhaust_temperature", _exhaust_temp),
+        ("heat_recovery_efficiency", _hrv_efficiency),
         ("supply_air_flow", _living_flow),
         ("extract_air_flow", _living_flow),
+        ("airflow_balance", _living_balance),
         ("co2_extract_air", _living_co2),
         ("humidity_extract_air", _living_rh),
     ):
@@ -881,38 +688,60 @@ def _seed_recorder_history(
             curves[entity_id] = _house_supply
         if entity_id := gateway_entities.get("gateway_extract_air_flow"):
             curves[entity_id] = _house_extract
+        if entity_id := gateway_entities.get("gateway_airflow_delta"):
+            curves[entity_id] = _house_delta
 
-    conn = sqlite3.connect(str(db_path), timeout=15)
-    try:
-        for entity_id, fn in curves.items():
-            row = conn.execute(
-                "SELECT metadata_id FROM states_meta WHERE entity_id = ?",
-                (entity_id,),
-            ).fetchone()
-            if row is None:
-                continue
-            metadata_id = row[0]
-            attr_row = conn.execute(
-                "SELECT attributes_id FROM states WHERE metadata_id = ? "
-                "ORDER BY state_id DESC LIMIT 1",
-                (metadata_id,),
-            ).fetchone()
-            attributes_id = attr_row[0] if attr_row else None
+    # Wait up to 12s for Recorder to flush initial states_meta rows
+    deadline = time.monotonic() + 12.0
+    seeded = 0
+    while True:
+        conn = sqlite3.connect(str(db_path), timeout=15)
+        try:
+            existing = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT entity_id FROM states_meta WHERE entity_id IN ({})".format(
+                        ",".join("?" for _ in curves)
+                    ),
+                    tuple(curves.keys()),
+                ).fetchall()
+            }
+            if len(existing) >= len(curves) or time.monotonic() >= deadline:
+                for entity_id, fn in curves.items():
+                    row = conn.execute(
+                        "SELECT metadata_id FROM states_meta WHERE entity_id = ?",
+                        (entity_id,),
+                    ).fetchone()
+                    if row is None:
+                        continue
+                    metadata_id = row[0]
+                    attr_row = conn.execute(
+                        "SELECT attributes_id FROM states WHERE metadata_id = ? "
+                        "ORDER BY state_id DESC LIMIT 1",
+                        (metadata_id,),
+                    ).fetchone()
+                    attributes_id = attr_row[0] if attr_row else None
 
-            rows_to_insert = []
-            for i in range(steps):
-                ts = now_ts - (steps - i) * step_s - 60.0
-                rows_to_insert.append((str(fn(i)), ts, ts, ts, attributes_id, 0, metadata_id))
-            conn.executemany(
-                "INSERT INTO states "
-                "(state, last_changed_ts, last_reported_ts, last_updated_ts, "
-                "attributes_id, origin_idx, metadata_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                rows_to_insert,
-            )
-        conn.commit()
-    finally:
-        conn.close()
+                    rows_to_insert = []
+                    for i in range(steps):
+                        ts = now_ts - (steps - i) * step_s - 60.0
+                        rows_to_insert.append(
+                            (str(fn(i)), ts, ts, ts, attributes_id, 0, metadata_id)
+                        )
+                    conn.executemany(
+                        "INSERT INTO states "
+                        "(state, last_changed_ts, last_reported_ts, last_updated_ts, "
+                        "attributes_id, origin_idx, metadata_id) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        rows_to_insert,
+                    )
+                    seeded += 1
+                conn.commit()
+                break
+        finally:
+            conn.close()
+        time.sleep(0.5)
+    print(f"Seeded 24h Recorder history for {seeded}/{len(curves)} entities.")
 
 
 def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]) -> None:
@@ -926,37 +755,68 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
     _settle_ui(page, 2200)
     page.screenshot(path=str(OUTPUT_DIR / f"dashboard-overview-{mode}.png"))
 
-    # 2) Built-in Room Detail Subview (full room card, HRV schematic, chart & settings)
+    # 2) Built-in Room Detail Subview (full room card, settings curves, HRV schematic & chart)
     if living_path := metadata.get("livingPath"):
-        page.set_viewport_size(VIEWPORT_DEVICE)
+        page.set_viewport_size(VIEWPORT_ROOM)
         page.goto(f"{BASE_URL}/meltem-ventilation/{living_path}")
+        page.locator("meltem-room-card").first.wait_for(timeout=25000)
+        page.locator("meltem-unit-settings-card").first.wait_for(timeout=25000)
         page.locator("meltem-heat-recovery-card").first.wait_for(timeout=25000)
         page.locator("meltem-climate-chart-card").first.wait_for(timeout=25000)
-        _settle_ui(page, 2200)
+        _settle_ui(page, 2400)
         page.screenshot(path=str(OUTPUT_DIR / f"dashboard-room-{mode}.png"))
 
-    # 3) Built-in Cross-Ventilation Studio tab
-    page.set_viewport_size(VIEWPORT_MAIN)
+    # 3) Built-in Cross-Ventilation Studio tab (stage an active Supply/Extract preview)
+    page.set_viewport_size(VIEWPORT_CROSS_VENT)
     page.goto(f"{BASE_URL}/meltem-ventilation/cross-ventilation")
     page.locator("meltem-cross-ventilation-card").first.wait_for(timeout=25000)
+    page.locator("meltem-climate-chart-card").first.wait_for(timeout=25000)
     _settle_ui(page, 1800)
+    rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
+    if rows.count() >= 3:
+        rows.nth(0).locator(".role-supply").click()
+        rows.nth(1).locator(".role-supply").click()
+        rows.nth(2).locator(".role-extract").click()
+        page.wait_for_timeout(450)
     page.screenshot(path=str(OUTPUT_DIR / f"dashboard-cross-vent-{mode}.png"))
 
-    # 4) Built-in Maintenance & System tab
-    page.set_viewport_size(VIEWPORT_MAIN)
+    # 4) Built-in Climate & HRV tab (wide 24h HRV temperature chart + top two unit HRV schematics)
+    page.set_viewport_size(VIEWPORT_CLIMATE)
+    page.goto(f"{BASE_URL}/meltem-ventilation/climate")
+    page.locator("meltem-climate-chart-card").first.wait_for(timeout=25000)
+    page.locator("meltem-heat-recovery-card").first.wait_for(timeout=25000)
+    _settle_ui(page, 2200)
+    first_hrv_box = page.locator("meltem-heat-recovery-card").first.bounding_box()
+    if first_hrv_box is not None:
+        clip_h = int(first_hrv_box["y"] + first_hrv_box["height"] + 16)
+        page.set_viewport_size({"width": VIEWPORT_CLIMATE["width"], "height": max(760, clip_h)})
+        page.wait_for_timeout(200)
+    page.screenshot(path=str(OUTPUT_DIR / f"dashboard-climate-{mode}.png"))
+
+    # 5) Built-in Maintenance & System tab (expand Living Room unit health matrix)
+    page.set_viewport_size(VIEWPORT_MAINTENANCE)
     page.goto(f"{BASE_URL}/meltem-ventilation/maintenance")
     page.locator("meltem-health-maintenance-card").first.wait_for(timeout=25000)
     _settle_ui(page, 1800)
+    unit_toggle = page.locator("meltem-health-maintenance-card .hm-unit-summary").first
+    if unit_toggle.count() > 0:
+        unit_toggle.click()
+        page.wait_for_timeout(450)
+    maint_box = page.locator("meltem-health-maintenance-card").first.bounding_box()
+    if maint_box is not None:
+        fit_h = int(maint_box["y"] + maint_box["height"] + 20)
+        page.set_viewport_size({"width": VIEWPORT_MAINTENANCE["width"], "height": max(860, fit_h)})
+        page.wait_for_timeout(200)
     page.screenshot(path=str(OUTPUT_DIR / f"dashboard-maintenance-{mode}.png"))
 
-    # 5) Integration overview page (hub + unit subentries)
+    # 6) Integration overview page (hub + unit subentries)
     page.set_viewport_size(VIEWPORT_INTEGRATION)
     page.goto(f"{BASE_URL}/config/integrations/integration/meltem_ventilation")
     page.locator("ha-config-integration-page").first.wait_for(timeout=20000)
     _settle_ui(page, 1400)
     page.screenshot(path=str(OUTPUT_DIR / f"integration-overview-{mode}.png"))
 
-    # 6) Living Room unit device page (Controls, Sensors, Related Automations, Activity)
+    # 7) Living Room unit device page (Controls, Sensors, Related Automations, Activity)
     living_id = metadata["unitBySlave"]["2"]
     page.set_viewport_size(VIEWPORT_DEVICE)
     page.goto(f"{BASE_URL}/config/devices/device/{living_id}")
@@ -964,7 +824,7 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
     _settle_ui(page, 1400)
     page.screenshot(path=str(OUTPUT_DIR / f"device-unit-{mode}.png"))
 
-    # 7) Gateway device page (whole-house totals, connection health, diagnostics)
+    # 8) Gateway device page (whole-house totals, connection health, diagnostics)
     gateway_id = metadata["gatewayId"]
     page.set_viewport_size(VIEWPORT_DEVICE)
     page.goto(f"{BASE_URL}/config/devices/device/{gateway_id}")
@@ -1069,6 +929,33 @@ def _optimize_screenshots(directory: Path = OUTPUT_DIR, *, lossless: bool = Fals
     )
 
 
+def _find_cached_chromium() -> Path | None:
+    """Return the newest cached Playwright Chromium binary if the pinned build is absent."""
+    roots: list[Path] = []
+    if env_dir := os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        roots.append(Path(env_dir))
+    roots.extend(
+        [
+            Path.home() / "Library" / "Caches" / "ms-playwright",
+            Path.home() / ".cache" / "ms-playwright",
+        ]
+    )
+    patterns = (
+        "chromium-*/chrome-mac-*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+        "chromium-*/chrome-linux*/chrome",
+        "chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell",
+    )
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for pattern in patterns:
+            matches = sorted(root.glob(pattern), reverse=True)
+            for candidate in matches:
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return candidate
+    return None
+
+
 def _capture_all(tokens: dict[str, Any], *, lossless: bool = False) -> None:
     from playwright.sync_api import sync_playwright  # pyright: ignore[reportMissingImports]
 
@@ -1076,7 +963,16 @@ def _capture_all(tokens: dict[str, Any], *, lossless: bool = False) -> None:
     token = tokens["access_token"]
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        try:
+            browser = p.chromium.launch(headless=True)
+        except Exception as err:
+            if "Executable doesn't exist" not in str(err):
+                raise
+            fallback = _find_cached_chromium()
+            if fallback is None:
+                raise
+            print(f"Using cached Playwright Chromium binary: {fallback}")
+            browser = p.chromium.launch(headless=True, executable_path=str(fallback))
 
         # Phase 1: Setup wizard screenshots in light (cancel) then dark (submit to create entry)
         for mode, dark, submit_final in (("light", False, False), ("dark", True, True)):
@@ -1085,6 +981,7 @@ def _capture_all(tokens: dict[str, Any], *, lossless: bool = False) -> None:
                 viewport=VIEWPORT_DIALOG,
                 device_scale_factor=1,
                 color_scheme="dark" if dark else "light",
+                locale="en-US",
             )
             page = ctx.new_page()
             _inject_auth(page, tokens, dark=dark)
@@ -1105,7 +1002,11 @@ def _capture_all(tokens: dict[str, Any], *, lossless: bool = False) -> None:
             ),
         )
 
-        setup_ctx = browser.new_context(viewport=VIEWPORT_MAIN, device_scale_factor=1)
+        setup_ctx = browser.new_context(
+            viewport=VIEWPORT_MAIN,
+            device_scale_factor=1,
+            locale="en-US",
+        )
         setup_page = setup_ctx.new_page()
         _inject_auth(setup_page, tokens, dark=False)
         metadata = _configure_demo_devices_and_dashboard(setup_page, token)
@@ -1127,6 +1028,7 @@ def _capture_all(tokens: dict[str, Any], *, lossless: bool = False) -> None:
                 viewport=VIEWPORT_MAIN,
                 device_scale_factor=1,
                 color_scheme="dark" if dark else "light",
+                locale="en-US",
             )
             page = ctx.new_page()
             _inject_auth(page, tokens, dark=dark)
