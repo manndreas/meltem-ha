@@ -136,10 +136,21 @@
     "step": {
       "init": {
         "title": "Configure Meltem Modbus",
-        "description": "Choose whether to change the request rate or to scan the gateway for new, moved, or removed units. To change the profile of a single unit, use **Change profile** on that unit.",
+        "description": "Choose whether to change the request rate, adjust dashboard settings, or scan the gateway for new, moved, or removed units. To change the profile of a single unit, use **Change profile** on that unit.",
         "menu_options": {
           "edit_request_rate": "Change request rate",
+          "dashboard_settings": "Dashboard settings",
           "rescan_units": "Rescan gateway units"
+        }
+      },
+      "dashboard_settings": {
+        "title": "Dashboard settings",
+        "description": "Configure the built-in Meltem ventilation dashboard in Home Assistant.",
+        "data": {
+          "show_sidebar_dashboard": "Show Meltem dashboard in sidebar"
+        },
+        "data_description": {
+          "show_sidebar_dashboard": "Automatically add the live Meltem ventilation dashboard to the Home Assistant sidebar. Changes apply immediately without restarting the Modbus connection."
         }
       },
       "edit_request_rate": {

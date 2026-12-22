@@ -1,0 +1,374 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { minifyLitTemplates } from "../build.mjs";
+import {
+  createLazyCardClass,
+  registerAllLazyCards,
+  registerLazyCard,
+} from "../src/cards/lazy_wrappers.ts";
+import { cardMeta, findCardMeta } from "../src/cards/meta.ts";
+import {
+  callHaService,
+  dispatchMoreInfo,
+  navigateToLovelacePath,
+  normalizeCardLocale,
+  resolveCardLabels,
+  resolveCardLang,
+  resolveCardLangKey,
+  resolveNavigationPath,
+  tCard,
+  unrefTimer,
+} from "../src/cards/shared.ts";
+import { extractHaErrorMessage } from "../src/errors.ts";
+import { COMMON_UI_I18N } from "../src/generated/card_i18n.ts";
+import { defineElementOnce, registerCustomCard } from "../src/registry.ts";
+import {
+  formatAirflow,
+  formatCompactDecimal,
+  formatDecimal,
+  formatPercent,
+  isGermanLang,
+} from "../src/shared/format.ts";
+import {
+  MeltemDashboardStrategy,
+  MeltemSectionStrategy,
+  MeltemViewStrategy,
+} from "../src/strategy.ts";
+import { dismissFallbackToast, showToast } from "../src/toast.ts";
+import type { HomeAssistant } from "../src/types.ts";
+
+describe("errors", () => {
+  it("extracts messages from Error, strings, HA objects, nested errors, codes, and fallback", () => {
+    expect(extractHaErrorMessage(new Error("  Modbus timeout "))).toBe("Modbus timeout");
+    expect(extractHaErrorMessage(new Error(""))).toBe("Error");
+    expect(extractHaErrorMessage("  Plain failure  ")).toBe("Plain failure");
+    expect(extractHaErrorMessage("   ", "Fallback")).toBe("Fallback");
+    expect(extractHaErrorMessage({ message: "Write refused" })).toBe("Write refused");
+    expect(extractHaErrorMessage({ error: { message: "Nested err" } })).toBe("Nested err");
+    expect(extractHaErrorMessage({ error: "String err" })).toBe("String err");
+    expect(extractHaErrorMessage({ code: "invalid_format" })).toBe("invalid_format");
+    expect(extractHaErrorMessage({ detail: 42 })).toBe('{"detail":42}');
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(extractHaErrorMessage(circular, "Cycle")).toBe("Cycle");
+    expect(extractHaErrorMessage(null, "Empty")).toBe("Empty");
+  });
+});
+
+describe("format & shared utilities", () => {
+  it("formats numbers, percentages, and airflows by locale", () => {
+    expect(isGermanLang("de-AT")).toBe(true);
+    expect(isGermanLang("en-US")).toBe(false);
+    expect(formatDecimal(84.7, 1, "en")).toBe("84.7");
+    expect(formatDecimal(84.7, 1, "de")).toBe("84,7");
+    expect(formatDecimal(Number.NaN, 1, "en")).toBe("—");
+    expect(formatCompactDecimal(21.0, 1, "de")).toBe("21");
+    expect(formatCompactDecimal(21.5, 2, "de")).toBe("21,5");
+    expect(formatCompactDecimal(Number.POSITIVE_INFINITY, 1, "en")).toBe("—");
+    expect(formatPercent(85.2, 1, "en")).toBe("85.2%");
+    expect(formatPercent(85.2, 1, "de")).toBe("85,2 %");
+    expect(formatPercent(Number.NaN, 1, "en")).toBe("—");
+    expect(formatAirflow(40)).toBe("40 m³/h");
+    expect(formatAirflow(10, true)).toBe("+10 m³/h");
+    expect(formatAirflow(-5, true)).toBe("-5 m³/h");
+    expect(formatAirflow(null)).toBe("—");
+  });
+
+  it("resolves card languages, i18n labels, navigation paths, and HA services", async () => {
+    const callWS = vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"];
+    const hass: HomeAssistant = {
+      locale: { language: "de-DE" },
+      callWS,
+      callService: vi.fn(async () => ({})),
+    };
+    expect(resolveCardLang(hass)).toBe("de-DE");
+    expect(resolveCardLang(hass, "en")).toBe("en");
+    expect(resolveCardLangKey(hass)).toBe("de");
+    expect(normalizeCardLocale("fr")).toBe("en");
+    expect(tCard(COMMON_UI_I18N, "de", "retry")).toBe("Erneut versuchen");
+    expect(tCard(COMMON_UI_I18N, "en", "retry", { retry: "Try {n}" }, { n: 2 })).toBe("Try 2");
+    expect(resolveCardLabels(COMMON_UI_I18N, "en", { retry: "Again" }).retry).toBe("Again");
+    expect(resolveCardLabels(COMMON_UI_I18N, "de").cancel).toBe("Abbrechen");
+
+    const unrefSpy = vi.fn();
+    unrefTimer({ unref: unrefSpy });
+    expect(unrefSpy).toHaveBeenCalledOnce();
+
+    const target = new EventTarget();
+    let seenEntity = "";
+    target.addEventListener("hass-more-info", (ev) => {
+      seenEntity = (ev as CustomEvent<{ entityId: string }>).detail.entityId;
+    });
+    dispatchMoreInfo(target, "");
+    expect(seenEntity).toBe("");
+    dispatchMoreInfo(target, "fan.meltem_living_supply");
+    expect(seenEntity).toBe("fan.meltem_living_supply");
+
+    expect(resolveNavigationPath("/meltem-ventilation/overview", "room-slave-2")).toBe(
+      "/meltem-ventilation/room-slave-2",
+    );
+    expect(resolveNavigationPath("/meltem-ventilation", "room-slave-2")).toBe(
+      "/meltem-ventilation/room-slave-2",
+    );
+    expect(resolveNavigationPath("", "room-slave-2")).toBe("/room-slave-2");
+    expect(resolveNavigationPath("/a/b", "///abs/path")).toBe("/abs/path");
+    expect(resolveNavigationPath("/a/b", "  ")).toBe("/a/b");
+
+    const locSpy = vi.fn();
+    window.addEventListener("location-changed", locSpy);
+    navigateToLovelacePath("room-slave-2");
+    navigateToLovelacePath(undefined);
+    expect(locSpy).toHaveBeenCalledOnce();
+    window.removeEventListener("location-changed", locSpy);
+
+    await callHaService(hass, "meltem_ventilation", "set_airflow", { supply_airflow: 40 });
+    await callHaService(
+      hass,
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 30 },
+      { device_id: "d1" },
+    );
+    expect(hass.callService).toHaveBeenCalledTimes(2);
+
+    const wsOnly: HomeAssistant = {
+      callWS: vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"],
+    };
+    await callHaService(wsOnly, "switch", "turn_on", {}, { entity_id: "switch.x" });
+    await callHaService(wsOnly, "switch", "turn_off");
+    expect(wsOnly.callWS).toHaveBeenCalledWith({
+      type: "call_service",
+      domain: "switch",
+      service: "turn_on",
+      service_data: {},
+      target: { entity_id: "switch.x" },
+    });
+    expect(resolveCardLang({ language: "de", callWS })).toBe("de");
+    expect(resolveCardLang(null)).toBe("en");
+  });
+});
+
+describe("registry, toast, strategies & lazy wrappers", () => {
+  afterEach(() => {
+    dismissFallbackToast();
+    document.body.innerHTML = "";
+  });
+
+  it("registers custom cards without duplicates and resolves cardMeta", () => {
+    delete window.customCards;
+    const card = { type: "meltem-test-card", name: "Test", description: "Desc" };
+    const card2 = { type: "meltem-test-card-2", name: "Test 2", description: "Desc 2" };
+    registerCustomCard(card);
+    registerCustomCard(card);
+    registerCustomCard(card2);
+    expect(window.customCards).toHaveLength(2);
+    const sampleMeta = {
+      tagName: "meltem-test-card",
+      card,
+      stubConfig: () => ({}),
+      cardSize: 2,
+      gridOptions: { columns: "full", rows: "auto" },
+    };
+    expect(findCardMeta([sampleMeta], "meltem-test-card")).toBe(sampleMeta);
+    expect(() => cardMeta("meltem-nonexistent")).toThrow(/Unknown Meltem card/);
+    class DummyEl extends HTMLElement {}
+    defineElementOnce("mv-dummy-once-test", DummyEl);
+    defineElementOnce("mv-dummy-once-test", DummyEl);
+    expect(customElements.get("mv-dummy-once-test")).toBe(DummyEl);
+  });
+
+  it("shows fallback toast, auto-dismisses, and respects home-assistant shell", () => {
+    vi.useFakeTimers();
+    const events: string[] = [];
+    const listener = (ev: Event) => {
+      events.push((ev as CustomEvent<{ message: string }>).detail.message);
+    };
+    window.addEventListener("hass-notification", listener);
+    showToast("  ", { kind: "info" });
+    expect(events).toHaveLength(0);
+
+    showToast("Saved airflow", { kind: "success", durationMs: 50 });
+    expect(events).toEqual(["Saved airflow"]);
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Saved airflow");
+    vi.advanceTimersByTime(60);
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+
+    // Pending timer dismissed cleanly by a subsequent toast and explicit dismiss.
+    showToast("First", { kind: "info", durationMs: Number.NaN });
+    showToast("Second", { kind: "error", durationMs: 100 });
+    dismissFallbackToast();
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+
+    // Disconnected host still forwards to window; connected host avoids duplicate window dispatch.
+    const disconnectedHost = document.createElement("div");
+    showToast("Disconnected", { host: disconnectedHost, kind: "warning", durationMs: 0 });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    showToast("Warning", { host, kind: "warning", durationMs: 0 });
+    showToast("Err", { kind: "error", disableFallback: true });
+
+    const haShell = document.createElement("home-assistant");
+    document.body.appendChild(haShell);
+    dismissFallbackToast();
+    showToast("Inside HA", { kind: "info" });
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+
+    window.removeEventListener("hass-notification", listener);
+    vi.useRealTimers();
+  });
+
+  it("generates dashboard, view, and section strategies over WebSocket", async () => {
+    const callWS = vi.fn(async (msg: Record<string, unknown>) => ({ echo: msg, views: [] }));
+    const hass: HomeAssistant = {
+      language: "de",
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+    };
+
+    const dashPlain = await MeltemDashboardStrategy.generate(undefined, hass);
+    expect(dashPlain.title).toBeUndefined();
+    const dash = await MeltemDashboardStrategy.generate({ title: "Custom" }, hass);
+    expect(dash.title).toBe("Custom");
+    expect(callWS).toHaveBeenCalledWith({
+      type: "meltem_ventilation/dashboard_config",
+      language: "de",
+    });
+
+    const viewDefault = await MeltemViewStrategy.generate(undefined, {
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+    });
+    expect(viewDefault.title).toBeUndefined();
+    const view = await MeltemViewStrategy.generate(
+      { view: "room", unit: "slave_2", title: "Wohnzimmer", icon: "mdi:fan", path: "living" },
+      hass,
+    );
+    expect(view.title).toBe("Wohnzimmer");
+    expect(view.icon).toBe("mdi:fan");
+    expect(view.path).toBe("living");
+
+    const sec = await MeltemSectionStrategy.generate(
+      { section: "room", unit: "slave_2", column_span: 2 },
+      hass,
+    );
+    expect(sec.column_span).toBe(2);
+    const secDefault = await MeltemSectionStrategy.generate({ column_span: -1 }, hass);
+    expect(secDefault.column_span).toBeUndefined();
+  });
+
+  it("mounts lazy card implementations, handles hass/config updates, and recovers from chunk errors", async () => {
+    registerAllLazyCards();
+
+    let shouldFail = true;
+    class LoadedCard extends HTMLElement {
+      public lastConfig: Record<string, unknown> | null = null;
+      public hass?: HomeAssistant;
+      setConfig(cfg: Record<string, unknown>): void {
+        this.lastConfig = cfg;
+      }
+      getCardSize(): number {
+        return 4;
+      }
+      getGridOptions(): Record<string, unknown> {
+        return { columns: "full", rows: "auto" };
+      }
+    }
+
+    const tag = "mv-test-lazy-card";
+    registerLazyCard({
+      tagName: tag,
+      card: { type: tag, name: "Lazy Test", description: "Test" },
+      stubConfig: () => ({ type: `custom:${tag}` }),
+      configForm: () => ({ schema: [] }),
+      cardSize: 2,
+      gridOptions: { columns: "full", rows: "auto" },
+      load: async () => {
+        if (shouldFail) throw new Error("chunk 404");
+        return LoadedCard;
+      },
+    });
+
+    const Ctor = customElements.get(tag) as CustomElementConstructor & {
+      getStubConfig: () => Record<string, unknown>;
+      getConfigForm: () => Record<string, unknown>;
+    };
+    expect(Ctor.getStubConfig()).toEqual({ type: `custom:${tag}` });
+    expect(Ctor.getConfigForm()).toEqual({ schema: [] });
+
+    const el = document.createElement(tag) as HTMLElement & {
+      hass?: HomeAssistant;
+      setConfig: (c: Record<string, unknown>) => void;
+      getCardSize: () => number;
+      getGridOptions: () => Record<string, unknown>;
+    };
+    expect(el.getCardSize()).toBe(2);
+    expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+
+    const hass: HomeAssistant = {
+      callWS: vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+    el.setConfig({ unit: "slave_2" });
+    await vi.waitFor(() => {
+      expect(el.querySelector(".mv-lazy-error")).not.toBeNull();
+    });
+
+    // Cooldown suppresses non-forced hass retries immediately after a chunk error.
+    el.hass = hass;
+    expect(el.hass).toBe(hass);
+
+    shouldFail = false;
+    (el.querySelector(".mv-lazy-retry") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(el.querySelector(`${tag}-impl`)).not.toBeNull();
+    });
+
+    el.setConfig({ unit: "slave_3" });
+    el.hass = hass;
+    expect(el.hass).toBe(hass);
+    expect(el.getCardSize()).toBe(4);
+    expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+    el.remove();
+
+    // Direct createLazyCardClass without configForm and disconnecting mid-load
+    let resolveDelayed!: (c: CustomElementConstructor) => void;
+    const delayedTag = "mv-test-lazy-delayed";
+    const Plain = createLazyCardClass({
+      tagName: delayedTag,
+      card: { type: delayedTag, name: "Plain", description: "Plain" },
+      stubConfig: () => ({}),
+      cardSize: 1,
+      gridOptions: {},
+      load: () =>
+        new Promise((res) => {
+          resolveDelayed = res;
+        }),
+    });
+    expect("getConfigForm" in Plain).toBe(false);
+    defineElementOnce(delayedTag, Plain);
+    const delayedEl = document.createElement(delayedTag);
+    document.body.appendChild(delayedEl);
+    delayedEl.remove();
+    resolveDelayed(LoadedCard);
+    await Promise.resolve();
+  });
+
+  it("minifies Lit css/html templates without corrupting calc, url, regex, or pre", () => {
+    const src = `
+      const re = /foo\\s+bar/gi;
+      const s = css\`
+        /* comment */
+        .a { width: calc(100% - 12px); background: url("data:image/svg+xml,a b"); }
+      \`;
+      const t = html\`
+        <div>
+          <pre>  keep   spaces  </pre>
+          <span>\${re.source}</span>
+        </div>
+      \`;
+    `;
+    const out = minifyLitTemplates(src);
+    expect(out).toContain("calc(100% - 12px)");
+    expect(out).toContain('url("data:image/svg+xml,a b")');
+    expect(out).toContain("<pre>  keep   spaces  </pre>");
+    expect(out).not.toContain("/* comment */");
+  });
+});

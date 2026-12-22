@@ -1,0 +1,32 @@
+{
+  "name": "meltem-ventilation-frontend",
+  "private": true,
+  "type": "module",
+  "description": "TypeScript + Lit Lovelace strategies and custom cards for Meltem Modbus",
+  "scripts": {
+    "lint": "biome lint",
+    "format": "biome check --write",
+    "format:check": "biome check",
+    "typecheck": "tsc --noEmit",
+    "build": "node frontend/build.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:cov": "vitest run --coverage",
+    "test:browser": "vitest run --config vitest.browser.config.ts"
+  },
+  "dependencies": {
+    "lit": "^3.3.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/node": "^26.6.12",
+    "@vitest/browser-playwright": "^5.1.2",
+    "@vitest/coverage-v8": "^5.1.2",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
+    "markdownlint-cli2": "^0.24.2",
+    "playwright": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

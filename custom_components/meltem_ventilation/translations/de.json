@@ -136,10 +136,21 @@
     "step": {
       "init": {
         "title": "Meltem Modbus konfigurieren",
-        "description": "Wähle aus, ob du die Abfragerate ändern oder das Gateway nach neuen, verschobenen oder entfernten Geräten durchsuchen möchtest. Das Profil eines einzelnen Geräts änderst du über **Profil ändern** an diesem Gerät.",
+        "description": "Wähle aus, ob du die Abfragerate ändern, die Dashboard-Einstellungen anpassen oder das Gateway nach neuen, verschobenen oder entfernten Geräten durchsuchen möchtest. Das Profil eines einzelnen Geräts änderst du über **Profil ändern** an diesem Gerät.",
         "menu_options": {
           "edit_request_rate": "Abfragerate ändern",
+          "dashboard_settings": "Dashboard-Einstellungen",
           "rescan_units": "Geräteliste neu scannen"
+        }
+      },
+      "dashboard_settings": {
+        "title": "Dashboard-Einstellungen",
+        "description": "Konfiguriere das integrierte Meltem-Lüftungsdashboard in Home Assistant.",
+        "data": {
+          "show_sidebar_dashboard": "Meltem-Dashboard in der Seitenleiste anzeigen"
+        },
+        "data_description": {
+          "show_sidebar_dashboard": "Fügt das automatische Meltem-Lüftungsdashboard zur Home-Assistant-Seitenleiste hinzu. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung."
         }
       },
       "edit_request_rate": {

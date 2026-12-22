@@ -16,6 +16,8 @@ Related documents:
   Modbus TCP/MBAP smoke tests
 - `docs/dev/SETTING_RE_BACKLOG.md`: parked reverse engineering of app settings
 - `docs/dev/APK_ANALYSIS.md`: static Android app and cloud-protocol reference
+- `docs/dev/UI_STYLE_GUIDE.md`: Home Assistant–first visual, accessibility, and
+  Modbus-safe UX standards for Lovelace cards and dashboard views
 
 ## Safety and liability
 

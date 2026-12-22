@@ -1,0 +1,26 @@
+"""Frontend, Lovelace dashboard, and WebSocket constants for Meltem Modbus."""
+
+from __future__ import annotations
+
+from typing import Final
+
+from ..const import DOMAIN
+
+# WebSocket API command types (keep in sync with frontend/src/).
+WS_TYPE_DASHBOARD_CONFIG: Final = f"{DOMAIN}/dashboard_config"
+WS_TYPE_HOUSE_OVERVIEW: Final = f"{DOMAIN}/house_overview"
+WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW: Final = f"{DOMAIN}/subscribe_house_overview"
+WS_TYPE_ROOM_OVERVIEW: Final = f"{DOMAIN}/room_overview"
+WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW: Final = f"{DOMAIN}/subscribe_room_overview"
+
+SIGNAL_FRONTEND_UPDATE: Final = f"{DOMAIN}_frontend_update"
+FRONTEND_STATIC_URL: Final = f"/{DOMAIN}_static/meltem-ventilation-strategy.js"
+FRONTEND_CHUNKS_STATIC_URL: Final = f"/{DOMAIN}_static/chunks"
+
+DASHBOARD_URL_PATH: Final = "meltem-ventilation"
+DASHBOARD_ICON: Final = "mdi:air-filter"
+
+OVERVIEW_VIEW_PATH: Final = "overview"
+CROSS_VENTILATION_VIEW_PATH: Final = "cross-ventilation"
+CLIMATE_VIEW_PATH: Final = "climate"
+MAINTENANCE_VIEW_PATH: Final = "maintenance"

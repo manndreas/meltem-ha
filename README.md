@@ -187,6 +187,9 @@ Open the integration options via `Settings` -> `Devices & Services` -> `Meltem M
 
 - **Change request rate** — adjust how often the integration queries the
   gateway.
+- **Dashboard settings** — show or hide the built-in **Meltem** ventilation
+  dashboard in the Home Assistant sidebar (applies immediately without
+  restarting the Modbus connection).
 - **Rescan gateway units** — find changes to units registered with the gateway.
   If previously configured units are not reported, you can choose whether to
   keep or remove them.

@@ -26,9 +26,11 @@ from custom_components.meltem_ventilation.const import (
     CONF_MAX_REQUESTS_PER_SECOND,
     CONF_NETWORK_PORT,
     CONF_PORT,
+    CONF_SHOW_SIDEBAR_DASHBOARD,
     CONNECTION_RTU_OVER_TCP,
     DEFAULT_GATEWAY_DEVICE_ID,
     DEFAULT_MAX_REQUESTS_PER_SECOND,
+    DEFAULT_SHOW_SIDEBAR_DASHBOARD,
     DOMAIN,
     SUBENTRY_TYPE_UNIT,
 )
@@ -893,7 +895,30 @@ class TestOptionsFlowDirect:
 
         assert result.get("type") == "menu"
         assert result.get("step_id") == "init"
-        assert result.get("menu_options") == ["edit_request_rate", "rescan_units"]
+        assert result.get("menu_options") == [
+            "edit_request_rate",
+            "dashboard_settings",
+            "rescan_units",
+        ]
+
+    async def test_options_dashboard_settings_persists_sidebar_toggle(
+        self, hass: HomeAssistant
+    ) -> None:
+        flow = self._build_flow(hass)
+        form = await flow.async_step_dashboard_settings(None)
+
+        assert form.get("type") == "form"
+        assert form.get("step_id") == "dashboard_settings"
+        data_schema = form.get("data_schema")
+        assert data_schema is not None
+        assert data_schema({}) == {CONF_SHOW_SIDEBAR_DASHBOARD: DEFAULT_SHOW_SIDEBAR_DASHBOARD}
+
+        result = await flow.async_step_dashboard_settings({CONF_SHOW_SIDEBAR_DASHBOARD: False})
+        assert result.get("type") == "create_entry"
+        assert result.get("data") == {
+            CONF_MAX_REQUESTS_PER_SECOND: 2.0,
+            CONF_SHOW_SIDEBAR_DASHBOARD: False,
+        }
 
     async def test_options_rescan_keeps_known_profiles_and_suggests_detected_ones(
         self,

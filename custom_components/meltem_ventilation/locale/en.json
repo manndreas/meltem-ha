@@ -1,0 +1,56 @@
+{
+  "format": {
+    "decimal_sep": "."
+  },
+  "dashboard": {
+    "title": "Meltem Ventilation",
+    "sidebar_title": "Meltem",
+    "view_overview": "Overview",
+    "view_cross_ventilation": "Cross-ventilation",
+    "view_climate": "Climate & HRV",
+    "view_maintenance": "Maintenance & System",
+    "section_house": "Whole-house ventilation",
+    "section_rooms": "Ventilation units",
+    "section_gateway": "Gateway",
+    "empty_title": "No Meltem units configured",
+    "empty_body": "Configure your Meltem M-WRG-GW gateway and units under Settings → Devices & services → Meltem Modbus."
+  },
+  "alerts": {
+    "gateway_offline_title": "Gateway disconnected",
+    "gateway_offline_detail": "The Meltem gateway has not answered recently.",
+    "unit_offline_title": "{unit} unavailable",
+    "unit_offline_detail": "The ventilation unit is currently not reachable over the gateway.",
+    "unit_error_title": "{unit}: Device error",
+    "unit_error_detail": "The unit reports an active error status.",
+    "unit_frost_title": "{unit}: Frost protection active",
+    "unit_frost_detail": "One-sided airflow and cross-ventilation are paused during frost protection.",
+    "unit_filter_title": "{unit}: Filter change due",
+    "unit_filter_detail": "Replace the ventilation unit filters."
+  },
+  "common_ui": {
+    "retry": "Retry",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "save": "Save",
+    "reset": "Reset",
+    "close": "Close",
+    "loading": "Loading…",
+    "unavailable": "Unavailable",
+    "unknown": "Unknown",
+    "open_details": "Open details",
+    "no_units": "No Meltem units configured.",
+    "unit_not_found": "Meltem unit not found.",
+    "m3h_unit": "m³/h",
+    "supply": "Supply",
+    "extract": "Extract",
+    "balanced": "Balanced",
+    "off": "Off",
+    "on": "On",
+    "pending": "Sending…",
+    "confirmed": "Confirmed",
+    "mismatch": "Readback mismatch",
+    "unconfirmed": "Unconfirmed",
+    "unverifiable": "Not verifiable during intensive",
+    "failed": "Command failed"
+  }
+}

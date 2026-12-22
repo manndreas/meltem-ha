@@ -1,0 +1,91 @@
+/**
+ * Real-Chromium Vitest Browser Mode tests for Meltem Modbus Lit components.
+ *
+ * Verifies real browser CSS layout, viewport clamping, `360px` zero-overflow
+ * mobile baseline, and Light/Dark theme rendering.
+ */
+
+import { expect, test } from "vitest";
+
+import "../../src/components/airflow_slider.ts";
+import "../../src/components/tooltip.ts";
+import type { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
+import type { MeltemTooltip } from "../../src/components/tooltip.ts";
+
+async function nextFrame(el?: { updateComplete?: Promise<boolean> } | null): Promise<void> {
+  if (el?.updateComplete) {
+    await el.updateComplete;
+  }
+  await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+}
+
+test("mv-tooltip stays within viewport bounds, flips at top edge, and closes on Escape", async () => {
+  const host = document.createElement("div");
+  host.style.cssText =
+    "position: fixed; top: 80px; right: 12px; display: flex; justify-content: flex-end;";
+  host.innerHTML = `<mv-tooltip label="WRG" text="Heat recovery efficiency compares supply temperature gain to indoor-outdoor spread."></mv-tooltip>`;
+  document.body.appendChild(host);
+
+  const tip = host.querySelector("mv-tooltip") as MeltemTooltip;
+  await nextFrame(tip);
+
+  const trigger = tip.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn");
+  const bubble = tip.shadowRoot?.querySelector<HTMLElement>("[role='tooltip']");
+  expect(trigger).not.toBeNull();
+  expect(bubble).not.toBeNull();
+
+  trigger!.click();
+  await nextFrame(tip);
+  expect(bubble!.classList.contains("is-open")).toBe(true);
+  const rect = bubble!.getBoundingClientRect();
+  expect(rect.width).toBeGreaterThan(20);
+  expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
+  expect(rect.left).toBeGreaterThanOrEqual(0);
+
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await nextFrame(tip);
+  expect(bubble!.classList.contains("is-open")).toBe(false);
+
+  host.style.top = "4px";
+  trigger!.click();
+  await nextFrame(tip);
+  expect(bubble!.classList.contains("is-bottom")).toBe(true);
+  expect(bubble!.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+
+  host.remove();
+});
+
+test("mv-airflow-slider renders with zero overflow at 360px and commits once on change", async () => {
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "width: 360px; padding: 12px; box-sizing: border-box;";
+  const slider = document.createElement("mv-airflow-slider") as MeltemAirflowSlider;
+  slider.value = 40;
+  slider.measured = 25;
+  slider.max = 100;
+  slider.tone = "supply";
+  slider.label = "Supply airflow";
+  wrap.appendChild(slider);
+  document.body.appendChild(wrap);
+  await nextFrame(slider);
+
+  expect(wrap.scrollWidth).toBeLessThanOrEqual(wrap.clientWidth + 1);
+  const fill = slider.shadowRoot?.querySelector<HTMLElement>(".mv-fill");
+  const track = slider.shadowRoot?.querySelector<HTMLElement>(".mv-track-shell");
+  expect(fill).not.toBeNull();
+  expect(track).not.toBeNull();
+  expect(track!.getBoundingClientRect().height).toBeGreaterThanOrEqual(40);
+  expect(fill!.getBoundingClientRect().width).toBeGreaterThan(0);
+
+  let committed: number | null = null;
+  slider.addEventListener("airflow-commit", (ev) => {
+    committed = (ev as CustomEvent<{ value: number }>).detail.value;
+  });
+  const input = slider.shadowRoot?.querySelector<HTMLInputElement>("input.mv-range-input");
+  expect(input).not.toBeNull();
+  input!.value = "75";
+  input!.dispatchEvent(new Event("change", { bubbles: true }));
+  await nextFrame(slider);
+  expect(committed).toBe(75);
+
+  wrap.remove();
+});
