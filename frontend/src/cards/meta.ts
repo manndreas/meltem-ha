@@ -208,6 +208,136 @@ export const CARD_METAS: readonly CardMeta[] = [
     cardSize: 4,
     gridOptions: { columns: "full", rows: "auto" },
   },
+  {
+    tagName: "meltem-climate-chart-card",
+    card: {
+      type: "meltem-climate-chart-card",
+      name: "Meltem Climate & Ventilation History",
+      description:
+        "Interactive 6h, 24h, and 7d Recorder trend charts for airflow, HRV temperatures (with shaded ΔT gain), CO₂, humidity, and HRV efficiency with threshold lines and keyboard scrubbing.",
+      preview: true,
+      documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
+    },
+    stubConfig: () => ({
+      type: "custom:meltem-climate-chart-card",
+      default_metric: "airflow",
+      default_range: "24h",
+      show_header: true,
+    }),
+    configForm: () => ({
+      schema: [
+        {
+          name: "scope",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "room", label: _isDocumentGerman() ? "Einzelgerät" : "Single unit" },
+                { value: "house", label: _isDocumentGerman() ? "Gesamtes Haus" : "Whole house" },
+              ],
+            },
+          },
+        },
+        { name: "unit", selector: { text: {} } },
+        { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
+        {
+          name: "default_metric",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "airflow", label: _isDocumentGerman() ? "Luftstrom" : "Airflow" },
+                {
+                  value: "temp",
+                  label: _isDocumentGerman() ? "WRG-Temperaturen" : "HRV Temperatures",
+                },
+                { value: "co2", label: "CO₂" },
+                { value: "humidity", label: _isDocumentGerman() ? "Feuchte" : "Humidity" },
+                { value: "hrv", label: _isDocumentGerman() ? "WRG-Effizienz" : "HRV Efficiency" },
+              ],
+            },
+          },
+        },
+        {
+          name: "default_range",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "6h", label: _isDocumentGerman() ? "6 Stunden" : "6 hours" },
+                { value: "24h", label: _isDocumentGerman() ? "24 Stunden" : "24 hours" },
+                { value: "7d", label: _isDocumentGerman() ? "7 Tage" : "7 days" },
+              ],
+            },
+          },
+        },
+        { name: "show_unit_selector", selector: { boolean: {} } },
+        { name: "show_header", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        _localizedLabel(
+          schema.name,
+          {
+            scope: "Chart scope",
+            unit: "Unit key or name (optional)",
+            entity: "Unit entity (optional)",
+            default_metric: "Default metric tab",
+            default_range: "Default time range",
+            show_unit_selector: "Show unit switcher in header",
+            show_header: "Show card header",
+          },
+          {
+            scope: "Diagramm-Bereich",
+            unit: "Geräte-Schlüssel oder Name (optional)",
+            entity: "Geräte-Entität (optional)",
+            default_metric: "Standard-Metrik",
+            default_range: "Standard-Zeitraum",
+            show_unit_selector: "Geräte-Auswahl im Kopf anzeigen",
+            show_header: "Kartenkopf anzeigen",
+          },
+        ),
+    }),
+    cardSize: 4,
+    gridOptions: { columns: "full", rows: "auto" },
+  },
+  {
+    tagName: "meltem-unit-settings-card",
+    card: {
+      type: "meltem-unit-settings-card",
+      name: "Meltem Sensor Control & Inputs",
+      description:
+        "Visual humidity and CO₂ sensor control curves with live markers, min ≤ max validation, batched Modbus-safe saving, and opt-in 230 V external input settings.",
+      preview: true,
+      documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
+    },
+    stubConfig: () => ({
+      type: "custom:meltem-unit-settings-card",
+      show_header: true,
+    }),
+    configForm: () => ({
+      schema: [
+        { name: "unit", selector: { text: {} } },
+        { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
+        { name: "show_header", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        _localizedLabel(
+          schema.name,
+          {
+            unit: "Unit key or name (optional)",
+            entity: "Unit entity (optional)",
+            show_header: "Show card header",
+          },
+          {
+            unit: "Geräte-Schlüssel oder Name (optional)",
+            entity: "Geräte-Entität (optional)",
+            show_header: "Kartenkopf anzeigen",
+          },
+        ),
+    }),
+    cardSize: 5,
+    gridOptions: { columns: "full", rows: "auto" },
+  },
 ];
 
 /** Look up `tagName` in `metas`; throws loudly on drift or typos. */

@@ -16,9 +16,11 @@ from .panel import (
 )
 from .subscriptions import async_notify_frontend_update
 from .widgets import (
+    build_climate_history_meta_response,
     build_cross_ventilation_response,
     build_house_overview_response,
     build_room_overview_response,
+    build_unit_settings_response,
 )
 from .ws_api import register_ws_commands
 
@@ -27,11 +29,13 @@ __all__ = [
     "async_notify_frontend_update",
     "async_setup_frontend",
     "async_sync_sidebar_dashboard",
+    "build_climate_history_meta_response",
     "build_cross_ventilation_response",
     "build_dashboard_config",
     "build_house_overview_response",
     "build_room_overview_response",
     "build_section_config",
+    "build_unit_settings_response",
     "build_view_config",
 ]
 

@@ -17,7 +17,10 @@ from homeassistant.util import dt as dt_util
 
 from ..const import (
     CO2_PROFILES,
+    CONTROL_SETTING_LIMITS,
     DOMAIN,
+    EXTERNAL_INPUT_LIMITS,
+    EXTERNAL_INPUT_REGISTERS,
     GATEWAY_SILENT_AFTER_SECONDS,
     HUMIDITY_PROFILES,
     LEVEL_SOURCE_PENDING,
@@ -46,14 +49,23 @@ from ..models import (
     RoomConfig,
     RoomState,
 )
+from ..write_confirmation import (
+    CONTROL_SETTING_WRITE_PREFIX,
+    EXTERNAL_INPUT_WRITE_PREFIX,
+)
 from .schemas import (
     ActiveCrossVentilationPayload,
     AlertItemPayload,
+    ClimateChartScope,
+    ClimateHistoryMetaPayload,
+    ClimateHistoryUnitOptionPayload,
     CrossVentilationPayload,
     CrossVentilationUnitPayload,
     HouseOverviewPayload,
     HouseUnitSummaryPayload,
     RoomOverviewPayload,
+    SettingFieldPayload,
+    UnitSettingsPayload,
     WriteStatusKind,
 )
 
@@ -949,6 +961,466 @@ def build_cross_ventilation_response(
         "max_common_airflow": max_common,
         "active_cross_ventilation": _detect_active_cross_ventilation(coordinator),
         "units": units,
+    }
+
+
+_ROOM_CHART_ENTITY_KEYS: tuple[str, ...] = (
+    "supply_air_flow",
+    "extract_air_flow",
+    "airflow_balance",
+    "extract_air_temperature",
+    "supply_air_temperature",
+    "outdoor_air_temperature",
+    "exhaust_temperature",
+    "co2_extract_air",
+    "humidity_extract_air",
+    "humidity_supply_air",
+    "heat_recovery_efficiency",
+)
+
+_HOUSE_CHART_ENTITY_MAP: tuple[tuple[str, str], ...] = (
+    ("supply_air_flow", "gateway_supply_air_flow"),
+    ("extract_air_flow", "gateway_extract_air_flow"),
+    ("airflow_balance", "gateway_airflow_delta"),
+)
+
+_HUMIDITY_CONTROL_FIELDS: tuple[tuple[str, str], ...] = (
+    ("humidity_starting_point", "%"),
+    ("humidity_min_level", "%"),
+    ("humidity_max_level", "%"),
+)
+
+_CO2_CONTROL_FIELDS: tuple[tuple[str, str], ...] = (
+    ("co2_starting_point", "ppm"),
+    ("co2_min_level", "%"),
+    ("co2_max_level", "%"),
+)
+
+_EXTERNAL_INPUT_FIELDS: tuple[tuple[str, str], ...] = (
+    ("external_input_level", "%"),
+    ("external_input_on_delay", "min"),
+    ("external_input_run_on", "min"),
+)
+
+
+def _available_chart_units(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> list[ClimateHistoryUnitOptionPayload]:
+    return [
+        {
+            "key": room.key,
+            "name": coordinator.unit_display_name(room),
+            "profile": room.profile,
+            "profile_label": profile_label(room.profile),
+            "supports_humidity": room.profile in HUMIDITY_PROFILES,
+            "supports_co2": room.profile in CO2_PROFILES,
+            "supports_hrv": _room_has_entity(room, "heat_recovery_efficiency"),
+            "available": coordinator.last_update_success and coordinator.room_available(room.key),
+        }
+        for room in coordinator.rooms
+    ]
+
+
+def _setting_write_status(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    write_key: str,
+) -> tuple[WriteStatusKind | None, str | None]:
+    attrs = coordinator.write_confirmations.attributes(room_key)
+    entry = attrs.get(write_key)
+    if not isinstance(entry, dict):
+        return None, None
+    raw_status = entry.get("status")
+    mapped = _WRITE_STATUS_MAP.get(raw_status) if isinstance(raw_status, str) else None
+    raw_error = entry.get("last_error")
+    detail = raw_error if isinstance(raw_error, str) and raw_error else None
+    return mapped, detail
+
+
+def build_climate_history_meta_response(
+    hass: HomeAssistant,
+    *,
+    scope: str | None = None,
+    unit: str | None = None,
+    entity_id: str | None = None,
+    language: str | None = None,
+) -> ClimateHistoryMetaPayload:
+    """Build in-memory chart entity IDs, thresholds, and live readings for Recorder charts."""
+
+    lang = normalize_language(language or hass.config.language)
+    now_iso = dt_util.utcnow().isoformat()
+    coordinator = resolve_loaded_coordinator(hass)
+    resolved_scope: ClimateChartScope = "house" if scope == "house" else "room"
+    if coordinator is None or not coordinator.rooms:
+        return {
+            "found": False,
+            "language": lang,
+            "server_now_utc": now_iso,
+            "entry_id": coordinator.entry_id if coordinator is not None else None,
+            "scope": resolved_scope,
+            "unit_key": None,
+            "name": "",
+            "profile": "",
+            "profile_label": "",
+            "available": False,
+            "supports_humidity": False,
+            "supports_co2": False,
+            "supports_hrv": False,
+            "humidity_starting_point": None,
+            "co2_starting_point": None,
+            "entities": {},
+            "live": {},
+            "available_units": [],
+        }
+
+    unit_options = _available_chart_units(coordinator)
+    use_house = scope == "house" or (
+        scope is None and unit is None and entity_id is None and len(coordinator.rooms) >= 2
+    )
+
+    if use_house:
+        gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id)
+        chart_entities = {
+            chart_key: gw_entities[gw_key]
+            for chart_key, gw_key in _HOUSE_CHART_ENTITY_MAP
+            if gw_key in gw_entities
+        }
+        supply_total = 0
+        extract_total = 0
+        complete = True
+        any_available = False
+        for house_room in coordinator.rooms:
+            available = coordinator.last_update_success and coordinator.room_available(
+                house_room.key
+            )
+            if available:
+                any_available = True
+            flow_ok = available and coordinator.read_group_available(house_room.key, "flow")
+            state = coordinator.safe_data.get(house_room.key, EMPTY_ROOM_STATE)
+            if flow_ok and state.supply_air_flow is not None and state.extract_air_flow is not None:
+                supply_total += state.supply_air_flow
+                extract_total += state.extract_air_flow
+            else:
+                complete = False
+
+        live: dict[str, float | None] = {
+            "supply_air_flow": float(supply_total) if complete else None,
+            "extract_air_flow": float(extract_total) if complete else None,
+            "airflow_balance": float(supply_total - extract_total) if complete else None,
+        }
+        return {
+            "found": True,
+            "language": lang,
+            "server_now_utc": now_iso,
+            "entry_id": coordinator.entry_id,
+            "scope": "house",
+            "unit_key": None,
+            "name": t(lang, "house_card.title"),
+            "profile": "",
+            "profile_label": "",
+            "available": any_available,
+            "supports_humidity": False,
+            "supports_co2": False,
+            "supports_hrv": False,
+            "humidity_starting_point": None,
+            "co2_starting_point": None,
+            "entities": chart_entities,
+            "live": live,
+            "available_units": unit_options,
+        }
+
+    room = resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
+    if room is None:
+        return {
+            "found": False,
+            "language": lang,
+            "server_now_utc": now_iso,
+            "entry_id": coordinator.entry_id,
+            "scope": "room",
+            "unit_key": None,
+            "name": "",
+            "profile": "",
+            "profile_label": "",
+            "available": False,
+            "supports_humidity": False,
+            "supports_co2": False,
+            "supports_hrv": False,
+            "humidity_starting_point": None,
+            "co2_starting_point": None,
+            "entities": {},
+            "live": {},
+            "available_units": unit_options,
+        }
+
+    state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
+    all_entities = resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
+    chart_entities = {
+        key: all_entities[key] for key in _ROOM_CHART_ENTITY_KEYS if key in all_entities
+    }
+    available = coordinator.last_update_success and coordinator.room_available(room.key)
+    flow_ok = available and coordinator.read_group_available(room.key, "flow")
+    temp_ok = available and coordinator.read_group_available(room.key, "temperature")
+    aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
+    ctrl_ok = available and coordinator.read_group_available(room.key, "control_settings")
+
+    supports_humidity = room.profile in HUMIDITY_PROFILES
+    supports_co2 = room.profile in CO2_PROFILES
+    supports_hrv = _room_has_entity(room, "heat_recovery_efficiency")
+
+    supply = state.supply_air_flow if flow_ok else None
+    extract = state.extract_air_flow if flow_ok else None
+    balance = supply - extract if supply is not None and extract is not None else None
+    hrv_eff: float | None = None
+    if supports_hrv and temp_ok and flow_ok:
+        raw_eff = heat_recovery_efficiency(
+            state.outdoor_air_temperature,
+            state.extract_air_temperature,
+            state.supply_air_temperature,
+            state.supply_air_flow,
+            state.extract_air_flow,
+        )
+        hrv_eff = round(raw_eff, 1) if raw_eff is not None else None
+
+    live_map: dict[str, float | None] = {
+        "supply_air_flow": float(supply) if supply is not None else None,
+        "extract_air_flow": float(extract) if extract is not None else None,
+        "airflow_balance": float(balance) if balance is not None else None,
+        "exhaust_temperature": (
+            round(state.exhaust_temperature, 1)
+            if temp_ok and state.exhaust_temperature is not None
+            else None
+        ),
+    }
+    if supports_humidity:
+        live_map["extract_air_temperature"] = (
+            round(state.extract_air_temperature, 1)
+            if temp_ok and state.extract_air_temperature is not None
+            else None
+        )
+        live_map["supply_air_temperature"] = (
+            round(state.supply_air_temperature, 1)
+            if temp_ok and state.supply_air_temperature is not None
+            else None
+        )
+        live_map["outdoor_air_temperature"] = (
+            round(state.outdoor_air_temperature, 1)
+            if temp_ok and state.outdoor_air_temperature is not None
+            else None
+        )
+        live_map["humidity_extract_air"] = (
+            float(state.humidity_extract_air)
+            if aq_ok and state.humidity_extract_air is not None
+            else None
+        )
+        live_map["humidity_supply_air"] = (
+            float(state.humidity_supply_air)
+            if aq_ok and state.humidity_supply_air is not None
+            else None
+        )
+    if supports_co2:
+        live_map["co2_extract_air"] = (
+            float(state.co2_extract_air) if aq_ok and state.co2_extract_air is not None else None
+        )
+    if supports_hrv:
+        live_map["heat_recovery_efficiency"] = hrv_eff
+
+    return {
+        "found": True,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": coordinator.entry_id,
+        "scope": "room",
+        "unit_key": room.key,
+        "name": coordinator.unit_display_name(room),
+        "profile": room.profile,
+        "profile_label": profile_label(room.profile),
+        "available": available,
+        "supports_humidity": supports_humidity,
+        "supports_co2": supports_co2,
+        "supports_hrv": supports_hrv,
+        "humidity_starting_point": (
+            state.humidity_starting_point if supports_humidity and ctrl_ok else None
+        ),
+        "co2_starting_point": state.co2_starting_point if supports_co2 and ctrl_ok else None,
+        "entities": chart_entities,
+        "live": live_map,
+        "available_units": unit_options,
+    }
+
+
+def _build_control_setting_field(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    state: RoomState,
+    entities: dict[str, str],
+    key: str,
+    unit: str,
+    *,
+    ctrl_ok: bool,
+) -> SettingFieldPayload:
+    min_val, max_val, step = CONTROL_SETTING_LIMITS[key]
+    entity_id = entities.get(key)
+    raw_val: int | None = getattr(state, key, None) if ctrl_ok else None
+    write_status, write_detail = _setting_write_status(
+        coordinator, room_key, f"{CONTROL_SETTING_WRITE_PREFIX}{key}"
+    )
+    return {
+        "key": key,
+        "entity_id": entity_id,
+        "enabled": entity_id is not None,
+        "value": raw_val,
+        "min_value": min_val,
+        "max_value": max_val,
+        "step": step,
+        "unit": unit,
+        "write_status": write_status,
+        "write_status_detail": write_detail,
+    }
+
+
+def _build_external_input_field(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    entities: dict[str, str],
+    key: str,
+    unit: str,
+) -> SettingFieldPayload:
+    min_val, max_val, step = EXTERNAL_INPUT_LIMITS[key]
+    entity_id = entities.get(key)
+    enabled = entity_id is not None
+    # Strictly opt-in: only inspect cached value when the entity is already enabled in HA.
+    value = coordinator.external_input_value(room_key, key) if enabled else None
+    write_status, write_detail = (
+        _setting_write_status(coordinator, room_key, f"{EXTERNAL_INPUT_WRITE_PREFIX}{key}")
+        if enabled
+        else (None, None)
+    )
+    return {
+        "key": key,
+        "entity_id": entity_id,
+        "enabled": enabled,
+        "value": value,
+        "min_value": min_val,
+        "max_value": max_val,
+        "step": step,
+        "unit": unit,
+        "write_status": write_status,
+        "write_status_detail": write_detail,
+    }
+
+
+def has_enabled_external_input_entities(
+    hass: HomeAssistant,
+    entry_id: str,
+    room_key: str,
+) -> bool:
+    """Return True if at least one optional external-input number entity is enabled for ``room_key``."""
+
+    entities = resolve_unit_entity_ids(hass, entry_id, room_key)
+    return any(key in entities for key in EXTERNAL_INPUT_REGISTERS)
+
+
+def build_unit_settings_response(
+    hass: HomeAssistant,
+    *,
+    unit: str | None = None,
+    entity_id: str | None = None,
+    language: str | None = None,
+) -> UnitSettingsPayload:
+    """Build sensor control curves and opt-in external-input metadata without Modbus reads."""
+
+    lang = normalize_language(language or hass.config.language)
+    now_iso = dt_util.utcnow().isoformat()
+    coordinator = resolve_loaded_coordinator(hass)
+    room = (
+        None
+        if coordinator is None
+        else resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
+    )
+    if coordinator is None or room is None:
+        return {
+            "found": False,
+            "language": lang,
+            "server_now_utc": now_iso,
+            "entry_id": coordinator.entry_id if coordinator is not None else None,
+            "unit_key": None,
+            "device_id": None,
+            "device_url": None,
+            "name": "",
+            "profile": "",
+            "profile_label": "",
+            "max_airflow": 100,
+            "available": False,
+            "control_settings_available": False,
+            "supports_humidity_control": False,
+            "supports_co2_control": False,
+            "humidity_extract_air": None,
+            "co2_extract_air": None,
+            "humidity_settings": [],
+            "co2_settings": [],
+            "external_input_enabled": False,
+            "external_input_settings": [],
+        }
+
+    state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
+    entities = resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
+    device_id = _unit_device_id(hass, coordinator.entry_id, room.key)
+    available = coordinator.last_update_success and coordinator.room_available(room.key)
+    aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
+    ctrl_ok = available and coordinator.read_group_available(room.key, "control_settings")
+
+    supports_humidity = room.profile in HUMIDITY_PROFILES
+    supports_co2 = room.profile in CO2_PROFILES
+
+    humidity_fields = (
+        [
+            _build_control_setting_field(
+                coordinator, room.key, state, entities, key, unit_label, ctrl_ok=ctrl_ok
+            )
+            for key, unit_label in _HUMIDITY_CONTROL_FIELDS
+        ]
+        if supports_humidity
+        else []
+    )
+    co2_fields = (
+        [
+            _build_control_setting_field(
+                coordinator, room.key, state, entities, key, unit_label, ctrl_ok=ctrl_ok
+            )
+            for key, unit_label in _CO2_CONTROL_FIELDS
+        ]
+        if supports_co2
+        else []
+    )
+    ext_fields = [
+        _build_external_input_field(coordinator, room.key, entities, key, unit_label)
+        for key, unit_label in _EXTERNAL_INPUT_FIELDS
+    ]
+
+    return {
+        "found": True,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": coordinator.entry_id,
+        "unit_key": room.key,
+        "device_id": device_id,
+        "device_url": f"/config/devices/device/{device_id}" if device_id else None,
+        "name": coordinator.unit_display_name(room),
+        "profile": room.profile,
+        "profile_label": profile_label(room.profile),
+        "max_airflow": profile_max_airflow(room.profile),
+        "available": available,
+        "control_settings_available": ctrl_ok,
+        "supports_humidity_control": supports_humidity,
+        "supports_co2_control": supports_co2,
+        "humidity_extract_air": (
+            state.humidity_extract_air if aq_ok and supports_humidity else None
+        ),
+        "co2_extract_air": state.co2_extract_air if aq_ok and supports_co2 else None,
+        "humidity_settings": humidity_fields,
+        "co2_settings": co2_fields,
+        "external_input_enabled": any(item["enabled"] for item in ext_fields),
+        "external_input_settings": ext_fields,
     }
 
 

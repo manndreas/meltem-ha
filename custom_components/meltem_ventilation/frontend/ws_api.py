@@ -11,13 +11,17 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
 from .const import (
+    WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_UNIT_SETTINGS,
 )
 from .dashboard import build_dashboard_config, build_section_config, build_view_config
 from .subscriptions import (
@@ -27,9 +31,11 @@ from .subscriptions import (
     subscribe_widget_payload,
 )
 from .widgets import (
+    build_climate_history_meta_response,
     build_cross_ventilation_response,
     build_house_overview_response,
     build_room_overview_response,
+    build_unit_settings_response,
     opt_str,
 )
 
@@ -45,6 +51,7 @@ class WidgetCommandSpec:
     builder: Callable[..., Mapping[str, Any]]
     include_unit: bool = False
     include_entity_id: bool = False
+    include_scope: bool = False
     topics: frozenset[FrontendUpdateTopic] = ALL_SUBSCRIPTION_TOPICS
 
 
@@ -69,6 +76,23 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         builder=build_cross_ventilation_response,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
+    WidgetCommandSpec(
+        ws_type=WS_TYPE_CLIMATE_HISTORY_META,
+        subscribe_type=WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+        builder=build_climate_history_meta_response,
+        include_unit=True,
+        include_entity_id=True,
+        include_scope=True,
+        topics=_ROOM_ONLY_TOPICS,
+    ),
+    WidgetCommandSpec(
+        ws_type=WS_TYPE_UNIT_SETTINGS,
+        subscribe_type=WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+        builder=build_unit_settings_response,
+        include_unit=True,
+        include_entity_id=True,
+        topics=ALL_SUBSCRIPTION_TOPICS,
+    ),
 )
 
 
@@ -81,6 +105,8 @@ def _widget_command_schema(ws_type: str, spec: WidgetCommandSpec) -> vol.Schema:
         fields[vol.Optional("unit")] = str
     if spec.include_entity_id:
         fields[vol.Optional("entity_id")] = str
+    if spec.include_scope:
+        fields[vol.Optional("scope")] = vol.In(("room", "house"))
     return websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(fields)
 
 
@@ -90,6 +116,8 @@ def _extract_widget_kwargs(spec: WidgetCommandSpec, msg: Mapping[str, Any]) -> d
         kwargs["unit"] = opt_str(msg.get("unit"))
     if spec.include_entity_id:
         kwargs["entity_id"] = opt_str(msg.get("entity_id"))
+    if spec.include_scope:
+        kwargs["scope"] = opt_str(msg.get("scope"))
     return kwargs
 
 

@@ -57,11 +57,19 @@ declare global {
 }
 
 export type {
+  ActiveCrossVentilationPayload,
   AlertItemPayload,
   AlertSeverity,
+  ClimateChartScope,
+  ClimateHistoryMetaPayload,
+  ClimateHistoryUnitOptionPayload,
+  CrossVentilationPayload,
+  CrossVentilationUnitPayload,
   HouseOverviewPayload,
   HouseUnitSummaryPayload,
   LevelSourceKind,
   RoomOverviewPayload,
+  SettingFieldPayload,
+  UnitSettingsPayload,
   WriteStatusKind,
 } from "./generated/ws_types.ts";

@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Literal, NotRequired, TypedDict
 
 type AlertSeverity = Literal["error", "warning", "info"]
+type ClimateChartScope = Literal["room", "house"]
 type LevelSourceKind = Literal["pending", "target", "measured"]
 type WriteStatusKind = Literal[
     "pending",
@@ -189,4 +190,83 @@ class CrossVentilationPayload(TypedDict):
     max_common_airflow: int
     active_cross_ventilation: ActiveCrossVentilationPayload
     units: list[CrossVentilationUnitPayload]
+    labels: NotRequired[dict[str, str]]
+
+
+class ClimateHistoryUnitOptionPayload(TypedDict):
+    """Selectable room entry for switching or comparing units in the climate chart card."""
+
+    key: str
+    name: str
+    profile: str
+    profile_label: str
+    supports_humidity: bool
+    supports_co2: bool
+    supports_hrv: bool
+    available: bool
+
+
+class ClimateHistoryMetaPayload(TypedDict):
+    """In-memory entity IDs, thresholds, and live readings for the climate history chart."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    scope: ClimateChartScope
+    unit_key: str | None
+    name: str
+    profile: str
+    profile_label: str
+    available: bool
+    supports_humidity: bool
+    supports_co2: bool
+    supports_hrv: bool
+    humidity_starting_point: int | None
+    co2_starting_point: int | None
+    entities: dict[str, str]
+    live: dict[str, float | None]
+    available_units: list[ClimateHistoryUnitOptionPayload]
+    labels: NotRequired[dict[str, str]]
+
+
+class SettingFieldPayload(TypedDict):
+    """Writable configuration number metadata, current value, and readback status."""
+
+    key: str
+    entity_id: str | None
+    enabled: bool
+    value: int | None
+    min_value: int
+    max_value: int
+    step: int
+    unit: str
+    write_status: WriteStatusKind | None
+    write_status_detail: str | None
+
+
+class UnitSettingsPayload(TypedDict):
+    """Sensor control curves and optional external-input configuration for one unit."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    unit_key: str | None
+    device_id: str | None
+    device_url: str | None
+    name: str
+    profile: str
+    profile_label: str
+    max_airflow: int
+    available: bool
+    control_settings_available: bool
+    supports_humidity_control: bool
+    supports_co2_control: bool
+    humidity_extract_air: int | None
+    co2_extract_air: int | None
+    humidity_settings: list[SettingFieldPayload]
+    co2_settings: list[SettingFieldPayload]
+    external_input_enabled: bool
+    external_input_settings: list[SettingFieldPayload]
     labels: NotRequired[dict[str, str]]
