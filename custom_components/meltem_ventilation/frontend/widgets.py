@@ -7,6 +7,7 @@ they never issue Modbus requests or enable optional on-demand polling.
 from __future__ import annotations
 
 import math
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntryState
@@ -17,6 +18,10 @@ from homeassistant.util import dt as dt_util
 
 from ..const import (
     CO2_PROFILES,
+    CONF_CONNECTION_TYPE,
+    CONNECTION_MODBUS_TCP,
+    CONNECTION_RTU_OVER_TCP,
+    CONNECTION_SERIAL,
     CONTROL_SETTING_LIMITS,
     DOMAIN,
     EXTERNAL_INPUT_LIMITS,
@@ -33,6 +38,8 @@ from ..const import (
     profile_label,
     profile_max_airflow,
 )
+from ..cumulative_diagnostics import CumulativeDiagnostics
+from ..diagnostics import connection_secret, redact_error
 from ..environment import (
     dehumidification_possible,
     heat_loss_power,
@@ -44,6 +51,7 @@ from ..i18n import normalize_language, t
 from ..identifiers import gateway_entity_unique_id, room_entity_unique_id
 from ..models import (
     EMPTY_ROOM_STATE,
+    GatewayRfStatistics,
     MeltemIntegrationConfigEntry,
     MeltemRuntimeData,
     RoomConfig,
@@ -59,10 +67,18 @@ from .schemas import (
     ClimateChartScope,
     ClimateHistoryMetaPayload,
     ClimateHistoryUnitOptionPayload,
+    ConnectionKind,
     CrossVentilationPayload,
     CrossVentilationUnitPayload,
     HouseOverviewPayload,
     HouseUnitSummaryPayload,
+    MaintenanceCumulativeCountersPayload,
+    MaintenanceFilterItemPayload,
+    MaintenanceGatewayPayload,
+    MaintenanceOverviewPayload,
+    MaintenanceReadGroupPayload,
+    MaintenanceUnitHealthPayload,
+    MaintenanceWriteItemPayload,
     RoomOverviewPayload,
     SettingFieldPayload,
     UnitSettingsPayload,
@@ -1421,6 +1437,444 @@ def build_unit_settings_response(
         "co2_settings": co2_fields,
         "external_input_enabled": any(item["enabled"] for item in ext_fields),
         "external_input_settings": ext_fields,
+    }
+
+
+_WRITE_SEVERITY_ORDER: dict[WriteStatusKind, int] = {
+    "failed": 0,
+    "mismatch": 1,
+    "unconfirmed": 2,
+    "pending": 3,
+    "unverifiable": 4,
+    "confirmed": 5,
+    "superseded": 6,
+}
+
+_CUMULATIVE_ENTITY_KEYS: tuple[tuple[str, str], ...] = (
+    ("modbus_attempts_total", "gateway_modbus_attempts_total"),
+    ("modbus_failures_total", "gateway_modbus_failures_total"),
+    ("link_recycles_total", "gateway_link_recycles_total"),
+    ("failed_read_groups_total", "gateway_failed_read_groups_total"),
+    ("write_issues_total", "gateway_write_issues_total"),
+)
+
+_INTEGRATION_URL = f"/config/integrations/integration/{DOMAIN}"
+_REPAIRS_URL = "/config/repairs"
+
+
+def _empty_cumulative_payload() -> MaintenanceCumulativeCountersPayload:
+    return {
+        "any_enabled": False,
+        "period_started_at": None,
+        "modbus_attempts_total": None,
+        "modbus_failures_total": None,
+        "link_recycles_total": None,
+        "failed_read_groups_total": None,
+        "write_issues_total": None,
+        "reset_button_entity_id": None,
+        "entities": {},
+    }
+
+
+def _connection_kind(hass: HomeAssistant, entry_id: str) -> ConnectionKind:
+    entry = hass.config_entries.async_get_entry(entry_id)
+    raw = entry.data.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL) if entry is not None else None
+    if raw == CONNECTION_RTU_OVER_TCP:
+        return "rtu_over_tcp"
+    if raw == CONNECTION_MODBUS_TCP:
+        return "modbus_tcp"
+    return "serial"
+
+
+def _entry_secret(hass: HomeAssistant, entry_id: str) -> str:
+    entry = hass.config_entries.async_get_entry(entry_id)
+    return connection_secret(entry.data) if entry is not None else ""
+
+
+def _optional_room_read_available(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    entity_key: str,
+    *,
+    requires_room_available: bool,
+) -> bool:
+    if requires_room_available and not (
+        coordinator.last_update_success and coordinator.room_available(room_key)
+    ):
+        return False
+    group = coordinator.read_group_for_entity(entity_key)
+    return group is not None and coordinator.read_group_available(room_key, group)
+
+
+def _filter_sort_key(item: MaintenanceFilterItemPayload) -> tuple[int, int, str, str]:
+    if item["filter_change_due"] is True:
+        return (0, -1, item["name"].lower(), item["unit_key"])
+    if item["days_until_filter_change"] is not None:
+        return (1, item["days_until_filter_change"], item["name"].lower(), item["unit_key"])
+    return (2, 0, item["name"].lower(), item["unit_key"])
+
+
+def _build_unit_read_groups_and_writes(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+) -> tuple[list[MaintenanceReadGroupPayload], list[MaintenanceWriteItemPayload]]:
+    attrs = coordinator.data_health_attributes(room_key)
+    read_groups: list[MaintenanceReadGroupPayload] = []
+    recent_writes: list[MaintenanceWriteItemPayload] = []
+
+    for key, details in attrs.items():
+        if key == "writes":
+            for write_key, raw_entry in details.items():
+                if not isinstance(raw_entry, dict):
+                    continue
+                raw_status = raw_entry.get("status")
+                mapped = _WRITE_STATUS_MAP.get(raw_status) if isinstance(raw_status, str) else None
+                if mapped is None:
+                    continue
+                raw_error = raw_entry.get("last_error")
+                raw_time = raw_entry.get("completed_at") or raw_entry.get("started_at")
+                recent_writes.append(
+                    {
+                        "write_key": write_key,
+                        "status": mapped,
+                        "last_error": raw_error
+                        if isinstance(raw_error, str) and raw_error
+                        else None,
+                        "completed_at": raw_time if isinstance(raw_time, str) else None,
+                    }
+                )
+            continue
+
+        stale_raw = details.get("stale")
+        failures_raw = details.get("consecutive_failures")
+        last_ok = details.get("last_successful_read")
+        last_att = details.get("last_attempt")
+        last_err = details.get("last_error")
+        read_groups.append(
+            {
+                "group": key,
+                "stale": stale_raw if isinstance(stale_raw, bool) else None,
+                "consecutive_failures": (
+                    failures_raw
+                    if isinstance(failures_raw, int) and not isinstance(failures_raw, bool)
+                    else 0
+                ),
+                "last_successful_read": last_ok if isinstance(last_ok, str) else None,
+                "last_attempt": last_att if isinstance(last_att, str) else None,
+                "last_error": last_err if isinstance(last_err, str) and last_err else None,
+            }
+        )
+
+    recent_writes.sort(key=lambda item: (_WRITE_SEVERITY_ORDER[item["status"]], item["write_key"]))
+    return read_groups, recent_writes
+
+
+def _build_cumulative_payload(
+    coordinator: MeltemDataUpdateCoordinator,
+    gw_entities: dict[str, str],
+) -> MaintenanceCumulativeCountersPayload:
+    cumulative = getattr(coordinator, "cumulative_diagnostics", None)
+    cum = cumulative if isinstance(cumulative, CumulativeDiagnostics) else None
+    reset_entity = gw_entities.get("gateway_reset_diagnostics")
+    enabled_entities: dict[str, str] = {}
+    values: dict[str, int | None] = {}
+
+    for field_name, entity_key in _CUMULATIVE_ENTITY_KEYS:
+        entity_id = gw_entities.get(entity_key)
+        if entity_id is not None:
+            enabled_entities[entity_key] = entity_id
+            values[field_name] = cum.sensor_value(entity_key) if cum is not None else None
+        else:
+            values[field_name] = None
+
+    if reset_entity is not None:
+        enabled_entities["gateway_reset_diagnostics"] = reset_entity
+
+    any_enabled = bool(enabled_entities)
+    return {
+        "any_enabled": any_enabled,
+        "period_started_at": cum.period_started_at if any_enabled and cum is not None else None,
+        "modbus_attempts_total": values["modbus_attempts_total"],
+        "modbus_failures_total": values["modbus_failures_total"],
+        "link_recycles_total": values["link_recycles_total"],
+        "failed_read_groups_total": values["failed_read_groups_total"],
+        "write_issues_total": values["write_issues_total"],
+        "reset_button_entity_id": reset_entity,
+        "entities": enabled_entities,
+    }
+
+
+def build_maintenance_overview_response(
+    hass: HomeAssistant,
+    *,
+    language: str | None = None,
+) -> MaintenanceOverviewPayload:
+    """Build filter, gateway, and per-unit health diagnostics strictly from memory."""
+
+    lang = normalize_language(language or hass.config.language)
+    now_iso = dt_util.utcnow().isoformat()
+    coordinator = resolve_loaded_coordinator(hass)
+    if coordinator is None:
+        return {
+            "found": False,
+            "language": lang,
+            "server_now_utc": now_iso,
+            "entry_id": None,
+            "gateway": None,
+            "filters": [],
+            "units": [],
+            "cumulative": _empty_cumulative_payload(),
+            "integration_url": _INTEGRATION_URL,
+            "repairs_url": _REPAIRS_URL,
+        }
+
+    secret = _entry_secret(hass, coordinator.entry_id)
+    gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id)
+    gw_device_id = coordinator.gateway_device_id
+    transport = coordinator.client.transport_diagnostics()
+
+    raw_ts = transport.get("last_answer_timestamp")
+    last_answer_iso = (
+        datetime.fromtimestamp(raw_ts, tz=UTC).isoformat()
+        if isinstance(raw_ts, (int, float)) and math.isfinite(raw_ts)
+        else None
+    )
+    raw_resp_ms = transport.get("mean_response_time_ms")
+    mean_response_ms = (
+        round(float(raw_resp_ms), 1)
+        if isinstance(raw_resp_ms, (int, float)) and math.isfinite(raw_resp_ms)
+        else None
+    )
+    raw_rate = transport.get("request_success_rate")
+    success_rate = (
+        round(float(raw_rate), 1)
+        if isinstance(raw_rate, (int, float)) and math.isfinite(raw_rate)
+        else None
+    )
+    raw_samples = transport.get("request_sample_count")
+    sample_count = raw_samples if isinstance(raw_samples, int) else 0
+    raw_timeouts = transport.get("consecutive_timeouts")
+    consecutive_timeouts = raw_timeouts if isinstance(raw_timeouts, int) else 0
+    raw_recycles = transport.get("link_recycles")
+    link_recycles = raw_recycles if isinstance(raw_recycles, int) else 0
+
+    # Strictly opt-in gateway observations: inspect cached values only if entity is enabled.
+    reported_devices: int | None = None
+    if "gateway_connected_devices" in gw_entities:
+        raw_count = coordinator.optional_gateway_value("connected_devices")
+        if isinstance(raw_count, int) and not isinstance(raw_count, bool):
+            reported_devices = raw_count
+
+    uptime_days: float | None = None
+    if "gateway_uptime" in gw_entities:
+        raw_uptime = coordinator.optional_gateway_value("uptime")
+        if isinstance(raw_uptime, int) and not isinstance(raw_uptime, bool):
+            uptime_days = round(raw_uptime / 86_400, 1)
+
+    rf_load_current: float | None = None
+    rf_messages_current: int | None = None
+    rf_stats = coordinator.optional_gateway_value("rf_statistics")
+    if isinstance(rf_stats, GatewayRfStatistics):
+        if "gateway_rf_load_current_hour" in gw_entities and rf_stats.load_current_hour is not None:
+            rf_load_current = round(float(rf_stats.load_current_hour), 2)
+        if "gateway_rf_messages_current_hour" in gw_entities:
+            rf_messages_current = rf_stats.messages_current_hour
+
+    last_job_err = coordinator.last_job_error
+    redacted_job_err = redact_error(str(last_job_err), secret) if last_job_err is not None else None
+    raw_backoff = coordinator.backoff_seconds
+    backoff_s = (
+        round(float(raw_backoff), 1)
+        if isinstance(raw_backoff, (int, float)) and math.isfinite(raw_backoff)
+        else None
+    )
+
+    last_room_errors = coordinator.last_room_errors
+    filters: list[MaintenanceFilterItemPayload] = []
+    units: list[MaintenanceUnitHealthPayload] = []
+    available_count = 0
+
+    for room in coordinator.rooms:
+        state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
+        room_entities = resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
+        device_id = _unit_device_id(hass, coordinator.entry_id, room.key)
+        nav_path = room_view_path(room.key)
+        display_name = coordinator.unit_display_name(room)
+        prof_label = profile_label(room.profile)
+        available = coordinator.last_update_success and coordinator.room_available(room.key)
+        if available:
+            available_count += 1
+
+        filter_ok = available and coordinator.read_group_available(room.key, "filter")
+        op_hours = (
+            state.operating_hours
+            if "operating_hours" in room_entities
+            and _optional_room_read_available(
+                coordinator, room.key, "operating_hours", requires_room_available=True
+            )
+            else None
+        )
+        fan_hours = (
+            state.fan_motor_hours
+            if "fan_motor_hours" in room_entities
+            and _optional_room_read_available(
+                coordinator, room.key, "fan_motor_hours", requires_room_available=True
+            )
+            else None
+        )
+        filters.append(
+            {
+                "unit_key": room.key,
+                "name": display_name,
+                "profile_label": prof_label,
+                "available": available,
+                "filter_change_due": state.filter_change_due if filter_ok else None,
+                "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
+                "operating_hours": op_hours,
+                "fan_motor_hours": fan_hours,
+                "filter_entity_id": room_entities.get("filter_change_due"),
+                "days_entity_id": room_entities.get("days_until_filter_change"),
+                "operating_hours_entity_id": room_entities.get("operating_hours"),
+                "fan_motor_hours_entity_id": room_entities.get("fan_motor_hours"),
+                "navigation_path": nav_path,
+            }
+        )
+
+        read_groups, recent_writes = _build_unit_read_groups_and_writes(coordinator, room.key)
+        last_update_dt = coordinator.last_successful_room_update(room.key)
+        room_err = last_room_errors.get(room.key)
+        rf_signal = (
+            state.rf_signal_strength
+            if "rf_signal_strength" in room_entities
+            and _optional_room_read_available(
+                coordinator, room.key, "rf_signal_strength", requires_room_available=False
+            )
+            else None
+        )
+        rf_age = (
+            state.rf_last_seen_age_seconds
+            if "rf_last_seen_age_seconds" in room_entities
+            and _optional_room_read_available(
+                coordinator, room.key, "rf_last_seen_age_seconds", requires_room_available=False
+            )
+            else None
+        )
+        rf_comm = (
+            state.rf_comm_status
+            if "rf_comm_status" in room_entities
+            and _optional_room_read_available(
+                coordinator, room.key, "rf_comm_status", requires_room_available=True
+            )
+            else None
+        )
+        dev_fault = (
+            state.device_fault
+            if "device_fault" in room_entities
+            and _optional_room_read_available(
+                coordinator, room.key, "device_fault", requires_room_available=False
+            )
+            else None
+        )
+        val_err = (
+            state.value_error_status
+            if "value_error_status" in room_entities
+            and _optional_room_read_available(
+                coordinator, room.key, "value_error_status", requires_room_available=False
+            )
+            else None
+        )
+
+        units.append(
+            {
+                "key": room.key,
+                "name": display_name,
+                "profile": room.profile,
+                "profile_label": prof_label,
+                "slave": room.slave,
+                "device_id": device_id,
+                "device_url": f"/config/devices/device/{device_id}" if device_id else None,
+                "navigation_path": nav_path,
+                "available": available,
+                "connectivity": coordinator.room_connectivity(room.key),
+                "data_health_stale": coordinator.data_health_stale(room.key),
+                "last_successful_update": (
+                    last_update_dt.isoformat() if last_update_dt is not None else None
+                ),
+                "last_room_error": (
+                    redact_error(room_err.message, secret) if room_err is not None else None
+                ),
+                "last_room_error_at": room_err.at.isoformat() if room_err is not None else None,
+                "rf_signal_strength": rf_signal,
+                "rf_last_seen_age_seconds": rf_age,
+                "rf_comm_status": rf_comm,
+                "device_fault": dev_fault,
+                "value_error_status": val_err,
+                "read_groups": read_groups,
+                "recent_writes": recent_writes,
+                "entities": {
+                    key: room_entities[key]
+                    for key in (
+                        "connectivity",
+                        "data_health",
+                        "last_successful_update",
+                        "rf_signal_strength",
+                        "rf_last_seen_age_seconds",
+                        "rf_comm_status",
+                        "device_fault",
+                        "value_error_status",
+                    )
+                    if key in room_entities
+                },
+            }
+        )
+
+    filters.sort(key=_filter_sort_key)
+
+    gateway_payload: MaintenanceGatewayPayload = {
+        "connected": _gateway_connected(coordinator),
+        "connection_type": _connection_kind(hass, coordinator.entry_id),
+        "configured_unit_count": len(coordinator.rooms),
+        "available_unit_count": available_count,
+        "reported_device_count": reported_devices,
+        "mean_response_time_ms": mean_response_ms,
+        "request_success_rate": success_rate,
+        "request_sample_count": sample_count,
+        "last_answer_iso": last_answer_iso,
+        "consecutive_timeouts": consecutive_timeouts,
+        "link_recycles": link_recycles,
+        "backoff_seconds": backoff_s,
+        "last_job_error": redacted_job_err,
+        "uptime_days": uptime_days,
+        "rf_load_current_hour": rf_load_current,
+        "rf_messages_current_hour": rf_messages_current,
+        "device_url": f"/config/devices/device/{gw_device_id}" if gw_device_id else None,
+        "entities": {
+            key: gw_entities[key]
+            for key in (
+                "gateway_connectivity",
+                "gateway_connected_devices",
+                "gateway_response_time",
+                "gateway_success_rate",
+                "gateway_last_answer",
+                "gateway_uptime",
+                "gateway_rf_load_current_hour",
+                "gateway_rf_messages_current_hour",
+            )
+            if key in gw_entities
+        },
+    }
+
+    return {
+        "found": True,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": coordinator.entry_id,
+        "gateway": gateway_payload,
+        "filters": filters,
+        "units": units,
+        "cumulative": _build_cumulative_payload(coordinator, gw_entities),
+        "integration_url": _INTEGRATION_URL,
+        "repairs_url": _REPAIRS_URL,
     }
 
 

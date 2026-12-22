@@ -25,6 +25,14 @@ gateways, Home Assistant hosts, or other connected equipment.
   their `M-WRG-GW` gateway via USB or a network bridge.
 - **Simple setup:** Find units already configured in the Meltem app and manage
   each one as a separate Home Assistant device.
+- **Built-in sidebar dashboard & 7 custom cards:** Automatically adds a live
+  **Meltem** (`mdi:air-filter`) Lovelace dashboard in the Home Assistant
+  sidebar (toggleable live under **Configure** → **Dashboard settings** without
+  reloading Modbus) plus 7 native-`m³/h` custom cards in the Card Picker:
+  room control, whole-house cockpit, interactive cross-ventilation studio,
+  4-airstream heat recovery schematic, Recorder history charts, visual sensor
+  control-curve editor, and a maintenance & Modbus system-health cockpit — plus
+  editable YAML/JSON export via `meltem_ventilation.export_dashboard_config`.
 - **Ventilation control:** Adjust supply and extract air separately, use quick
   and sensor-based modes, and switch on intensive ventilation. Service actions
   set supply and extract airflow directly in m³/h or coordinate cross
@@ -41,7 +49,7 @@ gateways, Home Assistant hosts, or other connected equipment.
   or sensors that report no value.
 
 See the [control guide](./docs/CONTROLS.md),
-[dashboard examples](./docs/DASHBOARD.md), and
+[dashboard & custom cards guide](./docs/DASHBOARD.md), and
 [diagnostics guide](./docs/DIAGNOSTICS.md) for details.
 
 ## Controls

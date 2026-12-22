@@ -198,6 +198,9 @@
     }
   },
   "services": {
+    "export_dashboard_config": {
+      "service": "mdi:file-export-outline"
+    },
     "set_airflow": {
       "service": "mdi:fan"
     },

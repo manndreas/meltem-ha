@@ -18,6 +18,8 @@ WS_TYPE_CLIMATE_HISTORY_META: Final = f"{DOMAIN}/climate_history_meta"
 WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META: Final = f"{DOMAIN}/subscribe_climate_history_meta"
 WS_TYPE_UNIT_SETTINGS: Final = f"{DOMAIN}/unit_settings"
 WS_TYPE_SUBSCRIBE_UNIT_SETTINGS: Final = f"{DOMAIN}/subscribe_unit_settings"
+WS_TYPE_MAINTENANCE_OVERVIEW: Final = f"{DOMAIN}/maintenance_overview"
+WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW: Final = f"{DOMAIN}/subscribe_maintenance_overview"
 
 SIGNAL_FRONTEND_UPDATE: Final = f"{DOMAIN}_frontend_update"
 FRONTEND_STATIC_URL: Final = f"/{DOMAIN}_static/meltem-ventilation-strategy.js"

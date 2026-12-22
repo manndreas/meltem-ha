@@ -338,6 +338,41 @@ export const CARD_METAS: readonly CardMeta[] = [
     cardSize: 5,
     gridOptions: { columns: "full", rows: "auto" },
   },
+  {
+    tagName: "meltem-health-maintenance-card",
+    card: {
+      type: "meltem-health-maintenance-card",
+      name: "Meltem Maintenance & System Health",
+      description:
+        "Filter replacement countdown sorted by urgency, gateway Modbus link telemetry, expandable per-unit read-group and command health, and opt-in cumulative diagnostics with inline-confirmed reset.",
+      preview: true,
+      documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
+    },
+    stubConfig: () => ({
+      type: "custom:meltem-health-maintenance-card",
+      show_header: true,
+    }),
+    configForm: () => ({
+      schema: [
+        { name: "show_header", selector: { boolean: {} } },
+        { name: "default_expand_diagnostics", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        _localizedLabel(
+          schema.name,
+          {
+            show_header: "Show card header",
+            default_expand_diagnostics: "Expand cumulative diagnostics by default",
+          },
+          {
+            show_header: "Kartenkopf anzeigen",
+            default_expand_diagnostics: "Kumulative Diagnosezähler standardmäßig aufklappen",
+          },
+        ),
+    }),
+    cardSize: 6,
+    gridOptions: { columns: "full", rows: "auto" },
+  },
 ];
 
 /** Look up `tagName` in `metas`; throws loudly on drift or typos. */

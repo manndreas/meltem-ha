@@ -57,3 +57,37 @@ set_cross_ventilation:
       default: true
       selector:
         boolean:
+
+export_dashboard_config:
+  fields:
+    format:
+      required: false
+      default: yaml
+      selector:
+        select:
+          options:
+            - yaml
+            - json
+    language:
+      required: false
+      selector:
+        select:
+          options:
+            - en
+            - de
+          translation_key: dashboard_export_language
+    view:
+      required: false
+      selector:
+        select:
+          options:
+            - overview
+            - cross-ventilation
+            - climate
+            - maintenance
+            - room
+          translation_key: dashboard_export_view
+    unit:
+      required: false
+      selector:
+        text:

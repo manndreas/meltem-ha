@@ -12,9 +12,15 @@ from ..models import RoomConfig
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
-from .const import CLIMATE_VIEW_PATH, CROSS_VENTILATION_VIEW_PATH, OVERVIEW_VIEW_PATH
+from .const import (
+    CLIMATE_VIEW_PATH,
+    CROSS_VENTILATION_VIEW_PATH,
+    MAINTENANCE_VIEW_PATH,
+    OVERVIEW_VIEW_PATH,
+)
 from .widgets import (
     has_enabled_external_input_entities,
+    resolve_gateway_entity_ids,
     resolve_loaded_coordinator,
     resolve_room,
     resolve_unit_entity_ids,
@@ -148,6 +154,55 @@ def _unit_settings_section(room: RoomConfig) -> dict[str, Any]:
     return {
         "type": "grid",
         "cards": [_unit_settings_card_config(room)],
+    }
+
+
+def _maintenance_card_config() -> dict[str, Any]:
+    return {
+        "type": "custom:meltem-health-maintenance-card",
+        "show_header": True,
+        "grid_options": {"columns": "full", "rows": "auto"},
+    }
+
+
+def _maintenance_section(*, column_span: int | None = None) -> dict[str, Any]:
+    section: dict[str, Any] = {
+        "type": "grid",
+        "cards": [_maintenance_card_config()],
+    }
+    if column_span is not None and column_span > 1:
+        section["column_span"] = column_span
+    return section
+
+
+_MAINTENANCE_LOGBOOK_ROOM_KEYS: tuple[str, ...] = (
+    "connectivity",
+    "error_status",
+    "filter_change_due",
+    "data_health",
+)
+
+
+def _maintenance_logbook_card_config(
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+) -> dict[str, Any] | None:
+    tracked: list[str] = []
+    gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id)
+    if (gw_conn := gw_entities.get("gateway_connectivity")) is not None:
+        tracked.append(gw_conn)
+    for room in coordinator.rooms:
+        room_entities = resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
+        for key in _MAINTENANCE_LOGBOOK_ROOM_KEYS:
+            if (entity_id := room_entities.get(key)) is not None:
+                tracked.append(entity_id)
+    if not tracked:
+        return None
+    return {
+        "type": "logbook",
+        "hours_to_show": 24,
+        "entities": tracked,
+        "grid_options": {"columns": "full", "rows": "auto"},
     }
 
 
@@ -334,6 +389,32 @@ def _climate_view(
     }
 
 
+def _maintenance_view(
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator | None,
+    lang: str,
+) -> dict[str, Any]:
+    if coordinator is None or not coordinator.rooms:
+        sections = [_empty_section(lang)]
+    else:
+        logbook_card = _maintenance_logbook_card_config(hass, coordinator)
+        if logbook_card is not None:
+            sections = [
+                _maintenance_section(),
+                {"type": "grid", "cards": [logbook_card]},
+            ]
+        else:
+            sections = [_maintenance_section(column_span=2)]
+    return {
+        "title": t(lang, "dashboard.view_maintenance"),
+        "path": MAINTENANCE_VIEW_PATH,
+        "icon": "mdi:wrench-cog",
+        "type": "sections",
+        "max_columns": 2,
+        "sections": sections,
+    }
+
+
 def _room_subview(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
@@ -390,6 +471,7 @@ def build_dashboard_config(
             views.append(_cross_ventilation_view(coordinator, lang))
         if any(room.profile in HUMIDITY_PROFILES for room in coordinator.rooms):
             views.append(_climate_view(coordinator, lang))
+        views.append(_maintenance_view(hass, coordinator, lang))
         views.extend(_room_subview(hass, coordinator, room) for room in coordinator.rooms)
     return {
         "title": t(lang, "dashboard.title"),
@@ -412,6 +494,8 @@ def build_view_config(
         return _cross_ventilation_view(coordinator, lang)
     if view == CLIMATE_VIEW_PATH:
         return _climate_view(coordinator, lang)
+    if view == MAINTENANCE_VIEW_PATH:
+        return _maintenance_view(hass, coordinator, lang)
     if view == "room" and coordinator is not None:
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:
@@ -453,6 +537,8 @@ def build_section_config(
         if room is not None:
             return _unit_settings_section(room)
         return _empty_section(lang)
+    if section == "maintenance":
+        return _maintenance_section()
     if section == "room":
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:

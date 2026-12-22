@@ -11,6 +11,7 @@ from typing import Literal, NotRequired, TypedDict
 
 type AlertSeverity = Literal["error", "warning", "info"]
 type ClimateChartScope = Literal["room", "house"]
+type ConnectionKind = Literal["serial", "rtu_over_tcp", "modbus_tcp"]
 type LevelSourceKind = Literal["pending", "target", "measured"]
 type WriteStatusKind = Literal[
     "pending",
@@ -269,4 +270,122 @@ class UnitSettingsPayload(TypedDict):
     co2_settings: list[SettingFieldPayload]
     external_input_enabled: bool
     external_input_settings: list[SettingFieldPayload]
+    labels: NotRequired[dict[str, str]]
+
+
+class MaintenanceFilterItemPayload(TypedDict):
+    """Filter maintenance status for one unit, sorted by urgency."""
+
+    unit_key: str
+    name: str
+    profile_label: str
+    available: bool
+    filter_change_due: bool | None
+    days_until_filter_change: int | None
+    operating_hours: int | None
+    fan_motor_hours: int | None
+    filter_entity_id: str | None
+    days_entity_id: str | None
+    operating_hours_entity_id: str | None
+    fan_motor_hours_entity_id: str | None
+    navigation_path: str
+
+
+class MaintenanceReadGroupPayload(TypedDict):
+    """Per-group read health summary with redacted error details."""
+
+    group: str
+    stale: bool | None
+    consecutive_failures: int
+    last_successful_read: str | None
+    last_attempt: str | None
+    last_error: str | None
+
+
+class MaintenanceWriteItemPayload(TypedDict):
+    """Recent write confirmation outcome for one room write key."""
+
+    write_key: str
+    status: WriteStatusKind
+    last_error: str | None
+    completed_at: str | None
+
+
+class MaintenanceUnitHealthPayload(TypedDict):
+    """Reachability, read-group health, write outcomes, and opt-in RF details for one unit."""
+
+    key: str
+    name: str
+    profile: str
+    profile_label: str
+    slave: int
+    device_id: str | None
+    device_url: str | None
+    navigation_path: str
+    available: bool
+    connectivity: bool | None
+    data_health_stale: bool | None
+    last_successful_update: str | None
+    last_room_error: str | None
+    last_room_error_at: str | None
+    rf_signal_strength: int | None
+    rf_last_seen_age_seconds: int | None
+    rf_comm_status: bool | None
+    device_fault: bool | None
+    value_error_status: bool | None
+    read_groups: list[MaintenanceReadGroupPayload]
+    recent_writes: list[MaintenanceWriteItemPayload]
+    entities: dict[str, str]
+
+
+class MaintenanceGatewayPayload(TypedDict):
+    """In-memory gateway transport, link, and strictly opt-in diagnostic metrics."""
+
+    connected: bool | None
+    connection_type: ConnectionKind
+    configured_unit_count: int
+    available_unit_count: int
+    reported_device_count: int | None
+    mean_response_time_ms: float | None
+    request_success_rate: float | None
+    request_sample_count: int
+    last_answer_iso: str | None
+    consecutive_timeouts: int
+    link_recycles: int
+    backoff_seconds: float | None
+    last_job_error: str | None
+    uptime_days: float | None
+    rf_load_current_hour: float | None
+    rf_messages_current_hour: int | None
+    device_url: str | None
+    entities: dict[str, str]
+
+
+class MaintenanceCumulativeCountersPayload(TypedDict):
+    """Strictly opt-in persisted cumulative communication counters and reset handle."""
+
+    any_enabled: bool
+    period_started_at: str | None
+    modbus_attempts_total: int | None
+    modbus_failures_total: int | None
+    link_recycles_total: int | None
+    failed_read_groups_total: int | None
+    write_issues_total: int | None
+    reset_button_entity_id: str | None
+    entities: dict[str, str]
+
+
+class MaintenanceOverviewPayload(TypedDict):
+    """Filter maintenance, gateway diagnostics, and unit health cockpit payload."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    gateway: MaintenanceGatewayPayload | None
+    filters: list[MaintenanceFilterItemPayload]
+    units: list[MaintenanceUnitHealthPayload]
+    cumulative: MaintenanceCumulativeCountersPayload
+    integration_url: str
+    repairs_url: str
     labels: NotRequired[dict[str, str]]

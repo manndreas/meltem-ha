@@ -1102,6 +1102,53 @@ removes the new-unit issue, and `MissingSensorIssues.restore` deletes
 missing-sensor issues of units or sensors that are no longer configured and
 takes over the active ones until a reading decides about them.
 
+## Built-in Lovelace dashboard and custom cards
+
+The integration ships a self-contained **Thin-JS / Fat-Python** Lovelace
+frontend (`custom_components/meltem_ventilation/frontend/` + `frontend/`),
+requiring no external HACS frontend resources:
+
+- **Strict Modbus-bus protection:** Every WebSocket payload builder in
+  `frontend/widgets.py` and every dashboard/export builder in
+  `frontend/dashboard.py` reads strictly from in-memory coordinator state
+  (`safe_data`, `rooms`, `write_confirmations`, `transport_diagnostics()`,
+  `cumulative_diagnostics`) and Home Assistant registries. Builders never issue
+  Modbus requests and never enable disabled-by-default on-demand entities
+  (`gateway_uptime`, `gateway_rf_*`, `external_input_*`, `operating_hours`,
+  `fan_motor_hours`, `rf_*`, cumulative counters, or thermal power/energy).
+  Those values appear automatically only while the corresponding entity is
+  enabled in Home Assistant.
+- **Typed wire contracts & coalesced push updates:** `frontend/schemas.py`
+  (`TypedDict`) is compiled into `frontend/src/generated/ws_types.ts` by
+  `tools/generate_ws_types.py` (`make ws-types`). `frontend/subscriptions.py`
+  coalesces coordinator room, overlay, write-confirmation, and diagnostic
+  signals over a 50 ms window, deduplicates semantic payloads with Blake2b
+  (ignoring volatile `server_now_utc`), and omits unchanged static `labels`
+  after the initial push.
+- **Code-splitting & Card Picker metadata:** `frontend/build.mjs` compiles
+  TypeScript + Lit into a tiny uncached strategy/lazy-shell entry bundle
+  (`meltem-ventilation-strategy.js`, ~5 KB, loaded with `?v=<manifest.version>`)
+  and content-hashed immutable chunks under `bundle/chunks/` for all 7 custom
+  cards (`meltem-room-card`, `meltem-house-control-card`,
+  `meltem-cross-ventilation-card`, `meltem-heat-recovery-card`,
+  `meltem-climate-chart-card`, `meltem-unit-settings-card`,
+  `meltem-health-maintenance-card`).
+- **Live sidebar toggle & editable export:** `CONF_SHOW_SIDEBAR_DASHBOARD`
+  (`options_flow.py`, default `True`) synchronizes the `/meltem-ventilation`
+  panel live (`async_sync_sidebar_dashboard`) without triggering a config-entry
+  reload or interrupting Modbus polling. `meltem_ventilation.export_dashboard_config`
+  (`SupportsResponse.ONLY`) exports the generated dashboard or any single view
+  as editable YAML or JSON.
+- **Bilingual (`en` / `de`) parity & verification:** Integration translations
+  (`strings.json`, `translations/{en,de}.json`) and card catalogs
+  (`locale/{en,de}.json` → `frontend/src/generated/card_i18n.ts`) are kept in
+  strict key and placeholder parity by `tools/sync_translations.py`
+  (`make i18n-check`). Frontend checks (`make js-check` and `make test-browser`)
+  run Biome, `tsc --noEmit`, esbuild, Vitest (`>= 95 %` statements / `>= 88 %`
+  branches), and real Chromium layout/overflow tests at `360px` and desktop
+  widths in Light and Dark themes. Visual and accessibility standards live in
+  [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md).
+
 ## USB discovery
 
 The current USB matcher is based on real hardware observations:

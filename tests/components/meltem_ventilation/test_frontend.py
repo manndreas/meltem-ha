@@ -34,6 +34,7 @@ from custom_components.meltem_ventilation.frontend import (
     build_cross_ventilation_response,
     build_dashboard_config,
     build_house_overview_response,
+    build_maintenance_overview_response,
     build_room_overview_response,
     build_section_config,
     build_unit_settings_response,
@@ -44,14 +45,17 @@ from custom_components.meltem_ventilation.frontend.const import (
     CROSS_VENTILATION_VIEW_PATH,
     DASHBOARD_URL_PATH,
     FRONTEND_STATIC_URL,
+    MAINTENANCE_VIEW_PATH,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_MAINTENANCE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
     WS_TYPE_UNIT_SETTINGS,
@@ -606,7 +610,10 @@ class TestSubscriptionsAndWebSockets:
         assert full_dash["views"][2]["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-climate-chart-card"
         )
-        assert len(full_dash["views"]) == 6  # overview + cross-vent + climate + 3 room subviews
+        assert full_dash["views"][3]["path"] == MAINTENANCE_VIEW_PATH
+        assert (
+            len(full_dash["views"]) == 7
+        )  # overview + cross-vent + climate + maintenance + 3 rooms
         room_view = build_view_config(hass, view="room", unit="slave_2")
         assert room_view["subview"] is True
         assert room_view["path"] == "room-slave-2"
@@ -1215,6 +1222,323 @@ class TestSubscriptionsAndWebSockets:
         )
         assert 14 in conn.subscriptions
         conn.subscriptions[14]()
+
+    async def test_phase5_maintenance_overview_and_dashboard(self, hass: HomeAssistant) -> None:
+        from homeassistant.helpers.dispatcher import async_dispatcher_connect
+        from homeassistant.util import dt as dt_util
+
+        from custom_components.meltem_ventilation.const import (
+            CONF_CONNECTION_TYPE,
+            CONF_HOST,
+            CONF_NETWORK_PORT,
+            CONNECTION_MODBUS_TCP,
+            CONNECTION_RTU_OVER_TCP,
+        )
+        from custom_components.meltem_ventilation.cumulative_diagnostics import (
+            CumulativeDiagnostics,
+        )
+        from custom_components.meltem_ventilation.frontend.const import SIGNAL_FRONTEND_UPDATE
+        from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
+        from custom_components.meltem_ventilation.models import (
+            GatewayRfStatistics,
+            RoomReadError,
+        )
+
+        # Unloaded integration returns found=False and empty maintenance view cleanly.
+        unloaded = build_maintenance_overview_response(hass, language="de")
+        assert unloaded["found"] is False
+        assert unloaded["gateway"] is None
+        assert unloaded["cumulative"]["any_enabled"] is False
+        assert (
+            build_view_config(hass, view=MAINTENANCE_VIEW_PATH)["sections"][0]["cards"][0]["type"]
+            == "markdown"
+        )
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        port_path = "/dev/serial/by-id/usb-meltem"
+        stale_health = ReadHealth(
+            last_attempt=ts,
+            last_successful_read=None,
+            consecutive_failures=3,
+            last_error=f"Timeout on {port_path} R00A002",
+            last_error_timed_out=False,
+        )
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_f", slave=3)
+        hall = RoomConfig(key="slave_4", name="Hall", profile="ii_plain", slave=4)
+
+        living_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            days_until_filter_change=140,
+            filter_change_due=False,
+            operating_hours=1200,
+            fan_motor_hours=1100,
+            rf_signal_strength=-43,
+            rf_last_seen_age_seconds=12,
+            rf_comm_status=False,
+            device_fault=False,
+            value_error_status=False,
+        )
+        for grp in (
+            "flow",
+            "status",
+            "filter",
+            "hours",
+            "fan_hours",
+            "rf_last_seen",
+            "rf_signal",
+            "device_fault",
+            "value_error",
+        ):
+            living_state = living_state.with_read_health(grp, fresh)
+
+        bath_state = (
+            RoomState(
+                supply_air_flow=30,
+                extract_air_flow=30,
+                days_until_filter_change=0,
+                filter_change_due=True,
+            )
+            .with_read_health("flow", fresh)
+            .with_read_health("filter", fresh)
+            .with_read_health("temperature", stale_health)
+        )
+
+        hall_state = RoomState(supply_air_flow=20, extract_air_flow=20).with_read_health(
+            "flow", fresh
+        )
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, bath, hall],
+            states={"slave_2": living_state, "slave_3": bath_state, "slave_4": hall_state},
+            transport_diag={
+                "seconds_since_any_answer": 3.0,
+                "last_answer_timestamp": ts.timestamp(),
+                "mean_response_time_ms": 44.6,
+                "request_success_rate": 98.7,
+                "request_sample_count": 50,
+                "consecutive_timeouts": 1,
+                "link_recycles": 2,
+            },
+        )
+        coord._last_job_error = MeltemModbusError(f"Lost {port_path} R00A002")  # noqa: SLF001
+        coord._backoff_seconds = 15.0  # noqa: SLF001
+        coord.room_runtime("slave_3").last_read_error = RoomReadError(
+            f"Error on {port_path} R00A003", ts
+        )
+        coord.write_confirmations.record_pending(
+            "slave_3", "airflow_levels", (30, 30), baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_3", "airflow_levels", "failed", error=f"Port {port_path} busy"
+        )
+        coord.write_confirmations.record_pending("slave_3", "preset_mode", "low", baseline=fresh)
+        coord.write_confirmations.set_status(
+            "slave_3", "preset_mode", "confirmed", actual_value="low"
+        )
+
+        # Populate optional gateway caches; disabled-by-default ones must stay hidden until enabled.
+        coord.optional_gateway_reads["connected_devices"].store_value(3)
+        coord.optional_gateway_reads["uptime"].store_value(86_400 * 10)
+        coord.optional_gateway_reads["rf_statistics"].store_value(
+            GatewayRfStatistics(25, 19, 0.35, 0.22)
+        )
+        cum = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
+        cum.record_request("success")
+        cum.record_request("no_answer")
+        coord.cumulative_diagnostics = cum
+
+        # Before enabling optional entities: opt-in gateway, unit, and cumulative metrics stay None.
+        maint_default = build_maintenance_overview_response(hass, language="en")
+        assert maint_default["found"] is True
+        assert maint_default["gateway"] is not None
+        gw_default = maint_default["gateway"]
+        assert gw_default["connected"] is True
+        assert gw_default["connection_type"] == "serial"
+        assert gw_default["mean_response_time_ms"] == 44.6
+        assert gw_default["request_success_rate"] == 98.7
+        assert gw_default["backoff_seconds"] == 15.0
+        assert gw_default["last_job_error"] is not None
+        assert port_path not in gw_default["last_job_error"]
+        assert "R00A002" not in gw_default["last_job_error"]
+        assert gw_default["uptime_days"] is None
+        assert gw_default["rf_load_current_hour"] is None
+        assert gw_default["rf_messages_current_hour"] is None
+        assert gw_default["reported_device_count"] is None
+        assert maint_default["cumulative"]["any_enabled"] is False
+        assert maint_default["cumulative"]["modbus_attempts_total"] is None
+
+        # Filters are sorted by urgency: due (Bath) -> days (Living 140) -> unknown (Hall).
+        assert [f["unit_key"] for f in maint_default["filters"]] == [
+            "slave_3",
+            "slave_2",
+            "slave_4",
+        ]
+        assert maint_default["filters"][1]["operating_hours"] is None
+        assert maint_default["units"][0]["rf_signal_strength"] is None
+        # Redaction applies to room errors, read-group errors, and write errors.
+        bath_unit = next(u for u in maint_default["units"] if u["key"] == "slave_3")
+        assert bath_unit["last_room_error"] is not None
+        assert port_path not in bath_unit["last_room_error"]
+        assert "R00A003" not in bath_unit["last_room_error"]
+        assert [w["status"] for w in bath_unit["recent_writes"]] == ["failed", "confirmed"]
+        assert bath_unit["recent_writes"][0]["last_error"] is not None
+        assert port_path not in bath_unit["recent_writes"][0]["last_error"]
+
+        # Without logbook entities registered, maintenance view spans 2 columns cleanly.
+        with (
+            patch(
+                "custom_components.meltem_ventilation.frontend.dashboard.resolve_gateway_entity_ids",
+                return_value={},
+            ),
+            patch(
+                "custom_components.meltem_ventilation.frontend.dashboard.resolve_unit_entity_ids",
+                return_value={},
+            ),
+        ):
+            no_logbook_view = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
+            assert len(no_logbook_view["sections"]) == 1
+            assert no_logbook_view["sections"][0]["column_span"] == 2
+
+        # Enable optional gateway, unit, and cumulative entities in registry -> now surfaced.
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        gw_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        living_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        assert gw_dev is not None and living_dev is not None
+
+        for key in (
+            "gateway_connected_devices",
+            "gateway_uptime",
+            "gateway_rf_load_current_hour",
+            "gateway_rf_messages_current_hour",
+            "gateway_modbus_attempts_total",
+            "gateway_modbus_failures_total",
+            "gateway_link_recycles_total",
+            "gateway_failed_read_groups_total",
+            "gateway_write_issues_total",
+        ):
+            ent_reg.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_{key}",
+                config_entry=entry,
+                device_id=gw_dev.id,
+            )
+        ent_reg.async_get_or_create(
+            "button",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_gateway_reset_diagnostics",
+            config_entry=entry,
+            device_id=gw_dev.id,
+        )
+        for domain_name, key in (
+            ("sensor", "operating_hours"),
+            ("sensor", "fan_motor_hours"),
+            ("sensor", "rf_signal_strength"),
+            ("sensor", "rf_last_seen_age_seconds"),
+            ("binary_sensor", "rf_comm_status"),
+            ("binary_sensor", "device_fault"),
+            ("binary_sensor", "value_error_status"),
+            ("binary_sensor", "connectivity"),
+        ):
+            ent_reg.async_get_or_create(
+                domain_name,
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=living_dev.id,
+            )
+
+        maint_opt = build_maintenance_overview_response(hass, language="de")
+        assert maint_opt["gateway"] is not None
+        assert maint_opt["gateway"]["reported_device_count"] == 3
+        assert maint_opt["gateway"]["uptime_days"] == 10.0
+        assert maint_opt["gateway"]["rf_load_current_hour"] == 0.35
+        assert maint_opt["gateway"]["rf_messages_current_hour"] == 25
+        assert maint_opt["cumulative"]["any_enabled"] is True
+        assert maint_opt["cumulative"]["modbus_attempts_total"] == 2
+        assert maint_opt["cumulative"]["modbus_failures_total"] == 1
+        assert maint_opt["cumulative"]["reset_button_entity_id"] is not None
+        living_filter = next(f for f in maint_opt["filters"] if f["unit_key"] == "slave_2")
+        assert living_filter["operating_hours"] == 1200
+        assert living_filter["fan_motor_hours"] == 1100
+        living_unit = next(u for u in maint_opt["units"] if u["key"] == "slave_2")
+        assert living_unit["rf_signal_strength"] == -43
+        assert living_unit["rf_last_seen_age_seconds"] == 12
+        assert living_unit["rf_comm_status"] is False
+        assert living_unit["device_fault"] is False
+        assert living_unit["value_error_status"] is False
+
+        # Resetting cumulative counters broadcasts a diagnostics update signal for WS cards.
+        topics: list[str] = []
+        unsub = async_dispatcher_connect(
+            hass,
+            SIGNAL_FRONTEND_UPDATE,
+            lambda _eid, _rk, topic: topics.append(topic),
+        )
+        await coord.async_reset_cumulative_diagnostics()
+        await hass.async_block_till_done()
+        unsub()
+        assert "diagnostics" in topics
+        assert build_maintenance_overview_response(hass)["cumulative"]["modbus_attempts_total"] == 0
+
+        # Connection type mapping covers RTU-over-TCP and Modbus TCP.
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                CONF_HOST: "192.0.2.10",
+                CONF_NETWORK_PORT: 5020,
+            },
+        )
+        gw_rtu = build_maintenance_overview_response(hass)["gateway"]
+        assert gw_rtu is not None and gw_rtu["connection_type"] == "rtu_over_tcp"
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: "192.0.2.10",
+                CONF_NETWORK_PORT: 502,
+            },
+        )
+        gw_tcp = build_maintenance_overview_response(hass)["gateway"]
+        assert gw_tcp is not None and gw_tcp["connection_type"] == "modbus_tcp"
+
+        # Dashboard config, view, and section builders include Maintenance & System.
+        full_dash = build_dashboard_config(hass, language="en")
+        view_paths = [v["path"] for v in full_dash["views"]]
+        assert MAINTENANCE_VIEW_PATH in view_paths
+        maint_view = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
+        assert maint_view["path"] == MAINTENANCE_VIEW_PATH
+        assert maint_view["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-health-maintenance-card"
+        )
+        assert maint_view["sections"][1]["cards"][0]["type"] == "logbook"
+        assert build_section_config(hass, section="maintenance")["cards"][0]["type"] == (
+            "custom:meltem-health-maintenance-card"
+        )
+
+        # WS commands for maintenance_overview + subscribe_maintenance_overview.
+        register_ws_commands(hass)
+        ws_handlers = hass.data["websocket_api"]
+        conn = _FakeWsConnection()
+        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+            hass,
+            conn,
+            {"id": 15, "type": WS_TYPE_MAINTENANCE_OVERVIEW},
+        )
+        assert conn.results[-1][1]["found"] is True
+        ws_handlers[WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW][0](
+            hass,
+            conn,
+            {"id": 16, "type": WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW},
+        )
+        assert 16 in conn.subscriptions
+        conn.subscriptions[16]()
 
 
 class TestFrontendCodegenTools:

@@ -191,6 +191,8 @@ const _LOADERS: Readonly<Record<string, () => Promise<CustomElementConstructor>>
     (await import("./climate_chart/climate-chart-card.ts")).MeltemClimateChartCard,
   "meltem-unit-settings-card": async () =>
     (await import("./unit_settings/unit-settings-card.ts")).MeltemUnitSettingsCard,
+  "meltem-health-maintenance-card": async () =>
+    (await import("./maintenance/maintenance-card.ts")).MeltemHealthMaintenanceCard,
 };
 
 export function registerAllLazyCards(): void {

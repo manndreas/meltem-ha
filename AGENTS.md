@@ -26,7 +26,7 @@
 - `custom_components/meltem_ventilation/config_flow.py`: setup, USB discovery, reconfigure (serial or network connection); `options_flow.py`: request rate, dashboard settings, and unit rescans; `subentry_flow.py`: add a unit, change its profile; `flow_helpers.py`: their shared gateway-backed discovery, probes, and profile form
 - `custom_components/meltem_ventilation/migration.py`: config entry migrations from older schemas
 - `custom_components/meltem_ventilation/fan.py`: the two directional airflow controls, the primary control path
-- `custom_components/meltem_ventilation/services.py`, `services.yaml`: `set_airflow` (native m³/h) and `set_cross_ventilation` actions
+- `custom_components/meltem_ventilation/services.py`, `services.yaml`: `set_airflow` (native m³/h), `set_cross_ventilation`, and `export_dashboard_config` (YAML/JSON response) actions
 - `custom_components/meltem_ventilation/number.py`: per-series humidity/CO2 thresholds and optional external-input settings
 - `custom_components/meltem_ventilation/strings.json`: English entity/config strings
 - `custom_components/meltem_ventilation/translations/`: localized entity/config strings (`en`, `de`)
