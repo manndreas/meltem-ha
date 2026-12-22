@@ -140,6 +140,8 @@ celerybeat.pid
 .envrc
 .venv
 .venv-screenshots
+node_modules/
+.pyright/
 env/
 venv/
 ENV/

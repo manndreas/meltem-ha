@@ -550,10 +550,14 @@ class TestPurposeSpecificAutomation:
 # ---------------------------------------------------------------------------
 
 
-_LANGUAGES = ["en", "de", "es", "fr", "it", "pl", "pt", "tr", "uk", "ar"]
+_LANGUAGES = ["en", "de"]
 
 
 class TestTranslations:
+    def test_only_en_and_de_translations_exist(self) -> None:
+        actual = sorted(p.stem for p in (_COMPONENT_DIR / "translations").glob("*.json"))
+        assert actual == sorted(_LANGUAGES)
+
     def test_en_json_matches_strings_json_verbatim(self) -> None:
         # HA core does not compile strings.json for custom integrations, so en.json must match.
         assert _load_json(_COMPONENT_DIR / "translations" / "en.json") == _load_json(_STRINGS)

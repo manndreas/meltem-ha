@@ -23,13 +23,16 @@
 - `custom_components/meltem_ventilation/entity.py`: shared entity base classes and `room_has_entity`, the single rule for which entities a unit has
 - `custom_components/meltem_ventilation/environment.py`, `thermal_energy.py`: derived absolute humidity, dehumidification readiness, heat recovery/loss power, and cumulative `kWh` `RestoreSensor` integrators
 - `custom_components/meltem_ventilation/gateway_connection.py`: serial, RTU-over-TCP, and Modbus TCP/MBAP connection models and link parameters
-- `custom_components/meltem_ventilation/config_flow.py`: setup, USB discovery, reconfigure (serial or network connection); `options_flow.py`: request rate and unit rescans; `subentry_flow.py`: add a unit, change its profile; `flow_helpers.py`: their shared gateway-backed discovery, probes, and profile form
+- `custom_components/meltem_ventilation/config_flow.py`: setup, USB discovery, reconfigure (serial or network connection); `options_flow.py`: request rate, dashboard settings, and unit rescans; `subentry_flow.py`: add a unit, change its profile; `flow_helpers.py`: their shared gateway-backed discovery, probes, and profile form
 - `custom_components/meltem_ventilation/migration.py`: config entry migrations from older schemas
 - `custom_components/meltem_ventilation/fan.py`: the two directional airflow controls, the primary control path
 - `custom_components/meltem_ventilation/services.py`, `services.yaml`: `set_airflow` (native m³/h) and `set_cross_ventilation` actions
 - `custom_components/meltem_ventilation/number.py`: per-series humidity/CO2 thresholds and optional external-input settings
 - `custom_components/meltem_ventilation/strings.json`: English entity/config strings
-- `custom_components/meltem_ventilation/translations/`: localized entity/config strings (`en`, `de`, `es`, `fr`, `it`, `pl`, `pt`, `tr`, `uk`, `ar`)
+- `custom_components/meltem_ventilation/translations/`: localized entity/config strings (`en`, `de`)
+- `custom_components/meltem_ventilation/i18n.py`, `locale/{en,de}.json`: zero-dependency runtime localization for dashboard headings and frontend cards (synced into `frontend/src/generated/card_i18n.ts`)
+- `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/`: TypeScript + Lit Lovelace strategies, design system, and custom cards compiled via `esbuild` into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python Lovelace builders (`dashboard.py`), sidebar panel (`panel.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), and coalesced push subscriptions (`subscriptions.py`)
+- `docs/dev/UI_STYLE_GUIDE.md`: Home Assistant–first visual, accessibility, and Modbus-safe UX guide for all custom cards and dashboard views
 - `tools/`: scripts for a live gateway, run as modules from the repository root (`python -m tools.<name>`); their link settings are in `tools/_link.py`
 - `docs/`: user-facing integration and automation documentation
 - `docs/dev/reference/`: manufacturer reference extracted from the original Meltem documents (originals in gitignored `docs/meltem/`)
@@ -57,7 +60,7 @@
 ## Validation
 
 - Tests need Python 3.14; see `CONTRIBUTING.md` for the setup and the Windows workarounds
-- Run everything CI runs with `make check`. Run tests with `pytest -n auto --dist worksteal`, lint with `ruff check custom_components tests tools`, and type-check with `mypy`; CI runs all three, the tests as `pytest -n auto --dist worksteal --cov --cov-report=term` with the coverage threshold from `pyproject.toml`, plus `ruff format --check`, Pyright on `custom_components`, `tests` and `tools`, Markdownlint, hassfest, and the HACS validation, gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
+- Run everything CI runs with `make check`. Run tests with `pytest -n auto --dist worksteal`, lint with `ruff check custom_components tests tools`, type-check with `mypy`, and check the TypeScript + Lit frontend with `make js-check` and `make test-browser`; CI runs all of these plus `ruff format --check`, Pyright on `custom_components`, `tests` and `tools`, Markdownlint, hassfest, and HACS validation, gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
 - Focused runs are usually enough while iterating, for example:
   - `pytest tests/components/meltem_ventilation/test_modbus_client.py`
   - `pytest tests/components/meltem_ventilation/test_transport.py`

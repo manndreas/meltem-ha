@@ -1,6 +1,13 @@
 {
   "domain": "meltem_ventilation",
   "name": "Meltem Modbus",
+  "after_dependencies": [
+    "frontend",
+    "http",
+    "lovelace",
+    "recorder",
+    "websocket_api"
+  ],
   "categories": [
     "climate.fans_ventilation"
   ],

@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Built-in Lovelace sidebar dashboard foundation:** Automatically registers a
+  live **Meltem** (`mdi:air-filter`) dashboard in the Home Assistant sidebar
+  (with a new **Dashboard settings** toggle under **Configure** that applies
+  immediately without reloading the Modbus connection), backed by typed
+  WebSocket push subscriptions and Lovelace `custom:meltem-ventilation`
+  dashboard, view, and section strategies.
 - **Airflow coupling switch:** Added a per-unit **Link supply and extract air**
   switch (off by default for backwards compatibility, restored across restarts).
   When enabled, adjusting or toggling either **Supply air** or **Extract air**
@@ -21,6 +27,9 @@
 
 ### Changed
 
+- **Localization focus (`en` / `de`):** Streamlined translations to English and
+  German (`en`, `de`) across config flows, entities, and the new runtime
+  dashboard/frontend localization catalog, removing unused community locales.
 - **Setup, options, and subentry flows:** Added a local serial port picker with
   custom-value entry, field-specific connection validation errors, an
   experimental label for Modbus TCP (MBAP), `M-WRG-S` profile preselection when

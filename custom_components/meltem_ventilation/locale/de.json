@@ -1,0 +1,56 @@
+{
+  "format": {
+    "decimal_sep": ","
+  },
+  "dashboard": {
+    "title": "Meltem Lüftung",
+    "sidebar_title": "Meltem",
+    "view_overview": "Übersicht",
+    "view_cross_ventilation": "Querlüftung",
+    "view_climate": "Klima & WRG",
+    "view_maintenance": "Wartung & System",
+    "section_house": "Gesamtlüftung",
+    "section_rooms": "Lüftungsgeräte",
+    "section_gateway": "Gateway",
+    "empty_title": "Keine Meltem-Geräte eingerichtet",
+    "empty_body": "Richte dein Meltem M-WRG-GW-Gateway und deine Geräte unter Einstellungen → Geräte & Dienste → Meltem Modbus ein."
+  },
+  "alerts": {
+    "gateway_offline_title": "Gateway getrennt",
+    "gateway_offline_detail": "Das Meltem-Gateway hat zuletzt nicht geantwortet.",
+    "unit_offline_title": "{unit} nicht verfügbar",
+    "unit_offline_detail": "Das Lüftungsgerät ist derzeit über das Gateway nicht erreichbar.",
+    "unit_error_title": "{unit}: Gerätefehler",
+    "unit_error_detail": "Das Gerät meldet einen aktiven Fehlerstatus.",
+    "unit_frost_title": "{unit}: Frostschutz aktiv",
+    "unit_frost_detail": "Einseitige Lüftung und Querlüftung sind bei aktivem Frostschutz gesperrt.",
+    "unit_filter_title": "{unit}: Filterwechsel fällig",
+    "unit_filter_detail": "Tausche die Filter des Lüftungsgeräts aus."
+  },
+  "common_ui": {
+    "retry": "Erneut versuchen",
+    "cancel": "Abbrechen",
+    "confirm": "Bestätigen",
+    "save": "Speichern",
+    "reset": "Zurücksetzen",
+    "close": "Schließen",
+    "loading": "Wird geladen…",
+    "unavailable": "Nicht verfügbar",
+    "unknown": "Unbekannt",
+    "open_details": "Details öffnen",
+    "no_units": "Keine Meltem-Geräte eingerichtet.",
+    "unit_not_found": "Meltem-Gerät nicht gefunden.",
+    "m3h_unit": "m³/h",
+    "supply": "Zuluft",
+    "extract": "Abluft",
+    "balanced": "Ausgeglichen",
+    "off": "Aus",
+    "on": "Ein",
+    "pending": "Wird gesendet…",
+    "confirmed": "Bestätigt",
+    "mismatch": "Abweichende Rückmeldung",
+    "unconfirmed": "Unbestätigt",
+    "unverifiable": "Bei Intensiv nicht prüfbar",
+    "failed": "Befehl fehlgeschlagen"
+  }
+}

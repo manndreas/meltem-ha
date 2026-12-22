@@ -56,6 +56,7 @@ from .const import (
 )
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .diagnostics import connection_secret, redact_error
+from .frontend.subscriptions import async_notify_frontend_update
 from .gateway_reads import OnDemandReads, OptionalGatewayRead
 from .levels import (
     LevelPair,
@@ -181,9 +182,16 @@ class _JobRunResult:
 class _SharedTimerListeners:
     """Share one periodic Home Assistant timer across registered callbacks."""
 
-    def __init__(self, hass: HomeAssistant, interval: timedelta) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        interval: timedelta,
+        *,
+        on_tick: CALLBACK_TYPE | None = None,
+    ) -> None:
         self._hass = hass
         self._interval = interval
+        self._on_tick = on_tick
         self._listeners: dict[object, CALLBACK_TYPE] = {}
         self._remove_timer: CALLBACK_TYPE | None = None
 
@@ -212,6 +220,8 @@ class _SharedTimerListeners:
     def _refresh(self, _now: datetime) -> None:
         for update_callback in tuple(self._listeners.values()):
             update_callback()
+        if self._on_tick is not None:
+            self._on_tick()
 
 
 class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
@@ -315,7 +325,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         )
         # Units whose entities the next listener update concerns; ``None`` means all.
         self._updated_rooms: frozenset[str] | None = None
-        self._diagnostic_timers = _SharedTimerListeners(hass, LOCAL_DIAGNOSTIC_REFRESH_INTERVAL)
+        self._diagnostic_timers = _SharedTimerListeners(
+            hass,
+            LOCAL_DIAGNOSTIC_REFRESH_INTERVAL,
+            on_tick=self._notify_frontend_diagnostics,
+        )
         self._cumulative_diagnostic_timers = _SharedTimerListeners(
             hass, CUMULATIVE_DIAGNOSTIC_REFRESH_INTERVAL
         )
@@ -330,11 +344,27 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         return self._updated_rooms is None or room_key in self._updated_rooms
 
     @callback
+    def _notify_frontend_diagnostics(self) -> None:
+        async_notify_frontend_update(self.hass, entry_id=self._entry_id, topic="diagnostics")
+
+    @callback
     def async_update_listeners(self) -> None:
+        updated_rooms = self._updated_rooms
         try:
             super().async_update_listeners()
         finally:
             self._updated_rooms = None
+        room_key = (
+            next(iter(updated_rooms))
+            if updated_rooms is not None and len(updated_rooms) == 1
+            else None
+        )
+        async_notify_frontend_update(
+            self.hass,
+            entry_id=self._entry_id,
+            room_key=room_key,
+            topic="room",
+        )
 
     def _limit_next_update_to(self, room_keys: Iterable[str]) -> None:
         """Let the next listener update skip the entities of every other unit.

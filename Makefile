@@ -5,21 +5,27 @@ MYPY := $(shell if [ -x "$(VENV)/bin/mypy" ]; then echo "$(VENV)/bin/mypy"; else
 PYTEST := $(shell if [ -x "$(VENV)/bin/pytest" ]; then echo "$(VENV)/bin/pytest"; else echo pytest; fi)
 SCREENSHOT_PYTHON ?= .venv-screenshots/bin/python
 
-.PHONY: help check lint hygiene format mypy pyright test docs-lint screenshots
+.PHONY: help check lint hygiene format mypy pyright test frontend-build js-check test-browser ws-types i18n-sync i18n-check docs-lint screenshots
 
 help:
 	@echo "Meltem developer targets:"
-	@echo "  make check        Run the full local CI mirror (lint, hygiene, mypy, pyright, docs-lint, test)"
-	@echo "  make lint         Run ruff format --check and ruff check"
-	@echo "  make hygiene      Run repository hygiene checks (CodeQL workflow and executable bits)"
-	@echo "  make format       Auto-format Python files with ruff"
-	@echo "  make mypy         Run strict mypy type checking"
-	@echo "  make pyright      Run pinned pyright type checking across code, tests, and tools"
-	@echo "  make test         Run pytest in parallel with the coverage gate from pyproject.toml"
-	@echo "  make docs-lint    Run pinned markdownlint-cli2 on all tracked Markdown files"
-	@echo "  make screenshots  Regenerate README and docs screenshots using .venv-screenshots"
+	@echo "  make check           Run the full local CI mirror (lint, hygiene, mypy, pyright, i18n-check, js-check, docs-lint, test)"
+	@echo "  make lint            Run ruff format --check and ruff check"
+	@echo "  make hygiene         Run repository hygiene checks (CodeQL workflow and executable bits)"
+	@echo "  make format          Auto-format Python files with ruff"
+	@echo "  make mypy            Run strict mypy type checking"
+	@echo "  make pyright         Run pinned pyright type checking across code, tests, and tools"
+	@echo "  make test            Run pytest in parallel with the coverage gate from pyproject.toml"
+	@echo "  make frontend-build  Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"
+	@echo "  make js-check        Verify ws_types/card_i18n sync, Biome, tsc, bundle build, JS syntax, and Vitest coverage"
+	@echo "  make test-browser    Run real-Chromium Vitest Browser Mode Lit component tests"
+	@echo "  make ws-types        Regenerate frontend/src/generated/ws_types.ts from frontend/schemas.py"
+	@echo "  make i18n-sync       Sync translations/en.json & card_i18n.ts and validate locale parity"
+	@echo "  make i18n-check      Verify translations, Hassfest rules, locale parity, and card_i18n.ts without writing"
+	@echo "  make docs-lint       Run pinned markdownlint-cli2 on all tracked Markdown files"
+	@echo "  make screenshots     Regenerate README and docs screenshots using .venv-screenshots"
 
-check: lint hygiene mypy pyright docs-lint test
+check: lint hygiene mypy pyright i18n-check js-check docs-lint test
 
 lint:
 	$(RUFF) format --check custom_components tests tools
@@ -41,8 +47,32 @@ pyright:
 test:
 	$(PYTEST) -n auto --dist worksteal --cov --cov-report=term
 
+frontend-build:
+	node frontend/build.mjs
+
+js-check:
+	$(PYTHON) tools/generate_ws_types.py --check
+	$(PYTHON) tools/sync_translations.py --check
+	./node_modules/.bin/biome check
+	./node_modules/.bin/tsc --noEmit
+	node frontend/build.mjs
+	@find custom_components frontend tests tools -maxdepth 6 -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n 1 node --check
+	./node_modules/.bin/vitest run --coverage
+
+test-browser:
+	./node_modules/.bin/vitest run --config vitest.browser.config.ts
+
+ws-types:
+	$(PYTHON) tools/generate_ws_types.py
+
+i18n-sync:
+	$(PYTHON) tools/sync_translations.py
+
+i18n-check:
+	$(PYTHON) tools/sync_translations.py --check
+
 docs-lint:
-	git ls-files -z -- '*.md' | xargs -0 npx --yes markdownlint-cli2@0.24.0
+	git ls-files -z -- '*.md' | xargs -0 ./node_modules/.bin/markdownlint-cli2
 
 screenshots:
 	$(SCREENSHOT_PYTHON) -m tools.capture_screenshots

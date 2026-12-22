@@ -13,13 +13,16 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     ConfigSubentry,
 )
+from homeassistant.helpers.selector import BooleanSelector
 
 from .const import (
     CONF_MAX_REQUESTS_PER_SECOND,
     CONF_PORT,
+    CONF_SHOW_SIDEBAR_DASHBOARD,
     CONF_SLAVE,
     CONF_UNIT_KEY,
     DEFAULT_MAX_REQUESTS_PER_SECOND,
+    DEFAULT_SHOW_SIDEBAR_DASHBOARD,
     DOMAIN,
 )
 from .coordinator import MeltemDataUpdateCoordinator
@@ -73,13 +76,33 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             )
         )
 
-    def _options_payload(self, request_rate: float | None = None) -> dict[str, object]:
+    @property
+    def _show_sidebar_dashboard(self) -> bool:
+        """Return whether the built-in sidebar dashboard is enabled."""
+
+        return bool(
+            self.config_entry.options.get(
+                CONF_SHOW_SIDEBAR_DASHBOARD, DEFAULT_SHOW_SIDEBAR_DASHBOARD
+            )
+        )
+
+    def _options_payload(
+        self,
+        request_rate: float | None = None,
+        *,
+        show_sidebar_dashboard: bool | None = None,
+    ) -> dict[str, object]:
         """Return the persisted options payload for finishing an options flow."""
 
         return {
             **self.config_entry.options,
             CONF_MAX_REQUESTS_PER_SECOND: (
                 self._max_requests_per_second if request_rate is None else request_rate
+            ),
+            CONF_SHOW_SIDEBAR_DASHBOARD: (
+                self._show_sidebar_dashboard
+                if show_sidebar_dashboard is None
+                else show_sidebar_dashboard
             ),
         }
 
@@ -105,8 +128,33 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             step_id="init",
             menu_options=[
                 "edit_request_rate",
+                "dashboard_settings",
                 "rescan_units",
             ],
+        )
+
+    async def async_step_dashboard_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure the built-in Meltem Lovelace sidebar dashboard."""
+
+        if user_input is not None:
+            show_sidebar = bool(user_input[CONF_SHOW_SIDEBAR_DASHBOARD])
+            return self.async_create_entry(
+                title="",
+                data=self._options_payload(show_sidebar_dashboard=show_sidebar),
+            )
+
+        return self.async_show_form(
+            step_id="dashboard_settings",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_SHOW_SIDEBAR_DASHBOARD,
+                        default=self._show_sidebar_dashboard,
+                    ): BooleanSelector(),
+                }
+            ),
         )
 
     async def async_step_edit_request_rate(

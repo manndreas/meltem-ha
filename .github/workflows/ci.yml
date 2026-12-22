@@ -105,9 +105,85 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
+          cache: "npm"
+
+      - name: Install frontend dependencies
+        run: npm ci
 
       - name: Lint Markdown
-        run: git ls-files -z -- '*.md' | xargs -0 npx --yes markdownlint-cli2@0.24.0
+        run: git ls-files -z -- '*.md' | xargs -0 ./node_modules/.bin/markdownlint-cli2
+
+  frontend-js:
+    name: Frontend JS
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: "npm"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Verify generated WS TypeScript types are in sync
+        run: python tools/generate_ws_types.py --check
+
+      - name: Verify English translation sync, locale parity, and generated card i18n
+        run: python tools/sync_translations.py --check
+
+      - name: Check TypeScript formatting and lint (Biome)
+        run: npm run format:check
+
+      - name: Typecheck TypeScript frontend
+        run: npm run typecheck
+
+      - name: Verify frontend bundle is up to date
+        run: |
+          npm run build
+          test -z "$(git status --porcelain custom_components/meltem_ventilation/frontend/bundle/)"
+
+      - name: Check JavaScript syntax
+        run: git ls-files -z -- '*.js' '*.mjs' | xargs -0 -n 1 node --check
+
+      - name: Run frontend Vitest suite with coverage gate
+        run: npm run test:cov
+
+  frontend-browser:
+    name: Frontend Browser (Chromium)
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: "npm"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run real-Chromium Vitest Browser Mode suite
+        run: npm run test:browser
 
   pytest:
     name: Pytest
@@ -179,6 +255,8 @@ jobs:
       - hacs
       - ruff
       - markdownlint
+      - frontend-js
+      - frontend-browser
       - pytest
       - pyright
     runs-on: ubuntu-26.04
