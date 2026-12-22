@@ -467,6 +467,9 @@ export class MeltemHeatRecoveryCard extends LitElement {
                   <span class="mv-card-title">
                     <ha-icon icon="mdi:swap-horizontal-circle-outline" aria-hidden="true"></ha-icon>
                     <span>${labels.title}</span>
+                    ${
+                      data.name ? html`<span class="mv-hrv-unit-pill">${data.name}</span>` : nothing
+                    }
                   </span>
                   <span
                     class="mv-chip ${flowBadge.tone === "neutral" ? "" : `is-${flowBadge.tone}`}"

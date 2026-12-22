@@ -466,7 +466,7 @@ export class MeltemHouseControlCard extends LitElement {
                 <div class="mv-card-header">
                   <span class="mv-card-title">
                     <ha-icon
-                      icon=${data.gateway_connected === false ? "mdi:lan-disconnect" : "mdi:home-wind-outline"}
+                      icon=${data.gateway_connected === false ? "mdi:lan-disconnect" : "mdi:home-thermometer-outline"}
                       aria-hidden="true"
                     ></ha-icon>
                     <span>${house.title}</span>

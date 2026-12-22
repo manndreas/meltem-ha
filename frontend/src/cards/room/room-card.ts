@@ -437,7 +437,7 @@ export class MeltemRoomCard extends LitElement {
     if (showSupplyTemp && data.supply_air_temperature !== null) {
       items.push(
         this._renderKpiChip(
-          "mdi:thermometer-chevron-right",
+          "mdi:thermometer-lines",
           room.kpi_supply_temp,
           `${formatDecimal(data.supply_air_temperature, 1, lang)} °C`,
           data.entities.supply_air_temperature,
