@@ -52,17 +52,17 @@ export const UNIT_SETTINGS_STYLES = css`
     display: block;
     width: 100%;
     height: auto;
-    max-height: 124px;
+    max-height: 136px;
   }
 
   .us-svg-label {
-    font-size: 10px;
+    font-size: 12px;
     fill: var(--secondary-text-color, #6b7280);
     font-variant-numeric: tabular-nums;
   }
 
   .us-svg-trigger {
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
     fill: var(--primary-text-color, #111827);
     font-variant-numeric: tabular-nums;
@@ -165,17 +165,25 @@ export const UNIT_SETTINGS_STYLES = css`
     align-items: center;
     flex: 1 1 auto;
     min-width: 0;
+    height: 30px;
+    padding-inline: 4px 6px;
+    border-radius: var(--mv-radius-s);
+    border: 1px solid var(--mv-divider);
+    background: var(--mv-surface-card);
+  }
+
+  .us-num-wrap:focus-within {
+    border-color: var(--primary-color, #03a9f4);
   }
 
   .us-num-input {
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
-    height: 30px;
-    padding: 0 4px;
-    border-radius: var(--mv-radius-s);
-    border: 1px solid var(--mv-divider);
-    background: var(--mv-surface-card);
+    height: 100%;
+    padding: 0 2px;
+    border: none;
+    background: transparent;
     color: var(--primary-text-color);
     font-family: inherit;
     font-size: var(--mv-font-s);
@@ -183,6 +191,18 @@ export const UNIT_SETTINGS_STYLES = css`
     font-variant-numeric: tabular-nums;
     text-align: center;
     -moz-appearance: textfield;
+  }
+
+  .us-num-input:focus-visible {
+    outline: none;
+  }
+
+  .us-num-unit {
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+    flex-shrink: 0;
+    user-select: none;
   }
 
   .us-num-input::-webkit-inner-spin-button,

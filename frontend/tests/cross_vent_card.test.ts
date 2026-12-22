@@ -54,6 +54,7 @@ function makePayload(overrides: Partial<CrossVentilationPayload> = {}): CrossVen
     gateway_device_id: "dev_gateway",
     gateway_connected: true,
     max_common_airflow: 97,
+    outdoor_air_temperature: 6.2,
     active_cross_ventilation: {
       active: false,
       supply_units: [],
@@ -467,5 +468,14 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       max: number;
     };
     expect(slider.max).toBe(97);
+    // Outdoor temp context chip, Skip role label, and filled primary Start CTA when idle
+    expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).toContain("6.2 °C");
+    expect(card.shadowRoot?.querySelector(".role-neutral")?.textContent?.trim()).toBe("Skip");
+    expect(card.shadowRoot?.querySelector(".mv-cv-start-btn")?.className).toContain(
+      "mv-btn-primary",
+    );
+    expect(card.shadowRoot?.querySelector(".mv-cv-slider-head")?.textContent).toContain(
+      "auto-balanced",
+    );
   });
 });

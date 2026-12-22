@@ -12,6 +12,7 @@ export interface HrvCardConfig {
   unit?: string;
   entity?: string;
   show_header?: boolean;
+  show_unit_badge?: boolean;
   language?: string;
 }
 

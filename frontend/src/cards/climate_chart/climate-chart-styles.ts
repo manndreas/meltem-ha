@@ -28,8 +28,8 @@ export const CLIMATE_CHART_STYLES = css`
   /* ── Metric Tabs ────────────────────────────────────────────────────────── */
   .mc-tabs {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+    gap: 5px;
   }
 
   .mc-tab {
@@ -39,7 +39,7 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: flex-start;
     gap: 3px;
     min-width: 0;
-    padding: 7px 9px;
+    padding: 6px 8px;
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
@@ -168,17 +168,30 @@ export const CLIMATE_CHART_STYLES = css`
   .mc-chart-shell {
     display: grid;
     grid-template-columns: max-content 1fr;
-    grid-template-rows: 168px 24px;
+    grid-template-rows: auto 168px 24px;
     column-gap: 8px;
-    row-gap: 4px;
+    row-gap: 3px;
     align-items: stretch;
     transition: opacity 0.12s ease;
   }
 
+  .mc-y-unit {
+    grid-column: 1;
+    grid-row: 1;
+    text-align: end;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+    line-height: 1.1;
+    user-select: none;
+  }
+
   .mc-y-axis {
+    grid-column: 1;
+    grid-row: 2;
     position: relative;
     height: 168px;
-    min-width: 22px;
+    min-width: 28px;
     user-select: none;
   }
 
@@ -212,6 +225,8 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-plot-wrap {
+    grid-column: 2;
+    grid-row: 2;
     position: relative;
     height: 168px;
     border-radius: var(--mv-radius-s);
@@ -232,6 +247,7 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-x-wrap {
     grid-column: 2;
+    grid-row: 3;
     width: 100%;
     user-select: none;
   }

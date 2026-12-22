@@ -8,6 +8,14 @@
 import { css } from "lit";
 
 export const CROSS_VENT_CARD_STYLES = css`
+  .mv-cv-header-right {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-inline-start: auto;
+  }
+
   .mv-cv-banner {
     display: flex;
     align-items: center;
@@ -121,7 +129,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 2px 10px;
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
@@ -131,9 +139,6 @@ export const CROSS_VENT_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    padding: 2px 6px;
-    border-radius: var(--mv-radius-pill);
-    background: var(--mv-surface-subtle);
     --mdc-icon-size: 13px;
   }
 

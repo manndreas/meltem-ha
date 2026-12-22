@@ -355,6 +355,25 @@ export const CARD_METAS: readonly CardMeta[] = [
     configForm: () => ({
       schema: [
         { name: "show_header", selector: { boolean: {} } },
+        {
+          name: "sections",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "all", label: _isDocumentGerman() ? "Alle Bereiche" : "All sections" },
+                {
+                  value: "overview",
+                  label: _isDocumentGerman() ? "Gateway & Filter" : "Gateway & Filters",
+                },
+                {
+                  value: "diagnostics",
+                  label: _isDocumentGerman() ? "Geräte & Diagnose" : "Units & Diagnostics",
+                },
+              ],
+            },
+          },
+        },
         { name: "default_expand_diagnostics", selector: { boolean: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
@@ -362,10 +381,12 @@ export const CARD_METAS: readonly CardMeta[] = [
           schema.name,
           {
             show_header: "Show card header",
+            sections: "Visible sections",
             default_expand_diagnostics: "Expand cumulative diagnostics by default",
           },
           {
             show_header: "Kartenkopf anzeigen",
+            sections: "Sichtbare Bereiche",
             default_expand_diagnostics: "Kumulative Diagnosezähler standardmäßig aufklappen",
           },
         ),

@@ -46,6 +46,7 @@ export interface HouseUnitSummaryPayload {
   airflow_balance: number | null;
   operation_mode: string | null;
   preset_mode: string | null;
+  preset_mode_entity_id: string | null;
   intensive_active: boolean | null;
   frost_protection_active: boolean | null;
   error_status: boolean | null;
@@ -165,6 +166,7 @@ export interface CrossVentilationPayload {
   gateway_device_id: string | null;
   gateway_connected: boolean | null;
   max_common_airflow: number;
+  outdoor_air_temperature: number | null;
   active_cross_ventilation: ActiveCrossVentilationPayload;
   units: CrossVentilationUnitPayload[];
   labels?: Record<string, string>;
@@ -229,6 +231,7 @@ export interface UnitSettingsPayload {
   profile_label: string;
   max_airflow: number;
   available: boolean;
+  operation_mode: string | null;
   control_settings_available: boolean;
   supports_humidity_control: boolean;
   supports_co2_control: boolean;

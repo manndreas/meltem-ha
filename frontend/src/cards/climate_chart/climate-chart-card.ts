@@ -61,6 +61,7 @@ import {
   type MeltemChartMetric,
   type MeltemChartRange,
   mergeAnchorTimeline,
+  metricYAxisUnit,
   PLOT_H,
   PLOT_W,
   parseHistorySeries,
@@ -592,9 +593,17 @@ export class MeltemClimateChartCard extends LitElement {
 
   private _renderHeader(meta: ClimateHistoryMetaPayload): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
-    const title = meta.scope === "house" ? this._t("title_house") : `${meta.name}`;
     const showSelector =
       this._config.show_unit_selector === true && meta.available_units.length >= 2;
+    const showProfileBadge = this._config.show_profile_badge !== false;
+    const title =
+      meta.scope === "house"
+        ? this._t("title_house")
+        : showSelector
+          ? this._t("title")
+          : this._config.compact_title
+            ? this._t("title_room_short")
+            : `${meta.name}`;
     const currentVal = meta.scope === "house" ? _HOUSE_SELECTOR_VALUE : (meta.unit_key ?? "");
 
     return html`
@@ -621,7 +630,7 @@ export class MeltemClimateChartCard extends LitElement {
                     )}
                   </select>
                 `
-              : meta.profile_label
+              : showProfileBadge && meta.profile_label
                 ? html`<span class="mv-chip">${meta.profile_label}</span>`
                 : nothing
           }
@@ -746,6 +755,7 @@ export class MeltemClimateChartCard extends LitElement {
       <div class="mc-chart-stage ${isStale ? "is-stale" : ""}" style="--mc-accent:${accent}">
         <div class="mc-plot-area">
           <div class="mc-chart-shell">
+            <span class="mc-y-unit" aria-hidden="true">${metricYAxisUnit(this._metric)}</span>
             <div class="mc-y-axis" aria-hidden="true">
               <span class="mc-y-sizer">${widestTick}</span>
               ${yDomain.ticks.map((tick, idx) => {
@@ -848,7 +858,7 @@ export class MeltemClimateChartCard extends LitElement {
                       d=${linePath}
                       fill="none"
                       stroke=${s.color}
-                      stroke-width="2"
+                      stroke-width=${s.strokeWidth ?? 2}
                       stroke-dasharray=${s.dash ?? ""}
                       stroke-linejoin="round"
                       stroke-linecap="round"

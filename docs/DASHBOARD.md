@@ -14,7 +14,7 @@ The dashboard adapts automatically to your configured units and profiles:
 | Tab / Subview | Path | Shown when | Highlights |
 | --- | --- | --- | --- |
 | **Overview** | `overview` | Always | Whole-house balance & preset cockpit (`meltem-house-control-card`) + responsive grid of directly operable `meltem-room-card` tiles with one-tap jump to each room detail view. |
-| **Cross-ventilation** | `cross-ventilation` | `>= 2` units | Interactive Supply / Neutral / Extract studio (`meltem-cross-ventilation-card`) + whole-house airflow trend chart. |
+| **Cross-ventilation** | `cross-ventilation` | `>= 2` units | Interactive Supply / Skip / Extract studio (`meltem-cross-ventilation-card`) + whole-house airflow trend chart. |
 | **Climate & HRV** | `climate` | `>= 1` `-F`/`-FC`/`O/VOC-AUL` unit | Multi-unit climate trend chart with unit selector + heat recovery schematics for all climate-capable units. |
 | **Maintenance & System** | `maintenance` | Always | Filter countdown sorted by urgency, gateway Modbus link telemetry, expandable unit read-group & write health, opt-in cumulative counters (`meltem-health-maintenance-card`), and a 24 h native HA `logbook`. |
 | **Room detail** *(subview)* | `room-<unit_key>` | Per configured unit | Full `meltem-room-card`, sensor control curves (`meltem-unit-settings-card`), 4-airstream HRV schematic (`meltem-heat-recovery-card`), room history chart (`meltem-climate-chart-card`), and a 24 h room `logbook`. |
@@ -74,8 +74,9 @@ show_header: true
 Provides the whole-house ventilation overview: total supply/extract flows, a
 centered balance gauge, optional thermal recovery/loss chips (when enabled),
 an active cross-ventilation banner with one-tap return to balanced airflow,
-collapsible house alerts, and whole-house presets (**All Off** with inline
-confirmation, **Night**, **Daily**, **Boost**, and **Custom `m³/h`**).
+collapsible house alerts, and whole-house Meltem quick presets (**Low**,
+**Medium**, **High** applying each unit's configured Meltem preset), **Custom
+`m³/h`**, and **All Off** with inline confirmation.
 
 ```yaml
 type: custom:meltem-house-control-card
@@ -86,12 +87,12 @@ cross_ventilation_path: cross-ventilation # optional link to Cross-ventilation S
 ### `custom:meltem-cross-ventilation-card`
 
 Visual studio for `meltem_ventilation.set_cross_ventilation`: assigns each unit
-to **Supply**, **Neutral**, or **Extract** with live temperature/humidity/CO₂
-context, real-time frost-protection lockouts, a live airflow distribution
-preview matching backend balancing, capacity warnings with a one-tap max-value
-shortcut, **Swap direction**, optional YAML scene presets, and one-tap return
-to balanced airflow. Automatically shown in the sidebar dashboard's
-**Cross-ventilation** tab when two or more units are configured.
+to **Supply**, **Skip**, or **Extract** with live temperature/humidity/CO₂ and
+outdoor-temperature context, real-time frost-protection lockouts, a live airflow
+distribution preview matching backend balancing, capacity warnings with a
+one-tap max-value shortcut, **Swap direction**, optional YAML scene presets,
+and one-tap return to balanced airflow. Automatically shown in the sidebar
+dashboard's **Cross-ventilation** tab when two or more units are configured.
 
 ```yaml
 type: custom:meltem-cross-ventilation-card
@@ -129,7 +130,7 @@ Renders interactive `6h`, `24h` (`history/history_during_period`), and `7d`
 whole house (`scope: room | house`):
 
 - **Airflow (`m³/h`):** supply and extract airflow together with balance `Δ`
-- **HRV Temps (`°C`):** room (extract), supply, outdoor, and exhaust
+- **Temps (`°C`):** room (extract), supply, outdoor, and exhaust
   temperatures with a shaded `ΔT` sensible heat-recovery band
 - **CO₂ (`ppm`) & Humidity (`% RH`):** capability-gated curves with dashed
   reference lines at the unit's configured sensor-control starting points
@@ -190,6 +191,7 @@ configured ventilation units:
 ```yaml
 type: custom:meltem-health-maintenance-card
 show_header: true
+sections: all # all | overview | diagnostics
 default_expand_diagnostics: false
 ```
 

@@ -251,7 +251,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
         </button>
 
         <div class="mv-hrv-kpi-tile-wrap">
-          <div class="mv-kpi-tile">
+          <div class="mv-kpi-tile ${dehumStatus === true ? "is-dehum-yes" : ""}">
             <div class="mv-hrv-kpi-head">
               <span class="mv-hrv-kpi-head-main">
                 <ha-icon icon="mdi:water-minus-outline" aria-hidden="true"></ha-icon>
@@ -269,10 +269,10 @@ export class MeltemHeatRecoveryCard extends LitElement {
                   ? html`
                       <button
                         type="button"
-                        class="mv-hrv-core-btn"
+                        class="mv-hrv-inline-btn"
                         @click=${() => dispatchMoreInfo(this, dehumEntity)}
                       >
-                        <span class="mv-kpi-val">
+                        <span class="mv-kpi-val ${dehumStatus === true ? "is-positive" : ""}">
                           ${
                             dehumStatus === true
                               ? labels.dehumidify_yes
@@ -284,7 +284,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                       </button>
                     `
                   : html`
-                      <span class="mv-kpi-val">
+                      <span class="mv-kpi-val ${dehumStatus === true ? "is-positive" : ""}">
                         ${
                           dehumStatus === true
                             ? labels.dehumidify_yes
@@ -448,6 +448,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
     }
 
     const showHeader = this._config.show_header !== false;
+    const showUnitBadge = this._config.show_unit_badge !== false;
     const tone = computeHrvCardTone(data);
     const flowMode = computeHrvFlowMode(data);
     const flowBadge = hrvFlowModeBadge(flowMode, labels, common);
@@ -478,7 +479,9 @@ export class MeltemHeatRecoveryCard extends LitElement {
                     <ha-icon icon="mdi:swap-horizontal-circle-outline" aria-hidden="true"></ha-icon>
                     <span>${labels.title}</span>
                     ${
-                      data.name ? html`<span class="mv-hrv-unit-pill">${data.name}</span>` : nothing
+                      showUnitBadge && data.name
+                        ? html`<span class="mv-hrv-unit-pill">${data.name}</span>`
+                        : nothing
                     }
                   </span>
                   <span
@@ -511,6 +514,15 @@ export class MeltemHeatRecoveryCard extends LitElement {
           }
 
           <div class="mv-hrv-schematic" role="group" aria-label=${labels.title}>
+            <span class="mv-hrv-side-label mv-hrv-side-outside" aria-hidden="true">
+              <ha-icon icon="mdi:tree-outline"></ha-icon>
+              <span>${labels.side_outside}</span>
+            </span>
+            <span class="mv-hrv-side-label mv-hrv-side-room" aria-hidden="true">
+              <ha-icon icon="mdi:home-outline"></ha-icon>
+              <span>${labels.side_room}</span>
+            </span>
+
             ${this._renderStreamNode({
               areaClass: "mv-hrv-node-outdoor",
               icon: "mdi:weather-windy",
@@ -548,11 +560,11 @@ export class MeltemHeatRecoveryCard extends LitElement {
                   </linearGradient>
                 </defs>
 
-                <rect class="mv-hrv-box" x="48" y="22" width="84" height="84" rx="14" />
-                <line class="mv-hrv-fin" x1="60" y1="36" x2="120" y2="36" />
-                <line class="mv-hrv-fin" x1="60" y1="50" x2="120" y2="50" />
-                <line class="mv-hrv-fin" x1="60" y1="78" x2="120" y2="78" />
-                <line class="mv-hrv-fin" x1="60" y1="92" x2="120" y2="92" />
+                <rect class="mv-hrv-box" x="44" y="20" width="92" height="88" rx="14" />
+                <line class="mv-hrv-fin" x1="56" y1="34" x2="124" y2="34" />
+                <line class="mv-hrv-fin" x1="56" y1="48" x2="124" y2="48" />
+                <line class="mv-hrv-fin" x1="56" y1="80" x2="124" y2="80" />
+                <line class="mv-hrv-fin" x1="56" y1="94" x2="124" y2="94" />
 
                 <path
                   class="mv-hrv-track ${supplyIdle ? "is-idle" : ""}"

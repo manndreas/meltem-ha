@@ -41,6 +41,7 @@ export interface RoomCardConfig {
   entity?: string;
   layout?: "full" | "compact";
   show_header?: boolean;
+  show_profile_badge?: boolean;
   navigation_path?: string;
   language?: string;
 }

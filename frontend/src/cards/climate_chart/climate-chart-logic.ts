@@ -28,6 +28,8 @@ export interface ClimateChartCardConfig {
   default_range?: MeltemChartRange;
   show_header?: boolean;
   show_unit_selector?: boolean;
+  show_profile_badge?: boolean;
+  compact_title?: boolean;
   language?: string;
 }
 
@@ -36,6 +38,7 @@ export interface ChartSeriesDescriptor {
   labelKey: ClimateChartCardI18nKey;
   color: string;
   dash?: string;
+  strokeWidth?: number;
   areaFill?: boolean;
 }
 
@@ -86,8 +89,14 @@ export const METRIC_SERIES_DEFS: Readonly<
   Record<MeltemChartMetric, readonly ChartSeriesDescriptor[]>
 > = {
   airflow: [
-    { key: "supply_air_flow", labelKey: "series_supply_flow", color: "#0288d1" },
-    { key: "extract_air_flow", labelKey: "series_extract_flow", color: "#f57c00" },
+    { key: "supply_air_flow", labelKey: "series_supply_flow", color: "#0288d1", strokeWidth: 2.6 },
+    {
+      key: "extract_air_flow",
+      labelKey: "series_extract_flow",
+      color: "#f57c00",
+      dash: "6 4",
+      strokeWidth: 2.2,
+    },
   ],
   temp: [
     { key: "extract_air_temperature", labelKey: "series_room_temp", color: "#f57c00" },
@@ -96,7 +105,7 @@ export const METRIC_SERIES_DEFS: Readonly<
     {
       key: "exhaust_temperature",
       labelKey: "series_exhaust_temp",
-      color: "#78909c",
+      color: "color-mix(in srgb, var(--secondary-text-color, #607d8b) 82%, #90a4ae)",
       dash: "4 3",
     },
   ],
@@ -662,6 +671,20 @@ export function resolveYTickDecimals(metric: MeltemChartMetric, ticks: readonly 
     return hasFraction ? 1 : 0;
   }
   return 0;
+}
+
+export function metricYAxisUnit(metric: MeltemChartMetric): string {
+  switch (metric) {
+    case "airflow":
+      return "m³/h";
+    case "temp":
+      return "°C";
+    case "co2":
+      return "ppm";
+    case "humidity":
+    case "hrv":
+      return "%";
+  }
 }
 
 export function formatChartValue(

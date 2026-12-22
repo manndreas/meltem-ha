@@ -62,6 +62,7 @@ class HouseUnitSummaryPayload(TypedDict):
     airflow_balance: int | None
     operation_mode: str | None
     preset_mode: str | None
+    preset_mode_entity_id: str | None
     intensive_active: bool | None
     frost_protection_active: bool | None
     error_status: bool | None
@@ -189,6 +190,7 @@ class CrossVentilationPayload(TypedDict):
     gateway_device_id: str | None
     gateway_connected: bool | None
     max_common_airflow: int
+    outdoor_air_temperature: float | None
     active_cross_ventilation: ActiveCrossVentilationPayload
     units: list[CrossVentilationUnitPayload]
     labels: NotRequired[dict[str, str]]
@@ -261,6 +263,7 @@ class UnitSettingsPayload(TypedDict):
     profile_label: str
     max_airflow: int
     available: bool
+    operation_mode: str | None
     control_settings_available: bool
     supports_humidity_control: bool
     supports_co2_control: bool

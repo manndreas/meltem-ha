@@ -14,12 +14,19 @@ export interface HouseCardConfig {
   language?: string;
 }
 
-export interface HousePresetSpec {
-  id: "off" | "night" | "daily" | "boost";
-  airflow: number;
+export type HouseQuickPresetId = "low" | "medium" | "high";
+
+export interface HouseQuickPresetSpec {
+  id: HouseQuickPresetId;
+  option: "low" | "medium" | "high";
   icon: string;
-  requiresConfirm: boolean;
 }
+
+export const HOUSE_QUICK_PRESETS: readonly HouseQuickPresetSpec[] = [
+  { id: "low", option: "low", icon: "mdi:fan-speed-1" },
+  { id: "medium", option: "medium", icon: "mdi:fan-speed-2" },
+  { id: "high", option: "high", icon: "mdi:fan-speed-3" },
+];
 
 export interface BalanceGaugeGeometry {
   known: boolean;
@@ -35,30 +42,65 @@ export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export const DEFAULT_BALANCED_RETURN_AIRFLOW = 35;
 
-/** Whole-house presets clamped cleanly to the smallest unit's `max_common_airflow`. */
-export function buildHousePresets(maxCommonAirflow: number): HousePresetSpec[] {
-  const cap = Number.isFinite(maxCommonAirflow) && maxCommonAirflow > 0 ? maxCommonAirflow : 100;
-  const clamp = (v: number): number => Math.min(cap, Math.max(0, v));
-  return [
-    { id: "off", airflow: 0, icon: "mdi:power-off", requiresConfirm: true },
-    { id: "night", airflow: clamp(20), icon: "mdi:weather-night", requiresConfirm: false },
-    { id: "daily", airflow: clamp(35), icon: "mdi:home-outline", requiresConfirm: false },
-    { id: "boost", airflow: clamp(60), icon: "mdi:weather-windy", requiresConfirm: false },
-  ];
-}
-
-/** Return the localized preset button title for a house preset. */
-export function housePresetLabel(id: HousePresetSpec["id"], labels: HouseLabels): string {
+/** Return the localized preset button title for a whole-house preset or All Off. */
+export function housePresetLabel(id: HouseQuickPresetId | "off", labels: HouseLabels): string {
   switch (id) {
     case "off":
       return labels.preset_all_off;
-    case "night":
-      return labels.preset_night;
-    case "daily":
-      return labels.preset_daily;
-    case "boost":
-      return labels.preset_boost;
+    case "low":
+      return labels.preset_low;
+    case "medium":
+      return labels.preset_medium;
+    case "high":
+      return labels.preset_high;
   }
+}
+
+/** Collect all configured unit `preset_mode` select entity IDs from the house payload. */
+export function collectPresetModeEntityIds(data: HouseOverviewPayload): string[] {
+  const ids: string[] = [];
+  for (const unit of data.units) {
+    if (unit.preset_mode_entity_id) {
+      ids.push(unit.preset_mode_entity_id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Determine if all available units currently share a single Meltem quick preset
+ * (`low` / `medium` / `high`) or are all turned off (`off`).
+ */
+export function computeActiveHousePreset(
+  data: HouseOverviewPayload,
+): HouseQuickPresetId | "off" | null {
+  const availableUnits = data.units.filter((u) => u.available);
+  if (availableUnits.length === 0) {
+    if (
+      data.totals_complete &&
+      data.total_supply_air_flow === 0 &&
+      data.total_extract_air_flow === 0
+    ) {
+      return "off";
+    }
+    return null;
+  }
+
+  const allOff = availableUnits.every(
+    (u) => u.operation_mode === "off" || (u.supply_air_flow === 0 && u.extract_air_flow === 0),
+  );
+  if (allOff) {
+    return "off";
+  }
+
+  const firstPreset = availableUnits[0].preset_mode;
+  if (
+    (firstPreset === "low" || firstPreset === "medium" || firstPreset === "high") &&
+    availableUnits.every((u) => u.preset_mode === firstPreset && u.intensive_active !== true)
+  ) {
+    return firstPreset;
+  }
+  return null;
 }
 
 /** Compute the outer `<ha-card>` semantic status stripe tone. */

@@ -76,6 +76,26 @@ export const HOUSE_CARD_STYLES = css`
     --mv-kpi-cols: 3;
   }
 
+  .mv-house-kpis .mv-kpi-tile {
+    padding: 10px 12px;
+    gap: 4px;
+    justify-content: space-between;
+  }
+
+  .mv-house-kpis .mv-kpi-val {
+    font-size: var(--mv-font-xl);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+
+  .mv-kpi-val-row {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+
   .mv-kpi-head {
     display: inline-flex;
     align-items: center;
@@ -126,7 +146,8 @@ export const HOUSE_CARD_STYLES = css`
     width: 2px;
     transform: translateX(-50%);
     background: var(--secondary-text-color);
-    opacity: 0.45;
+    opacity: 0.55;
+    z-index: 2;
   }
 
   .mv-balance-fill {
@@ -146,12 +167,25 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-balance-scale {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
+  }
+
+  .mv-balance-scale > :first-child {
+    text-align: start;
+  }
+
+  .mv-balance-scale > :nth-child(2) {
+    text-align: center;
+    justify-self: center;
+  }
+
+  .mv-balance-scale > :last-child {
+    text-align: end;
   }
 
   .mv-incomplete-wrap {
@@ -185,21 +219,83 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--secondary-text-color);
   }
 
+  .mv-actions-head-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .mv-house-cv-link {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    border-radius: var(--mv-radius-s);
+    border: none;
+    background: transparent;
+    color: var(--primary-color, #03a9f4);
+    font-family: inherit;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.25;
+    cursor: pointer;
+    --mdc-icon-size: 15px;
+    transition: background-color 0.15s ease;
+  }
+
+  .mv-house-cv-link:hover {
+    background: var(--mv-hover-bg);
+  }
+
+  .mv-house-cv-chevron {
+    --mdc-icon-size: 16px;
+    opacity: 0.8;
+  }
+
   .mv-presets-row {
     display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .mv-presets-primary {
+    display: flex;
+    flex: 1 1 280px;
     flex-wrap: wrap;
     gap: 6px;
   }
 
   .mv-preset-btn {
-    flex: 1 1 auto;
-    min-width: 78px;
+    flex: 1 1 82px;
+    min-height: 36px;
   }
 
-  .mv-preset-val {
-    font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
-    font-variant-numeric: tabular-nums;
+  .mv-preset-btn.is-active {
+    border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 55%, transparent);
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-preset-btn.is-active ha-icon {
+    color: var(--primary-color, #03a9f4);
+  }
+
+  .mv-preset-off {
+    flex: 0 0 auto;
+    min-width: 96px;
+  }
+
+  .mv-preset-off.is-active {
+    border-color: color-mix(in srgb, var(--error-color, #e53935) 65%, transparent);
+    background: color-mix(in srgb, var(--error-color, #e53935) 18%, transparent);
+  }
+
+  .mv-preset-off.is-active ha-icon {
+    color: var(--error-color, #e53935);
   }
 
   .mv-custom-panel {

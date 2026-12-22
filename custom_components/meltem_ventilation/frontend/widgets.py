@@ -722,6 +722,7 @@ def build_house_overview_response(
                     if (opt_preset := coordinator.optimistic_preset_mode(room.key)) is not None
                     else (state.preset_mode if flow_ctrl_fresh else None)
                 ),
+                "preset_mode_entity_id": room_entities.get("preset_mode"),
                 "intensive_active": (
                     opt
                     if (opt := coordinator.optimistic_intensive(room.key)) is not None
@@ -1056,11 +1057,13 @@ def build_cross_ventilation_response(
             "gateway_device_id": None,
             "gateway_connected": None,
             "max_common_airflow": 100,
+            "outdoor_air_temperature": None,
             "active_cross_ventilation": _empty_cross_ventilation(),
             "units": [],
         }
 
     units: list[CrossVentilationUnitPayload] = []
+    outdoor_temps: list[float] = []
     for room in coordinator.rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
         available = coordinator.last_update_success and coordinator.room_available(room.key)
@@ -1070,6 +1073,8 @@ def build_cross_ventilation_response(
         aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
         supports_humidity = room.profile in HUMIDITY_PROFILES
         supports_co2 = room.profile in CO2_PROFILES
+        if temp_ok and supports_humidity and state.outdoor_air_temperature is not None:
+            outdoor_temps.append(state.outdoor_air_temperature)
         units.append(
             {
                 "key": room.key,
@@ -1099,6 +1104,7 @@ def build_cross_ventilation_response(
         )
 
     max_common = min((unit["max_airflow"] for unit in units), default=100)
+    avg_outdoor_temp = round(sum(outdoor_temps) / len(outdoor_temps), 1) if outdoor_temps else None
     return {
         "found": True,
         "language": lang,
@@ -1107,6 +1113,7 @@ def build_cross_ventilation_response(
         "gateway_device_id": coordinator.gateway_device_id,
         "gateway_connected": _gateway_connected(coordinator),
         "max_common_airflow": max_common,
+        "outdoor_air_temperature": avg_outdoor_temp,
         "active_cross_ventilation": _detect_active_cross_ventilation(coordinator),
         "units": units,
     }
@@ -1507,6 +1514,7 @@ def build_unit_settings_response(
             "profile_label": "",
             "max_airflow": 100,
             "available": False,
+            "operation_mode": None,
             "control_settings_available": False,
             "supports_humidity_control": False,
             "supports_co2_control": False,
@@ -1524,6 +1532,7 @@ def build_unit_settings_response(
     available = coordinator.last_update_success and coordinator.room_available(room.key)
     aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
     ctrl_ok = available and coordinator.read_group_available(room.key, "control_settings")
+    flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
 
     supports_humidity = room.profile in HUMIDITY_PROFILES
     supports_co2 = room.profile in CO2_PROFILES
@@ -1589,6 +1598,7 @@ def build_unit_settings_response(
         "profile_label": profile_label(room.profile),
         "max_airflow": profile_max_airflow(room.profile),
         "available": available,
+        "operation_mode": state.operation_mode if flow_ctrl_fresh else None,
         "control_settings_available": ctrl_ok,
         "supports_humidity_control": supports_humidity,
         "supports_co2_control": supports_co2,

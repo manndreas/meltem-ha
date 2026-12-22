@@ -65,6 +65,15 @@ export const MAINTENANCE_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
+  .hm-status-pill.subtle {
+    background: var(--mv-surface-subtle);
+    border-color: var(--mv-divider);
+  }
+
+  .hm-status-pill.subtle ha-icon {
+    color: var(--mv-recovery-color);
+  }
+
   .hm-status-pill.ok {
     background: color-mix(in srgb, var(--mv-recovery-color) 12%, transparent);
     border-color: color-mix(in srgb, var(--mv-recovery-color) 38%, transparent);
@@ -119,9 +128,7 @@ export const MAINTENANCE_CARD_STYLES = css`
     margin: 0;
     font-size: var(--mv-font-s);
     font-weight: 600;
-    color: var(--secondary-text-color);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    color: var(--primary-text-color);
   }
 
   .hm-gateway-head-badges {
@@ -334,6 +341,11 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   .hm-filter-name-btn:hover {
+    color: var(--primary-color);
+  }
+
+  .hm-filter-name-btn:hover .mv-drill-icon {
+    opacity: 1;
     color: var(--primary-color);
   }
 
@@ -567,24 +579,59 @@ export const MAINTENANCE_CARD_STYLES = css`
     border-top: 1px solid var(--divider-color, rgba(127, 127, 127, 0.16));
   }
 
+  .hm-groups-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .hm-groups-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .hm-groups-head-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .hm-groups-toggle {
+    appearance: none;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--primary-color, #03a9f4);
+    font: inherit;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .hm-groups-toggle:hover {
+    text-decoration: underline;
+  }
+
   .hm-subhead {
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--secondary-text-color);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    margin-bottom: 4px;
   }
 
   .hm-group-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
+    gap: 4px;
   }
 
   @container (min-width: 440px) {
     .hm-group-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px 10px;
     }
   }
 
@@ -592,10 +639,15 @@ export const MAINTENANCE_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 6px 8px;
-    border-radius: 6px;
-    background: var(--ha-card-background, var(--card-background-color, #fff));
-    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.2));
+    padding: 5px 8px;
+    border-radius: var(--mv-radius-s);
+    background: var(--mv-surface-card);
+    border: 1px solid var(--mv-divider);
+  }
+
+  .hm-group-row.is-warn {
+    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 45%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #f59e0b) 8%, var(--mv-surface-card));
   }
 
   .hm-group-top {
@@ -609,6 +661,18 @@ export const MAINTENANCE_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--primary-text-color);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .hm-group-age {
+    margin-inline-start: auto;
+    font-size: var(--mv-font-xs);
+    color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .hm-group-meta {
@@ -769,20 +833,24 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   .hm-btn {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
-    padding: 6px 11px;
+    padding: 5px 12px;
     min-height: 32px;
-    border-radius: var(--mv-radius-s);
+    border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-border-strong);
-    background: var(--mv-surface-card);
+    background: var(--mv-surface-subtle);
     color: var(--primary-text-color);
     font: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 1.25;
     cursor: pointer;
     text-decoration: none;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
   }
 
   .hm-btn ha-icon {
