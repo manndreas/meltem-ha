@@ -12,6 +12,8 @@ WS_TYPE_HOUSE_OVERVIEW: Final = f"{DOMAIN}/house_overview"
 WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW: Final = f"{DOMAIN}/subscribe_house_overview"
 WS_TYPE_ROOM_OVERVIEW: Final = f"{DOMAIN}/room_overview"
 WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW: Final = f"{DOMAIN}/subscribe_room_overview"
+WS_TYPE_CROSS_VENTILATION: Final = f"{DOMAIN}/cross_ventilation"
+WS_TYPE_SUBSCRIBE_CROSS_VENTILATION: Final = f"{DOMAIN}/subscribe_cross_ventilation"
 
 SIGNAL_FRONTEND_UPDATE: Final = f"{DOMAIN}_frontend_update"
 FRONTEND_STATIC_URL: Final = f"/{DOMAIN}_static/meltem-ventilation-strategy.js"

@@ -431,8 +431,19 @@ describe("<meltem-house-control-card> component interactions", () => {
     card.setConfig({ show_header: false });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
-    card.setConfig({ show_header: true });
+    card.setConfig({ show_header: true, cross_ventilation_path: "cross-ventilation" });
     await card.updateComplete;
+    const navEvents: Event[] = [];
+    const onLoc = (ev: Event) => navEvents.push(ev);
+    window.addEventListener("location-changed", onLoc);
+    (card.shadowRoot?.querySelector(".mv-house-cv-link") as HTMLButtonElement | null)?.click();
+    (
+      card.shadowRoot?.querySelector(
+        ".mv-cross-banner .mv-btn-secondary",
+      ) as HTMLButtonElement | null
+    )?.click();
+    window.removeEventListener("location-changed", onLoc);
+    expect(navEvents.length).toBeGreaterThanOrEqual(1);
 
     // Incomplete totals & partial write failure inline alert + German labels
     push(

@@ -275,6 +275,8 @@ export class MeltemHouseControlCard extends LitElement {
     const returnFlow = Math.min(data.max_common_airflow, DEFAULT_BALANCED_RETURN_AIRFLOW);
     const toast = house.toast_balanced_restored.replaceAll("{value}", String(returnFlow));
 
+    const cvPath = this._config.cross_ventilation_path?.trim();
+
     return html`
       <div class="mv-cross-banner" role="status">
         <div class="mv-cross-banner-info">
@@ -284,15 +286,31 @@ export class MeltemHouseControlCard extends LitElement {
             <span class="mv-cross-banner-flow">${flowLine}</span>
           </div>
         </div>
-        <button
-          type="button"
-          class="mv-btn-tonal"
-          ?disabled=${this._busy || !data.gateway_device_id}
-          @click=${() => void this._applyHouseAirflow(data, returnFlow, toast)}
-        >
-          <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-          <span>${house.cross_vent_return}</span>
-        </button>
+        <div class="mv-cross-banner-actions">
+          ${
+            cvPath
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-btn-secondary"
+                    @click=${() => navigateToLovelacePath(cvPath)}
+                  >
+                    <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+                    <span>${house.cross_vent_open_studio}</span>
+                  </button>
+                `
+              : nothing
+          }
+          <button
+            type="button"
+            class="mv-btn-tonal"
+            ?disabled=${this._busy || !data.gateway_device_id}
+            @click=${() => void this._applyHouseAirflow(data, returnFlow, toast)}
+          >
+            <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
+            <span>${house.cross_vent_return}</span>
+          </button>
+        </div>
       </div>
     `;
   }
@@ -650,6 +668,21 @@ export class MeltemHouseControlCard extends LitElement {
                 <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
                 <span>${house.preset_custom}</span>
               </button>
+              ${
+                this._config.cross_ventilation_path?.trim() && data.configured_unit_count >= 2
+                  ? html`
+                      <button
+                        type="button"
+                        class="mv-btn-secondary mv-preset-btn mv-house-cv-link"
+                        @click=${() =>
+                          navigateToLovelacePath(this._config.cross_ventilation_path?.trim())}
+                      >
+                        <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
+                        <span>${house.cross_vent_studio_btn}</span>
+                      </button>
+                    `
+                  : nothing
+              }
             </div>
 
             ${

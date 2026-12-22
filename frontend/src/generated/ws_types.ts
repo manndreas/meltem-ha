@@ -109,9 +109,11 @@ export interface RoomOverviewPayload {
   supports_humidity: boolean;
   supports_co2: boolean;
   supports_voc: boolean;
+  supports_hrv: boolean;
   extract_air_temperature: number | null;
   supply_air_temperature: number | null;
   outdoor_air_temperature: number | null;
+  exhaust_temperature: number | null;
   humidity_extract_air: number | null;
   humidity_supply_air: number | null;
   absolute_humidity_extract_air: number | null;
@@ -122,9 +124,44 @@ export interface RoomOverviewPayload {
   voc_extract_air: number | null;
   heat_recovery_efficiency: number | null;
   heat_recovery_status: string | null;
+  heat_recovery_power_w: number | null;
+  heat_recovery_energy_kwh: number | null;
+  heat_loss_power_w: number | null;
+  heat_loss_energy_kwh: number | null;
   days_until_filter_change: number | null;
   filter_change_due: boolean | null;
   entities: Record<string, string>;
   alerts: AlertItemPayload[];
+  labels?: Record<string, string>;
+}
+
+export interface CrossVentilationUnitPayload {
+  key: string;
+  name: string;
+  profile: string;
+  profile_label: string;
+  slave: number;
+  device_id: string | null;
+  max_airflow: number;
+  available: boolean;
+  frost_protection_active: boolean | null;
+  supply_air_flow: number | null;
+  extract_air_flow: number | null;
+  extract_air_temperature: number | null;
+  humidity_extract_air: number | null;
+  co2_extract_air: number | null;
+  navigation_path: string;
+}
+
+export interface CrossVentilationPayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  gateway_device_id: string | null;
+  gateway_connected: boolean | null;
+  max_common_airflow: number;
+  active_cross_ventilation: ActiveCrossVentilationPayload;
+  units: CrossVentilationUnitPayload[];
   labels?: Record<string, string>;
 }

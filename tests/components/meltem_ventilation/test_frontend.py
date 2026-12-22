@@ -30,6 +30,7 @@ from custom_components.meltem_ventilation.frontend import (
     async_notify_frontend_update,
     async_setup_frontend,
     async_sync_sidebar_dashboard,
+    build_cross_ventilation_response,
     build_dashboard_config,
     build_house_overview_response,
     build_room_overview_response,
@@ -37,11 +38,14 @@ from custom_components.meltem_ventilation.frontend import (
     build_view_config,
 )
 from custom_components.meltem_ventilation.frontend.const import (
+    CROSS_VENTILATION_VIEW_PATH,
     DASHBOARD_URL_PATH,
     FRONTEND_STATIC_URL,
+    WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
 )
@@ -448,7 +452,14 @@ class TestSubscriptionsAndWebSockets:
         assert empty_house["language"] == "de"
         empty_room = build_room_overview_response(hass, unit="slave_2")
         assert empty_room["found"] is False
+        assert empty_room["supports_hrv"] is False
+        empty_cv = build_cross_ventilation_response(hass, language="de")
+        assert empty_cv["found"] is False
+        assert empty_cv["language"] == "de"
         assert build_dashboard_config(hass)["views"][0]["path"] == "overview"
+        assert build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH)["path"] == (
+            CROSS_VENTILATION_VIEW_PATH
+        )
         assert build_section_config(hass, section="house")["cards"][0]["type"] == "markdown"
 
         now = hass.loop.time()
@@ -569,17 +580,40 @@ class TestSubscriptionsAndWebSockets:
         assert full_dash["views"][0]["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-house-control-card"
         )
+        assert (
+            full_dash["views"][0]["sections"][0]["cards"][0]["cross_ventilation_path"]
+            == CROSS_VENTILATION_VIEW_PATH
+        )
         assert full_dash["views"][0]["sections"][1]["cards"][0]["type"] == (
             "custom:meltem-room-card"
         )
         assert full_dash["views"][0]["sections"][1]["cards"][0]["layout"] == "compact"
-        assert len(full_dash["views"]) == 4  # overview + 3 room subviews
+        assert full_dash["views"][1]["path"] == CROSS_VENTILATION_VIEW_PATH
+        assert full_dash["views"][1]["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-cross-ventilation-card"
+        )
+        assert len(full_dash["views"]) == 5  # overview + cross-ventilation + 3 room subviews
         room_view = build_view_config(hass, view="room", unit="slave_2")
         assert room_view["subview"] is True
         assert room_view["path"] == "room-slave-2"
         assert room_view["sections"][0]["cards"][0]["type"] == "custom:meltem-room-card"
         assert room_view["sections"][0]["cards"][0]["layout"] == "full"
+        assert room_view["sections"][1]["cards"][0]["type"] == "custom:meltem-heat-recovery-card"
+        plain_room_view = build_view_config(hass, view="room", unit="slave_4")
+        assert plain_room_view["sections"][0]["cards"][0]["type"] == "custom:meltem-room-card"
+        assert build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH)["path"] == (
+            CROSS_VENTILATION_VIEW_PATH
+        )
         assert build_view_config(hass, view="overview")["path"] == "overview"
+        assert build_section_config(hass, section="cross_ventilation")["cards"][0]["type"] == (
+            "custom:meltem-cross-ventilation-card"
+        )
+        assert build_section_config(hass, section="hrv", unit="slave_2")["cards"][0]["type"] == (
+            "custom:meltem-heat-recovery-card"
+        )
+        assert build_section_config(hass, section="hrv", unit="nope")["cards"][0]["type"] == (
+            "markdown"
+        )
         assert build_section_config(hass, section="room", unit="slave_2")["cards"][0]["type"] == (
             "custom:meltem-room-card"
         )
@@ -599,6 +633,8 @@ class TestSubscriptionsAndWebSockets:
             WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
             WS_TYPE_ROOM_OVERVIEW,
             WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+            WS_TYPE_CROSS_VENTILATION,
+            WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
         ):
             assert cmd in ws_handlers
 
@@ -613,6 +649,11 @@ class TestSubscriptionsAndWebSockets:
         house_handler(hass, conn, {"id": 4, "type": WS_TYPE_HOUSE_OVERVIEW, "language": "de"})
         assert conn.results[-1][1]["language"] == "de"
 
+        cv_handler = ws_handlers[WS_TYPE_CROSS_VENTILATION][0]
+        cv_handler(hass, conn, {"id": 6, "type": WS_TYPE_CROSS_VENTILATION, "language": "de"})
+        assert conn.results[-1][1]["found"] is True
+        assert len(conn.results[-1][1]["units"]) == 3
+
         sub_handler = ws_handlers[WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW][0]
         sub_handler(
             hass,
@@ -621,6 +662,15 @@ class TestSubscriptionsAndWebSockets:
         )
         assert 5 in conn.subscriptions
         conn.subscriptions[5]()
+
+        cv_sub_handler = ws_handlers[WS_TYPE_SUBSCRIBE_CROSS_VENTILATION][0]
+        cv_sub_handler(
+            hass,
+            conn,
+            {"id": 7, "type": WS_TYPE_SUBSCRIBE_CROSS_VENTILATION, "language": "en"},
+        )
+        assert 7 in conn.subscriptions
+        conn.subscriptions[7]()
 
     async def test_phase2_cross_vent_thermal_alerts_and_telemetry(
         self, hass: HomeAssistant
@@ -805,6 +855,110 @@ class TestSubscriptionsAndWebSockets:
         # Unloaded update_success=False returns None for optional thermal power fallback.
         coord.last_update_success = False
         assert build_house_overview_response(hass)["heat_recovery_power_w"] is None
+
+    async def test_phase3_cross_vent_and_room_hrv_opt_in_telemetry(
+        self, hass: HomeAssistant
+    ) -> None:
+        from homeassistant.util import dt as dt_util
+
+        from custom_components.meltem_ventilation.services import _distribute_airflow
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+
+        living_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            outdoor_air_temperature=4.5,
+            extract_air_temperature=21.5,
+            supply_air_temperature=19.5,
+            exhaust_temperature=6.7,
+            humidity_extract_air=52,
+            humidity_supply_air=38,
+            co2_extract_air=800,
+            frost_protection_active=True,
+        )
+        for grp in ("flow", "status", "temperature", "air_quality"):
+            living_state = living_state.with_read_health(grp, fresh)
+        bath_state = RoomState(
+            supply_air_flow=35,
+            extract_air_flow=35,
+            exhaust_temperature=9.0,
+        ).with_read_health("flow", fresh)
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": living_state, "slave_3": bath_state},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+
+        # Disabled-by-default room thermal sensors stay strictly opt-in (None).
+        room_default = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_default["supports_hrv"] is True
+        assert room_default["exhaust_temperature"] == 6.7
+        assert room_default["heat_recovery_power_w"] is None
+        assert room_default["heat_recovery_energy_kwh"] is None
+        assert room_default["heat_loss_power_w"] is None
+        assert room_default["heat_loss_energy_kwh"] is None
+
+        # Enable room thermal entities -> power falls back to in-memory math, energy reads HA state.
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        room_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        assert room_dev is not None
+        for key in (
+            "heat_recovery_power",
+            "heat_recovery_energy",
+            "heat_loss_power",
+            "heat_loss_energy",
+        ):
+            ent = ent_reg.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=room_dev.id,
+            )
+            if key == "heat_recovery_energy":
+                hass.states.async_set(ent.entity_id, "18.4")
+            elif key == "heat_loss_power":
+                hass.states.async_set(ent.entity_id, "27.5")
+
+        room_enabled = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_enabled["heat_recovery_power_w"] == 204.0
+        assert room_enabled["heat_recovery_energy_kwh"] == 18.4
+        assert room_enabled["heat_loss_power_w"] == 27.5
+        assert room_enabled["heat_loss_energy_kwh"] is None
+
+        # When temperature read group is missing, fallback thermal power is None.
+        coord.data["slave_2"] = RoomState(supply_air_flow=40, extract_air_flow=40).with_read_health(
+            "flow", fresh
+        )
+        assert build_room_overview_response(hass, unit="slave_2")["heat_recovery_power_w"] is None
+        coord.data["slave_2"] = living_state
+
+        # Cross-ventilation studio payload reflects frost lock, climate context, and max_common.
+        cv = build_cross_ventilation_response(hass, language="de")
+        assert cv["found"] is True
+        assert cv["max_common_airflow"] == 97
+        assert cv["gateway_connected"] is True
+        assert cv["units"][0]["frost_protection_active"] is True
+        assert cv["units"][0]["extract_air_temperature"] == 21.5
+        assert cv["units"][0]["humidity_extract_air"] == 52
+        assert cv["units"][0]["co2_extract_air"] == 800
+        assert cv["units"][1]["extract_air_temperature"] is None
+        assert cv["units"][1]["humidity_extract_air"] is None
+        assert cv["units"][1]["co2_extract_air"] is None
+
+        # Verify shared parity vectors matching frontend/tests/cross_vent_card.test.ts.
+        assert _distribute_airflow(91, [97, 100]) == [45, 46]
+        assert _distribute_airflow(91, [100, 97]) == [46, 45]
+        assert _distribute_airflow(100, [97, 97, 97]) == [34, 33, 33]
+        assert _distribute_airflow(195, [97, 100]) == [97, 98]
+        assert _distribute_airflow(101, [97, 100, 100]) == [33, 34, 34]
 
 
 class TestFrontendCodegenTools:

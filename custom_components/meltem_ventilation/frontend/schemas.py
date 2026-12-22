@@ -131,9 +131,11 @@ class RoomOverviewPayload(TypedDict):
     supports_humidity: bool
     supports_co2: bool
     supports_voc: bool
+    supports_hrv: bool
     extract_air_temperature: float | None
     supply_air_temperature: float | None
     outdoor_air_temperature: float | None
+    exhaust_temperature: float | None
     humidity_extract_air: int | None
     humidity_supply_air: int | None
     absolute_humidity_extract_air: float | None
@@ -144,8 +146,47 @@ class RoomOverviewPayload(TypedDict):
     voc_extract_air: int | None
     heat_recovery_efficiency: float | None
     heat_recovery_status: str | None
+    heat_recovery_power_w: float | None
+    heat_recovery_energy_kwh: float | None
+    heat_loss_power_w: float | None
+    heat_loss_energy_kwh: float | None
     days_until_filter_change: int | None
     filter_change_due: bool | None
     entities: dict[str, str]
     alerts: list[AlertItemPayload]
+    labels: NotRequired[dict[str, str]]
+
+
+class CrossVentilationUnitPayload(TypedDict):
+    """Live unit state and constraints for the cross-ventilation studio."""
+
+    key: str
+    name: str
+    profile: str
+    profile_label: str
+    slave: int
+    device_id: str | None
+    max_airflow: int
+    available: bool
+    frost_protection_active: bool | None
+    supply_air_flow: int | None
+    extract_air_flow: int | None
+    extract_air_temperature: float | None
+    humidity_extract_air: int | None
+    co2_extract_air: int | None
+    navigation_path: str
+
+
+class CrossVentilationPayload(TypedDict):
+    """Live cross-ventilation studio payload across all configured units."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    gateway_device_id: str | None
+    gateway_connected: bool | None
+    max_common_airflow: int
+    active_cross_ventilation: ActiveCrossVentilationPayload
+    units: list[CrossVentilationUnitPayload]
     labels: NotRequired[dict[str, str]]

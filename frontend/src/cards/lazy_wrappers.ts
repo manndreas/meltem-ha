@@ -183,6 +183,10 @@ const _LOADERS: Readonly<Record<string, () => Promise<CustomElementConstructor>>
   "meltem-room-card": async () => (await import("./room/room-card.ts")).MeltemRoomCard,
   "meltem-house-control-card": async () =>
     (await import("./house/house-card.ts")).MeltemHouseControlCard,
+  "meltem-cross-ventilation-card": async () =>
+    (await import("./cross_vent/cross-vent-card.ts")).MeltemCrossVentilationCard,
+  "meltem-heat-recovery-card": async () =>
+    (await import("./hrv/hrv-card.ts")).MeltemHeatRecoveryCard,
 };
 
 export function registerAllLazyCards(): void {

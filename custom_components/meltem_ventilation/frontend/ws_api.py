@@ -11,9 +11,11 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
 from .const import (
+    WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
 )
@@ -25,6 +27,7 @@ from .subscriptions import (
     subscribe_widget_payload,
 )
 from .widgets import (
+    build_cross_ventilation_response,
     build_house_overview_response,
     build_room_overview_response,
     opt_str,
@@ -59,6 +62,12 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         include_unit=True,
         include_entity_id=True,
         topics=_ROOM_ONLY_TOPICS,
+    ),
+    WidgetCommandSpec(
+        ws_type=WS_TYPE_CROSS_VENTILATION,
+        subscribe_type=WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+        builder=build_cross_ventilation_response,
+        topics=ALL_SUBSCRIPTION_TOPICS,
     ),
 )
 

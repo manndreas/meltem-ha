@@ -1,0 +1,312 @@
+/**
+ * Styles for `custom:meltem-heat-recovery-card`.
+ *
+ * Responsive 3-column exchanger schematic on wide cards (`> 420px`) that
+ * seamlessly reflows to a 2x2 + full-width center core at 360px with zero
+ * horizontal overflow. Honors `prefers-reduced-motion`.
+ */
+
+import { css } from "lit";
+
+export const HRV_CARD_STYLES = css`
+  .mv-hrv-schematic {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(132px, 168px) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "outdoor core extract"
+      "exhaust core supply";
+    align-items: center;
+    gap: 10px 8px;
+  }
+
+  .mv-hrv-node-outdoor {
+    grid-area: outdoor;
+    --mv-stream-color: var(--mv-outdoor-color);
+  }
+
+  .mv-hrv-node-exhaust {
+    grid-area: exhaust;
+    --mv-stream-color: var(--mv-exhaust-color);
+  }
+
+  .mv-hrv-node-extract {
+    grid-area: extract;
+    --mv-stream-color: var(--mv-extract-color);
+  }
+
+  .mv-hrv-node-supply {
+    grid-area: supply;
+    --mv-stream-color: var(--mv-supply-color);
+  }
+
+  .mv-hrv-node {
+    appearance: none;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: var(--mv-radius-m);
+    border: 1px solid color-mix(in srgb, var(--mv-stream-color) 36%, var(--mv-divider));
+    border-inline-start: 3px solid var(--mv-stream-color);
+    background: color-mix(in srgb, var(--mv-stream-color) 9%, var(--mv-surface-subtle));
+    color: var(--primary-text-color);
+    font-family: inherit;
+    text-align: start;
+    transition: border-color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
+  }
+
+  button.mv-hrv-node {
+    cursor: pointer;
+  }
+
+  button.mv-hrv-node:hover:not(:disabled) {
+    border-color: var(--mv-stream-color);
+    background: color-mix(in srgb, var(--mv-stream-color) 16%, var(--mv-surface-subtle));
+  }
+
+  .mv-hrv-node.is-idle {
+    opacity: 0.72;
+  }
+
+  .mv-hrv-node-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+    --mdc-icon-size: 14px;
+    min-width: 0;
+  }
+
+  .mv-hrv-node-head ha-icon {
+    color: var(--mv-stream-color);
+    flex-shrink: 0;
+  }
+
+  .mv-hrv-node-temp {
+    font-size: var(--mv-font-l);
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    color: var(--primary-text-color);
+  }
+
+  .mv-hrv-node-sub {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: var(--mv-font-xs);
+    color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mv-hrv-core {
+    grid-area: core;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .mv-hrv-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 132px;
+    overflow: visible;
+  }
+
+  .mv-hrv-box {
+    fill: var(--mv-surface-subtle);
+    stroke: var(--mv-border-strong);
+    stroke-width: 1.5;
+  }
+
+  .mv-hrv-fin {
+    stroke: var(--mv-border-strong);
+    stroke-width: 1;
+    stroke-opacity: 0.35;
+  }
+
+  .mv-hrv-track {
+    fill: none;
+    stroke-width: 6;
+    stroke-linecap: round;
+    opacity: 0.28;
+  }
+
+  .mv-hrv-track.is-idle {
+    opacity: 0.16;
+    stroke-dasharray: 4 6;
+  }
+
+  .mv-hrv-arrow {
+    fill: none;
+    stroke-width: 2.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0.85;
+  }
+
+  .mv-hrv-arrow.is-idle {
+    opacity: 0.32;
+  }
+
+  .mv-hrv-stream-flow {
+    fill: none;
+    stroke-width: 3.4;
+    stroke-linecap: round;
+    stroke-dasharray: 8 12;
+    animation: mv-hrv-flow var(--mv-flow-dur, 2s) linear infinite;
+  }
+
+  @keyframes mv-hrv-flow {
+    from {
+      stroke-dashoffset: 20;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  .mv-hrv-core-badge-wrap {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  .mv-hrv-core-badge {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: var(--mv-radius-pill);
+    border: 1px solid var(--mv-border-strong);
+    background: var(--mv-surface-card);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mv-hrv-core-badge.is-good {
+    border-color: color-mix(in srgb, var(--mv-recovery-color) 55%, transparent);
+  }
+
+  .mv-hrv-core-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--primary-text-color);
+    font-family: inherit;
+    cursor: pointer;
+  }
+
+  .mv-hrv-core-btn:disabled {
+    cursor: default;
+  }
+
+  .mv-hrv-core-label {
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+  }
+
+  .mv-hrv-core-val {
+    font-size: var(--mv-font-m);
+    font-weight: 700;
+    color: var(--primary-text-color);
+  }
+
+  .mv-hrv-kpis {
+    --mv-kpi-cols: 2;
+  }
+
+  .mv-hrv-kpi-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    width: 100%;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+    --mdc-icon-size: 15px;
+  }
+
+  .mv-hrv-kpi-head-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .mv-hrv-kpi-tile-wrap {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .mv-hrv-kpi-tile-wrap > .mv-kpi-tile {
+    flex: 1 1 auto;
+  }
+
+  .mv-hrv-kpi-sub {
+    font-size: var(--mv-font-xs);
+    color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mv-hrv-kpi-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  @container (max-width: 420px) {
+    .mv-hrv-schematic {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto auto auto;
+      grid-template-areas:
+        "outdoor extract"
+        "core core"
+        "exhaust supply";
+      gap: 8px;
+    }
+
+    .mv-hrv-svg {
+      max-height: 92px;
+      max-width: 240px;
+    }
+
+    .mv-hrv-kpis {
+      --mv-kpi-cols: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-hrv-stream-flow {
+      animation: none;
+    }
+
+    .mv-hrv-node {
+      transition: none;
+    }
+  }
+`;

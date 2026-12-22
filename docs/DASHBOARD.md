@@ -39,6 +39,46 @@ confirmation, **Night**, **Daily**, **Boost**, and **Custom `m³/h`**).
 ```yaml
 type: custom:meltem-house-control-card
 show_header: true
+cross_ventilation_path: cross-ventilation # optional link to Cross-ventilation Studio
+```
+
+### `custom:meltem-cross-ventilation-card`
+
+Visual studio for `meltem_ventilation.set_cross_ventilation`: assigns each unit
+to **Supply**, **Neutral**, or **Extract** with live temperature/humidity/CO₂
+context, real-time frost-protection lockouts, a live airflow distribution
+preview matching backend balancing, capacity warnings with a one-tap max-value
+shortcut, **Swap direction**, optional YAML scene presets, and one-tap return
+to balanced airflow. Automatically shown in the sidebar dashboard's
+**Cross-ventilation** tab when two or more units are configured.
+
+```yaml
+type: custom:meltem-cross-ventilation-card
+show_header: true
+default_airflow: 30
+default_balance_airflow: true
+presets:
+  - name: Summer night cooling
+    supply_units: [slave_2, slave_3]
+    extract_units: [slave_4]
+    airflow: 35
+    balance_airflow: true
+```
+
+### `custom:meltem-heat-recovery-card`
+
+Visualizes the four airstreams of a Meltem heat exchanger (**Outdoor → Supply**
+and **Extract → Exhaust**) with flow-proportional animation (honoring
+`prefers-reduced-motion` and showing stopped or one-sided flow honestly), a
+central HRV efficiency badge with `calculation_status` tooltip, clickable `ΔT`
+temperature gain, dehumidification potential (`g/m³`), and strictly opt-in
+recovered heat / heat loss power (`W`) and energy (`kWh`) KPIs. Automatically
+shown in room detail subviews for `-F`, `-FC`, and `O/VOC-AUL` units.
+
+```yaml
+type: custom:meltem-heat-recovery-card
+unit: slave_2
+show_header: true
 ```
 
 ## Standard Home Assistant card examples
