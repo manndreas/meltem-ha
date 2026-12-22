@@ -634,7 +634,12 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
     // Blur and pointercancel clear crosshair hover cleanly.
     const singleEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    singleEl.setConfig({ unit: "slave_2", language: "en" });
+    singleEl.setConfig({
+      unit: "slave_2",
+      language: "en",
+      compact_title: true,
+      show_profile_badge: false,
+    });
     singleEl.hass = {
       language: "en",
       callWS: vi.fn(async (msg: Record<string, unknown>) => {
@@ -649,6 +654,11 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     await vi.waitFor(() => {
       expect(singleEl.shadowRoot?.querySelector(".mc-plot-wrap")).not.toBeNull();
     });
+    expect(singleEl.shadowRoot?.querySelector(".mv-card-title")?.textContent).toContain("History");
+    expect(singleEl.shadowRoot?.querySelector(".mv-card-header .mv-chip")).toBeNull();
+    expect(singleEl.shadowRoot?.querySelector(".mc-y-unit")?.textContent).toBe("m³/h");
+    // Balanced extract line renders dashed so overlapping supply & extract stay distinct
+    expect(singleEl.shadowRoot?.querySelector(".mc-swatch-line.is-dashed")).not.toBeNull();
     const plot = singleEl.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
     plot.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     await singleEl.updateComplete;
