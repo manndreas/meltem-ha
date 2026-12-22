@@ -92,6 +92,11 @@ class MeltemLinkAirflowSwitch(MeltemEntity, RestoreEntity, SwitchEntity):
         if (last_state := await self.async_get_last_state()) is not None:
             self.coordinator.set_airflow_linked(self.room.key, last_state.state == STATE_ON)
 
+    async def async_will_remove_from_hass(self) -> None:
+        if not self.coordinator.polling_stopped:
+            self.coordinator.set_airflow_linked(self.room.key, False)
+        await super().async_will_remove_from_hass()
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         self.coordinator.set_airflow_linked(self.room.key, True)
 

@@ -54,6 +54,7 @@ class MissingSensorIssues:
         self._unit_name = unit_name
         self._missing_reads: dict[tuple[str, str], int] = {}
         self._raised: set[tuple[str, str]] = set()
+        self._inactive_sensors: dict[str, set[str]] = {}
 
     @property
     def raised(self) -> frozenset[tuple[str, str]]:
@@ -103,6 +104,8 @@ class MissingSensorIssues:
 
         registry = ir.async_get(self._hass)
         rooms_to_sync: set[str] = set()
+        legacy_dismissed_by_room: dict[str, set[str]] = {}
+        legacy_undismissed_rooms: set[str] = set()
         for (domain, issue_id), issue in tuple(registry.issues.items()):
             if domain != DOMAIN:
                 continue
@@ -117,6 +120,8 @@ class MissingSensorIssues:
                         self._raised.add((room_key, sensor))
                         self._missing_reads[(room_key, sensor)] = MISSING_SENSOR_ISSUE_AFTER_READS
                     rooms_to_sync.add(room_key)
+                else:
+                    self._inactive_sensors[room_key] = set(still_expected)
                 continue
 
             if self._belongs_to_entry(issue_id, issue, legacy_prefix, other_legacy_prefixes):
@@ -129,14 +134,26 @@ class MissingSensorIssues:
                             break
                     if matched is not None:
                         break
+                dismissed = issue.dismissed_version is not None
+                active = issue.active
                 ir.async_delete_issue(self._hass, DOMAIN, issue_id)
-                if matched is not None and issue.active:
-                    self._raised.add(matched)
-                    self._missing_reads[matched] = MISSING_SENSOR_ISSUE_AFTER_READS
-                    rooms_to_sync.add(matched[0])
+                if matched is not None:
+                    matched_room_key, matched_sensor = matched
+                    if active or dismissed:
+                        self._raised.add(matched)
+                        self._missing_reads[matched] = MISSING_SENSOR_ISSUE_AFTER_READS
+                        rooms_to_sync.add(matched_room_key)
+                    if dismissed:
+                        legacy_dismissed_by_room.setdefault(matched_room_key, set()).add(
+                            matched_sensor
+                        )
+                    elif active:
+                        legacy_undismissed_rooms.add(matched_room_key)
 
         for room_key in rooms_to_sync:
             self._sync_room_issue(rooms_by_key[room_key])
+            if room_key in legacy_dismissed_by_room and room_key not in legacy_undismissed_rooms:
+                ir.async_ignore_issue(self._hass, DOMAIN, self._issue_id(room_key), True)
 
     def record(self, room: RoomConfig, outcome: ReadJobOutcome) -> None:
         """Count placeholder readings and raise, update, or clear the room's issue."""
@@ -168,8 +185,13 @@ class MissingSensorIssues:
             and not existing_issue.active
             and not any(rk == room.key for rk, _ in self._raised)
         ):
-            remaining = _issue_sensors(existing_issue) - recovered
-            if not remaining:
+            inactive = self._inactive_sensors.get(room.key)
+            if inactive is None:
+                inactive = _issue_sensors(existing_issue)
+                self._inactive_sensors[room.key] = inactive
+            inactive.difference_update(recovered)
+            if not inactive:
+                self._inactive_sensors.pop(room.key, None)
                 ir.async_delete_issue(self._hass, DOMAIN, issue_id)
 
         for sensor in outcome.missing_sensor_values & PROFILE_SENSORS:
@@ -182,6 +204,7 @@ class MissingSensorIssues:
                 changed = True
 
         if changed:
+            self._inactive_sensors.pop(room.key, None)
             self._sync_room_issue(room)
 
     def _sync_room_issue(self, room: RoomConfig) -> None:

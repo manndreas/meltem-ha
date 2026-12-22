@@ -136,10 +136,18 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
 
         serial_ports = await async_serial_port_options(self.hass)
+        default_connection = self._connection
+        if (
+            user_input is None
+            and isinstance(default_connection, SerialGatewayConnection)
+            and default_connection.port == DEFAULT_PORT
+            and serial_ports
+        ):
+            default_connection = SerialGatewayConnection(serial_ports[0])
         return self.async_show_form(
             step_id="user",
             data_schema=connection_schema(
-                self._connection,
+                default_connection,
                 user_input if errors else None,
                 serial_ports=serial_ports,
             ),

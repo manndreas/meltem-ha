@@ -143,10 +143,22 @@ def plan_direction_write(
 ) -> tuple[tuple[int, int] | int, LevelWriteFallback | None]:
     """Plan a directional fan write as either one balanced level or a pair."""
 
-    if linked:
-        return level, None
-
     supply, extract = levels
+    operation_mode = state.operation_mode if group_fresh(state, "flow_control") else None
+    if source == LEVEL_SOURCE_PENDING and supply is not None and extract is not None:
+        operation_mode = (
+            OPERATION_MODE_OFF
+            if supply == extract == 0
+            else OPERATION_MODE_MANUAL
+            if levels_balanced(supply, extract)
+            else OPERATION_MODE_UNBALANCED
+        )
+    fallback: LevelWriteFallback | None = (
+        LEVEL_WRITE_FALLBACK_UNKNOWN_MODE if operation_mode is None else None
+    )
+    if linked:
+        return level, fallback
+
     other = extract if direction == DIRECTION_SUPPLY else supply
     if other is None:
         if level == 0:
@@ -158,15 +170,6 @@ def plan_direction_write(
             )
         return level, LEVEL_WRITE_FALLBACK_BALANCED
 
-    operation_mode = state.operation_mode if group_fresh(state, "flow_control") else None
-    if source == LEVEL_SOURCE_PENDING and supply is not None and extract is not None:
-        operation_mode = (
-            OPERATION_MODE_OFF
-            if supply == extract == 0
-            else OPERATION_MODE_MANUAL
-            if levels_balanced(supply, extract)
-            else OPERATION_MODE_UNBALANCED
-        )
     if (
         source == LEVEL_SOURCE_MEASURED
         and supply is not None
@@ -178,9 +181,6 @@ def plan_direction_write(
         # Measured airflow jitters around one balanced target.
         other = round((supply + extract) / 2)
 
-    fallback: LevelWriteFallback | None = (
-        LEVEL_WRITE_FALLBACK_UNKNOWN_MODE if operation_mode is None else None
-    )
     starting_from_off = operation_mode == OPERATION_MODE_OFF
     leaving_sensor_control = level > 0 and operation_mode in SENSOR_OPERATION_MODES
     if levels_balanced(level, other) or starting_from_off or leaving_sensor_control:

@@ -247,6 +247,21 @@ class TestConfigFlowUser:
         assert result.get("type") == FlowResultType.FORM
         assert result.get("step_id") == "user"
 
+    async def test_user_step_preselects_first_detected_serial_port(
+        self, hass: HomeAssistant
+    ) -> None:
+        with patch(
+            "custom_components.meltem_ventilation.config_flow.async_serial_port_options",
+            new=AsyncMock(return_value=["/dev/serial/by-id/usb-meltem", "/dev/ttyUSB0"]),
+        ):
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": config_entries.SOURCE_USER}
+            )
+        assert result.get("type") == FlowResultType.FORM
+        schema = result.get("data_schema")
+        assert schema is not None
+        assert schema({})[CONF_PORT] == "/dev/serial/by-id/usb-meltem"
+
     async def test_user_flow_aborts_when_gateway_is_already_configured(
         self, hass: HomeAssistant
     ) -> None:

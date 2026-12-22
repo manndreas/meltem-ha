@@ -229,6 +229,7 @@ class NewUnitsRepairFlow(RepairsFlow):
             return self.async_abort(reason="cannot_connect")
 
         configured = set(unit_rooms(entry))
+        coordinator.new_unit_issue.update(slaves, configured)
         self._slaves = [slave for slave in slaves if slave not in configured]
         if not self._slaves:
             ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)

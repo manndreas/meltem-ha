@@ -65,7 +65,8 @@ class NewUnitIssue:
         """Raise, update, or clear the issue for the latest unit list of the gateway."""
 
         new_units = tuple(sorted(set(reported) - set(configured)))
-        if new_units == self._reported:
+        has_issue = ir.async_get(self._hass).async_get_issue(DOMAIN, self._issue_id) is not None
+        if new_units == self._reported and bool(new_units) == has_issue:
             return
         self._reported = new_units
         if not new_units:

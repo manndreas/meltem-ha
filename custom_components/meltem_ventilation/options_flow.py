@@ -252,14 +252,10 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             str(subentry.data[CONF_UNIT_KEY]): subentry for subentry in unit_subentries(entry)
         }
         kept = [(subentries.pop(str(room[CONF_UNIT_KEY]), None), room) for room in rooms]
-        if remove_stale:
-            for stale in subentries.values():
+        new_slaves = {int(room[CONF_SLAVE]) for _, room in kept}
+        for stale in subentries.values():
+            if remove_stale or int(stale.data[CONF_SLAVE]) in new_slaves:
                 self.hass.config_entries.async_remove_subentry(entry, stale.subentry_id)
-        else:
-            new_slave_ids = {str(room[CONF_SLAVE]) for _, room in kept}
-            for stale in subentries.values():
-                if stale.unique_id in new_slave_ids:
-                    self.hass.config_entries.async_update_subentry(entry, stale, unique_id=None)
         for existing, room in kept:
             if existing is not None and existing.unique_id != str(room[CONF_SLAVE]):
                 self.hass.config_entries.async_update_subentry(entry, existing, unique_id=None)

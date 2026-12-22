@@ -265,6 +265,89 @@ async def test_restore_migrates_legacy_per_sensor_issues_to_grouped_issue(
     assert issues.raised == {("unit_1", "co2_extract_air"), ("unit_1", "humidity_extract_air")}
 
 
+@pytest.mark.parametrize("active", [True, False])
+async def test_restore_migrates_ignored_legacy_issue_and_preserves_dismissed_state(
+    hass: HomeAssistant, active: bool
+) -> None:
+    legacy_co2 = f"missing_sensor_{_ENTRY_ID}_unit_1_co2_extract_air"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        legacy_co2,
+        config_entry_id=_ENTRY_ID,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="missing_co2_extract_air",
+    )
+    ir.async_ignore_issue(hass, DOMAIN, legacy_co2, True)
+    registry = ir.async_get(hass)
+    if not active:
+        registry.issues[(DOMAIN, legacy_co2)] = replace(
+            registry.issues[(DOMAIN, legacy_co2)], active=False
+        )
+
+    issues = _issues(hass)
+    issues.restore([_ROOM])
+
+    assert registry.async_get_issue(DOMAIN, legacy_co2) is None
+    grouped = _issue(hass, "unit_1")
+    assert grouped is not None
+    assert grouped.dismissed_version is not None
+    assert grouped.translation_key == "missing_co2_extract_air"
+    assert issues.raised == {("unit_1", "co2_extract_air")}
+
+    # Continued placeholders keep it ignored; a valid reading clears it.
+    issues.record(_ROOM, _MISSING_CO2)
+    still_ignored = _issue(hass, "unit_1")
+    assert still_ignored is not None
+    assert still_ignored.dismissed_version is not None
+
+    issues.record(_ROOM, _CO2_BACK)
+    assert _issue(hass, "unit_1") is None
+
+
+async def test_inactive_grouped_issue_clears_after_partial_downgrade_and_split_recovery(
+    hass: HomeAssistant,
+) -> None:
+    # 1. Partial profile downgrade while inactive: ii_fc -> ii_f drops co2_extract_air.
+    issues = _issues(hass)
+    for _ in range(MISSING_SENSOR_ISSUE_AFTER_READS):
+        issues.record(_ROOM, _MISSING_CO2_AND_HUMIDITY)
+    registry = ir.async_get(hass)
+    issue_id = f"missing_sensors_{_ENTRY_ID}_unit_1"
+    registry.issues[(DOMAIN, issue_id)] = replace(registry.issues[(DOMAIN, issue_id)], active=False)
+
+    downgraded_room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_f", slave=2)
+    restored = _issues(hass)
+    restored.restore([downgraded_room])
+    assert _issue(hass, "unit_1") is not None
+
+    restored.record(
+        downgraded_room, ReadJobOutcome(sensor_values=frozenset({"humidity_extract_air"}))
+    )
+    assert _issue(hass, "unit_1") is None
+
+    # 2. Split-component recovery across two separate polls while inactive.
+    for _ in range(MISSING_SENSOR_ISSUE_AFTER_READS):
+        restored.record(
+            downgraded_room,
+            ReadJobOutcome(
+                missing_sensor_values=frozenset({"humidity_extract_air", "humidity_supply_air"})
+            ),
+        )
+    registry.issues[(DOMAIN, issue_id)] = replace(registry.issues[(DOMAIN, issue_id)], active=False)
+    restored2 = _issues(hass)
+    restored2.restore([downgraded_room])
+    restored2.record(
+        downgraded_room, ReadJobOutcome(sensor_values=frozenset({"humidity_extract_air"}))
+    )
+    assert _issue(hass, "unit_1") is not None
+    restored2.record(
+        downgraded_room, ReadJobOutcome(sensor_values=frozenset({"humidity_supply_air"}))
+    )
+    assert _issue(hass, "unit_1") is None
+
+
 async def test_restore_handles_fallback_sensor_metadata_on_grouped_issues(
     hass: HomeAssistant,
 ) -> None:

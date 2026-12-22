@@ -184,12 +184,12 @@
       },
       "confirm_remove": {
         "title": "Units not reported by gateway",
-        "description": "No longer reported by the gateway ({removed_count}):\n\n{removed_units}\n\nChoose whether to keep these units (for example if a unit is temporarily switched off or out of radio range) or remove them together with their devices, entities, and entity settings.",
+        "description": "No longer reported by the gateway ({removed_count}):\n\n{removed_units}\n\nChoose whether to keep these units (for example if a unit is temporarily switched off or out of radio range) or remove them together with their devices, entities, and entity settings. Units whose Modbus address was reassigned to another detected unit are always removed to avoid duplicate addresses.",
         "data": {
           "action": "How do you want to handle missing units?"
         },
         "data_description": {
-          "action": "Keep the existing entries or remove them together with their devices and entities."
+          "action": "Keep missing units with unused addresses, or remove all missing units together with their devices and entities."
         }
       },
       "profiles": {
@@ -249,7 +249,7 @@
   "triggers": {
     "filter_change_due": {
       "name": "Filter change due",
-      "description": "Triggers when a selected Meltem unit reports a filter change due.",
+      "description": "Triggers when a selected Meltem unit (device, area, or its Filter change due entity) reports a filter change due.",
       "fields": {
         "behavior": {
           "name": "Trigger when"
@@ -263,7 +263,7 @@
   "conditions": {
     "filter_change_due": {
       "name": "Filter change due",
-      "description": "Checks whether a selected Meltem unit reports a filter change due.",
+      "description": "Checks whether a selected Meltem unit (device, area, or its Filter change due entity) reports a filter change due.",
       "fields": {
         "behavior": {
           "name": "Condition passes if"
