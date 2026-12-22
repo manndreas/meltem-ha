@@ -73,6 +73,8 @@ from custom_components.meltem_ventilation.frontend.subscriptions import (
 from custom_components.meltem_ventilation.frontend.widgets import (
     opt_str,
     resolve_entity_id,
+    resolve_room,
+    resolve_unit_entity_ids,
     room_view_path,
 )
 from custom_components.meltem_ventilation.frontend.ws_api import register_ws_commands
@@ -95,6 +97,7 @@ class _FakeWsConnection:
         self.subscriptions: dict[int, Any] = {}
         self.results: list[tuple[int, Any]] = []
         self.events: list[tuple[int, Any]] = []
+        self.user: Any = None
         self._fail_send = fail_send
 
     def send_result(self, msg_id: int, result: Any = None) -> None:
@@ -248,7 +251,8 @@ class TestFrontendPanelAndStaticAssets:
         registered = hass.http.async_register_static_paths.await_args.args[0]
         assert len(registered) == 2
         add_js.assert_called_once()
-        assert add_js.call_args.args[1] == f"{FRONTEND_STATIC_URL}?v={_read_manifest_version()}"
+        registered_url = add_js.call_args.args[1]
+        assert registered_url.startswith(f"{FRONTEND_STATIC_URL}?v={_read_manifest_version()}-")
 
     async def test_register_static_assets_handles_missing_http_and_chunks(
         self, hass: HomeAssistant, tmp_path: Path
@@ -756,6 +760,8 @@ class TestSubscriptionsAndWebSockets:
             "temperature",
             "air_quality",
             "filter",
+            "device_fault",
+            "value_error",
         ):
             voc_state = voc_state.with_read_health(group, fresh)
 
@@ -1539,6 +1545,145 @@ class TestSubscriptionsAndWebSockets:
         )
         assert 16 in conn.subscriptions
         conn.subscriptions[16]()
+        # Unsubscribe is idempotent.
+        conn.subscriptions[16]()
+
+    async def test_hardening_redaction_prefix_collision_units_slugs_and_non_admin(
+        self, hass: HomeAssistant
+    ) -> None:
+        from datetime import timedelta
+        from types import SimpleNamespace
+
+        from homeassistant.util import dt as dt_util
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        room_a = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        room_b = RoomConfig(key="slave_2_2", name="Office", profile="ii_f", slave=3)
+        state_a = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            extract_air_temperature=21.0,
+            supply_air_temperature=19.0,
+            outdoor_air_temperature=5.0,
+            operation_mode="manual",
+        )
+        for group in ("flow", "flow_control", "intensive", "status", "temperature", "air_quality"):
+            state_a = state_a.with_read_health(group, fresh)
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[room_a, room_b],
+            states={"slave_2": state_a, "slave_2_2": state_a},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        hass.config_entries.async_update_entry(
+            entry, data={CONF_PORT: "/dev/serial/by-id/usb-secret-gw"}
+        )
+
+        # 1. Prefix collision: slave_2_2 entities must not bleed into slave_2.
+        ent_a = resolve_unit_entity_ids(hass, entry.entry_id, "slave_2")
+        assert all(not key.startswith("2_") for key in ent_a)
+        assert "supply_level" in ent_a
+
+        # 2. Redaction in room_overview & unit_settings write_status_detail.
+        secret_err = "port /dev/serial/by-id/usb-secret-gw failed for R00A123"
+        coord.write_confirmations.record_pending(
+            "slave_2", "airflow_levels", (40, 40), baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2", "airflow_levels", "failed", error=secret_err
+        )
+        coord.write_confirmations.record_pending(
+            "slave_2", "control_setting:humidity_starting_point", 55, baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2", "control_setting:humidity_starting_point", "failed", error=secret_err
+        )
+
+        room_payload = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_payload["write_status"] == "failed"
+        assert room_payload["write_status_detail"] is not None
+        assert "usb-secret-gw" not in room_payload["write_status_detail"]
+        assert "R00A123" not in room_payload["write_status_detail"]
+
+        settings_payload = build_unit_settings_response(hass, unit="slave_2", language="en")
+        hum_start = next(
+            f
+            for f in settings_payload["humidity_settings"]
+            if f["key"] == "humidity_starting_point"
+        )
+        assert hum_start["write_status_detail"] is not None
+        assert "usb-secret-gw" not in hum_start["write_status_detail"]
+        assert "R00A123" not in hum_start["write_status_detail"]
+
+        # 3. Expired write failures (> WRITE_HEALTH_RETENTION_SECONDS) no longer pin room status.
+        from dataclasses import replace
+
+        old = coord.write_confirmations.by_room["slave_2"]["airflow_levels"]
+        coord.write_confirmations.by_room["slave_2"]["airflow_levels"] = replace(
+            old, started_at=ts - timedelta(seconds=900)
+        )
+        expired_room = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert expired_room["write_status"] is None
+
+        # 4. Customized HA display units (kW / Wh) convert accurately to W / kWh.
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        room_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        assert room_dev is not None
+        pwr_ent = ent_reg.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_slave_2_heat_recovery_power",
+            config_entry=entry,
+            device_id=room_dev.id,
+        )
+        nrg_ent = ent_reg.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_slave_2_heat_recovery_energy",
+            config_entry=entry,
+            device_id=room_dev.id,
+        )
+        hass.states.async_set(pwr_ent.entity_id, "0.25", {"unit_of_measurement": "kW"})
+        hass.states.async_set(nrg_ent.entity_id, "1500", {"unit_of_measurement": "Wh"})
+        converted = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert converted["heat_recovery_power_w"] == 250.0
+        assert converted["heat_recovery_energy_kwh"] == 1.5
+
+        # 5. Invalid entity_id does not fall back to a single room.
+        single_coord = coord
+        single_coord.rooms = (room_a,)
+        assert resolve_room(hass, single_coord, entity_id="sensor.nonexistent") is None
+        single_coord.rooms = (room_a, room_b)
+
+        # 6. ASCII slugification & collision disambiguation in room_view_path.
+        colliding_rooms = (
+            RoomConfig(key="living_room", name="Living 1", profile="ii_plain", slave=2),
+            RoomConfig(key="living-room", name="Living 2", profile="ii_plain", slave=3),
+        )
+        assert room_view_path("büro_süd") == "room-buro-sud"
+        assert room_view_path("living_room", rooms=colliding_rooms, slave=2) == "room-living-room-2"
+        assert room_view_path("living-room", rooms=colliding_rooms, slave=3) == "room-living-room-3"
+
+        # 7. Non-admin WS user receives redacted maintenance overview without admin URLs/errors.
+        coord._last_job_error = secret_err  # noqa: SLF001
+        register_ws_commands(hass)
+        ws_handlers = hass.data["websocket_api"]
+        non_admin_conn = _FakeWsConnection()
+        non_admin_conn.user = SimpleNamespace(is_admin=False)
+        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+            hass,
+            non_admin_conn,
+            {"id": 21, "type": WS_TYPE_MAINTENANCE_OVERVIEW},
+        )
+        maint_non_admin = non_admin_conn.results[-1][1]
+        assert maint_non_admin["integration_url"] is None
+        assert maint_non_admin["repairs_url"] is None
+        assert maint_non_admin["gateway"]["device_url"] is None
+        assert maint_non_admin["gateway"]["last_job_error"] is None
+        assert all(u["device_url"] is None for u in maint_non_admin["units"])
 
 
 class TestFrontendCodegenTools:

@@ -63,8 +63,10 @@
 - **Interactive new-units repair flow:** Newly detected gateway units now raise
   a fixable repair notice so all newly paired units can be probed and added in
   one step directly from **Settings** → **System** → **Repairs**.
-- **Dashboard guide:** Added copy-pasteable Home Assistant room and whole-house
-  dashboard card examples in [docs/DASHBOARD.md](./docs/DASHBOARD.md).
+- **Dashboard guide:** Added comprehensive documentation for the built-in
+  sidebar dashboard, Lovelace strategies, all seven custom cards, YAML/JSON
+  export, and copy-pasteable standard Home Assistant card examples in
+  [docs/DASHBOARD.md](./docs/DASHBOARD.md).
 - **Documentation screenshots:** Added theme-adaptive light/dark screenshots
   across [README.md](./README.md), [docs/DASHBOARD.md](./docs/DASHBOARD.md),
   and [docs/SETUP.md](./docs/SETUP.md), along with a reproducible local capture
@@ -101,8 +103,15 @@
   efficiency**; switched coarse 10 % control-level numbers to slider mode;
   added state-aware icons for **Dehumidification possible**, **Quick mode**,
   **Sensor control**, and **Link supply and extract air**; aligned
-  **Total airflow balance** naming and fixed singular/plural wording across all
-  10 languages.
+  **Total airflow balance** naming and fixed singular/plural wording across
+  English and German.
+
+### Removed
+
+- **Unused community locales:** Removed the 8 unused community translation files
+  (`ar`, `es`, `fr`, `it`, `pl`, `pt`, `tr`, `uk`) to focus maintenance on
+  English (`en`) and German (`de`). Home Assistant instances using other
+  languages automatically fall back to English.
 
 ## 6.0.2 - 2026-12-18
 

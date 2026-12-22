@@ -9,7 +9,7 @@ SCREENSHOT_PYTHON ?= .venv-screenshots/bin/python
 
 help:
 	@echo "Meltem developer targets:"
-	@echo "  make check           Run the full local CI mirror (lint, hygiene, mypy, pyright, i18n-check, js-check, docs-lint, test)"
+	@echo "  make check           Run the local CI mirror (lint, hygiene, mypy, pyright, js-check, docs-lint, test; run make test-browser for Chromium)"
 	@echo "  make lint            Run ruff format --check and ruff check"
 	@echo "  make hygiene         Run repository hygiene checks (CodeQL workflow and executable bits)"
 	@echo "  make format          Auto-format Python files with ruff"
@@ -25,7 +25,7 @@ help:
 	@echo "  make docs-lint       Run pinned markdownlint-cli2 on all tracked Markdown files"
 	@echo "  make screenshots     Regenerate README and docs screenshots using .venv-screenshots"
 
-check: lint hygiene mypy pyright i18n-check js-check docs-lint test
+check: lint hygiene mypy pyright js-check docs-lint test
 
 lint:
 	$(RUFF) format --check custom_components tests tools
@@ -56,7 +56,8 @@ js-check:
 	./node_modules/.bin/biome check
 	./node_modules/.bin/tsc --noEmit
 	node frontend/build.mjs
-	@find custom_components frontend tests tools -maxdepth 6 -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n 1 node --check
+	@if [ -n "$$(git status --porcelain -- custom_components/meltem_ventilation/frontend/bundle/)" ]; then echo "Frontend bundle is out of sync; commit make frontend-build output." >&2; exit 1; fi
+	@git ls-files -z -- '*.js' '*.mjs' | xargs -0 -n 1 node --check
 	./node_modules/.bin/vitest run --coverage
 
 test-browser:

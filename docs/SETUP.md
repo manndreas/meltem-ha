@@ -69,6 +69,9 @@ Open the options via `Settings` -> `Devices & Services` -> `Meltem Modbus` ->
 - **Change request rate** adjusts the shared read-request cap. It defaults to
   **4 requests per second** and can be set from **0.5 to 10**. See
   [polling and diagnostics](./DIAGNOSTICS.md) for details.
+- **Dashboard settings** toggles the built-in **Meltem** Lovelace sidebar
+  dashboard on or off immediately without reloading the Modbus connection. See
+  [Dashboard](./DASHBOARD.md) for details.
 - **Rescan gateway units** reads the gateway's unit list again: new units are
   added and moved units are updated, and the profiles of all units can be
   changed in the same step. If previously configured units are no longer

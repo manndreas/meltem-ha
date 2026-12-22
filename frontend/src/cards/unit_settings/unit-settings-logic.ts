@@ -103,24 +103,26 @@ export function stepSettingValue(
   return Math.max(field.min_value, Math.min(field.max_value, next));
 }
 
-/** Snap an arbitrary finite value to the field's step grid within bounds. */
+/** Snap an arbitrary finite value to the field's step grid relative to `field.min_value`. */
 export function normalizeSettingInput(field: SettingFieldPayload, rawValue: number): number {
   const rounded = Math.round(rawValue);
   if (field.step <= 1) return rounded;
-  return Math.round(rounded / field.step) * field.step;
+  return Math.round((rounded - field.min_value) / field.step) * field.step + field.min_value;
 }
 
-/** Return keys that have an unsaved draft differing from the current live value. */
+/** Return keys that have an unsaved draft differing from the effective baseline value. */
 export function computeDirtyKeys(
   payload: UnitSettingsPayload,
   drafts: Readonly<Record<string, number>>,
+  applied: Readonly<Record<string, number>> = {},
 ): string[] {
   const dirty: string[] = [];
   for (const field of allSettingFields(payload)) {
     if (!field.enabled || !field.entity_id) continue;
     if (!(field.key in drafts)) continue;
     const draftVal = drafts[field.key];
-    if (draftVal !== field.value) {
+    const baseline = field.key in applied ? applied[field.key] : field.value;
+    if (draftVal !== baseline) {
       dirty.push(field.key);
     }
   }
@@ -180,8 +182,9 @@ export function validateSettingDrafts(
 export function buildOrderedSettingWrites(
   payload: UnitSettingsPayload,
   drafts: Readonly<Record<string, number>>,
+  applied: Readonly<Record<string, number>> = {},
 ): OrderedSettingWrite[] {
-  const dirtySet = new Set(computeDirtyKeys(payload, drafts));
+  const dirtySet = new Set(computeDirtyKeys(payload, drafts, applied));
   if (dirtySet.size === 0) return [];
 
   const writes: OrderedSettingWrite[] = [];
@@ -202,7 +205,7 @@ export function buildOrderedSettingWrites(
     const maxDirty = dirtySet.has(pair.maxKey);
     if (minDirty && maxDirty) {
       const maxField = findField(payload, pair.maxKey);
-      const liveMax = maxField?.value ?? 0;
+      const liveMax = (pair.maxKey in applied ? applied[pair.maxKey] : maxField?.value) ?? 0;
       const nextMin = drafts[pair.minKey];
       const nextMax = drafts[pair.maxKey];
       if (nextMax > liveMax || nextMin > liveMax) {
@@ -267,8 +270,8 @@ export function buildControlCurveGeometry(
   const rampEndVal = Math.min(xDomainMax - (kind === "humidity" ? 3 : 60), start + rampWidth);
   const x0 = padLeft;
   const x1 = xOf(start);
-  const x2 = Math.max(x1 + 10, xOf(rampEndVal));
   const x3 = CURVE_W - padRight;
+  const x2 = Math.min(x3, Math.max(x1, Math.min(x3, Math.max(x1 + 10, xOf(rampEndVal)))));
   const yMin = yOf(lo);
   const yMax = yOf(hi);
   const yBase = padTop + plotH;
@@ -282,10 +285,13 @@ export function buildControlCurveGeometry(
   if (liveValue !== null && Number.isFinite(liveValue)) {
     liveX = xOf(liveValue);
     let livePct = lo;
-    if (liveValue >= rampEndVal) {
+    if (liveValue <= start) {
+      livePct = lo;
+      liveActive = false;
+    } else if (liveValue >= rampEndVal) {
       livePct = hi;
       liveActive = true;
-    } else if (liveValue > start) {
+    } else {
       const t = (liveValue - start) / Math.max(1, rampEndVal - start);
       livePct = lo + t * (hi - lo);
       liveActive = true;

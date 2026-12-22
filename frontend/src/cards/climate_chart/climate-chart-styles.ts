@@ -304,7 +304,7 @@ export const CLIMATE_CHART_STYLES = css`
     gap: 3px;
     pointer-events: none;
     min-width: 146px;
-    max-width: 220px;
+    max-width: min(220px, calc(100% - 8px));
     padding: 8px 10px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);
@@ -313,6 +313,18 @@ export const CLIMATE_CHART_STYLES = css`
     font-size: var(--mv-font-xs);
     line-height: 1.35;
     color: var(--primary-text-color);
+  }
+
+  .mc-sr-live {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 
   .mc-tt-time {

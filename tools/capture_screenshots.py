@@ -7,6 +7,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -949,7 +950,14 @@ def _find_cached_chromium() -> Path | None:
         if not root.is_dir():
             continue
         for pattern in patterns:
-            matches = sorted(root.glob(pattern), reverse=True)
+            matches = sorted(
+                root.glob(pattern),
+                key=lambda path: tuple(
+                    (0, int(part), "") if part.isdigit() else (1, 0, part)
+                    for part in re.split(r"(\d+)", str(path))
+                ),
+                reverse=True,
+            )
             for candidate in matches:
                 if candidate.is_file() and os.access(candidate, os.X_OK):
                     return candidate
@@ -1058,30 +1066,32 @@ def main() -> int:
 
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
-    proc = subprocess.Popen(
-        [str(hass_bin), "-c", str(DEMO_CONFIG_DIR)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=env,
-    )
-    try:
-        print("Starting local Home Assistant demo instance...")
-        _wait_for_ha(timeout_s=90.0)
-        print("Completing onboarding...")
-        tokens = _complete_onboarding()
-        print("Capturing screenshots with Playwright...")
-        _capture_all(tokens, lossless=lossless)
-        print(f"Done! Screenshots saved to {OUTPUT_DIR}")
-        return 0
-    finally:
-        proc.terminate()
+    hass_log_path = DEMO_CONFIG_DIR / "capture-hass.log"
+    with hass_log_path.open("w", encoding="utf-8") as hass_log:
+        proc = subprocess.Popen(
+            [str(hass_bin), "-c", str(DEMO_CONFIG_DIR)],
+            stdout=hass_log,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+        )
         try:
-            proc.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
-        mock_gw.stop()
+            print("Starting local Home Assistant demo instance...")
+            _wait_for_ha(timeout_s=90.0)
+            print("Completing onboarding...")
+            tokens = _complete_onboarding()
+            print("Capturing screenshots with Playwright...")
+            _capture_all(tokens, lossless=lossless)
+            print(f"Done! Screenshots saved to {OUTPUT_DIR}")
+            return 0
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+            mock_gw.stop()
 
 
 if __name__ == "__main__":

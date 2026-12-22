@@ -303,6 +303,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
                 if hasattr(entry, "runtime_data"):
                     # Home Assistant only drops runtime_data on unload, not after a failed setup.
                     del entry.runtime_data
+                await async_sync_sidebar_dashboard(hass)
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_on_change))
     await async_sync_sidebar_dashboard(hass)

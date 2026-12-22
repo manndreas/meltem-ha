@@ -184,12 +184,12 @@
       },
       "confirm_remove": {
         "title": "Vom Gateway nicht gemeldete Geräte",
-        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}):\n\n{removed_units}\n\nWähle aus, ob diese Geräte behalten werden sollen (z. B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Einstellungen entfernt werden sollen.",
+        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}):\n\n{removed_units}\n\nWähle aus, ob diese Geräte behalten werden sollen (z. B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Einstellungen entfernt werden sollen. Geräte, deren Modbus-Adresse inzwischen an ein anderes erkanntes Gerät vergeben wurde, werden immer entfernt, um doppelte Adressen zu vermeiden.",
         "data": {
           "action": "Wie sollen fehlende Geräte behandelt werden?"
         },
         "data_description": {
-          "action": "Bestehende Einträge behalten oder samt Geräten und Entitäten entfernen."
+          "action": "Fehlende Geräte mit freier Adresse behalten oder alle fehlenden Geräte samt Geräten und Entitäten entfernen."
         }
       },
       "profiles": {
@@ -249,7 +249,7 @@
   "triggers": {
     "filter_change_due": {
       "name": "Filterwechsel fällig",
-      "description": "Wird ausgelöst, wenn ein ausgewähltes Meltem-Gerät einen fälligen Filterwechsel meldet.",
+      "description": "Wird ausgelöst, wenn ein ausgewähltes Meltem-Gerät (Gerät, Bereich oder dessen Entität „Filterwechsel fällig“) einen fälligen Filterwechsel meldet.",
       "fields": {
         "behavior": {
           "name": "Auslösen, wenn"
@@ -263,7 +263,7 @@
   "conditions": {
     "filter_change_due": {
       "name": "Filterwechsel fällig",
-      "description": "Prüft, ob ein ausgewähltes Meltem-Gerät einen fälligen Filterwechsel meldet.",
+      "description": "Prüft, ob ein ausgewähltes Meltem-Gerät (Gerät, Bereich oder dessen Entität „Filterwechsel fällig“) einen fälligen Filterwechsel meldet.",
       "fields": {
         "behavior": {
           "name": "Bedingung erfüllt, wenn"

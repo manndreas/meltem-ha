@@ -250,6 +250,13 @@ export const ROOM_CARD_STYLES = css`
     gap: 4px;
   }
 
+  .mv-alert-btn {
+    width: 100%;
+    text-align: start;
+    font-family: inherit;
+    cursor: pointer;
+  }
+
   .mv-room-card.is-compact .mv-room-profile {
     display: none;
   }

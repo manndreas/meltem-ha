@@ -55,8 +55,11 @@ def _attach_loaded_coordinator(
     slaves: list[int] | None = None,
     discover_error: Exception | None = None,
     probes: dict[int, UnitProbeResult] | None = None,
-) -> None:
+    new_unit_issue: NewUnitIssue | None = None,
+) -> NewUnitIssue:
     coordinator = mock_coordinator()
+    issue_tracker = new_unit_issue or NewUnitIssue(hass, entry.entry_id)
+    coordinator.new_unit_issue = issue_tracker
     if discover_error is not None:
         coordinator.async_discover_gateway_units = AsyncMock(side_effect=discover_error)
     else:
@@ -67,6 +70,7 @@ def _attach_loaded_coordinator(
     )
     entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
     entry.mock_state(hass, ConfigEntryState.LOADED)
+    return issue_tracker
 
 
 async def test_units_that_are_not_set_up_raise_one_issue(
@@ -337,12 +341,20 @@ async def test_new_units_repair_flow_abort_paths(hass: HomeAssistant) -> None:
     assert aborted.get("type") is FlowResultType.ABORT
     assert aborted.get("reason") == "cannot_connect"
 
-    # 4. No unconfigured units left deletes issue and aborts.
-    _attach_loaded_coordinator(hass, entry, slaves=[])
+    # 4. No unconfigured units left deletes issue, syncs _reported, and allows future re-raise.
+    tracker = NewUnitIssue(hass, entry.entry_id)
+    tracker.update([3], configured=[])
+    _attach_loaded_coordinator(hass, entry, slaves=[], new_unit_issue=tracker)
     aborted = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
     assert aborted.get("type") is FlowResultType.ABORT
     assert aborted.get("reason") == "no_new_units"
     assert _issue(hass, entry) is None
+    assert tracker.new_units == ()
+
+    # Same address appearing later re-raises cleanly.
+    tracker.update([3], configured=[])
+    assert _issue(hass, entry) is not None
+    assert tracker.new_units == (3,)
 
 
 async def test_new_units_repair_flow_handles_entry_or_unit_changed_mid_flow(

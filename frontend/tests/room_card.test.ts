@@ -660,4 +660,46 @@ describe("<meltem-room-card> component interactions", () => {
     });
     card.remove();
   });
+
+  it("renders clickable alerts as buttons and rolls back split override on link toggle failure", async () => {
+    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
+    card.setConfig({ unit: "slave_2", layout: "full" });
+    const sub = makeSubHass(
+      makeRoomPayload({
+        airflow_linked: true,
+        alerts: [
+          {
+            code: "unit_filter",
+            severity: "warning",
+            title: "Filter due",
+            detail: "Replace filter",
+            unit_key: "slave_2",
+            entity_id: "binary_sensor.living_filter",
+            navigation_path: null,
+          },
+        ],
+      }),
+    );
+    sub.callService.mockRejectedValueOnce(new Error("link switch failed"));
+    card.hass = sub.hass;
+    document.body.appendChild(card);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector("button.mv-alert-row")).not.toBeNull();
+    });
+
+    // Link toggle failure rolls back split UI to coupled mode.
+    const linkBtn = card.shadowRoot?.querySelector(".mv-link-wrap button") as HTMLButtonElement;
+    expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(1);
+    linkBtn.click();
+    await vi.waitFor(() => {
+      expect(sub.callService).toHaveBeenCalledWith("switch", "turn_off", {
+        entity_id: "switch.living_link",
+      });
+    });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(1);
+    });
+    card.remove();
+  });
 });

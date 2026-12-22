@@ -36,6 +36,15 @@ export class WidgetDataController<T> implements ReactiveController {
   private _lastWatchKey = "";
   private _lastSubKey = "";
   private _lastConnection: HassConnection | null = null;
+  private _readyConn: HassConnection | null = null;
+
+  private readonly _onConnectionReady = (): void => {
+    if (!this._hass) return;
+    if (this._error || !this._wsSub.isSubscribed) {
+      this._retryAfterMs = 0;
+      this.sync(false);
+    }
+  };
 
   constructor(host: ReactiveControllerHost, options: WidgetDataOptions<T>) {
     this._host = host;
@@ -102,14 +111,32 @@ export class WidgetDataController<T> implements ReactiveController {
     return clientNowMs + this._clockOffsetMs;
   }
 
+  private _detachReadyListener(): void {
+    if (this._readyConn && typeof this._readyConn.removeEventListener === "function") {
+      this._readyConn.removeEventListener("ready", this._onConnectionReady);
+    }
+    this._readyConn = null;
+  }
+
+  private _attachReadyListener(conn: HassConnection | null): void {
+    if (this._readyConn === conn) return;
+    this._detachReadyListener();
+    if (conn && typeof conn.addEventListener === "function") {
+      conn.addEventListener("ready", this._onConnectionReady);
+      this._readyConn = conn;
+    }
+  }
+
   hostConnected(): void {
     if (this._hass) {
+      this._attachReadyListener(this._hass.connection ?? null);
       this.sync(false);
     }
   }
 
   hostDisconnected(): void {
     this._loading = false;
+    this._detachReadyListener();
   }
 
   setHass(hass: HomeAssistant | null | undefined): void {
@@ -117,11 +144,13 @@ export class WidgetDataController<T> implements ReactiveController {
     if (!this._hass) {
       this._lastSubKey = "";
       this._lastConnection = null;
+      this._detachReadyListener();
       this._loading = false;
       this._wsSub.sync(null, "", {});
       this._host.requestUpdate();
       return;
     }
+    this._attachReadyListener(this._hass.connection ?? null);
     if (!this._data && !this._loading) {
       if (Date.now() < this._retryAfterMs) {
         const nextConn = this._hass.connection ?? null;

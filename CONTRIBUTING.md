@@ -25,6 +25,7 @@ suitable 3.14 interpreter for the virtual environment.
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements-test.txt
+npm ci                             # Frontend TypeScript + Lit toolchain & Vitest
 ```
 
 For an existing environment, first uninstall
@@ -42,19 +43,27 @@ updating Home Assistant. Most tests use
 also open a local pseudo-terminal pair; they never access a physical serial port.
 Those tests are skipped on Windows.
 
-Run tests, formatting, lint, and the type check with:
+Run tests, formatting, lint, type checks, and frontend checks with `make check`
+(plus `make test-browser` for real-Chromium browser tests), or individually:
 
 ```bash
 pytest -n auto --dist worksteal
 ruff format --check custom_components tests tools
 ruff check custom_components tests tools
 mypy
+make js-check
+make test-browser
 ```
+
+After changing `frontend/src/`, `frontend/schemas.py`, or `locale/*.json` /
+`strings.json`, regenerate derived artifacts with `make ws-types`,
+`make i18n-sync`, and `make frontend-build`.
 
 CI runs the tests as `pytest -n auto --dist worksteal --cov --cov-report=term`,
 which fails below the coverage threshold configured in `pyproject.toml`. CI
-also runs Pyright on `custom_components`, `tests` and `tools`, Markdownlint,
-hassfest, and the HACS validation.
+also runs Pyright on `custom_components`, `tests` and `tools`, `Frontend JS`
+(Biome, TypeScript, bundle sync, Vitest coverage), `Frontend Browser (Chromium)`,
+Markdownlint, hassfest, and the HACS validation, gathered in `CI Gate`.
 
 Useful focused test runs:
 
@@ -134,13 +143,15 @@ python -m tools.raw_requests --help
 
 - **Never push directly to `main`.** Work on a dedicated topic branch based on
   the latest `main`, open a pull request, wait for `CI Gate` to turn green, and
-  squash-merge (deleting the branch afterward). CI (Ruff, mypy,
-  Pyright, pytest with coverage gate, Markdownlint, **Hassfest**, and
-  **HACS validation**) runs on every pull request and every push to `main`.
+  squash-merge (deleting the branch afterward). CI (Ruff, mypy, Pyright,
+  pytest with coverage gate, Frontend JS, Frontend Browser (Chromium),
+  Markdownlint, **Hassfest**, and **HACS validation**) runs on every pull
+  request and every push to `main`.
 - **One topic per pull request**, based on the latest `main`.
 - **Conventional Commits** for commit messages, for example
   `feat(fan): add airflow preset` or `fix(coordinator): respect request cap`.
-- **Local check:** run `make check` before opening the pull request; it mirrors CI.
+- **Local check:** run `make check` and `make test-browser` before opening the
+  pull request; together they mirror CI.
 - **Tests:** Add or update tests for behavior changes; the coverage gate is in
   `pyproject.toml`. Review changed snapshots line by line.
 - **Changelog & docs:** Add a user-facing entry to [CHANGELOG.md](./CHANGELOG.md)

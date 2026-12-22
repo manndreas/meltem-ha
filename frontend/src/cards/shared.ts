@@ -126,5 +126,7 @@ export async function callHaService(
       msg.target = target;
     }
     await hass.callWS(msg);
+    return;
   }
+  throw new Error(`Unable to call Home Assistant service ${domain}.${service}`);
 }

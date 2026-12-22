@@ -7,14 +7,18 @@ they never issue Modbus requests or enable optional on-demand polling.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
+from homeassistant.util import slugify
+from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
 from ..const import (
     CO2_PROFILES,
@@ -24,8 +28,10 @@ from ..const import (
     CONNECTION_SERIAL,
     CONTROL_SETTING_LIMITS,
     DOMAIN,
+    ENTITY_DOMAIN_BY_KEY,
     EXTERNAL_INPUT_LIMITS,
     EXTERNAL_INPUT_REGISTERS,
+    GATEWAY_ENTITY_DOMAIN_BY_KEY,
     GATEWAY_SILENT_AFTER_SECONDS,
     HUMIDITY_PROFILES,
     LEVEL_SOURCE_PENDING,
@@ -35,6 +41,7 @@ from ..const import (
     PRESET_MODE_INACTIVE,
     PRESET_MODE_OPTIONS,
     VOC_PROFILES,
+    WRITE_HEALTH_RETENTION_SECONDS,
     profile_label,
     profile_max_airflow,
 )
@@ -89,11 +96,28 @@ if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
 
 
-def room_view_path(room_key: str) -> str:
-    """Return the Lovelace subview path slug for one configured room key."""
+def room_view_path(
+    room_key: str,
+    *,
+    rooms: Iterable[RoomConfig] | None = None,
+    slave: int | None = None,
+) -> str:
+    """Return a unique ASCII Lovelace subview path slug for one configured room key."""
 
-    slug = "".join(ch if ch.isalnum() else "-" for ch in room_key.lower()).strip("-")
-    return f"room-{slug or 'unit'}"
+    base = f"room-{slugify(room_key, separator='-') or 'unit'}"
+    if rooms is None:
+        return base
+    colliding = [
+        room for room in rooms if f"room-{slugify(room.key, separator='-') or 'unit'}" == base
+    ]
+    if len(colliding) <= 1:
+        return base
+    if slave is not None:
+        return f"{base}-{slave}"
+    for room in colliding:
+        if room.key == room_key:
+            return f"{base}-{room.slave}"
+    return base
 
 
 def resolve_loaded_coordinator(hass: HomeAssistant) -> MeltemDataUpdateCoordinator | None:
@@ -123,35 +147,57 @@ def resolve_unit_entity_ids(
     hass: HomeAssistant,
     entry_id: str,
     room_key: str,
+    *,
+    entries: Iterable[er.RegistryEntry] | None = None,
 ) -> dict[str, str]:
     """Return enabled ``{entity_key: entity_id}`` mappings for one room."""
 
     prefix = room_entity_unique_id(entry_id, room_key, "")
-    registry = er.async_get(hass)
+    registry_entries = (
+        entries
+        if entries is not None
+        else er.async_entries_for_config_entry(er.async_get(hass), entry_id)
+    )
+    unit_device_id = _unit_device_id(hass, entry_id, room_key)
     resolved: dict[str, str] = {}
-    for entry in er.async_entries_for_config_entry(registry, entry_id):
+    for entry in registry_entries:
         if entry.disabled_by is not None or not entry.unique_id.startswith(prefix):
             continue
+        if unit_device_id is not None and entry.device_id not in (None, unit_device_id):
+            continue
         object_key = entry.unique_id.removeprefix(prefix)
+        if object_key not in ENTITY_DOMAIN_BY_KEY:
+            continue
         resolved[object_key] = entry.entity_id
     return resolved
 
 
-def resolve_gateway_entity_ids(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
+def resolve_gateway_entity_ids(
+    hass: HomeAssistant,
+    entry_id: str,
+    *,
+    entries: Iterable[er.RegistryEntry] | None = None,
+) -> dict[str, str]:
     """Return enabled ``{entity_key: entity_id}`` mappings for the gateway device."""
 
     prefix = gateway_entity_unique_id(entry_id, "")
-    registry = er.async_get(hass)
+    registry_entries = (
+        entries
+        if entries is not None
+        else er.async_entries_for_config_entry(er.async_get(hass), entry_id)
+    )
     dev_reg = dr.async_get(hass)
     gateway_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry_id), entry_id)
     gateway_device_id = gateway_dev.id if gateway_dev is not None else None
     resolved: dict[str, str] = {}
-    for entry in er.async_entries_for_config_entry(registry, entry_id):
+    for entry in registry_entries:
         if entry.disabled_by is not None or not entry.unique_id.startswith(prefix):
             continue
-        if gateway_device_id is not None and entry.device_id != gateway_device_id:
+        if gateway_device_id is not None and entry.device_id not in (None, gateway_device_id):
             continue
         object_key = entry.unique_id.removeprefix(prefix)
+        if object_key not in GATEWAY_ENTITY_DOMAIN_BY_KEY:
+            continue
         resolved[object_key] = entry.entity_id
     return resolved
 
@@ -173,6 +219,8 @@ def resolve_room(
                 for id_domain, key in dev.identifiers:
                     if id_domain == DOMAIN and (room := coordinator.room_config(key)) is not None:
                         return room
+        if not unit:
+            return None
 
     if unit:
         cleaned = unit.strip()
@@ -207,7 +255,13 @@ def _gateway_connected(coordinator: MeltemDataUpdateCoordinator) -> bool | None:
     return age <= GATEWAY_SILENT_AFTER_SECONDS
 
 
-def _state_float(hass: HomeAssistant, entity_id: str | None) -> float | None:
+def _state_float(
+    hass: HomeAssistant,
+    entity_id: str | None,
+    *,
+    power_unit: bool = False,
+    energy_unit: bool = False,
+) -> float | None:
     if not entity_id:
         return None
     state = hass.states.get(entity_id)
@@ -217,6 +271,18 @@ def _state_float(hass: HomeAssistant, entity_id: str | None) -> float | None:
         parsed = float(state.state)
     except TypeError, ValueError:
         return None
+    if not math.isfinite(parsed):
+        return None
+    unit = state.attributes.get("unit_of_measurement")
+    if isinstance(unit, str):
+        if power_unit and unit != UnitOfPower.WATT and unit in PowerConverter.VALID_UNITS:
+            parsed = float(PowerConverter.convert(parsed, unit, UnitOfPower.WATT))
+        elif (
+            energy_unit
+            and unit != UnitOfEnergy.KILO_WATT_HOUR
+            and unit in EnergyConverter.VALID_UNITS
+        ):
+            parsed = float(EnergyConverter.convert(parsed, unit, UnitOfEnergy.KILO_WATT_HOUR))
     return parsed if math.isfinite(parsed) else None
 
 
@@ -229,13 +295,17 @@ def _unit_alerts(
 ) -> list[AlertItemPayload]:
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
     display_name = coordinator.unit_display_name(room)
-    nav_path = room_view_path(room.key)
+    nav_path = room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave)
     resolved_entities = (
         entities
         if entities is not None
         else resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
     )
     alerts: list[AlertItemPayload] = []
+
+    available = coordinator.last_update_success and coordinator.room_available(room.key)
+    status_ok = available and coordinator.read_group_available(room.key, "status")
+    filter_ok = available and coordinator.read_group_available(room.key, "filter")
 
     offline = coordinator.room_connectivity(room.key) is False
     if offline:
@@ -250,7 +320,7 @@ def _unit_alerts(
                 "navigation_path": nav_path,
             }
         )
-    if coordinator.read_group_available(room.key, "status") and state.error_status is True:
+    if status_ok and state.error_status is True:
         alerts.append(
             {
                 "code": "unit_error",
@@ -262,7 +332,12 @@ def _unit_alerts(
                 "navigation_path": nav_path,
             }
         )
-    if "device_fault" in resolved_entities and state.device_fault is True:
+    if (
+        "device_fault" in resolved_entities
+        and coordinator.last_update_success
+        and coordinator.read_group_available(room.key, "device_fault")
+        and state.device_fault is True
+    ):
         alerts.append(
             {
                 "code": "unit_device_fault",
@@ -274,7 +349,12 @@ def _unit_alerts(
                 "navigation_path": nav_path,
             }
         )
-    if "value_error_status" in resolved_entities and state.value_error_status is True:
+    if (
+        "value_error_status" in resolved_entities
+        and coordinator.last_update_success
+        and coordinator.read_group_available(room.key, "value_error")
+        and state.value_error_status is True
+    ):
         alerts.append(
             {
                 "code": "unit_value_error",
@@ -298,10 +378,7 @@ def _unit_alerts(
                 "navigation_path": nav_path,
             }
         )
-    if (
-        coordinator.read_group_available(room.key, "status")
-        and state.frost_protection_active is True
-    ):
+    if status_ok and state.frost_protection_active is True:
         alerts.append(
             {
                 "code": "unit_frost",
@@ -313,7 +390,7 @@ def _unit_alerts(
                 "navigation_path": nav_path,
             }
         )
-    if coordinator.read_group_available(room.key, "filter") and state.filter_change_due is True:
+    if filter_ok and state.filter_change_due is True:
         alerts.append(
             {
                 "code": "unit_filter",
@@ -348,14 +425,27 @@ _WRITE_STATUS_PRIORITY: dict[WriteStatusKind, int] = {
 }
 
 
+def _parse_started_at(entry: dict[str, Any]) -> datetime | None:
+    raw = entry.get("started_at")
+    if not isinstance(raw, str) or not raw:
+        return None
+    parsed = dt_util.parse_datetime(raw)
+    if parsed is None:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
 def _latest_write_status(
+    hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,
 ) -> tuple[WriteStatusKind | None, str | None]:
     attrs = coordinator.write_confirmations.attributes(room_key)
+    secret = _entry_secret(hass, coordinator.entry_id)
+    now = dt_util.utcnow()
     best_status: WriteStatusKind | None = None
     best_detail: str | None = None
-    best_rank = 99
+    best_key: tuple[int, float] | None = None
     for key in ("airflow_levels", "operation_mode", "preset_mode", "intensive"):
         entry = attrs.get(key)
         if not isinstance(entry, dict):
@@ -366,12 +456,24 @@ def _latest_write_status(
         mapped = _WRITE_STATUS_MAP.get(raw_status)
         if mapped is None:
             continue
-        rank = _WRITE_STATUS_PRIORITY[mapped]
-        if rank < best_rank:
-            best_rank = rank
+        started = _parse_started_at(entry)
+        if (
+            mapped != "pending"
+            and started is not None
+            and (now - started).total_seconds() > WRITE_HEALTH_RETENTION_SECONDS
+        ):
+            continue
+        recency = -started.timestamp() if started is not None else 0.0
+        candidate_key = (_WRITE_STATUS_PRIORITY[mapped], recency)
+        if best_key is None or candidate_key < best_key:
+            best_key = candidate_key
             best_status = mapped
             raw_error = entry.get("last_error")
-            best_detail = raw_error if isinstance(raw_error, str) and raw_error else None
+            best_detail = (
+                redact_error(raw_error, secret)
+                if isinstance(raw_error, str) and raw_error
+                else None
+            )
     return best_status, best_detail
 
 
@@ -446,10 +548,10 @@ def _optional_room_thermal_power(
     entity_id = entities.get(entity_key)
     if entity_id is None:
         return None
-    if (from_state := _state_float(hass, entity_id)) is not None:
-        return round(from_state, 1)
     if not (temp_ok and flow_ok):
         return None
+    if (from_state := _state_float(hass, entity_id, power_unit=True)) is not None:
+        return round(from_state, 1)
     fn = heat_loss_power if is_loss else heat_recovery_power
     computed = fn(
         state.outdoor_air_temperature,
@@ -482,7 +584,7 @@ def _optional_house_thermal_power(
     entity_id = gw_entities.get(entity_key)
     if entity_id is None:
         return None
-    if (from_state := _state_float(hass, entity_id)) is not None:
+    if (from_state := _state_float(hass, entity_id, power_unit=True)) is not None:
         return round(from_state, 1)
     if not coordinator.last_update_success:
         return None
@@ -555,7 +657,8 @@ def build_house_overview_response(
         }
 
     gw_connected = _gateway_connected(coordinator)
-    gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id)
+    entry_entities = er.async_entries_for_config_entry(er.async_get(hass), coordinator.entry_id)
+    gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id, entries=entry_entities)
     alerts: list[AlertItemPayload] = []
     if gw_connected is False:
         alerts.append(
@@ -594,6 +697,12 @@ def build_house_overview_response(
 
         status_ok = available and coordinator.read_group_available(room.key, "status")
         filter_ok = available and coordinator.read_group_available(room.key, "filter")
+        flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
+        intensive_fresh = available and coordinator.read_group_fresh(room.key, "intensive")
+        room_entities = resolve_unit_entity_ids(
+            hass, coordinator.entry_id, room.key, entries=entry_entities
+        )
+        nav_path = room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave)
         units.append(
             {
                 "key": room.key,
@@ -607,21 +716,25 @@ def build_house_overview_response(
                 "supply_air_flow": supply,
                 "extract_air_flow": extract,
                 "airflow_balance": balance,
-                "operation_mode": state.operation_mode,
-                "preset_mode": coordinator.optimistic_preset_mode(room.key) or state.preset_mode,
+                "operation_mode": state.operation_mode if flow_ctrl_fresh else None,
+                "preset_mode": (
+                    opt_preset
+                    if (opt_preset := coordinator.optimistic_preset_mode(room.key)) is not None
+                    else (state.preset_mode if flow_ctrl_fresh else None)
+                ),
                 "intensive_active": (
                     opt
                     if (opt := coordinator.optimistic_intensive(room.key)) is not None
-                    else state.intensive_active
+                    else (state.intensive_active if intensive_fresh else None)
                 ),
                 "frost_protection_active": state.frost_protection_active if status_ok else None,
                 "error_status": state.error_status if status_ok else None,
                 "filter_change_due": state.filter_change_due if filter_ok else None,
                 "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
-                "navigation_path": room_view_path(room.key),
+                "navigation_path": nav_path,
             }
         )
-        alerts.extend(_unit_alerts(hass, coordinator, room, lang))
+        alerts.extend(_unit_alerts(hass, coordinator, room, lang, entities=room_entities))
 
     totals_complete = bool(units) and not unknown_units
     max_common = min((unit["max_airflow"] for unit in units), default=100)
@@ -644,12 +757,14 @@ def build_house_overview_response(
             hass, coordinator, gw_entities, "gateway_heat_recovery_power", is_loss=False
         ),
         "heat_recovery_energy_kwh": _state_float(
-            hass, gw_entities.get("gateway_heat_recovery_energy")
+            hass, gw_entities.get("gateway_heat_recovery_energy"), energy_unit=True
         ),
         "heat_loss_power_w": _optional_house_thermal_power(
             hass, coordinator, gw_entities, "gateway_heat_loss_power", is_loss=True
         ),
-        "heat_loss_energy_kwh": _state_float(hass, gw_entities.get("gateway_heat_loss_energy")),
+        "heat_loss_energy_kwh": _state_float(
+            hass, gw_entities.get("gateway_heat_loss_energy"), energy_unit=True
+        ),
         "active_cross_ventilation": _detect_active_cross_ventilation(coordinator),
         "gateway_entities": gw_entities,
         "alerts": alerts,
@@ -747,14 +862,19 @@ def build_room_overview_response(
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
     entities = resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
     available = coordinator.last_update_success and coordinator.room_available(room.key)
-    supply_level, extract_level = coordinator.effective_levels(room.key)
+    supply_level, extract_level = (
+        coordinator.effective_levels(room.key) if available else (None, None)
+    )
     flow_ok = available and coordinator.read_group_available(room.key, "flow")
     status_ok = available and coordinator.read_group_available(room.key, "status")
     temp_ok = available and coordinator.read_group_available(room.key, "temperature")
     aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
     filter_ok = available and coordinator.read_group_available(room.key, "filter")
+    flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
+    intensive_fresh = available and coordinator.read_group_fresh(room.key, "intensive")
     intensive_opt = coordinator.optimistic_intensive(room.key)
-    write_status, write_status_detail = _latest_write_status(coordinator, room.key)
+    preset_opt = coordinator.optimistic_preset_mode(room.key)
+    write_status, write_status_detail = _latest_write_status(hass, coordinator, room.key)
 
     supports_humidity = room.profile in HUMIDITY_PROFILES
     supports_co2 = room.profile in CO2_PROFILES
@@ -820,18 +940,24 @@ def build_room_overview_response(
         "profile": room.profile,
         "profile_label": profile_label(room.profile),
         "max_airflow": profile_max_airflow(room.profile),
-        "navigation_path": room_view_path(room.key),
+        "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         "available": available,
         "supply_level": supply_level,
         "extract_level": extract_level,
         "supply_measured": state.supply_air_flow if flow_ok else None,
         "extract_measured": state.extract_air_flow if flow_ok else None,
-        "level_source": coordinator.level_source(room.key),
+        "level_source": coordinator.level_source(room.key) if available else None,
         "airflow_linked": coordinator.airflow_linked(room.key),
-        "operation_mode": state.operation_mode,
-        "preset_mode": coordinator.optimistic_preset_mode(room.key) or state.preset_mode,
+        "operation_mode": state.operation_mode if flow_ctrl_fresh else None,
+        "preset_mode": (
+            preset_opt
+            if preset_opt is not None
+            else (state.preset_mode if flow_ctrl_fresh else None)
+        ),
         "intensive_active": (
-            intensive_opt if intensive_opt is not None else state.intensive_active
+            intensive_opt
+            if intensive_opt is not None
+            else (state.intensive_active if intensive_fresh else None)
         ),
         "frost_protection_active": state.frost_protection_active if status_ok else None,
         "data_health_stale": coordinator.data_health_stale(room.key),
@@ -846,17 +972,17 @@ def build_room_overview_response(
         "supports_hrv": supports_hrv,
         "extract_air_temperature": (
             round(state.extract_air_temperature, 1)
-            if temp_ok and state.extract_air_temperature is not None
+            if temp_ok and supports_humidity and state.extract_air_temperature is not None
             else None
         ),
         "supply_air_temperature": (
             round(state.supply_air_temperature, 1)
-            if temp_ok and state.supply_air_temperature is not None
+            if temp_ok and supports_humidity and state.supply_air_temperature is not None
             else None
         ),
         "outdoor_air_temperature": (
             round(state.outdoor_air_temperature, 1)
-            if temp_ok and state.outdoor_air_temperature is not None
+            if temp_ok and supports_humidity and state.outdoor_air_temperature is not None
             else None
         ),
         "exhaust_temperature": (
@@ -889,7 +1015,9 @@ def build_room_overview_response(
             state=state,
             is_loss=False,
         ),
-        "heat_recovery_energy_kwh": _state_float(hass, entities.get("heat_recovery_energy")),
+        "heat_recovery_energy_kwh": _state_float(
+            hass, entities.get("heat_recovery_energy"), energy_unit=True
+        ),
         "heat_loss_power_w": _optional_room_thermal_power(
             hass,
             entities,
@@ -899,7 +1027,9 @@ def build_room_overview_response(
             state=state,
             is_loss=True,
         ),
-        "heat_loss_energy_kwh": _state_float(hass, entities.get("heat_loss_energy")),
+        "heat_loss_energy_kwh": _state_float(
+            hass, entities.get("heat_loss_energy"), energy_unit=True
+        ),
         "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
         "filter_change_due": state.filter_change_due if filter_ok else None,
         "entities": entities,
@@ -962,7 +1092,9 @@ def build_cross_ventilation_response(
                     state.humidity_extract_air if aq_ok and supports_humidity else None
                 ),
                 "co2_extract_air": state.co2_extract_air if aq_ok and supports_co2 else None,
-                "navigation_path": room_view_path(room.key),
+                "navigation_path": room_view_path(
+                    room.key, rooms=coordinator.rooms, slave=room.slave
+                ),
             }
         )
 
@@ -1041,6 +1173,8 @@ def _setting_write_status(
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,
     write_key: str,
+    *,
+    secret: str,
 ) -> tuple[WriteStatusKind | None, str | None]:
     attrs = coordinator.write_confirmations.attributes(room_key)
     entry = attrs.get(write_key)
@@ -1049,7 +1183,7 @@ def _setting_write_status(
     raw_status = entry.get("status")
     mapped = _WRITE_STATUS_MAP.get(raw_status) if isinstance(raw_status, str) else None
     raw_error = entry.get("last_error")
-    detail = raw_error if isinstance(raw_error, str) and raw_error else None
+    detail = redact_error(raw_error, secret) if isinstance(raw_error, str) and raw_error else None
     return mapped, detail
 
 
@@ -1273,12 +1407,13 @@ def _build_control_setting_field(
     unit: str,
     *,
     ctrl_ok: bool,
+    secret: str,
 ) -> SettingFieldPayload:
     min_val, max_val, step = CONTROL_SETTING_LIMITS[key]
     entity_id = entities.get(key)
     raw_val: int | None = getattr(state, key, None) if ctrl_ok else None
     write_status, write_detail = _setting_write_status(
-        coordinator, room_key, f"{CONTROL_SETTING_WRITE_PREFIX}{key}"
+        coordinator, room_key, f"{CONTROL_SETTING_WRITE_PREFIX}{key}", secret=secret
     )
     return {
         "key": key,
@@ -1300,14 +1435,19 @@ def _build_external_input_field(
     entities: dict[str, str],
     key: str,
     unit: str,
+    *,
+    available: bool,
+    secret: str,
 ) -> SettingFieldPayload:
     min_val, max_val, step = EXTERNAL_INPUT_LIMITS[key]
     entity_id = entities.get(key)
     enabled = entity_id is not None
-    # Strictly opt-in: only inspect cached value when the entity is already enabled in HA.
-    value = coordinator.external_input_value(room_key, key) if enabled else None
+    # Strictly opt-in: only inspect cached value when the entity is enabled and unit available.
+    value = coordinator.external_input_value(room_key, key) if (enabled and available) else None
     write_status, write_detail = (
-        _setting_write_status(coordinator, room_key, f"{EXTERNAL_INPUT_WRITE_PREFIX}{key}")
+        _setting_write_status(
+            coordinator, room_key, f"{EXTERNAL_INPUT_WRITE_PREFIX}{key}", secret=secret
+        )
         if enabled
         else (None, None)
     )
@@ -1388,10 +1528,18 @@ def build_unit_settings_response(
     supports_humidity = room.profile in HUMIDITY_PROFILES
     supports_co2 = room.profile in CO2_PROFILES
 
+    secret = _entry_secret(hass, coordinator.entry_id)
     humidity_fields = (
         [
             _build_control_setting_field(
-                coordinator, room.key, state, entities, key, unit_label, ctrl_ok=ctrl_ok
+                coordinator,
+                room.key,
+                state,
+                entities,
+                key,
+                unit_label,
+                ctrl_ok=ctrl_ok,
+                secret=secret,
             )
             for key, unit_label in _HUMIDITY_CONTROL_FIELDS
         ]
@@ -1401,7 +1549,14 @@ def build_unit_settings_response(
     co2_fields = (
         [
             _build_control_setting_field(
-                coordinator, room.key, state, entities, key, unit_label, ctrl_ok=ctrl_ok
+                coordinator,
+                room.key,
+                state,
+                entities,
+                key,
+                unit_label,
+                ctrl_ok=ctrl_ok,
+                secret=secret,
             )
             for key, unit_label in _CO2_CONTROL_FIELDS
         ]
@@ -1409,7 +1564,15 @@ def build_unit_settings_response(
         else []
     )
     ext_fields = [
-        _build_external_input_field(coordinator, room.key, entities, key, unit_label)
+        _build_external_input_field(
+            coordinator,
+            room.key,
+            entities,
+            key,
+            unit_label,
+            available=available,
+            secret=secret,
+        )
         for key, unit_label in _EXTERNAL_INPUT_FIELDS
     ]
 
@@ -1498,9 +1661,9 @@ def _optional_room_read_available(
     *,
     requires_room_available: bool,
 ) -> bool:
-    if requires_room_available and not (
-        coordinator.last_update_success and coordinator.room_available(room_key)
-    ):
+    if not coordinator.last_update_success:
+        return False
+    if requires_room_available and not coordinator.room_available(room_key):
         return False
     group = coordinator.read_group_for_entity(entity_key)
     return group is not None and coordinator.read_group_available(room_key, group)
@@ -1517,6 +1680,8 @@ def _filter_sort_key(item: MaintenanceFilterItemPayload) -> tuple[int, int, str,
 def _build_unit_read_groups_and_writes(
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,
+    *,
+    include_errors: bool = True,
 ) -> tuple[list[MaintenanceReadGroupPayload], list[MaintenanceWriteItemPayload]]:
     attrs = coordinator.data_health_attributes(room_key)
     read_groups: list[MaintenanceReadGroupPayload] = []
@@ -1531,7 +1696,7 @@ def _build_unit_read_groups_and_writes(
                 mapped = _WRITE_STATUS_MAP.get(raw_status) if isinstance(raw_status, str) else None
                 if mapped is None:
                     continue
-                raw_error = raw_entry.get("last_error")
+                raw_error = raw_entry.get("last_error") if include_errors else None
                 raw_time = raw_entry.get("completed_at") or raw_entry.get("started_at")
                 recent_writes.append(
                     {
@@ -1549,7 +1714,7 @@ def _build_unit_read_groups_and_writes(
         failures_raw = details.get("consecutive_failures")
         last_ok = details.get("last_successful_read")
         last_att = details.get("last_attempt")
-        last_err = details.get("last_error")
+        last_err = details.get("last_error") if include_errors else None
         read_groups.append(
             {
                 "group": key,
@@ -1608,6 +1773,7 @@ def build_maintenance_overview_response(
     hass: HomeAssistant,
     *,
     language: str | None = None,
+    is_admin: bool = True,
 ) -> MaintenanceOverviewPayload:
     """Build filter, gateway, and per-unit health diagnostics strictly from memory."""
 
@@ -1624,12 +1790,13 @@ def build_maintenance_overview_response(
             "filters": [],
             "units": [],
             "cumulative": _empty_cumulative_payload(),
-            "integration_url": _INTEGRATION_URL,
-            "repairs_url": _REPAIRS_URL,
+            "integration_url": _INTEGRATION_URL if is_admin else None,
+            "repairs_url": _REPAIRS_URL if is_admin else None,
         }
 
     secret = _entry_secret(hass, coordinator.entry_id)
-    gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id)
+    entry_entities = er.async_entries_for_config_entry(er.async_get(hass), coordinator.entry_id)
+    gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id, entries=entry_entities)
     gw_device_id = coordinator.gateway_device_id
     transport = coordinator.client.transport_diagnostics()
 
@@ -1652,11 +1819,17 @@ def build_maintenance_overview_response(
         else None
     )
     raw_samples = transport.get("request_sample_count")
-    sample_count = raw_samples if isinstance(raw_samples, int) else 0
+    sample_count = (
+        raw_samples if isinstance(raw_samples, int) and not isinstance(raw_samples, bool) else 0
+    )
     raw_timeouts = transport.get("consecutive_timeouts")
-    consecutive_timeouts = raw_timeouts if isinstance(raw_timeouts, int) else 0
+    consecutive_timeouts = (
+        raw_timeouts if isinstance(raw_timeouts, int) and not isinstance(raw_timeouts, bool) else 0
+    )
     raw_recycles = transport.get("link_recycles")
-    link_recycles = raw_recycles if isinstance(raw_recycles, int) else 0
+    link_recycles = (
+        raw_recycles if isinstance(raw_recycles, int) and not isinstance(raw_recycles, bool) else 0
+    )
 
     # Strictly opt-in gateway observations: inspect cached values only if entity is enabled.
     reported_devices: int | None = None
@@ -1681,7 +1854,9 @@ def build_maintenance_overview_response(
             rf_messages_current = rf_stats.messages_current_hour
 
     last_job_err = coordinator.last_job_error
-    redacted_job_err = redact_error(str(last_job_err), secret) if last_job_err is not None else None
+    redacted_job_err = (
+        redact_error(str(last_job_err), secret) if is_admin and last_job_err is not None else None
+    )
     raw_backoff = coordinator.backoff_seconds
     backoff_s = (
         round(float(raw_backoff), 1)
@@ -1696,9 +1871,11 @@ def build_maintenance_overview_response(
 
     for room in coordinator.rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
-        room_entities = resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
+        room_entities = resolve_unit_entity_ids(
+            hass, coordinator.entry_id, room.key, entries=entry_entities
+        )
         device_id = _unit_device_id(hass, coordinator.entry_id, room.key)
-        nav_path = room_view_path(room.key)
+        nav_path = room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave)
         display_name = coordinator.unit_display_name(room)
         prof_label = profile_label(room.profile)
         available = coordinator.last_update_success and coordinator.room_available(room.key)
@@ -1740,7 +1917,9 @@ def build_maintenance_overview_response(
             }
         )
 
-        read_groups, recent_writes = _build_unit_read_groups_and_writes(coordinator, room.key)
+        read_groups, recent_writes = _build_unit_read_groups_and_writes(
+            coordinator, room.key, include_errors=is_admin
+        )
         last_update_dt = coordinator.last_successful_room_update(room.key)
         room_err = last_room_errors.get(room.key)
         rf_signal = (
@@ -1792,7 +1971,9 @@ def build_maintenance_overview_response(
                 "profile_label": prof_label,
                 "slave": room.slave,
                 "device_id": device_id,
-                "device_url": f"/config/devices/device/{device_id}" if device_id else None,
+                "device_url": (
+                    f"/config/devices/device/{device_id}" if is_admin and device_id else None
+                ),
                 "navigation_path": nav_path,
                 "available": available,
                 "connectivity": coordinator.room_connectivity(room.key),
@@ -1801,9 +1982,13 @@ def build_maintenance_overview_response(
                     last_update_dt.isoformat() if last_update_dt is not None else None
                 ),
                 "last_room_error": (
-                    redact_error(room_err.message, secret) if room_err is not None else None
+                    redact_error(room_err.message, secret)
+                    if is_admin and room_err is not None
+                    else None
                 ),
-                "last_room_error_at": room_err.at.isoformat() if room_err is not None else None,
+                "last_room_error_at": (
+                    room_err.at.isoformat() if is_admin and room_err is not None else None
+                ),
                 "rf_signal_strength": rf_signal,
                 "rf_last_seen_age_seconds": rf_age,
                 "rf_comm_status": rf_comm,
@@ -1847,7 +2032,9 @@ def build_maintenance_overview_response(
         "uptime_days": uptime_days,
         "rf_load_current_hour": rf_load_current,
         "rf_messages_current_hour": rf_messages_current,
-        "device_url": f"/config/devices/device/{gw_device_id}" if gw_device_id else None,
+        "device_url": (
+            f"/config/devices/device/{gw_device_id}" if is_admin and gw_device_id else None
+        ),
         "entities": {
             key: gw_entities[key]
             for key in (
@@ -1873,8 +2060,8 @@ def build_maintenance_overview_response(
         "filters": filters,
         "units": units,
         "cumulative": _build_cumulative_payload(coordinator, gw_entities),
-        "integration_url": _INTEGRATION_URL,
-        "repairs_url": _REPAIRS_URL,
+        "integration_url": _INTEGRATION_URL if is_admin else None,
+        "repairs_url": _REPAIRS_URL if is_admin else None,
     }
 
 

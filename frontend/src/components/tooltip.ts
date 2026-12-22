@@ -99,6 +99,23 @@ export class MeltemTooltip extends LitElement {
       transform: translateX(-50%) translateY(4px);
     }
 
+    .mv-tip-bubble.is-top::after,
+    .mv-tip-bubble.is-bottom::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 10px;
+    }
+
+    .mv-tip-bubble.is-top::after {
+      top: 100%;
+    }
+
+    .mv-tip-bubble.is-bottom::after {
+      bottom: 100%;
+    }
+
     .mv-tip-bubble.is-bottom {
       top: calc(100% + 7px);
       transform: translateX(-50%) translateY(-4px);
@@ -145,7 +162,8 @@ export class MeltemTooltip extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this._removeGlobalListeners();
+    this._close();
+    this.removeAttribute("data-open");
   }
 
   protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
@@ -158,7 +176,7 @@ export class MeltemTooltip extends LitElement {
     if (changed.has("_open")) {
       this.toggleAttribute("data-open", this._open);
     }
-    if (changed.has("_open") || (this._open && changed.has("text"))) {
+    if (changed.has("_open") || this._open) {
       this._syncViewportShift();
     }
   }
@@ -243,7 +261,11 @@ export class MeltemTooltip extends LitElement {
     this._openTip();
   }
 
-  private _onMouseLeave(): void {
+  private _onMouseLeave(ev: MouseEvent): void {
+    const related = ev.relatedTarget as Node | null;
+    if (related && this.shadowRoot?.contains(related)) {
+      return;
+    }
     if (!this._pinned) {
       this._close();
     }
@@ -299,6 +321,8 @@ export class MeltemTooltip extends LitElement {
         class="mv-tip-bubble is-${pos} ${this._open ? "is-open" : ""}"
         role="tooltip"
         aria-hidden=${this._open ? "false" : "true"}
+        @mouseenter=${this._onMouseEnter}
+        @mouseleave=${this._onMouseLeave}
       >
         ${this.text}
       </span>

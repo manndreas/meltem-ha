@@ -354,6 +354,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             super().async_update_listeners()
         finally:
             self._updated_rooms = None
+        if updated_rooms is not None and not updated_rooms:
+            return
         room_key = (
             next(iter(updated_rooms))
             if updated_rooms is not None and len(updated_rooms) == 1

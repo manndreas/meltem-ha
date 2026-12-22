@@ -167,7 +167,7 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
             self.room_state.operation_mode is not None
             and self.coordinator.read_group_fresh(self.room.key, "flow_control")
         )
-        if not mode_known and not linked:
+        if not mode_known:
             attributes["operating_mode_known"] = False
             attributes["fan_write_may_override_mode"] = True
         return attributes

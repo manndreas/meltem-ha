@@ -85,15 +85,20 @@ def subscribe_widget_payload(
     build_payload: Callable[[], Mapping[str, Any]],
     topics: frozenset[FrontendUpdateTopic] = ALL_SUBSCRIPTION_TOPICS,
     target_room_key: str | None = None,
+    scope_to_room: bool = True,
 ) -> None:
     """Send initial payload and push coalesced changed updates until client unsubscribes."""
 
     initial = build_payload()
     target_entry_id = initial["entry_id"] if isinstance(initial.get("entry_id"), str) else None
     resolved_room_key = (
-        target_room_key
-        if target_room_key is not None
-        else (initial["unit_key"] if isinstance(initial.get("unit_key"), str) else None)
+        None
+        if not scope_to_room
+        else (
+            target_room_key
+            if target_room_key is not None
+            else (initial["unit_key"] if isinstance(initial.get("unit_key"), str) else None)
+        )
     )
     last_digest = _payload_digest(initial)
     wire_initial, sent_labels_digest = _prepare_wire_payload(initial, None)
@@ -117,7 +122,7 @@ def subscribe_widget_payload(
             )
             return
         target_entry_id = payload["entry_id"] if isinstance(payload.get("entry_id"), str) else None
-        if target_room_key is None:
+        if scope_to_room and target_room_key is None:
             resolved_room_key = (
                 payload["unit_key"] if isinstance(payload.get("unit_key"), str) else None
             )
@@ -144,6 +149,8 @@ def subscribe_widget_payload(
         topic: str = FRONTEND_TOPIC_ALL,
     ) -> None:
         nonlocal pending_handle
+        if not active:
+            return
         if not _topic_matches(topic, topics):
             return
         if (
@@ -166,6 +173,8 @@ def subscribe_widget_payload(
     @callback
     def _unsubscribe() -> None:
         nonlocal active, pending_handle
+        if not active:
+            return
         active = False
         if pending_handle is not None:
             pending_handle.cancel()

@@ -654,6 +654,10 @@ export const MV_KPI_TILE_STYLES = css`
     cursor: pointer;
   }
 
+  button.mv-kpi-tile:disabled {
+    cursor: default;
+  }
+
   button.mv-kpi-tile:hover:not(:disabled) {
     background: var(--mv-hover-bg);
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent);

@@ -712,6 +712,18 @@ class TestExportDashboardConfigService:
         assert isinstance(maint_cfg, dict)
         assert maint_cfg["path"] == "maintenance"
 
+        # Unknown or missing room on view="room" raises ServiceValidationError instead of
+        # silently exporting the overview with a bogus room filename.
+        with pytest.raises(ServiceValidationError) as missing_room_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_EXPORT_DASHBOARD_CONFIG,
+                {ATTR_VIEW: "room", ATTR_UNIT: "nonexistent"},
+                blocking=True,
+                return_response=True,
+            )
+        assert missing_room_err.value.translation_key == "no_valid_units"
+
         # Zero Modbus reads triggered by dashboard exports.
         read_room.assert_not_awaited()
         assert await hass.config_entries.async_unload(entry.entry_id)

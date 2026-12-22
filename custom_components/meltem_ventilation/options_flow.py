@@ -43,6 +43,7 @@ from .flow_helpers import (
     stored_unit_probe,
     unit_details,
 )
+from .frontend.panel import async_sync_sidebar_dashboard
 from .gateway_connection import SerialGatewayConnection, gateway_connection_from_data
 from .modbus_helpers import MeltemModbusError
 from .models import MeltemRuntimeData, UnitProbeResult
@@ -140,10 +141,11 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
 
         if user_input is not None:
             show_sidebar = bool(user_input[CONF_SHOW_SIDEBAR_DASHBOARD])
-            return self.async_create_entry(
-                title="",
-                data=self._options_payload(show_sidebar_dashboard=show_sidebar),
-            )
+            options = self._options_payload(show_sidebar_dashboard=show_sidebar)
+            if self._coordinator is None:
+                self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+                await async_sync_sidebar_dashboard(self.hass)
+            return self.async_create_entry(title="", data=options)
 
         return self.async_show_form(
             step_id="dashboard_settings",
@@ -252,14 +254,10 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             str(subentry.data[CONF_UNIT_KEY]): subentry for subentry in unit_subentries(entry)
         }
         kept = [(subentries.pop(str(room[CONF_UNIT_KEY]), None), room) for room in rooms]
-        if remove_stale:
-            for stale in subentries.values():
+        new_slaves = {int(room[CONF_SLAVE]) for _, room in kept}
+        for stale in subentries.values():
+            if remove_stale or int(stale.data[CONF_SLAVE]) in new_slaves:
                 self.hass.config_entries.async_remove_subentry(entry, stale.subentry_id)
-        else:
-            new_slave_ids = {str(room[CONF_SLAVE]) for _, room in kept}
-            for stale in subentries.values():
-                if stale.unique_id in new_slave_ids:
-                    self.hass.config_entries.async_update_subentry(entry, stale, unique_id=None)
         for existing, room in kept:
             if existing is not None and existing.unique_id != str(room[CONF_SLAVE]):
                 self.hass.config_entries.async_update_subentry(entry, existing, unique_id=None)

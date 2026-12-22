@@ -12,8 +12,21 @@
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
+import { unrefTimer } from "../cards/shared.ts";
 import { defineElementOnce } from "../registry.ts";
 import { MV_TOKENS } from "../styles/tokens.ts";
+
+const _KEYBOARD_COMMIT_DELAY_MS = 400;
+const _SLIDER_STEP_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+]);
 
 export type AirflowSliderTone = "balanced" | "supply" | "extract" | "intensive";
 
@@ -57,6 +70,11 @@ export class MeltemAirflowSlider extends LitElement {
 
       .mv-track-shell.is-disabled {
         opacity: 0.55;
+      }
+
+      .mv-track-shell:has(.mv-range-input:focus-visible) {
+        outline: 2px solid var(--mv-focus-ring);
+        outline-offset: 2px;
       }
 
       .mv-fill {
@@ -108,6 +126,10 @@ export class MeltemAirflowSlider extends LitElement {
         padding: 0;
         background: transparent;
         cursor: pointer;
+      }
+
+      .mv-range-input:focus-visible {
+        outline: none;
       }
 
       .mv-range-input:disabled {
@@ -194,6 +216,9 @@ export class MeltemAirflowSlider extends LitElement {
   declare unitLabel: string;
   declare showTicks: boolean;
   declare private _draft: number | null;
+  private _keyboardStepping = false;
+  private _kbCommitTimer: ReturnType<typeof setTimeout> | null = null;
+  private _pendingKeyboardValue: number | null = null;
 
   constructor() {
     super();
@@ -209,6 +234,79 @@ export class MeltemAirflowSlider extends LitElement {
     this.unitLabel = "m³/h";
     this.showTicks = true;
     this._draft = null;
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._cancelKeyboardCommit();
+    this._draft = null;
+  }
+
+  protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
+    if (changed.has("disabled") && this.disabled) {
+      this._cancelKeyboardCommit();
+      this._draft = null;
+    }
+  }
+
+  private _cancelKeyboardCommit(): void {
+    this._keyboardStepping = false;
+    this._pendingKeyboardValue = null;
+    if (this._kbCommitTimer !== null) {
+      clearTimeout(this._kbCommitTimer);
+      this._kbCommitTimer = null;
+    }
+  }
+
+  private _emitCommit(next: number): void {
+    this._draft = null;
+    this.value = next;
+    this.dispatchEvent(
+      new CustomEvent("airflow-commit", {
+        detail: { value: next },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  private _flushKeyboardCommit(): void {
+    const pending = this._pendingKeyboardValue;
+    this._cancelKeyboardCommit();
+    if (pending !== null && !this.disabled) {
+      this._emitCommit(pending);
+    }
+  }
+
+  private _onKeyDown(ev: KeyboardEvent): void {
+    if (_SLIDER_STEP_KEYS.has(ev.key)) {
+      this._keyboardStepping = true;
+    }
+  }
+
+  private _onPointerDown(): void {
+    this._cancelKeyboardCommit();
+  }
+
+  private _onPointerCancel(): void {
+    this._cancelKeyboardCommit();
+    if (this._draft !== null) {
+      this._draft = null;
+      this.dispatchEvent(
+        new CustomEvent("airflow-cancel", {
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    }
+  }
+
+  private _onBlur(): void {
+    if (this._kbCommitTimer !== null) {
+      this._flushKeyboardCommit();
+    } else {
+      this._keyboardStepping = false;
+    }
   }
 
   private _clamp(raw: number): number {
@@ -240,15 +338,20 @@ export class MeltemAirflowSlider extends LitElement {
   private _onChange(ev: Event): void {
     const input = ev.target as HTMLInputElement;
     const next = this._clamp(Number(input.value));
-    this._draft = null;
-    this.value = next;
-    this.dispatchEvent(
-      new CustomEvent("airflow-commit", {
-        detail: { value: next },
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    if (this._keyboardStepping) {
+      this._draft = next;
+      this._pendingKeyboardValue = next;
+      if (this._kbCommitTimer !== null) {
+        clearTimeout(this._kbCommitTimer);
+      }
+      this._kbCommitTimer = setTimeout(() => {
+        this._flushKeyboardCommit();
+      }, _KEYBOARD_COMMIT_DELAY_MS);
+      unrefTimer(this._kbCommitTimer);
+      return;
+    }
+    this._cancelKeyboardCommit();
+    this._emitCommit(next);
   }
 
   private _tickValues(): number[] {
@@ -286,7 +389,7 @@ export class MeltemAirflowSlider extends LitElement {
             showMeasured
               ? html`<span
                 class="mv-measured-marker"
-                style="left:${measuredPct.toFixed(2)}%"
+                style="inset-inline-start:${measuredPct.toFixed(2)}%"
                 title="${Math.round(this.measured as number)} ${this.unitLabel}"
               ></span>`
               : nothing
@@ -301,6 +404,10 @@ export class MeltemAirflowSlider extends LitElement {
             ?disabled=${this.disabled}
             aria-label=${this.label}
             aria-valuetext="${active} ${this.unitLabel}"
+            @keydown=${this._onKeyDown}
+            @pointerdown=${this._onPointerDown}
+            @pointercancel=${this._onPointerCancel}
+            @blur=${this._onBlur}
             @input=${this._onInput}
             @change=${this._onChange}
           />
@@ -312,7 +419,9 @@ export class MeltemAirflowSlider extends LitElement {
                 ${ticks.map((tick, idx) => {
                   const pct = this._percentOf(tick);
                   const cls = idx === 0 ? "is-start" : idx === ticks.length - 1 ? "is-end" : "";
-                  return html`<span class="mv-tick ${cls}" style="left:${pct.toFixed(2)}%"
+                  return html`<span
+                    class="mv-tick ${cls}"
+                    style="inset-inline-start:${pct.toFixed(2)}%"
                     >${tick}</span
                   >`;
                 })}

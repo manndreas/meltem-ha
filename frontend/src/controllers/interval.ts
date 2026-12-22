@@ -9,6 +9,7 @@ import { unrefTimer } from "../cards/shared.ts";
 export class IntervalController implements ReactiveController {
   private _id: ReturnType<typeof setInterval> | null = null;
   private _ms = 0;
+  private _callback: (() => void) | null = null;
 
   constructor(host: ReactiveControllerHost) {
     host.addController(this);
@@ -23,9 +24,17 @@ export class IntervalController implements ReactiveController {
   }
 
   ensure(callback: () => void, ms: number): void {
+    if (!Number.isFinite(ms) || ms <= 0) {
+      this.stop();
+      return;
+    }
+    this._callback = callback;
     if (this._id !== null && this._ms === ms) return;
     this.stop();
-    this._id = setInterval(callback, ms);
+    this._callback = callback;
+    this._id = setInterval(() => {
+      this._callback?.();
+    }, ms);
     this._ms = ms;
     unrefTimer(this._id);
   }
@@ -36,6 +45,7 @@ export class IntervalController implements ReactiveController {
       this._id = null;
     }
     this._ms = 0;
+    this._callback = null;
   }
 
   hostDisconnected(): void {

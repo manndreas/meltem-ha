@@ -8,13 +8,13 @@
  * strictly opt-in thermal power/energy KPIs.
  */
 
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, LitElement, nothing, svg, type TemplateResult } from "lit";
 
 import "../../components/tooltip.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { COMMON_UI_I18N, HRV_CARD_I18N } from "../../generated/card_i18n.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
-import { formatDecimal } from "../../shared/format.ts";
+import { formatDecimal, formatPercent } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_CARD_CHROME_STYLES,
@@ -131,6 +131,12 @@ export class MeltemHeatRecoveryCard extends LitElement {
       data.entities.supply_air_temperature,
       data.entities.extract_air_temperature,
       data.entities.exhaust_temperature,
+      data.entities.supply_air_flow,
+      data.entities.extract_air_flow,
+      data.entities.humidity_supply_air,
+      data.entities.humidity_extract_air,
+      data.entities.dehumidification_possible,
+      data.entities.frost_protection_active,
       data.entities.heat_recovery_efficiency,
       data.entities.heat_recovery_power,
       data.entities.heat_recovery_energy,
@@ -158,12 +164,15 @@ export class MeltemHeatRecoveryCard extends LitElement {
     lang: string;
     m3hUnit: string;
   }): TemplateResult {
-    const tempText = opts.temp !== null ? `${formatDecimal(opts.temp, 1, opts.lang)} °C` : "—";
+    const tempText =
+      typeof opts.temp === "number" && Number.isFinite(opts.temp)
+        ? `${formatDecimal(opts.temp, 1, opts.lang)} °C`
+        : "—";
     const subParts: string[] = [];
-    if (opts.humidity !== undefined && opts.humidity !== null) {
-      subParts.push(`${opts.humidity} %`);
+    if (typeof opts.humidity === "number" && Number.isFinite(opts.humidity)) {
+      subParts.push(formatPercent(opts.humidity, 0, opts.lang));
     }
-    if (opts.flow !== undefined && opts.flow !== null) {
+    if (typeof opts.flow === "number" && Number.isFinite(opts.flow)) {
       subParts.push(`${opts.flow} ${opts.m3hUnit}`);
     }
     const content = html`
@@ -451,8 +460,9 @@ export class MeltemHeatRecoveryCard extends LitElement {
     const gradSupplyId = `mv-hrv-sup-${this._svgUid}`;
     const gradExtractId = `mv-hrv-ext-${this._svgUid}`;
     const hrvVal =
-      data.heat_recovery_efficiency !== null
-        ? `${formatDecimal(data.heat_recovery_efficiency, 0, lang)} %`
+      typeof data.heat_recovery_efficiency === "number" &&
+      Number.isFinite(data.heat_recovery_efficiency)
+        ? formatPercent(data.heat_recovery_efficiency, 0, lang)
         : "—";
     const hrvTip = hrvExplanationText(data.heat_recovery_status, labels);
     const hrvEntity = data.entities.heat_recovery_efficiency;
@@ -500,7 +510,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
               : nothing
           }
 
-          <div class="mv-hrv-schematic" role="img" aria-label=${ariaSchematic}>
+          <div class="mv-hrv-schematic" role="group" aria-label=${labels.title}>
             ${this._renderStreamNode({
               areaClass: "mv-hrv-node-outdoor",
               icon: "mdi:weather-windy",
@@ -526,7 +536,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
             })}
 
             <div class="mv-hrv-core">
-              <svg class="mv-hrv-svg" viewBox="0 0 180 128" aria-hidden="true">
+              <svg class="mv-hrv-svg" viewBox="0 0 180 128" role="img" aria-label=${ariaSchematic}>
                 <defs>
                   <linearGradient id=${gradSupplyId} x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" stop-color="var(--mv-outdoor-color, #26a69a)" />
@@ -556,7 +566,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 />
                 ${
                   supplyDur !== null
-                    ? html`
+                    ? svg`
                         <path
                           class="mv-hrv-stream-flow is-supply"
                           d="M 8 24 C 66 24, 114 104, 172 104"
@@ -579,7 +589,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 />
                 ${
                   extractDur !== null
-                    ? html`
+                    ? svg`
                         <path
                           class="mv-hrv-stream-flow is-extract"
                           d="M 172 24 C 114 24, 66 104, 8 104"

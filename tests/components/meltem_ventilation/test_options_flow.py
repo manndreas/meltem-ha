@@ -737,11 +737,14 @@ class TestOptionsFlow:
         )
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         by_key = {unit.data["key"]: unit for unit in _units(entry)}
-        assert set(by_key) == {"unit_1", "unit_2", "unit_3", "slave_4"}
+        # unit_3 (slave 5) is kept, while unit_2 (formerly slave 3, now taken by unit_1)
+        # is removed so no two subentries ever share the same Modbus slave address.
+        assert set(by_key) == {"unit_1", "unit_3", "slave_4"}
         assert by_key["unit_1"].unique_id == "3"
-        assert by_key["unit_2"].unique_id is None
         assert by_key["unit_3"].unique_id == "5"
         assert by_key["slave_4"].unique_id == "4"
+        slaves = [unit.data["slave"] for unit in _units(entry)]
+        assert sorted(slaves) == [3, 4, 5]
 
     async def test_rescan_resolves_port_before_mutating_subentries_and_updates_unique_id(
         self, hass: HomeAssistant, entry: MockConfigEntry

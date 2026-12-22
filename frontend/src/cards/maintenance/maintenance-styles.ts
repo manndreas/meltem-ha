@@ -49,6 +49,17 @@ export const MAINTENANCE_CARD_STYLES = css`
     background: var(--mv-surface-subtle);
   }
 
+  button.hm-status-pill {
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  button.hm-status-pill:hover {
+    border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent);
+    background: var(--mv-hover-bg);
+  }
+
   .hm-status-pill ha-icon {
     --mdc-icon-size: 14px;
     flex-shrink: 0;

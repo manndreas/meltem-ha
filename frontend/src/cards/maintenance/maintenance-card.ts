@@ -113,17 +113,24 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     return _META.configForm ? _META.configForm() : { schema: [] };
   }
 
+  private _cumulativeUserToggled = false;
+  private _lastDefaultExpandDiag: boolean | undefined;
+
   public override connectedCallback(): void {
     super.connectedCallback();
     this._clock.ensure(() => {
-      this._nowMs = Date.now();
+      if (typeof document === "undefined" || !document.hidden) {
+        this._nowMs = Date.now();
+      }
     }, 10_000);
   }
 
   public setConfig(config: HealthMaintenanceCardConfig): void {
     this._config = { ...config };
-    if (config.default_expand_diagnostics === true) {
-      this._cumulativeExpanded = true;
+    const nextDefault = Boolean(config.default_expand_diagnostics);
+    if (!this._cumulativeUserToggled || nextDefault !== this._lastDefaultExpandDiag) {
+      this._cumulativeExpanded = nextDefault;
+      this._lastDefaultExpandDiag = nextDefault;
     }
     this._widget.resetForConfig(false);
   }
@@ -149,9 +156,19 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     const data = this._widget.data;
     if (!hass?.states || !data) return "";
     const parts: string[] = [];
-    const gwConn = data.gateway?.entities.gateway_connectivity;
-    if (gwConn) {
-      parts.push(`${gwConn}=${hass.states[gwConn]?.state ?? ""}`);
+    for (const eid of Object.values(data.gateway?.entities ?? {})) {
+      if (eid) parts.push(`${eid}=${hass.states[eid]?.state ?? ""}`);
+    }
+    for (const eid of Object.values(data.cumulative.entities)) {
+      if (eid) parts.push(`${eid}=${hass.states[eid]?.state ?? ""}`);
+    }
+    for (const flt of data.filters) {
+      if (flt.filter_entity_id) {
+        parts.push(`${flt.filter_entity_id}=${hass.states[flt.filter_entity_id]?.state ?? ""}`);
+      }
+      if (flt.days_entity_id) {
+        parts.push(`${flt.days_entity_id}=${hass.states[flt.days_entity_id]?.state ?? ""}`);
+      }
     }
     for (const unit of data.units) {
       const dh = unit.entities.data_health;
@@ -165,7 +182,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
   private _lang(): CardLocale {
     return resolveCardLangKey(
       this._widget.hass,
-      this._widget.data?.language ?? this._config.language,
+      this._config.language || this._widget.data?.language,
     );
   }
 
@@ -314,7 +331,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
         </button>
       `);
     }
-    if (gw.backoff_seconds !== null) {
+    if (gw.backoff_seconds !== null && gw.backoff_seconds > 0) {
       optChips.push(html`
         <span class="hm-chip warn">
           <ha-icon icon="mdi:clock-alert-outline" aria-hidden="true"></ha-icon>
@@ -808,7 +825,11 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           class="hm-disclosure-btn"
           aria-expanded=${this._cumulativeExpanded ? "true" : "false"}
           @click=${() => {
+            this._cumulativeUserToggled = true;
             this._cumulativeExpanded = !this._cumulativeExpanded;
+            if (!this._cumulativeExpanded) {
+              this._confirmReset = false;
+            }
           }}
         >
           <span class="hm-disclosure-left">
@@ -933,26 +954,41 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     `;
   }
 
-  private _renderQuickLinks(data: MaintenanceOverviewPayload): TemplateResult {
+  private _renderQuickLinks(data: MaintenanceOverviewPayload): TemplateResult | typeof nothing {
     const gwUrl = data.gateway?.device_url ?? null;
+    const intUrl = data.integration_url;
+    const repUrl = data.repairs_url;
+    if (!intUrl && !repUrl && !gwUrl) return nothing;
     return html`
       <div class="hm-links-footer">
-        <a
-          class="hm-btn"
-          href=${data.integration_url}
-          @click=${(ev: MouseEvent) => this._navigateLink(ev, data.integration_url)}
-        >
-          <ha-icon icon="mdi:tune" aria-hidden="true"></ha-icon>
-          ${this._t("link_integration")}
-        </a>
-        <a
-          class="hm-btn"
-          href=${data.repairs_url}
-          @click=${(ev: MouseEvent) => this._navigateLink(ev, data.repairs_url)}
-        >
-          <ha-icon icon="mdi:wrench-outline" aria-hidden="true"></ha-icon>
-          ${this._t("link_repairs")}
-        </a>
+        ${
+          intUrl
+            ? html`
+                <a
+                  class="hm-btn"
+                  href=${intUrl}
+                  @click=${(ev: MouseEvent) => this._navigateLink(ev, intUrl)}
+                >
+                  <ha-icon icon="mdi:tune" aria-hidden="true"></ha-icon>
+                  ${this._t("link_integration")}
+                </a>
+              `
+            : nothing
+        }
+        ${
+          repUrl
+            ? html`
+                <a
+                  class="hm-btn"
+                  href=${repUrl}
+                  @click=${(ev: MouseEvent) => this._navigateLink(ev, repUrl)}
+                >
+                  <ha-icon icon="mdi:wrench-outline" aria-hidden="true"></ha-icon>
+                  ${this._t("link_repairs")}
+                </a>
+              `
+            : nothing
+        }
         ${
           gwUrl
             ? html`
@@ -1000,10 +1036,13 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       `;
     }
 
-    if (!data?.found || !data.gateway || data.units.length === 0) {
+    if (!data?.found || !data.gateway) {
       return html`
         <ha-card>
-          <p class="mv-empty">${tCard(COMMON_UI_I18N, lang, "no_units")}</p>
+          <div class="mv-empty-state">
+            <ha-icon icon="mdi:wrench-cog" aria-hidden="true"></ha-icon>
+            <span>${tCard(COMMON_UI_I18N, lang, "no_units")}</span>
+          </div>
         </ha-card>
       `;
     }
@@ -1013,8 +1052,19 @@ export class MeltemHealthMaintenanceCard extends LitElement {
         <div class="hm-wrap">
           ${this._renderHeader(data)}
           ${this._renderGatewaySection(data.gateway)}
-          ${this._renderFiltersSection(data.filters)}
-          ${this._renderUnitsSection(data.units)}
+          ${
+            data.units.length > 0
+              ? html`
+                  ${this._renderFiltersSection(data.filters)}
+                  ${this._renderUnitsSection(data.units)}
+                `
+              : html`
+                  <div class="mv-empty-state">
+                    <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
+                    <span>${tCard(COMMON_UI_I18N, lang, "no_units")}</span>
+                  </div>
+                `
+          }
           ${this._renderCumulativeSection(data)}
           ${this._renderQuickLinks(data)}
         </div>

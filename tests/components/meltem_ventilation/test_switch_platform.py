@@ -148,3 +148,18 @@ class TestLinkAirflowSwitch:
             coordinator.set_airflow_linked.assert_not_called()
         else:
             coordinator.set_airflow_linked.assert_called_once_with("unit_1", expected)
+
+    async def test_disabling_switch_uncouples_airflow_while_shutdown_leaves_it(self) -> None:
+        coordinator = mock_coordinator()
+        coordinator.polling_stopped = False
+        switch = MeltemLinkAirflowSwitch(coordinator, _ROOM)
+
+        with patch("homeassistant.helpers.entity.Entity.async_will_remove_from_hass"):
+            await switch.async_will_remove_from_hass()
+        coordinator.set_airflow_linked.assert_called_once_with("unit_1", False)
+
+        coordinator.set_airflow_linked.reset_mock()
+        coordinator.polling_stopped = True
+        with patch("homeassistant.helpers.entity.Entity.async_will_remove_from_hass"):
+            await switch.async_will_remove_from_hass()
+        coordinator.set_airflow_linked.assert_not_called()

@@ -1865,5 +1865,33 @@ class TestPhase04WriteEdgeCases:
         assert seen
         assert all(pair == (True, False) for pair in seen)
 
+    async def test_idle_update_with_empty_updated_rooms_skips_frontend_wildcard_broadcast(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, _ = _build_coordinator(hass, [_UNIT_1])
+        coordinator._updated_rooms = frozenset()
+        with patch(
+            "custom_components.meltem_ventilation.coordinator.async_notify_frontend_update"
+        ) as notify:
+            coordinator.async_update_listeners()
+        notify.assert_not_called()
+
+    async def test_linked_direction_write_recovers_uncertain_flow_and_warns_on_unknown_mode(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.set_airflow_linked("unit_1", True)
+        coordinator.data = {"unit_1": RoomState(operation_mode=None)}
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        with pytest.raises(asyncio.CancelledError):
+            await coordinator.async_set_level("unit_1", 50)
+        assert coordinator.flow_write_uncertain("unit_1")
+
+        client.write_level = AsyncMock()
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+        client.write_level.assert_awaited_once_with(_UNIT_1, 60)
+        assert not coordinator.flow_write_uncertain("unit_1")
+        assert coordinator.level_write_fallback("unit_1") == "unknown_mode_overridden"
+
 
 _FIXTURES = (_skip_settle_delays,)

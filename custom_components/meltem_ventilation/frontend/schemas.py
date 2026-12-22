@@ -386,6 +386,6 @@ class MaintenanceOverviewPayload(TypedDict):
     filters: list[MaintenanceFilterItemPayload]
     units: list[MaintenanceUnitHealthPayload]
     cumulative: MaintenanceCumulativeCountersPayload
-    integration_url: str
-    repairs_url: str
+    integration_url: str | None
+    repairs_url: str | None
     labels: NotRequired[dict[str, str]]
