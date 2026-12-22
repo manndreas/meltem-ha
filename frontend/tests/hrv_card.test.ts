@@ -251,10 +251,12 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     });
     await card.updateComplete;
 
-    // Both streams animate while balanced
+    // Both streams animate while balanced; schematic uses role="group" so buttons stay accessible.
+    expect(card.shadowRoot?.querySelector(".mv-hrv-schematic")?.getAttribute("role")).toBe("group");
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("role")).toBe("img");
     expect(card.shadowRoot?.querySelector(".mv-hrv-stream-flow.is-supply")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-stream-flow.is-extract")).not.toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("87 %");
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("87%");
     // Only 2 default KPI tiles when opt-in thermal sensors are null
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-kpis .mv-kpi-tile").length).toBe(2);
 
@@ -325,5 +327,13 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     card.setConfig({ unit: "slave_2", show_header: false });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
+    expect(
+      computeTempGain(
+        makeHrvRoomPayload({
+          supply_measured: null,
+          supply_level: null,
+        }),
+      ),
+    ).toBeNull();
   });
 });

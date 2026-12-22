@@ -212,13 +212,21 @@ describe("<mv-airflow-slider>", () => {
       expect(commitSpy).toHaveBeenCalledTimes(1);
       expect(commitSpy).toHaveBeenCalledWith(32);
 
+      // Keyboard blur immediately flushes a pending keyboard commit; plain blur resets stepping.
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      input.value = "35";
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      input.dispatchEvent(new Event("blur"));
+      expect(commitSpy).toHaveBeenCalledWith(35);
+      input.dispatchEvent(new Event("blur"));
+
       // Interrupted drag via pointercancel clears draft and emits airflow-cancel.
       input.dispatchEvent(new Event("pointerdown", { bubbles: true }));
       input.value = "70";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new Event("pointercancel", { bubbles: true }));
       expect(cancelSpy).toHaveBeenCalledTimes(1);
-      expect(slider.value).toBe(32);
+      expect(slider.value).toBe(35);
     } finally {
       vi.useRealTimers();
     }

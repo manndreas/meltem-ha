@@ -11,6 +11,7 @@
  */
 
 import { html, LitElement, nothing, svg, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
@@ -151,14 +152,25 @@ export class MeltemUnitSettingsCard extends LitElement {
       getWatchKey: () => this._computeWatchKey(),
       onData: (payload) => {
         if (payload.found && Object.keys(this._applied).length > 0) {
+          const now = Date.now();
           const nextApplied = { ...this._applied };
           for (const f of [
             ...payload.humidity_settings,
             ...payload.co2_settings,
             ...payload.external_input_settings,
           ]) {
-            if (f.key in nextApplied && f.value === nextApplied[f.key]) {
+            if (!(f.key in nextApplied)) continue;
+            const terminalError =
+              f.write_status === "failed" ||
+              f.write_status === "mismatch" ||
+              f.write_status === "unconfirmed";
+            const preVal = this._appliedPreValue[f.key];
+            const changedFromPre = preVal !== undefined && f.value !== preVal;
+            const expired = now - (this._appliedAt[f.key] ?? 0) > 20_000;
+            if (f.value === nextApplied[f.key] || changedFromPre || terminalError || expired) {
               delete nextApplied[f.key];
+              delete this._appliedPreValue[f.key];
+              delete this._appliedAt[f.key];
             }
           }
           this._applied = nextApplied;
@@ -176,8 +188,13 @@ export class MeltemUnitSettingsCard extends LitElement {
     });
   }
 
+  private _saveGen = 0;
+  private _appliedPreValue: Record<string, number | null> = {};
+  private _appliedAt: Record<string, number> = {};
+
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._saveGen += 1;
     if (this._toastTimer !== null) {
       clearTimeout(this._toastTimer);
       this._toastTimer = null;
@@ -186,11 +203,14 @@ export class MeltemUnitSettingsCard extends LitElement {
 
   setConfig(config: UnitSettingsCardConfig): void {
     const prev = this._config;
-    this._config = config || {};
+    this._config = { ...(config || {}) };
     const targetChanged = prev.unit !== this._config.unit || prev.entity !== this._config.entity;
     if (targetChanged) {
+      this._saveGen += 1;
       this._drafts = {};
       this._applied = {};
+      this._appliedPreValue = {};
+      this._appliedAt = {};
       this._actionError = null;
       this._extUserToggled = false;
       this._extExpanded = false;
@@ -245,6 +265,7 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   private _showToast(msg: string): void {
+    if (!this.isConnected) return;
     if (this._toastTimer !== null) {
       clearTimeout(this._toastTimer);
     }
@@ -259,7 +280,8 @@ export class MeltemUnitSettingsCard extends LitElement {
   private _setDraft(field: SettingFieldPayload, nextValue: number): void {
     this._actionError = null;
     const nextDrafts = { ...this._drafts };
-    if (nextValue === field.value) {
+    const baseline = field.key in this._applied ? this._applied[field.key] : field.value;
+    if (nextValue === baseline) {
       delete nextDrafts[field.key];
     } else {
       nextDrafts[field.key] = nextValue;
@@ -274,10 +296,21 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   private _onNumberInput(field: SettingFieldPayload, ev: Event): void {
-    const raw = (ev.target as HTMLInputElement | null)?.value ?? "";
+    const inputEl = ev.target as HTMLInputElement | null;
+    const raw = inputEl?.value ?? "";
     const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || raw.trim() === "") return;
-    this._setDraft(field, normalizeSettingInput(field, parsed));
+    if (!Number.isFinite(parsed) || raw.trim() === "") {
+      if (inputEl) {
+        const current = effectiveSettingValue(field, this._drafts, this._applied);
+        inputEl.value = current !== null ? String(current) : "";
+      }
+      return;
+    }
+    const normalized = normalizeSettingInput(field, parsed);
+    this._setDraft(field, normalized);
+    if (inputEl && inputEl.value !== String(normalized)) {
+      inputEl.value = String(normalized);
+    }
   }
 
   private _discardChanges(): void {
@@ -298,8 +331,18 @@ export class MeltemUnitSettingsCard extends LitElement {
     const issues = validateSettingDrafts(data, this._drafts, this._applied);
     if (issues.length > 0) return;
 
-    const writes = buildOrderedSettingWrites(data, this._drafts);
+    const writes = buildOrderedSettingWrites(data, this._drafts, this._applied);
     if (writes.length === 0) return;
+
+    const saveGen = ++this._saveGen;
+    const preValues: Record<string, number | null> = {};
+    for (const f of [
+      ...data.humidity_settings,
+      ...data.co2_settings,
+      ...data.external_input_settings,
+    ]) {
+      preValues[f.key] = f.value;
+    }
 
     this._saving = true;
     this._saveDone = 0;
@@ -309,22 +352,29 @@ export class MeltemUnitSettingsCard extends LitElement {
     let completed = 0;
     try {
       for (const write of writes) {
+        if (saveGen !== this._saveGen || !this.isConnected) return;
         await callHaService(hass, "number", "set_value", {
           entity_id: write.entity_id,
           value: write.value,
         });
+        if (saveGen !== this._saveGen || !this.isConnected) return;
         completed += 1;
         this._saveDone = completed;
         const remaining = { ...this._drafts };
         delete remaining[write.key];
         this._drafts = remaining;
+        this._appliedPreValue[write.key] = preValues[write.key] ?? null;
+        this._appliedAt[write.key] = Date.now();
         this._applied = { ...this._applied, [write.key]: write.value };
       }
       this._showToast(this._t("toast_saved", { count: completed }));
     } catch (err) {
+      if (saveGen !== this._saveGen || !this.isConnected) return;
       this._actionError = extractHaErrorMessage(err);
     } finally {
-      this._saving = false;
+      if (saveGen === this._saveGen) {
+        this._saving = false;
+      }
     }
   }
 
@@ -418,7 +468,7 @@ export class MeltemUnitSettingsCard extends LitElement {
               min=${field.min_value}
               max=${field.max_value}
               step=${field.step}
-              .value=${val !== null ? String(val) : ""}
+              .value=${live(val !== null ? String(val) : "")}
               placeholder="—"
               ?disabled=${isDisabled}
               @change=${(ev: Event) => this._onNumberInput(field, ev)}
@@ -436,7 +486,11 @@ export class MeltemUnitSettingsCard extends LitElement {
         </div>
         <div class="us-field-foot">
           <span>
-            ${approxM3h !== null ? this._t("level_m3h_hint", { m3h: approxM3h }) : `${field.min_value}–${field.max_value} ${field.unit}`}
+            ${
+              approxM3h !== null
+                ? `${field.min_value}–${field.max_value} ${field.unit} · ${this._t("level_m3h_hint", { m3h: approxM3h })}`
+                : `${field.min_value}–${field.max_value} ${field.unit}`
+            }
           </span>
           ${this._renderWriteTag(field.write_status, field.write_status_detail)}
         </div>
@@ -661,7 +715,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                                 field,
                                 data.max_airflow,
                                 invalidKeys,
-                                !data.available,
+                                !data.available || field.value === null,
                               ),
                             )}
                           </div>
@@ -761,7 +815,7 @@ export class MeltemUnitSettingsCard extends LitElement {
       `;
     }
 
-    const dirtyKeys = computeDirtyKeys(data, this._drafts);
+    const dirtyKeys = computeDirtyKeys(data, this._drafts, this._applied);
     const issues = validateSettingDrafts(data, this._drafts, this._applied);
     const invalidKeys = new Set<string>();
     for (const issue of issues) {
@@ -906,7 +960,11 @@ export class MeltemUnitSettingsCard extends LitElement {
           ${
             dirtyKeys.length > 0 || this._saving
               ? html`
-                  <div class="mv-confirm-bar ${issues.length > 0 ? "is-danger" : ""}" role="region">
+                  <div
+                    class="mv-confirm-bar ${issues.length > 0 ? "is-danger" : ""}"
+                    role="region"
+                    aria-label=${this._t("save_changes")}
+                  >
                     <span class="us-save-summary">
                       ${
                         this._saving

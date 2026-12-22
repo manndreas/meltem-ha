@@ -14,7 +14,7 @@ export const HRV_CARD_STYLES = css`
     font-weight: 600;
     color: var(--secondary-text-color);
     background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-border);
+    border: 1px solid var(--mv-divider);
     border-radius: var(--mv-radius-pill);
     padding: 2px 8px;
     white-space: nowrap;
@@ -268,6 +268,10 @@ export const HRV_CARD_STYLES = css`
     align-items: center;
     gap: 5px;
     min-width: 0;
+  }
+
+  .mv-hrv-kpi-head-main ha-icon {
+    flex-shrink: 0;
   }
 
   .mv-hrv-kpi-tile-wrap {

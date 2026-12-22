@@ -459,4 +459,13 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(out).toContain("<pre>  keep   spaces  </pre>");
     expect(out).not.toContain("/* comment */");
   });
+
+  it("trims trailing zeros and -0 in formatCompactDecimal across locales", async () => {
+    const { formatCompactDecimal } = await import("../src/shared/format.ts");
+    expect(formatCompactDecimal(1.001, 1, "en")).toBe("1");
+    expect(formatCompactDecimal(1.004, 2, "en")).toBe("1");
+    expect(formatCompactDecimal(-0.01, 1, "en")).toBe("0");
+    expect(formatCompactDecimal(1.25, 2, "de")).toBe("1,25");
+    expect(formatCompactDecimal(5, 0, "en")).toBe("5");
+  });
 });

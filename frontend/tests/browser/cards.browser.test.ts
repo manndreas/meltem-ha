@@ -392,6 +392,11 @@ describe("Meltem custom cards in real Chromium", () => {
       const rect = svg.getBoundingClientRect();
       expect(rect.width).toBeGreaterThan(80);
       expect(rect.height).toBeGreaterThan(40);
+      const flowPaths = Array.from(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow") ?? []);
+      expect(flowPaths.length).toBe(2);
+      for (const pathEl of flowPaths) {
+        expect(pathEl).toBeInstanceOf(SVGPathElement);
+      }
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();

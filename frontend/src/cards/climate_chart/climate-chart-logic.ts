@@ -437,6 +437,35 @@ export function computeMultiSeriesBounds(
   return { min, max };
 }
 
+/** Sample a sorted history series at `targetMs` using linear interpolation matching SVG lines. */
+export function interpolateSeriesAtTimestamp(
+  points: readonly ChartPoint[],
+  targetMs: number,
+  clampEnds = true,
+): number | null {
+  if (points.length === 0) return null;
+  if (targetMs <= points[0].t)
+    return clampEnds ? points[0].v : targetMs === points[0].t ? points[0].v : null;
+  const last = points[points.length - 1];
+  if (targetMs >= last.t) return clampEnds ? last.v : targetMs === last.t ? last.v : null;
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].t <= targetMs) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const a = points[lo];
+  const b = points[hi];
+  const dt = b.t - a.t;
+  if (dt <= 0) return a.v;
+  const frac = (targetMs - a.t) / dt;
+  return a.v + frac * (b.v - a.v);
+}
+
 /** Sample a sorted history series at `targetMs` using step-hold semantics. */
 export function sampleSeriesAtTimestamp(
   points: readonly ChartPoint[],
@@ -497,6 +526,11 @@ export function buildLinePath(
   yDomain: YDomain,
 ): string {
   if (points.length === 0) return "";
+  if (points.length === 1) {
+    const x = xForTime(points[0].t, startMs, endMs).toFixed(2);
+    const y = yForValue(points[0].v, yDomain).toFixed(2);
+    return `M${x},${y} L${x},${y}`;
+  }
   return points
     .map((pt, idx) => {
       const x = xForTime(pt.t, startMs, endMs).toFixed(2);
@@ -557,13 +591,34 @@ export function buildTempGainPolygonPath(
   yDomain: YDomain,
 ): string {
   if (supplyPts.length < 2 || outdoorPts.length === 0) return "";
-  const pairs: Array<{ t: number; hi: number; lo: number }> = [];
+  const overlapStart = Math.max(supplyPts[0].t, outdoorPts[0].t);
+  const overlapEnd = Math.min(
+    supplyPts[supplyPts.length - 1].t,
+    outdoorPts[outdoorPts.length - 1].t,
+  );
+  const useOverlap = outdoorPts.length >= 2 && overlapEnd > overlapStart;
+  const tsSet = new Set<number>();
   for (const pt of supplyPts) {
-    const outVal = sampleSeriesAtTimestamp(outdoorPts, pt.t);
-    if (outVal === null) continue;
-    const hi = Math.max(pt.v, outVal);
-    const lo = Math.min(pt.v, outVal);
-    pairs.push({ t: pt.t, hi, lo });
+    if (!useOverlap || (pt.t >= overlapStart && pt.t <= overlapEnd)) {
+      tsSet.add(pt.t);
+    }
+  }
+  if (useOverlap) {
+    for (const pt of outdoorPts) {
+      if (pt.t >= overlapStart && pt.t <= overlapEnd) {
+        tsSet.add(pt.t);
+      }
+    }
+  }
+  const timestamps = Array.from(tsSet).sort((a, b) => a - b);
+  const pairs: Array<{ t: number; hi: number; lo: number }> = [];
+  for (const ts of timestamps) {
+    const supVal = interpolateSeriesAtTimestamp(supplyPts, ts, !useOverlap);
+    const outVal = interpolateSeriesAtTimestamp(outdoorPts, ts, !useOverlap);
+    if (supVal === null || outVal === null) continue;
+    const hi = Math.max(supVal, outVal);
+    const lo = Math.min(supVal, outVal);
+    pairs.push({ t: ts, hi, lo });
   }
   if (pairs.length < 2 || !pairs.some((p) => p.hi - p.lo > 0.2)) return "";
   const top = pairs
@@ -592,7 +647,12 @@ export function isRecorderUnavailableError(err: unknown): boolean {
   }
   const msg = extractHaErrorMessage(err).toLowerCase();
   return (
-    msg.includes("unknown command") || msg.includes("unknown_command") || msg.includes("recorder")
+    msg.includes("unknown command") ||
+    msg.includes("unknown_command") ||
+    msg.includes("recorder is not") ||
+    msg.includes("recorder not") ||
+    msg.includes("not configured") ||
+    msg.includes("not loaded")
   );
 }
 
@@ -648,9 +708,18 @@ export function mergeAnchorTimeline(
   seriesMap: Readonly<Record<string, readonly ChartPoint[]>>,
   orderedKeys: readonly string[],
 ): ChartPoint[] {
-  for (const key of orderedKeys) {
-    const pts = seriesMap[key];
-    if (pts && pts.length > 0) return [...pts];
+  const nonEmpty = orderedKeys
+    .map((key) => seriesMap[key])
+    .filter((pts): pts is readonly ChartPoint[] => Boolean(pts && pts.length > 0));
+  if (nonEmpty.length === 0) return [];
+  if (nonEmpty.length === 1) return [...nonEmpty[0]];
+  const byTs = new Map<number, ChartPoint>();
+  for (const pts of nonEmpty) {
+    for (const pt of pts) {
+      if (!byTs.has(pt.t)) {
+        byTs.set(pt.t, pt);
+      }
+    }
   }
-  return [];
+  return Array.from(byTs.values()).sort((a, b) => a.t - b.t);
 }

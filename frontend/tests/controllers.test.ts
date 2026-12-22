@@ -335,5 +335,12 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     // Disconnect swallows rejected unsub promises cleanly.
     host.disconnect();
     expect(listeners.get("ready")?.size ?? 0).toBe(0);
+
+    // IntervalController rejects non-positive durations cleanly.
+    const interval = new IntervalController(host);
+    interval.ensure(() => {}, 0);
+    expect(interval.running).toBe(false);
+    interval.ensure(() => {}, Number.NaN);
+    expect(interval.running).toBe(false);
   });
 });

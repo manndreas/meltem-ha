@@ -373,7 +373,7 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
 
     resolvePending(makePayload({ found: false, gateway: null, units: [], filters: [] }));
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-empty")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
     card.remove();
 
@@ -686,6 +686,36 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     // Advance 10s interval timer so relative clock tick branch runs cleanly.
     vi.advanceTimersByTime(10_500);
     await card.updateComplete;
+    card.remove();
+  });
+
+  it("keeps gateway telemetry visible with 0 units and hides admin quick links when URLs are null", async () => {
+    const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
+    card.setConfig({ show_header: true });
+    document.body.appendChild(card);
+    card.hass = {
+      language: "en",
+      callWS: vi.fn(async () =>
+        makePayload({
+          units: [],
+          filters: [],
+          integration_url: null,
+          repairs_url: null,
+          gateway: {
+            ...(makePayload().gateway as NonNullable<MaintenanceOverviewPayload["gateway"]>),
+            configured_unit_count: 0,
+            available_unit_count: 0,
+            device_url: null,
+          },
+        }),
+      ) as unknown as HomeAssistant["callWS"],
+    };
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
+    });
+    expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".hm-links-footer")).toBeNull();
     card.remove();
   });
 });

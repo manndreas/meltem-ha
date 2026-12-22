@@ -98,8 +98,13 @@ export function flowAnimationDurationSeconds(
 export function computeTempGain(data: RoomOverviewPayload): number | null {
   if (!data.available) return null;
   const { supply } = schematicAirflows(data);
-  if (supply !== null && supply <= 0) return null;
-  if (data.supply_air_temperature === null || data.outdoor_air_temperature === null) {
+  if (supply === null || !Number.isFinite(supply) || supply <= 0) return null;
+  if (
+    typeof data.supply_air_temperature !== "number" ||
+    !Number.isFinite(data.supply_air_temperature) ||
+    typeof data.outdoor_air_temperature !== "number" ||
+    !Number.isFinite(data.outdoor_air_temperature)
+  ) {
     return null;
   }
   return Math.round((data.supply_air_temperature - data.outdoor_air_temperature) * 10) / 10;

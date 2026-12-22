@@ -475,6 +475,70 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     });
     expect(el2.shadowRoot?.textContent).toContain("Waiting for on-demand readback");
     expect(el2.shadowRoot?.textContent).toContain("Some external input entities are disabled");
+    // External input controls stay disabled while field.value is null (waiting for readback).
+    const extInput = el2.shadowRoot?.querySelector<HTMLInputElement>(
+      ".us-disclosure-body input.us-num-input",
+    );
+    expect(extInput?.disabled).toBe(true);
+
+    // Out-of-range starting point clamps x2 inside plot width and keeps liveActive false below start.
+    const clampedGeom = buildControlCurveGeometry("humidity", 100, 20, 80, 95);
+    expect(clampedGeom.xRampEnd).toBeLessThanOrEqual(clampedGeom.width - clampedGeom.padRight);
+    expect(clampedGeom.liveActive).toBe(false);
+
+    // Empty / invalid / snapped number input resyncs the DOM input value and allows reverting _applied.
+    let pushSettings: ((p: UnitSettingsPayload) => void) | null = null;
+    const callSvc = vi.fn(async () => undefined);
+    const el3 = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
+    el3.setConfig({ unit: "slave_2", language: "en" });
+    el3.hass = {
+      language: "en",
+      connection: {
+        subscribeMessage: vi.fn(async (cb) => {
+          pushSettings = cb as (p: UnitSettingsPayload) => void;
+          pushSettings(sampleSettings());
+          return () => {};
+        }),
+      },
+      callWS: vi.fn(async () => sampleSettings()) as unknown as HomeAssistant["callWS"],
+      callService: callSvc,
+    };
+    document.body.appendChild(el3);
+    await vi.waitFor(() => {
+      expect(el3.shadowRoot?.querySelector("input.us-num-input")).not.toBeNull();
+    });
+    const numInputs = Array.from(
+      el3.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input") ?? [],
+    );
+    const humMin = numInputs[1]; // step=10, value=20
+    humMin.value = "";
+    humMin.dispatchEvent(new Event("change"));
+    expect(humMin.value).toBe("20");
+    humMin.value = "24";
+    humMin.dispatchEvent(new Event("change"));
+    expect(humMin.value).toBe("20");
+    humMin.value = "40";
+    humMin.dispatchEvent(new Event("change"));
+    await el3.updateComplete;
+    el3.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+    await vi.waitFor(() => expect(callSvc).toHaveBeenCalledTimes(1));
+    await el3.updateComplete;
+    // Can revert back to original 20 even before WS confirms 40.
+    humMin.value = "20";
+    humMin.dispatchEvent(new Event("change"));
+    await el3.updateComplete;
+    expect(el3.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+    // Terminal error status from WS clears optimistic _applied.
+    const failedSettings = sampleSettings();
+    failedSettings.humidity_settings[1] = {
+      ...failedSettings.humidity_settings[1],
+      write_status: "failed",
+      write_status_detail: "timeout",
+    };
+    const pushFn = pushSettings as ((p: UnitSettingsPayload) => void) | null;
+    pushFn?.(failedSettings);
+    await el3.updateComplete;
+    el3.remove();
 
     window.removeEventListener("location-changed", locSpy);
   });

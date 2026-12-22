@@ -585,4 +585,81 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
   });
+
+  it("does not storm Recorder WS on repeated meta pushes when series is empty and renders single-point paths", async () => {
+    let historyCalls = 0;
+    const sub: { push: ((payload: ClimateHistoryMetaPayload) => void) | null } = { push: null };
+    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    el.setConfig({ unit: "slave_2", language: "en" });
+    el.hass = {
+      language: "en",
+      connection: {
+        subscribeMessage: vi.fn(async (cb) => {
+          sub.push = cb as (payload: ClimateHistoryMetaPayload) => void;
+          sub.push(sampleMeta());
+          return () => {};
+        }),
+      },
+      callWS: vi.fn(async () => {
+        historyCalls += 1;
+        return {};
+      }) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-empty-plot")).not.toBeNull();
+    });
+    expect(historyCalls).toBe(1);
+
+    // Subsequent coordinator WS pushes with unchanged entities must not re-fetch empty history.
+    sub.push?.(sampleMeta({ server_now_utc: "2026-12-22T20:01:00Z" }));
+    await el.updateComplete;
+    expect(historyCalls).toBe(1);
+
+    // Single-point line path produces a drawable degenerate segment (`M x,y L x,y`).
+    const domain = { min: 0, max: 100, ticks: [0, 50, 100] };
+    const singlePath = buildLinePath([{ t: 500, v: 40 }], 0, 1000, domain);
+    expect(singlePath).toMatch(/^M[\d.]+,[\d.]+ L[\d.]+,[\d.]+$/);
+
+    // Merged anchor timeline unions distinct timestamps across series.
+    const merged = mergeAnchorTimeline({ a: [{ t: 100, v: 1 }], b: [{ t: 200, v: 2 }] }, [
+      "a",
+      "b",
+    ]);
+    expect(merged.map((p) => p.t)).toEqual([100, 200]);
+
+    // Changing default_metric/default_range on an already loaded card triggers a new fetch.
+    el.setConfig({ unit: "slave_2", language: "en", default_metric: "temp", default_range: "6h" });
+    await vi.waitFor(() => expect(historyCalls).toBe(2));
+
+    // Blur and pointercancel clear crosshair hover cleanly.
+    const singleEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    singleEl.setConfig({ unit: "slave_2", language: "en" });
+    singleEl.hass = {
+      language: "en",
+      callWS: vi.fn(async (msg: Record<string, unknown>) => {
+        if (msg.type === "meltem_ventilation/climate_history_meta") return sampleMeta();
+        return {
+          "sensor.living_supply_flow": [{ s: "40", lu: 1_766_430_000 }],
+          "sensor.living_extract_flow": [{ s: "40", lu: 1_766_430_000 }],
+        };
+      }) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(singleEl);
+    await vi.waitFor(() => {
+      expect(singleEl.shadowRoot?.querySelector(".mc-plot-wrap")).not.toBeNull();
+    });
+    const plot = singleEl.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
+    plot.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await singleEl.updateComplete;
+    expect(singleEl.shadowRoot?.querySelector(".mc-tooltip")).not.toBeNull();
+    plot.dispatchEvent(new Event("pointercancel"));
+    await singleEl.updateComplete;
+    expect(singleEl.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+    plot.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await singleEl.updateComplete;
+    plot.dispatchEvent(new Event("blur"));
+    await singleEl.updateComplete;
+    expect(singleEl.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+  });
 });
