@@ -97,6 +97,7 @@ class _FakeWsConnection:
         self.subscriptions: dict[int, Any] = {}
         self.results: list[tuple[int, Any]] = []
         self.events: list[tuple[int, Any]] = []
+        self.user: Any = None
         self._fail_send = fail_send
 
     def send_result(self, msg_id: int, result: Any = None) -> None:

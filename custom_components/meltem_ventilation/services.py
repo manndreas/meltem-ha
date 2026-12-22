@@ -389,13 +389,13 @@ def _handle_export_dashboard_config(hass: HomeAssistant, call: ServiceCall) -> S
             if coordinator is None:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
-                    translation_key="no_target_units",
+                    translation_key="no_valid_units",
                 )
             room = resolve_room(hass, coordinator, unit=unit)
             if room is None:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
-                    translation_key="no_target_units",
+                    translation_key="no_valid_units",
                 )
             resolved_room_key = room.key
         config = build_view_config(

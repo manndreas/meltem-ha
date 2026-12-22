@@ -722,7 +722,7 @@ class TestExportDashboardConfigService:
                 blocking=True,
                 return_response=True,
             )
-        assert missing_room_err.value.translation_key == "no_target_units"
+        assert missing_room_err.value.translation_key == "no_valid_units"
 
         # Zero Modbus reads triggered by dashboard exports.
         read_room.assert_not_awaited()
