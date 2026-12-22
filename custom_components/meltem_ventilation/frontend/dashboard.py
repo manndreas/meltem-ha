@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
 from .const import OVERVIEW_VIEW_PATH
 from .widgets import (
-    resolve_gateway_entity_ids,
     resolve_loaded_coordinator,
     resolve_room,
     resolve_unit_entity_ids,
@@ -36,90 +35,73 @@ def _empty_section(lang: str) -> dict[str, Any]:
     }
 
 
-def _house_section(
-    hass: HomeAssistant,
-    coordinator: MeltemDataUpdateCoordinator,
-    lang: str,
-) -> dict[str, Any]:
-    gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id)
-    cards: list[dict[str, Any]] = [
-        {
-            "type": "heading",
-            "heading": t(lang, "dashboard.section_house"),
-            "heading_style": "title",
-            "icon": "mdi:home-thermometer-outline",
-        }
-    ]
-    for key in (
-        "gateway_supply_air_flow",
-        "gateway_extract_air_flow",
-        "gateway_airflow_delta",
-        "gateway_connectivity",
-    ):
-        if (entity_id := gw_entities.get(key)) is not None:
-            cards.append(
-                {
-                    "type": "tile",
-                    "entity": entity_id,
-                    "grid_options": {"columns": 6, "rows": 1},
-                }
-            )
-    return {
+def _house_section(*, column_span: int | None = None) -> dict[str, Any]:
+    section: dict[str, Any] = {
         "type": "grid",
-        "cards": cards,
+        "cards": [
+            {
+                "type": "custom:meltem-house-control-card",
+                "show_header": True,
+                "grid_options": {"columns": "full", "rows": "auto"},
+            }
+        ],
     }
+    if column_span is not None and column_span > 1:
+        section["column_span"] = column_span
+    return section
+
+
+def _room_card_config(
+    room: RoomConfig,
+    *,
+    layout: str = "compact",
+    include_navigation: bool = True,
+) -> dict[str, Any]:
+    card: dict[str, Any] = {
+        "type": "custom:meltem-room-card",
+        "unit": room.key,
+        "layout": layout,
+        "show_header": True,
+        "grid_options": {"columns": "full", "rows": "auto"},
+    }
+    if include_navigation:
+        card["navigation_path"] = room_view_path(room.key)
+    return card
 
 
 def _room_section(
+    room: RoomConfig,
+    *,
+    layout: str = "compact",
+    include_navigation: bool = True,
+) -> dict[str, Any]:
+    return {
+        "type": "grid",
+        "cards": [
+            _room_card_config(
+                room,
+                layout=layout,
+                include_navigation=include_navigation,
+            )
+        ],
+    }
+
+
+def _room_detail_extra_section(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     room: RoomConfig,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     entities = resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
-    cards: list[dict[str, Any]] = [
-        {
-            "type": "heading",
-            "heading": coordinator.unit_display_name(room),
-            "heading_style": "title",
-            "icon": "mdi:air-filter",
-        }
-    ]
-    for fan_key in ("supply_level", "extract_level"):
-        if (entity_id := entities.get(fan_key)) is not None:
-            cards.append(
-                {
-                    "type": "tile",
-                    "entity": entity_id,
-                    "features": [{"type": "fan-speed"}],
-                    "grid_options": {"columns": 6, "rows": 2},
-                }
-            )
-    for switch_key in ("link_airflow", "intensive"):
-        if (entity_id := entities.get(switch_key)) is not None:
-            cards.append(
-                {
-                    "type": "tile",
-                    "entity": entity_id,
-                    "grid_options": {"columns": 6, "rows": 1},
-                }
-            )
-    for select_key in ("preset_mode", "operation_mode"):
-        if (entity_id := entities.get(select_key)) is not None:
-            cards.append(
-                {
-                    "type": "tile",
-                    "entity": entity_id,
-                    "features": [{"type": "select-options"}],
-                    "grid_options": {"columns": 6, "rows": 2},
-                }
-            )
     sensor_entities: list[str] = [
         entities[key]
         for key in (
             "extract_air_temperature",
             "supply_air_temperature",
             "outdoor_air_temperature",
+            "exhaust_temperature",
             "humidity_extract_air",
+            "humidity_supply_air",
             "co2_extract_air",
             "heat_recovery_efficiency",
             "dehumidification_possible",
@@ -127,22 +109,21 @@ def _room_section(
         )
         if key in entities
     ]
-    if sensor_entities:
-        cards.append(
+    if not sensor_entities:
+        return None
+    return {
+        "type": "grid",
+        "cards": [
             {
                 "type": "entities",
                 "grid_options": {"columns": "full"},
                 "entities": sensor_entities,
             }
-        )
-    return {
-        "type": "grid",
-        "cards": cards,
+        ],
     }
 
 
 def _overview_view(
-    hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator | None,
     lang: str,
 ) -> dict[str, Any]:
@@ -156,14 +137,30 @@ def _overview_view(
             "sections": [_empty_section(lang)],
         }
 
-    sections: list[dict[str, Any]] = [_house_section(hass, coordinator, lang)]
-    sections.extend(_room_section(hass, coordinator, room) for room in coordinator.rooms)
+    if len(coordinator.rooms) == 1:
+        only_room = coordinator.rooms[0]
+        return {
+            "title": t(lang, "dashboard.view_overview"),
+            "path": OVERVIEW_VIEW_PATH,
+            "icon": "mdi:air-filter",
+            "type": "sections",
+            "max_columns": 2,
+            "sections": [
+                _room_section(only_room, layout="full", include_navigation=True),
+            ],
+        }
+
+    max_columns = 3 if len(coordinator.rooms) >= 3 else 2
+    sections: list[dict[str, Any]] = [_house_section(column_span=max_columns)]
+    sections.extend(
+        _room_section(room, layout="compact", include_navigation=True) for room in coordinator.rooms
+    )
     return {
         "title": t(lang, "dashboard.view_overview"),
         "path": OVERVIEW_VIEW_PATH,
         "icon": "mdi:air-filter",
         "type": "sections",
-        "max_columns": 3 if len(coordinator.rooms) >= 3 else 2,
+        "max_columns": max_columns,
         "sections": sections,
     }
 
@@ -173,14 +170,19 @@ def _room_subview(
     coordinator: MeltemDataUpdateCoordinator,
     room: RoomConfig,
 ) -> dict[str, Any]:
+    sections: list[dict[str, Any]] = [
+        _room_section(room, layout="full", include_navigation=False),
+    ]
+    if (extra := _room_detail_extra_section(hass, coordinator, room)) is not None:
+        sections.append(extra)
     return {
         "title": coordinator.unit_display_name(room),
         "path": room_view_path(room.key),
         "icon": "mdi:air-filter",
         "subview": True,
         "type": "sections",
-        "max_columns": 2 if room.profile in HUMIDITY_PROFILES else 1,
-        "sections": [_room_section(hass, coordinator, room)],
+        "max_columns": 2 if room.profile in HUMIDITY_PROFILES or len(sections) > 1 else 1,
+        "sections": sections,
     }
 
 
@@ -193,7 +195,7 @@ def build_dashboard_config(
 
     lang = normalize_language(language or hass.config.language)
     coordinator = resolve_loaded_coordinator(hass)
-    views: list[dict[str, Any]] = [_overview_view(hass, coordinator, lang)]
+    views: list[dict[str, Any]] = [_overview_view(coordinator, lang)]
     if coordinator is not None:
         views.extend(_room_subview(hass, coordinator, room) for room in coordinator.rooms)
     return {
@@ -217,7 +219,7 @@ def build_view_config(
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:
             return _room_subview(hass, coordinator, room)
-    return _overview_view(hass, coordinator, lang)
+    return _overview_view(coordinator, lang)
 
 
 def build_section_config(
@@ -236,6 +238,6 @@ def build_section_config(
     if section == "room":
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:
-            return _room_section(hass, coordinator, room)
+            return _room_section(room, layout="full", include_navigation=True)
         return _empty_section(lang)
-    return _house_section(hass, coordinator, lang)
+    return _house_section()

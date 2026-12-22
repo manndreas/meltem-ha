@@ -1,0 +1,284 @@
+/**
+ * Scoped styles for `custom:meltem-room-card`.
+ *
+ * Uses `MV_TOKENS` and container queries (`@container`) so both `compact`
+ * overview tiles and `full` detail cards stay crisp down to 360px with zero
+ * horizontal overflow.
+ */
+
+import { css } from "lit";
+
+export const ROOM_CARD_STYLES = css`
+  .mv-room-header-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .mv-room-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mv-room-profile {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    color: var(--secondary-text-color);
+    padding: 2px 7px;
+    border-radius: var(--mv-radius-pill);
+    background: var(--mv-surface-subtle);
+    border: 1px solid var(--mv-divider);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .mv-room-header-end {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    margin-inline-start: auto;
+  }
+
+  .mv-nav-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: var(--mv-radius-pill);
+  }
+
+  .mv-hero-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .mv-hero-readout {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .mv-hero-value {
+    font-size: 1.55rem;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mv-hero-value.is-muted {
+    font-size: var(--mv-font-l);
+    color: var(--secondary-text-color);
+  }
+
+  .mv-hero-unit {
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+  }
+
+  .mv-split-readout {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mv-supply-val {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--mv-supply-color);
+  }
+
+  .mv-extract-val {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--mv-extract-color);
+  }
+
+  .mv-hero-sep {
+    color: var(--secondary-text-color);
+    font-weight: 500;
+  }
+
+  .mv-hero-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .mv-power-btn.is-on {
+    border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
+    color: var(--primary-color, #03a9f4);
+  }
+
+  .mv-link-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .mv-status-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .mv-pending-pulse {
+    animation: mv-pulse 1.4s ease-in-out infinite;
+  }
+
+  .mv-slider-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mv-split-slider-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .mv-split-slider-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mv-split-slider-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--primary-text-color);
+    --mdc-icon-size: 15px;
+  }
+
+  .mv-split-slider-label.is-supply ha-icon {
+    color: var(--mv-supply-color);
+  }
+
+  .mv-split-slider-label.is-extract ha-icon {
+    color: var(--mv-extract-color);
+  }
+
+  .mv-controls-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .mv-control-block {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .mv-control-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+  }
+
+  .mv-intensive-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .mv-intensive-btn.is-active {
+    border-color: color-mix(in srgb, var(--mv-intensive-color) 65%, transparent);
+    background: color-mix(in srgb, var(--mv-intensive-color) 18%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-intensive-btn.is-active ha-icon {
+    color: var(--mv-intensive-color);
+  }
+
+  .mv-kpi-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 2px;
+  }
+
+  .mv-kpi-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .mv-kpi-chip-label {
+    color: var(--secondary-text-color);
+    font-weight: 500;
+  }
+
+  .mv-kpi-chip-val {
+    color: var(--primary-text-color);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mv-dehum-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .mv-room-card.is-compact .mv-room-profile {
+    display: none;
+  }
+
+  .mv-room-card.is-compact .mv-hero-value {
+    font-size: 1.35rem;
+  }
+
+  .mv-room-card.is-compact {
+    --mv-stack-gap: 10px;
+  }
+
+  @container (max-width: 380px) {
+    .mv-room-profile {
+      display: none;
+    }
+
+    .mv-hero-value {
+      font-size: 1.35rem;
+    }
+
+    .mv-seg-btn {
+      padding: 4px 8px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-pending-pulse {
+      animation: none;
+    }
+  }
+`;

@@ -179,7 +179,11 @@ export function registerLazyCard(spec: LazyCardSpec): void {
   registerCustomCard(spec.card);
 }
 
-const _LOADERS: Readonly<Record<string, () => Promise<CustomElementConstructor>>> = {};
+const _LOADERS: Readonly<Record<string, () => Promise<CustomElementConstructor>>> = {
+  "meltem-room-card": async () => (await import("./room/room-card.ts")).MeltemRoomCard,
+  "meltem-house-control-card": async () =>
+    (await import("./house/house-card.ts")).MeltemHouseControlCard,
+};
 
 export function registerAllLazyCards(): void {
   for (const meta of CARD_METAS) {

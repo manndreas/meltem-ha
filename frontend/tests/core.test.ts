@@ -256,6 +256,51 @@ describe("registry, toast, strategies & lazy wrappers", () => {
 
   it("mounts lazy card implementations, handles hass/config updates, and recovers from chunk errors", async () => {
     registerAllLazyCards();
+    expect(customElements.get("meltem-room-card")).toBeDefined();
+    expect(customElements.get("meltem-house-control-card")).toBeDefined();
+
+    // Exercise localized getConfigForm labels in EN and DE.
+    const roomCtor = customElements.get("meltem-room-card") as CustomElementConstructor & {
+      getStubConfig: () => Record<string, unknown>;
+      getConfigForm: () => {
+        schema: Array<{ name: string }>;
+        computeLabel: (s: { name: string }) => string;
+      };
+    };
+    const houseCtor = customElements.get(
+      "meltem-house-control-card",
+    ) as CustomElementConstructor & {
+      getStubConfig: () => Record<string, unknown>;
+      getConfigForm: () => {
+        schema: Array<{ name: string }>;
+        computeLabel: (s: { name: string }) => string;
+      };
+    };
+    expect(roomCtor.getStubConfig().type).toBe("custom:meltem-room-card");
+    expect(houseCtor.getStubConfig().type).toBe("custom:meltem-house-control-card");
+    document.documentElement.lang = "en";
+    expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Card layout");
+    expect(houseCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
+      "Show card header",
+    );
+    document.documentElement.lang = "de";
+    expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Karten-Layout");
+    expect(roomCtor.getConfigForm().computeLabel({ name: "unknown_key" })).toBe("unknown_key");
+    expect(houseCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
+      "Kartenkopf anzeigen",
+    );
+    document.documentElement.lang = "en";
+
+    // Mount both real lazy card shells to verify dynamic chunk loaders register their -impl tags.
+    const lazyRoom = document.createElement("meltem-room-card");
+    const lazyHouse = document.createElement("meltem-house-control-card");
+    document.body.append(lazyRoom, lazyHouse);
+    await vi.waitFor(() => {
+      expect(lazyRoom.querySelector("meltem-room-card-impl")).not.toBeNull();
+      expect(lazyHouse.querySelector("meltem-house-control-card-impl")).not.toBeNull();
+    });
+    lazyRoom.remove();
+    lazyHouse.remove();
 
     let shouldFail = true;
     class LoadedCard extends HTMLElement {

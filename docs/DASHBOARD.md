@@ -1,8 +1,51 @@
-# Dashboard examples
+# Dashboard & custom cards
 
-Replace the example entity and device IDs with the IDs from your Home
-Assistant instance. These examples use built-in Home Assistant cards (`tile`,
-`entities`, and `grid`) and require no custom frontend cards.
+## Built-in Meltem sidebar dashboard
+
+Once the integration is configured, Home Assistant automatically adds a live
+**Meltem** (`mdi:air-filter`) dashboard to your sidebar — with no manual YAML
+or external HACS frontend resources required. You can show or hide it at any
+time under **Settings** → **Devices & services** → **Meltem Modbus** →
+**Configure** → **Dashboard settings** (without reloading your Modbus link).
+
+## Built-in custom cards
+
+The integration registers native-`m³/h` Lovelace cards in the Home Assistant
+Card Picker (`+ Add card`):
+
+### `custom:meltem-room-card`
+
+Controls a single Meltem unit in native `m³/h` (`0..97` for `M-WRG-S`, `0..100`
+for `M-WRG-II`) with coupled or split supply/extract sliders using atomic
+`meltem_ventilation.set_airflow` writes, quick modes, intensive ventilation,
+capability-gated sensor control (`-F`, `-FC`, `O/VOC-AUL`), honest write
+confirmation feedback, alerts, and clickable climate/air-quality chips.
+
+```yaml
+type: custom:meltem-room-card
+unit: slave_2
+layout: full # or compact
+show_header: true
+```
+
+### `custom:meltem-house-control-card`
+
+Provides the whole-house ventilation overview: total supply/extract flows, a
+centered balance gauge, optional thermal recovery/loss chips (when enabled),
+an active cross-ventilation banner with one-tap return to balanced airflow,
+collapsible house alerts, and whole-house presets (**All Off** with inline
+confirmation, **Night**, **Daily**, **Boost**, and **Custom `m³/h`**).
+
+```yaml
+type: custom:meltem-house-control-card
+show_header: true
+```
+
+## Standard Home Assistant card examples
+
+If you prefer building a dashboard purely from built-in Home Assistant cards
+(`tile`, `entities`, and `grid`), replace the example entity and device IDs
+below with the IDs from your Home Assistant instance.
 
 ## Room ventilation card
 

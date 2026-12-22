@@ -34,6 +34,8 @@ _QUOTED_PLACEHOLDER_RE: Final = re.compile(r"""['"]\{[a-zA-Z0-9_]+(?::[^}]+)?\}[
 # (locale JSON section key, TypeScript const export name, TypeScript key type name)
 CARD_I18N_SECTIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("common_ui", "COMMON_UI_I18N", "CommonUiI18nKey"),
+    ("room_card", "ROOM_CARD_I18N", "RoomCardI18nKey"),
+    ("house_card", "HOUSE_CARD_I18N", "HouseCardI18nKey"),
 )
 
 
