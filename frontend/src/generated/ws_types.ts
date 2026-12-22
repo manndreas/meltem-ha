@@ -48,6 +48,7 @@ export interface HouseUnitSummaryPayload {
   preset_mode: string | null;
   preset_mode_entity_id: string | null;
   intensive_active: boolean | null;
+  intensive_entity_id: string | null;
   frost_protection_active: boolean | null;
   error_status: boolean | null;
   filter_change_due: boolean | null;

@@ -284,6 +284,16 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--primary-color, #03a9f4);
   }
 
+  .mv-preset-intensive.is-active {
+    border-color: color-mix(in srgb, var(--mv-intensive-color) 65%, transparent);
+    background: color-mix(in srgb, var(--mv-intensive-color) 18%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-preset-intensive.is-active ha-icon {
+    color: var(--mv-intensive-color);
+  }
+
   .mv-preset-off {
     flex: 0 0 auto;
     min-width: 96px;

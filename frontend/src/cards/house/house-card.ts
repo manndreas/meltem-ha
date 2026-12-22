@@ -37,6 +37,7 @@ import {
   resolveCardLang,
 } from "../shared.ts";
 import {
+  collectIntensiveEntityIds,
   collectPresetModeEntityIds,
   computeActiveHousePreset,
   computeBalanceGauge,
@@ -48,6 +49,7 @@ import {
   type HouseCardConfig,
   type HouseQuickPresetSpec,
   housePresetLabel,
+  isHouseIntensiveActive,
   sortHouseAlerts,
 } from "./house-logic.ts";
 import { HOUSE_CARD_STYLES } from "./house-styles.ts";
@@ -205,6 +207,32 @@ export class MeltemHouseControlCard extends LitElement {
         option: preset.option,
       });
       showToast(toastMessage.replaceAll("{preset}", presetLabel), { host: this, kind: "info" });
+    } catch (err: unknown) {
+      const msg = extractHaErrorMessage(err);
+      this._actionError = msg;
+      showToast(msg, { host: this, kind: "error" });
+    } finally {
+      this._busy = false;
+    }
+  }
+
+  private async _toggleHouseIntensive(
+    data: HouseOverviewPayload,
+    currentlyActive: boolean,
+    toastMessage: string,
+  ): Promise<void> {
+    const hass = this._widget.hass;
+    const entityIds = collectIntensiveEntityIds(data);
+    if (!hass || this._busy || entityIds.length === 0) return;
+    this._busy = true;
+    this._actionError = null;
+    this._confirmAllOff = false;
+    this._customOpen = false;
+    try {
+      await callHaService(hass, "switch", currentlyActive ? "turn_off" : "turn_on", {
+        entity_id: entityIds,
+      });
+      showToast(toastMessage, { host: this, kind: "info" });
     } catch (err: unknown) {
       const msg = extractHaErrorMessage(err);
       this._actionError = msg;
@@ -481,11 +509,15 @@ export class MeltemHouseControlCard extends LitElement {
     const gauge = computeBalanceGauge(data, house, common);
     const activePreset = computeActiveHousePreset(data);
     const presetEntityIds = collectPresetModeEntityIds(data);
+    const intensiveEntityIds = collectIntensiveEntityIds(data);
+    const intensiveActive = isHouseIntensiveActive(data);
     const gw = data.gateway_entities;
     const controlsDisabled =
       this._busy || !data.gateway_device_id || data.gateway_connected === false;
     const presetsDisabled =
       this._busy || data.gateway_connected === false || presetEntityIds.length === 0;
+    const intensiveDisabled =
+      this._busy || data.gateway_connected === false || intensiveEntityIds.length === 0;
     const cvPath = this._config.cross_ventilation_path?.trim();
     const incompleteTip = house.totals_incomplete_tooltip.replaceAll(
       "{units}",
@@ -725,6 +757,32 @@ export class MeltemHouseControlCard extends LitElement {
                     </button>
                   `;
                 })}
+                ${
+                  intensiveEntityIds.length > 0
+                    ? html`
+                        <button
+                          type="button"
+                          class="mv-btn-secondary mv-preset-btn mv-preset-intensive ${
+                            intensiveActive ? "is-active" : ""
+                          }"
+                          aria-pressed=${intensiveActive ? "true" : "false"}
+                          title=${house.preset_intensive_tooltip}
+                          ?disabled=${intensiveDisabled}
+                          @click=${() =>
+                            void this._toggleHouseIntensive(
+                              data,
+                              intensiveActive,
+                              intensiveActive
+                                ? house.toast_house_intensive_off
+                                : house.toast_house_intensive_on,
+                            )}
+                        >
+                          <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
+                          <span>${house.preset_intensive}</span>
+                        </button>
+                      `
+                    : nothing
+                }
                 <button
                   type="button"
                   class="mv-btn-secondary mv-preset-btn ${this._customOpen ? "is-active" : ""}"

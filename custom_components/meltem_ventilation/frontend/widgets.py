@@ -728,6 +728,7 @@ def build_house_overview_response(
                     if (opt := coordinator.optimistic_intensive(room.key)) is not None
                     else (state.intensive_active if intensive_fresh else None)
                 ),
+                "intensive_entity_id": room_entities.get("intensive"),
                 "frost_protection_active": state.frost_protection_active if status_ok else None,
                 "error_status": state.error_status if status_ok else None,
                 "filter_change_due": state.filter_change_due if filter_ok else None,

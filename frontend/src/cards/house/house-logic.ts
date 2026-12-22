@@ -67,6 +67,23 @@ export function collectPresetModeEntityIds(data: HouseOverviewPayload): string[]
   return ids;
 }
 
+/** Collect all configured unit `intensive` switch entity IDs from the house payload. */
+export function collectIntensiveEntityIds(data: HouseOverviewPayload): string[] {
+  const ids: string[] = [];
+  for (const unit of data.units) {
+    if (unit.intensive_entity_id) {
+      ids.push(unit.intensive_entity_id);
+    }
+  }
+  return ids;
+}
+
+/** Return true when all available intensive-capable units currently have intensive active. */
+export function isHouseIntensiveActive(data: HouseOverviewPayload): boolean {
+  const capable = data.units.filter((u) => u.available && Boolean(u.intensive_entity_id));
+  return capable.length > 0 && capable.every((u) => u.intensive_active === true);
+}
+
 /**
  * Determine if all available units currently share a single Meltem quick preset
  * (`low` / `medium` / `high`) or are all turned off (`off`).
@@ -111,7 +128,8 @@ export function computeHouseCardTone(data: HouseOverviewPayload): CardTone {
   if (
     data.alerts.some((a) => a.severity === "warning") ||
     data.available_unit_count < data.configured_unit_count ||
-    !data.totals_complete
+    !data.totals_complete ||
+    isHouseIntensiveActive(data)
   ) {
     return "amber";
   }

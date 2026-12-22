@@ -75,8 +75,9 @@ Provides the whole-house ventilation overview: total supply/extract flows, a
 centered balance gauge, optional thermal recovery/loss chips (when enabled),
 an active cross-ventilation banner with one-tap return to balanced airflow,
 collapsible house alerts, and whole-house Meltem quick presets (**Low**,
-**Medium**, **High** applying each unit's configured Meltem preset), **Custom
-`m³/h`**, and **All Off** with inline confirmation.
+**Medium**, **High** applying each unit's configured Meltem preset),
+whole-house **Intensive** override, **Custom `m³/h`**, and **All Off** with
+inline confirmation.
 
 ```yaml
 type: custom:meltem-house-control-card

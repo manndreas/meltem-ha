@@ -64,6 +64,7 @@ class HouseUnitSummaryPayload(TypedDict):
     preset_mode: str | None
     preset_mode_entity_id: str | None
     intensive_active: bool | None
+    intensive_entity_id: str | None
     frost_protection_active: bool | None
     error_status: bool | None
     filter_change_due: bool | None
