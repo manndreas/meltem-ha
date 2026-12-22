@@ -14,7 +14,9 @@ export interface HassConnection {
   subscribeMessage?<T = unknown>(
     callback: (event: T) => void,
     subscribeMessage: Record<string, unknown>,
-  ): Promise<() => void>;
+  ): Promise<() => void | Promise<void>>;
+  addEventListener?(event: string, listener: () => void): void;
+  removeEventListener?(event: string, listener: () => void): void;
 }
 
 export interface HassUser {

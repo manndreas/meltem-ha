@@ -179,4 +179,48 @@ describe("<mv-airflow-slider>", () => {
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-track-shell.is-disabled")).not.toBeNull();
   });
+
+  it("debounces keyboard stepping commits and cancels draft on pointercancel", async () => {
+    vi.useFakeTimers();
+    try {
+      const slider = document.createElement("mv-airflow-slider") as MeltemAirflowSlider;
+      slider.value = 30;
+      slider.max = 100;
+      document.body.appendChild(slider);
+      await flush(slider);
+
+      const commitSpy = vi.fn();
+      const cancelSpy = vi.fn();
+      slider.addEventListener("airflow-commit", (ev) =>
+        commitSpy((ev as CustomEvent<{ value: number }>).detail.value),
+      );
+      slider.addEventListener("airflow-cancel", () => cancelSpy());
+
+      const input = slider.shadowRoot?.querySelector<HTMLInputElement>("input.mv-range-input");
+      expect(input).not.toBeNull();
+      if (!input) return;
+      // Multiple arrow steps only emit one debounced commit.
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      input.value = "31";
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      input.value = "32";
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(commitSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(450);
+      expect(commitSpy).toHaveBeenCalledTimes(1);
+      expect(commitSpy).toHaveBeenCalledWith(32);
+
+      // Interrupted drag via pointercancel clears draft and emits airflow-cancel.
+      input.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      input.value = "70";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(slider.value).toBe(32);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

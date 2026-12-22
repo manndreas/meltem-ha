@@ -251,6 +251,8 @@ export const CROSS_VENT_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     padding: 3px 8px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);

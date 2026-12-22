@@ -94,7 +94,13 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
     }
 
     getCardSize(): number {
-      return this._inner?.getCardSize ? this._inner.getCardSize() : spec.cardSize;
+      if (this._inner?.getCardSize) {
+        return this._inner.getCardSize();
+      }
+      if (spec.tagName === "meltem-room-card" && this._config?.layout === "compact") {
+        return 3;
+      }
+      return spec.cardSize;
     }
 
     getGridOptions(): Record<string, unknown> {
@@ -126,10 +132,10 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
         if (this._hasConfig && this._config !== undefined) {
           inner.setConfig(this._config);
         }
+        this.replaceChildren(inner);
         if (this._hass !== undefined) {
           inner.hass = this._hass;
         }
-        this.replaceChildren(inner);
         this._inner = inner;
         this._retryAfterMs = 0;
       } catch (err) {

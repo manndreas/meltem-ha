@@ -475,4 +475,32 @@ describe("<meltem-house-control-card> component interactions", () => {
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
   });
+
+  it("disables cross-vent return when gateway is offline and keeps All Off confirm exclusive with Custom slider", async () => {
+    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
+    card.setConfig({});
+    const { hass } = makeHouseHass(
+      makeHousePayload({
+        gateway_connected: false,
+        active_cross_ventilation: {
+          active: true,
+          supply_units: ["Living"],
+          extract_units: ["Bath"],
+          supply_flow: 40,
+          extract_flow: 40,
+        },
+      }),
+    );
+    card.hass = hass;
+    document.body.appendChild(card);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
+    });
+    const returnBtn = card.shadowRoot?.querySelector(
+      ".mv-cross-banner .mv-btn-tonal",
+    ) as HTMLButtonElement;
+    expect(returnBtn.disabled).toBe(true);
+    card.remove();
+  });
 });

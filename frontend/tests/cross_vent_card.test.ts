@@ -444,4 +444,28 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     ) as HTMLButtonElement;
     expect(livingSupply.getAttribute("aria-pressed")).toBe("true");
   });
+
+  it("caps slider max at 97 m³/h on all-M-WRG-S houses", async () => {
+    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
+    card.setConfig({});
+    const { hass } = makeSubHass(
+      makePayload({
+        max_common_airflow: 97,
+        units: [
+          makeUnit({ key: "slave_2", name: "Living", max_airflow: 97 }),
+          makeUnit({ key: "slave_3", name: "Bath", max_airflow: 97 }),
+        ],
+      }),
+    );
+    card.hass = hass;
+    document.body.appendChild(card);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector("mv-airflow-slider")).not.toBeNull();
+    });
+    const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement & {
+      max: number;
+    };
+    expect(slider.max).toBe(97);
+  });
 });

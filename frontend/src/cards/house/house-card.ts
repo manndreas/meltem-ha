@@ -132,6 +132,11 @@ export class MeltemHouseControlCard extends LitElement {
     return { ...cardMeta("meltem-house-control-card").gridOptions };
   }
 
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._confirmAllOff = false;
+  }
+
   private _watchKey(): string {
     const states = this._widget.hass?.states;
     const data = this._widget.data;
@@ -152,7 +157,8 @@ export class MeltemHouseControlCard extends LitElement {
   ): Promise<void> {
     const hass = this._widget.hass;
     if (!hass || this._busy || !data.gateway_device_id) return;
-    const clamped = Math.min(data.max_common_airflow, Math.max(0, Math.round(airflow)));
+    const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
+    const clamped = Math.min(cap, Math.max(0, Math.round(airflow)));
     this._busy = true;
     this._actionError = null;
     this._confirmAllOff = false;
@@ -178,6 +184,7 @@ export class MeltemHouseControlCard extends LitElement {
   }
 
   private _toggleCustomSlider(data: HouseOverviewPayload): void {
+    this._confirmAllOff = false;
     if (!this._customOpen) {
       this._customValue = defaultHouseCustomAirflow(data);
     }
@@ -272,7 +279,8 @@ export class MeltemHouseControlCard extends LitElement {
       .replaceAll("{supply_flow}", String(cv.supply_flow))
       .replaceAll("{extract_units}", cv.extract_units.join(", "))
       .replaceAll("{extract_flow}", String(cv.extract_flow));
-    const returnFlow = Math.min(data.max_common_airflow, DEFAULT_BALANCED_RETURN_AIRFLOW);
+    const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
+    const returnFlow = Math.min(cap, DEFAULT_BALANCED_RETURN_AIRFLOW);
     const toast = house.toast_balanced_restored.replaceAll("{value}", String(returnFlow));
 
     const cvPath = this._config.cross_ventilation_path?.trim();
@@ -304,7 +312,7 @@ export class MeltemHouseControlCard extends LitElement {
           <button
             type="button"
             class="mv-btn-tonal"
-            ?disabled=${this._busy || !data.gateway_device_id}
+            ?disabled=${this._busy || !data.gateway_device_id || data.gateway_connected === false}
             @click=${() => void this._applyHouseAirflow(data, returnFlow, toast)}
           >
             <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
@@ -688,7 +696,15 @@ export class MeltemHouseControlCard extends LitElement {
             ${
               this._confirmAllOff
                 ? html`
-                    <div class="mv-confirm-bar is-warn" role="alert">
+                    <div
+                      class="mv-confirm-bar is-warn"
+                      role="alert"
+                      @keydown=${(ev: KeyboardEvent) => {
+                        if (ev.key === "Escape") {
+                          this._confirmAllOff = false;
+                        }
+                      }}
+                    >
                       <span>
                         ${house.confirm_all_off.replaceAll(
                           "{count}",

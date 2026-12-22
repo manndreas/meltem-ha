@@ -288,4 +288,52 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     ctrl.setHass(null);
     expect(ctrl.hass).toBeNull();
   });
+
+  it("reports subscribe errors when callWS is missing and re-syncs immediately on connection ready", async () => {
+    const host = new TestHost();
+    const listeners = new Map<string, Set<() => void>>();
+    let attempts = 0;
+    const hass: HomeAssistant = {
+      connection: {
+        subscribeMessage: vi.fn(async (cb) => {
+          attempts += 1;
+          if (attempts === 1) {
+            throw new Error("socket closed");
+          }
+          (cb as (p: unknown) => void)({ ok: true });
+          return async () => {
+            throw new Error("unsub on closed socket");
+          };
+        }),
+        addEventListener(event: string, listener: () => void) {
+          const set = listeners.get(event) ?? new Set();
+          set.add(listener);
+          listeners.set(event, set);
+        },
+        removeEventListener(event: string, listener: () => void) {
+          listeners.get(event)?.delete(listener);
+        },
+      },
+      callWS: undefined as unknown as HomeAssistant["callWS"],
+    };
+
+    const ctrl = new WidgetDataController<{ ok: boolean }>(host, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => ({ unit: "slave_2" }),
+      getWatchKey: () => "",
+    });
+    ctrl.setHass(hass);
+    await vi.waitFor(() => expect(ctrl.error).toBe("socket closed"));
+    expect(ctrl.loading).toBe(false);
+
+    // Connection "ready" event clears retry cooldown and immediately re-subscribes.
+    for (const fn of listeners.get("ready") ?? []) fn();
+    await vi.waitFor(() => expect(ctrl.data).toEqual({ ok: true }));
+    expect(ctrl.isSubscribed).toBe(true);
+
+    // Disconnect swallows rejected unsub promises cleanly.
+    host.disconnect();
+    expect(listeners.get("ready")?.size ?? 0).toBe(0);
+  });
 });

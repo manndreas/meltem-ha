@@ -18,7 +18,7 @@ import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
-import { formatDecimal } from "../../shared/format.ts";
+import { formatDecimal, formatPercent } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -205,6 +205,9 @@ export class MeltemCrossVentilationCard extends LitElement {
         .replaceAll("{supply}", String(plan.totalSupply))
         .replaceAll("{extract}", String(plan.totalExtract));
       showToast(toast, { host: this, kind: "info" });
+      if (!this._widget.isSubscribed) {
+        void this._widget.refresh();
+      }
     } catch (err: unknown) {
       const msg = extractHaErrorMessage(err);
       this._actionError = msg;
@@ -217,7 +220,8 @@ export class MeltemCrossVentilationCard extends LitElement {
   private async _resumeBalanced(data: CrossVentilationPayload): Promise<void> {
     const hass = this._widget.hass;
     if (!hass || this._busyAction !== null || !data.gateway_device_id) return;
-    const returnFlow = Math.min(data.max_common_airflow, DEFAULT_RESUME_BALANCED_AIRFLOW);
+    const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
+    const returnFlow = Math.min(cap, DEFAULT_RESUME_BALANCED_AIRFLOW);
     const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
     this._busyAction = "resume";
     this._actionError = null;
@@ -236,6 +240,9 @@ export class MeltemCrossVentilationCard extends LitElement {
         host: this,
         kind: "info",
       });
+      if (!this._widget.isSubscribed) {
+        void this._widget.refresh();
+      }
     } catch (err: unknown) {
       const msg = extractHaErrorMessage(err);
       this._actionError = msg;
@@ -348,7 +355,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                 ? html`
                     <span class="mv-cv-ctx-item">
                       <ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon>
-                      <span>${unit.humidity_extract_air} %</span>
+                      <span>${formatPercent(unit.humidity_extract_air, 0, lang)}</span>
                     </span>
                   `
                 : nothing
@@ -466,7 +473,10 @@ export class MeltemCrossVentilationCard extends LitElement {
     const plan = computeCrossVentPlan(data.units, this._roles, this._airflow, this._balanceAirflow);
     const tone = computeCrossVentCardTone(data, plan);
     const statusPill = computeCrossVentStatusPill(data, plan, labels);
-    const maxSlider = Math.max(...data.units.map((u) => u.max_airflow), 100);
+    const maxSlider = Math.max(
+      1,
+      ...(data.units.length > 0 ? data.units.map((u) => u.max_airflow) : [100]),
+    );
     const hasAnyAssigned = plan.supplyAssignments.length > 0 || plan.extractAssignments.length > 0;
     const presets = (this._config.presets ?? []).filter((p): p is CrossVentPresetConfig =>
       Boolean(p && typeof p.name === "string" && p.name.trim()),

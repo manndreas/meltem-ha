@@ -17,16 +17,11 @@ export function formatDecimal(value: number, decimals: number, lang: string): st
   return isGermanLang(lang) ? fixed.replace(".", ",") : fixed;
 }
 
-/** Format a compact number trimming trailing `.0` / `,0`. */
+/** Format a compact number trimming trailing `.0` / `,0` and normalizing `-0`. */
 export function formatCompactDecimal(value: number, maxDecimals: number, lang: string): string {
   if (!Number.isFinite(value)) return "—";
   const fixed = value.toFixed(maxDecimals);
-  const trimmed =
-    maxDecimals > 0 && Math.abs(value - Math.round(value)) < 1e-6
-      ? String(Math.round(value))
-      : maxDecimals === 2 && fixed.endsWith("0")
-        ? fixed.slice(0, -1)
-        : fixed;
+  const trimmed = (maxDecimals > 0 ? fixed.replace(/\.?0+$/, "") : fixed).replace(/^-0$/, "0");
   return isGermanLang(lang) ? trimmed.replace(".", ",") : trimmed;
 }
 

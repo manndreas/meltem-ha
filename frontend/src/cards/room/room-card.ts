@@ -14,7 +14,7 @@ import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, ROOM_CARD_I18N } from "../../generated/card_i18n.ts";
 import type { AlertItemPayload, RoomOverviewPayload } from "../../generated/ws_types.ts";
-import { formatDecimal } from "../../shared/format.ts";
+import { formatDecimal, formatPercent } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -88,6 +88,7 @@ export class MeltemRoomCard extends LitElement {
   private _lastNonZero = DEFAULT_RESTORE_AIRFLOW;
   private _lastAirflowLinked: boolean | null = null;
   private _confirmedTimer: ReturnType<typeof setTimeout> | null = null;
+  private _awaitingConfirm = false;
   private readonly _widget: WidgetDataController<RoomOverviewPayload>;
 
   constructor() {
@@ -126,6 +127,9 @@ export class MeltemRoomCard extends LitElement {
       this._lastAirflowLinked = null;
       this._previewSupply = null;
       this._previewExtract = null;
+      this._lastNonZero = DEFAULT_RESTORE_AIRFLOW;
+      this._awaitingConfirm = false;
+      this._clearConfirmedState();
     }
     this._widget.resetForConfig(targetChanged);
   }
@@ -148,10 +152,18 @@ export class MeltemRoomCard extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._previewSupply = null;
+    this._previewExtract = null;
+    this._awaitingConfirm = false;
+    this._clearConfirmedState();
+  }
+
+  private _clearConfirmedState(): void {
     if (this._confirmedTimer !== null) {
       clearTimeout(this._confirmedTimer);
       this._confirmedTimer = null;
     }
+    this._showConfirmed = false;
   }
 
   private _wsParams(): Record<string, unknown> {
@@ -189,6 +201,12 @@ export class MeltemRoomCard extends LitElement {
     if (!payload.found) return;
     if (this._lastAirflowLinked !== null && payload.airflow_linked !== this._lastAirflowLinked) {
       this._splitOverride = null;
+      this._previewSupply = null;
+      this._previewExtract = null;
+    }
+    if (!payload.available) {
+      this._previewSupply = null;
+      this._previewExtract = null;
     }
     this._lastAirflowLinked = payload.airflow_linked;
     const { supply, extract } = effectiveTargetPair(payload);
@@ -196,8 +214,15 @@ export class MeltemRoomCard extends LitElement {
     if (highest > 0 && !payload.intensive_active) {
       this._lastNonZero = highest;
     }
-    if (payload.write_status === "confirmed" && this._showConfirmed) {
+    if (payload.write_status === "confirmed" && this._awaitingConfirm) {
+      this._awaitingConfirm = false;
       this._armConfirmedTimer();
+    } else if (
+      payload.write_status === "failed" ||
+      payload.write_status === "mismatch" ||
+      payload.write_status === "unconfirmed"
+    ) {
+      this._awaitingConfirm = false;
     }
   }
 
@@ -217,17 +242,20 @@ export class MeltemRoomCard extends LitElement {
     return resolveCardLang(this._widget.hass, this._config.language || this._widget.data?.language);
   }
 
-  private async _runAction(action: () => Promise<void>, successToast?: string): Promise<void> {
-    if (this._busy || !this._widget.hass) return;
+  private async _runAction(action: () => Promise<void>, successToast?: string): Promise<boolean> {
+    if (this._busy || !this._widget.hass) return false;
     this._busy = true;
     try {
       await action();
-      this._armConfirmedTimer();
+      this._awaitingConfirm = true;
       if (successToast) {
         showToast(successToast, { host: this, kind: "info" });
       }
+      return true;
     } catch (err: unknown) {
+      this._awaitingConfirm = false;
       showToast(extractHaErrorMessage(err), { host: this, kind: "error" });
+      return false;
     } finally {
       this._busy = false;
     }
@@ -239,7 +267,7 @@ export class MeltemRoomCard extends LitElement {
     extract: number,
   ): Promise<void> {
     const hass = this._widget.hass;
-    if (!hass) return;
+    if (!hass || this._busy) return;
     const clampedSupply = clampAirflow(supply, data.max_airflow);
     const clampedExtract = clampAirflow(extract, data.max_airflow);
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
@@ -247,37 +275,47 @@ export class MeltemRoomCard extends LitElement {
       .replaceAll("{supply}", String(clampedSupply))
       .replaceAll("{extract}", String(clampedExtract));
 
-    await this._runAction(async () => {
-      if (data.device_id) {
-        await callHaService(
-          hass,
-          "meltem_ventilation",
-          "set_airflow",
-          {
-            supply_airflow: clampedSupply,
-            extract_airflow: clampedExtract,
-          },
-          { device_id: data.device_id },
-        );
-        return;
-      }
-      const supplyEntity = data.entities.supply_level;
-      const extractEntity = data.entities.extract_level;
-      const toPct = (v: number): number =>
-        v <= 0 ? 0 : Math.min(100, Math.max(1, Math.round((v / data.max_airflow) * 100)));
-      if (supplyEntity) {
-        await callHaService(hass, "fan", "set_percentage", {
-          entity_id: supplyEntity,
-          percentage: toPct(clampedSupply),
-        });
-      }
-      if (extractEntity && (!data.airflow_linked || clampedExtract !== clampedSupply)) {
-        await callHaService(hass, "fan", "set_percentage", {
-          entity_id: extractEntity,
-          percentage: toPct(clampedExtract),
-        });
-      }
-    }, toastMsg);
+    this._previewSupply = clampedSupply;
+    this._previewExtract = clampedExtract;
+    try {
+      await this._runAction(async () => {
+        if (data.device_id) {
+          await callHaService(
+            hass,
+            "meltem_ventilation",
+            "set_airflow",
+            {
+              supply_airflow: clampedSupply,
+              extract_airflow: clampedExtract,
+            },
+            { device_id: data.device_id },
+          );
+          return;
+        }
+        const supplyEntity = data.entities.supply_level;
+        const extractEntity = data.entities.extract_level;
+        if (!supplyEntity && !extractEntity) {
+          throw new Error("No target ventilation entity available");
+        }
+        const toPct = (v: number): number =>
+          v <= 0 ? 0 : Math.min(100, Math.max(1, Math.round((v / data.max_airflow) * 100)));
+        if (supplyEntity) {
+          await callHaService(hass, "fan", "set_percentage", {
+            entity_id: supplyEntity,
+            percentage: toPct(clampedSupply),
+          });
+        }
+        if (extractEntity && (!data.airflow_linked || clampedExtract !== clampedSupply)) {
+          await callHaService(hass, "fan", "set_percentage", {
+            entity_id: extractEntity,
+            percentage: toPct(clampedExtract),
+          });
+        }
+      }, toastMsg);
+    } finally {
+      this._previewSupply = null;
+      this._previewExtract = null;
+    }
   }
 
   private async _onTogglePower(data: RoomOverviewPayload): Promise<void> {
@@ -291,6 +329,8 @@ export class MeltemRoomCard extends LitElement {
   }
 
   private async _onToggleLink(data: RoomOverviewPayload, splitNow: boolean): Promise<void> {
+    if (this._busy) return;
+    const prevOverride = this._splitOverride;
     const nextSplit = !splitNow;
     this._splitOverride = nextSplit;
     const hass = this._widget.hass;
@@ -298,11 +338,14 @@ export class MeltemRoomCard extends LitElement {
     if (!hass || !linkEntity) return;
     const wantLinked = !nextSplit;
     if (data.airflow_linked === wantLinked) return;
-    await this._runAction(async () => {
+    const ok = await this._runAction(async () => {
       await callHaService(hass, "switch", wantLinked ? "turn_on" : "turn_off", {
         entity_id: linkEntity,
       });
     });
+    if (!ok) {
+      this._splitOverride = prevOverride;
+    }
   }
 
   private async _onSelectPreset(data: RoomOverviewPayload, preset: string): Promise<void> {
@@ -364,14 +407,24 @@ export class MeltemRoomCard extends LitElement {
               : alert.severity === "warning"
                 ? "mdi:alert-outline"
                 : "mdi:information-outline";
+          if (alert.entity_id) {
+            const entityId = alert.entity_id;
+            return html`
+              <button
+                type="button"
+                class="mv-alert-row mv-alert-btn sev-${alert.severity}"
+                @click=${() => dispatchMoreInfo(this, entityId)}
+              >
+                <ha-icon class="mv-alert-row-icon" icon=${icon} aria-hidden="true"></ha-icon>
+                <span class="mv-alert-row-text">
+                  <span class="mv-alert-row-title">${alert.title}</span>
+                  <span class="mv-alert-row-detail">${alert.detail}</span>
+                </span>
+              </button>
+            `;
+          }
           return html`
-            <div
-              class="mv-alert-row sev-${alert.severity}"
-              @click=${() => {
-                if (alert.entity_id) dispatchMoreInfo(this, alert.entity_id);
-              }}
-              style=${alert.entity_id ? "cursor:pointer" : ""}
-            >
+            <div class="mv-alert-row sev-${alert.severity}">
               <ha-icon class="mv-alert-row-icon" icon=${icon} aria-hidden="true"></ha-icon>
               <div class="mv-alert-row-text">
                 <span class="mv-alert-row-title">${alert.title}</span>
@@ -450,7 +503,7 @@ export class MeltemRoomCard extends LitElement {
         this._renderKpiChip(
           "mdi:water-percent",
           room.kpi_humidity,
-          `${data.humidity_extract_air} %`,
+          formatPercent(data.humidity_extract_air, 0, lang),
           data.entities.humidity_extract_air,
         ),
       );
@@ -497,7 +550,7 @@ export class MeltemRoomCard extends LitElement {
         this._renderKpiChip(
           "mdi:swap-horizontal-circle-outline",
           room.kpi_hrv,
-          `${formatDecimal(data.heat_recovery_efficiency, 0, lang)} %`,
+          formatPercent(data.heat_recovery_efficiency, 0, lang),
           data.entities.heat_recovery_efficiency,
           data.heat_recovery_efficiency >= 75 ? "ok" : "neutral",
         ),
@@ -803,11 +856,11 @@ export class MeltemRoomCard extends LitElement {
                         <span>${this._previewSupply ?? target.supply} ${common.m3h_unit}</span>
                       </div>
                       <mv-airflow-slider
-                        .value=${target.supply}
+                        .value=${this._previewSupply ?? target.supply}
                         .measured=${data.supply_measured}
                         .max=${data.max_airflow}
                         .tone=${"supply"}
-                        .disabled=${controlsDisabled}
+                        .disabled=${!data.available}
                         .pending=${isPending}
                         .showTicks=${!compact}
                         .label=${`${data.name} ${common.supply}`}
@@ -815,8 +868,10 @@ export class MeltemRoomCard extends LitElement {
                         @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
                           this._previewSupply = ev.detail.value;
                         }}
-                        @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+                        @airflow-cancel=${() => {
                           this._previewSupply = null;
+                        }}
+                        @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
                           void this._sendAirflow(data, ev.detail.value, target.extract);
                         }}
                       ></mv-airflow-slider>
@@ -830,11 +885,11 @@ export class MeltemRoomCard extends LitElement {
                         <span>${this._previewExtract ?? target.extract} ${common.m3h_unit}</span>
                       </div>
                       <mv-airflow-slider
-                        .value=${target.extract}
+                        .value=${this._previewExtract ?? target.extract}
                         .measured=${data.extract_measured}
                         .max=${data.max_airflow}
                         .tone=${"extract"}
-                        .disabled=${controlsDisabled}
+                        .disabled=${!data.available}
                         .pending=${isPending}
                         .showTicks=${!compact}
                         .label=${`${data.name} ${common.extract}`}
@@ -842,8 +897,10 @@ export class MeltemRoomCard extends LitElement {
                         @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
                           this._previewExtract = ev.detail.value;
                         }}
-                        @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+                        @airflow-cancel=${() => {
                           this._previewExtract = null;
+                        }}
+                        @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
                           void this._sendAirflow(data, target.supply, ev.detail.value);
                         }}
                       ></mv-airflow-slider>
@@ -851,11 +908,11 @@ export class MeltemRoomCard extends LitElement {
                   `
                 : html`
                     <mv-airflow-slider
-                      .value=${target.supply}
+                      .value=${this._previewSupply ?? target.supply}
                       .measured=${singleMeasured}
                       .max=${data.max_airflow}
                       .tone=${sliderTone}
-                      .disabled=${controlsDisabled}
+                      .disabled=${!data.available}
                       .pending=${isPending}
                       .showTicks=${true}
                       .label=${`${data.name} ${common.balanced}`}
@@ -864,9 +921,11 @@ export class MeltemRoomCard extends LitElement {
                         this._previewSupply = ev.detail.value;
                         this._previewExtract = ev.detail.value;
                       }}
-                      @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+                      @airflow-cancel=${() => {
                         this._previewSupply = null;
                         this._previewExtract = null;
+                      }}
+                      @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
                         void this._sendAirflow(data, ev.detail.value, ev.detail.value);
                       }}
                     ></mv-airflow-slider>
