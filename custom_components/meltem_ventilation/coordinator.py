@@ -604,6 +604,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
         if self.cumulative_diagnostics is not None:
             await self.cumulative_diagnostics.async_reset()
+            self._notify_frontend_diagnostics()
 
     def optional_gateway_value(self, read_key: str) -> Any:
         """Return an optional gateway observation while it is recent."""

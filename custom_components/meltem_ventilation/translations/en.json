@@ -19,6 +19,21 @@
         "keep": "Keep missing units",
         "remove": "Remove missing units"
       }
+    },
+    "dashboard_export_language": {
+      "options": {
+        "en": "English",
+        "de": "German"
+      }
+    },
+    "dashboard_export_view": {
+      "options": {
+        "overview": "Overview",
+        "cross-ventilation": "Cross-ventilation",
+        "climate": "Climate & HRV",
+        "maintenance": "Maintenance & System",
+        "room": "Single room detail"
+      }
     }
   },
   "config": {
@@ -564,6 +579,28 @@
         "balance_airflow": {
           "name": "Balance total airflow",
           "description": "Distribute airflow across supply and extract units so total supply equals total extract airflow."
+        }
+      }
+    },
+    "export_dashboard_config": {
+      "name": "Export dashboard configuration",
+      "description": "Exports the generated Meltem Lovelace dashboard (or a single view) as editable YAML or JSON without issuing any Modbus requests.",
+      "fields": {
+        "format": {
+          "name": "Format",
+          "description": "Serialization format for the returned dashboard configuration (YAML or JSON)."
+        },
+        "language": {
+          "name": "Language",
+          "description": "Optional dashboard heading language (defaults to Home Assistant's configured language)."
+        },
+        "view": {
+          "name": "View",
+          "description": "Optional single view to export instead of the full multi-view dashboard."
+        },
+        "unit": {
+          "name": "Unit",
+          "description": "Room key or unit name when exporting the single room detail view."
         }
       }
     }

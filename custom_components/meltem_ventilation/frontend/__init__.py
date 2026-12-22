@@ -19,6 +19,7 @@ from .widgets import (
     build_climate_history_meta_response,
     build_cross_ventilation_response,
     build_house_overview_response,
+    build_maintenance_overview_response,
     build_room_overview_response,
     build_unit_settings_response,
 )
@@ -33,6 +34,7 @@ __all__ = [
     "build_cross_ventilation_response",
     "build_dashboard_config",
     "build_house_overview_response",
+    "build_maintenance_overview_response",
     "build_room_overview_response",
     "build_section_config",
     "build_unit_settings_response",

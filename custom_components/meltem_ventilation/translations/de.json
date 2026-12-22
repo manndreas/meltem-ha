@@ -19,6 +19,21 @@
         "keep": "Fehlende Geräte behalten",
         "remove": "Fehlende Geräte entfernen"
       }
+    },
+    "dashboard_export_language": {
+      "options": {
+        "en": "Englisch",
+        "de": "Deutsch"
+      }
+    },
+    "dashboard_export_view": {
+      "options": {
+        "overview": "Übersicht",
+        "cross-ventilation": "Querlüftung",
+        "climate": "Klima & WRG",
+        "maintenance": "Wartung & System",
+        "room": "Einzelraum-Detailansicht"
+      }
     }
   },
   "config": {
@@ -564,6 +579,28 @@
         "balance_airflow": {
           "name": "Gesamtluftmenge ausgleichen",
           "description": "Verteilt die Luftmenge auf Zu- und Abluftgeräte so, dass die gesamte Zuluft der gesamten Abluft entspricht."
+        }
+      }
+    },
+    "export_dashboard_config": {
+      "name": "Dashboard-Konfiguration exportieren",
+      "description": "Exportiert das erzeugte Meltem-Lovelace-Dashboard (oder eine einzelne Ansicht) als editierbares YAML oder JSON, ohne Modbus-Abfragen auszulösen.",
+      "fields": {
+        "format": {
+          "name": "Format",
+          "description": "Ausgabeformat für die zurückgegebene Dashboard-Konfiguration (YAML oder JSON)."
+        },
+        "language": {
+          "name": "Sprache",
+          "description": "Optionale Sprache für Dashboard-Überschriften (Standard: konfigurierte Home-Assistant-Sprache)."
+        },
+        "view": {
+          "name": "Ansicht",
+          "description": "Optionale Einzelansicht statt des vollständigen Dashboards."
+        },
+        "unit": {
+          "name": "Gerät",
+          "description": "Geräteschlüssel oder Name beim Export der Einzelraum-Detailansicht."
         }
       }
     }

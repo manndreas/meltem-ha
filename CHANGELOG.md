@@ -42,6 +42,18 @@
     `min ≤ max` validation, batched Modbus-safe sequential saving, and a
     collapsible strictly opt-in **230 V external input** section, paired with a
     native 24-hour room `logbook` card.
+  - **`custom:meltem-health-maintenance-card`** & **Maintenance & System**
+    dashboard tab: urgency-sorted filter countdown bars, gateway Modbus link
+    KPIs (transport type, online vs. reported units, response time, 5-minute
+    success rate, last answer age, plus strictly opt-in RF load/messages and
+    uptime), expandable per-unit read-group and write-confirmation health with
+    redacted errors, collapsible opt-in cumulative communication counters with
+    inline-confirmed reset, quick links to Integration options / Repairs /
+    Gateway diagnostics, and a native 24-hour system `logbook`.
+  - **`meltem_ventilation.export_dashboard_config` action:** Exports the
+    generated multi-view dashboard or any single view (`overview`,
+    `cross-ventilation`, `climate`, `maintenance`, `room`) as editable YAML or
+    JSON without issuing any Modbus requests.
 - **Airflow coupling switch:** Added a per-unit **Link supply and extract air**
   switch (off by default for backwards compatibility, restored across restarts).
   When enabled, adjusting or toggling either **Supply air** or **Extract air**

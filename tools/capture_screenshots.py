@@ -24,6 +24,9 @@ from custom_components.meltem_ventilation.const import (
     MODE_MANUAL,
     MODE_SENSOR_CONTROL,
     REGISTER_CO2_EXTRACT_AIR,
+    REGISTER_CO2_MAX_LEVEL,
+    REGISTER_CO2_MIN_LEVEL,
+    REGISTER_CO2_STARTING_POINT,
     REGISTER_CURRENT_LEVEL,
     REGISTER_DAYS_UNTIL_FILTER_CHANGE,
     REGISTER_EXHAUST_AIR_TEMPERATURE,
@@ -32,6 +35,9 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_EXTRACT_AIR_TEMPERATURE,
     REGISTER_EXTRACT_MODE_STATUS,
     REGISTER_HUMIDITY_EXTRACT_AIR,
+    REGISTER_HUMIDITY_MAX_LEVEL,
+    REGISTER_HUMIDITY_MIN_LEVEL,
+    REGISTER_HUMIDITY_STARTING_POINT,
     REGISTER_HUMIDITY_SUPPLY_AIR,
     REGISTER_MODE,
     REGISTER_MODE_STATUS,
@@ -126,6 +132,12 @@ def _build_demo_register_map() -> dict[str, Any]:
         str(REGISTER_MODE): MODE_MANUAL,
         str(REGISTER_CURRENT_LEVEL): 80,
         str(REGISTER_EXTRACT_AIR_TARGET_LEVEL): 80,
+        str(REGISTER_HUMIDITY_STARTING_POINT): 60,
+        str(REGISTER_HUMIDITY_MIN_LEVEL): 20,
+        str(REGISTER_HUMIDITY_MAX_LEVEL): 70,
+        str(REGISTER_CO2_STARTING_POINT): 800,
+        str(REGISTER_CO2_MIN_LEVEL): 20,
+        str(REGISTER_CO2_MAX_LEVEL): 80,
     }
 
     # Unit 3: Bedroom — M-WRG-II (-F), balanced 25/25 m³/h, 85.8 % heat recovery
@@ -490,7 +502,17 @@ def _configure_demo_devices_and_dashboard(page: Page, token: str) -> dict[str, A
                 byDevice[e.device_id][tk] = e.entity_id;
             }
 
-            return { gatewayId, unitBySlave, byDevice };
+            const house = await ha.hass.callWS({
+                type: 'meltem_ventilation/house_overview',
+                language: 'en',
+            });
+            const livingUnit = (house.units || []).find(u => u.slave === 2) || null;
+            return {
+                gatewayId,
+                unitBySlave,
+                byDevice,
+                livingPath: livingUnit ? livingUnit.navigation_path : null,
+            };
         }"""
     )
 
@@ -788,8 +810,11 @@ def _configure_demo_devices_and_dashboard(page: Page, token: str) -> dict[str, A
     return metadata
 
 
-def _seed_recorder_history(living_entities: dict[str, str]) -> None:
-    """Insert 24h of realistic temperature telemetry into Recorder SQLite."""
+def _seed_recorder_history(
+    living_entities: dict[str, str],
+    gateway_entities: dict[str, str] | None = None,
+) -> None:
+    """Insert 24h of realistic temperature, airflow, and CO2 telemetry into Recorder SQLite."""
     db_path = DEMO_CONFIG_DIR / "home-assistant_v2.db"
     if not db_path.exists():
         return
@@ -815,11 +840,47 @@ def _seed_recorder_history(living_entities: dict[str, str]) -> None:
         val = outdoor + 0.847 * (indoor - outdoor)
         return round(19.6 if i == steps - 1 else val, 1)
 
-    curves = {
+    def _living_flow(i: int) -> int:
+        if i == steps - 1:
+            return 40
+        return 25 if i < 16 else (45 if 20 <= i <= 26 else 40)
+
+    def _house_supply(i: int) -> int:
+        return _living_flow(i) + 55
+
+    def _house_extract(i: int) -> int:
+        return _living_flow(i) + 60
+
+    def _living_co2(i: int) -> int:
+        if i == steps - 1:
+            return 685
+        frac = i / (steps - 1)
+        return round(640 + 210 * max(0.0, math.sin(frac * 2.0 * math.pi)))
+
+    def _living_rh(i: int) -> int:
+        if i == steps - 1:
+            return 48
+        frac = i / (steps - 1)
+        return round(47 + 6 * math.sin(frac * math.pi))
+
+    curves: dict[str, Any] = {
         living_entities["extract_air_temperature"]: _indoor_temp,
         living_entities["supply_air_temperature"]: _supply_temp,
         living_entities["outdoor_air_temperature"]: _outdoor_temp,
     }
+    for key, fn in (
+        ("supply_air_flow", _living_flow),
+        ("extract_air_flow", _living_flow),
+        ("co2_extract_air", _living_co2),
+        ("humidity_extract_air", _living_rh),
+    ):
+        if entity_id := living_entities.get(key):
+            curves[entity_id] = fn
+    if gateway_entities:
+        if entity_id := gateway_entities.get("gateway_supply_air_flow"):
+            curves[entity_id] = _house_supply
+        if entity_id := gateway_entities.get("gateway_extract_air_flow"):
+            curves[entity_id] = _house_extract
 
     conn = sqlite3.connect(str(db_path), timeout=15)
     try:
@@ -855,24 +916,47 @@ def _seed_recorder_history(living_entities: dict[str, str]) -> None:
 
 
 def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]) -> None:
-    """Capture dashboard, integration overview, unit device, and gateway device for one theme."""
-    # 1) Lovelace Ventilation Dashboard (hero screenshot)
+    """Capture built-in Meltem dashboard views, integration overview, and device pages."""
+    # 1) Built-in Meltem Sidebar Dashboard — Overview (hero screenshot)
     page.set_viewport_size(VIEWPORT_MAIN)
-    page.goto(f"{BASE_URL}/dashboard-ventilation/ventilation")
+    page.goto(f"{BASE_URL}/meltem-ventilation/overview")
     _dismiss_http_confirm_if_present(page)
-    page.get_by_text("Living room ventilation").first.wait_for(timeout=25000)
-    page.get_by_text("Heat recovery (24 h)").first.wait_for(timeout=25000)
+    page.locator("meltem-house-control-card").first.wait_for(timeout=25000)
+    page.locator("meltem-room-card").first.wait_for(timeout=25000)
     _settle_ui(page, 2200)
     page.screenshot(path=str(OUTPUT_DIR / f"dashboard-overview-{mode}.png"))
 
-    # 2) Integration overview page (hub + unit subentries)
+    # 2) Built-in Room Detail Subview (full room card, HRV schematic, chart & settings)
+    if living_path := metadata.get("livingPath"):
+        page.set_viewport_size(VIEWPORT_DEVICE)
+        page.goto(f"{BASE_URL}/meltem-ventilation/{living_path}")
+        page.locator("meltem-heat-recovery-card").first.wait_for(timeout=25000)
+        page.locator("meltem-climate-chart-card").first.wait_for(timeout=25000)
+        _settle_ui(page, 2200)
+        page.screenshot(path=str(OUTPUT_DIR / f"dashboard-room-{mode}.png"))
+
+    # 3) Built-in Cross-Ventilation Studio tab
+    page.set_viewport_size(VIEWPORT_MAIN)
+    page.goto(f"{BASE_URL}/meltem-ventilation/cross-ventilation")
+    page.locator("meltem-cross-ventilation-card").first.wait_for(timeout=25000)
+    _settle_ui(page, 1800)
+    page.screenshot(path=str(OUTPUT_DIR / f"dashboard-cross-vent-{mode}.png"))
+
+    # 4) Built-in Maintenance & System tab
+    page.set_viewport_size(VIEWPORT_MAIN)
+    page.goto(f"{BASE_URL}/meltem-ventilation/maintenance")
+    page.locator("meltem-health-maintenance-card").first.wait_for(timeout=25000)
+    _settle_ui(page, 1800)
+    page.screenshot(path=str(OUTPUT_DIR / f"dashboard-maintenance-{mode}.png"))
+
+    # 5) Integration overview page (hub + unit subentries)
     page.set_viewport_size(VIEWPORT_INTEGRATION)
     page.goto(f"{BASE_URL}/config/integrations/integration/meltem_ventilation")
     page.locator("ha-config-integration-page").first.wait_for(timeout=20000)
     _settle_ui(page, 1400)
     page.screenshot(path=str(OUTPUT_DIR / f"integration-overview-{mode}.png"))
 
-    # 3) Living Room unit device page (Controls, Sensors, Related Automations, Activity)
+    # 6) Living Room unit device page (Controls, Sensors, Related Automations, Activity)
     living_id = metadata["unitBySlave"]["2"]
     page.set_viewport_size(VIEWPORT_DEVICE)
     page.goto(f"{BASE_URL}/config/devices/device/{living_id}")
@@ -880,7 +964,7 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
     _settle_ui(page, 1400)
     page.screenshot(path=str(OUTPUT_DIR / f"device-unit-{mode}.png"))
 
-    # 4) Gateway device page (whole-house totals, connection health, diagnostics)
+    # 7) Gateway device page (whole-house totals, connection health, diagnostics)
     gateway_id = metadata["gatewayId"]
     page.set_viewport_size(VIEWPORT_DEVICE)
     page.goto(f"{BASE_URL}/config/devices/device/{gateway_id}")
@@ -1028,9 +1112,13 @@ def _capture_all(tokens: dict[str, Any], *, lossless: bool = False) -> None:
         setup_ctx.close()
 
         time.sleep(2.0)
-        print("Seeding 24h Recorder history for heat-recovery chart...")
+        print("Seeding 24h Recorder history for dashboard charts...")
         living_id = metadata["unitBySlave"]["2"]
-        _seed_recorder_history(metadata["byDevice"][living_id])
+        gateway_id = metadata["gatewayId"]
+        _seed_recorder_history(
+            metadata["byDevice"][living_id],
+            metadata["byDevice"].get(gateway_id),
+        )
 
         # Phase 3: Capture configured views in light and dark modes
         for mode, dark in (("light", False), ("dark", True)):

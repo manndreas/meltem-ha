@@ -5,12 +5,14 @@ import { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-ch
 import { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
+import { MeltemHealthMaintenanceCard } from "../../src/cards/maintenance/maintenance-card.ts";
 import { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type {
   ClimateHistoryMetaPayload,
   CrossVentilationPayload,
   HouseOverviewPayload,
+  MaintenanceOverviewPayload,
   RoomOverviewPayload,
   UnitSettingsPayload,
 } from "../../src/generated/ws_types.ts";
@@ -23,6 +25,7 @@ defineElementOnce("mv-browser-cross-vent-card", MeltemCrossVentilationCard);
 defineElementOnce("mv-browser-hrv-card", MeltemHeatRecoveryCard);
 defineElementOnce("mv-browser-climate-chart-card", MeltemClimateChartCard);
 defineElementOnce("mv-browser-unit-settings-card", MeltemUnitSettingsCard);
+defineElementOnce("mv-browser-maintenance-card", MeltemHealthMaintenanceCard);
 
 function applyTheme(dark: boolean): void {
   const root = document.documentElement;
@@ -681,6 +684,208 @@ describe("Meltem custom cards in real Chromium", () => {
       const rect = svg.getBoundingClientRect();
       expect(rect.width).toBeGreaterThan(120);
       expect(rect.height).toBeGreaterThan(40);
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      wrap.remove();
+    }
+  });
+
+  it("meltem-health-maintenance-card renders without overflow at 360px & 760px in Light and Dark", async () => {
+    const sampleMaintenance: MaintenanceOverviewPayload = {
+      found: true,
+      language: "de",
+      server_now_utc: "2026-12-22T20:00:00Z",
+      entry_id: "e1",
+      gateway: {
+        connected: true,
+        connection_type: "rtu_over_tcp",
+        configured_unit_count: 3,
+        available_unit_count: 2,
+        reported_device_count: 3,
+        mean_response_time_ms: 48.0,
+        request_success_rate: 96.5,
+        request_sample_count: 85,
+        last_answer_iso: "2026-12-22T19:59:45Z",
+        consecutive_timeouts: 1,
+        link_recycles: 0,
+        backoff_seconds: null,
+        last_job_error: "Timeout reading slave 4",
+        uptime_days: 14.2,
+        rf_load_current_hour: 0.42,
+        rf_messages_current_hour: 38,
+        device_url: "/config/devices/device/dev_gw",
+        entities: {
+          gateway_connectivity: "binary_sensor.gw_conn",
+          gateway_connected_devices: "sensor.gw_devices",
+        },
+      },
+      filters: [
+        {
+          unit_key: "slave_4",
+          name: "Badezimmer",
+          profile_label: "M-WRG-S (-F)",
+          available: true,
+          filter_change_due: true,
+          days_until_filter_change: 0,
+          operating_hours: 1940,
+          fan_motor_hours: 1850,
+          filter_entity_id: "binary_sensor.bath_filter",
+          days_entity_id: "sensor.bath_days",
+          operating_hours_entity_id: "sensor.bath_op",
+          fan_motor_hours_entity_id: "sensor.bath_fan",
+          navigation_path: "room-slave-4",
+        },
+        {
+          unit_key: "slave_2",
+          name: "Wohnzimmer",
+          profile_label: "M-WRG-II (-FC)",
+          available: true,
+          filter_change_due: false,
+          days_until_filter_change: 142,
+          operating_hours: null,
+          fan_motor_hours: null,
+          filter_entity_id: "binary_sensor.living_filter",
+          days_entity_id: "sensor.living_days",
+          operating_hours_entity_id: null,
+          fan_motor_hours_entity_id: null,
+          navigation_path: "room-slave-2",
+        },
+      ],
+      units: [
+        {
+          key: "slave_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          profile_label: "M-WRG-II (-FC)",
+          slave: 2,
+          device_id: "dev_2",
+          device_url: "/config/devices/device/dev_2",
+          navigation_path: "room-slave-2",
+          available: true,
+          connectivity: true,
+          data_health_stale: false,
+          last_successful_update: "2026-12-22T19:59:50Z",
+          last_room_error: null,
+          last_room_error_at: null,
+          rf_signal_strength: -43,
+          rf_last_seen_age_seconds: 18,
+          rf_comm_status: false,
+          device_fault: false,
+          value_error_status: false,
+          read_groups: [
+            {
+              group: "flow",
+              stale: false,
+              consecutive_failures: 0,
+              last_successful_read: "2026-12-22T19:59:50Z",
+              last_attempt: "2026-12-22T19:59:50Z",
+              last_error: null,
+            },
+            {
+              group: "temperature",
+              stale: false,
+              consecutive_failures: 0,
+              last_successful_read: "2026-12-22T19:59:10Z",
+              last_attempt: "2026-12-22T19:59:10Z",
+              last_error: null,
+            },
+          ],
+          recent_writes: [
+            {
+              write_key: "airflow_levels",
+              status: "confirmed",
+              last_error: null,
+              completed_at: "2026-12-22T19:50:00Z",
+            },
+          ],
+          entities: {},
+        },
+        {
+          key: "slave_4",
+          name: "Badezimmer",
+          profile: "s_f",
+          profile_label: "M-WRG-S (-F)",
+          slave: 4,
+          device_id: "dev_4",
+          device_url: "/config/devices/device/dev_4",
+          navigation_path: "room-slave-4",
+          available: false,
+          connectivity: false,
+          data_health_stale: true,
+          last_successful_update: "2026-12-22T19:50:00Z",
+          last_room_error: "No answer from unit 4",
+          last_room_error_at: "2026-12-22T19:59:30Z",
+          rf_signal_strength: -78,
+          rf_last_seen_age_seconds: 620,
+          rf_comm_status: true,
+          device_fault: false,
+          value_error_status: false,
+          read_groups: [
+            {
+              group: "flow",
+              stale: true,
+              consecutive_failures: 4,
+              last_successful_read: "2026-12-22T19:50:00Z",
+              last_attempt: "2026-12-22T19:59:30Z",
+              last_error: "ModbusTimeoutError",
+            },
+          ],
+          recent_writes: [
+            {
+              write_key: "control_setting:humidity_starting_point",
+              status: "failed",
+              last_error: "Write failed",
+              completed_at: "2026-12-22T19:58:00Z",
+            },
+          ],
+          entities: {},
+        },
+      ],
+      cumulative: {
+        any_enabled: true,
+        period_started_at: "2026-12-18T08:00:00Z",
+        modbus_attempts_total: 12480,
+        modbus_failures_total: 14,
+        link_recycles_total: 1,
+        failed_read_groups_total: 4,
+        write_issues_total: 1,
+        reset_button_entity_id: "button.gw_reset",
+        entities: {},
+      },
+      integration_url: "/config/integrations/integration/meltem_ventilation",
+      repairs_url: "/config/repairs",
+    };
+
+    for (const [width, dark] of [
+      [360, false],
+      [360, true],
+      [760, false],
+    ] as const) {
+      await page.viewport(width, 1100);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-maintenance-card",
+      ) as MeltemHealthMaintenanceCard;
+      card.setConfig({ show_header: true, default_expand_diagnostics: true });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
+      });
+      // Expand unit diagnostics + open reset confirm bar for worst-case mobile layout verification.
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-disclosure-body .hm-btn")?.click();
+      await card.updateComplete;
+
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();

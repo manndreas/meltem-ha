@@ -31,8 +31,13 @@ from custom_components.meltem_ventilation.services import (
     ATTR_BALANCE_AIRFLOW,
     ATTR_EXTRACT_AIRFLOW,
     ATTR_EXTRACT_DEVICES,
+    ATTR_FORMAT,
+    ATTR_LANGUAGE,
     ATTR_SUPPLY_AIRFLOW,
     ATTR_SUPPLY_DEVICES,
+    ATTR_UNIT,
+    ATTR_VIEW,
+    SERVICE_EXPORT_DASHBOARD_CONFIG,
     SERVICE_SET_AIRFLOW,
     SERVICE_SET_CROSS_VENTILATION,
     async_register_services,
@@ -624,4 +629,89 @@ class TestSetCrossVentilationService:
             )
 
         assert first_err.value.translation_key == "write_failed"
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+class TestExportDashboardConfigService:
+    async def test_exports_yaml_json_and_single_views_without_modbus_io(
+        self, hass: HomeAssistant, setup_units: SetupUnits
+    ) -> None:
+        import json
+
+        import yaml
+
+        # Works cleanly even before any config entry is loaded.
+        assert await async_setup_component(hass, DOMAIN, {})
+        assert hass.services.has_service(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG)
+        empty_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            {},
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(empty_res, dict)
+        assert empty_res["format"] == "yaml"
+        assert empty_res["filename"] == "meltem-ventilation-dashboard.yaml"
+        assert isinstance(empty_res["content"], str)
+        assert yaml.safe_load(empty_res["content"]) == empty_res["config"]
+
+        # With loaded units, exports full dashboard in YAML & JSON and individual views cleanly.
+        entry = await setup_units("ii_fc", "s_plain")
+        read_room = entry.runtime_data.coordinator.client.read_room
+        read_room.reset_mock()
+
+        full_de = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            {ATTR_FORMAT: "yaml", ATTR_LANGUAGE: "de"},
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(full_de, dict)
+        assert full_de["language"] == "de"
+        full_cfg = full_de["config"]
+        assert isinstance(full_cfg, dict)
+        assert full_cfg["title"] == "Meltem Lüftung"
+        raw_views = full_cfg["views"]
+        assert isinstance(raw_views, list)
+        view_paths = [v["path"] for v in raw_views if isinstance(v, dict)]
+        assert "overview" in view_paths
+        assert "cross-ventilation" in view_paths
+        assert "climate" in view_paths
+        assert "maintenance" in view_paths
+        assert isinstance(full_de["content"], str)
+        assert yaml.safe_load(full_de["content"]) == full_cfg
+
+        room_json = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            {ATTR_FORMAT: "json", ATTR_LANGUAGE: "en", ATTR_VIEW: "room", ATTR_UNIT: "unit_1"},
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(room_json, dict)
+        assert room_json["format"] == "json"
+        assert room_json["filename"] == "meltem-ventilation-room-unit-1.json"
+        assert isinstance(room_json["content"], str)
+        room_cfg = room_json["config"]
+        assert isinstance(room_cfg, dict)
+        assert json.loads(room_json["content"]) == room_cfg
+        assert room_cfg["subview"] is True
+
+        maint_yaml = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            {ATTR_VIEW: "maintenance", ATTR_LANGUAGE: "en"},
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(maint_yaml, dict)
+        assert maint_yaml["filename"] == "meltem-ventilation-maintenance.yaml"
+        maint_cfg = maint_yaml["config"]
+        assert isinstance(maint_cfg, dict)
+        assert maint_cfg["path"] == "maintenance"
+
+        # Zero Modbus reads triggered by dashboard exports.
+        read_room.assert_not_awaited()
         assert await hass.config_entries.async_unload(entry.entry_id)

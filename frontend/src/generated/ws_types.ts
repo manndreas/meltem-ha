@@ -8,6 +8,8 @@ export type AlertSeverity = "error" | "warning" | "info";
 
 export type ClimateChartScope = "room" | "house";
 
+export type ConnectionKind = "serial" | "rtu_over_tcp" | "modbus_tcp";
+
 export type LevelSourceKind = "pending" | "target" | "measured";
 
 export type WriteStatusKind = "pending" | "confirmed" | "mismatch" | "unconfirmed" | "unverifiable" | "failed" | "superseded";
@@ -236,5 +238,109 @@ export interface UnitSettingsPayload {
   co2_settings: SettingFieldPayload[];
   external_input_enabled: boolean;
   external_input_settings: SettingFieldPayload[];
+  labels?: Record<string, string>;
+}
+
+export interface MaintenanceFilterItemPayload {
+  unit_key: string;
+  name: string;
+  profile_label: string;
+  available: boolean;
+  filter_change_due: boolean | null;
+  days_until_filter_change: number | null;
+  operating_hours: number | null;
+  fan_motor_hours: number | null;
+  filter_entity_id: string | null;
+  days_entity_id: string | null;
+  operating_hours_entity_id: string | null;
+  fan_motor_hours_entity_id: string | null;
+  navigation_path: string;
+}
+
+export interface MaintenanceReadGroupPayload {
+  group: string;
+  stale: boolean | null;
+  consecutive_failures: number;
+  last_successful_read: string | null;
+  last_attempt: string | null;
+  last_error: string | null;
+}
+
+export interface MaintenanceWriteItemPayload {
+  write_key: string;
+  status: WriteStatusKind;
+  last_error: string | null;
+  completed_at: string | null;
+}
+
+export interface MaintenanceUnitHealthPayload {
+  key: string;
+  name: string;
+  profile: string;
+  profile_label: string;
+  slave: number;
+  device_id: string | null;
+  device_url: string | null;
+  navigation_path: string;
+  available: boolean;
+  connectivity: boolean | null;
+  data_health_stale: boolean | null;
+  last_successful_update: string | null;
+  last_room_error: string | null;
+  last_room_error_at: string | null;
+  rf_signal_strength: number | null;
+  rf_last_seen_age_seconds: number | null;
+  rf_comm_status: boolean | null;
+  device_fault: boolean | null;
+  value_error_status: boolean | null;
+  read_groups: MaintenanceReadGroupPayload[];
+  recent_writes: MaintenanceWriteItemPayload[];
+  entities: Record<string, string>;
+}
+
+export interface MaintenanceGatewayPayload {
+  connected: boolean | null;
+  connection_type: ConnectionKind;
+  configured_unit_count: number;
+  available_unit_count: number;
+  reported_device_count: number | null;
+  mean_response_time_ms: number | null;
+  request_success_rate: number | null;
+  request_sample_count: number;
+  last_answer_iso: string | null;
+  consecutive_timeouts: number;
+  link_recycles: number;
+  backoff_seconds: number | null;
+  last_job_error: string | null;
+  uptime_days: number | null;
+  rf_load_current_hour: number | null;
+  rf_messages_current_hour: number | null;
+  device_url: string | null;
+  entities: Record<string, string>;
+}
+
+export interface MaintenanceCumulativeCountersPayload {
+  any_enabled: boolean;
+  period_started_at: string | null;
+  modbus_attempts_total: number | null;
+  modbus_failures_total: number | null;
+  link_recycles_total: number | null;
+  failed_read_groups_total: number | null;
+  write_issues_total: number | null;
+  reset_button_entity_id: string | null;
+  entities: Record<string, string>;
+}
+
+export interface MaintenanceOverviewPayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  gateway: MaintenanceGatewayPayload | null;
+  filters: MaintenanceFilterItemPayload[];
+  units: MaintenanceUnitHealthPayload[];
+  cumulative: MaintenanceCumulativeCountersPayload;
+  integration_url: string;
+  repairs_url: string;
   labels?: Record<string, string>;
 }

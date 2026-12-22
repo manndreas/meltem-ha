@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from typing import Any, Final
@@ -9,20 +10,36 @@ from typing import Any, Final
 import probatio as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
 from homeassistant.helpers.typing import VolDictType
+from homeassistant.util.yaml import dump as dump_yaml
 
 from .const import DOMAIN, profile_max_airflow
 from .coordinator import MeltemDataUpdateCoordinator
+from .frontend.const import (
+    CLIMATE_VIEW_PATH,
+    CROSS_VENTILATION_VIEW_PATH,
+    MAINTENANCE_VIEW_PATH,
+    OVERVIEW_VIEW_PATH,
+)
+from .frontend.dashboard import build_dashboard_config, build_view_config
+from .i18n import normalize_language
 from .models import EMPTY_ROOM_STATE, MeltemIntegrationConfigEntry, RoomConfig
 
 SERVICE_SET_AIRFLOW: Final = "set_airflow"
 SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
+SERVICE_EXPORT_DASHBOARD_CONFIG: Final = "export_dashboard_config"
 
 ATTR_SUPPLY_AIRFLOW: Final = "supply_airflow"
 ATTR_EXTRACT_AIRFLOW: Final = "extract_airflow"
@@ -30,6 +47,20 @@ ATTR_SUPPLY_DEVICES: Final = "supply_devices"
 ATTR_EXTRACT_DEVICES: Final = "extract_devices"
 ATTR_AIRFLOW: Final = "airflow"
 ATTR_BALANCE_AIRFLOW: Final = "balance_airflow"
+ATTR_FORMAT: Final = "format"
+ATTR_LANGUAGE: Final = "language"
+ATTR_VIEW: Final = "view"
+ATTR_UNIT: Final = "unit"
+
+_EXPORT_FORMATS: Final = ("yaml", "json")
+_EXPORT_LANGUAGES: Final = ("en", "de")
+_EXPORT_VIEWS: Final = (
+    OVERVIEW_VIEW_PATH,
+    CROSS_VENTILATION_VIEW_PATH,
+    CLIMATE_VIEW_PATH,
+    MAINTENANCE_VIEW_PATH,
+    "room",
+)
 
 
 def _coerce_int(value: Any) -> int:
@@ -61,6 +92,14 @@ _SET_CROSS_VENTILATION_FIELDS: VolDictType = {
     vol.Optional(ATTR_BALANCE_AIRFLOW, default=True): cv.boolean,
 }
 SET_CROSS_VENTILATION_SCHEMA: Final = vol.Schema(_SET_CROSS_VENTILATION_FIELDS)
+
+_EXPORT_DASHBOARD_CONFIG_FIELDS: VolDictType = {
+    vol.Optional(ATTR_FORMAT, default="yaml"): vol.In(_EXPORT_FORMATS),
+    vol.Optional(ATTR_LANGUAGE): vol.In(_EXPORT_LANGUAGES),
+    vol.Optional(ATTR_VIEW): vol.In(_EXPORT_VIEWS),
+    vol.Optional(ATTR_UNIT): cv.string,
+}
+EXPORT_DASHBOARD_CONFIG_SCHEMA: Final = vol.Schema(_EXPORT_DASHBOARD_CONFIG_FIELDS)
 
 
 @dataclass(slots=True, frozen=True)
@@ -329,6 +368,45 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
     )
 
 
+def _handle_export_dashboard_config(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Export the generated Lovelace dashboard (or one view) as editable YAML or JSON."""
+
+    export_format: str = call.data[ATTR_FORMAT]
+    language_arg = call.data.get(ATTR_LANGUAGE)
+    resolved_lang = normalize_language(
+        language_arg if isinstance(language_arg, str) else hass.config.language
+    )
+    view_arg = call.data.get(ATTR_VIEW)
+    unit_raw = call.data.get(ATTR_UNIT)
+    unit = unit_raw.strip() if isinstance(unit_raw, str) and unit_raw.strip() else None
+
+    if isinstance(view_arg, str):
+        config = build_view_config(hass, view=view_arg, unit=unit, language=resolved_lang)
+        slug_raw = f"room-{unit}" if view_arg == "room" and unit else view_arg
+        safe_slug = "".join(
+            ch if ch.isalnum() or ch == "-" else "-" for ch in slug_raw.lower()
+        ).strip("-")
+        stem = f"meltem-ventilation-{safe_slug or 'view'}"
+    else:
+        config = build_dashboard_config(hass, language=resolved_lang)
+        stem = "meltem-ventilation-dashboard"
+
+    if export_format == "json":
+        content = json.dumps(config, indent=2, ensure_ascii=False)
+        ext = "json"
+    else:
+        content = dump_yaml(config)
+        ext = "yaml"
+
+    return {
+        "format": export_format,
+        "language": resolved_lang,
+        "filename": f"{stem}.{ext}",
+        "config": config,
+        "content": content,
+    }
+
+
 @callback
 def async_register_services(hass: HomeAssistant) -> None:
     """Register integration-level service actions once."""
@@ -338,6 +416,9 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_set_cross_ventilation(call: ServiceCall) -> None:
         await _async_handle_set_cross_ventilation(hass, call)
+
+    async def handle_export_dashboard_config(call: ServiceCall) -> ServiceResponse:
+        return _handle_export_dashboard_config(hass, call)
 
     if not hass.services.has_service(DOMAIN, SERVICE_SET_AIRFLOW):
         hass.services.async_register(
@@ -352,4 +433,12 @@ def async_register_services(hass: HomeAssistant) -> None:
             SERVICE_SET_CROSS_VENTILATION,
             handle_set_cross_ventilation,
             schema=SET_CROSS_VENTILATION_SCHEMA,
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            handle_export_dashboard_config,
+            schema=EXPORT_DASHBOARD_CONFIG_SCHEMA,
+            supports_response=SupportsResponse.ONLY,
         )

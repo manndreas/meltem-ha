@@ -3,10 +3,51 @@
 ## Built-in Meltem sidebar dashboard
 
 Once the integration is configured, Home Assistant automatically adds a live
-**Meltem** (`mdi:air-filter`) dashboard to your sidebar — with no manual YAML
-or external HACS frontend resources required. You can show or hide it at any
-time under **Settings** → **Devices & services** → **Meltem Modbus** →
-**Configure** → **Dashboard settings** (without reloading your Modbus link).
+**Meltem** (`mdi:air-filter`) dashboard (`/meltem-ventilation`) to your sidebar
+— with no manual YAML or external HACS frontend resources required. You can show
+or hide it at any time under **Settings** → **Devices & services** → **Meltem
+Modbus** → **Configure** → **Dashboard settings** (without reloading your Modbus
+link).
+
+The dashboard adapts automatically to your configured units and profiles:
+
+| Tab / Subview | Path | Shown when | Highlights |
+| --- | --- | --- | --- |
+| **Overview** | `overview` | Always | Whole-house balance & preset cockpit (`meltem-house-control-card`) + responsive grid of directly operable `meltem-room-card` tiles with one-tap jump to each room detail view. |
+| **Cross-ventilation** | `cross-ventilation` | `>= 2` units | Interactive Supply / Neutral / Extract studio (`meltem-cross-ventilation-card`) + whole-house airflow trend chart. |
+| **Climate & HRV** | `climate` | `>= 1` `-F`/`-FC`/`O/VOC-AUL` unit | Multi-unit climate trend chart with unit selector + heat recovery schematics for all climate-capable units. |
+| **Maintenance & System** | `maintenance` | Always | Filter countdown sorted by urgency, gateway Modbus link telemetry, expandable unit read-group & write health, opt-in cumulative counters (`meltem-health-maintenance-card`), and a 24 h native HA `logbook`. |
+| **Room detail** *(subview)* | `room-<unit_key>` | Per configured unit | Full `meltem-room-card`, sensor control curves (`meltem-unit-settings-card`), 4-airstream HRV schematic (`meltem-heat-recovery-card`), room history chart (`meltem-climate-chart-card`), and a 24 h room `logbook`. |
+
+## Four ways to use the Meltem frontend
+
+1. **Automatic sidebar dashboard:** Enabled by default at `/meltem-ventilation`.
+2. **Lovelace strategies:** Embed the full dashboard, a single view (`overview`,
+   `cross-ventilation`, `climate`, `maintenance`, or `room`), or a single
+   section (`house`, `room`, `cross_ventilation`, `hrv`, `climate_chart`,
+   `unit_settings`, or `maintenance`) in any existing dashboard:
+
+   ```yaml
+   # Example: embed the Maintenance & System tab as a view in another dashboard
+   strategy:
+     type: custom:meltem-ventilation
+     view: maintenance
+   ```
+
+3. **Standalone custom cards:** Add any of the 7 built-in cards below via Home
+   Assistant's visual Card Picker (`+ Add card`).
+4. **Editable YAML / JSON export:** Call `meltem_ventilation.export_dashboard_config`
+   in **Developer Tools** → **Actions** to export the entire dashboard (or one
+   view) as plain YAML or JSON that you can customize freely — without issuing
+   any Modbus requests:
+
+   ```yaml
+   action: meltem_ventilation.export_dashboard_config
+   data:
+     format: yaml # yaml | json
+     language: en # optional: en | de
+     view: overview # optional: omit for the complete multi-view dashboard
+   ```
 
 ## Built-in custom cards
 
@@ -122,6 +163,34 @@ enabled external-input entities.
 type: custom:meltem-unit-settings-card
 unit: slave_2
 show_header: true
+```
+
+### `custom:meltem-health-maintenance-card`
+
+Central maintenance and Modbus diagnostics cockpit for the gateway and all
+configured ventilation units:
+
+- **Gateway & Modbus link:** live connectivity pill, transport badge (USB
+  serial / RTU over TCP / Modbus TCP), units online vs. reported, mean response
+  time (`ms`), 5-minute request success rate (`%`), last answer age, plus
+  strictly opt-in RF load, RF messages/h, and uptime chips when enabled.
+- **Filter maintenance:** urgency-sorted countdown bars (`Change due`, `< 30 d`
+  warning, healthy) with one-tap `more-info` drill-down and optional operating
+  and fan motor hours.
+- **Unit communication & read health:** expandable per-unit matrix showing
+  every supported read group, consecutive failure counts, recent write
+  confirmation outcomes (`confirmed`, `pending`, `mismatch`, `unconfirmed`,
+  `unverifiable`, `failed`, `superseded`), redacted error details, optional RF
+  signal/age telemetry, and links to the room subview and device page.
+- **Cumulative diagnostics & quick links:** collapsible section showing enabled
+  persistent cumulative counters with an inline-confirmed **Reset counters**
+  button (`gateway_reset_diagnostics`), plus shortcuts to Integration options,
+  Repairs, and Gateway diagnostics.
+
+```yaml
+type: custom:meltem-health-maintenance-card
+show_header: true
+default_expand_diagnostics: false
 ```
 
 ## Standard Home Assistant card examples
