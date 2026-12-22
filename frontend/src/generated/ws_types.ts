@@ -6,6 +6,8 @@
 
 export type AlertSeverity = "error" | "warning" | "info";
 
+export type ClimateChartScope = "room" | "house";
+
 export type LevelSourceKind = "pending" | "target" | "measured";
 
 export type WriteStatusKind = "pending" | "confirmed" | "mismatch" | "unconfirmed" | "unverifiable" | "failed" | "superseded";
@@ -163,5 +165,76 @@ export interface CrossVentilationPayload {
   max_common_airflow: number;
   active_cross_ventilation: ActiveCrossVentilationPayload;
   units: CrossVentilationUnitPayload[];
+  labels?: Record<string, string>;
+}
+
+export interface ClimateHistoryUnitOptionPayload {
+  key: string;
+  name: string;
+  profile: string;
+  profile_label: string;
+  supports_humidity: boolean;
+  supports_co2: boolean;
+  supports_hrv: boolean;
+  available: boolean;
+}
+
+export interface ClimateHistoryMetaPayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  scope: ClimateChartScope;
+  unit_key: string | null;
+  name: string;
+  profile: string;
+  profile_label: string;
+  available: boolean;
+  supports_humidity: boolean;
+  supports_co2: boolean;
+  supports_hrv: boolean;
+  humidity_starting_point: number | null;
+  co2_starting_point: number | null;
+  entities: Record<string, string>;
+  live: Record<string, number | null>;
+  available_units: ClimateHistoryUnitOptionPayload[];
+  labels?: Record<string, string>;
+}
+
+export interface SettingFieldPayload {
+  key: string;
+  entity_id: string | null;
+  enabled: boolean;
+  value: number | null;
+  min_value: number;
+  max_value: number;
+  step: number;
+  unit: string;
+  write_status: WriteStatusKind | null;
+  write_status_detail: string | null;
+}
+
+export interface UnitSettingsPayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  unit_key: string | null;
+  device_id: string | null;
+  device_url: string | null;
+  name: string;
+  profile: string;
+  profile_label: string;
+  max_airflow: number;
+  available: boolean;
+  control_settings_available: boolean;
+  supports_humidity_control: boolean;
+  supports_co2_control: boolean;
+  humidity_extract_air: number | null;
+  co2_extract_air: number | null;
+  humidity_settings: SettingFieldPayload[];
+  co2_settings: SettingFieldPayload[];
+  external_input_enabled: boolean;
+  external_input_settings: SettingFieldPayload[];
   labels?: Record<string, string>;
 }

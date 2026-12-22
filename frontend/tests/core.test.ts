@@ -260,6 +260,8 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(customElements.get("meltem-house-control-card")).toBeDefined();
     expect(customElements.get("meltem-cross-ventilation-card")).toBeDefined();
     expect(customElements.get("meltem-heat-recovery-card")).toBeDefined();
+    expect(customElements.get("meltem-climate-chart-card")).toBeDefined();
+    expect(customElements.get("meltem-unit-settings-card")).toBeDefined();
 
     // Exercise localized getConfigForm labels in EN and DE.
     type PickerCtor = CustomElementConstructor & {
@@ -273,10 +275,14 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     const houseCtor = customElements.get("meltem-house-control-card") as PickerCtor;
     const cvCtor = customElements.get("meltem-cross-ventilation-card") as PickerCtor;
     const hrvCtor = customElements.get("meltem-heat-recovery-card") as PickerCtor;
+    const chartCtor = customElements.get("meltem-climate-chart-card") as PickerCtor;
+    const settingsCtor = customElements.get("meltem-unit-settings-card") as PickerCtor;
     expect(roomCtor.getStubConfig().type).toBe("custom:meltem-room-card");
     expect(houseCtor.getStubConfig().type).toBe("custom:meltem-house-control-card");
     expect(cvCtor.getStubConfig().type).toBe("custom:meltem-cross-ventilation-card");
     expect(hrvCtor.getStubConfig().type).toBe("custom:meltem-heat-recovery-card");
+    expect(chartCtor.getStubConfig().type).toBe("custom:meltem-climate-chart-card");
+    expect(settingsCtor.getStubConfig().type).toBe("custom:meltem-unit-settings-card");
     document.documentElement.lang = "en";
     expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Card layout");
     expect(houseCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
@@ -284,6 +290,8 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     );
     expect(cvCtor.getConfigForm().computeLabel({ name: "default_airflow" })).toContain("m³/h");
     expect(hrvCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Unit key");
+    expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Chart scope");
+    expect(settingsCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Unit key");
     document.documentElement.lang = "de";
     expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Karten-Layout");
     expect(roomCtor.getConfigForm().computeLabel({ name: "unknown_key" })).toBe("unknown_key");
@@ -296,6 +304,10 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(hrvCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
       "Kartenkopf anzeigen",
     );
+    expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Diagramm-Bereich");
+    expect(settingsCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
+      "Kartenkopf anzeigen",
+    );
     document.documentElement.lang = "en";
 
     // Mount all real lazy card shells to verify dynamic chunk loaders register their -impl tags.
@@ -303,17 +315,23 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     const lazyHouse = document.createElement("meltem-house-control-card");
     const lazyCv = document.createElement("meltem-cross-ventilation-card");
     const lazyHrv = document.createElement("meltem-heat-recovery-card");
-    document.body.append(lazyRoom, lazyHouse, lazyCv, lazyHrv);
+    const lazyChart = document.createElement("meltem-climate-chart-card");
+    const lazySettings = document.createElement("meltem-unit-settings-card");
+    document.body.append(lazyRoom, lazyHouse, lazyCv, lazyHrv, lazyChart, lazySettings);
     await vi.waitFor(() => {
       expect(lazyRoom.querySelector("meltem-room-card-impl")).not.toBeNull();
       expect(lazyHouse.querySelector("meltem-house-control-card-impl")).not.toBeNull();
       expect(lazyCv.querySelector("meltem-cross-ventilation-card-impl")).not.toBeNull();
       expect(lazyHrv.querySelector("meltem-heat-recovery-card-impl")).not.toBeNull();
+      expect(lazyChart.querySelector("meltem-climate-chart-card-impl")).not.toBeNull();
+      expect(lazySettings.querySelector("meltem-unit-settings-card-impl")).not.toBeNull();
     });
     lazyRoom.remove();
     lazyHouse.remove();
     lazyCv.remove();
     lazyHrv.remove();
+    lazyChart.remove();
+    lazySettings.remove();
 
     let shouldFail = true;
     class LoadedCard extends HTMLElement {

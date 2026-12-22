@@ -1,0 +1,1215 @@
+/**
+ * Interactive Ventilation & Climate History Card (`custom:meltem-climate-chart-card`).
+ *
+ * Displays capability-gated 6h / 24h (`history/history_during_period`) and 7d
+ * (`recorder/statistics_during_period`) SVG trend charts for Meltem M-WRG units
+ * or whole-house totals:
+ * - Airflow (`m³/h`): Supply + Extract + balance Δ
+ * - HRV Temperatures (`°C`): Room (extract), Supply, Outdoor, Exhaust + shaded ΔT gain
+ * - CO₂ (`ppm`): Room CO₂ + dashed configured `co2_starting_point` line
+ * - Humidity (`% RH`): Room + Supply RH + dashed configured `humidity_starting_point` line
+ * - HRV Efficiency (`%`): Sensible recovery ratio
+ */
+
+import { html, LitElement, nothing, svg, type TemplateResult } from "lit";
+
+import "../../components/tooltip.ts";
+import { IntervalController } from "../../controllers/interval.ts";
+import { WidgetDataController } from "../../controllers/widget_data.ts";
+import { extractHaErrorMessage } from "../../errors.ts";
+import {
+  CLIMATE_CHART_CARD_I18N,
+  type ClimateChartCardI18nKey,
+  COMMON_UI_I18N,
+  type CommonUiI18nKey,
+} from "../../generated/card_i18n.ts";
+import { formatAirflow, formatDecimal } from "../../shared/format.ts";
+import {
+  MV_ALERT_STYLES,
+  MV_BUTTON_STYLES,
+  MV_CARD_CHROME_STYLES,
+  MV_CHIP_STYLES,
+  MV_SEGMENTED_STYLES,
+  MV_SELECT_STYLES,
+  MV_TOKENS,
+} from "../../styles/tokens.ts";
+import type { ClimateHistoryMetaPayload, HomeAssistant } from "../../types.ts";
+import { cardMeta } from "../meta.ts";
+import { dispatchMoreInfo, resolveCardLang, tCard } from "../shared.ts";
+import {
+  availableMetricsForMeta,
+  buildAreaPath,
+  buildLinePath,
+  buildMinMaxBandPath,
+  buildTempGainPolygonPath,
+  type ChartPoint,
+  type ChartSeriesDescriptor,
+  type ClimateChartCardConfig,
+  computeMultiSeriesBounds,
+  computeMultiSeriesYDomain,
+  downsampleSeries,
+  findNearestPointIndex,
+  formatAxisTime,
+  formatChartValue,
+  formatTooltipTime,
+  HISTORY_REFRESH_MS,
+  isRecorderUnavailableError,
+  MAX_DOWNSAMPLE_BUCKETS,
+  METRIC_COLORS,
+  METRIC_ICONS,
+  type MeltemChartMetric,
+  type MeltemChartRange,
+  mergeAnchorTimeline,
+  PLOT_H,
+  PLOT_W,
+  parseHistorySeries,
+  parseStatisticsSeries,
+  RANGE_HOURS,
+  resolveLiveEntityValue,
+  resolveYTickDecimals,
+  sampleSeriesAtTimestamp,
+  seriesForMetric,
+  thresholdForMetric,
+  toEpochMs,
+  xForTime,
+  type YDomain,
+  yForValue,
+} from "./climate-chart-logic.ts";
+import { CLIMATE_CHART_STYLES } from "./climate-chart-styles.ts";
+
+export type { ChartPoint, ClimateChartCardConfig, MeltemChartMetric, MeltemChartRange };
+
+const _RANGES: readonly MeltemChartRange[] = ["6h", "24h", "7d"];
+const _HOUSE_SELECTOR_VALUE = "__house__";
+
+export class MeltemClimateChartCard extends LitElement {
+  static override styles = [
+    MV_TOKENS,
+    MV_CARD_CHROME_STYLES,
+    MV_ALERT_STYLES,
+    MV_BUTTON_STYLES,
+    MV_CHIP_STYLES,
+    MV_SEGMENTED_STYLES,
+    MV_SELECT_STYLES,
+    CLIMATE_CHART_STYLES,
+  ];
+
+  static override properties = {
+    _config: { state: true },
+    _metric: { state: true },
+    _range: { state: true },
+    _selectedTarget: { state: true },
+    _seriesMap: { state: true },
+    _windowStartMs: { state: true },
+    _windowEndMs: { state: true },
+    _loadingSeries: { state: true },
+    _recorderUnavailable: { state: true },
+    _seriesError: { state: true },
+    _hoverIdx: { state: true },
+    _liveTick: { state: true },
+  };
+
+  static getStubConfig(): ClimateChartCardConfig {
+    return cardMeta("meltem-climate-chart-card").stubConfig() as ClimateChartCardConfig;
+  }
+
+  static getConfigForm(): Record<string, unknown> {
+    return cardMeta("meltem-climate-chart-card").configForm?.() ?? {};
+  }
+
+  private readonly _poll = new IntervalController(this);
+  private readonly _ctrl: WidgetDataController<ClimateHistoryMetaPayload>;
+  private _lastLiveKey = "";
+  private _lastSeriesKey = "";
+  private _seriesSeq = 0;
+  private _metricChosenByUser = false;
+  private _seriesMetric: MeltemChartMetric = "airflow";
+  private _seriesRange: MeltemChartRange = "24h";
+  private _seriesWindowStartMs: number;
+  private _seriesWindowEndMs: number;
+
+  declare private _config: ClimateChartCardConfig;
+  declare private _metric: MeltemChartMetric;
+  declare private _range: MeltemChartRange;
+  declare private _selectedTarget: string | null;
+  declare private _seriesMap: Record<string, ChartPoint[]>;
+  declare private _windowStartMs: number;
+  declare private _windowEndMs: number;
+  declare private _loadingSeries: boolean;
+  declare private _recorderUnavailable: boolean;
+  declare private _seriesError: string | null;
+  declare private _hoverIdx: number | null;
+  declare private _liveTick: number;
+
+  constructor() {
+    super();
+    this._config = {};
+    this._metric = "airflow";
+    this._range = "24h";
+    this._selectedTarget = null;
+    this._seriesMap = {};
+    const now = Date.now();
+    this._windowEndMs = now;
+    this._windowStartMs = now - 24 * 3_600_000;
+    this._seriesWindowEndMs = this._windowEndMs;
+    this._seriesWindowStartMs = this._windowStartMs;
+    this._loadingSeries = false;
+    this._recorderUnavailable = false;
+    this._seriesError = null;
+    this._hoverIdx = null;
+    this._liveTick = 0;
+
+    this._ctrl = new WidgetDataController<ClimateHistoryMetaPayload>(this, {
+      subscribeType: "meltem_ventilation/subscribe_climate_history_meta",
+      fallbackType: "meltem_ventilation/climate_history_meta",
+      getParams: () => this._buildWsParams(),
+      getWatchKey: () => this._computeWatchKey(),
+      onData: (payload) => {
+        this._handleMetaData(payload);
+      },
+    });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    if (!this._poll.running) {
+      this._poll.ensure(() => {
+        if (this._ctrl.data?.found && (typeof document === "undefined" || !document.hidden)) {
+          void this._fetchSeries(true);
+        }
+      }, HISTORY_REFRESH_MS);
+    }
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._seriesSeq += 1;
+    this._poll.stop();
+  }
+
+  setConfig(config: ClimateChartCardConfig): void {
+    const prev = this._config;
+    this._config = config || {};
+    if (
+      this._config.default_metric === "airflow" ||
+      this._config.default_metric === "temp" ||
+      this._config.default_metric === "co2" ||
+      this._config.default_metric === "humidity" ||
+      this._config.default_metric === "hrv"
+    ) {
+      this._metric = this._config.default_metric;
+      this._metricChosenByUser = false;
+    }
+    if (
+      this._config.default_range === "6h" ||
+      this._config.default_range === "24h" ||
+      this._config.default_range === "7d"
+    ) {
+      this._range = this._config.default_range;
+    }
+    const targetChanged =
+      prev.scope !== this._config.scope ||
+      prev.unit !== this._config.unit ||
+      prev.entity !== this._config.entity;
+    if (targetChanged) {
+      this._selectedTarget = null;
+      this._seriesMap = {};
+      this._lastSeriesKey = "";
+      this._hoverIdx = null;
+    }
+    this._ctrl.resetForConfig(targetChanged);
+  }
+
+  set hass(hass: HomeAssistant | null | undefined) {
+    this._ctrl.setHass(hass);
+    if (hass) {
+      const nextLive = this._computeLiveKey();
+      if (nextLive !== this._lastLiveKey) {
+        this._lastLiveKey = nextLive;
+        this._liveTick += 1;
+      }
+    }
+  }
+
+  get hass(): HomeAssistant | null {
+    return this._ctrl.hass;
+  }
+
+  getCardSize(): number {
+    return 4;
+  }
+
+  getGridOptions(): Record<string, unknown> {
+    return { ...cardMeta("meltem-climate-chart-card").gridOptions };
+  }
+
+  private _lang(): string {
+    return resolveCardLang(this._ctrl.hass, this._config.language);
+  }
+
+  private _t(
+    key: ClimateChartCardI18nKey,
+    params?: Readonly<Record<string, string | number>>,
+  ): string {
+    return tCard(CLIMATE_CHART_CARD_I18N, this._lang(), key, this._ctrl.data?.labels, params);
+  }
+
+  private _common(key: CommonUiI18nKey): string {
+    return tCard(COMMON_UI_I18N, this._lang(), key);
+  }
+
+  private _buildWsParams(): Record<string, unknown> {
+    const params: Record<string, unknown> = { language: this._lang() };
+    if (this._selectedTarget === _HOUSE_SELECTOR_VALUE) {
+      params.scope = "house";
+      return params;
+    }
+    if (this._selectedTarget) {
+      params.scope = "room";
+      params.unit = this._selectedTarget;
+      return params;
+    }
+    if (this._config.scope) params.scope = this._config.scope;
+    if (this._config.unit) params.unit = this._config.unit;
+    if (this._config.entity) params.entity_id = this._config.entity;
+    return params;
+  }
+
+  private _computeWatchKey(): string {
+    const states = this._ctrl.hass?.states;
+    const entities = this._ctrl.data?.entities;
+    if (!states || !entities) return "";
+    return Object.keys(entities)
+      .sort()
+      .map((k) => states[entities[k]]?.state ?? "")
+      .join("|");
+  }
+
+  private _computeLiveKey(): string {
+    return this._computeWatchKey();
+  }
+
+  private _handleMetaData(payload: ClimateHistoryMetaPayload): void {
+    if (!payload.found) {
+      this._seriesMap = {};
+      return;
+    }
+    const avail = availableMetricsForMeta(payload);
+    if (avail.length > 0 && !avail.includes(this._metric)) {
+      this._metric = avail[0];
+    } else if (
+      !this._metricChosenByUser &&
+      this._config.default_metric &&
+      avail.includes(this._config.default_metric)
+    ) {
+      this._metric = this._config.default_metric;
+    }
+    void this._fetchSeries(false);
+  }
+
+  private async _fetchSeries(force: boolean): Promise<void> {
+    const hass = this._ctrl.hass;
+    const meta = this._ctrl.data;
+    if (!hass || typeof hass.callWS !== "function" || !meta?.found) return;
+
+    const reqMetric = this._metric;
+    const reqRange = this._range;
+    const activeSeries = seriesForMetric(reqMetric, meta);
+    const entityIds = activeSeries
+      .map((s) => meta.entities[s.key])
+      .filter((eid): eid is string => Boolean(eid));
+
+    if (entityIds.length === 0) {
+      this._seriesMap = {};
+      this._loadingSeries = false;
+      return;
+    }
+
+    const seriesKey = `${meta.scope}|${meta.unit_key ?? ""}|${reqMetric}|${reqRange}|${entityIds.join(",")}`;
+    const hasPoints = Object.values(this._seriesMap).some((pts) => pts.length > 0);
+    if (!force && seriesKey === this._lastSeriesKey && hasPoints) {
+      return;
+    }
+    this._lastSeriesKey = seriesKey;
+
+    const seq = ++this._seriesSeq;
+    this._loadingSeries = true;
+    this._recorderUnavailable = false;
+    this._seriesError = null;
+    this._hoverIdx = null;
+
+    const serverNowMs = meta.server_now_utc
+      ? (toEpochMs(meta.server_now_utc) ?? Date.now())
+      : Date.now();
+    const endMs = Math.max(serverNowMs, Date.now());
+    const startMs = endMs - RANGE_HOURS[reqRange] * 3_600_000;
+    this._windowStartMs = startMs;
+    this._windowEndMs = endMs;
+
+    try {
+      const nextMap: Record<string, ChartPoint[]> = {};
+      if (reqRange === "7d") {
+        const res = await hass.callWS<Record<string, unknown>>({
+          type: "recorder/statistics_during_period",
+          start_time: new Date(startMs).toISOString(),
+          end_time: new Date(endMs).toISOString(),
+          statistic_ids: entityIds,
+          period: "hour",
+          types: ["mean", "min", "max", "state"],
+        });
+        if (seq !== this._seriesSeq) return;
+        for (const s of activeSeries) {
+          const eid = meta.entities[s.key];
+          if (eid) nextMap[s.key] = parseStatisticsSeries(res, eid);
+        }
+      } else {
+        const res = await hass.callWS<Record<string, unknown>>({
+          type: "history/history_during_period",
+          start_time: new Date(startMs).toISOString(),
+          end_time: new Date(endMs).toISOString(),
+          entity_ids: entityIds,
+          minimal_response: true,
+          no_attributes: true,
+          significant_changes_only: false,
+        });
+        if (seq !== this._seriesSeq) return;
+        for (const s of activeSeries) {
+          const eid = meta.entities[s.key];
+          if (eid) {
+            nextMap[s.key] = downsampleSeries(parseHistorySeries(res, eid), MAX_DOWNSAMPLE_BUCKETS);
+          }
+        }
+      }
+      this._seriesMetric = reqMetric;
+      this._seriesRange = reqRange;
+      this._seriesWindowStartMs = startMs;
+      this._seriesWindowEndMs = endMs;
+      this._seriesMap = nextMap;
+    } catch (err) {
+      if (seq !== this._seriesSeq) return;
+      this._seriesMetric = reqMetric;
+      this._seriesRange = reqRange;
+      this._seriesWindowStartMs = startMs;
+      this._seriesWindowEndMs = endMs;
+      this._seriesMap = {};
+      if (isRecorderUnavailableError(err)) {
+        this._recorderUnavailable = true;
+      } else {
+        this._seriesError = extractHaErrorMessage(err);
+      }
+    } finally {
+      if (seq === this._seriesSeq) {
+        this._loadingSeries = false;
+      }
+    }
+  }
+
+  private _selectMetric(metric: MeltemChartMetric): void {
+    if (this._metric === metric) return;
+    this._metric = metric;
+    this._metricChosenByUser = true;
+    this._hoverIdx = null;
+    void this._fetchSeries(false);
+  }
+
+  private _selectRange(range: MeltemChartRange): void {
+    if (this._range === range) return;
+    this._range = range;
+    this._hoverIdx = null;
+    void this._fetchSeries(false);
+  }
+
+  private _onUnitSelectChange(ev: Event): void {
+    const val = (ev.target as HTMLSelectElement | null)?.value;
+    if (!val) return;
+    this._selectedTarget = val;
+    this._lastSeriesKey = "";
+    this._hoverIdx = null;
+    this._ctrl.sync(true);
+  }
+
+  private _onRetryClick(): void {
+    this._seriesError = null;
+    if (!this._ctrl.data) {
+      this._ctrl.retry();
+    } else {
+      void this._fetchSeries(true);
+    }
+  }
+
+  private _effectiveSeriesMap(
+    activeSeries: readonly ChartSeriesDescriptor[],
+  ): Record<string, ChartPoint[]> {
+    const out: Record<string, ChartPoint[]> = {};
+    const meta = this._ctrl.data;
+    const states = this._ctrl.hass?.states;
+    const canAppendLive = this._seriesMetric === this._metric;
+    for (const s of activeSeries) {
+      const pts = [...(this._seriesMap[s.key] ?? [])];
+      if (canAppendLive && pts.length > 0) {
+        const live = resolveLiveEntityValue(s.key, states, meta);
+        if (!live.unavailable && live.value !== null) {
+          const lastPt = pts[pts.length - 1];
+          const nowMs = Math.max(this._seriesWindowEndMs, lastPt.t);
+          if (nowMs - lastPt.t > 15_000) {
+            pts.push({ t: nowMs, v: live.value });
+          }
+        }
+      }
+      out[s.key] = pts;
+    }
+    return out;
+  }
+
+  private _effectiveEndMs(seriesMap: Readonly<Record<string, readonly ChartPoint[]>>): number {
+    let end = Object.values(seriesMap).some((p) => p.length > 0)
+      ? this._seriesWindowEndMs
+      : this._windowEndMs;
+    for (const pts of Object.values(seriesMap)) {
+      if (pts.length > 0) {
+        end = Math.max(end, pts[pts.length - 1].t);
+      }
+    }
+    return end;
+  }
+
+  private _handlePointer(
+    ev: PointerEvent,
+    anchorPoints: readonly ChartPoint[],
+    startMs: number,
+    endMs: number,
+  ): void {
+    if (anchorPoints.length === 0) return;
+    const el = ev.currentTarget as HTMLElement | null;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    const targetMs = startMs + frac * (endMs - startMs);
+    this._hoverIdx = findNearestPointIndex(anchorPoints, targetMs);
+  }
+
+  private _handlePlotKeydown(ev: KeyboardEvent, anchorPoints: readonly ChartPoint[]): void {
+    if (anchorPoints.length === 0) return;
+    if (ev.key === "Escape") {
+      this._hoverIdx = null;
+      return;
+    }
+    if (ev.key === "Home") {
+      ev.preventDefault();
+      this._hoverIdx = 0;
+      return;
+    }
+    if (ev.key === "End") {
+      ev.preventDefault();
+      this._hoverIdx = anchorPoints.length - 1;
+      return;
+    }
+    const step = ev.shiftKey ? 10 : 1;
+    if (ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      this._hoverIdx =
+        this._hoverIdx === null ? anchorPoints.length - 1 : Math.max(0, this._hoverIdx - step);
+    } else if (ev.key === "ArrowRight") {
+      ev.preventDefault();
+      this._hoverIdx =
+        this._hoverIdx === null ? 0 : Math.min(anchorPoints.length - 1, this._hoverIdx + step);
+    }
+  }
+
+  private _tabLiveSummary(metric: MeltemChartMetric, meta: ClimateHistoryMetaPayload): string {
+    const lang = this._lang();
+    const states = this._ctrl.hass?.states;
+    if (metric === "airflow") {
+      const sup = resolveLiveEntityValue("supply_air_flow", states, meta).value;
+      const ext = resolveLiveEntityValue("extract_air_flow", states, meta).value;
+      if (sup !== null && ext !== null) {
+        return sup === ext ? formatAirflow(sup) : `${Math.round(sup)} / ${Math.round(ext)} m³/h`;
+      }
+      if (sup !== null) return formatAirflow(sup);
+      if (ext !== null) return formatAirflow(ext);
+      return "—";
+    }
+    if (metric === "temp") {
+      const primary =
+        resolveLiveEntityValue("extract_air_temperature", states, meta).value ??
+        resolveLiveEntityValue("supply_air_temperature", states, meta).value ??
+        resolveLiveEntityValue("exhaust_temperature", states, meta).value;
+      return formatChartValue("temp", primary, lang);
+    }
+    if (metric === "co2") {
+      return formatChartValue(
+        "co2",
+        resolveLiveEntityValue("co2_extract_air", states, meta).value,
+        lang,
+      );
+    }
+    if (metric === "humidity") {
+      const rh =
+        resolveLiveEntityValue("humidity_extract_air", states, meta).value ??
+        resolveLiveEntityValue("humidity_supply_air", states, meta).value;
+      return formatChartValue("humidity", rh, lang);
+    }
+    return formatChartValue(
+      "hrv",
+      resolveLiveEntityValue("heat_recovery_efficiency", states, meta).value,
+      lang,
+    );
+  }
+
+  private _renderHeader(meta: ClimateHistoryMetaPayload): TemplateResult | typeof nothing {
+    if (this._config.show_header === false) return nothing;
+    const title = meta.scope === "house" ? this._t("title_house") : `${meta.name}`;
+    const showSelector =
+      this._config.show_unit_selector === true && meta.available_units.length >= 2;
+    const currentVal = meta.scope === "house" ? _HOUSE_SELECTOR_VALUE : (meta.unit_key ?? "");
+
+    return html`
+      <div class="mv-card-header">
+        <span class="mv-card-title">
+          <ha-icon icon="mdi:chart-areaspline" aria-hidden="true"></ha-icon>
+          <span>${title}</span>
+        </span>
+        <span class="mc-header-right">
+          ${
+            showSelector
+              ? html`
+                  <select
+                    class="mv-select mc-unit-select"
+                    aria-label=${this._t("unit_selector_aria")}
+                    .value=${currentVal}
+                    @change=${this._onUnitSelectChange}
+                  >
+                    <option value=${_HOUSE_SELECTOR_VALUE}>${this._t("scope_house")}</option>
+                    ${meta.available_units.map(
+                      (u) => html`
+                        <option value=${u.key} ?selected=${u.key === currentVal}>${u.name}</option>
+                      `,
+                    )}
+                  </select>
+                `
+              : meta.profile_label
+                ? html`<span class="mv-chip">${meta.profile_label}</span>`
+                : nothing
+          }
+        </span>
+      </div>
+    `;
+  }
+
+  private _renderPlot(
+    meta: ClimateHistoryMetaPayload,
+    activeSeries: readonly ChartSeriesDescriptor[],
+  ): TemplateResult {
+    const lang = this._lang();
+    const accent = METRIC_COLORS[this._metric];
+    const effectiveMap = this._effectiveSeriesMap(activeSeries);
+    const hasPoints = Object.values(effectiveMap).some((pts) => pts.length > 0);
+    const isStale =
+      this._loadingSeries &&
+      (this._seriesMetric !== this._metric || this._seriesRange !== this._range);
+
+    if (this._recorderUnavailable) {
+      return html`
+        <div class="mc-empty-plot" role="status">
+          <ha-icon icon="mdi:database-off-outline" aria-hidden="true"></ha-icon>
+          <span>${this._t("recorder_unavailable")}</span>
+        </div>
+      `;
+    }
+
+    if (this._seriesError) {
+      return html`
+        <div class="mv-error-box" role="alert">
+          <span class="mv-error-msg">
+            <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
+            <span>${this._seriesError}</span>
+          </span>
+          <button type="button" class="mv-retry-btn" @click=${this._onRetryClick}>
+            <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+            <span>${this._common("retry")}</span>
+          </button>
+        </div>
+      `;
+    }
+
+    if (this._loadingSeries && !hasPoints) {
+      return html`
+        <div class="mc-plot-area" aria-busy="true">
+          <div class="mv-skel-box mc-skel-plot"></div>
+        </div>
+      `;
+    }
+
+    if (!hasPoints) {
+      return html`
+        <div class="mc-empty-plot" role="status">
+          <ha-icon icon="mdi:chart-line-variant" aria-hidden="true"></ha-icon>
+          <span>${this._t("no_data")}</span>
+        </div>
+      `;
+    }
+
+    const startMs = this._seriesWindowStartMs;
+    const endMs = this._effectiveEndMs(effectiveMap);
+    const threshold = thresholdForMetric(this._metric, meta);
+    const yDomain: YDomain = computeMultiSeriesYDomain(this._metric, effectiveMap, threshold);
+    const yDecimals = resolveYTickDecimals(this._metric, yDomain.ticks);
+    const orderedKeys = activeSeries.map((s) => s.key);
+    const anchorPoints = mergeAnchorTimeline(effectiveMap, orderedKeys);
+
+    const hoverIdx =
+      this._hoverIdx !== null && this._hoverIdx >= 0 && this._hoverIdx < anchorPoints.length
+        ? this._hoverIdx
+        : null;
+    const hoverTimeMs = hoverIdx !== null ? anchorPoints[hoverIdx].t : null;
+    const hoverXPct =
+      hoverTimeMs !== null ? (xForTime(hoverTimeMs, startMs, endMs) / PLOT_W) * 100 : null;
+
+    const showTempGain =
+      this._metric === "temp" &&
+      (effectiveMap.supply_air_temperature?.length ?? 0) >= 2 &&
+      (effectiveMap.outdoor_air_temperature?.length ?? 0) > 0;
+    const tempGainPath = showTempGain
+      ? buildTempGainPolygonPath(
+          effectiveMap.supply_air_temperature ?? [],
+          effectiveMap.outdoor_air_temperature ?? [],
+          startMs,
+          endMs,
+          yDomain,
+        )
+      : "";
+
+    const primaryKey = activeSeries[0]?.key ?? "";
+    const showMinMaxEnv =
+      this._seriesRange === "7d" &&
+      activeSeries.length === 1 &&
+      Boolean(primaryKey) &&
+      (effectiveMap[primaryKey]?.some((p) => p.min !== undefined && p.max !== undefined) ?? false);
+    const minMaxPath = showMinMaxEnv
+      ? buildMinMaxBandPath(effectiveMap[primaryKey] ?? [], startMs, endMs, yDomain)
+      : "";
+
+    const xTickFracs = [0, 0.25, 0.5, 0.75, 1];
+    const widestTick = yDomain.ticks.reduce((best, tick) => {
+      const txt = formatDecimal(tick, yDecimals, lang);
+      return txt.length > best.length ? txt : best;
+    }, "");
+
+    const thresholdY =
+      threshold !== null && threshold >= yDomain.min && threshold <= yDomain.max
+        ? yForValue(threshold, yDomain)
+        : null;
+
+    const ariaLabel = this._t("aria_plot", {
+      metric: this._t(`tab_${this._metric}`),
+      range: this._t(`range_${this._range}`),
+    });
+
+    return html`
+      <div class="mc-chart-stage ${isStale ? "is-stale" : ""}" style="--mc-accent:${accent}">
+        <div class="mc-plot-area">
+          <div class="mc-chart-shell">
+            <div class="mc-y-axis" aria-hidden="true">
+              <span class="mc-y-sizer">${widestTick}</span>
+              ${yDomain.ticks.map((tick, idx) => {
+                const topPct = (yForValue(tick, yDomain) / PLOT_H) * 100;
+                const posCls =
+                  idx === 0 ? "is-bottom" : idx === yDomain.ticks.length - 1 ? "is-top" : "";
+                return html`
+                  <span class="mc-y-tick ${posCls}" style="top:${topPct.toFixed(2)}%">
+                    ${formatDecimal(tick, yDecimals, lang)}
+                  </span>
+                `;
+              })}
+            </div>
+
+            <div
+              class="mc-plot-wrap"
+              tabindex="0"
+              role="img"
+              aria-label=${ariaLabel}
+              @pointerdown=${(ev: PointerEvent) =>
+                this._handlePointer(ev, anchorPoints, startMs, endMs)}
+              @pointermove=${(ev: PointerEvent) => {
+                if (ev.pointerType !== "touch" || ev.buttons > 0) {
+                  this._handlePointer(ev, anchorPoints, startMs, endMs);
+                }
+              }}
+              @pointerleave=${() => {
+                this._hoverIdx = null;
+              }}
+              @keydown=${(ev: KeyboardEvent) => this._handlePlotKeydown(ev, anchorPoints)}
+            >
+              <svg
+                class="mc-plot-svg"
+                viewBox="0 0 ${PLOT_W} ${PLOT_H}"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                ${yDomain.ticks.map((tick) => {
+                  const y = yForValue(tick, yDomain).toFixed(2);
+                  return svg`
+                    <line
+                      x1="0"
+                      x2=${PLOT_W}
+                      y1=${y}
+                      y2=${y}
+                      stroke="var(--divider-color, rgba(127, 127, 127, 0.2))"
+                      stroke-width="1"
+                      vector-effect="non-scaling-stroke"
+                    />
+                  `;
+                })}
+
+                ${
+                  tempGainPath
+                    ? svg`<path d=${tempGainPath} fill="rgba(16, 185, 129, 0.14)" stroke="none" />`
+                    : nothing
+                }
+
+                ${
+                  minMaxPath
+                    ? svg`<path d=${minMaxPath} fill="color-mix(in srgb, ${accent} 18%, transparent)" stroke="none" />`
+                    : nothing
+                }
+
+                ${
+                  thresholdY !== null
+                    ? svg`
+                        <line
+                          x1="0"
+                          x2=${PLOT_W}
+                          y1=${thresholdY.toFixed(2)}
+                          y2=${thresholdY.toFixed(2)}
+                          stroke="var(--warning-color, #f59e0b)"
+                          stroke-width="1.5"
+                          stroke-dasharray="5 4"
+                          vector-effect="non-scaling-stroke"
+                        />
+                      `
+                    : nothing
+                }
+
+                ${activeSeries.map((s) => {
+                  const pts = effectiveMap[s.key] ?? [];
+                  if (pts.length === 0) return nothing;
+                  const linePath = buildLinePath(pts, startMs, endMs, yDomain);
+                  const areaPath = s.areaFill ? buildAreaPath(pts, startMs, endMs, yDomain) : "";
+                  return svg`
+                    ${
+                      areaPath
+                        ? svg`<path d=${areaPath} fill="color-mix(in srgb, ${s.color} 12%, transparent)" stroke="none" />`
+                        : nothing
+                    }
+                    <path
+                      d=${linePath}
+                      fill="none"
+                      stroke=${s.color}
+                      stroke-width="2"
+                      stroke-dasharray=${s.dash ?? ""}
+                      stroke-linejoin="round"
+                      stroke-linecap="round"
+                      vector-effect="non-scaling-stroke"
+                    />
+                  `;
+                })}
+
+                ${
+                  hoverTimeMs !== null
+                    ? svg`
+                        <line
+                          x1=${xForTime(hoverTimeMs, startMs, endMs).toFixed(2)}
+                          x2=${xForTime(hoverTimeMs, startMs, endMs).toFixed(2)}
+                          y1="0"
+                          y2=${PLOT_H}
+                          stroke="var(--secondary-text-color, #888)"
+                          stroke-width="1"
+                          stroke-dasharray="3 3"
+                          vector-effect="non-scaling-stroke"
+                        />
+                      `
+                    : nothing
+                }
+              </svg>
+
+              ${
+                hoverTimeMs !== null && hoverXPct !== null
+                  ? activeSeries.map((s) => {
+                      const val = sampleSeriesAtTimestamp(effectiveMap[s.key] ?? [], hoverTimeMs);
+                      if (val === null) return nothing;
+                      const topPct = (yForValue(val, yDomain) / PLOT_H) * 100;
+                      return html`
+                        <span
+                          class="mc-dot-marker"
+                          style="left:${hoverXPct.toFixed(2)}%;top:${topPct.toFixed(2)}%;background:${s.color}"
+                        ></span>
+                      `;
+                    })
+                  : nothing
+              }
+
+              ${
+                hoverTimeMs !== null && hoverXPct !== null
+                  ? this._renderCrosshairTooltip(
+                      activeSeries,
+                      effectiveMap,
+                      hoverTimeMs,
+                      hoverXPct,
+                      hoverIdx,
+                    )
+                  : nothing
+              }
+            </div>
+
+            <div class="mc-x-wrap" aria-hidden="true">
+              <div class="mc-x-ticks">
+                ${xTickFracs.map(
+                  (f, idx) => html`
+                    <span
+                      class="mc-x-tick ${idx === xTickFracs.length - 1 ? "is-end" : ""}"
+                      style="left:${(f * 100).toFixed(1)}%"
+                    ></span>
+                  `,
+                )}
+              </div>
+              <div class="mc-x-axis">
+                ${xTickFracs.map((f, idx) => {
+                  const ts = startMs + f * (endMs - startMs);
+                  const cls =
+                    idx === 0 ? "is-start" : idx === xTickFracs.length - 1 ? "is-end" : "is-mid";
+                  const style =
+                    idx === 0 || idx === xTickFracs.length - 1 ? "" : `left:${f * 100}%`;
+                  return html`
+                    <span class="mc-x-lbl ${cls}" style=${style}>
+                      ${formatAxisTime(ts, this._range, lang)}
+                    </span>
+                  `;
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        ${this._renderLegend(activeSeries, threshold, Boolean(tempGainPath), Boolean(minMaxPath))}
+      </div>
+    `;
+  }
+
+  private _renderCrosshairTooltip(
+    activeSeries: readonly ChartSeriesDescriptor[],
+    effectiveMap: Readonly<Record<string, readonly ChartPoint[]>>,
+    hoverTimeMs: number,
+    hoverXPct: number,
+    hoverIdx: number | null,
+  ): TemplateResult {
+    const lang = this._lang();
+    const placeLeft = hoverXPct > 55;
+    const posStyle = placeLeft
+      ? `right:${Math.max(4, 100 - hoverXPct + 2).toFixed(1)}%`
+      : `left:${Math.max(4, hoverXPct + 2).toFixed(1)}%`;
+
+    let extraLine = "";
+    if (this._metric === "airflow") {
+      const sup = sampleSeriesAtTimestamp(effectiveMap.supply_air_flow ?? [], hoverTimeMs);
+      const ext = sampleSeriesAtTimestamp(effectiveMap.extract_air_flow ?? [], hoverTimeMs);
+      if (sup !== null && ext !== null) {
+        const delta = Math.round(sup - ext);
+        extraLine = `${this._t("series_balance")}: ${formatAirflow(delta, true)}`;
+      }
+    } else if (this._metric === "temp") {
+      const sup = sampleSeriesAtTimestamp(effectiveMap.supply_air_temperature ?? [], hoverTimeMs);
+      const out = sampleSeriesAtTimestamp(effectiveMap.outdoor_air_temperature ?? [], hoverTimeMs);
+      if (sup !== null && out !== null) {
+        const diff = sup - out;
+        const sign = diff > 0 ? "+" : "";
+        extraLine = `${this._t("series_temp_gain")}: ${sign}${formatDecimal(diff, 1, lang)} °C`;
+      }
+    } else if (this._seriesRange === "7d" && activeSeries.length === 1 && hoverIdx !== null) {
+      const pt = effectiveMap[activeSeries[0].key]?.[hoverIdx];
+      if (pt && pt.min !== undefined && pt.max !== undefined) {
+        extraLine = `${formatChartValue(this._metric, pt.min, lang)} – ${formatChartValue(this._metric, pt.max, lang)}`;
+      }
+    }
+
+    return html`
+      <div class="mc-tooltip" style=${posStyle}>
+        <span class="mc-tt-time">${formatTooltipTime(hoverTimeMs, this._range, lang)}</span>
+        ${activeSeries.map((s) => {
+          const val = sampleSeriesAtTimestamp(effectiveMap[s.key] ?? [], hoverTimeMs);
+          return html`
+            <span class="mc-tt-row">
+              <span class="mc-tt-series">
+                <span class="mc-tt-dot" style="background:${s.color}"></span>
+                <span>${this._t(s.labelKey)}</span>
+              </span>
+              <span class="mc-tt-val">${formatChartValue(this._metric, val, lang)}</span>
+            </span>
+          `;
+        })}
+        ${extraLine ? html`<span class="mc-tt-meta">${extraLine}</span>` : nothing}
+      </div>
+    `;
+  }
+
+  private _renderLegend(
+    activeSeries: readonly ChartSeriesDescriptor[],
+    threshold: number | null,
+    hasTempGain: boolean,
+    hasMinMax: boolean,
+  ): TemplateResult {
+    return html`
+      <div class="mc-legend">
+        ${activeSeries.map(
+          (s) => html`
+            <span class="mc-leg-item">
+              <span
+                class="mc-swatch-line ${s.dash ? "is-dashed" : ""}"
+                style="color:${s.color}"
+              ></span>
+              <span>${this._t(s.labelKey)}</span>
+            </span>
+          `,
+        )}
+        ${
+          hasTempGain
+            ? html`
+                <span class="mc-leg-item">
+                  <span class="mc-swatch-area"></span>
+                  <span>${this._t("series_temp_gain")}</span>
+                  <mv-tooltip text=${this._t("temp_gain_tooltip")}></mv-tooltip>
+                </span>
+              `
+            : nothing
+        }
+        ${
+          hasMinMax
+            ? html`
+                <span class="mc-leg-item">
+                  <span class="mc-swatch-minmax"></span>
+                  <span>${this._t("series_minmax")}</span>
+                </span>
+              `
+            : nothing
+        }
+        ${
+          threshold !== null
+            ? html`
+                <span class="mc-leg-item">
+                  <span
+                    class="mc-swatch-line is-dashed"
+                    style="color:var(--warning-color, #f59e0b)"
+                  ></span>
+                  <span>
+                    ${this._t(this._metric === "co2" ? "threshold_co2" : "threshold_humidity", {
+                      value: threshold,
+                    })}
+                  </span>
+                  <mv-tooltip
+                    text=${this._t(
+                      this._metric === "co2"
+                        ? "threshold_tooltip_co2"
+                        : "threshold_tooltip_humidity",
+                    )}
+                  ></mv-tooltip>
+                </span>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  override render(): TemplateResult {
+    void this._liveTick;
+    const meta = this._ctrl.data;
+    const loading = this._ctrl.loading;
+    const err = this._ctrl.error;
+
+    if (loading && !meta) {
+      return html`
+        <ha-card>
+          <div class="mv-skeleton" aria-busy="true">
+            <div class="mv-skel-box" style="width:48%"></div>
+            <div class="mc-skel-tabs">
+              <div class="mv-skel-box mc-skel-tab"></div>
+              <div class="mv-skel-box mc-skel-tab"></div>
+              <div class="mv-skel-box mc-skel-tab"></div>
+            </div>
+            <div class="mv-skel-box mc-skel-plot"></div>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    if (err && !meta) {
+      return html`
+        <ha-card>
+          <div class="mv-error-box" role="alert">
+            <span class="mv-error-msg">
+              <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
+              <span>${err}</span>
+            </span>
+            <button type="button" class="mv-retry-btn" @click=${this._onRetryClick}>
+              <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+              <span>${this._common("retry")}</span>
+            </button>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    if (!meta?.found) {
+      return html`
+        <ha-card>
+          <div class="mv-empty-state">
+            <ha-icon icon="mdi:chart-areaspline" aria-hidden="true"></ha-icon>
+            <span>${this._common("unit_not_found")}</span>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    const availMetrics = availableMetricsForMeta(meta);
+    if (availMetrics.length === 0) {
+      return html`
+        <ha-card>
+          ${this._renderHeader(meta)}
+          <div class="mv-empty-state">
+            <ha-icon icon="mdi:chart-line-variant" aria-hidden="true"></ha-icon>
+            <span>${this._t("no_metrics")}</span>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    const activeSeries = seriesForMetric(this._metric, meta);
+    const effectiveMap = this._effectiveSeriesMap(activeSeries);
+    const bounds = computeMultiSeriesBounds(effectiveMap);
+    const primaryEntityId =
+      activeSeries.length > 0 ? meta.entities[activeSeries[0].key] : undefined;
+    const lang = this._lang();
+    const threshold = thresholdForMetric(this._metric, meta);
+
+    return html`
+      <ha-card>
+        ${this._renderHeader(meta)}
+        <div class="mv-stack">
+          ${
+            !meta.available
+              ? html`
+                  <div class="mv-alert-stack" role="status" aria-live="polite">
+                    <div class="mv-alert-row sev-warning">
+                      <ha-icon
+                        class="mv-alert-row-icon"
+                        icon="mdi:lan-disconnect"
+                        aria-hidden="true"
+                      ></ha-icon>
+                      <div class="mv-alert-row-text">
+                        <span class="mv-alert-row-title">${this._t("alert_unit_unavailable")}</span>
+                      </div>
+                    </div>
+                  </div>
+                `
+              : nothing
+          }
+
+          ${
+            availMetrics.length > 1
+              ? html`
+                  <div class="mc-tabs" role="tablist">
+                    ${availMetrics.map((m) => {
+                      const active = m === this._metric;
+                      const summary = this._tabLiveSummary(m, meta);
+                      return html`
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected=${active ? "true" : "false"}
+                          class="mc-tab ${active ? "is-active" : ""}"
+                          style="--mc-accent:${METRIC_COLORS[m]}"
+                          @click=${() => this._selectMetric(m)}
+                        >
+                          <span class="mc-tab-label">
+                            <ha-icon icon=${METRIC_ICONS[m]} aria-hidden="true"></ha-icon>
+                            <span class="mc-tab-name">${this._t(`tab_${m}`)}</span>
+                          </span>
+                          <span class="mc-tab-val ${summary === "—" ? "is-muted" : ""}">
+                            ${summary}
+                          </span>
+                        </button>
+                      `;
+                    })}
+                  </div>
+                `
+              : nothing
+          }
+
+          <div class="mc-toolbar">
+            <div class="mc-meta-summary">
+              ${
+                threshold !== null
+                  ? html`
+                      <span class="mc-threshold-text">
+                        <span>
+                          ${this._t(
+                            this._metric === "co2" ? "threshold_co2" : "threshold_humidity",
+                            { value: threshold },
+                          )}
+                        </span>
+                      </span>
+                    `
+                  : nothing
+              }
+              <span class="mc-span-text">
+                ${
+                  bounds
+                    ? this._t("window_span", {
+                        range: this._t(`range_${this._range}`),
+                        min: formatChartValue(this._metric, bounds.min, lang),
+                        max: formatChartValue(this._metric, bounds.max, lang),
+                      })
+                    : this._t(`tab_${this._metric}`)
+                }
+              </span>
+            </div>
+
+            <div class="mc-controls">
+              <div class="mv-segmented mc-ranges" role="group">
+                ${_RANGES.map(
+                  (r) => html`
+                    <button
+                      type="button"
+                      class="mv-seg-btn ${this._range === r ? "is-active" : ""}"
+                      aria-pressed=${this._range === r ? "true" : "false"}
+                      @click=${() => this._selectRange(r)}
+                    >
+                      ${this._t(`range_${r}`)}
+                    </button>
+                  `,
+                )}
+              </div>
+              ${
+                primaryEntityId
+                  ? html`
+                      <button
+                        type="button"
+                        class="mv-icon-btn"
+                        aria-label=${this._t("open_history")}
+                        title=${this._t("open_history")}
+                        @click=${() => dispatchMoreInfo(this, primaryEntityId)}
+                      >
+                        <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                      </button>
+                    `
+                  : nothing
+              }
+            </div>
+          </div>
+
+          ${this._renderPlot(meta, activeSeries)}
+        </div>
+      </ha-card>
+    `;
+  }
+}

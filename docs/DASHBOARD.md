@@ -81,6 +81,49 @@ unit: slave_2
 show_header: true
 ```
 
+### `custom:meltem-climate-chart-card`
+
+Renders interactive `6h`, `24h` (`history/history_during_period`), and `7d`
+(`recorder/statistics_during_period`) SVG trend charts for a single unit or the
+whole house (`scope: room | house`):
+
+- **Airflow (`m³/h`):** supply and extract airflow together with balance `Δ`
+- **HRV Temps (`°C`):** room (extract), supply, outdoor, and exhaust
+  temperatures with a shaded `ΔT` sensible heat-recovery band
+- **CO₂ (`ppm`) & Humidity (`% RH`):** capability-gated curves with dashed
+  reference lines at the unit's configured sensor-control starting points
+- **HRV (`%`):** sensible heat recovery efficiency
+
+Includes peak-preserving downsampling, pointer/touch and keyboard scrubbing,
+Home Assistant `more-info` drill-down, and an optional unit switcher (`show_unit_selector: true`). Automatically appears in the **Climate & HRV** tab, beside the **Cross-ventilation** studio, and in every room detail subview.
+
+```yaml
+type: custom:meltem-climate-chart-card
+unit: slave_2
+default_metric: temp # airflow | temp | co2 | humidity | hrv
+default_range: 24h # 6h | 24h | 7d
+show_unit_selector: true
+show_header: true
+```
+
+### `custom:meltem-unit-settings-card`
+
+Visualizes and safely edits a unit's humidity and CO₂ sensor-control curves
+(`40–80 %` / `500–1200 ppm` starting points and `10 %` min/max level steps)
+with a live measured value marker on each curve, instant `min ≤ max` range
+validation, and a batched **Save / Discard** bar that writes only modified
+settings sequentially in a safe order to avoid Modbus bus flooding. Includes a
+collapsible **230 V external input** section that stays strictly opt-in until
+you enable those entities on the Home Assistant device page. Automatically
+appears in room detail subviews for `-F`, `-FC`, `O/VOC-AUL`, and units with
+enabled external-input entities.
+
+```yaml
+type: custom:meltem-unit-settings-card
+unit: slave_2
+show_header: true
+```
+
 ## Standard Home Assistant card examples
 
 If you prefer building a dashboard purely from built-in Home Assistant cards

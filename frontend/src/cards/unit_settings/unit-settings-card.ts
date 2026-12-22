@@ -1,0 +1,947 @@
+/**
+ * Sensor Control Curves & 230 V External Input Card (`custom:meltem-unit-settings-card`).
+ *
+ * Visualizes and safely edits Meltem humidity/CO₂ automation curves and strictly
+ * opt-in 230 V external input settings with:
+ * - Compact SVG control-curve plots showing starting point, min→max ramp, and live value marker,
+ * - Instant client-side range and `min <= max` validation,
+ * - Batched Save / Discard bar writing only modified entities sequentially in a safe order
+ *   (no Modbus bus flood on every click),
+ * - Collapsible 230 V External Input section that never auto-enables disabled entities.
+ */
+
+import { html, LitElement, nothing, svg, type TemplateResult } from "lit";
+
+import { WidgetDataController } from "../../controllers/widget_data.ts";
+import { extractHaErrorMessage } from "../../errors.ts";
+import {
+  COMMON_UI_I18N,
+  type CommonUiI18nKey,
+  UNIT_SETTINGS_CARD_I18N,
+  type UnitSettingsCardI18nKey,
+} from "../../generated/card_i18n.ts";
+import { formatPercent } from "../../shared/format.ts";
+import {
+  MV_ALERT_STYLES,
+  MV_BUTTON_STYLES,
+  MV_CARD_CHROME_STYLES,
+  MV_CHIP_STYLES,
+  MV_CONFIRM_BAR_STYLES,
+  MV_TOKENS,
+} from "../../styles/tokens.ts";
+import type {
+  HomeAssistant,
+  SettingFieldPayload,
+  UnitSettingsPayload,
+  WriteStatusKind,
+} from "../../types.ts";
+import { cardMeta } from "../meta.ts";
+import {
+  callHaService,
+  navigateToLovelacePath,
+  resolveCardLang,
+  tCard,
+  unrefTimer,
+} from "../shared.ts";
+import {
+  buildControlCurveGeometry,
+  buildOrderedSettingWrites,
+  computeDirtyKeys,
+  effectiveSettingValue,
+  normalizeSettingInput,
+  percentToApproxAirflow,
+  type SettingValidationIssue,
+  stepSettingValue,
+  type UnitSettingsCardConfig,
+  validateSettingDrafts,
+} from "./unit-settings-logic.ts";
+import { UNIT_SETTINGS_STYLES } from "./unit-settings-styles.ts";
+
+export type { UnitSettingsCardConfig };
+
+let _curveInstanceCounter = 0;
+
+const _FIELD_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
+  humidity_starting_point: "field_humidity_starting_point",
+  humidity_min_level: "field_humidity_min_level",
+  humidity_max_level: "field_humidity_max_level",
+  co2_starting_point: "field_co2_starting_point",
+  co2_min_level: "field_co2_min_level",
+  co2_max_level: "field_co2_max_level",
+  external_input_level: "field_external_input_level",
+  external_input_on_delay: "field_external_input_on_delay",
+  external_input_run_on: "field_external_input_run_on",
+};
+
+const _PERCENT_AIRFLOW_KEYS = new Set([
+  "humidity_min_level",
+  "humidity_max_level",
+  "co2_min_level",
+  "co2_max_level",
+  "external_input_level",
+]);
+
+export class MeltemUnitSettingsCard extends LitElement {
+  static override styles = [
+    MV_TOKENS,
+    MV_CARD_CHROME_STYLES,
+    MV_ALERT_STYLES,
+    MV_BUTTON_STYLES,
+    MV_CHIP_STYLES,
+    MV_CONFIRM_BAR_STYLES,
+    UNIT_SETTINGS_STYLES,
+  ];
+
+  static override properties = {
+    _config: { state: true },
+    _drafts: { state: true },
+    _applied: { state: true },
+    _extExpanded: { state: true },
+    _saving: { state: true },
+    _saveDone: { state: true },
+    _saveTotal: { state: true },
+    _actionError: { state: true },
+    _toast: { state: true },
+  };
+
+  static getStubConfig(): UnitSettingsCardConfig {
+    return cardMeta("meltem-unit-settings-card").stubConfig() as UnitSettingsCardConfig;
+  }
+
+  static getConfigForm(): Record<string, unknown> {
+    return cardMeta("meltem-unit-settings-card").configForm?.() ?? {};
+  }
+
+  private readonly _uid = `us${++_curveInstanceCounter}`;
+  private readonly _ctrl: WidgetDataController<UnitSettingsPayload>;
+  private _extUserToggled = false;
+  private _toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  declare private _config: UnitSettingsCardConfig;
+  declare private _drafts: Record<string, number>;
+  declare private _applied: Record<string, number>;
+  declare private _extExpanded: boolean;
+  declare private _saving: boolean;
+  declare private _saveDone: number;
+  declare private _saveTotal: number;
+  declare private _actionError: string | null;
+  declare private _toast: string | null;
+
+  constructor() {
+    super();
+    this._config = {};
+    this._drafts = {};
+    this._applied = {};
+    this._extExpanded = false;
+    this._saving = false;
+    this._saveDone = 0;
+    this._saveTotal = 0;
+    this._actionError = null;
+    this._toast = null;
+
+    this._ctrl = new WidgetDataController<UnitSettingsPayload>(this, {
+      subscribeType: "meltem_ventilation/subscribe_unit_settings",
+      fallbackType: "meltem_ventilation/unit_settings",
+      getParams: () => {
+        const params: Record<string, unknown> = { language: this._lang() };
+        if (this._config.unit) params.unit = this._config.unit;
+        if (this._config.entity) params.entity_id = this._config.entity;
+        return params;
+      },
+      getWatchKey: () => this._computeWatchKey(),
+      onData: (payload) => {
+        if (payload.found && Object.keys(this._applied).length > 0) {
+          const nextApplied = { ...this._applied };
+          for (const f of [
+            ...payload.humidity_settings,
+            ...payload.co2_settings,
+            ...payload.external_input_settings,
+          ]) {
+            if (f.key in nextApplied && f.value === nextApplied[f.key]) {
+              delete nextApplied[f.key];
+            }
+          }
+          this._applied = nextApplied;
+        }
+        if (
+          !this._extUserToggled &&
+          payload.found &&
+          payload.external_input_enabled &&
+          !payload.supports_humidity_control &&
+          !payload.supports_co2_control
+        ) {
+          this._extExpanded = true;
+        }
+      },
+    });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this._toastTimer !== null) {
+      clearTimeout(this._toastTimer);
+      this._toastTimer = null;
+    }
+  }
+
+  setConfig(config: UnitSettingsCardConfig): void {
+    const prev = this._config;
+    this._config = config || {};
+    const targetChanged = prev.unit !== this._config.unit || prev.entity !== this._config.entity;
+    if (targetChanged) {
+      this._drafts = {};
+      this._applied = {};
+      this._actionError = null;
+      this._extUserToggled = false;
+      this._extExpanded = false;
+    }
+    this._ctrl.resetForConfig(targetChanged);
+  }
+
+  set hass(hass: HomeAssistant | null | undefined) {
+    this._ctrl.setHass(hass);
+  }
+
+  get hass(): HomeAssistant | null {
+    return this._ctrl.hass;
+  }
+
+  getCardSize(): number {
+    return 5;
+  }
+
+  getGridOptions(): Record<string, unknown> {
+    return { ...cardMeta("meltem-unit-settings-card").gridOptions };
+  }
+
+  private _lang(): string {
+    return resolveCardLang(this._ctrl.hass, this._config.language);
+  }
+
+  private _t(
+    key: UnitSettingsCardI18nKey,
+    params?: Readonly<Record<string, string | number>>,
+  ): string {
+    return tCard(UNIT_SETTINGS_CARD_I18N, this._lang(), key, this._ctrl.data?.labels, params);
+  }
+
+  private _common(key: CommonUiI18nKey): string {
+    return tCard(COMMON_UI_I18N, this._lang(), key);
+  }
+
+  private _fieldLabel(key: string): string {
+    const labelKey = _FIELD_LABEL_MAP[key];
+    return labelKey ? this._t(labelKey) : key;
+  }
+
+  private _computeWatchKey(): string {
+    const states = this._ctrl.hass?.states;
+    const data = this._ctrl.data;
+    if (!states || !data?.found) return "";
+    const ids = [...data.humidity_settings, ...data.co2_settings, ...data.external_input_settings]
+      .map((f) => f.entity_id)
+      .filter((id): id is string => Boolean(id));
+    return ids.map((id) => states[id]?.state ?? "").join("|");
+  }
+
+  private _showToast(msg: string): void {
+    if (this._toastTimer !== null) {
+      clearTimeout(this._toastTimer);
+    }
+    this._toast = msg;
+    this._toastTimer = setTimeout(() => {
+      this._toast = null;
+      this._toastTimer = null;
+    }, 3500);
+    unrefTimer(this._toastTimer);
+  }
+
+  private _setDraft(field: SettingFieldPayload, nextValue: number): void {
+    this._actionError = null;
+    const nextDrafts = { ...this._drafts };
+    if (nextValue === field.value) {
+      delete nextDrafts[field.key];
+    } else {
+      nextDrafts[field.key] = nextValue;
+    }
+    this._drafts = nextDrafts;
+  }
+
+  private _onStep(field: SettingFieldPayload, direction: -1 | 1): void {
+    const current = effectiveSettingValue(field, this._drafts, this._applied);
+    const next = stepSettingValue(field, current, direction);
+    this._setDraft(field, next);
+  }
+
+  private _onNumberInput(field: SettingFieldPayload, ev: Event): void {
+    const raw = (ev.target as HTMLInputElement | null)?.value ?? "";
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || raw.trim() === "") return;
+    this._setDraft(field, normalizeSettingInput(field, parsed));
+  }
+
+  private _discardChanges(): void {
+    this._drafts = {};
+    this._actionError = null;
+  }
+
+  private _toggleExternalInput(): void {
+    this._extUserToggled = true;
+    this._extExpanded = !this._extExpanded;
+  }
+
+  private async _saveChanges(): Promise<void> {
+    const hass = this._ctrl.hass;
+    const data = this._ctrl.data;
+    if (!hass || !data?.found || this._saving) return;
+
+    const issues = validateSettingDrafts(data, this._drafts, this._applied);
+    if (issues.length > 0) return;
+
+    const writes = buildOrderedSettingWrites(data, this._drafts);
+    if (writes.length === 0) return;
+
+    this._saving = true;
+    this._saveDone = 0;
+    this._saveTotal = writes.length;
+    this._actionError = null;
+
+    let completed = 0;
+    try {
+      for (const write of writes) {
+        await callHaService(hass, "number", "set_value", {
+          entity_id: write.entity_id,
+          value: write.value,
+        });
+        completed += 1;
+        this._saveDone = completed;
+        const remaining = { ...this._drafts };
+        delete remaining[write.key];
+        this._drafts = remaining;
+        this._applied = { ...this._applied, [write.key]: write.value };
+      }
+      this._showToast(this._t("toast_saved", { count: completed }));
+    } catch (err) {
+      this._actionError = extractHaErrorMessage(err);
+    } finally {
+      this._saving = false;
+    }
+  }
+
+  private _formatIssue(issue: SettingValidationIssue): string {
+    if (issue.kind === "min_exceeds_max") {
+      const curve =
+        issue.curve === "co2" ? this._t("co2_curve_title") : this._t("humidity_curve_title");
+      return this._t("validation_min_exceeds_max", {
+        curve,
+        min: issue.min,
+        max: issue.max,
+      });
+    }
+    return this._t("validation_out_of_range", {
+      field: this._fieldLabel(issue.fieldKey ?? ""),
+      min: issue.min,
+      max: issue.max,
+      unit: issue.unit,
+    });
+  }
+
+  private _renderWriteTag(
+    status: WriteStatusKind | null,
+    detail: string | null,
+  ): TemplateResult | typeof nothing {
+    if (!status || status === "superseded") return nothing;
+    if (status === "confirmed") {
+      return html`
+        <span class="us-write-tag is-confirmed" title=${this._common("confirmed")}>
+          <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
+        </span>
+      `;
+    }
+    if (status === "pending") {
+      return html`
+        <span class="us-write-tag is-pending" title=${this._common("pending")}>
+          <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+        </span>
+      `;
+    }
+    const isErr = status === "failed";
+    return html`
+      <span
+        class="us-write-tag ${isErr ? "is-error" : "is-warn"}"
+        title=${detail || this._common(status)}
+      >
+        <ha-icon
+          icon=${isErr ? "mdi:alert-circle-outline" : "mdi:alert-outline"}
+          aria-hidden="true"
+        ></ha-icon>
+      </span>
+    `;
+  }
+
+  private _renderFieldControl(
+    field: SettingFieldPayload,
+    maxAirflow: number,
+    invalidKeys: ReadonlySet<string>,
+    disabled: boolean,
+  ): TemplateResult {
+    const val = effectiveSettingValue(field, this._drafts, this._applied);
+    const dirty = field.key in this._drafts && this._drafts[field.key] !== field.value;
+    const isInvalid = invalidKeys.has(field.key);
+    const label = this._fieldLabel(field.key);
+    const isDisabled = disabled || !field.enabled || !field.entity_id || this._saving;
+    const approxM3h = _PERCENT_AIRFLOW_KEYS.has(field.key)
+      ? percentToApproxAirflow(val, maxAirflow)
+      : null;
+
+    return html`
+      <div class="us-field ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""}">
+        <div class="us-field-head">
+          <span class="us-field-label" title=${label}>${label}</span>
+          ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
+        </div>
+        <div class="us-stepper">
+          <button
+            type="button"
+            class="us-step-btn"
+            aria-label=${this._t("decrease_value", { field: label })}
+            ?disabled=${isDisabled || (val !== null && val <= field.min_value)}
+            @click=${() => this._onStep(field, -1)}
+          >
+            <ha-icon icon="mdi:minus" aria-hidden="true"></ha-icon>
+          </button>
+          <div class="us-num-wrap">
+            <input
+              type="number"
+              class="us-num-input"
+              aria-label=${label}
+              min=${field.min_value}
+              max=${field.max_value}
+              step=${field.step}
+              .value=${val !== null ? String(val) : ""}
+              placeholder="—"
+              ?disabled=${isDisabled}
+              @change=${(ev: Event) => this._onNumberInput(field, ev)}
+            />
+          </div>
+          <button
+            type="button"
+            class="us-step-btn"
+            aria-label=${this._t("increase_value", { field: label })}
+            ?disabled=${isDisabled || (val !== null && val >= field.max_value)}
+            @click=${() => this._onStep(field, 1)}
+          >
+            <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
+          </button>
+        </div>
+        <div class="us-field-foot">
+          <span>
+            ${approxM3h !== null ? this._t("level_m3h_hint", { m3h: approxM3h }) : `${field.min_value}–${field.max_value} ${field.unit}`}
+          </span>
+          ${this._renderWriteTag(field.write_status, field.write_status_detail)}
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderCurveSection(
+    kind: "humidity" | "co2",
+    fields: readonly SettingFieldPayload[],
+    liveValue: number | null,
+    data: UnitSettingsPayload,
+    invalidKeys: ReadonlySet<string>,
+  ): TemplateResult {
+    const lang = this._lang();
+    const isCo2 = kind === "co2";
+    const accent = isCo2 ? "#8b5cf6" : "#0288d1";
+    const gradId = `${this._uid}-${kind}-grad`;
+    const startField = fields[0];
+    const minField = fields[1];
+    const maxField = fields[2];
+
+    const startVal = startField
+      ? effectiveSettingValue(startField, this._drafts, this._applied)
+      : null;
+    const minVal = minField ? effectiveSettingValue(minField, this._drafts, this._applied) : null;
+    const maxVal = maxField ? effectiveSettingValue(maxField, this._drafts, this._applied) : null;
+    const geom = buildControlCurveGeometry(kind, startVal, minVal, maxVal, liveValue);
+
+    const liveBadgeText =
+      liveValue !== null
+        ? this._t("curve_live_badge", {
+            value: isCo2 ? `${Math.round(liveValue)} ppm` : formatPercent(liveValue, 0, lang),
+          })
+        : "";
+    const ariaLabel = this._t(isCo2 ? "curve_aria_co2" : "curve_aria_humidity", {
+      start: startVal ?? "—",
+      min: minVal ?? "—",
+      max: maxVal ?? "—",
+    });
+    const startText = startVal !== null ? (isCo2 ? `${startVal} ppm` : `${startVal}%`) : "—";
+
+    return html`
+      <div class="us-section" style="--us-accent:${accent}">
+        <div class="us-section-head">
+          <span class="us-section-title">
+            <ha-icon
+              icon=${isCo2 ? "mdi:molecule-co2" : "mdi:water-percent"}
+              aria-hidden="true"
+            ></ha-icon>
+            <span>${this._t(isCo2 ? "co2_curve_title" : "humidity_curve_title")}</span>
+          </span>
+          ${
+            liveBadgeText
+              ? html`
+                  <span class="mv-chip ${geom.liveActive ? "is-warn" : "is-info"}">
+                    ${liveBadgeText}
+                  </span>
+                `
+              : nothing
+          }
+        </div>
+
+        <div class="us-curve-wrap">
+          <svg
+            class="us-curve-svg"
+            viewBox="0 0 ${geom.width} ${geom.height}"
+            role="img"
+            aria-label=${ariaLabel}
+          >
+            <defs>
+              <linearGradient id=${gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color=${accent} stop-opacity="0.24" />
+                <stop offset="100%" stop-color=${accent} stop-opacity="0.02" />
+              </linearGradient>
+            </defs>
+
+            ${[0, 50, 100].map((pct) => {
+              const y =
+                geom.padTop + (1 - pct / 100) * (geom.height - geom.padTop - geom.padBottom);
+              return svg`
+                <line
+                  x1=${geom.padLeft}
+                  x2=${geom.width - geom.padRight}
+                  y1=${y.toFixed(1)}
+                  y2=${y.toFixed(1)}
+                  stroke="var(--divider-color, rgba(127, 127, 127, 0.24))"
+                  stroke-width="1"
+                />
+                <text class="us-svg-label" x=${geom.padLeft - 4} y=${(y + 3).toFixed(1)} text-anchor="end">
+                  ${pct}%
+                </text>
+              `;
+            })}
+
+            <path d=${geom.areaPath} fill="url(#${gradId})" />
+
+            <line
+              x1=${geom.xStart.toFixed(1)}
+              x2=${geom.xStart.toFixed(1)}
+              y1=${geom.padTop}
+              y2=${geom.height - geom.padBottom}
+              stroke=${accent}
+              stroke-width="1.2"
+              stroke-dasharray="3 3"
+              opacity="0.7"
+            />
+
+            <path
+              d=${geom.linePath}
+              fill="none"
+              stroke=${accent}
+              stroke-width="2.5"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
+
+            <text
+              class="us-svg-trigger"
+              x=${geom.xStart.toFixed(1)}
+              y=${geom.height - 6}
+              text-anchor="middle"
+            >
+              ${startText}
+            </text>
+
+            ${
+              geom.liveX !== null && geom.liveY !== null
+                ? svg`
+                    <line
+                      x1=${geom.liveX.toFixed(1)}
+                      x2=${geom.liveX.toFixed(1)}
+                      y1=${geom.padTop}
+                      y2=${geom.height - geom.padBottom}
+                      stroke="var(--warning-color, #f59e0b)"
+                      stroke-width="1.5"
+                      opacity="0.85"
+                    />
+                    <circle
+                      cx=${geom.liveX.toFixed(1)}
+                      cy=${geom.liveY.toFixed(1)}
+                      r="4.5"
+                      fill="var(--warning-color, #f59e0b)"
+                      stroke="var(--ha-card-background, #fff)"
+                      stroke-width="1.8"
+                    />
+                  `
+                : nothing
+            }
+          </svg>
+        </div>
+
+        <div class="us-fields-grid">
+          ${fields.map((field) =>
+            this._renderFieldControl(
+              field,
+              data.max_airflow,
+              invalidKeys,
+              !data.available || !data.control_settings_available,
+            ),
+          )}
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderExternalInputSection(
+    data: UnitSettingsPayload,
+    invalidKeys: ReadonlySet<string>,
+  ): TemplateResult {
+    const enabledFields = data.external_input_settings.filter((f) => f.enabled);
+    const hasDisabledSome = enabledFields.length < data.external_input_settings.length;
+    const allWaiting = data.external_input_enabled && enabledFields.every((f) => f.value === null);
+
+    return html`
+      <div class="us-section">
+        <button
+          type="button"
+          class="us-disclosure-btn"
+          aria-expanded=${this._extExpanded ? "true" : "false"}
+          @click=${this._toggleExternalInput}
+        >
+          <span class="us-disclosure-left">
+            <ha-icon icon="mdi:electric-switch" aria-hidden="true"></ha-icon>
+            <span>${this._t("external_input_title")}</span>
+          </span>
+          <span class="us-disclosure-right">
+            <span class="mv-chip ${data.external_input_enabled ? "is-info" : ""}">
+              ${this._t(
+                data.external_input_enabled
+                  ? "external_input_badge_enabled"
+                  : "external_input_badge_optional",
+              )}
+            </span>
+            <ha-icon
+              icon=${this._extExpanded ? "mdi:chevron-up" : "mdi:chevron-down"}
+              aria-hidden="true"
+            ></ha-icon>
+          </span>
+        </button>
+
+        ${
+          this._extExpanded
+            ? html`
+                <div class="us-disclosure-body">
+                  ${
+                    data.external_input_enabled
+                      ? html`
+                          ${
+                            allWaiting
+                              ? html`
+                                  <div class="mv-empty-state">
+                                    <ha-icon icon="mdi:clock-outline" aria-hidden="true"></ha-icon>
+                                    <span>${this._t("external_input_waiting")}</span>
+                                  </div>
+                                `
+                              : nothing
+                          }
+                          <div class="us-fields-grid">
+                            ${enabledFields.map((field) =>
+                              this._renderFieldControl(
+                                field,
+                                data.max_airflow,
+                                invalidKeys,
+                                !data.available,
+                              ),
+                            )}
+                          </div>
+                          ${
+                            hasDisabledSome && data.device_url
+                              ? html`
+                                  <div class="us-optin-box">
+                                    <span class="us-optin-text">
+                                      ${this._t("external_input_partial_hint")}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      class="mv-btn-secondary"
+                                      @click=${() => navigateToLovelacePath(data.device_url ?? undefined)}
+                                    >
+                                      <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                                      <span>${this._t("open_device_settings")}</span>
+                                    </button>
+                                  </div>
+                                `
+                              : nothing
+                          }
+                        `
+                      : html`
+                          <div class="us-optin-box">
+                            <span class="us-optin-text">
+                              ${this._t("external_input_disabled_hint")}
+                            </span>
+                            ${
+                              data.device_url
+                                ? html`
+                                    <button
+                                      type="button"
+                                      class="mv-btn-secondary"
+                                      @click=${() =>
+                                        navigateToLovelacePath(data.device_url ?? undefined)}
+                                    >
+                                      <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                                      <span>${this._t("open_device_settings")}</span>
+                                    </button>
+                                  `
+                                : nothing
+                            }
+                          </div>
+                        `
+                  }
+                </div>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  override render(): TemplateResult {
+    const data = this._ctrl.data;
+    const loading = this._ctrl.loading;
+    const err = this._ctrl.error;
+
+    if (loading && !data) {
+      return html`
+        <ha-card>
+          <div class="mv-skeleton" aria-busy="true">
+            <div class="mv-skel-box" style="width:52%"></div>
+            <div class="mv-skel-box" style="height:104px"></div>
+            <div class="mv-skel-box" style="height:64px"></div>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    if (err && !data) {
+      return html`
+        <ha-card>
+          <div class="mv-error-box" role="alert">
+            <span class="mv-error-msg">
+              <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
+              <span>${err}</span>
+            </span>
+            <button type="button" class="mv-retry-btn" @click=${this._ctrl.retry}>
+              <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+              <span>${this._common("retry")}</span>
+            </button>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    if (!data?.found) {
+      return html`
+        <ha-card>
+          <div class="mv-empty-state">
+            <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+            <span>${this._common("unit_not_found")}</span>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    const dirtyKeys = computeDirtyKeys(data, this._drafts);
+    const issues = validateSettingDrafts(data, this._drafts, this._applied);
+    const invalidKeys = new Set<string>();
+    for (const issue of issues) {
+      if (issue.fieldKey) invalidKeys.add(issue.fieldKey);
+      if (issue.kind === "min_exceeds_max" && issue.curve) {
+        invalidKeys.add(`${issue.curve}_min_level`);
+        invalidKeys.add(`${issue.curve}_max_level`);
+      }
+    }
+
+    const hasCurves = data.supports_humidity_control || data.supports_co2_control;
+
+    return html`
+      <ha-card>
+        ${
+          this._config.show_header !== false
+            ? html`
+                <div class="mv-card-header">
+                  <span class="mv-card-title">
+                    <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+                    <span>${this._t("title")}</span>
+                  </span>
+                  <span class="mv-chip">${data.profile_label || data.name}</span>
+                </div>
+              `
+            : nothing
+        }
+
+        <div class="mv-stack">
+          ${
+            hasCurves && (!data.available || !data.control_settings_available)
+              ? html`
+                  <div class="mv-alert-stack" role="status" aria-live="polite">
+                    <div class="mv-alert-row sev-warning">
+                      <ha-icon
+                        class="mv-alert-row-icon"
+                        icon="mdi:clock-alert-outline"
+                        aria-hidden="true"
+                      ></ha-icon>
+                      <div class="mv-alert-row-text">
+                        <span class="mv-alert-row-title">${this._t("control_unavailable")}</span>
+                      </div>
+                    </div>
+                  </div>
+                `
+              : nothing
+          }
+
+          ${
+            issues.length > 0
+              ? html`
+                  <div class="mv-alert-stack" role="alert">
+                    ${issues.map(
+                      (issue) => html`
+                        <div class="mv-alert-row sev-error">
+                          <ha-icon
+                            class="mv-alert-row-icon"
+                            icon="mdi:alert-circle-outline"
+                            aria-hidden="true"
+                          ></ha-icon>
+                          <div class="mv-alert-row-text">
+                            <span class="mv-alert-row-title">${this._formatIssue(issue)}</span>
+                          </div>
+                        </div>
+                      `,
+                    )}
+                  </div>
+                `
+              : nothing
+          }
+
+          ${
+            this._actionError
+              ? html`
+                  <div class="mv-error-box" role="alert">
+                    <span class="mv-error-msg">
+                      <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
+                      <span>${this._actionError}</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="mv-retry-btn"
+                      ?disabled=${this._saving || dirtyKeys.length === 0 || issues.length > 0}
+                      @click=${() => void this._saveChanges()}
+                    >
+                      <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+                      <span>${this._common("retry")}</span>
+                    </button>
+                  </div>
+                `
+              : nothing
+          }
+
+          ${
+            this._toast
+              ? html`
+                  <div class="us-toast" role="status" aria-live="polite">
+                    <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
+                    <span>${this._toast}</span>
+                  </div>
+                `
+              : nothing
+          }
+
+          ${
+            !hasCurves
+              ? html`
+                  <div class="mv-empty-state">
+                    <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
+                    <span>${this._t("unsupported_curves")}</span>
+                  </div>
+                `
+              : nothing
+          }
+
+          ${
+            data.supports_humidity_control
+              ? this._renderCurveSection(
+                  "humidity",
+                  data.humidity_settings,
+                  data.humidity_extract_air,
+                  data,
+                  invalidKeys,
+                )
+              : nothing
+          }
+
+          ${
+            data.supports_co2_control
+              ? this._renderCurveSection(
+                  "co2",
+                  data.co2_settings,
+                  data.co2_extract_air,
+                  data,
+                  invalidKeys,
+                )
+              : nothing
+          }
+
+          ${this._renderExternalInputSection(data, invalidKeys)}
+
+          ${
+            dirtyKeys.length > 0 || this._saving
+              ? html`
+                  <div class="mv-confirm-bar ${issues.length > 0 ? "is-danger" : ""}" role="region">
+                    <span class="us-save-summary">
+                      ${
+                        this._saving
+                          ? this._t("saving_progress", {
+                              done: this._saveDone,
+                              total: this._saveTotal,
+                            })
+                          : this._t("unsaved_changes", { count: dirtyKeys.length })
+                      }
+                    </span>
+                    <span class="mv-confirm-actions">
+                      <button
+                        type="button"
+                        class="mv-btn-secondary"
+                        ?disabled=${this._saving}
+                        @click=${this._discardChanges}
+                      >
+                        ${this._t("discard")}
+                      </button>
+                      <button
+                        type="button"
+                        class="mv-btn-tonal"
+                        ?disabled=${this._saving || issues.length > 0}
+                        @click=${() => void this._saveChanges()}
+                      >
+                        <ha-icon icon="mdi:content-save-outline" aria-hidden="true"></ha-icon>
+                        <span>${this._t("save_changes")}</span>
+                      </button>
+                    </span>
+                  </div>
+                `
+              : nothing
+          }
+        </div>
+      </ha-card>
+    `;
+  }
+}

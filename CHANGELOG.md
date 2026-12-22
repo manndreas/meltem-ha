@@ -31,6 +31,17 @@
     flow-proportional animation (respecting `prefers-reduced-motion`), central
     HRV efficiency badge with `calculation_status` tooltip, `ΔT` temperature
     gain, dehumidification margin (`g/m³`), and opt-in thermal `W`/`kWh` KPIs.
+  - **`custom:meltem-climate-chart-card`** & **Climate & HRV** dashboard tab:
+    interactive `6h`/`24h` (`history`) and `7d` (`recorder` statistics) SVG
+    trend charts for room or whole-house airflow, HRV temperatures (with shaded
+    `ΔT` gain), CO₂, humidity (with dashed configured starting-point lines), and
+    HRV efficiency, plus peak-preserving downsampling, unit switching, and
+    pointer/keyboard scrubbing.
+  - **`custom:meltem-unit-settings-card`** in room detail subviews: visual
+    humidity and CO₂ sensor-control curves with live measured markers, instant
+    `min ≤ max` validation, batched Modbus-safe sequential saving, and a
+    collapsible strictly opt-in **230 V external input** section, paired with a
+    native 24-hour room `logbook` card.
 - **Airflow coupling switch:** Added a per-unit **Link supply and extract air**
   switch (off by default for backwards compatibility, restored across restarts).
   When enabled, adjusting or toggling either **Supply air** or **Extract air**

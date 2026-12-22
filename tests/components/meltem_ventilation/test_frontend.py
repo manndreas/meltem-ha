@@ -30,24 +30,31 @@ from custom_components.meltem_ventilation.frontend import (
     async_notify_frontend_update,
     async_setup_frontend,
     async_sync_sidebar_dashboard,
+    build_climate_history_meta_response,
     build_cross_ventilation_response,
     build_dashboard_config,
     build_house_overview_response,
     build_room_overview_response,
     build_section_config,
+    build_unit_settings_response,
     build_view_config,
 )
 from custom_components.meltem_ventilation.frontend.const import (
+    CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
     DASHBOARD_URL_PATH,
     FRONTEND_STATIC_URL,
+    WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_UNIT_SETTINGS,
 )
 from custom_components.meltem_ventilation.frontend.panel import (
     _read_manifest_version,
@@ -592,18 +599,34 @@ class TestSubscriptionsAndWebSockets:
         assert full_dash["views"][1]["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-cross-ventilation-card"
         )
-        assert len(full_dash["views"]) == 5  # overview + cross-ventilation + 3 room subviews
+        assert full_dash["views"][1]["sections"][1]["cards"][0]["type"] == (
+            "custom:meltem-climate-chart-card"
+        )
+        assert full_dash["views"][2]["path"] == CLIMATE_VIEW_PATH
+        assert full_dash["views"][2]["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-climate-chart-card"
+        )
+        assert len(full_dash["views"]) == 6  # overview + cross-vent + climate + 3 room subviews
         room_view = build_view_config(hass, view="room", unit="slave_2")
         assert room_view["subview"] is True
         assert room_view["path"] == "room-slave-2"
         assert room_view["sections"][0]["cards"][0]["type"] == "custom:meltem-room-card"
         assert room_view["sections"][0]["cards"][0]["layout"] == "full"
+        assert room_view["sections"][0]["cards"][1]["type"] == "custom:meltem-unit-settings-card"
         assert room_view["sections"][1]["cards"][0]["type"] == "custom:meltem-heat-recovery-card"
+        assert room_view["sections"][1]["cards"][1]["type"] == "custom:meltem-climate-chart-card"
+        assert room_view["sections"][1]["cards"][2]["type"] == "logbook"
         plain_room_view = build_view_config(hass, view="room", unit="slave_4")
-        assert plain_room_view["sections"][0]["cards"][0]["type"] == "custom:meltem-room-card"
+        assert [c["type"] for c in plain_room_view["sections"][0]["cards"]] == [
+            "custom:meltem-room-card"
+        ]
+        assert plain_room_view["sections"][1]["cards"][0]["type"] == (
+            "custom:meltem-climate-chart-card"
+        )
         assert build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH)["path"] == (
             CROSS_VENTILATION_VIEW_PATH
         )
+        assert build_view_config(hass, view=CLIMATE_VIEW_PATH)["path"] == CLIMATE_VIEW_PATH
         assert build_view_config(hass, view="overview")["path"] == "overview"
         assert build_section_config(hass, section="cross_ventilation")["cards"][0]["type"] == (
             "custom:meltem-cross-ventilation-card"
@@ -614,6 +637,19 @@ class TestSubscriptionsAndWebSockets:
         assert build_section_config(hass, section="hrv", unit="nope")["cards"][0]["type"] == (
             "markdown"
         )
+        assert build_section_config(hass, section="climate_chart", unit="slave_2")["cards"][0][
+            "type"
+        ] == ("custom:meltem-climate-chart-card")
+        assert build_section_config(hass, section="climate_chart")["cards"][0]["scope"] == "house"
+        assert build_section_config(hass, section="climate_chart", unit="nope")["cards"][0][
+            "type"
+        ] == ("markdown")
+        assert build_section_config(hass, section="unit_settings", unit="slave_2")["cards"][0][
+            "type"
+        ] == ("custom:meltem-unit-settings-card")
+        assert build_section_config(hass, section="unit_settings", unit="nope")["cards"][0][
+            "type"
+        ] == ("markdown")
         assert build_section_config(hass, section="room", unit="slave_2")["cards"][0]["type"] == (
             "custom:meltem-room-card"
         )
@@ -635,6 +671,10 @@ class TestSubscriptionsAndWebSockets:
             WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
             WS_TYPE_CROSS_VENTILATION,
             WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+            WS_TYPE_CLIMATE_HISTORY_META,
+            WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+            WS_TYPE_UNIT_SETTINGS,
+            WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
         ):
             assert cmd in ws_handlers
 
@@ -959,6 +999,222 @@ class TestSubscriptionsAndWebSockets:
         assert _distribute_airflow(100, [97, 97, 97]) == [34, 33, 33]
         assert _distribute_airflow(195, [97, 100]) == [97, 98]
         assert _distribute_airflow(101, [97, 100, 100]) == [33, 34, 34]
+
+    async def test_phase4_climate_chart_and_unit_settings(self, hass: HomeAssistant) -> None:
+        from homeassistant.util import dt as dt_util
+
+        # Unloaded integration returns calm found=False payloads without touching Modbus.
+        assert build_climate_history_meta_response(hass)["found"] is False
+        assert build_climate_history_meta_response(hass, scope="house")["scope"] == "house"
+        assert build_unit_settings_response(hass)["found"] is False
+        assert build_view_config(hass, view=CLIMATE_VIEW_PATH)["sections"][0]["cards"][0][
+            "type"
+        ] == ("markdown")
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+
+        living_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=35,
+            outdoor_air_temperature=4.5,
+            extract_air_temperature=21.5,
+            supply_air_temperature=19.5,
+            exhaust_temperature=6.7,
+            humidity_extract_air=54,
+            humidity_supply_air=40,
+            co2_extract_air=860,
+            humidity_starting_point=60,
+            humidity_min_level=20,
+            humidity_max_level=70,
+            co2_starting_point=800,
+            co2_min_level=20,
+            co2_max_level=80,
+        )
+        for grp in ("flow", "temperature", "air_quality", "control_settings"):
+            living_state = living_state.with_read_health(grp, fresh)
+        bath_state = RoomState(supply_air_flow=30, extract_air_flow=30).with_read_health(
+            "flow", fresh
+        )
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": living_state, "slave_3": bath_state},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        living_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        bath_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_3"), entry.entry_id)
+        assert living_dev is not None and bath_dev is not None
+
+        for key in (
+            "supply_air_flow",
+            "extract_air_flow",
+            "supply_air_temperature",
+            "outdoor_air_temperature",
+            "co2_extract_air",
+            "humidity_extract_air",
+            "heat_recovery_efficiency",
+        ):
+            ent_reg.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=living_dev.id,
+            )
+        for key in (
+            "humidity_starting_point",
+            "humidity_min_level",
+            "humidity_max_level",
+            "co2_starting_point",
+            "co2_min_level",
+            "co2_max_level",
+        ):
+            ent_reg.async_get_or_create(
+                "number",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=living_dev.id,
+            )
+
+        # Multi-unit default chart scope resolves to house with complete live totals.
+        house_meta = build_climate_history_meta_response(hass, language="de")
+        assert house_meta["found"] is True
+        assert house_meta["scope"] == "house"
+        assert house_meta["live"]["supply_air_flow"] == 70.0
+        assert house_meta["live"]["extract_air_flow"] == 65.0
+        assert house_meta["live"]["airflow_balance"] == 5.0
+        assert "supply_air_flow" in house_meta["entities"]
+        assert len(house_meta["available_units"]) == 2
+
+        # Room scope resolves entity map, live readings, and thresholds.
+        room_meta = build_climate_history_meta_response(
+            hass, scope="room", unit="slave_2", language="en"
+        )
+        assert room_meta["found"] is True
+        assert room_meta["scope"] == "room"
+        assert room_meta["humidity_starting_point"] == 60
+        assert room_meta["co2_starting_point"] == 800
+        assert room_meta["live"]["co2_extract_air"] == 860.0
+        assert room_meta["live"]["heat_recovery_efficiency"] is not None
+        assert build_climate_history_meta_response(hass, scope="room", unit="missing")["found"] is (
+            False
+        )
+
+        # Unit settings payload surfaces curves, write confirmation, and strictly opt-in external input.
+        coord.write_confirmations.record_pending(
+            "slave_2", "control_setting:humidity_starting_point", 60, baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2", "control_setting:humidity_starting_point", "confirmed", actual_value=60
+        )
+        coord._optional_reads.store_external_input_value("slave_2", "external_input_level", 70)  # noqa: SLF001
+
+        settings_default = build_unit_settings_response(hass, unit="slave_2", language="en")
+        assert settings_default["found"] is True
+        assert settings_default["supports_humidity_control"] is True
+        assert settings_default["supports_co2_control"] is True
+        assert settings_default["device_url"] == f"/config/devices/device/{living_dev.id}"
+        assert settings_default["humidity_settings"][0]["value"] == 60
+        assert settings_default["humidity_settings"][0]["write_status"] == "confirmed"
+        # External input stays strictly opt-in (disabled -> value hidden even if cached).
+        assert settings_default["external_input_enabled"] is False
+        assert settings_default["external_input_settings"][0]["value"] is None
+
+        # Enabling one external input entity on plain unit exposes it & adds settings card to room subview.
+        ent_reg.async_get_or_create(
+            "number",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_slave_3_external_input_level",
+            config_entry=entry,
+            device_id=bath_dev.id,
+        )
+        coord.set_external_input_enabled("slave_3", "external_input_level", True)
+        coord._optional_reads.store_external_input_value("slave_3", "external_input_level", 60)  # noqa: SLF001
+        coord.write_confirmations.record_pending(
+            "slave_3", "external_input:external_input_level", 60, baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_3", "external_input:external_input_level", "failed", error="bus busy"
+        )
+        bath_settings = build_unit_settings_response(hass, unit="slave_3", language="en")
+        assert bath_settings["supports_humidity_control"] is False
+        assert bath_settings["external_input_enabled"] is True
+        assert bath_settings["external_input_settings"][0]["value"] == 60
+        assert bath_settings["external_input_settings"][0]["write_status"] == "failed"
+        assert bath_settings["external_input_settings"][0]["write_status_detail"] == "bus busy"
+
+        bath_subview = build_view_config(hass, view="room", unit="slave_3")
+        assert [c["type"] for c in bath_subview["sections"][0]["cards"]] == [
+            "custom:meltem-room-card",
+            "custom:meltem-unit-settings-card",
+        ]
+
+        # Single climate-capable unit builds 2-column HRV + Climate Chart view.
+        one_climate_view = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert one_climate_view["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-heat-recovery-card"
+        )
+        assert one_climate_view["sections"][1]["cards"][0]["type"] == (
+            "custom:meltem-climate-chart-card"
+        )
+
+        # Plain-only coordinator still builds a clean Climate view with house/room airflow chart.
+        coord.rooms = [bath]
+        coord._rooms_by_key = {bath.key: bath}  # noqa: SLF001
+        plain_climate = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert plain_climate["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-climate-chart-card"
+        )
+        assert plain_climate["sections"][0]["cards"][0]["scope"] == "room"
+        # Single-unit default climate_history_meta resolves to that room directly.
+        assert build_climate_history_meta_response(hass)["scope"] == "room"
+        # Missing flow marks house totals incomplete (None).
+        coord.rooms = [living, bath]
+        coord._rooms_by_key = {living.key: living, bath.key: bath}  # noqa: SLF001
+        coord.data["slave_3"] = RoomState()
+        assert (
+            build_climate_history_meta_response(hass, scope="house")["live"]["supply_air_flow"]
+            is None
+        )
+
+        # Exercise Phase 4 WS commands + subscriptions.
+        register_ws_commands(hass)
+        ws_handlers = hass.data["websocket_api"]
+        conn = _FakeWsConnection()
+        ws_handlers[WS_TYPE_CLIMATE_HISTORY_META][0](
+            hass,
+            conn,
+            {"id": 11, "type": WS_TYPE_CLIMATE_HISTORY_META, "scope": "room", "unit": "slave_2"},
+        )
+        assert conn.results[-1][1]["unit_key"] == "slave_2"
+        ws_handlers[WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META][0](
+            hass,
+            conn,
+            {"id": 12, "type": WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META, "scope": "house"},
+        )
+        assert 12 in conn.subscriptions
+        conn.subscriptions[12]()
+
+        ws_handlers[WS_TYPE_UNIT_SETTINGS][0](
+            hass,
+            conn,
+            {"id": 13, "type": WS_TYPE_UNIT_SETTINGS, "unit": "slave_2"},
+        )
+        assert conn.results[-1][1]["unit_key"] == "slave_2"
+        ws_handlers[WS_TYPE_SUBSCRIBE_UNIT_SETTINGS][0](
+            hass,
+            conn,
+            {"id": 14, "type": WS_TYPE_SUBSCRIBE_UNIT_SETTINGS, "unit": "slave_2"},
+        )
+        assert 14 in conn.subscriptions
+        conn.subscriptions[14]()
 
 
 class TestFrontendCodegenTools:

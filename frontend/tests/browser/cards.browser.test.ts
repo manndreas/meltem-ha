@@ -1,14 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 
+import { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
 import { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
+import { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type {
+  ClimateHistoryMetaPayload,
   CrossVentilationPayload,
   HouseOverviewPayload,
   RoomOverviewPayload,
+  UnitSettingsPayload,
 } from "../../src/generated/ws_types.ts";
 import { defineElementOnce } from "../../src/registry.ts";
 import type { HomeAssistant } from "../../src/types.ts";
@@ -17,6 +21,8 @@ defineElementOnce("mv-browser-room-card", MeltemRoomCard);
 defineElementOnce("mv-browser-house-card", MeltemHouseControlCard);
 defineElementOnce("mv-browser-cross-vent-card", MeltemCrossVentilationCard);
 defineElementOnce("mv-browser-hrv-card", MeltemHeatRecoveryCard);
+defineElementOnce("mv-browser-climate-chart-card", MeltemClimateChartCard);
+defineElementOnce("mv-browser-unit-settings-card", MeltemUnitSettingsCard);
 
 function applyTheme(dark: boolean): void {
   const root = document.documentElement;
@@ -382,6 +388,298 @@ describe("Meltem custom cards in real Chromium", () => {
       const svg = card.shadowRoot?.querySelector(".mv-hrv-svg") as SVGElement;
       const rect = svg.getBoundingClientRect();
       expect(rect.width).toBeGreaterThan(80);
+      expect(rect.height).toBeGreaterThan(40);
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      wrap.remove();
+    }
+  });
+
+  it("meltem-climate-chart-card renders SVG trends without overflow at 360px & 760px in Light and Dark", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const sampleChartMeta: ClimateHistoryMetaPayload = {
+      found: true,
+      language: "de",
+      server_now_utc: "2026-12-22T20:00:00Z",
+      entry_id: "e1",
+      scope: "room",
+      unit_key: "slave_2",
+      name: "Wohnzimmer",
+      profile: "ii_fc",
+      profile_label: "M-WRG-II (-FC)",
+      available: true,
+      supports_humidity: true,
+      supports_co2: true,
+      supports_hrv: true,
+      humidity_starting_point: 60,
+      co2_starting_point: 800,
+      entities: {
+        supply_air_flow: "sensor.living_supply_flow",
+        extract_air_flow: "sensor.living_extract_flow",
+        extract_air_temperature: "sensor.living_extract_temp",
+        supply_air_temperature: "sensor.living_supply_temp",
+        outdoor_air_temperature: "sensor.living_outdoor_temp",
+        co2_extract_air: "sensor.living_co2",
+        humidity_extract_air: "sensor.living_rh",
+        heat_recovery_efficiency: "sensor.living_hrv",
+      },
+      live: {
+        supply_air_flow: 40,
+        extract_air_flow: 40,
+        extract_air_temperature: 21.8,
+        supply_air_temperature: 19.6,
+        outdoor_air_temperature: 4.5,
+        co2_extract_air: 840,
+        humidity_extract_air: 54,
+        heat_recovery_efficiency: 87.3,
+      },
+      available_units: [
+        {
+          key: "slave_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          profile_label: "M-WRG-II (-FC)",
+          supports_humidity: true,
+          supports_co2: true,
+          supports_hrv: true,
+          available: true,
+        },
+        {
+          key: "slave_3",
+          name: "Bad",
+          profile: "s_plain",
+          profile_label: "M-WRG-S",
+          supports_humidity: false,
+          supports_co2: false,
+          supports_hrv: false,
+          available: true,
+        },
+      ],
+    };
+
+    for (const [width, dark] of [
+      [360, false],
+      [360, true],
+      [760, false],
+    ] as const) {
+      await page.viewport(width, 960);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-climate-chart-card",
+      ) as MeltemClimateChartCard;
+      card.setConfig({
+        unit: "slave_2",
+        default_metric: "temp",
+        show_unit_selector: true,
+        show_header: true,
+      });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async (msg: Record<string, unknown>) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") {
+            return sampleChartMeta;
+          }
+          const ids = (msg.entity_ids as string[]) ?? [];
+          const out: Record<string, unknown[]> = {};
+          for (const id of ids) {
+            const v = id.includes("outdoor") ? 4.5 : id.includes("supply") ? 19.6 : 21.8;
+            out[id] = [
+              { s: String(v - 1), lu: (nowMs - 7_200_000) / 1000 },
+              { s: String(v), lu: (nowMs - 1_800_000) / 1000 },
+            ];
+          }
+          return out;
+        }) as unknown as HomeAssistant["callWS"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
+      });
+      await card.updateComplete;
+
+      const svg = card.shadowRoot?.querySelector(".mc-plot-svg") as SVGElement;
+      const rect = svg.getBoundingClientRect();
+      expect(rect.width).toBeGreaterThan(120);
+      expect(rect.height).toBeGreaterThan(100);
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      wrap.remove();
+    }
+  });
+
+  it("meltem-unit-settings-card renders curves and save bar without overflow at 360px & 760px", async () => {
+    const sampleUnitSettings: UnitSettingsPayload = {
+      found: true,
+      language: "de",
+      server_now_utc: "2026-12-22T20:00:00Z",
+      entry_id: "e1",
+      unit_key: "slave_2",
+      device_id: "dev_2",
+      device_url: "/config/devices/device/dev_2",
+      name: "Wohnzimmer",
+      profile: "ii_fc",
+      profile_label: "M-WRG-II (-FC)",
+      max_airflow: 100,
+      available: true,
+      control_settings_available: true,
+      supports_humidity_control: true,
+      supports_co2_control: true,
+      humidity_extract_air: 64,
+      co2_extract_air: 890,
+      humidity_settings: [
+        {
+          key: "humidity_starting_point",
+          entity_id: "number.living_h_start",
+          enabled: true,
+          value: 60,
+          min_value: 40,
+          max_value: 80,
+          step: 1,
+          unit: "%",
+          write_status: "confirmed",
+          write_status_detail: null,
+        },
+        {
+          key: "humidity_min_level",
+          entity_id: "number.living_h_min",
+          enabled: true,
+          value: 20,
+          min_value: 0,
+          max_value: 100,
+          step: 10,
+          unit: "%",
+          write_status: null,
+          write_status_detail: null,
+        },
+        {
+          key: "humidity_max_level",
+          entity_id: "number.living_h_max",
+          enabled: true,
+          value: 70,
+          min_value: 10,
+          max_value: 100,
+          step: 10,
+          unit: "%",
+          write_status: null,
+          write_status_detail: null,
+        },
+      ],
+      co2_settings: [
+        {
+          key: "co2_starting_point",
+          entity_id: "number.living_c_start",
+          enabled: true,
+          value: 800,
+          min_value: 500,
+          max_value: 1200,
+          step: 1,
+          unit: "ppm",
+          write_status: null,
+          write_status_detail: null,
+        },
+        {
+          key: "co2_min_level",
+          entity_id: "number.living_c_min",
+          enabled: true,
+          value: 20,
+          min_value: 0,
+          max_value: 100,
+          step: 10,
+          unit: "%",
+          write_status: null,
+          write_status_detail: null,
+        },
+        {
+          key: "co2_max_level",
+          entity_id: "number.living_c_max",
+          enabled: true,
+          value: 80,
+          min_value: 10,
+          max_value: 100,
+          step: 10,
+          unit: "%",
+          write_status: null,
+          write_status_detail: null,
+        },
+      ],
+      external_input_enabled: false,
+      external_input_settings: [
+        {
+          key: "external_input_level",
+          entity_id: null,
+          enabled: false,
+          value: null,
+          min_value: 10,
+          max_value: 100,
+          step: 10,
+          unit: "%",
+          write_status: null,
+          write_status_detail: null,
+        },
+        {
+          key: "external_input_on_delay",
+          entity_id: null,
+          enabled: false,
+          value: null,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+          write_status: null,
+          write_status_detail: null,
+        },
+        {
+          key: "external_input_run_on",
+          entity_id: null,
+          enabled: false,
+          value: null,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+          write_status: null,
+          write_status_detail: null,
+        },
+      ],
+    };
+
+    for (const [width, dark] of [
+      [360, false],
+      [360, true],
+      [760, false],
+    ] as const) {
+      await page.viewport(width, 960);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-unit-settings-card",
+      ) as MeltemUnitSettingsCard;
+      card.setConfig({ unit: "slave_2", show_header: true });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleUnitSettings) as unknown as HomeAssistant["callWS"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelectorAll(".us-curve-svg")).toHaveLength(2);
+      });
+      // Expand external input and trigger dirty save bar to verify zero overflow in worst-case state.
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".us-disclosure-btn")?.click();
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".us-step-btn")[1]?.click();
+      await card.updateComplete;
+
+      const svg = card.shadowRoot?.querySelector(".us-curve-svg") as SVGElement;
+      const rect = svg.getBoundingClientRect();
+      expect(rect.width).toBeGreaterThan(120);
       expect(rect.height).toBeGreaterThan(40);
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
