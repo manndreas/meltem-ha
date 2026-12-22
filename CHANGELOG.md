@@ -4,12 +4,23 @@
 
 ### Added
 
-- **Built-in Lovelace sidebar dashboard foundation:** Automatically registers a
-  live **Meltem** (`mdi:air-filter`) dashboard in the Home Assistant sidebar
-  (with a new **Dashboard settings** toggle under **Configure** that applies
-  immediately without reloading the Modbus connection), backed by typed
-  WebSocket push subscriptions and Lovelace `custom:meltem-ventilation`
-  dashboard, view, and section strategies.
+- **Built-in Lovelace sidebar dashboard & custom core cards:** Automatically
+  registers a live **Meltem** (`mdi:air-filter`) dashboard in the Home
+  Assistant sidebar (with a new **Dashboard settings** toggle under
+  **Configure** that applies immediately without reloading the Modbus
+  connection), backed by typed WebSocket push subscriptions, Lovelace
+  `custom:meltem-ventilation` dashboard/view/section strategies, and two
+  native-`m³/h` custom cards registered in the Home Assistant Card Picker:
+  - **`custom:meltem-room-card`** (`full` and `compact` layouts): coupled or
+    split native-`m³/h` sliders committing atomically via
+    `meltem_ventilation.set_airflow`, quick modes, intensive override,
+    capability-gated sensor control, honest write/readback status, alerts, and
+    clickable air-quality KPIs.
+  - **`custom:meltem-house-control-card`**: whole-house supply/extract totals,
+    centered bidirectional balance gauge, optional opt-in thermal recovery/loss
+    chips, active cross-ventilation banner with one-tap return to balanced
+    ventilation, collapsible house alerts, and whole-house presets with inline
+    confirmation for **All Off** plus an expandable custom `m³/h` slider.
 - **Airflow coupling switch:** Added a per-unit **Link supply and extract air**
   switch (off by default for backwards compatibility, restored across restarts).
   When enabled, adjusting or toggling either **Supply air** or **Extract air**

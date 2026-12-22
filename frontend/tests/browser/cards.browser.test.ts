@@ -1,0 +1,226 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+
+import { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
+import { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
+import type { HouseOverviewPayload, RoomOverviewPayload } from "../../src/generated/ws_types.ts";
+import { defineElementOnce } from "../../src/registry.ts";
+import type { HomeAssistant } from "../../src/types.ts";
+
+defineElementOnce("mv-browser-room-card", MeltemRoomCard);
+defineElementOnce("mv-browser-house-card", MeltemHouseControlCard);
+
+function applyTheme(dark: boolean): void {
+  const root = document.documentElement;
+  if (dark) {
+    root.style.setProperty("--ha-card-background", "#1c1f26");
+    root.style.setProperty("--card-background-color", "#1c1f26");
+    root.style.setProperty("--primary-text-color", "#eef2f6");
+    root.style.setProperty("--secondary-text-color", "#a0aab8");
+    root.style.setProperty("--divider-color", "rgba(255,255,255,0.14)");
+    root.style.setProperty("--secondary-background-color", "rgba(255,255,255,0.06)");
+  } else {
+    root.style.setProperty("--ha-card-background", "#ffffff");
+    root.style.setProperty("--card-background-color", "#ffffff");
+    root.style.setProperty("--primary-text-color", "#1f2933");
+    root.style.setProperty("--secondary-text-color", "#52606d");
+    root.style.setProperty("--divider-color", "rgba(0,0,0,0.12)");
+    root.style.setProperty("--secondary-background-color", "rgba(0,0,0,0.05)");
+  }
+}
+
+const SAMPLE_ROOM: RoomOverviewPayload = {
+  found: true,
+  language: "de",
+  server_now_utc: "2026-12-22T20:00:00Z",
+  entry_id: "e1",
+  unit_key: "slave_2",
+  device_id: "dev_living",
+  slave: 2,
+  name: "Wohnzimmer",
+  profile: "ii_fc",
+  profile_label: "M-WRG-II (-FC)",
+  max_airflow: 100,
+  navigation_path: "room-slave-2",
+  available: true,
+  supply_level: 40,
+  extract_level: 40,
+  supply_measured: 40,
+  extract_measured: 40,
+  level_source: "target",
+  airflow_linked: true,
+  operation_mode: "co2_control",
+  preset_mode: "medium",
+  intensive_active: false,
+  frost_protection_active: false,
+  data_health_stale: false,
+  write_status: "pending",
+  write_status_detail: null,
+  sensor_control_options: ["humidity_control", "co2_control", "automatic"],
+  preset_options: ["low", "medium", "high"],
+  supports_intensive: true,
+  supports_humidity: true,
+  supports_co2: true,
+  supports_voc: false,
+  extract_air_temperature: 21.8,
+  supply_air_temperature: 19.6,
+  outdoor_air_temperature: 4.5,
+  humidity_extract_air: 54,
+  humidity_supply_air: 39,
+  absolute_humidity_extract_air: 10.3,
+  absolute_humidity_supply_air: 6.8,
+  dehumidification_possible: true,
+  co2_extract_air: 840,
+  voc_supply_air: null,
+  voc_extract_air: null,
+  heat_recovery_efficiency: 87.3,
+  heat_recovery_status: "ok",
+  days_until_filter_change: 42,
+  filter_change_due: false,
+  entities: {
+    supply_level: "fan.living_supply",
+    extract_level: "fan.living_extract",
+    link_airflow: "switch.living_link",
+    intensive: "switch.living_intensive",
+    preset_mode: "select.living_preset",
+    operation_mode: "select.living_mode",
+    extract_air_temperature: "sensor.living_temp",
+    co2_extract_air: "sensor.living_co2",
+    days_until_filter_change: "sensor.living_filter",
+  },
+  alerts: [
+    {
+      code: "unit_frost",
+      severity: "warning",
+      title: "Wohnzimmer: Frostschutz aktiv",
+      detail: "Einseitige Lüftung pausiert.",
+      unit_key: "slave_2",
+      entity_id: "binary_sensor.living_frost",
+      navigation_path: "room-slave-2",
+    },
+  ],
+};
+
+const SAMPLE_HOUSE: HouseOverviewPayload = {
+  found: true,
+  language: "de",
+  server_now_utc: "2026-12-22T20:00:00Z",
+  entry_id: "e1",
+  gateway_device_id: "dev_gw",
+  gateway_connected: true,
+  configured_unit_count: 3,
+  available_unit_count: 3,
+  max_common_airflow: 97,
+  total_supply_air_flow: 120,
+  total_extract_air_flow: 95,
+  total_airflow_balance: 25,
+  totals_complete: true,
+  unknown_units: [],
+  heat_recovery_power_w: 420,
+  heat_recovery_energy_kwh: 18.5,
+  heat_loss_power_w: 65,
+  heat_loss_energy_kwh: 3.1,
+  active_cross_ventilation: {
+    active: true,
+    supply_units: ["Wohnzimmer", "Schlafzimmer"],
+    extract_units: ["Bad"],
+    supply_flow: 60,
+    extract_flow: 60,
+  },
+  gateway_entities: {
+    gateway_connectivity: "binary_sensor.gw_conn",
+    gateway_supply_air_flow: "sensor.gw_supply",
+    gateway_extract_air_flow: "sensor.gw_extract",
+    gateway_airflow_delta: "sensor.gw_delta",
+    gateway_heat_recovery_power: "sensor.gw_hrv_w",
+  },
+  alerts: [
+    {
+      code: "unit_filter",
+      severity: "warning",
+      title: "Bad: Filterwechsel fällig",
+      detail: "Filter tauschen.",
+      unit_key: "slave_4",
+      entity_id: "binary_sensor.bath_filter",
+      navigation_path: "room-slave-4",
+    },
+  ],
+  units: [],
+};
+
+describe("Phase 2 core cards in real Chromium", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("meltem-room-card renders without horizontal overflow at 360px & 560px in Light and Dark themes", async () => {
+    for (const [width, dark] of [
+      [360, false],
+      [360, true],
+      [560, false],
+    ] as const) {
+      await page.viewport(width, 900);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+      card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => SAMPLE_ROOM) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Wohnzimmer");
+      });
+      await card.updateComplete;
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      wrap.remove();
+    }
+  });
+
+  it("meltem-house-control-card renders without overflow at 360px & 680px and supports inline All-Off confirm", async () => {
+    const callService = vi.fn(async () => {});
+    for (const [width, dark] of [
+      [360, false],
+      [360, true],
+      [680, false],
+    ] as const) {
+      await page.viewport(width, 900);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement("mv-browser-house-card") as MeltemHouseControlCard;
+      card.setConfig({ show_header: true });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => SAMPLE_HOUSE) as unknown as HomeAssistant["callWS"],
+        callService: callService as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
+      });
+      await card.updateComplete;
+
+      // Expand All Off inline confirm bar and verify zero overflow even with confirm bar open.
+      const allOffBtn = Array.from(card.shadowRoot?.querySelectorAll(".mv-preset-btn") ?? []).find(
+        (b) => b.textContent?.includes("Alle Aus"),
+      ) as HTMLButtonElement;
+      allOffBtn.click();
+      await card.updateComplete;
+
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      wrap.remove();
+    }
+  });
+});

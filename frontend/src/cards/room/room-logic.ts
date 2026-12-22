@@ -1,0 +1,355 @@
+/**
+ * Pure domain/presentation helpers for `custom:meltem-room-card`.
+ *
+ * Kept Lit-free so every mode derivation, airflow headline, balance calculation,
+ * CO₂/filter threshold, and atomic service-call payload is straightforward to
+ * unit-test at high branch coverage.
+ */
+
+import type { CommonUiI18nKey, RoomCardI18nKey } from "../../generated/card_i18n.ts";
+import type { RoomOverviewPayload, WriteStatusKind } from "../../generated/ws_types.ts";
+import { formatAirflow, formatDecimal } from "../../shared/format.ts";
+
+export type CardTone = "green" | "blue" | "amber" | "red" | "grey";
+export type ChipTone = "neutral" | "ok" | "warn" | "error" | "info";
+
+export interface ModeBadgeInfo {
+  label: string;
+  tone: ChipTone;
+  icon: string;
+}
+
+export interface RoomHeadline {
+  mode: "unavailable" | "balanced" | "pending_balanced" | "split";
+  primary: string;
+  secondary: string | null;
+  supplyText: string | null;
+  extractText: string | null;
+  balanceDelta: string | null;
+}
+
+export interface RoomWriteBadge {
+  label: string;
+  tone: ChipTone;
+  icon: string;
+  detail: string | null;
+}
+
+export interface RoomCardConfig {
+  type?: string;
+  unit?: string;
+  entity?: string;
+  layout?: "full" | "compact";
+  show_header?: boolean;
+  navigation_path?: string;
+  language?: string;
+}
+
+export type RoomLabels = Readonly<Record<RoomCardI18nKey, string>>;
+export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
+
+export const DEFAULT_RESTORE_AIRFLOW = 40;
+
+/** Clamp an airflow value into `0..maxAirflow`. */
+export function clampAirflow(value: number, maxAirflow: number): number {
+  const hi = Number.isFinite(maxAirflow) && maxAirflow > 0 ? Math.round(maxAirflow) : 100;
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(hi, Math.max(0, Math.round(value)));
+}
+
+/** Decide whether the card should display two split sliders or one coupled slider. */
+export function resolveSplitMode(
+  data: RoomOverviewPayload,
+  localOverride: boolean | null,
+): boolean {
+  if (localOverride !== null) {
+    return localOverride;
+  }
+  if (data.airflow_linked) {
+    return false;
+  }
+  if (
+    data.supply_level !== null &&
+    data.extract_level !== null &&
+    data.supply_level !== data.extract_level
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Return the active numeric target for supply/extract, defaulting safely to 0. */
+export function effectiveTargetPair(data: RoomOverviewPayload): {
+  supply: number;
+  extract: number;
+} {
+  const supply = clampAirflow(data.supply_level ?? data.supply_measured ?? 0, data.max_airflow);
+  const extract = clampAirflow(data.extract_level ?? data.extract_measured ?? 0, data.max_airflow);
+  return { supply, extract };
+}
+
+/** Compute the outer `<ha-card>` semantic status stripe tone. */
+export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
+  if (!data.available || data.alerts.some((a) => a.severity === "error")) {
+    return "red";
+  }
+  if (data.frost_protection_active) {
+    return "blue";
+  }
+  if (data.intensive_active || data.alerts.some((a) => a.severity === "warning")) {
+    return "amber";
+  }
+  if (
+    data.operation_mode === "humidity_control" ||
+    data.operation_mode === "co2_control" ||
+    data.operation_mode === "automatic"
+  ) {
+    return "blue";
+  }
+  const { supply, extract } = effectiveTargetPair(data);
+  if (supply === 0 && extract === 0) {
+    return "grey";
+  }
+  return "green";
+}
+
+/** Pick the dynamic MDI icon for the room card header. */
+export function computeRoomHeaderIcon(data: RoomOverviewPayload): string {
+  if (!data.available || data.alerts.some((a) => a.severity === "error")) {
+    return "mdi:fan-alert";
+  }
+  if (data.frost_protection_active) {
+    return "mdi:snowflake-alert";
+  }
+  if (data.intensive_active) {
+    return "mdi:fan-plus";
+  }
+  if (
+    data.operation_mode === "humidity_control" ||
+    data.operation_mode === "co2_control" ||
+    data.operation_mode === "automatic"
+  ) {
+    return "mdi:fan-auto";
+  }
+  const { supply, extract } = effectiveTargetPair(data);
+  if (supply === 0 && extract === 0) {
+    return "mdi:fan-off";
+  }
+  return "mdi:fan";
+}
+
+/** Derive the compact mode pill shown in the room card header. */
+export function computeModeBadge(
+  data: RoomOverviewPayload,
+  room: RoomLabels,
+  common: CommonLabels,
+): ModeBadgeInfo {
+  if (!data.available) {
+    return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
+  }
+  if (data.intensive_active) {
+    return { label: room.mode_intensive, tone: "warn", icon: "mdi:fan-plus" };
+  }
+  switch (data.operation_mode) {
+    case "humidity_control":
+      return { label: room.mode_humidity_control, tone: "info", icon: "mdi:water-percent" };
+    case "co2_control":
+      return { label: room.mode_co2_control, tone: "info", icon: "mdi:molecule-co2" };
+    case "automatic":
+      return { label: room.mode_automatic, tone: "info", icon: "mdi:fan-auto" };
+    case "unbalanced":
+      return { label: room.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
+    case "off":
+      return { label: room.mode_off, tone: "neutral", icon: "mdi:power-off" };
+    default: {
+      const { supply, extract } = effectiveTargetPair(data);
+      if (supply === 0 && extract === 0) {
+        return { label: room.mode_off, tone: "neutral", icon: "mdi:power-off" };
+      }
+      if (supply !== extract) {
+        return { label: room.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
+      }
+      if (data.preset_mode === "low") {
+        return { label: room.preset_low, tone: "ok", icon: "mdi:fan-speed-1" };
+      }
+      if (data.preset_mode === "medium") {
+        return { label: room.preset_medium, tone: "ok", icon: "mdi:fan-speed-2" };
+      }
+      if (data.preset_mode === "high") {
+        return { label: room.preset_high, tone: "ok", icon: "mdi:fan-speed-3" };
+      }
+      return { label: common.balanced, tone: "ok", icon: "mdi:fan" };
+    }
+  }
+}
+
+/** Compute the hero airflow display in native `m³/h`. */
+export function computeAirflowHeadline(
+  data: RoomOverviewPayload,
+  preview: { supply: number | null; extract: number | null },
+  splitMode: boolean,
+  common: CommonLabels,
+): RoomHeadline {
+  if (!data.available) {
+    return {
+      mode: "unavailable",
+      primary: common.unavailable,
+      secondary: null,
+      supplyText: null,
+      extractText: null,
+      balanceDelta: null,
+    };
+  }
+  const target = effectiveTargetPair(data);
+  const activeSupply = preview.supply ?? target.supply;
+  const activeExtract = preview.extract ?? target.extract;
+  const delta = activeSupply - activeExtract;
+  const balanceDelta = delta === 0 ? common.balanced : formatAirflow(delta, true);
+
+  if (splitMode || activeSupply !== activeExtract) {
+    return {
+      mode: "split",
+      primary: `${activeSupply} / ${activeExtract}`,
+      secondary: common.m3h_unit,
+      supplyText: `${activeSupply} ↑`,
+      extractText: `${activeExtract} ↓`,
+      balanceDelta,
+    };
+  }
+
+  const measuredAvg =
+    data.supply_measured !== null && data.extract_measured !== null
+      ? Math.round((data.supply_measured + data.extract_measured) / 2)
+      : (data.supply_measured ?? data.extract_measured);
+  if (
+    preview.supply === null &&
+    data.level_source === "pending" &&
+    measuredAvg !== null &&
+    measuredAvg !== activeSupply
+  ) {
+    return {
+      mode: "pending_balanced",
+      primary: `${measuredAvg} → ${activeSupply}`,
+      secondary: common.m3h_unit,
+      supplyText: null,
+      extractText: null,
+      balanceDelta: null,
+    };
+  }
+
+  return {
+    mode: "balanced",
+    primary: String(activeSupply),
+    secondary: common.m3h_unit,
+    supplyText: null,
+    extractText: null,
+    balanceDelta: null,
+  };
+}
+
+/** Map coordinator `write_status` to an honest user-facing status badge. */
+export function computeWriteBadge(
+  status: WriteStatusKind | null,
+  detail: string | null,
+  showConfirmed: boolean,
+  common: CommonLabels,
+): RoomWriteBadge | null {
+  if (!status || status === "superseded") {
+    return null;
+  }
+  if (status === "confirmed") {
+    if (!showConfirmed) return null;
+    return { label: common.confirmed, tone: "ok", icon: "mdi:check-circle-outline", detail: null };
+  }
+  switch (status) {
+    case "pending":
+      return { label: common.pending, tone: "info", icon: "mdi:progress-clock", detail: null };
+    case "mismatch":
+      return { label: common.mismatch, tone: "warn", icon: "mdi:alert-outline", detail };
+    case "unconfirmed":
+      return { label: common.unconfirmed, tone: "warn", icon: "mdi:clock-alert-outline", detail };
+    case "unverifiable":
+      return {
+        label: common.unverifiable,
+        tone: "info",
+        icon: "mdi:information-outline",
+        detail,
+      };
+    case "failed":
+      return { label: common.failed, tone: "error", icon: "mdi:alert-circle-outline", detail };
+  }
+}
+
+/** CO₂ calm traffic-light orientation (`< 800`, `800–1200`, `> 1200 ppm`). */
+export function co2ChipTone(ppm: number | null): ChipTone {
+  if (ppm === null) return "neutral";
+  if (ppm > 1200) return "error";
+  if (ppm >= 800) return "warn";
+  return "ok";
+}
+
+/** Filter remaining-days tone. */
+export function filterChipTone(days: number | null, due: boolean | null): ChipTone {
+  if (due) return "error";
+  if (days !== null && days <= 30) return "warn";
+  return "neutral";
+}
+
+/** Localized explanation when HRV efficiency is unavailable. */
+export function hrvStatusTooltip(status: string | null, room: RoomLabels): string | null {
+  switch (status) {
+    case "fans_stopped":
+      return room.hrv_fans_stopped;
+    case "temperature_spread_too_small":
+      return room.hrv_spread_small;
+    case "missing_readings":
+      return room.hrv_missing;
+    default:
+      return null;
+  }
+}
+
+/** Localized sensor-control button label for an `operation_mode` option. */
+export function sensorOptionLabel(option: string, room: RoomLabels): string {
+  switch (option) {
+    case "humidity_control":
+      return room.mode_humidity_control;
+    case "co2_control":
+      return room.mode_co2_control;
+    case "automatic":
+      return room.mode_automatic;
+    default:
+      return option;
+  }
+}
+
+/** Localized preset button label for `low` / `medium` / `high`. */
+export function presetOptionLabel(option: string, room: RoomLabels): string {
+  switch (option) {
+    case "low":
+      return room.preset_low;
+    case "medium":
+      return room.preset_medium;
+    case "high":
+      return room.preset_high;
+    default:
+      return option;
+  }
+}
+
+/** Build a localized dehumidification tooltip with absolute humidity numbers if available. */
+export function formatDehumidifyTooltip(
+  data: RoomOverviewPayload,
+  lang: string,
+  template: string,
+): string {
+  const supply =
+    data.absolute_humidity_supply_air !== null
+      ? formatDecimal(data.absolute_humidity_supply_air, 1, lang)
+      : "—";
+  const extract =
+    data.absolute_humidity_extract_air !== null
+      ? formatDecimal(data.absolute_humidity_extract_air, 1, lang)
+      : "—";
+  return template.replaceAll("{supply}", supply).replaceAll("{extract}", extract);
+}

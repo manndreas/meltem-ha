@@ -545,10 +545,17 @@ class TestSubscriptionsAndWebSockets:
             assert build_room_overview_response(hass, unit="renamed office")["unit_key"] == (
                 "slave_5"
             )
-        # Room with no registered entities still builds clean empty section cards.
+        # Room with no registered entities still builds clean custom room card section.
         assert build_section_config(hass, section="room", unit="slave_5")["cards"][0]["type"] == (
-            "heading"
+            "custom:meltem-room-card"
         )
+        # Single-unit overview skips multi-unit house card overhead.
+        single_dash = build_dashboard_config(hass, language="en")
+        assert len(single_dash["views"][0]["sections"]) == 1
+        assert single_dash["views"][0]["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-room-card"
+        )
+        assert single_dash["views"][0]["sections"][0]["cards"][0]["layout"] == "full"
         # Restore multi-room coordinator for subsequent assertions
         coord.rooms = rooms
         coord._rooms_by_key = {r.key: r for r in rooms}  # noqa: SLF001
@@ -558,16 +565,30 @@ class TestSubscriptionsAndWebSockets:
         full_dash = build_dashboard_config(hass, language="de")
         assert full_dash["title"] == "Meltem Lüftung"
         assert full_dash["views"][0]["max_columns"] == 3
+        assert full_dash["views"][0]["sections"][0]["column_span"] == 3
+        assert full_dash["views"][0]["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-house-control-card"
+        )
+        assert full_dash["views"][0]["sections"][1]["cards"][0]["type"] == (
+            "custom:meltem-room-card"
+        )
+        assert full_dash["views"][0]["sections"][1]["cards"][0]["layout"] == "compact"
         assert len(full_dash["views"]) == 4  # overview + 3 room subviews
         room_view = build_view_config(hass, view="room", unit="slave_2")
         assert room_view["subview"] is True
         assert room_view["path"] == "room-slave-2"
+        assert room_view["sections"][0]["cards"][0]["type"] == "custom:meltem-room-card"
+        assert room_view["sections"][0]["cards"][0]["layout"] == "full"
         assert build_view_config(hass, view="overview")["path"] == "overview"
-        assert build_section_config(hass, section="room", unit="slave_2")["cards"][0]["heading"]
+        assert build_section_config(hass, section="room", unit="slave_2")["cards"][0]["type"] == (
+            "custom:meltem-room-card"
+        )
         assert build_section_config(hass, section="room", unit="nope")["cards"][0]["type"] == (
             "markdown"
         )
-        assert build_section_config(hass, section="house")["cards"][0]["type"] == "heading"
+        assert build_section_config(hass, section="house")["cards"][0]["type"] == (
+            "custom:meltem-house-control-card"
+        )
 
         # Register and invoke WebSocket handlers
         register_ws_commands(hass)
@@ -600,6 +621,190 @@ class TestSubscriptionsAndWebSockets:
         )
         assert 5 in conn.subscriptions
         conn.subscriptions[5]()
+
+    async def test_phase2_cross_vent_thermal_alerts_and_telemetry(
+        self, hass: HomeAssistant
+    ) -> None:
+        from homeassistant.util import dt as dt_util
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        voc_room = RoomConfig(key="slave_2", name="Living", profile="ii_fc_voc", slave=2)
+        bath_room = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+
+        voc_state = RoomState(
+            supply_air_flow=50,
+            extract_air_flow=0,
+            extract_air_temperature=22.0,
+            supply_air_temperature=19.5,
+            outdoor_air_temperature=5.0,
+            humidity_extract_air=55,
+            humidity_supply_air=42,
+            absolute_humidity_extract_air=10.6,
+            absolute_humidity_supply_air=7.1,
+            co2_extract_air=920,
+            voc_supply_air=310,
+            voc_extract_air=420,
+            operation_mode="unbalanced",
+            device_fault=True,
+            value_error_status=True,
+            days_until_filter_change=25,
+            filter_change_due=False,
+        )
+        for group in (
+            "flow",
+            "flow_control",
+            "intensive",
+            "status",
+            "temperature",
+            "air_quality",
+            "filter",
+        ):
+            voc_state = voc_state.with_read_health(group, fresh)
+
+        bath_state = RoomState(
+            supply_air_flow=0,
+            extract_air_flow=50,
+            operation_mode="unbalanced",
+        ).with_read_health("flow", fresh)
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[voc_room, bath_room],
+            states={"slave_2": voc_state, "slave_3": bath_state},
+            transport_diag={"seconds_since_any_answer": 3.0},
+        )
+        # Register optional enabled entities on room & gateway to exercise opt-in telemetry.
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        gw_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        room_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        assert gw_dev is not None and room_dev is not None
+
+        for key in ("voc_extract_air", "device_fault", "value_error_status"):
+            ent_reg.async_get_or_create(
+                "sensor" if key == "voc_extract_air" else "binary_sensor",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=room_dev.id,
+            )
+        for gw_key in (
+            "gateway_heat_recovery_power",
+            "gateway_heat_recovery_energy",
+            "gateway_heat_loss_power",
+            "gateway_heat_loss_energy",
+        ):
+            ent = ent_reg.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_{gw_key}",
+                config_entry=entry,
+                device_id=gw_dev.id,
+            )
+            if gw_key == "gateway_heat_recovery_energy":
+                hass.states.async_set(ent.entity_id, "12.4")
+            elif gw_key == "gateway_heat_loss_energy":
+                hass.states.async_set(ent.entity_id, "bad-value")
+            elif gw_key == "gateway_heat_loss_power":
+                hass.states.async_set(ent.entity_id, "140.0")
+
+        # Mark data_health stale on slave_2 and record a failed write with error detail.
+        stale = ReadHealth(last_attempt=ts, consecutive_failures=3, last_error="timeout")
+        coord.data["slave_2"] = voc_state.with_read_health("hours", stale)
+        coord.write_confirmations.record_pending(
+            "slave_2", "operation_mode", "automatic", baseline=fresh
+        )
+        coord.write_confirmations.set_status("slave_2", "operation_mode", "failed", error="busy")
+        coord.write_confirmations.record_pending("slave_2", "preset_mode", "high", baseline=fresh)
+        coord.write_confirmations.set_status(
+            "slave_2", "preset_mode", "confirmed", actual_value="high"
+        )
+
+        house = build_house_overview_response(hass, language="en")
+        assert house["max_common_airflow"] == 97
+        assert house["active_cross_ventilation"] == {
+            "active": True,
+            "supply_units": ["Living"],
+            "extract_units": ["Bath"],
+            "supply_flow": 50,
+            "extract_flow": 50,
+        }
+        assert house["heat_recovery_energy_kwh"] == 12.4
+        assert house["heat_loss_energy_kwh"] is None
+        assert house["heat_loss_power_w"] == 140.0
+        # Fallback in-memory power returns 0.0 when one-sided flow has 0 W recovery.
+        assert house["heat_recovery_power_w"] == 0.0
+        alert_codes = {a["code"] for a in house["alerts"]}
+        assert {"unit_device_fault", "unit_value_error", "unit_data_health"} <= alert_codes
+
+        room_payload = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_payload["device_id"] == room_dev.id
+        assert room_payload["write_status"] == "failed"
+        assert room_payload["write_status_detail"] == "busy"
+        assert room_payload["sensor_control_options"] == [
+            "humidity_control",
+            "co2_control",
+            "automatic",
+        ]
+        assert room_payload["preset_options"] == ["low", "medium", "high"]
+        assert room_payload["supports_voc"] is True
+        assert room_payload["co2_extract_air"] == 920
+        assert room_payload["voc_supply_air"] == 310
+        assert room_payload["voc_extract_air"] == 420
+        assert room_payload["dehumidification_possible"] is True
+        assert room_payload["heat_recovery_status"] == "fans_stopped"
+        assert room_payload["heat_recovery_efficiency"] is None
+
+        # Balanced flow yields finite HRV efficiency and disables active cross-ventilation.
+        balanced_voc = voc_state.with_read_health("flow", fresh)
+        from dataclasses import replace
+
+        balanced_voc = replace(balanced_voc, supply_air_flow=40, extract_air_flow=40)
+        coord.data["slave_2"] = balanced_voc
+        coord.data["slave_3"] = replace(bath_state, supply_air_flow=35, extract_air_flow=35)
+        room_balanced = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_balanced["heat_recovery_status"] == "ok"
+        assert room_balanced["heat_recovery_efficiency"] is not None
+        assert build_house_overview_response(hass)["active_cross_ventilation"]["active"] is False
+        # Pending cross-ventilation levels also trigger the active banner immediately.
+        coord._optimistic_levels.set("slave_2", (45, 0))  # noqa: SLF001
+        coord._optimistic_levels.set("slave_3", (0, 45))  # noqa: SLF001
+        pending_cv = build_house_overview_response(hass)["active_cross_ventilation"]
+        assert pending_cv["active"] is True
+        assert pending_cv["supply_flow"] == 45
+        assert pending_cv["extract_flow"] == 45
+        coord._optimistic_levels.clear("slave_2")  # noqa: SLF001
+        coord._optimistic_levels.clear("slave_3")  # noqa: SLF001
+
+        # Missing temperature group reports missing_readings HRV status when unit is available.
+        coord.data["slave_2"] = RoomState(supply_air_flow=40, extract_air_flow=40).with_read_health(
+            "flow", fresh
+        )
+        missing_hrv = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert missing_hrv["heat_recovery_status"] == "missing_readings"
+        assert build_house_overview_response(hass)["heat_recovery_power_w"] is None
+
+        # Plain profile without operation_mode / preset_mode / HRV sensors.
+        plain_only = RoomConfig(
+            key="slave_6",
+            name="Storage",
+            profile="s_plain",
+            slave=6,
+            supported_entity_keys=frozenset({"supply_level", "extract_level"}),
+        )
+        coord.rooms.append(plain_only)
+        coord._rooms_by_key[plain_only.key] = plain_only  # noqa: SLF001
+        coord._runtimes[plain_only.key] = coord._runtimes["slave_2"]  # noqa: SLF001
+        coord.data[plain_only.key] = RoomState()
+        plain_payload = build_room_overview_response(hass, unit="slave_6", language="en")
+        assert plain_payload["sensor_control_options"] == []
+        assert plain_payload["preset_options"] == []
+        assert plain_payload["heat_recovery_status"] is None
+
+        # Unloaded update_success=False returns None for optional thermal power fallback.
+        coord.last_update_success = False
+        assert build_house_overview_response(hass)["heat_recovery_power_w"] is None
 
 
 class TestFrontendCodegenTools:
