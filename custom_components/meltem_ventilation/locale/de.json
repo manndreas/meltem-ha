@@ -117,6 +117,8 @@
     "preset_low": "Niedrig",
     "preset_medium": "Mittel",
     "preset_high": "Hoch",
+    "preset_intensive": "Intensiv",
+    "preset_intensive_tooltip": "Übersteuert alle unterstützten Geräte vorübergehend mit maximaler Intensivlüftung bis zum Ablauf ihrer Laufzeit.",
     "preset_all_hint": "Gerätespezifisches Meltem-Preset",
     "preset_custom": "Eigener Wert",
     "custom_apply": "Auf alle anwenden ({value} m³/h)",
@@ -132,6 +134,8 @@
     "alerts_less": "Weniger anzeigen",
     "toast_house_sent": "Alle Geräte auf {value} m³/h gesetzt",
     "toast_house_preset_sent": "Alle Geräte auf „{preset}“ gesetzt",
+    "toast_house_intensive_on": "Intensivlüftung für alle Geräte gestartet",
+    "toast_house_intensive_off": "Intensivlüftung für alle Geräte beendet",
     "toast_house_off": "Alle Lüftungsgeräte ausgeschaltet",
     "toast_balanced_restored": "Ausgeglichene Lüftung wiederhergestellt ({value} m³/h)"
   },

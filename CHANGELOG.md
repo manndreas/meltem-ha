@@ -19,9 +19,10 @@
   - **`custom:meltem-house-control-card`**: whole-house supply/extract totals,
     centered bidirectional balance gauge, optional opt-in thermal recovery/loss
     chips, active cross-ventilation banner with one-tap return to balanced
-    ventilation, collapsible house alerts, and whole-house Meltem quick presets
-    (**Low**, **Medium**, **High** with active-state highlight), an expandable
-    **Custom `m³/h`** slider, and **All Off** with inline confirmation.
+    ventilation, collapsible house alerts, whole-house Meltem quick presets
+    (**Low**, **Medium**, **High** with active-state highlight), whole-house
+    **Intensive** override, an expandable **Custom `m³/h`** slider, and **All
+    Off** with inline confirmation.
   - **`custom:meltem-cross-ventilation-card`** & **Cross-ventilation** dashboard
     tab (shown when 2+ units are configured): 3-way Supply / Skip / Extract
     room assignment, outdoor temperature context, real-time frost-protection and

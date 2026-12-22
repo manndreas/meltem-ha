@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MeltemHouseControlCard } from "../src/cards/house/house-card.ts";
 import {
+  collectIntensiveEntityIds,
   collectPresetModeEntityIds,
   computeActiveHousePreset,
   computeBalanceGauge,
@@ -10,6 +11,7 @@ import {
   defaultHouseCustomAirflow,
   HOUSE_QUICK_PRESETS,
   housePresetLabel,
+  isHouseIntensiveActive,
   sortHouseAlerts,
 } from "../src/cards/house/house-logic.ts";
 import { COMMON_UI_I18N, HOUSE_CARD_I18N } from "../src/generated/card_i18n.ts";
@@ -37,6 +39,7 @@ function makeHouseUnit(
     preset_mode: "medium",
     preset_mode_entity_id: `select.${overrides.key}_preset_mode`,
     intensive_active: false,
+    intensive_entity_id: `switch.${overrides.key}_intensive`,
     frost_protection_active: false,
     error_status: false,
     filter_change_due: false,
@@ -134,6 +137,20 @@ describe("house-logic pure helpers", () => {
       "select.slave_3_preset_mode",
       "select.slave_4_preset_mode",
     ]);
+    expect(collectIntensiveEntityIds(makeHousePayload())).toEqual([
+      "switch.slave_2_intensive",
+      "switch.slave_3_intensive",
+      "switch.slave_4_intensive",
+    ]);
+    expect(isHouseIntensiveActive(makeHousePayload())).toBe(false);
+    const allIntensive = makeHousePayload({
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bath", intensive_active: true }),
+      ],
+    });
+    expect(isHouseIntensiveActive(allIntensive)).toBe(true);
+    expect(computeHouseCardTone(allIntensive)).toBe("amber");
     expect(computeActiveHousePreset(makeHousePayload())).toBe("medium");
     expect(
       computeActiveHousePreset(
@@ -461,6 +478,47 @@ describe("<meltem-house-control-card> component interactions", () => {
       });
     });
     await settle();
+
+    // Intensive button turns on all unit intensive switches, then turns them off when all active
+    presetBtns.find((b) => b.textContent?.includes("Intensive"))?.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith("switch", "turn_on", {
+        entity_id: [
+          "switch.slave_2_intensive",
+          "switch.slave_3_intensive",
+          "switch.slave_4_intensive",
+        ],
+      });
+    });
+    await settle();
+
+    push(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Living", slave: 2, intensive_active: true }),
+          makeHouseUnit({ key: "slave_3", name: "Bedroom", slave: 3, intensive_active: true }),
+          makeHouseUnit({ key: "slave_4", name: "Bath", slave: 4, intensive_active: true }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    const intensiveBtn = card.shadowRoot?.querySelector(
+      ".mv-preset-intensive",
+    ) as HTMLButtonElement | null;
+    expect(intensiveBtn?.getAttribute("aria-pressed")).toBe("true");
+    intensiveBtn?.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith("switch", "turn_off", {
+        entity_id: [
+          "switch.slave_2_intensive",
+          "switch.slave_3_intensive",
+          "switch.slave_4_intensive",
+        ],
+      });
+    });
+    await settle();
+    push(richPayload);
+    await card.updateComplete;
 
     // Expand Custom slider, Cancel closes it, then reopen and Apply to all
     presetBtns.find((b) => b.textContent?.includes("Custom"))?.click();

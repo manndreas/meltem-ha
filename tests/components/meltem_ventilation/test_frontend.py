@@ -591,6 +591,10 @@ class TestSubscriptionsAndWebSockets:
         full_dash = build_dashboard_config(hass, language="de")
         assert full_dash["title"] == "Meltem Lüftung"
         assert full_dash["views"][0]["max_columns"] == 3
+        assert full_dash["views"][0]["show_icon_and_title"] is True
+        assert full_dash["views"][1]["show_icon_and_title"] is True
+        assert full_dash["views"][2]["show_icon_and_title"] is True
+        assert full_dash["views"][3]["show_icon_and_title"] is True
         assert full_dash["views"][0]["sections"][0]["column_span"] == 3
         assert full_dash["views"][0]["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-house-control-card"

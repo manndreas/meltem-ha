@@ -117,6 +117,8 @@
     "preset_low": "Low",
     "preset_medium": "Medium",
     "preset_high": "High",
+    "preset_intensive": "Intensive",
+    "preset_intensive_tooltip": "Temporarily overrides all supporting units with maximum intensive airflow until their unit timers end.",
     "preset_all_hint": "Per-unit Meltem preset",
     "preset_custom": "Custom",
     "custom_apply": "Apply to all ({value} m³/h)",
@@ -132,6 +134,8 @@
     "alerts_less": "Show less",
     "toast_house_sent": "Set all units to {value} m³/h",
     "toast_house_preset_sent": "Set all units to {preset}",
+    "toast_house_intensive_on": "Intensive ventilation started on all units",
+    "toast_house_intensive_off": "Intensive ventilation stopped on all units",
     "toast_house_off": "Turned off all ventilation units",
     "toast_balanced_restored": "Restored balanced ventilation ({value} m³/h)"
   },

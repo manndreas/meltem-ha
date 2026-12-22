@@ -170,6 +170,8 @@ export const HOUSE_CARD_I18N = {
     "preset_low": "Low",
     "preset_medium": "Medium",
     "preset_high": "High",
+    "preset_intensive": "Intensive",
+    "preset_intensive_tooltip": "Temporarily overrides all supporting units with maximum intensive airflow until their unit timers end.",
     "preset_all_hint": "Per-unit Meltem preset",
     "preset_custom": "Custom",
     "custom_apply": "Apply to all ({value} m³/h)",
@@ -185,6 +187,8 @@ export const HOUSE_CARD_I18N = {
     "alerts_less": "Show less",
     "toast_house_sent": "Set all units to {value} m³/h",
     "toast_house_preset_sent": "Set all units to {preset}",
+    "toast_house_intensive_on": "Intensive ventilation started on all units",
+    "toast_house_intensive_off": "Intensive ventilation stopped on all units",
     "toast_house_off": "Turned off all ventilation units",
     "toast_balanced_restored": "Restored balanced ventilation ({value} m³/h)"
   },
@@ -207,6 +211,8 @@ export const HOUSE_CARD_I18N = {
     "preset_low": "Niedrig",
     "preset_medium": "Mittel",
     "preset_high": "Hoch",
+    "preset_intensive": "Intensiv",
+    "preset_intensive_tooltip": "Übersteuert alle unterstützten Geräte vorübergehend mit maximaler Intensivlüftung bis zum Ablauf ihrer Laufzeit.",
     "preset_all_hint": "Gerätespezifisches Meltem-Preset",
     "preset_custom": "Eigener Wert",
     "custom_apply": "Auf alle anwenden ({value} m³/h)",
@@ -222,6 +228,8 @@ export const HOUSE_CARD_I18N = {
     "alerts_less": "Weniger anzeigen",
     "toast_house_sent": "Alle Geräte auf {value} m³/h gesetzt",
     "toast_house_preset_sent": "Alle Geräte auf „{preset}“ gesetzt",
+    "toast_house_intensive_on": "Intensivlüftung für alle Geräte gestartet",
+    "toast_house_intensive_off": "Intensivlüftung für alle Geräte beendet",
     "toast_house_off": "Alle Lüftungsgeräte ausgeschaltet",
     "toast_balanced_restored": "Ausgeglichene Lüftung wiederhergestellt ({value} m³/h)"
   }
