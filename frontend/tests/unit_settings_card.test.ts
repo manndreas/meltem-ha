@@ -564,4 +564,31 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
   });
+
+  it("shows manual-mode hint, hides profile badge when configured, and colors live marker honestly", async () => {
+    const manualPayload = sampleSettings({
+      operation_mode: "manual",
+      humidity_extract_air: 48, // below 60% starting point -> idle (info color)
+      co2_extract_air: 950, // above 800 ppm starting point -> active (warning color)
+    });
+    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
+    el.setConfig({ unit: "slave_2", show_profile_badge: false, language: "en" });
+    el.hass = {
+      language: "en",
+      callWS: vi.fn(async () => manualPayload) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg").length).toBe(2);
+    });
+    expect(el.shadowRoot?.querySelector(".mv-card-header .mv-chip")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-info")?.textContent).toContain(
+      "manual mode",
+    );
+    expect(el.shadowRoot?.querySelectorAll(".us-num-unit").length).toBeGreaterThanOrEqual(6);
+    const circles = Array.from(el.shadowRoot?.querySelectorAll("svg.us-curve-svg circle") ?? []);
+    expect(circles[0]?.getAttribute("fill")).toContain("--info-color");
+    expect(circles[1]?.getAttribute("fill")).toContain("--warning-color");
+    el.remove();
+  });
 });

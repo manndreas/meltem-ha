@@ -270,15 +270,20 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     (
       card.shadowRoot?.querySelector(".mv-hrv-kpis button.mv-kpi-tile") as HTMLButtonElement | null
     )?.click();
-    (
-      card.shadowRoot?.querySelector(".mv-hrv-kpi-row .mv-hrv-core-btn") as HTMLButtonElement | null
-    )?.click();
+    (card.shadowRoot?.querySelector(".mv-hrv-kpi-row button") as HTMLButtonElement | null)?.click();
     expect(seen).toEqual([
       "sensor.living_outdoor",
       "sensor.living_hrv",
       "sensor.living_supply_temp",
       "binary_sensor.living_dehum",
     ]);
+    // Side orientation labels & positive dehumidification accent are rendered
+    expect(card.shadowRoot?.querySelector(".mv-hrv-side-outside")?.textContent).toContain(
+      "Outside",
+    );
+    expect(card.shadowRoot?.querySelector(".mv-hrv-side-room")?.textContent).toContain("Room");
+    expect(card.shadowRoot?.querySelector(".mv-kpi-tile.is-dehum-yes")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-unit-pill")).not.toBeNull();
 
     // One-sided cross-ventilation (supply only) + frost protection + opt-in thermal power/energy
     push(
@@ -322,6 +327,12 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     }
     expect(seen).toContain("sensor.living_hrv_w");
     expect(seen).toContain("sensor.living_loss_kwh");
+
+    // show_unit_badge=false hides redundant unit pill while keeping header
+    card.setConfig({ unit: "slave_2", show_header: true, show_unit_badge: false });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-unit-pill")).toBeNull();
 
     // show_header=false path
     card.setConfig({ unit: "slave_2", show_header: false });

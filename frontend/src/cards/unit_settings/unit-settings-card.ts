@@ -473,6 +473,11 @@ export class MeltemUnitSettingsCard extends LitElement {
               ?disabled=${isDisabled}
               @change=${(ev: Event) => this._onNumberInput(field, ev)}
             />
+            ${
+              field.unit
+                ? html`<span class="us-num-unit" aria-hidden="true">${field.unit}</span>`
+                : nothing
+            }
           </div>
           <button
             type="button"
@@ -532,6 +537,13 @@ export class MeltemUnitSettingsCard extends LitElement {
       max: maxVal ?? "—",
     });
     const startText = startVal !== null ? (isCo2 ? `${startVal} ppm` : `${startVal}%`) : "—";
+    const minAxisText = isCo2 ? `${geom.xDomainMin}` : `${geom.xDomainMin}%`;
+    const maxAxisText = isCo2 ? `${geom.xDomainMax} ppm` : `${geom.xDomainMax}%`;
+    const showMinAxis = geom.xStart - geom.padLeft > 44;
+    const showMaxAxis = geom.width - geom.padRight - geom.xStart > 58;
+    const liveStroke = geom.liveActive
+      ? "var(--warning-color, #f59e0b)"
+      : "var(--info-color, #0288d1)";
 
     return html`
       <div class="us-section" style="--us-accent:${accent}">
@@ -608,6 +620,21 @@ export class MeltemUnitSettingsCard extends LitElement {
               stroke-linecap="round"
             />
 
+            ${
+              showMinAxis
+                ? svg`
+                    <text
+                      class="us-svg-label"
+                      x=${geom.padLeft}
+                      y=${geom.height - 6}
+                      text-anchor="start"
+                    >
+                      ${minAxisText}
+                    </text>
+                  `
+                : nothing
+            }
+
             <text
               class="us-svg-trigger"
               x=${geom.xStart.toFixed(1)}
@@ -618,6 +645,21 @@ export class MeltemUnitSettingsCard extends LitElement {
             </text>
 
             ${
+              showMaxAxis
+                ? svg`
+                    <text
+                      class="us-svg-label"
+                      x=${geom.width - geom.padRight}
+                      y=${geom.height - 6}
+                      text-anchor="end"
+                    >
+                      ${maxAxisText}
+                    </text>
+                  `
+                : nothing
+            }
+
+            ${
               geom.liveX !== null && geom.liveY !== null
                 ? svg`
                     <line
@@ -625,15 +667,15 @@ export class MeltemUnitSettingsCard extends LitElement {
                       x2=${geom.liveX.toFixed(1)}
                       y1=${geom.padTop}
                       y2=${geom.height - geom.padBottom}
-                      stroke="var(--warning-color, #f59e0b)"
-                      stroke-width="1.5"
-                      opacity="0.85"
+                      stroke=${liveStroke}
+                      stroke-width="1.6"
+                      opacity="0.9"
                     />
                     <circle
                       cx=${geom.liveX.toFixed(1)}
                       cy=${geom.liveY.toFixed(1)}
                       r="4.5"
-                      fill="var(--warning-color, #f59e0b)"
+                      fill=${liveStroke}
                       stroke="var(--ha-card-background, #fff)"
                       stroke-width="1.8"
                     />
@@ -827,6 +869,15 @@ export class MeltemUnitSettingsCard extends LitElement {
     }
 
     const hasCurves = data.supports_humidity_control || data.supports_co2_control;
+    const showProfileBadge = this._config.show_profile_badge !== false;
+    const modeHintKey: UnitSettingsCardI18nKey | null =
+      hasCurves && data.available && data.control_settings_available
+        ? data.operation_mode === "manual" || data.operation_mode === "unbalanced"
+          ? "manual_mode_hint"
+          : data.operation_mode === "off"
+            ? "off_mode_hint"
+            : null
+        : null;
 
     return html`
       <ha-card>
@@ -838,13 +889,33 @@ export class MeltemUnitSettingsCard extends LitElement {
                     <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
                     <span>${this._t("title")}</span>
                   </span>
-                  <span class="mv-chip">${data.profile_label || data.name}</span>
+                  ${
+                    showProfileBadge
+                      ? html`<span class="mv-chip">${data.profile_label || data.name}</span>`
+                      : nothing
+                  }
                 </div>
               `
             : nothing
         }
 
         <div class="mv-stack">
+          ${
+            modeHintKey
+              ? html`
+                  <div class="mv-alert-row sev-info" role="status">
+                    <ha-icon
+                      class="mv-alert-row-icon"
+                      icon="mdi:information-outline"
+                      aria-hidden="true"
+                    ></ha-icon>
+                    <div class="mv-alert-row-text">
+                      <span class="mv-alert-row-detail">${this._t(modeHintKey)}</span>
+                    </div>
+                  </div>
+                `
+              : nothing
+          }
           ${
             hasCurves && (!data.available || !data.control_settings_available)
               ? html`

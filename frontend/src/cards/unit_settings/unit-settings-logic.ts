@@ -10,6 +10,7 @@ export interface UnitSettingsCardConfig {
   unit?: string;
   entity?: string;
   show_header?: boolean;
+  show_profile_badge?: boolean;
   language?: string;
 }
 
@@ -35,6 +36,8 @@ export interface CurveSvgGeometry {
   padRight: number;
   padTop: number;
   padBottom: number;
+  xDomainMin: number;
+  xDomainMax: number;
   xStart: number;
   xRampEnd: number;
   yMin: number;
@@ -46,8 +49,8 @@ export interface CurveSvgGeometry {
   liveActive: boolean;
 }
 
-export const CURVE_W = 320;
-export const CURVE_H = 112;
+export const CURVE_W = 360;
+export const CURVE_H = 128;
 
 const _LEVEL_PAIRS: ReadonlyArray<{
   curve: "humidity" | "co2";
@@ -244,10 +247,10 @@ export function buildControlCurveGeometry(
   maxPct: number | null,
   liveValue: number | null,
 ): CurveSvgGeometry {
-  const padLeft = 30;
-  const padRight = 14;
+  const padLeft = 38;
+  const padRight = 18;
   const padTop = 14;
-  const padBottom = 22;
+  const padBottom = 26;
   const plotW = CURVE_W - padLeft - padRight;
   const plotH = CURVE_H - padTop - padBottom;
 
@@ -306,6 +309,8 @@ export function buildControlCurveGeometry(
     padRight,
     padTop,
     padBottom,
+    xDomainMin,
+    xDomainMax,
     xStart: x1,
     xRampEnd: x2,
     yMin,

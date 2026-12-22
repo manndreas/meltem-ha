@@ -26,13 +26,34 @@ export const HRV_CARD_STYLES = css`
 
   .mv-hrv-schematic {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(132px, 168px) minmax(0, 1fr);
-    grid-template-rows: auto auto;
+    grid-template-columns: minmax(0, 1fr) minmax(136px, 176px) minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
     grid-template-areas:
+      "side-out . side-in"
       "outdoor core extract"
       "exhaust core supply";
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .mv-hrv-side-label {
+    display: inline-flex;
     align-items: center;
-    gap: 10px 8px;
+    gap: 4px;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+    --mdc-icon-size: 14px;
+    padding-inline: 2px;
+  }
+
+  .mv-hrv-side-outside {
+    grid-area: side-out;
+  }
+
+  .mv-hrv-side-room {
+    grid-area: side-in;
+    justify-content: flex-end;
   }
 
   .mv-hrv-node-outdoor {
@@ -60,9 +81,11 @@ export const HRV_CARD_STYLES = css`
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    justify-content: center;
     gap: 3px;
     width: 100%;
     min-width: 0;
+    min-height: 76px;
     padding: 8px 10px;
     border-radius: var(--mv-radius-m);
     border: 1px solid color-mix(in srgb, var(--mv-stream-color) 36%, var(--mv-divider));
@@ -123,6 +146,7 @@ export const HRV_CARD_STYLES = css`
 
   .mv-hrv-core {
     grid-area: core;
+    align-self: center;
     position: relative;
     display: flex;
     align-items: center;
@@ -206,8 +230,8 @@ export const HRV_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 4px 9px;
-    border-radius: var(--mv-radius-pill);
+    padding: 4px 8px;
+    border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-card);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
@@ -221,12 +245,26 @@ export const HRV_CARD_STYLES = css`
   .mv-hrv-core-btn {
     appearance: none;
     display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
     padding: 0;
     border: none;
     background: transparent;
     color: var(--primary-text-color);
+    font-family: inherit;
+    line-height: 1.1;
+    cursor: pointer;
+  }
+
+  .mv-hrv-inline-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: baseline;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
     font-family: inherit;
     cursor: pointer;
   }
@@ -239,12 +277,27 @@ export const HRV_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--secondary-text-color);
+    line-height: 1.1;
   }
 
   .mv-hrv-core-val {
     font-size: var(--mv-font-m);
     font-weight: 700;
     color: var(--primary-text-color);
+    line-height: 1.2;
+  }
+
+  .mv-kpi-tile.is-dehum-yes {
+    border-color: color-mix(in srgb, var(--mv-recovery-color) 42%, var(--mv-divider));
+    background: color-mix(in srgb, var(--mv-recovery-color) 8%, var(--mv-surface-subtle));
+  }
+
+  .mv-kpi-tile.is-dehum-yes .mv-hrv-kpi-head-main ha-icon {
+    color: var(--mv-recovery-color);
+  }
+
+  .mv-kpi-val.is-positive {
+    color: var(--mv-recovery-color);
   }
 
   .mv-hrv-kpis {
@@ -301,8 +354,9 @@ export const HRV_CARD_STYLES = css`
   @container (max-width: 420px) {
     .mv-hrv-schematic {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-rows: auto auto auto;
+      grid-template-rows: auto auto auto auto;
       grid-template-areas:
+        "side-out side-in"
         "outdoor extract"
         "core core"
         "exhaust supply";
