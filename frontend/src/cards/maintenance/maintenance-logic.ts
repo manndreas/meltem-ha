@@ -246,3 +246,20 @@ export function formatShortDate(iso: string | null, lang: CardLocale): string {
     return iso.slice(0, 16).replace("T", " ");
   }
 }
+
+export function formatEstimatedDueDate(
+  daysLeft: number | null,
+  nowMs: number,
+  lang: CardLocale,
+): string | null {
+  if (daysLeft === null || !Number.isFinite(daysLeft) || daysLeft <= 0) return null;
+  const targetMs = nowMs + daysLeft * 86_400_000;
+  try {
+    return new Intl.DateTimeFormat(lang === "de" ? "de-DE" : "en-US", {
+      month: "short",
+      day: "numeric",
+    }).format(new Date(targetMs));
+  } catch {
+    return null;
+  }
+}

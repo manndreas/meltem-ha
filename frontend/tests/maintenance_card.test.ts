@@ -718,4 +718,99 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     expect(card.shadowRoot?.querySelector(".hm-links-footer")).toBeNull();
     card.remove();
   });
+
+  it("supports overview/diagnostics section splits, estimated filter due dates, and collapsible healthy read groups", async () => {
+    const manyGroups = [
+      {
+        group: "flow",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      },
+      {
+        group: "flow_control",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      },
+      {
+        group: "status",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      },
+      {
+        group: "temperature",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      },
+      {
+        group: "air_quality",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      },
+    ];
+    const payload = makePayload({
+      filters: [makeFilter({ filter_change_due: false, days_until_filter_change: 22 })],
+      units: [makeUnit({ read_groups: manyGroups })],
+    });
+
+    // Overview section shows Gateway + Filters + Links (no Units/Cumulative)
+    const ovCard = document.createElement(
+      "mv-test-maintenance-card",
+    ) as MeltemHealthMaintenanceCard;
+    ovCard.setConfig({ show_header: true, sections: "overview" });
+    expect(ovCard.getCardSize()).toBe(4);
+    document.body.appendChild(ovCard);
+    ovCard.hass = {
+      language: "en",
+      callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
+    };
+    await vi.waitFor(() => {
+      expect(ovCard.shadowRoot?.querySelector(".hm-title")?.textContent).toBe("Gateway & Filters");
+    });
+    expect(ovCard.shadowRoot?.querySelector(".hm-filter-status")?.textContent).toContain("~");
+    expect(ovCard.shadowRoot?.querySelector(".hm-unit-summary")).toBeNull();
+    ovCard.remove();
+
+    // Diagnostics section shows Units + Cumulative (no Gateway/Filters) & collapses > 4 healthy read groups
+    const diagCard = document.createElement(
+      "mv-test-maintenance-card",
+    ) as MeltemHealthMaintenanceCard;
+    diagCard.setConfig({ show_header: true, sections: "diagnostics" });
+    expect(diagCard.getCardSize()).toBe(4);
+    document.body.appendChild(diagCard);
+    diagCard.hass = {
+      language: "en",
+      callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
+    };
+    await vi.waitFor(() => {
+      expect(diagCard.shadowRoot?.querySelector(".hm-title")?.textContent).toBe(
+        "Units & Diagnostics",
+      );
+    });
+    expect(diagCard.shadowRoot?.querySelector(".hm-kpi-grid")).toBeNull();
+    diagCard.shadowRoot?.querySelector<HTMLButtonElement>(".hm-unit-summary")?.click();
+    await diagCard.updateComplete;
+    // Healthy groups collapsed by default with 1-line summary + Show all 5 groups toggle
+    expect(diagCard.shadowRoot?.querySelectorAll(".hm-group-row").length).toBe(0);
+    const toggleBtn = diagCard.shadowRoot?.querySelector<HTMLButtonElement>(".hm-groups-toggle");
+    expect(toggleBtn?.textContent).toContain("Show all 5 groups");
+    toggleBtn?.click();
+    await diagCard.updateComplete;
+    expect(diagCard.shadowRoot?.querySelectorAll(".hm-group-row").length).toBe(5);
+    diagCard.remove();
+  });
 });

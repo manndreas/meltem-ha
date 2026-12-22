@@ -468,5 +468,14 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       max: number;
     };
     expect(slider.max).toBe(97);
+    // Outdoor temp context chip, Skip role label, and filled primary Start CTA when idle
+    expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).toContain("6.2 °C");
+    expect(card.shadowRoot?.querySelector(".role-neutral")?.textContent?.trim()).toBe("Skip");
+    expect(card.shadowRoot?.querySelector(".mv-cv-start-btn")?.className).toContain(
+      "mv-btn-primary",
+    );
+    expect(card.shadowRoot?.querySelector(".mv-cv-slider-head")?.textContent).toContain(
+      "auto-balanced",
+    );
   });
 });

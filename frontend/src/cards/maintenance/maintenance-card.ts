@@ -21,7 +21,14 @@ import type {
   MaintenanceUnitHealthPayload,
 } from "../../generated/ws_types.ts";
 import { formatDecimal, formatPercent } from "../../shared/format.ts";
-import { MV_CARD_CHROME_STYLES, MV_TOKENS } from "../../styles/tokens.ts";
+import {
+  MV_BUTTON_STYLES,
+  MV_CARD_CHROME_STYLES,
+  MV_CHIP_STYLES,
+  MV_CONFIRM_BAR_STYLES,
+  MV_KPI_TILE_STYLES,
+  MV_TOKENS,
+} from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
 import { cardMeta } from "../meta.ts";
@@ -38,6 +45,7 @@ import {
   filterBarPercent,
   filterUrgency,
   formatAgeSeconds,
+  formatEstimatedDueDate,
   formatRelativeAge,
   formatShortDate,
   formatWriteKeyLabel,
@@ -50,10 +58,13 @@ import {
 } from "./maintenance-logic.ts";
 import { MAINTENANCE_CARD_STYLES } from "./maintenance-styles.ts";
 
+export type MaintenanceSectionsMode = "all" | "overview" | "diagnostics";
+
 export interface HealthMaintenanceCardConfig {
   type?: string;
   show_header?: boolean;
   default_expand_diagnostics?: boolean;
+  sections?: MaintenanceSectionsMode;
   language?: string;
 }
 
@@ -62,11 +73,20 @@ const _WS_TYPE = "meltem_ventilation/maintenance_overview";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_maintenance_overview";
 
 export class MeltemHealthMaintenanceCard extends LitElement {
-  static override styles = [MV_TOKENS, MV_CARD_CHROME_STYLES, MAINTENANCE_CARD_STYLES];
+  static override styles = [
+    MV_TOKENS,
+    MV_CARD_CHROME_STYLES,
+    MV_BUTTON_STYLES,
+    MV_CHIP_STYLES,
+    MV_CONFIRM_BAR_STYLES,
+    MV_KPI_TILE_STYLES,
+    MAINTENANCE_CARD_STYLES,
+  ];
 
   static override properties = {
     _config: { state: true },
     _expandedUnits: { state: true },
+    _expandedReadGroups: { state: true },
     _cumulativeExpanded: { state: true },
     _confirmReset: { state: true },
     _resetting: { state: true },
@@ -75,6 +95,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
   declare private _config: HealthMaintenanceCardConfig;
   declare private _expandedUnits: ReadonlySet<string>;
+  declare private _expandedReadGroups: ReadonlySet<string>;
   declare private _cumulativeExpanded: boolean;
   declare private _confirmReset: boolean;
   declare private _resetting: boolean;
@@ -87,6 +108,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     super();
     this._config = {};
     this._expandedUnits = new Set();
+    this._expandedReadGroups = new Set();
     this._cumulativeExpanded = false;
     this._confirmReset = false;
     this._resetting = false;
@@ -144,7 +166,14 @@ export class MeltemHealthMaintenanceCard extends LitElement {
   }
 
   public getCardSize(): number {
-    return _META.cardSize;
+    const mode = this._sectionsMode();
+    return mode === "all" ? _META.cardSize : 4;
+  }
+
+  private _sectionsMode(): MaintenanceSectionsMode {
+    const raw = this._config.sections;
+    if (raw === "overview" || raw === "diagnostics") return raw;
+    return "all";
   }
 
   public getGridOptions(): Record<string, unknown> {
@@ -204,6 +233,16 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     this._expandedUnits = next;
   }
 
+  private _toggleReadGroups(key: string): void {
+    const next = new Set(this._expandedReadGroups);
+    if (next.has(key)) {
+      next.delete(key);
+    } else {
+      next.add(key);
+    }
+    this._expandedReadGroups = next;
+  }
+
   private _navigateLink(ev: MouseEvent, path: string | null): void {
     if (!path) return;
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
@@ -228,6 +267,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
   private _renderHeader(data: MaintenanceOverviewPayload): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
+    const mode = this._sectionsMode();
     const overall = overallSystemHealth(data);
     const pillClass = overall === "offline" ? "error" : overall === "attention" ? "warn" : "ok";
     const pillIcon =
@@ -242,23 +282,51 @@ export class MeltemHealthMaintenanceCard extends LitElement {
         : overall === "attention"
           ? this._t("status_attention")
           : this._t("status_healthy");
+    const titleKey: MaintenanceCardI18nKey =
+      mode === "overview"
+        ? "title_overview"
+        : mode === "diagnostics"
+          ? "title_diagnostics"
+          : "title";
+    const titleIcon =
+      mode === "overview"
+        ? "mdi:router-network"
+        : mode === "diagnostics"
+          ? "mdi:pulse"
+          : "mdi:wrench-cog";
     return html`
-      <div class="hm-header">
+      <div class="mv-card-header hm-header">
         <div class="hm-title-row">
-          <ha-icon icon="mdi:wrench-cog" aria-hidden="true"></ha-icon>
-          <h2 class="hm-title">${this._t("title")}</h2>
+          <ha-icon icon=${titleIcon} aria-hidden="true"></ha-icon>
+          <h2 class="hm-title">${this._t(titleKey)}</h2>
         </div>
-        <span class="hm-status-pill ${pillClass}">
-          <ha-icon icon="${pillIcon}" aria-hidden="true"></ha-icon>
-          <span>${pillText}</span>
-        </span>
+        ${
+          mode !== "diagnostics"
+            ? html`
+                <span class="hm-status-pill ${pillClass}">
+                  <ha-icon icon="${pillIcon}" aria-hidden="true"></ha-icon>
+                  <span>${pillText}</span>
+                </span>
+              `
+            : nothing
+        }
       </div>
     `;
   }
 
-  private _renderGatewaySection(gw: MaintenanceGatewayPayload): TemplateResult {
+  private _renderGatewaySection(
+    gw: MaintenanceGatewayPayload,
+    overallHealthy: boolean,
+  ): TemplateResult {
     const lang = this._lang();
-    const connClass = gw.connected === true ? "ok" : gw.connected === false ? "error" : "info";
+    const connClass =
+      gw.connected === true
+        ? overallHealthy
+          ? "subtle"
+          : "ok"
+        : gw.connected === false
+          ? "error"
+          : "info";
     const connIcon =
       gw.connected === true
         ? "mdi:lan-connect"
@@ -478,14 +546,22 @@ export class MeltemHealthMaintenanceCard extends LitElement {
   }
 
   private _renderFilterRow(item: MaintenanceFilterItemPayload): TemplateResult {
+    const lang = this._lang();
     const urgency = filterUrgency(item);
     const pct = filterBarPercent(item);
-    const statusText =
+    const estDate =
+      urgency !== "due"
+        ? formatEstimatedDueDate(item.days_until_filter_change, this._serverNow(), lang)
+        : null;
+    const baseStatus =
       urgency === "due"
         ? this._t("filter_due")
         : item.days_until_filter_change !== null
           ? this._t("filter_days_left", { days: item.days_until_filter_change })
           : this._t("filter_unknown");
+    const statusText = estDate
+      ? `${baseStatus} · ${this._t("filter_due_date", { date: estDate })}`
+      : baseStatus;
     const targetEntity = item.days_entity_id ?? item.filter_entity_id;
     const hasHours = item.operating_hours !== null || item.fan_motor_hours !== null;
     const opEntity = item.operating_hours_entity_id;
@@ -501,6 +577,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           >
             <span>${item.name}</span>
             <span class="hm-profile-tag">${item.profile_label}</span>
+            <ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
           </button>
           ${
             targetEntity
@@ -680,44 +757,117 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
         ${
           unit.read_groups.length > 0
-            ? html`
-                <div>
-                  <div class="hm-subhead">${this._t("read_groups_label")}</div>
-                  <div class="hm-group-grid">
-                    ${unit.read_groups.map((grp) => {
-                      const tone = grp.stale === true ? "warn" : grp.stale === false ? "ok" : "";
-                      const stateText =
-                        grp.stale === true
-                          ? this._t("group_stale")
-                          : grp.stale === false
-                            ? this._t("group_fresh")
-                            : this._t("group_waiting");
-                      return html`
-                        <div class="hm-group-row">
-                          <div class="hm-group-top">
-                            <span class="hm-group-name">${readGroupLabel(grp.group, lang)}</span>
-                            <span class="hm-mini-badge ${tone}">${stateText}</span>
-                          </div>
-                          <div class="hm-group-meta">
-                            ${formatRelativeAge(grp.last_successful_read, nowMs, lang)}${
-                              grp.consecutive_failures > 0
-                                ? ` · ${this._t("group_failures", {
-                                    count: grp.consecutive_failures,
-                                  })}`
-                                : ""
-                            }
-                          </div>
-                          ${
-                            grp.last_error
-                              ? html`<div class="hm-group-meta">${grp.last_error}</div>`
-                              : nothing
-                          }
-                        </div>
-                      `;
-                    })}
+            ? (
+                () => {
+                  const issueGroups = unit.read_groups.filter(
+                    (g) => g.stale === true || g.consecutive_failures > 0 || g.last_error !== null,
+                  );
+                  const waitingGroups = unit.read_groups.filter(
+                    (g) =>
+                      g.stale === null && g.consecutive_failures === 0 && g.last_error === null,
+                  );
+                  const healthyGroups = unit.read_groups.filter(
+                    (g) =>
+                      g.stale === false && g.consecutive_failures === 0 && g.last_error === null,
+                  );
+                  const total = unit.read_groups.length;
+                  const showAll = total <= 4 || this._expandedReadGroups.has(unit.key);
+                  const visibleGroups = showAll
+                    ? [...issueGroups, ...waitingGroups, ...healthyGroups]
+                    : [...issueGroups, ...waitingGroups];
+                  const summaryText =
+                    issueGroups.length > 0
+                      ? this._t("read_groups_summary_issues", {
+                          issues: issueGroups.length,
+                          fresh: healthyGroups.length,
+                          total,
+                        })
+                      : this._t("read_groups_summary_ok", {
+                          fresh: healthyGroups.length,
+                          total,
+                        });
+                  return html`
+                  <div class="hm-groups-block">
+                    <div class="hm-groups-head">
+                      <span class="hm-subhead">${this._t("read_groups_label")}</span>
+                      <span class="hm-groups-head-right">
+                        <span class="hm-mini-badge ${issueGroups.length > 0 ? "warn" : "ok"}">
+                          ${summaryText}
+                        </span>
+                        ${
+                          total > 4 && healthyGroups.length > 0
+                            ? html`
+                                <button
+                                  type="button"
+                                  class="hm-groups-toggle"
+                                  aria-expanded=${showAll ? "true" : "false"}
+                                  @click=${() => this._toggleReadGroups(unit.key)}
+                                >
+                                  ${
+                                    showAll
+                                      ? this._t("read_groups_hide_healthy")
+                                      : this._t("read_groups_show_all", { count: total })
+                                  }
+                                </button>
+                              `
+                            : nothing
+                        }
+                      </span>
+                    </div>
+                    ${
+                      visibleGroups.length > 0
+                        ? html`
+                            <div class="hm-group-grid">
+                              ${visibleGroups.map((grp) => {
+                                const tone =
+                                  grp.stale === true ? "warn" : grp.stale === false ? "ok" : "";
+                                const stateText =
+                                  grp.stale === true
+                                    ? this._t("group_stale")
+                                    : grp.stale === false
+                                      ? this._t("group_fresh")
+                                      : this._t("group_waiting");
+                                return html`
+                                  <div class="hm-group-row ${tone === "warn" ? "is-warn" : ""}">
+                                    <div class="hm-group-top">
+                                      <span class="hm-group-name">
+                                        ${readGroupLabel(grp.group, lang)}
+                                      </span>
+                                      <span class="hm-group-age">
+                                        ${formatRelativeAge(grp.last_successful_read, nowMs, lang)}
+                                      </span>
+                                      <span class="hm-mini-badge ${tone}">${stateText}</span>
+                                    </div>
+                                    ${
+                                      grp.consecutive_failures > 0 || grp.last_error
+                                        ? html`
+                                            <div class="hm-group-meta">
+                                              ${
+                                                grp.consecutive_failures > 0
+                                                  ? this._t("group_failures", {
+                                                      count: grp.consecutive_failures,
+                                                    })
+                                                  : ""
+                                              }${
+                                                grp.consecutive_failures > 0 && grp.last_error
+                                                  ? " · "
+                                                  : ""
+                                              }${grp.last_error ?? ""}
+                                            </div>
+                                          `
+                                        : nothing
+                                    }
+                                  </div>
+                                `;
+                              })}
+                            </div>
+                          `
+                        : nothing
+                    }
                   </div>
-                </div>
-              `
+                `;
+                }
+              )()
             : nothing
         }
 
@@ -1047,26 +1197,33 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       `;
     }
 
+    const mode = this._sectionsMode();
+    const overallHealthy = overallSystemHealth(data) === "healthy";
+    const showOverview = mode === "all" || mode === "overview";
+    const showDiagnostics = mode === "all" || mode === "diagnostics";
+
     return html`
       <ha-card>
+        ${this._renderHeader(data)}
         <div class="hm-wrap">
-          ${this._renderHeader(data)}
-          ${this._renderGatewaySection(data.gateway)}
+          ${showOverview ? this._renderGatewaySection(data.gateway, overallHealthy) : nothing}
           ${
             data.units.length > 0
               ? html`
-                  ${this._renderFiltersSection(data.filters)}
-                  ${this._renderUnitsSection(data.units)}
+                  ${showOverview ? this._renderFiltersSection(data.filters) : nothing}
+                  ${showDiagnostics ? this._renderUnitsSection(data.units) : nothing}
                 `
-              : html`
-                  <div class="mv-empty-state">
-                    <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
-                    <span>${tCard(COMMON_UI_I18N, lang, "no_units")}</span>
-                  </div>
-                `
+              : showOverview
+                ? html`
+                    <div class="mv-empty-state">
+                      <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
+                      <span>${tCard(COMMON_UI_I18N, lang, "no_units")}</span>
+                    </div>
+                  `
+                : nothing
           }
-          ${this._renderCumulativeSection(data)}
-          ${this._renderQuickLinks(data)}
+          ${showDiagnostics ? this._renderCumulativeSection(data) : nothing}
+          ${showOverview ? this._renderQuickLinks(data) : nothing}
         </div>
       </ha-card>
     `;

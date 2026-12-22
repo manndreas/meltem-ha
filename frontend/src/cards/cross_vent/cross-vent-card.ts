@@ -494,11 +494,28 @@ export class MeltemCrossVentilationCard extends LitElement {
                     <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
                     <span>${labels.title}</span>
                   </span>
-                  <span
-                    class="mv-chip ${statusPill.tone === "neutral" ? "" : `is-${statusPill.tone}`}"
-                  >
-                    <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
-                    <span>${statusPill.label}</span>
+                  <span class="mv-cv-header-right">
+                    ${
+                      data.outdoor_air_temperature !== null
+                        ? html`
+                            <span class="mv-chip">
+                              <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
+                              <span>
+                                ${labels.outdoor_temp_chip.replaceAll(
+                                  "{temp}",
+                                  `${formatDecimal(data.outdoor_air_temperature, 1, lang)} °C`,
+                                )}
+                              </span>
+                            </span>
+                          `
+                        : nothing
+                    }
+                    <span
+                      class="mv-chip ${statusPill.tone === "neutral" ? "" : `is-${statusPill.tone}`}"
+                    >
+                      <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
+                      <span>${statusPill.label}</span>
+                    </span>
                   </span>
                 </div>
               `
@@ -583,7 +600,9 @@ export class MeltemCrossVentilationCard extends LitElement {
 
           <div class="mv-cv-controls">
             <div class="mv-cv-slider-head">
-              <span class="mv-cv-section-label">${labels.airflow_label}</span>
+              <span class="mv-cv-section-label">
+                ${this._balanceAirflow ? labels.airflow_label_balanced : labels.airflow_label}
+              </span>
               <span class="mv-cv-slider-val">${this._airflow} ${common.m3h_unit}</span>
             </div>
 
@@ -593,7 +612,7 @@ export class MeltemCrossVentilationCard extends LitElement {
               .max=${maxSlider}
               .tone=${"balanced"}
               .disabled=${controlsBusy}
-              .label=${labels.airflow_label}
+              .label=${this._balanceAirflow ? labels.airflow_label_balanced : labels.airflow_label}
               .unitLabel=${common.m3h_unit}
               @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
                 this._airflow = Math.max(1, ev.detail.value);
@@ -720,7 +739,7 @@ export class MeltemCrossVentilationCard extends LitElement {
           <div class="mv-cv-footer-actions">
             <button
               type="button"
-              class="mv-btn-tonal mv-cv-start-btn"
+              class="${activeCv.active ? "mv-btn-tonal" : "mv-btn-primary"} mv-cv-start-btn"
               ?disabled=${controlsBusy || !plan.canStart || data.gateway_connected === false}
               @click=${() => void this._startCrossVentilation(plan)}
             >
@@ -733,7 +752,7 @@ export class MeltemCrossVentilationCard extends LitElement {
 
             <button
               type="button"
-              class="mv-btn-secondary mv-cv-resume-btn"
+              class="${activeCv.active ? "mv-btn-primary" : "mv-btn-secondary"} mv-cv-resume-btn"
               ?disabled=${controlsBusy || !data.gateway_device_id || data.gateway_connected === false}
               @click=${() => void this._resumeBalanced(data)}
             >
