@@ -54,6 +54,7 @@ function makePayload(overrides: Partial<CrossVentilationPayload> = {}): CrossVen
     gateway_device_id: "dev_gateway",
     gateway_connected: true,
     max_common_airflow: 97,
+    outdoor_air_temperature: 6.2,
     active_cross_ventilation: {
       active: false,
       supply_units: [],

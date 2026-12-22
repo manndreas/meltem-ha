@@ -31,6 +31,7 @@ function sampleSettings(overrides: Partial<UnitSettingsPayload> = {}): UnitSetti
     profile_label: "M-WRG-II (-FC)",
     max_airflow: 100,
     available: true,
+    operation_mode: "automatic",
     control_settings_available: true,
     supports_humidity_control: true,
     supports_co2_control: true,

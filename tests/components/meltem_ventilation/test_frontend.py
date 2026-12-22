@@ -624,9 +624,14 @@ class TestSubscriptionsAndWebSockets:
         assert room_view["sections"][0]["cards"][0]["type"] == "custom:meltem-room-card"
         assert room_view["sections"][0]["cards"][0]["layout"] == "full"
         assert room_view["sections"][0]["cards"][1]["type"] == "custom:meltem-unit-settings-card"
+        assert room_view["sections"][0]["cards"][1]["show_profile_badge"] is False
         assert room_view["sections"][1]["cards"][0]["type"] == "custom:meltem-heat-recovery-card"
+        assert room_view["sections"][1]["cards"][0]["show_unit_badge"] is False
         assert room_view["sections"][1]["cards"][1]["type"] == "custom:meltem-climate-chart-card"
+        assert room_view["sections"][1]["cards"][1]["show_profile_badge"] is False
+        assert room_view["sections"][1]["cards"][1]["compact_title"] is True
         assert room_view["sections"][1]["cards"][2]["type"] == "logbook"
+        assert room_view["sections"][1]["cards"][2]["title"] == "Recent activity"
         plain_room_view = build_view_config(hass, view="room", unit="slave_4")
         assert [c["type"] for c in plain_room_view["sections"][0]["cards"]] == [
             "custom:meltem-room-card"
@@ -997,6 +1002,7 @@ class TestSubscriptionsAndWebSockets:
         cv = build_cross_ventilation_response(hass, language="de")
         assert cv["found"] is True
         assert cv["max_common_airflow"] == 97
+        assert cv["outdoor_air_temperature"] == 4.5
         assert cv["gateway_connected"] is True
         assert cv["units"][0]["frost_protection_active"] is True
         assert cv["units"][0]["extract_air_temperature"] == 21.5
@@ -1131,6 +1137,7 @@ class TestSubscriptionsAndWebSockets:
 
         settings_default = build_unit_settings_response(hass, unit="slave_2", language="en")
         assert settings_default["found"] is True
+        assert settings_default["operation_mode"] is None
         assert settings_default["supports_humidity_control"] is True
         assert settings_default["supports_co2_control"] is True
         assert settings_default["device_url"] == f"/config/devices/device/{living_dev.id}"
@@ -1394,7 +1401,7 @@ class TestSubscriptionsAndWebSockets:
         assert bath_unit["recent_writes"][0]["last_error"] is not None
         assert port_path not in bath_unit["recent_writes"][0]["last_error"]
 
-        # Without logbook entities registered, maintenance view spans 2 columns cleanly.
+        # Without logbook entities registered, maintenance view keeps balanced 2-column split.
         with (
             patch(
                 "custom_components.meltem_ventilation.frontend.dashboard.resolve_gateway_entity_ids",
@@ -1406,8 +1413,10 @@ class TestSubscriptionsAndWebSockets:
             ),
         ):
             no_logbook_view = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
-            assert len(no_logbook_view["sections"]) == 1
-            assert no_logbook_view["sections"][0]["column_span"] == 2
+            assert len(no_logbook_view["sections"]) == 2
+            assert no_logbook_view["sections"][0]["cards"][0]["sections"] == "overview"
+            assert no_logbook_view["sections"][1]["cards"][0]["sections"] == "diagnostics"
+            assert len(no_logbook_view["sections"][1]["cards"]) == 1
 
         # Enable optional gateway, unit, and cumulative entities in registry -> now surfaced.
         ent_reg = er.async_get(hass)
@@ -1523,7 +1532,13 @@ class TestSubscriptionsAndWebSockets:
         assert maint_view["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-health-maintenance-card"
         )
-        assert maint_view["sections"][1]["cards"][0]["type"] == "logbook"
+        assert maint_view["sections"][0]["cards"][0]["sections"] == "overview"
+        assert maint_view["sections"][1]["cards"][0]["type"] == (
+            "custom:meltem-health-maintenance-card"
+        )
+        assert maint_view["sections"][1]["cards"][0]["sections"] == "diagnostics"
+        assert maint_view["sections"][1]["cards"][1]["type"] == "logbook"
+        assert maint_view["sections"][1]["cards"][1]["title"] == "System & fault log"
         assert build_section_config(hass, section="maintenance")["cards"][0]["type"] == (
             "custom:meltem-health-maintenance-card"
         )

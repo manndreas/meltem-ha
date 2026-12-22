@@ -179,6 +179,7 @@ const SAMPLE_CROSS_VENT: CrossVentilationPayload = {
   gateway_device_id: "dev_gw",
   gateway_connected: true,
   max_common_airflow: 97,
+  outdoor_air_temperature: 5.5,
   active_cross_ventilation: {
     active: true,
     supply_units: ["Wohnzimmer", "Schlafzimmer"],
@@ -534,6 +535,7 @@ describe("Meltem custom cards in real Chromium", () => {
       profile_label: "M-WRG-II (-FC)",
       max_airflow: 100,
       available: true,
+      operation_mode: "automatic",
       control_settings_available: true,
       supports_humidity_control: true,
       supports_co2_control: true,

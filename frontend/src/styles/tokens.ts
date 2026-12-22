@@ -33,7 +33,11 @@ export const MV_TOKENS = css`
     --mv-divider: var(--divider-color, rgba(127, 127, 127, 0.24));
     --mv-border-strong: var(--divider-color, rgba(127, 127, 127, 0.36));
     --mv-surface-card: var(--ha-card-background, var(--card-background-color, #fff));
-    --mv-surface-subtle: var(--secondary-background-color, rgba(127, 127, 127, 0.08));
+    --mv-surface-subtle: color-mix(
+      in srgb,
+      var(--secondary-background-color, rgba(127, 127, 127, 0.08)) 50%,
+      var(--mv-surface-card)
+    );
     --mv-hover-bg: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, transparent);
     --mv-focus-ring: 2px solid var(--primary-color, #03a9f4);
 
@@ -115,7 +119,7 @@ export const MV_DIVIDER_LIST_STYLES = css`
     padding-top: 4px;
   }
 
-  .mv-divider-item:hover {
+  .mv-divider-item.is-interactive:hover {
     background: var(--mv-hover-bg);
     border-radius: var(--mv-radius-s, 6px);
   }
@@ -362,6 +366,36 @@ export const MV_CARD_CHROME_STYLES = css`
 `;
 
 export const MV_BUTTON_STYLES = css`
+  .mv-btn-primary {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 15px;
+    border-radius: var(--mv-radius-pill);
+    border: 1px solid var(--primary-color, #03a9f4);
+    background: var(--primary-color, #03a9f4);
+    color: var(--text-primary-color, #fff);
+    font-family: inherit;
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    line-height: 1.25;
+    cursor: pointer;
+    --mdc-icon-size: 17px;
+    transition: filter 0.15s ease, opacity 0.15s ease;
+  }
+
+  .mv-btn-primary ha-icon {
+    color: currentColor;
+    flex-shrink: 0;
+  }
+
+  .mv-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
   .mv-btn-tonal {
     appearance: none;
     display: inline-flex;
@@ -450,6 +484,7 @@ export const MV_BUTTON_STYLES = css`
     background: color-mix(in srgb, var(--error-color, #e53935) 11%, transparent);
   }
 
+  .mv-btn-primary:disabled,
   .mv-btn-tonal:disabled,
   .mv-btn-secondary:disabled,
   .mv-icon-btn:disabled {
@@ -458,6 +493,7 @@ export const MV_BUTTON_STYLES = css`
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .mv-btn-primary,
     .mv-btn-tonal,
     .mv-btn-secondary,
     .mv-icon-btn {
@@ -681,6 +717,7 @@ export const MV_KPI_TILE_STYLES = css`
 export const MV_STATUS_TONE_STYLES = css`
   ha-card::before {
     content: "";
+    display: none;
     position: absolute;
     inset-inline-start: 0;
     top: var(--mv-accent-inset, 9px);
@@ -692,8 +729,11 @@ export const MV_STATUS_TONE_STYLES = css`
     pointer-events: none;
   }
 
-  ha-card.is-chrome-state::before {
-    display: none;
+  ha-card.tone-blue:not(.is-chrome-state)::before,
+  ha-card.tone-amber:not(.is-chrome-state)::before,
+  ha-card.tone-red:not(.is-chrome-state)::before,
+  ha-card.tone-grey:not(.is-chrome-state)::before {
+    display: block;
   }
 
   ha-card.tone-green {

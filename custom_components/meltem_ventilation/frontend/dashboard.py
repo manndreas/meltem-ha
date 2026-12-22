@@ -80,13 +80,16 @@ def _cross_ventilation_section(*, column_span: int | None = None) -> dict[str, A
     return section
 
 
-def _hrv_card_config(room: RoomConfig) -> dict[str, Any]:
-    return {
+def _hrv_card_config(room: RoomConfig, *, show_unit_badge: bool = True) -> dict[str, Any]:
+    card: dict[str, Any] = {
         "type": "custom:meltem-heat-recovery-card",
         "unit": room.key,
         "show_header": True,
         "grid_options": {"columns": "full", "rows": "auto"},
     }
+    if not show_unit_badge:
+        card["show_unit_badge"] = False
+    return card
 
 
 def _hrv_section(room: RoomConfig) -> dict[str, Any]:
@@ -102,6 +105,8 @@ def _climate_chart_card_config(
     unit: str | None = None,
     default_metric: str = "airflow",
     show_unit_selector: bool = False,
+    show_profile_badge: bool = True,
+    compact_title: bool = False,
 ) -> dict[str, Any]:
     card: dict[str, Any] = {
         "type": "custom:meltem-climate-chart-card",
@@ -115,6 +120,10 @@ def _climate_chart_card_config(
         card["unit"] = unit
     if show_unit_selector:
         card["show_unit_selector"] = True
+    if not show_profile_badge:
+        card["show_profile_badge"] = False
+    if compact_title:
+        card["compact_title"] = True
     return card
 
 
@@ -142,13 +151,20 @@ def _climate_chart_section(
     return section
 
 
-def _unit_settings_card_config(room: RoomConfig) -> dict[str, Any]:
-    return {
+def _unit_settings_card_config(
+    room: RoomConfig,
+    *,
+    show_profile_badge: bool = True,
+) -> dict[str, Any]:
+    card: dict[str, Any] = {
         "type": "custom:meltem-unit-settings-card",
         "unit": room.key,
         "show_header": True,
         "grid_options": {"columns": "full", "rows": "auto"},
     }
+    if not show_profile_badge:
+        card["show_profile_badge"] = False
+    return card
 
 
 def _unit_settings_section(room: RoomConfig) -> dict[str, Any]:
@@ -158,18 +174,25 @@ def _unit_settings_section(room: RoomConfig) -> dict[str, Any]:
     }
 
 
-def _maintenance_card_config() -> dict[str, Any]:
-    return {
+def _maintenance_card_config(*, sections: str | None = None) -> dict[str, Any]:
+    card: dict[str, Any] = {
         "type": "custom:meltem-health-maintenance-card",
         "show_header": True,
         "grid_options": {"columns": "full", "rows": "auto"},
     }
+    if sections is not None:
+        card["sections"] = sections
+    return card
 
 
-def _maintenance_section(*, column_span: int | None = None) -> dict[str, Any]:
+def _maintenance_section(
+    *,
+    column_span: int | None = None,
+    sections: str | None = None,
+) -> dict[str, Any]:
     section: dict[str, Any] = {
         "type": "grid",
-        "cards": [_maintenance_card_config()],
+        "cards": [_maintenance_card_config(sections=sections)],
     }
     if column_span is not None and column_span > 1:
         section["column_span"] = column_span
@@ -187,6 +210,7 @@ _MAINTENANCE_LOGBOOK_ROOM_KEYS: tuple[str, ...] = (
 def _maintenance_logbook_card_config(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
+    lang: str,
 ) -> dict[str, Any] | None:
     tracked: list[str] = []
     gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id)
@@ -201,6 +225,7 @@ def _maintenance_logbook_card_config(
         return None
     return {
         "type": "logbook",
+        "title": t(lang, "dashboard.logbook_maintenance_title"),
         "hours_to_show": 24,
         "entities": tracked,
         "grid_options": {"columns": "full", "rows": "auto"},
@@ -222,6 +247,7 @@ def _room_logbook_card_config(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     room: RoomConfig,
+    lang: str,
 ) -> dict[str, Any] | None:
     entities = resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
     tracked = [entities[key] for key in _ROOM_LOGBOOK_ENTITY_KEYS if key in entities]
@@ -229,6 +255,7 @@ def _room_logbook_card_config(
         return None
     return {
         "type": "logbook",
+        "title": t(lang, "dashboard.logbook_room_title"),
         "hours_to_show": 24,
         "entities": tracked,
         "grid_options": {"columns": "full", "rows": "auto"},
@@ -404,14 +431,14 @@ def _maintenance_view(
     if coordinator is None:
         sections = [_empty_section(lang)]
     else:
-        logbook_card = _maintenance_logbook_card_config(hass, coordinator)
+        logbook_card = _maintenance_logbook_card_config(hass, coordinator, lang)
+        right_cards: list[dict[str, Any]] = [_maintenance_card_config(sections="diagnostics")]
         if logbook_card is not None:
-            sections = [
-                _maintenance_section(),
-                {"type": "grid", "cards": [logbook_card]},
-            ]
-        else:
-            sections = [_maintenance_section(column_span=2)]
+            right_cards.append(logbook_card)
+        sections = [
+            _maintenance_section(sections="overview"),
+            {"type": "grid", "cards": right_cards},
+        ]
     return {
         "title": t(lang, "dashboard.view_maintenance"),
         "path": MAINTENANCE_VIEW_PATH,
@@ -426,6 +453,7 @@ def _room_subview(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     room: RoomConfig,
+    lang: str,
 ) -> dict[str, Any]:
     primary_cards: list[dict[str, Any]] = [
         _room_card_config(room, layout="full", include_navigation=False),
@@ -433,19 +461,21 @@ def _room_subview(
     if room.profile in HUMIDITY_PROFILES or has_enabled_external_input_entities(
         hass, coordinator.entry_id, room.key
     ):
-        primary_cards.append(_unit_settings_card_config(room))
+        primary_cards.append(_unit_settings_card_config(room, show_profile_badge=False))
 
     secondary_cards: list[dict[str, Any]] = []
     if room.profile in HUMIDITY_PROFILES:
-        secondary_cards.append(_hrv_card_config(room))
+        secondary_cards.append(_hrv_card_config(room, show_unit_badge=False))
     secondary_cards.append(
         _climate_chart_card_config(
             scope="room",
             unit=room.key,
             default_metric="airflow",
+            show_profile_badge=False,
+            compact_title=True,
         )
     )
-    if (logbook_card := _room_logbook_card_config(hass, coordinator, room)) is not None:
+    if (logbook_card := _room_logbook_card_config(hass, coordinator, room, lang)) is not None:
         secondary_cards.append(logbook_card)
 
     sections: list[dict[str, Any]] = [
@@ -479,7 +509,7 @@ def build_dashboard_config(
         if any(room.profile in HUMIDITY_PROFILES for room in coordinator.rooms):
             views.append(_climate_view(coordinator, lang))
         views.append(_maintenance_view(hass, coordinator, lang))
-        views.extend(_room_subview(hass, coordinator, room) for room in coordinator.rooms)
+        views.extend(_room_subview(hass, coordinator, room, lang) for room in coordinator.rooms)
     return {
         "title": t(lang, "dashboard.title"),
         "views": views,
@@ -506,7 +536,7 @@ def build_view_config(
     if view == "room" and coordinator is not None:
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:
-            return _room_subview(hass, coordinator, room)
+            return _room_subview(hass, coordinator, room, lang)
     return _overview_view(coordinator, lang)
 
 
