@@ -802,12 +802,17 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
     unit_toggle = page.locator("meltem-health-maintenance-card .hm-unit-summary").first
     if unit_toggle.count() > 0:
         unit_toggle.click()
+        page.mouse.move(0, 0)
         page.wait_for_timeout(450)
-    maint_box = page.locator("meltem-health-maintenance-card").first.bounding_box()
-    if maint_box is not None:
-        fit_h = int(maint_box["y"] + maint_box["height"] + 20)
-        page.set_viewport_size({"width": VIEWPORT_MAINTENANCE["width"], "height": max(860, fit_h)})
-        page.wait_for_timeout(200)
+    max_bottom = 860
+    for selector in ("meltem-health-maintenance-card", "hui-logbook-card"):
+        loc = page.locator(selector)
+        for idx in range(loc.count()):
+            box = loc.nth(idx).bounding_box()
+            if box is not None:
+                max_bottom = max(max_bottom, int(box["y"] + box["height"] + 24))
+    page.set_viewport_size({"width": VIEWPORT_MAINTENANCE["width"], "height": max_bottom})
+    page.wait_for_timeout(200)
     page.screenshot(path=str(OUTPUT_DIR / f"dashboard-maintenance-{mode}.png"))
 
     # 6) Integration overview page (hub + unit subentries)

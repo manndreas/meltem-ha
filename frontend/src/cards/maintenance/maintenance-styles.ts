@@ -833,8 +833,10 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   .hm-btn {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
     padding: 5px 12px;
     min-height: 32px;
@@ -845,6 +847,7 @@ export const MAINTENANCE_CARD_STYLES = css`
     font: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 1.25;
     cursor: pointer;
     text-decoration: none;
     transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;

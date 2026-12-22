@@ -1104,9 +1104,7 @@ def build_cross_ventilation_response(
         )
 
     max_common = min((unit["max_airflow"] for unit in units), default=100)
-    avg_outdoor_temp = (
-        round(sum(outdoor_temps) / len(outdoor_temps), 1) if outdoor_temps else None
-    )
+    avg_outdoor_temp = round(sum(outdoor_temps) / len(outdoor_temps), 1) if outdoor_temps else None
     return {
         "found": True,
         "language": lang,

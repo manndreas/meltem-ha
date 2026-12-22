@@ -58,6 +58,13 @@ Use CSS logical properties (`inset-inline-start`, `border-inline-start`,
   indicators `>= 3:1`. Avoid raw `--warning-color` / `--error-color` as body
   text on tinted boxes; pair `var(--primary-text-color)` with a semantic
   `<ha-icon>`, `3px` start border, and `10–14%` `color-mix()` background.
+- **Calm visual hierarchy:** Keep `--mv-surface-subtle` softly blended with the
+  active card surface so Light and Dark modes feel airy like native Home
+  Assistant tile cards. Reserve filled `.mv-btn-primary` for the single primary
+  call to action, use `.mv-btn-secondary` for secondary controls, and show the
+  3 px start status bar (`ha-card::before`) only for active special modes,
+  warnings, errors, or stopped/offline states (omitting it in normal healthy
+  operation).
 - **100% MDI icons (`<ha-icon icon="mdi:...">`):** No system emojis in card UI.
   Set `aria-hidden="true"` on decorative icons paired with visible labels.
 - **Readability floor:** Never render text smaller than `12px` (`--mv-font-xs`).

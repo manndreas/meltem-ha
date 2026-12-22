@@ -19,13 +19,15 @@
   - **`custom:meltem-house-control-card`**: whole-house supply/extract totals,
     centered bidirectional balance gauge, optional opt-in thermal recovery/loss
     chips, active cross-ventilation banner with one-tap return to balanced
-    ventilation, collapsible house alerts, and whole-house presets with inline
-    confirmation for **All Off** plus an expandable custom `m³/h` slider.
+    ventilation, collapsible house alerts, and whole-house Meltem quick presets
+    (**Low**, **Medium**, **High** with active-state highlight), an expandable
+    **Custom `m³/h`** slider, and **All Off** with inline confirmation.
   - **`custom:meltem-cross-ventilation-card`** & **Cross-ventilation** dashboard
-    tab (shown when 2+ units are configured): 3-way Supply / Neutral / Extract
-    room assignment, real-time frost-protection and capacity guards, live
-    distribution preview matching `meltem_ventilation.set_cross_ventilation`,
-    direction swap, optional YAML scene presets, and one-tap balanced return.
+    tab (shown when 2+ units are configured): 3-way Supply / Skip / Extract
+    room assignment, outdoor temperature context, real-time frost-protection and
+    capacity guards, live distribution preview matching
+    `meltem_ventilation.set_cross_ventilation`, direction swap, optional YAML
+    scene presets, and one-tap balanced return.
   - **`custom:meltem-heat-recovery-card`** in room detail subviews and the
     **Climate & HRV** tab (`-F`, `-FC`, `O/VOC-AUL`): 4-airstream SVG+HTML
     heat-exchanger schematic with room badge, flow-proportional animation
@@ -44,13 +46,15 @@
     collapsible strictly opt-in **230 V external input** section, paired with a
     native 24-hour room `logbook` card.
   - **`custom:meltem-health-maintenance-card`** & **Maintenance & System**
-    dashboard tab: urgency-sorted filter countdown bars, gateway Modbus link
-    KPIs (transport type, online vs. reported units, response time, 5-minute
-    success rate, last answer age, plus strictly opt-in RF load/messages and
-    uptime), expandable per-unit read-group and write-confirmation health with
-    redacted errors, collapsible opt-in cumulative communication counters with
-    inline-confirmed reset, quick links to Integration options / Repairs /
-    Gateway diagnostics, and a native 24-hour system `logbook`.
+    dashboard tab (balanced 2-column layout with optional `sections` split):
+    urgency-sorted filter countdown bars with estimated due dates, gateway
+    Modbus link KPIs (transport type, online vs. reported units, response time,
+    5-minute success rate, last answer age, plus strictly opt-in RF
+    load/messages and uptime), expandable per-unit read-group (with compact
+    healthy-group summary) and write-confirmation health with redacted errors,
+    collapsible opt-in cumulative communication counters with inline-confirmed
+    reset, quick links to Integration options / Repairs / Gateway diagnostics,
+    and a titled native 24-hour system `logbook`.
   - **`meltem_ventilation.export_dashboard_config` action:** Exports the
     generated multi-view dashboard or any single view (`overview`,
     `cross-ventilation`, `climate`, `maintenance`, `room`) as editable YAML or

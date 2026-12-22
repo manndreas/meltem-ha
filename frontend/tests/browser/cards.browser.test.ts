@@ -168,7 +168,52 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
       navigation_path: "room-slave-4",
     },
   ],
-  units: [],
+  units: [
+    {
+      key: "slave_2",
+      name: "Wohnzimmer",
+      profile: "ii_fc",
+      profile_label: "M-WRG-II (-FC)",
+      slave: 2,
+      device_id: "dev_2",
+      max_airflow: 100,
+      available: true,
+      supply_air_flow: 40,
+      extract_air_flow: 40,
+      airflow_balance: 0,
+      operation_mode: "manual",
+      preset_mode: "medium",
+      preset_mode_entity_id: "select.living_preset",
+      intensive_active: false,
+      frost_protection_active: false,
+      error_status: false,
+      filter_change_due: false,
+      days_until_filter_change: 95,
+      navigation_path: "room-slave-2",
+    },
+    {
+      key: "slave_4",
+      name: "Bad",
+      profile: "s_f",
+      profile_label: "M-WRG-S (-F)",
+      slave: 4,
+      device_id: "dev_4",
+      max_airflow: 97,
+      available: true,
+      supply_air_flow: 30,
+      extract_air_flow: 35,
+      airflow_balance: -5,
+      operation_mode: "humidity_control",
+      preset_mode: "medium",
+      preset_mode_entity_id: "select.bath_preset",
+      intensive_active: false,
+      frost_protection_active: false,
+      error_status: false,
+      filter_change_due: true,
+      days_until_filter_change: 0,
+      navigation_path: "room-slave-4",
+    },
+  ],
 };
 
 const SAMPLE_CROSS_VENT: CrossVentilationPayload = {
@@ -893,6 +938,32 @@ describe("Meltem custom cards in real Chromium", () => {
       card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-disclosure-body .hm-btn")?.click();
       await card.updateComplete;
 
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      wrap.remove();
+    }
+
+    // Also verify split overview/diagnostics modes at 360px mobile width.
+    await page.viewport(360, 1100);
+    applyTheme(false);
+    for (const sections of ["overview", "diagnostics"] as const) {
+      const wrap = document.createElement("div");
+      wrap.style.width = "344px";
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-maintenance-card",
+      ) as MeltemHealthMaintenanceCard;
+      card.setConfig({ show_header: true, sections });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".hm-title")).not.toBeNull();
+      });
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();
