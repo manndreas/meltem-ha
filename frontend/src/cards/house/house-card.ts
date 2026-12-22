@@ -37,13 +37,16 @@ import {
   resolveCardLang,
 } from "../shared.ts";
 import {
-  buildHousePresets,
+  collectPresetModeEntityIds,
+  computeActiveHousePreset,
   computeBalanceGauge,
   computeHouseCardTone,
   computeHouseStatusPill,
   DEFAULT_BALANCED_RETURN_AIRFLOW,
   defaultHouseCustomAirflow,
+  HOUSE_QUICK_PRESETS,
   type HouseCardConfig,
+  type HouseQuickPresetSpec,
   housePresetLabel,
   sortHouseAlerts,
 } from "./house-logic.ts";
@@ -174,6 +177,34 @@ export class MeltemHouseControlCard extends LitElement {
         { device_id: data.gateway_device_id },
       );
       showToast(toastMessage, { host: this, kind: "info" });
+    } catch (err: unknown) {
+      const msg = extractHaErrorMessage(err);
+      this._actionError = msg;
+      showToast(msg, { host: this, kind: "error" });
+    } finally {
+      this._busy = false;
+    }
+  }
+
+  private async _applyHousePreset(
+    data: HouseOverviewPayload,
+    preset: HouseQuickPresetSpec,
+    presetLabel: string,
+    toastMessage: string,
+  ): Promise<void> {
+    const hass = this._widget.hass;
+    const entityIds = collectPresetModeEntityIds(data);
+    if (!hass || this._busy || entityIds.length === 0) return;
+    this._busy = true;
+    this._actionError = null;
+    this._confirmAllOff = false;
+    this._customOpen = false;
+    try {
+      await callHaService(hass, "select", "select_option", {
+        entity_id: entityIds,
+        option: preset.option,
+      });
+      showToast(toastMessage.replaceAll("{preset}", presetLabel), { host: this, kind: "info" });
     } catch (err: unknown) {
       const msg = extractHaErrorMessage(err);
       this._actionError = msg;
@@ -448,10 +479,14 @@ export class MeltemHouseControlCard extends LitElement {
     const tone = computeHouseCardTone(data);
     const statusPill = computeHouseStatusPill(data, house);
     const gauge = computeBalanceGauge(data, house, common);
-    const presets = buildHousePresets(data.max_common_airflow);
+    const activePreset = computeActiveHousePreset(data);
+    const presetEntityIds = collectPresetModeEntityIds(data);
     const gw = data.gateway_entities;
     const controlsDisabled =
       this._busy || !data.gateway_device_id || data.gateway_connected === false;
+    const presetsDisabled =
+      this._busy || data.gateway_connected === false || presetEntityIds.length === 0;
+    const cvPath = this._config.cross_ventilation_path?.trim();
     const incompleteTip = house.totals_incomplete_tooltip.replaceAll(
       "{units}",
       data.unknown_units.join(", "),
@@ -551,8 +586,14 @@ export class MeltemHouseControlCard extends LitElement {
                 <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
                 <span>${house.total_balance}</span>
               </span>
-              <span class="mv-kpi-val">${gauge.deltaText}</span>
-              <span class="mv-kpi-sub">${gauge.directionLabel}</span>
+              <span class="mv-kpi-val-row">
+                <span class="mv-kpi-val">${gauge.deltaText}</span>
+                ${
+                  gauge.known
+                    ? html`<span class="mv-kpi-sub">${gauge.directionLabel}</span>`
+                    : nothing
+                }
+              </span>
             </button>
           </div>
 
@@ -620,77 +661,94 @@ export class MeltemHouseControlCard extends LitElement {
 
           <div class="mv-actions-block">
             <div class="mv-actions-head">
-              <span>${house.quick_actions}</span>
-              ${
-                this._busy
-                  ? html`
-                      <span class="mv-chip is-info">
-                        <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
-                        <span>
-                          ${house.applying.replaceAll("{count}", String(data.configured_unit_count))}
+              <div class="mv-actions-head-left">
+                <span>${house.quick_actions}</span>
+                ${
+                  this._busy
+                    ? html`
+                        <span class="mv-chip is-info">
+                          <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+                          <span>
+                            ${house.applying.replaceAll(
+                              "{count}",
+                              String(data.configured_unit_count),
+                            )}
+                          </span>
                         </span>
-                      </span>
+                      `
+                    : nothing
+                }
+              </div>
+              ${
+                cvPath && data.configured_unit_count >= 2
+                  ? html`
+                      <button
+                        type="button"
+                        class="mv-house-cv-link"
+                        @click=${() => navigateToLovelacePath(cvPath)}
+                      >
+                        <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
+                        <span>${house.cross_vent_studio_btn}</span>
+                        <ha-icon
+                          class="mv-house-cv-chevron"
+                          icon="mdi:chevron-right"
+                          aria-hidden="true"
+                        ></ha-icon>
+                      </button>
                     `
                   : nothing
               }
             </div>
 
             <div class="mv-presets-row">
-              ${presets.map((preset) => {
-                const title = housePresetLabel(preset.id, house);
-                const toast =
-                  preset.airflow === 0
-                    ? house.toast_house_off
-                    : house.toast_house_sent.replaceAll("{value}", String(preset.airflow));
-                return html`
-                  <button
-                    type="button"
-                    class="mv-btn-secondary mv-preset-btn ${preset.requiresConfirm ? "is-danger" : ""}"
-                    ?disabled=${controlsDisabled}
-                    @click=${() => {
-                      if (preset.requiresConfirm) {
-                        this._confirmAllOff = true;
-                        this._customOpen = false;
-                      } else {
-                        void this._applyHouseAirflow(data, preset.airflow, toast);
-                      }
-                    }}
-                  >
-                    <ha-icon icon=${preset.icon} aria-hidden="true"></ha-icon>
-                    <span>${title}</span>
-                    ${
-                      preset.airflow > 0
-                        ? html`<span class="mv-preset-val">${preset.airflow}</span>`
-                        : nothing
-                    }
-                  </button>
-                `;
-              })}
+              <div class="mv-presets-primary">
+                ${HOUSE_QUICK_PRESETS.map((preset) => {
+                  const title = housePresetLabel(preset.id, house);
+                  const isActive = activePreset === preset.id;
+                  return html`
+                    <button
+                      type="button"
+                      class="mv-btn-secondary mv-preset-btn ${isActive ? "is-active" : ""}"
+                      aria-pressed=${isActive ? "true" : "false"}
+                      title=${house.preset_all_hint}
+                      ?disabled=${presetsDisabled}
+                      @click=${() =>
+                        void this._applyHousePreset(
+                          data,
+                          preset,
+                          title,
+                          house.toast_house_preset_sent,
+                        )}
+                    >
+                      <ha-icon icon=${preset.icon} aria-hidden="true"></ha-icon>
+                      <span>${title}</span>
+                    </button>
+                  `;
+                })}
+                <button
+                  type="button"
+                  class="mv-btn-secondary mv-preset-btn ${this._customOpen ? "is-active" : ""}"
+                  aria-expanded=${this._customOpen ? "true" : "false"}
+                  ?disabled=${controlsDisabled}
+                  @click=${() => this._toggleCustomSlider(data)}
+                >
+                  <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+                  <span>${house.preset_custom}</span>
+                </button>
+              </div>
               <button
                 type="button"
-                class="mv-btn-secondary mv-preset-btn"
-                aria-expanded=${this._customOpen ? "true" : "false"}
+                class="mv-btn-secondary mv-preset-btn mv-preset-off is-danger ${activePreset === "off" ? "is-active" : ""}"
+                aria-pressed=${activePreset === "off" ? "true" : "false"}
                 ?disabled=${controlsDisabled}
-                @click=${() => this._toggleCustomSlider(data)}
+                @click=${() => {
+                  this._confirmAllOff = true;
+                  this._customOpen = false;
+                }}
               >
-                <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
-                <span>${house.preset_custom}</span>
+                <ha-icon icon="mdi:power-off" aria-hidden="true"></ha-icon>
+                <span>${house.preset_all_off}</span>
               </button>
-              ${
-                this._config.cross_ventilation_path?.trim() && data.configured_unit_count >= 2
-                  ? html`
-                      <button
-                        type="button"
-                        class="mv-btn-secondary mv-preset-btn mv-house-cv-link"
-                        @click=${() =>
-                          navigateToLovelacePath(this._config.cross_ventilation_path?.trim())}
-                      >
-                        <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
-                        <span>${house.cross_vent_studio_btn}</span>
-                      </button>
-                    `
-                  : nothing
-              }
             </div>
 
             ${

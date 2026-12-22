@@ -2,21 +2,49 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MeltemHouseControlCard } from "../src/cards/house/house-card.ts";
 import {
-  buildHousePresets,
+  collectPresetModeEntityIds,
+  computeActiveHousePreset,
   computeBalanceGauge,
   computeHouseCardTone,
   computeHouseStatusPill,
   defaultHouseCustomAirflow,
+  HOUSE_QUICK_PRESETS,
   housePresetLabel,
   sortHouseAlerts,
 } from "../src/cards/house/house-logic.ts";
 import { COMMON_UI_I18N, HOUSE_CARD_I18N } from "../src/generated/card_i18n.ts";
-import type { HouseOverviewPayload } from "../src/generated/ws_types.ts";
+import type { HouseOverviewPayload, HouseUnitSummaryPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import { dismissFallbackToast } from "../src/toast.ts";
 import type { HomeAssistant } from "../src/types.ts";
 
 defineElementOnce("mv-test-house-card", MeltemHouseControlCard);
+
+function makeHouseUnit(
+  overrides: Partial<HouseUnitSummaryPayload> & { key: string; name: string },
+): HouseUnitSummaryPayload {
+  return {
+    profile: "ii_fc",
+    profile_label: "M-WRG-II (-FC)",
+    slave: 2,
+    device_id: `dev_${overrides.key}`,
+    max_airflow: 100,
+    available: true,
+    supply_air_flow: 35,
+    extract_air_flow: 35,
+    airflow_balance: 0,
+    operation_mode: "manual",
+    preset_mode: "medium",
+    preset_mode_entity_id: `select.${overrides.key}_preset_mode`,
+    intensive_active: false,
+    frost_protection_active: false,
+    error_status: false,
+    filter_change_due: false,
+    days_until_filter_change: 90,
+    navigation_path: `room-${overrides.key}`,
+    ...overrides,
+  };
+}
 
 function makeHousePayload(overrides: Partial<HouseOverviewPayload> = {}): HouseOverviewPayload {
   return {
@@ -56,7 +84,11 @@ function makeHousePayload(overrides: Partial<HouseOverviewPayload> = {}): HouseO
       gateway_heat_loss_energy: "sensor.meltem_loss_kwh",
     },
     alerts: [],
-    units: [],
+    units: [
+      makeHouseUnit({ key: "slave_2", name: "Living", slave: 2 }),
+      makeHouseUnit({ key: "slave_3", name: "Bedroom", slave: 3 }),
+      makeHouseUnit({ key: "slave_4", name: "Bath", slave: 4 }),
+    ],
     ...overrides,
   };
 }
@@ -90,13 +122,54 @@ describe("house-logic pure helpers", () => {
   const enHouse = HOUSE_CARD_I18N.en;
   const enCommon = COMMON_UI_I18N.en;
 
-  it("builds clamped presets, card tones, status pills, sorted alerts, and balance gauges", () => {
-    expect(buildHousePresets(50).map((p) => p.airflow)).toEqual([0, 20, 35, 50]);
-    expect(buildHousePresets(0).map((p) => p.airflow)).toEqual([0, 20, 35, 60]);
+  it("builds Meltem presets, active preset state, card tones, status pills, sorted alerts, and balance gauges", () => {
+    expect(HOUSE_QUICK_PRESETS.map((p) => p.option)).toEqual(["low", "medium", "high"]);
     expect(housePresetLabel("off", enHouse)).toBe("All Off");
-    expect(housePresetLabel("night", enHouse)).toBe("Night");
-    expect(housePresetLabel("daily", enHouse)).toBe("Daily");
-    expect(housePresetLabel("boost", enHouse)).toBe("Boost");
+    expect(housePresetLabel("low", enHouse)).toBe("Low");
+    expect(housePresetLabel("medium", enHouse)).toBe("Medium");
+    expect(housePresetLabel("high", enHouse)).toBe("High");
+
+    expect(collectPresetModeEntityIds(makeHousePayload())).toEqual([
+      "select.slave_2_preset_mode",
+      "select.slave_3_preset_mode",
+      "select.slave_4_preset_mode",
+    ]);
+    expect(computeActiveHousePreset(makeHousePayload())).toBe("medium");
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", preset_mode: "low" }),
+            makeHouseUnit({ key: "slave_3", name: "Bath", preset_mode: "high" }),
+          ],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "off",
+              supply_air_flow: 0,
+              extract_air_flow: 0,
+            }),
+          ],
+        }),
+      ),
+    ).toBe("off");
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          units: [],
+          total_supply_air_flow: 0,
+          total_extract_air_flow: 0,
+        }),
+      ),
+    ).toBe("off");
+    expect(computeActiveHousePreset(makeHousePayload({ units: [] }))).toBeNull();
 
     expect(computeHouseCardTone(makeHousePayload())).toBe("green");
     expect(computeHouseCardTone(makeHousePayload({ gateway_connected: false }))).toBe("red");
@@ -375,15 +448,17 @@ describe("<meltem-house-control-card> component interactions", () => {
     });
     await settle();
 
-    // Direct Night preset calls set_airflow(20, 20)
-    presetBtns.find((b) => b.textContent?.includes("Night"))?.click();
+    // Direct Low preset calls select.select_option on all unit preset_mode entities
+    presetBtns.find((b) => b.textContent?.includes("Low"))?.click();
     await vi.waitFor(() => {
-      expect(callService).toHaveBeenCalledWith(
-        "meltem_ventilation",
-        "set_airflow",
-        { supply_airflow: 20, extract_airflow: 20 },
-        { device_id: "dev_gateway" },
-      );
+      expect(callService).toHaveBeenCalledWith("select", "select_option", {
+        entity_id: [
+          "select.slave_2_preset_mode",
+          "select.slave_3_preset_mode",
+          "select.slave_4_preset_mode",
+        ],
+        option: "low",
+      });
     });
     await settle();
 
@@ -463,7 +538,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     const dePresets = Array.from(
       card.shadowRoot?.querySelectorAll(".mv-preset-btn") ?? [],
     ) as HTMLButtonElement[];
-    dePresets.find((b) => b.textContent?.includes("Alltag"))?.click();
+    dePresets.find((b) => b.textContent?.includes("Mittel"))?.click();
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
         "Partial failure",
