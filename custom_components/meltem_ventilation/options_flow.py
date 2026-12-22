@@ -43,6 +43,7 @@ from .flow_helpers import (
     stored_unit_probe,
     unit_details,
 )
+from .frontend.panel import async_sync_sidebar_dashboard
 from .gateway_connection import SerialGatewayConnection, gateway_connection_from_data
 from .modbus_helpers import MeltemModbusError
 from .models import MeltemRuntimeData, UnitProbeResult
@@ -140,10 +141,11 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
 
         if user_input is not None:
             show_sidebar = bool(user_input[CONF_SHOW_SIDEBAR_DASHBOARD])
-            return self.async_create_entry(
-                title="",
-                data=self._options_payload(show_sidebar_dashboard=show_sidebar),
-            )
+            options = self._options_payload(show_sidebar_dashboard=show_sidebar)
+            if self._coordinator is None:
+                self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+                await async_sync_sidebar_dashboard(self.hass)
+            return self.async_create_entry(title="", data=options)
 
         return self.async_show_form(
             step_id="dashboard_settings",

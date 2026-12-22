@@ -51,15 +51,20 @@ def normalize_language(language: str | None) -> str:
     return base if base in _CATALOGS else DEFAULT_LOCALE
 
 
+def _resolve_in_locale(code: str, key: str) -> Any:
+    node: Any = _CATALOGS.get(code)
+    for part in key.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
+
+
 def _resolve_raw(language: str | None, key: str) -> Any:
     lang = normalize_language(language)
-    for code in (lang, DEFAULT_LOCALE):
-        node: Any = _CATALOGS.get(code)
-        for part in key.split("."):
-            if not isinstance(node, dict) or part not in node:
-                node = _MISSING
-                break
-            node = node[part]
+    codes = (lang,) if lang == DEFAULT_LOCALE else (lang, DEFAULT_LOCALE)
+    for code in codes:
+        node = _resolve_in_locale(code, key)
         if node is not _MISSING:
             return node
     return _MISSING
@@ -82,13 +87,33 @@ def t_or(language: str | None, key: str, default: str, /, **params: Any) -> str:
     return text.format(**params) if params else text
 
 
-def t_section(language: str | None, key: str) -> dict[str, Any]:
-    """Return a defensive copy of a localized mapping section for dotted ``key``."""
+def _deep_merge_dicts(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    merged = copy.deepcopy(base)
+    for k, v in overlay.items():
+        if isinstance(v, dict) and isinstance(merged.get(k), dict):
+            merged[k] = _deep_merge_dicts(merged[k], v)
+        else:
+            merged[k] = copy.deepcopy(v)
+    return merged
 
-    value = _resolve_raw(language, key)
-    if not isinstance(value, dict):
-        raise KeyError(f"Missing i18n section key: {key}")
-    return copy.deepcopy(value)
+
+def t_section(language: str | None, key: str) -> dict[str, Any]:
+    """Return a defensive copy of a localized mapping section merged over English fallbacks."""
+
+    lang = normalize_language(language)
+    default_section = _resolve_in_locale(DEFAULT_LOCALE, key)
+    if lang == DEFAULT_LOCALE:
+        if not isinstance(default_section, dict):
+            raise KeyError(f"Missing i18n section key: {key}")
+        return copy.deepcopy(default_section)
+    local_section = _resolve_in_locale(lang, key)
+    if isinstance(default_section, dict) and isinstance(local_section, dict):
+        return _deep_merge_dicts(default_section, local_section)
+    if isinstance(local_section, dict):
+        return copy.deepcopy(local_section)
+    if isinstance(default_section, dict):
+        return copy.deepcopy(default_section)
+    raise KeyError(f"Missing i18n section key: {key}")
 
 
 def format_number(value: float, language: str | None, *, decimals: int | None = None) -> str:

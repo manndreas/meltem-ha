@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
@@ -237,6 +238,7 @@ def _room_logbook_card_config(
 def _room_card_config(
     room: RoomConfig,
     *,
+    rooms: Sequence[RoomConfig] | None = None,
     layout: str = "compact",
     include_navigation: bool = True,
 ) -> dict[str, Any]:
@@ -248,13 +250,14 @@ def _room_card_config(
         "grid_options": {"columns": "full", "rows": "auto"},
     }
     if include_navigation:
-        card["navigation_path"] = room_view_path(room.key)
+        card["navigation_path"] = room_view_path(room.key, rooms=rooms, slave=room.slave)
     return card
 
 
 def _room_section(
     room: RoomConfig,
     *,
+    rooms: Sequence[RoomConfig] | None = None,
     layout: str = "compact",
     include_navigation: bool = True,
 ) -> dict[str, Any]:
@@ -263,6 +266,7 @@ def _room_section(
         "cards": [
             _room_card_config(
                 room,
+                rooms=rooms,
                 layout=layout,
                 include_navigation=include_navigation,
             )
@@ -293,7 +297,9 @@ def _overview_view(
             "type": "sections",
             "max_columns": 2,
             "sections": [
-                _room_section(only_room, layout="full", include_navigation=True),
+                _room_section(
+                    only_room, rooms=coordinator.rooms, layout="full", include_navigation=True
+                ),
             ],
         }
 
@@ -305,7 +311,8 @@ def _overview_view(
         )
     ]
     sections.extend(
-        _room_section(room, layout="compact", include_navigation=True) for room in coordinator.rooms
+        _room_section(room, rooms=coordinator.rooms, layout="compact", include_navigation=True)
+        for room in coordinator.rooms
     )
     return {
         "title": t(lang, "dashboard.view_overview"),
@@ -394,7 +401,7 @@ def _maintenance_view(
     coordinator: MeltemDataUpdateCoordinator | None,
     lang: str,
 ) -> dict[str, Any]:
-    if coordinator is None or not coordinator.rooms:
+    if coordinator is None:
         sections = [_empty_section(lang)]
     else:
         logbook_card = _maintenance_logbook_card_config(hass, coordinator)
@@ -447,7 +454,7 @@ def _room_subview(
     ]
     return {
         "title": coordinator.unit_display_name(room),
-        "path": room_view_path(room.key),
+        "path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         "icon": "mdi:air-filter",
         "subview": True,
         "type": "sections",
@@ -542,6 +549,8 @@ def build_section_config(
     if section == "room":
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:
-            return _room_section(room, layout="full", include_navigation=True)
+            return _room_section(
+                room, rooms=coordinator.rooms, layout="full", include_navigation=True
+            )
         return _empty_section(lang)
     return _house_section(include_cross_ventilation_link=len(coordinator.rooms) >= 2)

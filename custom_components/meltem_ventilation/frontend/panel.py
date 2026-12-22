@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, override
@@ -33,6 +34,8 @@ _FRONTEND_DIR = Path(__file__).resolve().parent
 _BUNDLE_DIR = _FRONTEND_DIR / "bundle"
 _JS_FILE = _BUNDLE_DIR / "meltem-ventilation-strategy.js"
 _CHUNKS_DIR = _BUNDLE_DIR / "chunks"
+_STATIC_PATHS_REGISTERED_KEY = "meltem_ventilation_frontend_static_paths_registered"
+_EXTRA_JS_REGISTERED_KEY = "meltem_ventilation_frontend_extra_js_registered"
 
 
 def _read_manifest_version() -> str:
@@ -43,6 +46,17 @@ def _read_manifest_version() -> str:
             "version", "0"
         )
     )
+
+
+def _read_bundle_metadata() -> tuple[str, bool]:
+    """Read cache-busting token (version + bundle hash) and chunks presence in an executor."""
+
+    manifest_version = _read_manifest_version()
+    digest = ""
+    if _JS_FILE.is_file():
+        digest = hashlib.sha256(_JS_FILE.read_bytes()).hexdigest()[:8]
+    token = f"{manifest_version}-{digest}" if digest else manifest_version
+    return token, _CHUNKS_DIR.is_dir()
 
 
 class MeltemLovelaceDashboard(LovelaceConfig):
@@ -87,8 +101,22 @@ class MeltemLovelaceDashboard(LovelaceConfig):
 async def async_register_static_assets(hass: HomeAssistant) -> None:
     """Register static frontend bundle paths and the extra Lovelace JS module URL."""
 
+    need_static = not hass.data.get(_STATIC_PATHS_REGISTERED_KEY)
+    need_extra_js = not hass.data.get(_EXTRA_JS_REGISTERED_KEY)
+    if not need_static and not need_extra_js:
+        return
+
     http = getattr(hass, "http", None)
-    if http is not None and hasattr(http, "async_register_static_paths"):
+    can_register_static = (
+        need_static and http is not None and hasattr(http, "async_register_static_paths")
+    )
+    can_register_extra_js = need_extra_js and DATA_EXTRA_MODULE_URL in hass.data
+    if not can_register_static and not can_register_extra_js:
+        return
+
+    version_token, has_chunks_dir = await hass.async_add_executor_job(_read_bundle_metadata)
+
+    if can_register_static and http is not None:
         # Entrypoint JS disables HTTP caching (cache-busted via ?v=); content-hashed chunks
         # under /chunks/ are immutable and safe to cache aggressively.
         static_paths = [
@@ -98,7 +126,7 @@ async def async_register_static_assets(hass: HomeAssistant) -> None:
                 cache_headers=False,
             ),
         ]
-        if _CHUNKS_DIR.is_dir():
+        if has_chunks_dir:
             static_paths.append(
                 StaticPathConfig(
                     FRONTEND_CHUNKS_STATIC_URL,
@@ -107,10 +135,11 @@ async def async_register_static_assets(hass: HomeAssistant) -> None:
                 )
             )
         await http.async_register_static_paths(static_paths)
+        hass.data[_STATIC_PATHS_REGISTERED_KEY] = True
 
-    if DATA_EXTRA_MODULE_URL in hass.data:
-        manifest_version = await hass.async_add_executor_job(_read_manifest_version)
-        add_extra_js_url(hass, f"{FRONTEND_STATIC_URL}?v={manifest_version}")
+    if can_register_extra_js:
+        add_extra_js_url(hass, f"{FRONTEND_STATIC_URL}?v={version_token}")
+        hass.data[_EXTRA_JS_REGISTERED_KEY] = True
 
 
 async def async_sync_sidebar_dashboard(
@@ -153,6 +182,11 @@ async def async_sync_sidebar_dashboard(
         for entry in candidate_entries
     )
 
+    has_loaded_candidate = any(
+        entry.entry_id != unloading_entry_id and getattr(entry, "runtime_data", None) is not None
+        for entry in candidate_entries
+    )
+
     existing = lovelace_data.dashboards.get(DASHBOARD_URL_PATH)
     if want_sidebar:
         # Never clobber a user-defined Lovelace dashboard or foreign panel at this URL path.
@@ -161,16 +195,22 @@ async def async_sync_sidebar_dashboard(
         if existing is None and frontend.async_panel_exists(hass, DASHBOARD_URL_PATH):
             return
         sidebar_title = t(hass.config.language, "dashboard.sidebar_title")
+        panel_exists = frontend.async_panel_exists(hass, DASHBOARD_URL_PATH)
+        needs_panel_register = not panel_exists
         if isinstance(existing, MeltemLovelaceDashboard):
+            if existing.config is not None and existing.config.get("title") != sidebar_title:
+                existing.config["title"] = sidebar_title
+                needs_panel_register = True
+            if has_loaded_candidate:
 
-            @callback
-            def _notify_if_still_registered() -> None:
-                current = lovelace_data.dashboards.get(DASHBOARD_URL_PATH)
-                if isinstance(current, MeltemLovelaceDashboard):
-                    current.notify_updated()
+                @callback
+                def _notify_if_still_registered() -> None:
+                    current = lovelace_data.dashboards.get(DASHBOARD_URL_PATH)
+                    if isinstance(current, MeltemLovelaceDashboard):
+                        current.notify_updated()
 
-            # Defer until panel sync finishes; re-check in case teardown won the same turn.
-            hass.loop.call_soon(_notify_if_still_registered)
+                # Defer until panel sync finishes; re-check in case teardown won the same turn.
+                hass.loop.call_soon(_notify_if_still_registered)
         else:
             lovelace_data.dashboards[DASHBOARD_URL_PATH] = MeltemLovelaceDashboard(
                 hass,
@@ -182,17 +222,19 @@ async def async_sync_sidebar_dashboard(
                     "require_admin": False,
                 },
             )
-        frontend.async_register_built_in_panel(
-            hass,
-            "lovelace",
-            sidebar_title=sidebar_title,
-            sidebar_icon=DASHBOARD_ICON,
-            frontend_url_path=DASHBOARD_URL_PATH,
-            config={"mode": MODE_YAML},
-            require_admin=False,
-            show_in_sidebar=True,
-            update=frontend.async_panel_exists(hass, DASHBOARD_URL_PATH),
-        )
+            needs_panel_register = True
+        if needs_panel_register:
+            frontend.async_register_built_in_panel(
+                hass,
+                "lovelace",
+                sidebar_title=sidebar_title,
+                sidebar_icon=DASHBOARD_ICON,
+                frontend_url_path=DASHBOARD_URL_PATH,
+                config={"mode": MODE_YAML},
+                require_admin=False,
+                show_in_sidebar=True,
+                update=panel_exists,
+            )
         return
 
     if isinstance(existing, MeltemLovelaceDashboard):

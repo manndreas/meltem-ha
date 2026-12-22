@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntry,
+    ConfigEntryChange,
+    ConfigEntryState,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from ..const import DOMAIN
 from .dashboard import (
     build_dashboard_config,
     build_section_config,
@@ -41,15 +49,35 @@ __all__ = [
     "build_view_config",
 ]
 
-_REGISTERED_KEY = "meltem_ventilation_frontend_registered"
+_WS_REGISTERED_KEY = "meltem_ventilation_frontend_ws_registered"
+_LIFECYCLE_LISTENER_KEY = "meltem_ventilation_frontend_lifecycle_listener"
+_UNLOADED_SYNC_STATES = frozenset(
+    {
+        ConfigEntryState.NOT_LOADED,
+        ConfigEntryState.SETUP_ERROR,
+        ConfigEntryState.SETUP_RETRY,
+        ConfigEntryState.FAILED_UNLOAD,
+    }
+)
 
 
 async def async_setup_frontend(hass: HomeAssistant) -> None:
-    """Register WebSocket commands and static frontend assets once."""
+    """Register WebSocket commands, static frontend assets, and lifecycle hooks idempotently."""
 
-    if hass.data.get(_REGISTERED_KEY):
-        return
-    hass.data[_REGISTERED_KEY] = True
+    if not hass.data.get(_WS_REGISTERED_KEY):
+        register_ws_commands(hass)
+        hass.data[_WS_REGISTERED_KEY] = True
 
-    register_ws_commands(hass)
+    if not hass.data.get(_LIFECYCLE_LISTENER_KEY):
+
+        @callback
+        def _on_config_entry_changed(change: ConfigEntryChange, entry: ConfigEntry) -> None:
+            if entry.domain != DOMAIN:
+                return
+            if change is ConfigEntryChange.UPDATED and entry.state in _UNLOADED_SYNC_STATES:
+                hass.async_create_task(async_sync_sidebar_dashboard(hass))
+
+        async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _on_config_entry_changed)
+        hass.data[_LIFECYCLE_LISTENER_KEY] = True
+
     await async_register_static_assets(hass)

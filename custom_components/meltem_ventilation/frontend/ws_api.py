@@ -28,7 +28,6 @@ from .const import (
 from .dashboard import build_dashboard_config, build_section_config, build_view_config
 from .subscriptions import (
     ALL_SUBSCRIPTION_TOPICS,
-    FRONTEND_TOPIC_ROOM,
     FrontendUpdateTopic,
     subscribe_widget_payload,
 )
@@ -42,8 +41,6 @@ from .widgets import (
     opt_str,
 )
 
-_ROOM_ONLY_TOPICS: frozenset[FrontendUpdateTopic] = frozenset({FRONTEND_TOPIC_ROOM})
-
 
 @dataclass(frozen=True, slots=True)
 class WidgetCommandSpec:
@@ -55,6 +52,8 @@ class WidgetCommandSpec:
     include_unit: bool = False
     include_entity_id: bool = False
     include_scope: bool = False
+    pass_is_admin: bool = False
+    scope_to_room: bool = True
     topics: frozenset[FrontendUpdateTopic] = ALL_SUBSCRIPTION_TOPICS
 
 
@@ -71,7 +70,7 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         builder=build_room_overview_response,
         include_unit=True,
         include_entity_id=True,
-        topics=_ROOM_ONLY_TOPICS,
+        topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CROSS_VENTILATION,
@@ -86,7 +85,8 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         include_unit=True,
         include_entity_id=True,
         include_scope=True,
-        topics=_ROOM_ONLY_TOPICS,
+        scope_to_room=False,
+        topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_UNIT_SETTINGS,
@@ -100,6 +100,7 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         ws_type=WS_TYPE_MAINTENANCE_OVERVIEW,
         subscribe_type=WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW,
         builder=build_maintenance_overview_response,
+        pass_is_admin=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
 )
@@ -119,7 +120,16 @@ def _widget_command_schema(ws_type: str, spec: WidgetCommandSpec) -> vol.Schema:
     return websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(fields)
 
 
-def _extract_widget_kwargs(spec: WidgetCommandSpec, msg: Mapping[str, Any]) -> dict[str, Any]:
+def _connection_is_admin(connection: websocket_api.ActiveConnection) -> bool:
+    user = getattr(connection, "user", None)
+    return bool(getattr(user, "is_admin", True))
+
+
+def _extract_widget_kwargs(
+    spec: WidgetCommandSpec,
+    msg: Mapping[str, Any],
+    connection: websocket_api.ActiveConnection,
+) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"language": opt_str(msg.get("language"))}
     if spec.include_unit:
         kwargs["unit"] = opt_str(msg.get("unit"))
@@ -127,6 +137,8 @@ def _extract_widget_kwargs(spec: WidgetCommandSpec, msg: Mapping[str, Any]) -> d
         kwargs["entity_id"] = opt_str(msg.get("entity_id"))
     if spec.include_scope:
         kwargs["scope"] = opt_str(msg.get("scope"))
+    if spec.pass_is_admin:
+        kwargs["is_admin"] = _connection_is_admin(connection)
     return kwargs
 
 
@@ -139,7 +151,7 @@ def _make_oneshot_handler(
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
-        kwargs = _extract_widget_kwargs(spec, msg)
+        kwargs = _extract_widget_kwargs(spec, msg, connection)
         connection.send_result(msg["id"], spec.builder(hass, **kwargs))
 
     return _handler
@@ -154,13 +166,14 @@ def _make_subscribe_handler(
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
-        kwargs = _extract_widget_kwargs(spec, msg)
+        kwargs = _extract_widget_kwargs(spec, msg, connection)
         subscribe_widget_payload(
             hass,
             connection,
             msg["id"],
             build_payload=lambda: spec.builder(hass, **kwargs),
             topics=spec.topics,
+            scope_to_room=spec.scope_to_room,
         )
 
     return _handler

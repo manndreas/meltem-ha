@@ -340,7 +340,7 @@ export interface MaintenanceOverviewPayload {
   filters: MaintenanceFilterItemPayload[];
   units: MaintenanceUnitHealthPayload[];
   cumulative: MaintenanceCumulativeCountersPayload;
-  integration_url: string;
-  repairs_url: string;
+  integration_url: string | null;
+  repairs_url: string | null;
   labels?: Record<string, string>;
 }
