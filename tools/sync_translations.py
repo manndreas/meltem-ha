@@ -36,6 +36,8 @@ CARD_I18N_SECTIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("common_ui", "COMMON_UI_I18N", "CommonUiI18nKey"),
     ("room_card", "ROOM_CARD_I18N", "RoomCardI18nKey"),
     ("house_card", "HOUSE_CARD_I18N", "HouseCardI18nKey"),
+    ("cross_vent_card", "CROSS_VENT_CARD_I18N", "CrossVentCardI18nKey"),
+    ("hrv_card", "HRV_CARD_I18N", "HrvCardI18nKey"),
 )
 
 

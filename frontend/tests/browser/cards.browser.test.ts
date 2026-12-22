@@ -1,14 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 
+import { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
+import { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
 import { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
-import type { HouseOverviewPayload, RoomOverviewPayload } from "../../src/generated/ws_types.ts";
+import type {
+  CrossVentilationPayload,
+  HouseOverviewPayload,
+  RoomOverviewPayload,
+} from "../../src/generated/ws_types.ts";
 import { defineElementOnce } from "../../src/registry.ts";
 import type { HomeAssistant } from "../../src/types.ts";
 
 defineElementOnce("mv-browser-room-card", MeltemRoomCard);
 defineElementOnce("mv-browser-house-card", MeltemHouseControlCard);
+defineElementOnce("mv-browser-cross-vent-card", MeltemCrossVentilationCard);
+defineElementOnce("mv-browser-hrv-card", MeltemHeatRecoveryCard);
 
 function applyTheme(dark: boolean): void {
   const root = document.documentElement;
@@ -62,9 +70,11 @@ const SAMPLE_ROOM: RoomOverviewPayload = {
   supports_humidity: true,
   supports_co2: true,
   supports_voc: false,
+  supports_hrv: true,
   extract_air_temperature: 21.8,
   supply_air_temperature: 19.6,
   outdoor_air_temperature: 4.5,
+  exhaust_temperature: 6.8,
   humidity_extract_air: 54,
   humidity_supply_air: 39,
   absolute_humidity_extract_air: 10.3,
@@ -75,6 +85,10 @@ const SAMPLE_ROOM: RoomOverviewPayload = {
   voc_extract_air: null,
   heat_recovery_efficiency: 87.3,
   heat_recovery_status: "ok",
+  heat_recovery_power_w: 225,
+  heat_recovery_energy_kwh: 12.6,
+  heat_loss_power_w: 32,
+  heat_loss_energy_kwh: 1.9,
   days_until_filter_change: 42,
   filter_change_due: false,
   entities: {
@@ -148,7 +162,77 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
   units: [],
 };
 
-describe("Phase 2 core cards in real Chromium", () => {
+const SAMPLE_CROSS_VENT: CrossVentilationPayload = {
+  found: true,
+  language: "de",
+  server_now_utc: "2026-12-22T20:00:00Z",
+  entry_id: "e1",
+  gateway_device_id: "dev_gw",
+  gateway_connected: true,
+  max_common_airflow: 97,
+  active_cross_ventilation: {
+    active: true,
+    supply_units: ["Wohnzimmer", "Schlafzimmer"],
+    extract_units: ["Bad"],
+    supply_flow: 60,
+    extract_flow: 60,
+  },
+  units: [
+    {
+      key: "slave_2",
+      name: "Wohnzimmer",
+      profile: "ii_fc",
+      profile_label: "M-WRG-II (-FC)",
+      slave: 2,
+      device_id: "dev_2",
+      max_airflow: 100,
+      available: true,
+      frost_protection_active: false,
+      supply_air_flow: 30,
+      extract_air_flow: 0,
+      extract_air_temperature: 21.8,
+      humidity_extract_air: 54,
+      co2_extract_air: 840,
+      navigation_path: "room-slave-2",
+    },
+    {
+      key: "slave_3",
+      name: "Schlafzimmer",
+      profile: "ii_f",
+      profile_label: "M-WRG-II (-F)",
+      slave: 3,
+      device_id: "dev_3",
+      max_airflow: 100,
+      available: true,
+      frost_protection_active: true,
+      supply_air_flow: 30,
+      extract_air_flow: 0,
+      extract_air_temperature: 19.4,
+      humidity_extract_air: 49,
+      co2_extract_air: null,
+      navigation_path: "room-slave-3",
+    },
+    {
+      key: "slave_4",
+      name: "Bad",
+      profile: "s_plain",
+      profile_label: "M-WRG-S",
+      slave: 4,
+      device_id: "dev_4",
+      max_airflow: 97,
+      available: true,
+      frost_protection_active: false,
+      supply_air_flow: 0,
+      extract_air_flow: 60,
+      extract_air_temperature: null,
+      humidity_extract_air: null,
+      co2_extract_air: null,
+      navigation_path: "room-slave-4",
+    },
+  ],
+};
+
+describe("Meltem custom cards in real Chromium", () => {
   afterEach(() => {
     document.body.innerHTML = "";
   });
@@ -218,6 +302,87 @@ describe("Phase 2 core cards in real Chromium", () => {
       allOffBtn.click();
       await card.updateComplete;
 
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      wrap.remove();
+    }
+  });
+
+  it("meltem-cross-ventilation-card renders without overflow at 360px & 760px in Light and Dark", async () => {
+    for (const [width, dark] of [
+      [360, false],
+      [360, true],
+      [760, false],
+    ] as const) {
+      await page.viewport(width, 960);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-cross-vent-card",
+      ) as MeltemCrossVentilationCard;
+      card.setConfig({
+        show_header: true,
+        default_airflow: 60,
+        presets: [
+          {
+            name: "Sommernacht",
+            supply_units: ["slave_2", "slave_3"],
+            extract_units: ["slave_4"],
+            airflow: 60,
+            balance_airflow: true,
+          },
+        ],
+      });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => SAMPLE_CROSS_VENT) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-cv-preview")).not.toBeNull();
+      });
+      await card.updateComplete;
+
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      wrap.remove();
+    }
+  });
+
+  it("meltem-heat-recovery-card SVG schematic fits cleanly at 360px & 760px in Light and Dark", async () => {
+    for (const [width, dark] of [
+      [360, false],
+      [360, true],
+      [760, false],
+    ] as const) {
+      await page.viewport(width, 960);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement("mv-browser-hrv-card") as MeltemHeatRecoveryCard;
+      card.setConfig({ unit: "slave_2", show_header: true });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => SAMPLE_ROOM) as unknown as HomeAssistant["callWS"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-hrv-svg")).not.toBeNull();
+      });
+      await card.updateComplete;
+
+      const svg = card.shadowRoot?.querySelector(".mv-hrv-svg") as SVGElement;
+      const rect = svg.getBoundingClientRect();
+      expect(rect.width).toBeGreaterThan(80);
+      expect(rect.height).toBeGreaterThan(40);
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();

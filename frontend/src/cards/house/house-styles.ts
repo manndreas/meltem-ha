@@ -63,6 +63,15 @@ export const HOUSE_CARD_STYLES = css`
     overflow-wrap: anywhere;
   }
 
+  .mv-cross-banner-actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex-shrink: 0;
+    margin-inline-start: auto;
+  }
+
   .mv-house-kpis {
     --mv-kpi-cols: 3;
   }

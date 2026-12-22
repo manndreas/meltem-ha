@@ -16,6 +16,7 @@ from .panel import (
 )
 from .subscriptions import async_notify_frontend_update
 from .widgets import (
+    build_cross_ventilation_response,
     build_house_overview_response,
     build_room_overview_response,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "async_notify_frontend_update",
     "async_setup_frontend",
     "async_sync_sidebar_dashboard",
+    "build_cross_ventilation_response",
     "build_dashboard_config",
     "build_house_overview_response",
     "build_room_overview_response",

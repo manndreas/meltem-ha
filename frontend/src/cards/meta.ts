@@ -127,6 +127,87 @@ export const CARD_METAS: readonly CardMeta[] = [
     cardSize: 3,
     gridOptions: { columns: "full", rows: "auto" },
   },
+  {
+    tagName: "meltem-cross-ventilation-card",
+    card: {
+      type: "meltem-cross-ventilation-card",
+      name: "Meltem Cross-Ventilation Studio",
+      description:
+        "Interactive supply/neutral/extract room assignment with real-time frost-protection guards, live airflow distribution preview, direction swap, scene presets, and one-tap balanced return.",
+      preview: true,
+      documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
+    },
+    stubConfig: () => ({
+      type: "custom:meltem-cross-ventilation-card",
+      show_header: true,
+      default_airflow: 30,
+      default_balance_airflow: true,
+    }),
+    configForm: () => ({
+      schema: [
+        { name: "show_header", selector: { boolean: {} } },
+        {
+          name: "default_airflow",
+          selector: { number: { min: 1, max: 100, step: 1, unit_of_measurement: "m³/h" } },
+        },
+        { name: "default_balance_airflow", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        _localizedLabel(
+          schema.name,
+          {
+            show_header: "Show card header",
+            default_airflow: "Default airflow per unit (m³/h)",
+            default_balance_airflow: "Auto-balance total flow by default",
+          },
+          {
+            show_header: "Kartenkopf anzeigen",
+            default_airflow: "Standard-Volumenstrom pro Gerät (m³/h)",
+            default_balance_airflow: "Gesamtvolumen standardmäßig ausgleichen",
+          },
+        ),
+    }),
+    cardSize: 5,
+    gridOptions: { columns: "full", rows: "auto" },
+  },
+  {
+    tagName: "meltem-heat-recovery-card",
+    card: {
+      type: "meltem-heat-recovery-card",
+      name: "Meltem Heat Recovery Schematic",
+      description:
+        "4-airstream heat exchanger diagram (Outdoor, Supply, Extract, Exhaust) with flow-proportional animation, sensible HRV efficiency tooltip, ΔT gain, dehumidification, and optional thermal KPIs.",
+      preview: true,
+      documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
+    },
+    stubConfig: () => ({
+      type: "custom:meltem-heat-recovery-card",
+      show_header: true,
+    }),
+    configForm: () => ({
+      schema: [
+        { name: "unit", selector: { text: {} } },
+        { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
+        { name: "show_header", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        _localizedLabel(
+          schema.name,
+          {
+            unit: "Unit key or name (optional)",
+            entity: "Unit entity (optional)",
+            show_header: "Show card header",
+          },
+          {
+            unit: "Geräte-Schlüssel oder Name (optional)",
+            entity: "Geräte-Entität (optional)",
+            show_header: "Kartenkopf anzeigen",
+          },
+        ),
+    }),
+    cardSize: 4,
+    gridOptions: { columns: "full", rows: "auto" },
+  },
 ];
 
 /** Look up `tagName` in `metas`; throws loudly on drift or typos. */

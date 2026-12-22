@@ -9,7 +9,7 @@
   Assistant sidebar (with a new **Dashboard settings** toggle under
   **Configure** that applies immediately without reloading the Modbus
   connection), backed by typed WebSocket push subscriptions, Lovelace
-  `custom:meltem-ventilation` dashboard/view/section strategies, and two
+  `custom:meltem-ventilation` dashboard/view/section strategies, and
   native-`m³/h` custom cards registered in the Home Assistant Card Picker:
   - **`custom:meltem-room-card`** (`full` and `compact` layouts): coupled or
     split native-`m³/h` sliders committing atomically via
@@ -21,6 +21,16 @@
     chips, active cross-ventilation banner with one-tap return to balanced
     ventilation, collapsible house alerts, and whole-house presets with inline
     confirmation for **All Off** plus an expandable custom `m³/h` slider.
+  - **`custom:meltem-cross-ventilation-card`** & **Cross-ventilation** dashboard
+    tab (shown when 2+ units are configured): 3-way Supply / Neutral / Extract
+    room assignment, real-time frost-protection and capacity guards, live
+    distribution preview matching `meltem_ventilation.set_cross_ventilation`,
+    direction swap, optional YAML scene presets, and one-tap balanced return.
+  - **`custom:meltem-heat-recovery-card`** in room detail subviews (`-F`, `-FC`,
+    `O/VOC-AUL`): 4-airstream SVG+HTML heat-exchanger schematic with
+    flow-proportional animation (respecting `prefers-reduced-motion`), central
+    HRV efficiency badge with `calculation_status` tooltip, `ΔT` temperature
+    gain, dehumidification margin (`g/m³`), and opt-in thermal `W`/`kWh` KPIs.
 - **Airflow coupling switch:** Added a per-unit **Link supply and extract air**
   switch (off by default for backwards compatibility, restored across restarts).
   When enabled, adjusting or toggling either **Supply air** or **Extract air**

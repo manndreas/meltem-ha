@@ -44,10 +44,13 @@ from ..models import (
     MeltemIntegrationConfigEntry,
     MeltemRuntimeData,
     RoomConfig,
+    RoomState,
 )
 from .schemas import (
     ActiveCrossVentilationPayload,
     AlertItemPayload,
+    CrossVentilationPayload,
+    CrossVentilationUnitPayload,
     HouseOverviewPayload,
     HouseUnitSummaryPayload,
     RoomOverviewPayload,
@@ -354,6 +357,23 @@ def _empty_cross_ventilation() -> ActiveCrossVentilationPayload:
     }
 
 
+def _unit_live_flows(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    available: bool,
+) -> tuple[int | None, int | None]:
+    """Return pending target flows or fresh measured flows for one room."""
+
+    if not available:
+        return None, None
+    state = coordinator.safe_data.get(room_key, EMPTY_ROOM_STATE)
+    if coordinator.level_source(room_key) == LEVEL_SOURCE_PENDING:
+        return coordinator.effective_levels(room_key)
+    if coordinator.read_group_available(room_key, "flow"):
+        return state.supply_air_flow, state.extract_air_flow
+    return None, None
+
+
 def _detect_active_cross_ventilation(
     coordinator: MeltemDataUpdateCoordinator,
 ) -> ActiveCrossVentilationPayload:
@@ -362,16 +382,8 @@ def _detect_active_cross_ventilation(
     supply_flow = 0
     extract_flow = 0
     for room in coordinator.rooms:
-        if not (coordinator.last_update_success and coordinator.room_available(room.key)):
-            continue
-        state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
-        if coordinator.level_source(room.key) == LEVEL_SOURCE_PENDING:
-            supply, extract = coordinator.effective_levels(room.key)
-        elif coordinator.read_group_available(room.key, "flow"):
-            supply = state.supply_air_flow
-            extract = state.extract_air_flow
-        else:
-            continue
+        available = coordinator.last_update_success and coordinator.room_available(room.key)
+        supply, extract = _unit_live_flows(coordinator, room.key, available)
         if supply is None or extract is None:
             continue
         name = coordinator.unit_display_name(room)
@@ -389,6 +401,36 @@ def _detect_active_cross_ventilation(
         "supply_flow": supply_flow if active else 0,
         "extract_flow": extract_flow if active else 0,
     }
+
+
+def _optional_room_thermal_power(
+    hass: HomeAssistant,
+    entities: dict[str, str],
+    entity_key: str,
+    *,
+    temp_ok: bool,
+    flow_ok: bool,
+    state: RoomState,
+    is_loss: bool,
+) -> float | None:
+    """Return optional per-room thermal power only when that entity is enabled."""
+
+    entity_id = entities.get(entity_key)
+    if entity_id is None:
+        return None
+    if (from_state := _state_float(hass, entity_id)) is not None:
+        return round(from_state, 1)
+    if not (temp_ok and flow_ok):
+        return None
+    fn = heat_loss_power if is_loss else heat_recovery_power
+    computed = fn(
+        state.outdoor_air_temperature,
+        state.extract_air_temperature,
+        state.supply_air_temperature,
+        state.supply_air_flow,
+        state.extract_air_flow,
+    )
+    return round(computed, 1) if computed is not None else None
 
 
 def _room_has_entity(room: RoomConfig, entity_key: str) -> bool:
@@ -649,9 +691,11 @@ def build_room_overview_response(
             "supports_humidity": False,
             "supports_co2": False,
             "supports_voc": False,
+            "supports_hrv": False,
             "extract_air_temperature": None,
             "supply_air_temperature": None,
             "outdoor_air_temperature": None,
+            "exhaust_temperature": None,
             "humidity_extract_air": None,
             "humidity_supply_air": None,
             "absolute_humidity_extract_air": None,
@@ -662,6 +706,10 @@ def build_room_overview_response(
             "voc_extract_air": None,
             "heat_recovery_efficiency": None,
             "heat_recovery_status": None,
+            "heat_recovery_power_w": None,
+            "heat_recovery_energy_kwh": None,
+            "heat_loss_power_w": None,
+            "heat_loss_energy_kwh": None,
             "days_until_filter_change": None,
             "filter_change_due": None,
             "entities": {},
@@ -767,6 +815,7 @@ def build_room_overview_response(
         "supports_humidity": supports_humidity,
         "supports_co2": supports_co2,
         "supports_voc": supports_voc,
+        "supports_hrv": supports_hrv,
         "extract_air_temperature": (
             round(state.extract_air_temperature, 1)
             if temp_ok and state.extract_air_temperature is not None
@@ -780,6 +829,11 @@ def build_room_overview_response(
         "outdoor_air_temperature": (
             round(state.outdoor_air_temperature, 1)
             if temp_ok and state.outdoor_air_temperature is not None
+            else None
+        ),
+        "exhaust_temperature": (
+            round(state.exhaust_temperature, 1)
+            if temp_ok and state.exhaust_temperature is not None
             else None
         ),
         "humidity_extract_air": (
@@ -798,10 +852,103 @@ def build_room_overview_response(
         ),
         "heat_recovery_efficiency": hrv_eff,
         "heat_recovery_status": hrv_status,
+        "heat_recovery_power_w": _optional_room_thermal_power(
+            hass,
+            entities,
+            "heat_recovery_power",
+            temp_ok=temp_ok,
+            flow_ok=flow_ok,
+            state=state,
+            is_loss=False,
+        ),
+        "heat_recovery_energy_kwh": _state_float(hass, entities.get("heat_recovery_energy")),
+        "heat_loss_power_w": _optional_room_thermal_power(
+            hass,
+            entities,
+            "heat_loss_power",
+            temp_ok=temp_ok,
+            flow_ok=flow_ok,
+            state=state,
+            is_loss=True,
+        ),
+        "heat_loss_energy_kwh": _state_float(hass, entities.get("heat_loss_energy")),
         "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
         "filter_change_due": state.filter_change_due if filter_ok else None,
         "entities": entities,
         "alerts": _unit_alerts(hass, coordinator, room, lang, entities=entities),
+    }
+
+
+def build_cross_ventilation_response(
+    hass: HomeAssistant,
+    *,
+    language: str | None = None,
+) -> CrossVentilationPayload:
+    """Build the cross-ventilation studio payload strictly from in-memory data."""
+
+    lang = normalize_language(language or hass.config.language)
+    now_iso = dt_util.utcnow().isoformat()
+    coordinator = resolve_loaded_coordinator(hass)
+    if coordinator is None:
+        return {
+            "found": False,
+            "language": lang,
+            "server_now_utc": now_iso,
+            "entry_id": None,
+            "gateway_device_id": None,
+            "gateway_connected": None,
+            "max_common_airflow": 100,
+            "active_cross_ventilation": _empty_cross_ventilation(),
+            "units": [],
+        }
+
+    units: list[CrossVentilationUnitPayload] = []
+    for room in coordinator.rooms:
+        state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
+        available = coordinator.last_update_success and coordinator.room_available(room.key)
+        supply, extract = _unit_live_flows(coordinator, room.key, available)
+        status_ok = available and coordinator.read_group_available(room.key, "status")
+        temp_ok = available and coordinator.read_group_available(room.key, "temperature")
+        aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
+        supports_humidity = room.profile in HUMIDITY_PROFILES
+        supports_co2 = room.profile in CO2_PROFILES
+        units.append(
+            {
+                "key": room.key,
+                "name": coordinator.unit_display_name(room),
+                "profile": room.profile,
+                "profile_label": profile_label(room.profile),
+                "slave": room.slave,
+                "device_id": _unit_device_id(hass, coordinator.entry_id, room.key),
+                "max_airflow": profile_max_airflow(room.profile),
+                "available": available,
+                "frost_protection_active": state.frost_protection_active if status_ok else None,
+                "supply_air_flow": supply,
+                "extract_air_flow": extract,
+                "extract_air_temperature": (
+                    round(state.extract_air_temperature, 1)
+                    if temp_ok and supports_humidity and state.extract_air_temperature is not None
+                    else None
+                ),
+                "humidity_extract_air": (
+                    state.humidity_extract_air if aq_ok and supports_humidity else None
+                ),
+                "co2_extract_air": state.co2_extract_air if aq_ok and supports_co2 else None,
+                "navigation_path": room_view_path(room.key),
+            }
+        )
+
+    max_common = min((unit["max_airflow"] for unit in units), default=100)
+    return {
+        "found": True,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": coordinator.entry_id,
+        "gateway_device_id": coordinator.gateway_device_id,
+        "gateway_connected": _gateway_connected(coordinator),
+        "max_common_airflow": max_common,
+        "active_cross_ventilation": _detect_active_cross_ventilation(coordinator),
+        "units": units,
     }
 
 

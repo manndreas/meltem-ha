@@ -1,0 +1,645 @@
+/**
+ * `custom:meltem-heat-recovery-card` — 4-Airstream Heat-Exchanger Schematic.
+ *
+ * Visualizes Outdoor → Supply (Cyan) and Extract → Exhaust (Amber/Slate)
+ * airflows through the central heat exchanger core with flow-proportional
+ * animation honoring `prefers-reduced-motion`, central HRV % badge with
+ * `heat_recovery_status` tooltip, ΔT gain, dehumidification potential, and
+ * strictly opt-in thermal power/energy KPIs.
+ */
+
+import { html, LitElement, nothing, type TemplateResult } from "lit";
+
+import "../../components/tooltip.ts";
+import { WidgetDataController } from "../../controllers/widget_data.ts";
+import { COMMON_UI_I18N, HRV_CARD_I18N } from "../../generated/card_i18n.ts";
+import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
+import { formatDecimal } from "../../shared/format.ts";
+import {
+  MV_ALERT_STYLES,
+  MV_CARD_CHROME_STYLES,
+  MV_CHIP_STYLES,
+  MV_KPI_TILE_STYLES,
+  MV_STATUS_TONE_STYLES,
+  MV_TOKENS,
+} from "../../styles/tokens.ts";
+import type { HomeAssistant } from "../../types.ts";
+import { cardMeta } from "../meta.ts";
+import { dispatchMoreInfo, resolveCardLabels, resolveCardLang } from "../shared.ts";
+import {
+  buildSchematicAriaLabel,
+  computeDehumidifyDelta,
+  computeHrvCardTone,
+  computeHrvFlowMode,
+  computeTempGain,
+  flowAnimationDurationSeconds,
+  formatSignedMoisture,
+  formatSignedTemp,
+  type HrvCardConfig,
+  hrvExplanationText,
+  hrvFlowModeBadge,
+  schematicAirflows,
+} from "./hrv-logic.ts";
+import { HRV_CARD_STYLES } from "./hrv-styles.ts";
+
+let _hrvSvgSeq = 0;
+
+export class MeltemHeatRecoveryCard extends LitElement {
+  static override styles = [
+    MV_TOKENS,
+    MV_CARD_CHROME_STYLES,
+    MV_ALERT_STYLES,
+    MV_CHIP_STYLES,
+    MV_KPI_TILE_STYLES,
+    MV_STATUS_TONE_STYLES,
+    HRV_CARD_STYLES,
+  ];
+
+  static override properties = {
+    _config: { state: true },
+  };
+
+  declare private _config: HrvCardConfig;
+
+  private readonly _svgUid: number;
+  private readonly _widget: WidgetDataController<RoomOverviewPayload>;
+
+  constructor() {
+    super();
+    this._svgUid = ++_hrvSvgSeq;
+    this._config = {};
+    this._widget = new WidgetDataController<RoomOverviewPayload>(this, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => this._wsParams(),
+      getWatchKey: () => this._watchKey(),
+    });
+  }
+
+  static getStubConfig(): Record<string, unknown> {
+    return cardMeta("meltem-heat-recovery-card").stubConfig();
+  }
+
+  static getConfigForm(): Record<string, unknown> {
+    return cardMeta("meltem-heat-recovery-card").configForm?.() ?? {};
+  }
+
+  setConfig(config: HrvCardConfig): void {
+    const prevUnit = this._config.unit ?? "";
+    const prevEntity = this._config.entity ?? "";
+    this._config = { ...config };
+    const targetChanged =
+      (this._config.unit ?? "") !== prevUnit || (this._config.entity ?? "") !== prevEntity;
+    this._widget.resetForConfig(targetChanged);
+  }
+
+  set hass(hass: HomeAssistant | undefined) {
+    this._widget.setHass(hass);
+  }
+
+  get hass(): HomeAssistant | undefined {
+    return this._widget.hass ?? undefined;
+  }
+
+  getCardSize(): number {
+    return cardMeta("meltem-heat-recovery-card").cardSize;
+  }
+
+  getGridOptions(): Record<string, unknown> {
+    return { ...cardMeta("meltem-heat-recovery-card").gridOptions };
+  }
+
+  private _wsParams(): Record<string, unknown> {
+    const params: Record<string, unknown> = {
+      language: resolveCardLang(this._widget.hass, this._config.language),
+    };
+    if (this._config.unit) {
+      params.unit = this._config.unit;
+    }
+    if (this._config.entity) {
+      params.entity_id = this._config.entity;
+    }
+    return params;
+  }
+
+  private _watchKey(): string {
+    const states = this._widget.hass?.states;
+    const data = this._widget.data;
+    if (!states || !data?.found) return "";
+    const keys = [
+      data.entities.outdoor_air_temperature,
+      data.entities.supply_air_temperature,
+      data.entities.extract_air_temperature,
+      data.entities.exhaust_temperature,
+      data.entities.heat_recovery_efficiency,
+      data.entities.heat_recovery_power,
+      data.entities.heat_recovery_energy,
+      data.entities.heat_loss_power,
+      data.entities.heat_loss_energy,
+    ].filter((id): id is string => Boolean(id));
+    return keys
+      .map((id) => `${id}:${states[id]?.state ?? ""}:${states[id]?.last_updated ?? ""}`)
+      .join("|");
+  }
+
+  private _lang(): string {
+    return resolveCardLang(this._widget.hass, this._config.language || this._widget.data?.language);
+  }
+
+  private _renderStreamNode(opts: {
+    areaClass: string;
+    icon: string;
+    label: string;
+    temp: number | null;
+    humidity?: number | null;
+    flow?: number | null;
+    idle: boolean;
+    entityId?: string;
+    lang: string;
+    m3hUnit: string;
+  }): TemplateResult {
+    const tempText = opts.temp !== null ? `${formatDecimal(opts.temp, 1, opts.lang)} °C` : "—";
+    const subParts: string[] = [];
+    if (opts.humidity !== undefined && opts.humidity !== null) {
+      subParts.push(`${opts.humidity} %`);
+    }
+    if (opts.flow !== undefined && opts.flow !== null) {
+      subParts.push(`${opts.flow} ${opts.m3hUnit}`);
+    }
+    const content = html`
+      <span class="mv-hrv-node-head">
+        <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
+        <span>${opts.label}</span>
+      </span>
+      <span class="mv-hrv-node-temp">${tempText}</span>
+      ${
+        subParts.length > 0
+          ? html`
+              <span class="mv-hrv-node-sub">
+                ${subParts.map((part) => html`<span>${part}</span>`)}
+              </span>
+            `
+          : nothing
+      }
+    `;
+
+    const cls = `mv-hrv-node ${opts.areaClass} ${opts.idle ? "is-idle" : ""}`;
+    if (opts.entityId) {
+      const targetId = opts.entityId;
+      return html`
+        <button type="button" class=${cls} @click=${() => dispatchMoreInfo(this, targetId)}>
+          ${content}
+        </button>
+      `;
+    }
+    return html`<div class=${cls}>${content}</div>`;
+  }
+
+  private _renderKpis(data: RoomOverviewPayload): TemplateResult {
+    const lang = this._lang();
+    const labels = resolveCardLabels(HRV_CARD_I18N, lang);
+    const tempGain = computeTempGain(data);
+    const dehumDelta = computeDehumidifyDelta(data);
+    const dehumStatus = data.dehumidification_possible;
+    const dehumTooltip =
+      dehumStatus !== null &&
+      data.absolute_humidity_supply_air !== null &&
+      data.absolute_humidity_extract_air !== null
+        ? (dehumStatus ? labels.dehumidify_tooltip_yes : labels.dehumidify_tooltip_no)
+            .replaceAll("{supply}", formatDecimal(data.absolute_humidity_supply_air, 1, lang))
+            .replaceAll("{extract}", formatDecimal(data.absolute_humidity_extract_air, 1, lang))
+        : "";
+
+    const tempEntity =
+      data.entities.supply_air_temperature ?? data.entities.outdoor_air_temperature;
+    const dehumEntity = data.entities.dehumidification_possible;
+    const recEntity = data.entities.heat_recovery_power ?? data.entities.heat_recovery_energy;
+    const lossEntity = data.entities.heat_loss_power ?? data.entities.heat_loss_energy;
+
+    const showRecovery =
+      data.heat_recovery_power_w !== null || data.heat_recovery_energy_kwh !== null;
+    const showLoss = data.heat_loss_power_w !== null || data.heat_loss_energy_kwh !== null;
+
+    return html`
+      <div class="mv-kpi-grid mv-hrv-kpis">
+        <button
+          type="button"
+          class="mv-kpi-tile"
+          ?disabled=${!tempEntity}
+          @click=${() => {
+            if (tempEntity) dispatchMoreInfo(this, tempEntity);
+          }}
+        >
+          <span class="mv-hrv-kpi-head">
+            <span class="mv-hrv-kpi-head-main">
+              <ha-icon icon="mdi:thermometer-plus" aria-hidden="true"></ha-icon>
+              <span>${labels.kpi_temp_gain}</span>
+            </span>
+          </span>
+          <span class="mv-kpi-val">
+            ${tempGain !== null ? formatSignedTemp(tempGain, lang) : "—"}
+          </span>
+        </button>
+
+        <div class="mv-hrv-kpi-tile-wrap">
+          <div class="mv-kpi-tile">
+            <div class="mv-hrv-kpi-head">
+              <span class="mv-hrv-kpi-head-main">
+                <ha-icon icon="mdi:water-minus-outline" aria-hidden="true"></ha-icon>
+                <span>${labels.kpi_dehumidify}</span>
+              </span>
+              ${
+                dehumTooltip
+                  ? html`<mv-tooltip .text=${dehumTooltip} .label=${labels.kpi_dehumidify}></mv-tooltip>`
+                  : nothing
+              }
+            </div>
+            <div class="mv-hrv-kpi-row">
+              ${
+                dehumEntity
+                  ? html`
+                      <button
+                        type="button"
+                        class="mv-hrv-core-btn"
+                        @click=${() => dispatchMoreInfo(this, dehumEntity)}
+                      >
+                        <span class="mv-kpi-val">
+                          ${
+                            dehumStatus === true
+                              ? labels.dehumidify_yes
+                              : dehumStatus === false
+                                ? labels.dehumidify_no
+                                : "—"
+                          }
+                        </span>
+                      </button>
+                    `
+                  : html`
+                      <span class="mv-kpi-val">
+                        ${
+                          dehumStatus === true
+                            ? labels.dehumidify_yes
+                            : dehumStatus === false
+                              ? labels.dehumidify_no
+                              : "—"
+                        }
+                      </span>
+                    `
+              }
+              ${
+                dehumDelta !== null
+                  ? html`
+                      <span class="mv-hrv-kpi-sub">
+                        ${labels.dehumidify_delta.replaceAll(
+                          "{delta}",
+                          formatSignedMoisture(dehumDelta, lang),
+                        )}
+                      </span>
+                    `
+                  : nothing
+              }
+            </div>
+          </div>
+        </div>
+
+        ${
+          showRecovery
+            ? html`
+                <button
+                  type="button"
+                  class="mv-kpi-tile"
+                  ?disabled=${!recEntity}
+                  @click=${() => {
+                    if (recEntity) dispatchMoreInfo(this, recEntity);
+                  }}
+                >
+                  <span class="mv-hrv-kpi-head">
+                    <span class="mv-hrv-kpi-head-main">
+                      <ha-icon icon="mdi:fire-circle" aria-hidden="true"></ha-icon>
+                      <span>${labels.kpi_recovery_power}</span>
+                    </span>
+                  </span>
+                  <span class="mv-kpi-val">
+                    ${
+                      data.heat_recovery_power_w !== null
+                        ? `${formatDecimal(data.heat_recovery_power_w, 0, lang)} W`
+                        : `${formatDecimal(data.heat_recovery_energy_kwh as number, 1, lang)} kWh`
+                    }
+                  </span>
+                  ${
+                    data.heat_recovery_power_w !== null && data.heat_recovery_energy_kwh !== null
+                      ? html`
+                          <span class="mv-hrv-kpi-sub">
+                            ${formatDecimal(data.heat_recovery_energy_kwh, 1, lang)} kWh
+                          </span>
+                        `
+                      : nothing
+                  }
+                </button>
+              `
+            : nothing
+        }
+
+        ${
+          showLoss
+            ? html`
+                <button
+                  type="button"
+                  class="mv-kpi-tile"
+                  ?disabled=${!lossEntity}
+                  @click=${() => {
+                    if (lossEntity) dispatchMoreInfo(this, lossEntity);
+                  }}
+                >
+                  <span class="mv-hrv-kpi-head">
+                    <span class="mv-hrv-kpi-head-main">
+                      <ha-icon icon="mdi:thermometer-minus" aria-hidden="true"></ha-icon>
+                      <span>${labels.kpi_loss_power}</span>
+                    </span>
+                  </span>
+                  <span class="mv-kpi-val">
+                    ${
+                      data.heat_loss_power_w !== null
+                        ? `${formatDecimal(data.heat_loss_power_w, 0, lang)} W`
+                        : `${formatDecimal(data.heat_loss_energy_kwh as number, 1, lang)} kWh`
+                    }
+                  </span>
+                  ${
+                    data.heat_loss_power_w !== null && data.heat_loss_energy_kwh !== null
+                      ? html`
+                          <span class="mv-hrv-kpi-sub">
+                            ${formatDecimal(data.heat_loss_energy_kwh, 1, lang)} kWh
+                          </span>
+                        `
+                      : nothing
+                  }
+                </button>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  protected override render(): TemplateResult {
+    const lang = this._lang();
+    const common = resolveCardLabels(COMMON_UI_I18N, lang);
+    const labels = resolveCardLabels(HRV_CARD_I18N, lang);
+
+    if (this._widget.error && !this._widget.data) {
+      return html`
+        <ha-card class="is-chrome-state">
+          <div class="mv-error-box" role="alert">
+            <span class="mv-error-msg">
+              <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
+              <span>${this._widget.error}</span>
+            </span>
+            <button type="button" class="mv-retry-btn" @click=${this._widget.retry}>
+              <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+              <span>${common.retry}</span>
+            </button>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    const data = this._widget.data;
+    if (!data) {
+      return html`
+        <ha-card class="is-chrome-state" aria-busy="true" aria-label=${common.loading}>
+          <div class="mv-skeleton">
+            <div class="mv-skel-box" style="width: 44%; height: 20px;"></div>
+            <div class="mv-skel-box" style="width: 100%; height: 120px;"></div>
+            <div class="mv-skel-box" style="width: 82%; height: 42px;"></div>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    if (!data.found) {
+      return html`
+        <ha-card class="is-chrome-state">
+          <div class="mv-empty-state">
+            <ha-icon icon="mdi:swap-horizontal-circle-outline" aria-hidden="true"></ha-icon>
+            <span>${common.unit_not_found}</span>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    if (!data.supports_hrv) {
+      return html`
+        <ha-card class="is-chrome-state">
+          <div class="mv-empty-state">
+            <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
+            <span>${labels.unsupported}</span>
+          </div>
+        </ha-card>
+      `;
+    }
+
+    const showHeader = this._config.show_header !== false;
+    const tone = computeHrvCardTone(data);
+    const flowMode = computeHrvFlowMode(data);
+    const flowBadge = hrvFlowModeBadge(flowMode, labels, common);
+    const { supply, extract } = schematicAirflows(data);
+    const supplyDur = flowAnimationDurationSeconds(supply, data.max_airflow);
+    const extractDur = flowAnimationDurationSeconds(extract, data.max_airflow);
+    const supplyIdle = supplyDur === null;
+    const extractIdle = extractDur === null;
+
+    const gradSupplyId = `mv-hrv-sup-${this._svgUid}`;
+    const gradExtractId = `mv-hrv-ext-${this._svgUid}`;
+    const hrvVal =
+      data.heat_recovery_efficiency !== null
+        ? `${formatDecimal(data.heat_recovery_efficiency, 0, lang)} %`
+        : "—";
+    const hrvTip = hrvExplanationText(data.heat_recovery_status, labels);
+    const hrvEntity = data.entities.heat_recovery_efficiency;
+    const ariaSchematic = buildSchematicAriaLabel(data, labels, lang);
+
+    return html`
+      <ha-card class="tone-${tone}">
+        ${
+          showHeader
+            ? html`
+                <div class="mv-card-header">
+                  <span class="mv-card-title">
+                    <ha-icon icon="mdi:swap-horizontal-circle-outline" aria-hidden="true"></ha-icon>
+                    <span>${labels.title}</span>
+                  </span>
+                  <span
+                    class="mv-chip ${flowBadge.tone === "neutral" ? "" : `is-${flowBadge.tone}`}"
+                  >
+                    <ha-icon icon=${flowBadge.icon} aria-hidden="true"></ha-icon>
+                    <span>${flowBadge.label}</span>
+                  </span>
+                </div>
+              `
+            : nothing
+        }
+
+        <div class="mv-stack">
+          ${
+            data.frost_protection_active === true
+              ? html`
+                  <div class="mv-alert-row sev-warning" role="status">
+                    <ha-icon
+                      class="mv-alert-row-icon"
+                      icon="mdi:snowflake-alert"
+                      aria-hidden="true"
+                    ></ha-icon>
+                    <div class="mv-alert-row-text">
+                      <span class="mv-alert-row-title">${labels.frost_active}</span>
+                    </div>
+                  </div>
+                `
+              : nothing
+          }
+
+          <div class="mv-hrv-schematic" role="img" aria-label=${ariaSchematic}>
+            ${this._renderStreamNode({
+              areaClass: "mv-hrv-node-outdoor",
+              icon: "mdi:weather-windy",
+              label: labels.stream_outdoor,
+              temp: data.outdoor_air_temperature,
+              idle: supplyIdle,
+              entityId: data.entities.outdoor_air_temperature,
+              lang,
+              m3hUnit: common.m3h_unit,
+            })}
+
+            ${this._renderStreamNode({
+              areaClass: "mv-hrv-node-extract",
+              icon: "mdi:home-thermometer-outline",
+              label: labels.stream_extract,
+              temp: data.extract_air_temperature,
+              humidity: data.humidity_extract_air,
+              flow: extract,
+              idle: extractIdle,
+              entityId: data.entities.extract_air_temperature,
+              lang,
+              m3hUnit: common.m3h_unit,
+            })}
+
+            <div class="mv-hrv-core">
+              <svg class="mv-hrv-svg" viewBox="0 0 180 128" aria-hidden="true">
+                <defs>
+                  <linearGradient id=${gradSupplyId} x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="var(--mv-outdoor-color, #26a69a)" />
+                    <stop offset="100%" stop-color="var(--mv-supply-color, #0288d1)" />
+                  </linearGradient>
+                  <linearGradient id=${gradExtractId} x1="100%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="var(--mv-extract-color, #f57c00)" />
+                    <stop offset="100%" stop-color="var(--mv-exhaust-color, #78909c)" />
+                  </linearGradient>
+                </defs>
+
+                <rect class="mv-hrv-box" x="48" y="22" width="84" height="84" rx="14" />
+                <line class="mv-hrv-fin" x1="60" y1="36" x2="120" y2="36" />
+                <line class="mv-hrv-fin" x1="60" y1="50" x2="120" y2="50" />
+                <line class="mv-hrv-fin" x1="60" y1="78" x2="120" y2="78" />
+                <line class="mv-hrv-fin" x1="60" y1="92" x2="120" y2="92" />
+
+                <path
+                  class="mv-hrv-track ${supplyIdle ? "is-idle" : ""}"
+                  d="M 8 24 C 66 24, 114 104, 172 104"
+                  stroke=${`url(#${gradSupplyId})`}
+                />
+                <path
+                  class="mv-hrv-arrow ${supplyIdle ? "is-idle" : ""}"
+                  d="M 165 99 L 173 104 L 165 109"
+                  stroke="var(--mv-supply-color, #0288d1)"
+                />
+                ${
+                  supplyDur !== null
+                    ? html`
+                        <path
+                          class="mv-hrv-stream-flow is-supply"
+                          d="M 8 24 C 66 24, 114 104, 172 104"
+                          stroke=${`url(#${gradSupplyId})`}
+                          style=${`--mv-flow-dur: ${supplyDur}s`}
+                        />
+                      `
+                    : nothing
+                }
+
+                <path
+                  class="mv-hrv-track ${extractIdle ? "is-idle" : ""}"
+                  d="M 172 24 C 114 24, 66 104, 8 104"
+                  stroke=${`url(#${gradExtractId})`}
+                />
+                <path
+                  class="mv-hrv-arrow ${extractIdle ? "is-idle" : ""}"
+                  d="M 15 99 L 7 104 L 15 109"
+                  stroke="var(--mv-exhaust-color, #78909c)"
+                />
+                ${
+                  extractDur !== null
+                    ? html`
+                        <path
+                          class="mv-hrv-stream-flow is-extract"
+                          d="M 172 24 C 114 24, 66 104, 8 104"
+                          stroke=${`url(#${gradExtractId})`}
+                          style=${`--mv-flow-dur: ${extractDur}s`}
+                        />
+                      `
+                    : nothing
+                }
+              </svg>
+
+              <div class="mv-hrv-core-badge-wrap">
+                <div
+                  class="mv-hrv-core-badge ${
+                    data.heat_recovery_efficiency !== null && data.heat_recovery_efficiency >= 70
+                      ? "is-good"
+                      : ""
+                  }"
+                >
+                  <button
+                    type="button"
+                    class="mv-hrv-core-btn"
+                    ?disabled=${!hrvEntity}
+                    @click=${() => {
+                      if (hrvEntity) dispatchMoreInfo(this, hrvEntity);
+                    }}
+                  >
+                    <span class="mv-hrv-core-label">${labels.core_label}</span>
+                    <span class="mv-hrv-core-val">${hrvVal}</span>
+                  </button>
+                  <mv-tooltip .text=${hrvTip} .label=${labels.core_label}></mv-tooltip>
+                </div>
+              </div>
+            </div>
+
+            ${this._renderStreamNode({
+              areaClass: "mv-hrv-node-exhaust",
+              icon: "mdi:export",
+              label: labels.stream_exhaust,
+              temp: data.exhaust_temperature,
+              idle: extractIdle,
+              entityId: data.entities.exhaust_temperature,
+              lang,
+              m3hUnit: common.m3h_unit,
+            })}
+
+            ${this._renderStreamNode({
+              areaClass: "mv-hrv-node-supply",
+              icon: "mdi:fan",
+              label: labels.stream_supply,
+              temp: data.supply_air_temperature,
+              humidity: data.humidity_supply_air,
+              flow: supply,
+              idle: supplyIdle,
+              entityId: data.entities.supply_air_temperature,
+              lang,
+              m3hUnit: common.m3h_unit,
+            })}
+          </div>
+
+          ${this._renderKpis(data)}
+        </div>
+      </ha-card>
+    `;
+  }
+}

@@ -12,7 +12,7 @@ from ..models import RoomConfig
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
-from .const import OVERVIEW_VIEW_PATH
+from .const import CROSS_VENTILATION_VIEW_PATH, OVERVIEW_VIEW_PATH
 from .widgets import (
     resolve_loaded_coordinator,
     resolve_room,
@@ -35,12 +35,33 @@ def _empty_section(lang: str) -> dict[str, Any]:
     }
 
 
-def _house_section(*, column_span: int | None = None) -> dict[str, Any]:
+def _house_section(
+    *,
+    column_span: int | None = None,
+    include_cross_ventilation_link: bool = False,
+) -> dict[str, Any]:
+    card: dict[str, Any] = {
+        "type": "custom:meltem-house-control-card",
+        "show_header": True,
+        "grid_options": {"columns": "full", "rows": "auto"},
+    }
+    if include_cross_ventilation_link:
+        card["cross_ventilation_path"] = CROSS_VENTILATION_VIEW_PATH
+    section: dict[str, Any] = {
+        "type": "grid",
+        "cards": [card],
+    }
+    if column_span is not None and column_span > 1:
+        section["column_span"] = column_span
+    return section
+
+
+def _cross_ventilation_section(*, column_span: int | None = None) -> dict[str, Any]:
     section: dict[str, Any] = {
         "type": "grid",
         "cards": [
             {
-                "type": "custom:meltem-house-control-card",
+                "type": "custom:meltem-cross-ventilation-card",
                 "show_header": True,
                 "grid_options": {"columns": "full", "rows": "auto"},
             }
@@ -49,6 +70,20 @@ def _house_section(*, column_span: int | None = None) -> dict[str, Any]:
     if column_span is not None and column_span > 1:
         section["column_span"] = column_span
     return section
+
+
+def _hrv_section(room: RoomConfig) -> dict[str, Any]:
+    return {
+        "type": "grid",
+        "cards": [
+            {
+                "type": "custom:meltem-heat-recovery-card",
+                "unit": room.key,
+                "show_header": True,
+                "grid_options": {"columns": "full", "rows": "auto"},
+            }
+        ],
+    }
 
 
 def _room_card_config(
@@ -151,7 +186,12 @@ def _overview_view(
         }
 
     max_columns = 3 if len(coordinator.rooms) >= 3 else 2
-    sections: list[dict[str, Any]] = [_house_section(column_span=max_columns)]
+    sections: list[dict[str, Any]] = [
+        _house_section(
+            column_span=max_columns,
+            include_cross_ventilation_link=len(coordinator.rooms) >= 2,
+        )
+    ]
     sections.extend(
         _room_section(room, layout="compact", include_navigation=True) for room in coordinator.rooms
     )
@@ -165,6 +205,25 @@ def _overview_view(
     }
 
 
+def _cross_ventilation_view(
+    coordinator: MeltemDataUpdateCoordinator | None,
+    lang: str,
+) -> dict[str, Any]:
+    sections = (
+        [_cross_ventilation_section(column_span=2)]
+        if coordinator is not None and len(coordinator.rooms) >= 2
+        else [_empty_section(lang)]
+    )
+    return {
+        "title": t(lang, "dashboard.view_cross_ventilation"),
+        "path": CROSS_VENTILATION_VIEW_PATH,
+        "icon": "mdi:swap-horizontal-bold",
+        "type": "sections",
+        "max_columns": 2,
+        "sections": sections,
+    }
+
+
 def _room_subview(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
@@ -173,7 +232,9 @@ def _room_subview(
     sections: list[dict[str, Any]] = [
         _room_section(room, layout="full", include_navigation=False),
     ]
-    if (extra := _room_detail_extra_section(hass, coordinator, room)) is not None:
+    if room.profile in HUMIDITY_PROFILES:
+        sections.append(_hrv_section(room))
+    elif (extra := _room_detail_extra_section(hass, coordinator, room)) is not None:
         sections.append(extra)
     return {
         "title": coordinator.unit_display_name(room),
@@ -181,7 +242,7 @@ def _room_subview(
         "icon": "mdi:air-filter",
         "subview": True,
         "type": "sections",
-        "max_columns": 2 if room.profile in HUMIDITY_PROFILES or len(sections) > 1 else 1,
+        "max_columns": 2 if len(sections) > 1 else 1,
         "sections": sections,
     }
 
@@ -197,6 +258,8 @@ def build_dashboard_config(
     coordinator = resolve_loaded_coordinator(hass)
     views: list[dict[str, Any]] = [_overview_view(coordinator, lang)]
     if coordinator is not None:
+        if len(coordinator.rooms) >= 2:
+            views.append(_cross_ventilation_view(coordinator, lang))
         views.extend(_room_subview(hass, coordinator, room) for room in coordinator.rooms)
     return {
         "title": t(lang, "dashboard.title"),
@@ -215,6 +278,8 @@ def build_view_config(
 
     lang = normalize_language(language or hass.config.language)
     coordinator = resolve_loaded_coordinator(hass)
+    if view == CROSS_VENTILATION_VIEW_PATH:
+        return _cross_ventilation_view(coordinator, lang)
     if view == "room" and coordinator is not None:
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:
@@ -235,9 +300,16 @@ def build_section_config(
     coordinator = resolve_loaded_coordinator(hass)
     if coordinator is None or not coordinator.rooms:
         return _empty_section(lang)
+    if section == "cross_ventilation":
+        return _cross_ventilation_section()
+    if section == "hrv":
+        room = resolve_room(hass, coordinator, unit=unit)
+        if room is not None:
+            return _hrv_section(room)
+        return _empty_section(lang)
     if section == "room":
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:
             return _room_section(room, layout="full", include_navigation=True)
         return _empty_section(lang)
-    return _house_section()
+    return _house_section(include_cross_ventilation_link=len(coordinator.rooms) >= 2)
