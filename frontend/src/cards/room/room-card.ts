@@ -437,7 +437,7 @@ export class MeltemRoomCard extends LitElement {
     `;
   }
 
-  private _renderKpiChip(
+  private _renderMetricItem(
     icon: string,
     label: string,
     value: string,
@@ -449,7 +449,7 @@ export class MeltemRoomCard extends LitElement {
       return html`
         <button
           type="button"
-          class="mv-chip mv-kpi-chip ${toneClass}"
+          class="mv-metric-item mv-kpi-chip ${toneClass}"
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
           <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
@@ -459,10 +459,42 @@ export class MeltemRoomCard extends LitElement {
       `;
     }
     return html`
-      <span class="mv-chip mv-kpi-chip ${toneClass}">
+      <span class="mv-metric-item mv-kpi-chip ${toneClass}">
         <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
         <span class="mv-kpi-chip-label">${label}</span>
         <span class="mv-kpi-chip-val">${value}</span>
+      </span>
+    `;
+  }
+
+  private _renderKpiChip(
+    icon: string,
+    label: string,
+    value: string,
+    entityId: string | undefined,
+    tone: "neutral" | "ok" | "warn" | "error" | "info" = "neutral",
+    title?: string,
+  ): TemplateResult {
+    const toneClass = tone === "neutral" ? "" : `is-${tone}`;
+    if (entityId) {
+      return html`
+        <button
+          type="button"
+          class="mv-chip mv-kpi-chip ${toneClass}"
+          title=${title ?? nothing}
+          @click=${() => dispatchMoreInfo(this, entityId)}
+        >
+          <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
+          ${label ? html`<span class="mv-kpi-chip-label">${label}</span>` : nothing}
+          ${value ? html`<span class="mv-kpi-chip-val">${value}</span>` : nothing}
+        </button>
+      `;
+    }
+    return html`
+      <span class="mv-chip mv-kpi-chip ${toneClass}" title=${title ?? nothing}>
+        <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
+        ${label ? html`<span class="mv-kpi-chip-label">${label}</span>` : nothing}
+        ${value ? html`<span class="mv-kpi-chip-val">${value}</span>` : nothing}
       </span>
     `;
   }
@@ -471,11 +503,12 @@ export class MeltemRoomCard extends LitElement {
     const lang = this._lang();
     const room = resolveCardLabels(ROOM_CARD_I18N, lang);
     const compact = this._config.layout === "compact";
-    const items: TemplateResult[] = [];
+    const metrics: TemplateResult[] = [];
+    const callouts: TemplateResult[] = [];
 
     if (data.extract_air_temperature !== null) {
-      items.push(
-        this._renderKpiChip(
+      metrics.push(
+        this._renderMetricItem(
           "mdi:home-thermometer-outline",
           room.kpi_room_temp,
           `${formatDecimal(data.extract_air_temperature, 1, lang)} °C`,
@@ -484,12 +517,9 @@ export class MeltemRoomCard extends LitElement {
       );
     }
 
-    const showSupplyTemp =
-      data.supply_air_temperature !== null &&
-      (!compact || (data.co2_extract_air === null && data.voc_supply_air === null));
-    if (showSupplyTemp && data.supply_air_temperature !== null) {
-      items.push(
-        this._renderKpiChip(
+    if (data.supply_air_temperature !== null) {
+      metrics.push(
+        this._renderMetricItem(
           "mdi:thermometer-lines",
           room.kpi_supply_temp,
           `${formatDecimal(data.supply_air_temperature, 1, lang)} °C`,
@@ -499,8 +529,8 @@ export class MeltemRoomCard extends LitElement {
     }
 
     if (data.supports_humidity && data.humidity_extract_air !== null) {
-      items.push(
-        this._renderKpiChip(
+      metrics.push(
+        this._renderMetricItem(
           "mdi:water-percent",
           room.kpi_humidity,
           formatPercent(data.humidity_extract_air, 0, lang),
@@ -509,25 +539,9 @@ export class MeltemRoomCard extends LitElement {
       );
     }
 
-    if (data.supports_humidity && data.dehumidification_possible === true) {
-      const tipText = formatDehumidifyTooltip(data, lang, room.dehumidify_tooltip);
-      items.push(html`
-        <span class="mv-dehum-wrap">
-          ${this._renderKpiChip(
-            "mdi:water-minus-outline",
-            room.dehumidify_ready,
-            "",
-            data.entities.dehumidification_possible,
-            "ok",
-          )}
-          <mv-tooltip .text=${tipText} .label=${room.dehumidify_ready}></mv-tooltip>
-        </span>
-      `);
-    }
-
     if (data.supports_co2 && data.co2_extract_air !== null) {
-      items.push(
-        this._renderKpiChip(
+      metrics.push(
+        this._renderMetricItem(
           "mdi:molecule-co2",
           room.kpi_co2,
           `${data.co2_extract_air} ppm`,
@@ -540,14 +554,20 @@ export class MeltemRoomCard extends LitElement {
     const vocVal = data.voc_supply_air ?? data.voc_extract_air;
     const vocEnt = data.entities.voc_supply_air ?? data.entities.voc_extract_air;
     if (data.supports_voc && vocVal !== null) {
-      items.push(
-        this._renderKpiChip("mdi:air-purifier", room.kpi_voc, `${vocVal} ppm`, vocEnt, "neutral"),
+      metrics.push(
+        this._renderMetricItem(
+          "mdi:air-purifier",
+          room.kpi_voc,
+          `${vocVal} ppm`,
+          vocEnt,
+          "neutral",
+        ),
       );
     }
 
     if (data.heat_recovery_efficiency !== null) {
-      items.push(
-        this._renderKpiChip(
+      metrics.push(
+        this._renderMetricItem(
           "mdi:swap-horizontal-circle-outline",
           room.kpi_hrv,
           formatPercent(data.heat_recovery_efficiency, 0, lang),
@@ -558,7 +578,7 @@ export class MeltemRoomCard extends LitElement {
     } else if (!compact && data.heat_recovery_status !== null) {
       const hrvTip = hrvStatusTooltip(data.heat_recovery_status, room);
       if (hrvTip) {
-        items.push(html`
+        callouts.push(html`
           <span class="mv-dehum-wrap">
             ${this._renderKpiChip(
               "mdi:swap-horizontal-circle-outline",
@@ -573,8 +593,34 @@ export class MeltemRoomCard extends LitElement {
       }
     }
 
-    if (!items.length) return nothing;
-    return html`<div class="mv-kpi-row">${items}</div>`;
+    if (data.supports_humidity && data.dehumidification_possible === true) {
+      const tipText = formatDehumidifyTooltip(data, lang, room.dehumidify_tooltip);
+      callouts.push(html`
+        <span class="mv-dehum-wrap">
+          ${this._renderKpiChip(
+            "mdi:water-minus-outline",
+            "",
+            room.dehumidify_ready,
+            data.entities.dehumidification_possible,
+            "ok",
+            compact ? tipText : undefined,
+          )}
+          ${
+            !compact
+              ? html`<mv-tooltip .text=${tipText} .label=${room.dehumidify_ready}></mv-tooltip>`
+              : nothing
+          }
+        </span>
+      `);
+    }
+
+    if (!metrics.length && !callouts.length) return nothing;
+    return html`
+      <div class="mv-kpi-row">
+        ${metrics.length ? html`<div class="mv-metrics-grid">${metrics}</div>` : nothing}
+        ${callouts.length ? html`<div class="mv-callouts-row">${callouts}</div>` : nothing}
+      </div>
+    `;
   }
 
   private _renderFooter(data: RoomOverviewPayload): TemplateResult | typeof nothing {
@@ -660,6 +706,7 @@ export class MeltemRoomCard extends LitElement {
 
     const compact = this._config.layout === "compact";
     const showHeader = this._config.show_header !== false;
+    const showProfileBadge = !compact && this._config.show_profile_badge !== false;
     const tone = computeRoomCardTone(data);
     const headerIcon = computeRoomHeaderIcon(data);
     const modeBadge = computeModeBadge(data, room, common);
@@ -702,7 +749,11 @@ export class MeltemRoomCard extends LitElement {
                       <ha-icon icon=${headerIcon} aria-hidden="true"></ha-icon>
                       <span class="mv-room-name">${data.name}</span>
                     </span>
-                    <span class="mv-room-profile">${data.profile_label}</span>
+                    ${
+                      showProfileBadge
+                        ? html`<span class="mv-room-profile">${data.profile_label}</span>`
+                        : nothing
+                    }
                   </div>
                   <div class="mv-room-header-end">
                     <span class="mv-chip ${modeBadge.tone === "neutral" ? "" : `is-${modeBadge.tone}`}">
@@ -744,7 +795,7 @@ export class MeltemRoomCard extends LitElement {
                         <span class="mv-hero-unit">${headline.secondary}</span>
                       </span>
                       ${
-                        headline.balanceDelta
+                        !compact && headline.balanceDelta
                           ? html`
                               <span class="mv-chip">
                                 ${room.balance_delta.replaceAll("{delta}", headline.balanceDelta)}
@@ -806,9 +857,23 @@ export class MeltemRoomCard extends LitElement {
           </div>
 
           ${
-            writeBadge || (isSensorControlled && data.level_source === "measured")
+            writeBadge ||
+            (isSensorControlled && data.level_source === "measured") ||
+            (compact && headline.mode === "split" && headline.balanceDelta)
               ? html`
                   <div class="mv-status-strip">
+                    ${
+                      compact && headline.mode === "split" && headline.balanceDelta
+                        ? html`
+                            <span class="mv-chip">
+                              <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
+                              <span>
+                                ${room.balance_delta.replaceAll("{delta}", headline.balanceDelta)}
+                              </span>
+                            </span>
+                          `
+                        : nothing
+                    }
                     ${
                       writeBadge
                         ? html`
@@ -976,16 +1041,23 @@ export class MeltemRoomCard extends LitElement {
                           data.intensive_active ? "is-active" : ""
                         }"
                         aria-pressed=${data.intensive_active ? "true" : "false"}
+                        title=${compact ? room.intensive_tooltip : nothing}
                         ?disabled=${controlsDisabled || !data.entities.intensive}
                         @click=${() => void this._onToggleIntensive(data)}
                       >
                         <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
                         <span>${room.intensive}</span>
                       </button>
-                      <mv-tooltip
-                        .text=${room.intensive_tooltip}
-                        .label=${room.intensive}
-                      ></mv-tooltip>
+                      ${
+                        !compact
+                          ? html`
+                              <mv-tooltip
+                                .text=${room.intensive_tooltip}
+                                .label=${room.intensive}
+                              ></mv-tooltip>
+                            `
+                          : nothing
+                      }
                     </span>
                   `
                 : nothing
@@ -993,41 +1065,78 @@ export class MeltemRoomCard extends LitElement {
           </div>
 
           ${
-            data.sensor_control_options.length > 0
-              ? html`
-                  <div class="mv-control-block">
-                    ${
-                      !compact
-                        ? html`
-                            <span class="mv-control-label">
-                              <span>${room.sensor_control}</span>
-                              <mv-tooltip
-                                .text=${room.sensor_tooltip}
-                                .label=${room.sensor_control}
-                              ></mv-tooltip>
-                            </span>
-                          `
-                        : nothing
-                    }
-                    <div class="mv-segmented" role="group" aria-label=${room.sensor_control}>
-                      ${data.sensor_control_options.map((opt) => {
-                        const active = data.operation_mode === opt;
-                        return html`
-                          <button
-                            type="button"
-                            class="mv-seg-btn ${active ? "is-active" : ""}"
-                            aria-pressed=${active ? "true" : "false"}
-                            ?disabled=${controlsDisabled || !data.entities.operation_mode}
-                            @click=${() => void this._onSelectSensorMode(data, opt)}
-                          >
-                            ${sensorOptionLabel(opt, room)}
-                          </button>
-                        `;
-                      })}
+            data.sensor_control_options.length === 1
+              ? (
+                  () => {
+                    const onlyOpt = data.sensor_control_options[0];
+                    const active = data.operation_mode === onlyOpt;
+                    const optLabel = sensorOptionLabel(onlyOpt, room);
+                    return html`
+                    <div class="mv-sensor-row">
+                      <span class="mv-control-label">
+                        <span>${compact ? room.sensor_auto_short : room.sensor_control}</span>
+                        ${
+                          !compact
+                            ? html`
+                                <mv-tooltip
+                                  .text=${room.sensor_tooltip}
+                                  .label=${room.sensor_control}
+                                ></mv-tooltip>
+                              `
+                            : nothing
+                        }
+                      </span>
+                      <button
+                        type="button"
+                        class="mv-btn-secondary mv-sensor-toggle ${active ? "is-active" : ""}"
+                        aria-pressed=${active ? "true" : "false"}
+                        title=${active ? room.sensor_manual_hint : room.sensor_tooltip}
+                        ?disabled=${controlsDisabled || !data.entities.operation_mode}
+                        @click=${() => void this._onSelectSensorMode(data, onlyOpt)}
+                      >
+                        <ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon>
+                        <span>${optLabel}</span>
+                      </button>
                     </div>
-                  </div>
-                `
-              : nothing
+                  `;
+                  }
+                )()
+              : data.sensor_control_options.length > 1
+                ? html`
+                    <div class="mv-sensor-row">
+                      <span class="mv-control-label">
+                        <span>${compact ? room.sensor_auto_short : room.sensor_control}</span>
+                        ${
+                          !compact
+                            ? html`
+                                <mv-tooltip
+                                  .text=${room.sensor_tooltip}
+                                  .label=${room.sensor_control}
+                                ></mv-tooltip>
+                              `
+                            : nothing
+                        }
+                      </span>
+                      <div class="mv-segmented" role="group" aria-label=${room.sensor_control}>
+                        ${data.sensor_control_options.map((opt) => {
+                          const active = data.operation_mode === opt;
+                          return html`
+                            <button
+                              type="button"
+                              class="mv-seg-btn ${active ? "is-active" : ""}"
+                              aria-pressed=${active ? "true" : "false"}
+                              title=${active ? room.sensor_manual_hint : nothing}
+                              ?disabled=${controlsDisabled || !data.entities.operation_mode}
+                              @click=${() => void this._onSelectSensorMode(data, opt)}
+                            >
+                              ${sensorOptionLabel(opt, room)}
+                            </button>
+                          `;
+                        })}
+                      </div>
+                    </div>
+                  `
+                : nothing
           }
 
           ${this._renderKpis(data)}

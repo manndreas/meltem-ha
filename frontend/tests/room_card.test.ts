@@ -702,4 +702,39 @@ describe("<meltem-room-card> component interactions", () => {
     });
     card.remove();
   });
+
+  it("renders single-option sensor control as a toggle and puts compact split balance in status strip", async () => {
+    const callService = vi.fn(async () => {});
+    const sub = makeSubHass(
+      makeRoomPayload({
+        profile: "s_f",
+        sensor_control_options: ["humidity_control"],
+        operation_mode: "humidity_control",
+        level_source: "measured",
+        airflow_linked: false,
+        supply_level: 30,
+        extract_level: 35,
+      }),
+      callService,
+    );
+    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
+    card.setConfig({ unit: "slave_3", layout: "compact", show_profile_badge: false });
+    card.hass = sub.hass;
+    document.body.appendChild(card);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-sensor-toggle")).not.toBeNull();
+    });
+    expect(card.shadowRoot?.querySelector(".mv-status-strip")?.textContent).toContain("Balance");
+    expect(card.shadowRoot?.querySelector(".mv-room-profile")).toBeNull();
+    // Clicking active Humidity toggle returns unit to inactive (manual)
+    (card.shadowRoot?.querySelector(".mv-sensor-toggle") as HTMLButtonElement | null)?.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith("select", "select_option", {
+        entity_id: "select.living_mode",
+        option: "inactive",
+      });
+    });
+    card.remove();
+  });
 });
