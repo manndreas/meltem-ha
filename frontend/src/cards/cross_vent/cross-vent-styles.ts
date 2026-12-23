@@ -1,19 +1,41 @@
 /**
  * Styles for `custom:meltem-cross-ventilation-card`.
  *
- * Uses CSS logical properties, `@container` breakpoints, and `MV_TOKENS`
+ * Uses CSS logical properties, `@container` breakpoints, RTL mirroring,
+ * WCAG AA non-text contrast, `prefers-reduced-motion`, and `MV_TOKENS`
  * to maintain zero horizontal overflow down to 360px in Light & Dark themes.
  */
 
 import { css } from "lit";
 
 export const CROSS_VENT_CARD_STYLES = css`
+  .mv-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
   .mv-cv-header-right {
     display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
     margin-inline-start: auto;
+  }
+
+  /* Keep status live regions mounted for screen readers while occupying 0px when empty. */
+  .mv-cv-live-region.is-empty,
+  .mv-alert-stack.is-empty {
+    height: 0;
+    overflow: hidden;
+    margin-block-end: calc(-1 * var(--mv-stack-gap, 12px));
+    pointer-events: none;
   }
 
   .mv-cv-banner {
@@ -49,6 +71,13 @@ export const CROSS_VENT_CARD_STYLES = css`
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+  }
+
+  .mv-cv-banner-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .mv-cv-banner-title {
@@ -129,6 +158,12 @@ export const CROSS_VENT_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
+  }
+
+  .mv-cv-write-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .mv-cv-unit-context {
@@ -217,6 +252,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color);
+    white-space: nowrap;
   }
 
   .mv-cv-options-row {
@@ -232,6 +268,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     gap: 6px;
     min-width: 0;
+    max-width: 100%;
   }
 
   .mv-cv-balance-btn {
@@ -240,7 +277,8 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     gap: 8px;
     min-height: 32px;
-    padding: 4px 10px 4px 6px;
+    padding-block: 4px;
+    padding-inline: 6px 10px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
@@ -249,6 +287,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.25;
+    text-align: start;
     cursor: pointer;
     transition: border-color 0.15s ease, background-color 0.15s ease;
   }
@@ -268,12 +307,13 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     width: 32px;
     height: 18px;
-    padding: 2px;
+    padding: 1px;
     box-sizing: border-box;
     border-radius: var(--mv-radius-pill);
-    background: color-mix(in srgb, var(--secondary-text-color) 38%, transparent);
+    border: 1px solid color-mix(in srgb, var(--primary-text-color) 28%, transparent);
+    background: color-mix(in srgb, var(--primary-text-color) 54%, var(--mv-surface-card));
     flex-shrink: 0;
-    transition: background-color 0.16s ease;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
   }
 
   .mv-cv-switch-thumb {
@@ -293,10 +333,15 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-balance-btn.is-active .mv-cv-switch-track {
     background: var(--primary-color, #03a9f4);
+    border-color: transparent;
   }
 
   .mv-cv-balance-btn.is-active .mv-cv-switch-thumb {
     transform: translateX(14px);
+  }
+
+  :host(:dir(rtl)) .mv-cv-balance-btn.is-active .mv-cv-switch-thumb {
+    transform: translateX(-14px);
   }
 
   .mv-cv-preview {
@@ -381,9 +426,14 @@ export const CROSS_VENT_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
+  :host(:dir(rtl)) .mv-cv-preview-arrow {
+    transform: scaleX(-1);
+  }
+
   .mv-cv-issue-action {
     flex-shrink: 0;
     align-self: center;
+    margin-inline-start: auto;
   }
 
   .mv-cv-footer-actions {
@@ -417,7 +467,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     .mv-cv-console-col {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: var(--mv-stack-gap, 12px);
       min-width: 0;
       padding-inline-start: 20px;
       border-inline-start: 1px solid var(--mv-divider);
@@ -446,6 +496,14 @@ export const CROSS_VENT_CARD_STYLES = css`
 
     .mv-cv-footer-actions > button {
       width: 100%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-cv-balance-btn,
+    .mv-cv-switch-track,
+    .mv-cv-switch-thumb {
+      transition: none;
     }
   }
 `;

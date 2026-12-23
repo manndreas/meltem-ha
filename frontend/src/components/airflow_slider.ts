@@ -245,6 +245,7 @@ export class MeltemAirflowSlider extends LitElement {
     step: { type: Number },
     tone: { type: String },
     disabled: { type: Boolean },
+    invalid: { type: Boolean },
     pending: { type: Boolean },
     autoModulated: { type: Boolean },
     label: { type: String },
@@ -262,6 +263,7 @@ export class MeltemAirflowSlider extends LitElement {
   declare step: number;
   declare tone: AirflowSliderTone;
   declare disabled: boolean;
+  declare invalid: boolean;
   declare pending: boolean;
   declare autoModulated: boolean;
   declare label: string;
@@ -283,6 +285,7 @@ export class MeltemAirflowSlider extends LitElement {
     this.step = 1;
     this.tone = "balanced";
     this.disabled = false;
+    this.invalid = false;
     this.pending = false;
     this.autoModulated = false;
     this.label = "Airflow";
@@ -489,6 +492,7 @@ export class MeltemAirflowSlider extends LitElement {
             ?disabled=${this.disabled}
             aria-label=${this.label}
             aria-describedby=${hasDescription ? "mv-slider-desc" : nothing}
+            aria-invalid=${this.invalid ? "true" : nothing}
             aria-valuetext="${active} ${this.unitLabel}"
             @keydown=${this._onKeyDown}
             @pointerdown=${this._onPointerDown}
