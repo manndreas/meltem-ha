@@ -38,6 +38,9 @@ from ..const import (
     OPERATION_MODE_AUTOMATIC,
     OPERATION_MODE_CO2_CONTROL,
     OPERATION_MODE_HUMIDITY_CONTROL,
+    OPERATION_MODE_MANUAL,
+    OPERATION_MODE_OFF,
+    OPERATION_MODE_UNBALANCED,
     PRESET_MODE_INACTIVE,
     PRESET_MODE_OPTIONS,
     VOC_PROFILES,
@@ -79,6 +82,7 @@ from .schemas import (
     CrossVentilationUnitPayload,
     HouseOverviewPayload,
     HouseUnitSummaryPayload,
+    LevelSourceKind,
     MaintenanceCumulativeCountersPayload,
     MaintenanceFilterItemPayload,
     MaintenanceGatewayPayload,
@@ -425,6 +429,21 @@ _WRITE_STATUS_PRIORITY: dict[WriteStatusKind, int] = {
 }
 
 
+_WRITE_ISSUE_STATUSES: frozenset[WriteStatusKind] = frozenset({"failed", "mismatch", "unconfirmed"})
+_WRITE_STRING_VALUE_KEYS: dict[str, str] = {
+    OPERATION_MODE_MANUAL: "write_status.mode_manual",
+    OPERATION_MODE_OFF: "room_card.mode_off",
+    OPERATION_MODE_UNBALANCED: "room_card.mode_unbalanced",
+    OPERATION_MODE_HUMIDITY_CONTROL: "room_card.mode_humidity_control",
+    OPERATION_MODE_CO2_CONTROL: "room_card.mode_co2_control",
+    OPERATION_MODE_AUTOMATIC: "room_card.mode_automatic",
+    "low": "room_card.preset_low",
+    "medium": "room_card.preset_medium",
+    "high": "room_card.preset_high",
+    PRESET_MODE_INACTIVE: "write_status.value_off",
+}
+
+
 def _parse_started_at(entry: dict[str, Any]) -> datetime | None:
     raw = entry.get("started_at")
     if not isinstance(raw, str) or not raw:
@@ -435,16 +454,64 @@ def _parse_started_at(entry: dict[str, Any]) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
+def _format_write_value(value: Any, lang: str, *, unit: str = "") -> str:
+    if isinstance(value, tuple) and len(value) == 2:
+        supply, extract = value
+        if supply == extract:
+            return f"{supply} m³/h"
+        return f"{supply} / {extract} m³/h"
+    if isinstance(value, bool):
+        return t(lang, "write_status.value_on" if value else "write_status.value_off")
+    if isinstance(value, int):
+        if unit == "%":
+            return f"{value} %" if lang == "de" else f"{value}%"
+        return f"{value} {unit}" if unit else str(value)
+    if isinstance(value, str):
+        label_key = _WRITE_STRING_VALUE_KEYS.get(value)
+        return t(lang, label_key) if label_key is not None else value
+    return str(value)
+
+
+def _write_status_detail(
+    entry: dict[str, Any],
+    mapped: WriteStatusKind,
+    *,
+    lang: str,
+    secret: str,
+    unit: str = "",
+    include_errors: bool = True,
+) -> str | None:
+    raw_error = entry.get("last_error")
+    if include_errors and isinstance(raw_error, str) and raw_error:
+        return redact_error(raw_error, secret)
+    if mapped == "mismatch":
+        expected = entry.get("expected_value")
+        actual = entry.get("actual_value")
+        if expected is not None and actual is not None:
+            return t(
+                lang,
+                "write_status.mismatch_detail",
+                expected=_format_write_value(expected, lang, unit=unit),
+                actual=_format_write_value(actual, lang, unit=unit),
+            )
+    if mapped == "unconfirmed":
+        return t(lang, "write_status.unconfirmed_timeout")
+    return None
+
+
 def _latest_write_status(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,
-) -> tuple[WriteStatusKind | None, str | None]:
+    *,
+    lang: str,
+) -> tuple[WriteStatusKind | None, str | None, str | None]:
     attrs = coordinator.write_confirmations.attributes(room_key)
     secret = _entry_secret(hass, coordinator.entry_id)
     now = dt_util.utcnow()
     best_status: WriteStatusKind | None = None
     best_detail: str | None = None
+    best_started_at: str | None = None
     best_key: tuple[int, float] | None = None
     for key in ("airflow_levels", "operation_mode", "preset_mode", "intensive"):
         entry = attrs.get(key)
@@ -468,13 +535,55 @@ def _latest_write_status(
         if best_key is None or candidate_key < best_key:
             best_key = candidate_key
             best_status = mapped
-            raw_error = entry.get("last_error")
-            best_detail = (
-                redact_error(raw_error, secret)
-                if isinstance(raw_error, str) and raw_error
-                else None
-            )
-    return best_status, best_detail
+            best_detail = _write_status_detail(entry, mapped, lang=lang, secret=secret)
+            raw_started = entry.get("started_at")
+            best_started_at = raw_started if isinstance(raw_started, str) and raw_started else None
+    return best_status, best_detail, best_started_at
+
+
+def _resolved_live_mode(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    state: RoomState,
+    *,
+    available: bool,
+    supply: int | None,
+    extract: int | None,
+    level_source: LevelSourceKind | None,
+) -> tuple[str | None, str | None, bool | None]:
+    """Return (operation_mode, preset_mode, intensive_active) without leaking stale state on pending writes."""
+
+    flow_ctrl_fresh = available and coordinator.read_group_fresh(room_key, "flow_control")
+    intensive_fresh = available and coordinator.read_group_fresh(room_key, "intensive")
+    is_pending = level_source == LEVEL_SOURCE_PENDING
+    opt_preset = coordinator.optimistic_preset_mode(room_key)
+    opt_intensive = coordinator.optimistic_intensive(room_key)
+
+    if is_pending and supply is not None and extract is not None:
+        if supply == 0 and extract == 0:
+            operation_mode: str | None = OPERATION_MODE_OFF
+        elif supply != extract:
+            operation_mode = OPERATION_MODE_UNBALANCED
+        else:
+            operation_mode = OPERATION_MODE_MANUAL
+    else:
+        operation_mode = state.operation_mode if flow_ctrl_fresh else None
+
+    if opt_preset is not None:
+        preset_mode: str | None = opt_preset
+    elif is_pending:
+        preset_mode = None
+    else:
+        preset_mode = state.preset_mode if flow_ctrl_fresh else None
+
+    if opt_intensive is not None:
+        intensive_active: bool | None = opt_intensive
+    elif is_pending and supply == 0 and extract == 0:
+        intensive_active = False
+    else:
+        intensive_active = state.intensive_active if intensive_fresh else None
+
+    return operation_mode, preset_mode, intensive_active
 
 
 def _empty_cross_ventilation() -> ActiveCrossVentilationPayload:
@@ -640,6 +749,8 @@ def build_house_overview_response(
             "gateway_connected": None,
             "configured_unit_count": 0,
             "available_unit_count": 0,
+            "pending_unit_count": 0,
+            "write_issue_unit_count": 0,
             "max_common_airflow": 100,
             "total_supply_air_flow": None,
             "total_extract_air_flow": None,
@@ -678,6 +789,8 @@ def build_house_overview_response(
     extract_total = 0
     unknown_units: list[str] = []
     available_count = 0
+    pending_unit_count = 0
+    write_issue_unit_count = 0
 
     for room in coordinator.rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
@@ -685,9 +798,10 @@ def build_house_overview_response(
         available = coordinator.last_update_success and coordinator.room_available(room.key)
         if available:
             available_count += 1
-        flow_ok = available and coordinator.read_group_available(room.key, "flow")
-        supply = state.supply_air_flow if flow_ok else None
-        extract = state.extract_air_flow if flow_ok else None
+        level_source: LevelSourceKind | None = (
+            coordinator.level_source(room.key) if available else None
+        )
+        supply, extract = _unit_live_flows(coordinator, room.key, available)
         balance = supply - extract if supply is not None and extract is not None else None
         if supply is not None and extract is not None:
             supply_total += supply
@@ -697,8 +811,22 @@ def build_house_overview_response(
 
         status_ok = available and coordinator.read_group_available(room.key, "status")
         filter_ok = available and coordinator.read_group_available(room.key, "filter")
-        flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
-        intensive_fresh = available and coordinator.read_group_fresh(room.key, "intensive")
+        operation_mode, preset_mode, intensive_active = _resolved_live_mode(
+            coordinator,
+            room.key,
+            state,
+            available=available,
+            supply=supply,
+            extract=extract,
+            level_source=level_source,
+        )
+        write_status, write_status_detail, _write_at = _latest_write_status(
+            hass, coordinator, room.key, lang=lang
+        )
+        if level_source == LEVEL_SOURCE_PENDING or write_status == "pending":
+            pending_unit_count += 1
+        if write_status in _WRITE_ISSUE_STATUSES:
+            write_issue_unit_count += 1
         room_entities = resolve_unit_entity_ids(
             hass, coordinator.entry_id, room.key, entries=entry_entities
         )
@@ -716,23 +844,18 @@ def build_house_overview_response(
                 "supply_air_flow": supply,
                 "extract_air_flow": extract,
                 "airflow_balance": balance,
-                "operation_mode": state.operation_mode if flow_ctrl_fresh else None,
-                "preset_mode": (
-                    opt_preset
-                    if (opt_preset := coordinator.optimistic_preset_mode(room.key)) is not None
-                    else (state.preset_mode if flow_ctrl_fresh else None)
-                ),
+                "level_source": level_source,
+                "operation_mode": operation_mode,
+                "preset_mode": preset_mode,
                 "preset_mode_entity_id": room_entities.get("preset_mode"),
-                "intensive_active": (
-                    opt
-                    if (opt := coordinator.optimistic_intensive(room.key)) is not None
-                    else (state.intensive_active if intensive_fresh else None)
-                ),
+                "intensive_active": intensive_active,
                 "intensive_entity_id": room_entities.get("intensive"),
                 "frost_protection_active": state.frost_protection_active if status_ok else None,
                 "error_status": state.error_status if status_ok else None,
                 "filter_change_due": state.filter_change_due if filter_ok else None,
                 "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
+                "write_status": write_status,
+                "write_status_detail": write_status_detail,
                 "navigation_path": nav_path,
             }
         )
@@ -749,6 +872,8 @@ def build_house_overview_response(
         "gateway_connected": gw_connected,
         "configured_unit_count": len(units),
         "available_unit_count": available_count,
+        "pending_unit_count": pending_unit_count,
+        "write_issue_unit_count": write_issue_unit_count,
         "max_common_airflow": max_common,
         "total_supply_air_flow": supply_total if totals_complete else None,
         "total_extract_air_flow": extract_total if totals_complete else None,
@@ -830,6 +955,7 @@ def build_room_overview_response(
             "data_health_stale": None,
             "write_status": None,
             "write_status_detail": None,
+            "write_status_at": None,
             "sensor_control_options": [],
             "preset_options": [],
             "supports_intensive": False,
@@ -872,11 +998,19 @@ def build_room_overview_response(
     temp_ok = available and coordinator.read_group_available(room.key, "temperature")
     aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
     filter_ok = available and coordinator.read_group_available(room.key, "filter")
-    flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
-    intensive_fresh = available and coordinator.read_group_fresh(room.key, "intensive")
-    intensive_opt = coordinator.optimistic_intensive(room.key)
-    preset_opt = coordinator.optimistic_preset_mode(room.key)
-    write_status, write_status_detail = _latest_write_status(hass, coordinator, room.key)
+    level_source: LevelSourceKind | None = coordinator.level_source(room.key) if available else None
+    operation_mode, preset_mode, intensive_active = _resolved_live_mode(
+        coordinator,
+        room.key,
+        state,
+        available=available,
+        supply=supply_level,
+        extract=extract_level,
+        level_source=level_source,
+    )
+    write_status, write_status_detail, write_status_at = _latest_write_status(
+        hass, coordinator, room.key, lang=lang
+    )
 
     supports_humidity = room.profile in HUMIDITY_PROFILES
     supports_co2 = room.profile in CO2_PROFILES
@@ -948,23 +1082,16 @@ def build_room_overview_response(
         "extract_level": extract_level,
         "supply_measured": state.supply_air_flow if flow_ok else None,
         "extract_measured": state.extract_air_flow if flow_ok else None,
-        "level_source": coordinator.level_source(room.key) if available else None,
+        "level_source": level_source,
         "airflow_linked": coordinator.airflow_linked(room.key),
-        "operation_mode": state.operation_mode if flow_ctrl_fresh else None,
-        "preset_mode": (
-            preset_opt
-            if preset_opt is not None
-            else (state.preset_mode if flow_ctrl_fresh else None)
-        ),
-        "intensive_active": (
-            intensive_opt
-            if intensive_opt is not None
-            else (state.intensive_active if intensive_fresh else None)
-        ),
+        "operation_mode": operation_mode,
+        "preset_mode": preset_mode,
+        "intensive_active": intensive_active,
         "frost_protection_active": state.frost_protection_active if status_ok else None,
         "data_health_stale": coordinator.data_health_stale(room.key),
         "write_status": write_status,
         "write_status_detail": write_status_detail,
+        "write_status_at": write_status_at,
         "sensor_control_options": _sensor_control_options(room),
         "preset_options": preset_options,
         "supports_intensive": _room_has_entity(room, "intensive"),
@@ -1060,15 +1187,30 @@ def build_cross_ventilation_response(
             "max_common_airflow": 100,
             "outdoor_air_temperature": None,
             "active_cross_ventilation": _empty_cross_ventilation(),
+            "gateway_entities": {},
             "units": [],
         }
 
+    entry_entities = er.async_entries_for_config_entry(er.async_get(hass), coordinator.entry_id)
+    gw_entities = resolve_gateway_entity_ids(hass, coordinator.entry_id, entries=entry_entities)
+    cv_gw_entities = {
+        key: gw_entities[key] for key in ("gateway_connectivity",) if key in gw_entities
+    }
     units: list[CrossVentilationUnitPayload] = []
     outdoor_temps: list[float] = []
     for room in coordinator.rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
         available = coordinator.last_update_success and coordinator.room_available(room.key)
+        level_source: LevelSourceKind | None = (
+            coordinator.level_source(room.key) if available else None
+        )
         supply, extract = _unit_live_flows(coordinator, room.key, available)
+        write_status, write_status_detail, _write_at = _latest_write_status(
+            hass, coordinator, room.key, lang=lang
+        )
+        room_entities = resolve_unit_entity_ids(
+            hass, coordinator.entry_id, room.key, entries=entry_entities
+        )
         status_ok = available and coordinator.read_group_available(room.key, "status")
         temp_ok = available and coordinator.read_group_available(room.key, "temperature")
         aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
@@ -1089,6 +1231,9 @@ def build_cross_ventilation_response(
                 "frost_protection_active": state.frost_protection_active if status_ok else None,
                 "supply_air_flow": supply,
                 "extract_air_flow": extract,
+                "level_source": level_source,
+                "write_status": write_status,
+                "write_status_detail": write_status_detail,
                 "extract_air_temperature": (
                     round(state.extract_air_temperature, 1)
                     if temp_ok and supports_humidity and state.extract_air_temperature is not None
@@ -1098,6 +1243,16 @@ def build_cross_ventilation_response(
                     state.humidity_extract_air if aq_ok and supports_humidity else None
                 ),
                 "co2_extract_air": state.co2_extract_air if aq_ok and supports_co2 else None,
+                "entities": {
+                    key: room_entities[key]
+                    for key in (
+                        "supply_level",
+                        "extract_level",
+                        "frost_protection_active",
+                        "connectivity",
+                    )
+                    if key in room_entities
+                },
                 "navigation_path": room_view_path(
                     room.key, rooms=coordinator.rooms, slave=room.slave
                 ),
@@ -1116,6 +1271,7 @@ def build_cross_ventilation_response(
         "max_common_airflow": max_common,
         "outdoor_air_temperature": avg_outdoor_temp,
         "active_cross_ventilation": _detect_active_cross_ventilation(coordinator),
+        "gateway_entities": cv_gw_entities,
         "units": units,
     }
 
@@ -1158,6 +1314,12 @@ _EXTERNAL_INPUT_FIELDS: tuple[tuple[str, str], ...] = (
     ("external_input_run_on", "min"),
 )
 
+_SETTING_UNIT_BY_KEY: dict[str, str] = {
+    **dict(_HUMIDITY_CONTROL_FIELDS),
+    **dict(_CO2_CONTROL_FIELDS),
+    **dict(_EXTERNAL_INPUT_FIELDS),
+}
+
 
 def _available_chart_units(
     coordinator: MeltemDataUpdateCoordinator,
@@ -1182,7 +1344,10 @@ def _setting_write_status(
     room_key: str,
     write_key: str,
     *,
+    lang: str,
     secret: str,
+    unit: str = "",
+    include_errors: bool = True,
 ) -> tuple[WriteStatusKind | None, str | None]:
     attrs = coordinator.write_confirmations.attributes(room_key)
     entry = attrs.get(write_key)
@@ -1190,8 +1355,23 @@ def _setting_write_status(
         return None, None
     raw_status = entry.get("status")
     mapped = _WRITE_STATUS_MAP.get(raw_status) if isinstance(raw_status, str) else None
-    raw_error = entry.get("last_error")
-    detail = redact_error(raw_error, secret) if isinstance(raw_error, str) and raw_error else None
+    if mapped is None:
+        return None, None
+    started = _parse_started_at(entry)
+    if (
+        mapped != "pending"
+        and started is not None
+        and (dt_util.utcnow() - started).total_seconds() > WRITE_HEALTH_RETENTION_SECONDS
+    ):
+        return None, None
+    detail = _write_status_detail(
+        entry,
+        mapped,
+        lang=lang,
+        secret=secret,
+        unit=unit,
+        include_errors=include_errors,
+    )
     return mapped, detail
 
 
@@ -1415,13 +1595,21 @@ def _build_control_setting_field(
     unit: str,
     *,
     ctrl_ok: bool,
+    lang: str,
     secret: str,
+    include_errors: bool = True,
 ) -> SettingFieldPayload:
     min_val, max_val, step = CONTROL_SETTING_LIMITS[key]
     entity_id = entities.get(key)
     raw_val: int | None = getattr(state, key, None) if ctrl_ok else None
     write_status, write_detail = _setting_write_status(
-        coordinator, room_key, f"{CONTROL_SETTING_WRITE_PREFIX}{key}", secret=secret
+        coordinator,
+        room_key,
+        f"{CONTROL_SETTING_WRITE_PREFIX}{key}",
+        lang=lang,
+        secret=secret,
+        unit=unit,
+        include_errors=include_errors,
     )
     return {
         "key": key,
@@ -1445,7 +1633,9 @@ def _build_external_input_field(
     unit: str,
     *,
     available: bool,
+    lang: str,
     secret: str,
+    include_errors: bool = True,
 ) -> SettingFieldPayload:
     min_val, max_val, step = EXTERNAL_INPUT_LIMITS[key]
     entity_id = entities.get(key)
@@ -1454,7 +1644,13 @@ def _build_external_input_field(
     value = coordinator.external_input_value(room_key, key) if (enabled and available) else None
     write_status, write_detail = (
         _setting_write_status(
-            coordinator, room_key, f"{EXTERNAL_INPUT_WRITE_PREFIX}{key}", secret=secret
+            coordinator,
+            room_key,
+            f"{EXTERNAL_INPUT_WRITE_PREFIX}{key}",
+            lang=lang,
+            secret=secret,
+            unit=unit,
+            include_errors=include_errors,
         )
         if enabled
         else (None, None)
@@ -1490,6 +1686,7 @@ def build_unit_settings_response(
     unit: str | None = None,
     entity_id: str | None = None,
     language: str | None = None,
+    is_admin: bool = True,
 ) -> UnitSettingsPayload:
     """Build sensor control curves and opt-in external-input metadata without Modbus reads."""
 
@@ -1525,6 +1722,7 @@ def build_unit_settings_response(
             "co2_settings": [],
             "external_input_enabled": False,
             "external_input_settings": [],
+            "entities": {},
         }
 
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
@@ -1549,7 +1747,9 @@ def build_unit_settings_response(
                 key,
                 unit_label,
                 ctrl_ok=ctrl_ok,
+                lang=lang,
                 secret=secret,
+                include_errors=is_admin,
             )
             for key, unit_label in _HUMIDITY_CONTROL_FIELDS
         ]
@@ -1566,7 +1766,9 @@ def build_unit_settings_response(
                 key,
                 unit_label,
                 ctrl_ok=ctrl_ok,
+                lang=lang,
                 secret=secret,
+                include_errors=is_admin,
             )
             for key, unit_label in _CO2_CONTROL_FIELDS
         ]
@@ -1581,7 +1783,9 @@ def build_unit_settings_response(
             key,
             unit_label,
             available=available,
+            lang=lang,
             secret=secret,
+            include_errors=is_admin,
         )
         for key, unit_label in _EXTERNAL_INPUT_FIELDS
     ]
@@ -1593,7 +1797,7 @@ def build_unit_settings_response(
         "entry_id": coordinator.entry_id,
         "unit_key": room.key,
         "device_id": device_id,
-        "device_url": f"/config/devices/device/{device_id}" if device_id else None,
+        "device_url": f"/config/devices/device/{device_id}" if is_admin and device_id else None,
         "name": coordinator.unit_display_name(room),
         "profile": room.profile,
         "profile_label": profile_label(room.profile),
@@ -1611,6 +1815,16 @@ def build_unit_settings_response(
         "co2_settings": co2_fields,
         "external_input_enabled": any(item["enabled"] for item in ext_fields),
         "external_input_settings": ext_fields,
+        "entities": {
+            key: entities[key]
+            for key in (
+                "connectivity",
+                "operation_mode",
+                "humidity_extract_air",
+                "co2_extract_air",
+            )
+            if key in entities
+        },
     }
 
 
@@ -1692,6 +1906,8 @@ def _build_unit_read_groups_and_writes(
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,
     *,
+    lang: str,
+    secret: str,
     include_errors: bool = True,
 ) -> tuple[list[MaintenanceReadGroupPayload], list[MaintenanceWriteItemPayload]]:
     attrs = coordinator.data_health_attributes(room_key)
@@ -1707,15 +1923,23 @@ def _build_unit_read_groups_and_writes(
                 mapped = _WRITE_STATUS_MAP.get(raw_status) if isinstance(raw_status, str) else None
                 if mapped is None:
                     continue
-                raw_error = raw_entry.get("last_error") if include_errors else None
+                setting_key = write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX).removeprefix(
+                    EXTERNAL_INPUT_WRITE_PREFIX
+                )
+                write_detail = _write_status_detail(
+                    raw_entry,
+                    mapped,
+                    lang=lang,
+                    secret=secret,
+                    unit=_SETTING_UNIT_BY_KEY.get(setting_key, ""),
+                    include_errors=include_errors,
+                )
                 raw_time = raw_entry.get("completed_at") or raw_entry.get("started_at")
                 recent_writes.append(
                     {
                         "write_key": write_key,
                         "status": mapped,
-                        "last_error": raw_error
-                        if isinstance(raw_error, str) and raw_error
-                        else None,
+                        "last_error": write_detail,
                         "completed_at": raw_time if isinstance(raw_time, str) else None,
                     }
                 )
@@ -1748,10 +1972,12 @@ def _build_unit_read_groups_and_writes(
 def _build_cumulative_payload(
     coordinator: MeltemDataUpdateCoordinator,
     gw_entities: dict[str, str],
+    *,
+    is_admin: bool = True,
 ) -> MaintenanceCumulativeCountersPayload:
     cumulative = getattr(coordinator, "cumulative_diagnostics", None)
     cum = cumulative if isinstance(cumulative, CumulativeDiagnostics) else None
-    reset_entity = gw_entities.get("gateway_reset_diagnostics")
+    reset_entity = gw_entities.get("gateway_reset_diagnostics") if is_admin else None
     enabled_entities: dict[str, str] = {}
     values: dict[str, int | None] = {}
 
@@ -1929,8 +2155,13 @@ def build_maintenance_overview_response(
         )
 
         read_groups, recent_writes = _build_unit_read_groups_and_writes(
-            coordinator, room.key, include_errors=is_admin
+            coordinator,
+            room.key,
+            lang=lang,
+            secret=secret,
+            include_errors=is_admin,
         )
+        status_ok = available and coordinator.read_group_available(room.key, "status")
         last_update_dt = coordinator.last_successful_room_update(room.key)
         room_err = last_room_errors.get(room.key)
         rf_signal = (
@@ -2003,6 +2234,7 @@ def build_maintenance_overview_response(
                 "rf_signal_strength": rf_signal,
                 "rf_last_seen_age_seconds": rf_age,
                 "rf_comm_status": rf_comm,
+                "error_status": state.error_status if status_ok else None,
                 "device_fault": dev_fault,
                 "value_error_status": val_err,
                 "read_groups": read_groups,
@@ -2013,6 +2245,7 @@ def build_maintenance_overview_response(
                         "connectivity",
                         "data_health",
                         "last_successful_update",
+                        "error_status",
                         "rf_signal_strength",
                         "rf_last_seen_age_seconds",
                         "rf_comm_status",
@@ -2070,7 +2303,7 @@ def build_maintenance_overview_response(
         "gateway": gateway_payload,
         "filters": filters,
         "units": units,
-        "cumulative": _build_cumulative_payload(coordinator, gw_entities),
+        "cumulative": _build_cumulative_payload(coordinator, gw_entities, is_admin=is_admin),
         "integration_url": _INTEGRATION_URL if is_admin else None,
         "repairs_url": _REPAIRS_URL if is_admin else None,
     }

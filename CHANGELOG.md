@@ -128,6 +128,18 @@
   English (`en`) and German (`de`). Home Assistant instances using other
   languages automatically fall back to English.
 
+### Fixed
+
+- **Frontend WebSocket security and payload contracts:** Hardened WebSocket
+  admin checks to fail closed when connection user metadata is missing, gated
+  the unit settings `device_url`, raw setting write errors, and cumulative
+  diagnostic counter reset handle behind Home Assistant admin permissions,
+  surfaced the default-enabled unit `error_status` flag in the Maintenance
+  payload, added localized readback mismatch/timeout details and retention
+  expiry across room, settings, cross-ventilation, and maintenance payloads,
+  prevented stale quick-mode/operation-mode leaks during pending airflow writes,
+  and narrowed climate history metadata subscriptions to room updates.
+
 ## 6.0.2 - 2026-12-18
 
 ### Fixes (6.0.2)

@@ -32,6 +32,13 @@
     "unit_filter_title": "{unit}: Filter change due",
     "unit_filter_detail": "Replace the ventilation unit filters."
   },
+  "write_status": {
+    "mismatch_detail": "Expected {expected}, unit reported {actual}.",
+    "unconfirmed_timeout": "No confirming readback received in time.",
+    "value_on": "On",
+    "value_off": "Off",
+    "mode_manual": "Manual"
+  },
   "common_ui": {
     "retry": "Retry",
     "cancel": "Cancel",

@@ -28,6 +28,7 @@ from .const import (
 from .dashboard import build_dashboard_config, build_section_config, build_view_config
 from .subscriptions import (
     ALL_SUBSCRIPTION_TOPICS,
+    FRONTEND_TOPIC_ROOM,
     FrontendUpdateTopic,
     subscribe_widget_payload,
 )
@@ -86,7 +87,7 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         include_entity_id=True,
         include_scope=True,
         scope_to_room=False,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=frozenset({FRONTEND_TOPIC_ROOM}),
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_UNIT_SETTINGS,
@@ -94,6 +95,7 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         builder=build_unit_settings_response,
         include_unit=True,
         include_entity_id=True,
+        pass_is_admin=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
@@ -122,7 +124,7 @@ def _widget_command_schema(ws_type: str, spec: WidgetCommandSpec) -> vol.Schema:
 
 def _connection_is_admin(connection: websocket_api.ActiveConnection) -> bool:
     user = getattr(connection, "user", None)
-    return bool(getattr(user, "is_admin", True))
+    return bool(user is not None and getattr(user, "is_admin", False))
 
 
 def _extract_widget_kwargs(

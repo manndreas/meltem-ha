@@ -37,9 +37,13 @@ function makeUnit(
     frost_protection_active: false,
     supply_air_flow: 35,
     extract_air_flow: 35,
+    level_source: "measured",
+    write_status: null,
+    write_status_detail: null,
     extract_air_temperature: 21.6,
     humidity_extract_air: 52,
     co2_extract_air: 780,
+    entities: {},
     navigation_path: `room-${overrides.key}`,
     ...overrides,
   };
@@ -62,6 +66,7 @@ function makePayload(overrides: Partial<CrossVentilationPayload> = {}): CrossVen
       supply_flow: 0,
       extract_flow: 0,
     },
+    gateway_entities: {},
     units: [
       makeUnit({ key: "slave_2", name: "Living Room", max_airflow: 100, slave: 2 }),
       makeUnit({ key: "slave_3", name: "Bedroom", max_airflow: 97, profile: "s_f", slave: 3 }),
