@@ -135,35 +135,46 @@ presets:
 Visualizes the four airstreams of a Meltem heat exchanger (**Outdoor → Supply**
 and **Extract → Exhaust**) with flow-proportional animation (honoring
 `prefers-reduced-motion` and showing stopped or one-sided flow honestly), a
-central HRV efficiency badge with `calculation_status` tooltip, clickable `ΔT`
-temperature gain, dehumidification potential (`g/m³`), and strictly opt-in
-recovered heat / heat loss power (`W`) and energy (`kWh`) KPIs. Automatically
-shown in room detail subviews for `-F`, `-FC`, and `O/VOC-AUL` units.
+central HRV efficiency badge with direct `calculation_status` tooltip and
+standby/`ΔT < 2 °C` cues, clickable `ΔT` temperature gain/cooling with indoor
+comfort delta (`vs. room`), human-readable dehumidification potential (`g/m³`
+drier/moister), optional room-detail and climate-chart shortcuts on the
+built-in sidebar dashboard, and strictly opt-in recovered heat / heat loss
+power (`W`) and energy (`kWh`) KPIs. Automatically shown in room detail
+subviews and the **Climate & HRV** tab for `-F`, `-FC`, and `O/VOC-AUL` units.
 
 ```yaml
 type: custom:meltem-heat-recovery-card
 unit: slave_2
 show_header: true
 show_unit_badge: true
+room_navigation_enabled: false # set true automatically on the Climate & HRV tab
+chart_sync_enabled: false # set true automatically on multi-unit Climate & HRV tabs
 ```
 
 ### `custom:meltem-climate-chart-card`
 
-Renders interactive `6h`, `24h` (`history/history_during_period`), and `7d`
-(`recorder/statistics_during_period`) SVG trend charts for a single unit or the
-whole house (`scope: room | house`):
+Renders interactive `6h`, `24h` (`history/history_during_period`), `7d`
+(hourly), and `30d` (daily `recorder/statistics_during_period`) SVG trend
+charts for a single unit or the whole house (`scope: room | house`):
 
-- **Airflow (`m³/h`):** supply and extract airflow together with balance `Δ`
+- **Airflow (`m³/h`):** honest `step-after` plateaus (`6h`/`24h`) for supply
+  and extract airflow together with live balance `Δ`
 - **Temps (`°C`):** room (extract), supply, outdoor, and exhaust
-  temperatures with a shaded `ΔT` sensible heat-recovery band
-- **CO₂ (`ppm`) & Humidity (`% RH`):** capability-gated curves with dashed
-  reference lines at the unit's configured sensor-control starting points
+  temperatures with shaded `ΔT` heating-gain / summer-cooling bands and
+  average `ΔT` summary
+- **CO₂ (`ppm`), VOC (`ppm`) & Humidity (`% RH`):** capability-gated curves
+  with inline dashed reference lines at the unit's configured sensor-control
+  starting points (reflecting active vs. manual mode)
 - **HRV (`%`):** sensible heat recovery efficiency
 
 Includes peak-preserving downsampling, clean visual breaks across
 `unavailable`/`unknown` outages, Home Assistant display-unit adaptation,
-pointer/touch pinning and keyboard scrubbing, Home Assistant `more-info`
-drill-down, and an optional unit switcher (`show_unit_selector: true`).
+interactive series legend toggles with live readings and auto-rescaling,
+day-aligned `7d`/`30d` ticks and `24h` midnight boundaries, docked mobile
+scrubbing + desktop crosshair tooltips, keyboard scrubbing, Home Assistant
+`more-info` drill-down, and an adaptive unit switcher (1-click pills on wide
+cards with `≤ 4` units, dropdown otherwise when `show_unit_selector: true`).
 Automatically appears in the **Climate & HRV** tab, beside the
 **Cross-ventilation** studio, and in every room detail subview.
 
@@ -171,8 +182,8 @@ Automatically appears in the **Climate & HRV** tab, beside the
 type: custom:meltem-climate-chart-card
 scope: room # room | house
 unit: slave_2
-default_metric: temp # airflow | temp | co2 | humidity | hrv
-default_range: 24h # 6h | 24h | 7d
+default_metric: temp # airflow | temp | co2 | voc | humidity | hrv
+default_range: 24h # 6h | 24h | 7d | 30d
 show_unit_selector: true
 show_profile_badge: true
 show_header: true

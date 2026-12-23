@@ -1,15 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemHeatRecoveryCard } from "../src/cards/hrv/hrv-card.ts";
 import {
   buildSchematicAriaLabel,
   computeDehumidifyDelta,
   computeHrvCardTone,
   computeHrvFlowMode,
+  computeSupplyRoomDelta,
   computeTempGain,
   flowAnimationDurationSeconds,
+  formatDehumidifyDeltaLabel,
   formatSignedMoisture,
   formatSignedTemp,
+  hrvCoreSubLabel,
   hrvExplanationText,
   hrvFlowModeBadge,
   schematicAirflows,
@@ -280,12 +284,25 @@ describe("hrv-logic pure helpers", () => {
     expect(formatSignedMoisture(1.2, "en")).toBe("+1.2");
     expect(formatSignedMoisture(Number.POSITIVE_INFINITY, "en")).toBe("—");
 
-    // HRV-8: Offline explanation text.
+    // HRV-8: Offline explanation text + core sub-labels + comfort delta + dehumidify copy.
     expect(hrvExplanationText("ok", en)).toBe(en.status_ok);
     expect(hrvExplanationText("fans_stopped", en)).toBe(en.status_fans_stopped);
     expect(hrvExplanationText("temperature_spread_too_small", en)).toBe(en.status_spread_small);
     expect(hrvExplanationText("missing_readings", en)).toBe(en.status_missing);
     expect(hrvExplanationText(null, en, false)).toBe(en.status_unavailable);
+    expect(hrvCoreSubLabel("temperature_spread_too_small", en)).toBe("ΔT < 2 °C");
+    expect(hrvCoreSubLabel("fans_stopped", en)).toBe("Standby");
+    expect(hrvCoreSubLabel("fans_stopped", HRV_CARD_I18N.de)).toBe("Aus");
+    expect(hrvCoreSubLabel("ok", en)).toBe("");
+    expect(hrvCoreSubLabel("fans_stopped", en, false)).toBe("");
+    expect(computeSupplyRoomDelta(makeHrvRoomPayload())).toBe(-2.2);
+    expect(computeSupplyRoomDelta(makeHrvRoomPayload({ supply_measured: 0 }))).toBeNull();
+    expect(formatDehumidifyDeltaLabel(-2.1, en, "en")).toBe("2.1 g/m³ drier");
+    expect(formatDehumidifyDeltaLabel(0.8, HRV_CARD_I18N.de, "de")).toBe("0,8\u00a0g/m³ feuchter");
+    expect(formatDehumidifyDeltaLabel(0, en, "en")).toBe("Same moisture");
+    expect(hrvFlowModeBadge("balanced", en, COMMON_UI_I18N.en, 40, "m³/h").label).toBe(
+      "Balanced · 40\u00a0m³/h",
+    );
 
     // HRV-14: buildSchematicAriaLabel uses formatPercent ("87%" EN, "87 %" DE) and finite guards.
     const ariaEn = buildSchematicAriaLabel(makeHrvRoomPayload(), en, "en");
@@ -378,6 +395,27 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-hrv-stream-flow.is-extract")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("70%");
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.is-good")).not.toBeNull();
+    // Tooltip is always mounted directly on the core HRV badge, never floating beside the room pill.
+    expect(card.shadowRoot?.querySelector(".mv-card-header mv-tooltip")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.has-tip mv-tooltip")).not.toBeNull();
+    // Balanced flow rate moves into the header badge instead of repeating 4x inside every node.
+    expect(card.shadowRoot?.querySelector(".mv-card-header")?.textContent).toContain(
+      "40\u00a0m³/h",
+    );
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-outdoor")?.textContent).not.toContain(
+      "m³/h",
+    );
+    // Exhaust icon points outward (left) instead of right-pointing mdi:export.
+    expect(
+      card.shadowRoot?.querySelector(
+        ".mv-hrv-node-exhaust ha-icon[icon='mdi:arrow-left-circle-outline']",
+      ),
+    ).not.toBeNull();
+    // Comfort delta & human-readable dehumidification copy.
+    expect(card.shadowRoot?.querySelector(".mv-hrv-kpis")?.textContent).toContain(
+      "vs. room −2.2 °C",
+    );
+    expect(card.shadowRoot?.querySelector(".mv-hrv-kpis")?.textContent).toContain("3.5 g/m³ drier");
     // HRV-10: No duplicate native title attribute on core badge.
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge")?.hasAttribute("title")).toBe(false);
     // Persistent alert live region exists even when healthy (collapsed with is-empty).
@@ -676,5 +714,59 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("supports opt-in room navigation pill, chart-sync event dispatch, and inline ΔT<2°C sub-label", async () => {
+    const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
+    card.setConfig({
+      unit: "slave_2",
+      show_header: true,
+      show_unit_badge: true,
+      room_navigation_enabled: true,
+      chart_sync_enabled: true,
+    });
+    const { hass } = makeSubHass(
+      makeHrvRoomPayload({
+        supply_measured: 50,
+        extract_measured: 30,
+        heat_recovery_efficiency: null,
+        heat_recovery_status: "temperature_spread_too_small",
+      }),
+    );
+    card.hass = hass;
+    document.body.appendChild(card);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-hrv-core-sub")).not.toBeNull();
+    });
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-sub")?.textContent).toBe("ΔT < 2 °C");
+    // Unbalanced mode surfaces distinct per-stream flows inside nodes with separator dot.
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-outdoor")?.textContent).toContain("50");
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-extract")?.textContent).toContain("30");
+    expect(card.shadowRoot?.querySelector(".mv-hrv-sub-sep")).not.toBeNull();
+
+    // Room pill navigates via location-changed when room_navigation_enabled=true.
+    let navigated = false;
+    const onLoc = () => {
+      navigated = true;
+    };
+    window.addEventListener("location-changed", onLoc);
+    const navBtn = card.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-hrv-unit-pill");
+    expect(navBtn).not.toBeNull();
+    navBtn?.click();
+    window.removeEventListener("location-changed", onLoc);
+    expect(navigated).toBe(true);
+
+    // Chart-sync icon button dispatches CLIMATE_CHART_SELECT_UNIT_EVENT with unitKey.
+    let syncedUnit = "";
+    const onSync = (ev: Event) => {
+      syncedUnit = (ev as CustomEvent<{ unitKey: string }>).detail.unitKey;
+    };
+    window.addEventListener(CLIMATE_CHART_SELECT_UNIT_EVENT, onSync);
+    const chartBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-hrv-chart-btn");
+    expect(chartBtn).not.toBeNull();
+    chartBtn?.click();
+    window.removeEventListener(CLIMATE_CHART_SELECT_UNIT_EVENT, onSync);
+    expect(syncedUnit).toBe("slave_2");
   });
 });

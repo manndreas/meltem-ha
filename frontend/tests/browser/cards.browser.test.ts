@@ -1049,8 +1049,10 @@ describe("Meltem custom cards in real Chromium", () => {
       profile: "ii_fc",
       profile_label: "M-WRG-II (-FC)",
       available: true,
+      operation_mode: "automatic",
       supports_humidity: true,
       supports_co2: true,
+      supports_voc: false,
       supports_hrv: true,
       humidity_starting_point: 60,
       co2_starting_point: 800,
@@ -1082,6 +1084,7 @@ describe("Meltem custom cards in real Chromium", () => {
           profile_label: "M-WRG-II (-FC)",
           supports_humidity: true,
           supports_co2: true,
+          supports_voc: false,
           supports_hrv: true,
           available: true,
         },
@@ -1092,6 +1095,7 @@ describe("Meltem custom cards in real Chromium", () => {
           profile_label: "M-WRG-S",
           supports_humidity: false,
           supports_co2: false,
+          supports_voc: false,
           supports_hrv: false,
           available: true,
         },
@@ -1171,24 +1175,28 @@ describe("Meltem custom cards in real Chromium", () => {
       const svg = card.shadowRoot?.querySelector(".mc-plot-svg") as SVGElement;
       const rect = svg.getBoundingClientRect();
       expect(rect.width).toBeGreaterThan(120);
-      expect(rect.height).toBeGreaterThan(100);
+      expect(rect.height).toBeGreaterThan(width >= 760 ? 200 : 100);
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
 
-      // Verify unit selector `.mv-select` chevron flips to inline-end (left) in RTL.
-      const unitSelect = card.shadowRoot?.querySelector<HTMLSelectElement>(
-        "select.mv-select.mc-unit-select",
-      );
-      expect(unitSelect).not.toBeNull();
-      if (unitSelect) {
-        if (rtl) {
-          expect(getComputedStyle(unitSelect).backgroundPositionX).toBe("11px");
-        } else {
-          expect(getComputedStyle(unitSelect).backgroundPositionX).not.toBe("11px");
+      // Verify unit selector: 1-click pills on wide cards (<= 4 units), select with RTL chevron on narrow cards.
+      if (width >= 760) {
+        expect(card.shadowRoot?.querySelector(".mc-unit-pills")).not.toBeNull();
+      } else {
+        const unitSelect = card.shadowRoot?.querySelector<HTMLSelectElement>(
+          "select.mv-select.mc-unit-select",
+        );
+        expect(unitSelect).not.toBeNull();
+        if (unitSelect) {
+          if (rtl) {
+            expect(getComputedStyle(unitSelect).backgroundPositionX).toBe("11px");
+          } else {
+            expect(getComputedStyle(unitSelect).backgroundPositionX).not.toBe("11px");
+          }
         }
       }
 
-      // CC-4: Scrubbing tooltip at left, mid-left, mid-right, and right must stay strictly inside .mc-plot-wrap with zero card overflow.
+      // Narrow (< 480px) uses docked scrub bar above plot; wide uses floating tooltip strictly inside .mc-plot-wrap.
       const plotWrap = card.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
       const plotRect = plotWrap.getBoundingClientRect();
       for (const frac of [0.1, 0.4, 0.56, 0.9]) {
@@ -1200,17 +1208,23 @@ describe("Meltem custom cards in real Chromium", () => {
           }),
         );
         await card.updateComplete;
-        const tip = card.shadowRoot?.querySelector(".mc-tooltip") as HTMLElement | null;
-        expect(tip).not.toBeNull();
-        if (tip) {
-          const tipRect = tip.getBoundingClientRect();
-          expect(tipRect.left).toBeGreaterThanOrEqual(plotRect.left - 0.5);
-          expect(tipRect.right).toBeLessThanOrEqual(plotRect.right + 0.5);
+        if (width < 480) {
+          expect(card.shadowRoot?.querySelector(".mc-scrub-dock")).not.toBeNull();
+          expect(card.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+        } else {
+          const tip = card.shadowRoot?.querySelector(".mc-tooltip") as HTMLElement | null;
+          expect(tip).not.toBeNull();
+          if (tip) {
+            const tipRect = tip.getBoundingClientRect();
+            expect(tipRect.left).toBeGreaterThanOrEqual(plotRect.left - 0.5);
+            expect(tipRect.right).toBeLessThanOrEqual(plotRect.right + 0.5);
+          }
         }
         expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       }
 
-      // CC-4: Touch tap pins tooltip across pointerleave and dismisses on outside tap.
+      // CC-4: Touch tap pins readout across pointerleave and dismisses on outside tap.
+      const scrubSelector = width < 480 ? ".mc-scrub-dock" : ".mc-tooltip";
       plotWrap.dispatchEvent(
         new PointerEvent("pointerdown", {
           clientX: plotRect.left + plotRect.width * 0.4,
@@ -1222,12 +1236,12 @@ describe("Meltem custom cards in real Chromium", () => {
         new PointerEvent("pointerleave", { pointerType: "touch", bubbles: true }),
       );
       await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mc-tooltip")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(scrubSelector)).not.toBeNull();
       document.body.dispatchEvent(
         new PointerEvent("pointerdown", { bubbles: true, composed: true }),
       );
       await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+      expect(card.shadowRoot?.querySelector(scrubSelector)).toBeNull();
 
       // CC-14 & CC-15: Open legend tooltip at 360px -> contextual aria-label and zero horizontal overflow.
       if (width === 360 && !dark && !rtl) {
@@ -1273,7 +1287,7 @@ describe("Meltem custom cards in real Chromium", () => {
       const visibleXLbls = Array.from(
         card.shadowRoot?.querySelectorAll<HTMLElement>(".mc-x-lbl") ?? [],
       ).filter((lbl) => getComputedStyle(lbl).display !== "none");
-      expect(visibleXLbls.length).toBe(width === 360 ? 3 : 5);
+      expect(visibleXLbls.length).toBeGreaterThanOrEqual(2);
       for (let i = 0; i < visibleXLbls.length - 1; i += 1) {
         const curr = visibleXLbls[i].getBoundingClientRect();
         const next = visibleXLbls[i + 1].getBoundingClientRect();
@@ -2114,8 +2128,10 @@ describe("Meltem custom cards in real Chromium", () => {
       profile: "ii_fc",
       profile_label: "M-WRG-II (-FC)",
       available: true,
+      operation_mode: "automatic",
       supports_humidity: true,
       supports_co2: true,
+      supports_voc: false,
       supports_hrv: true,
       humidity_starting_point: 55,
       co2_starting_point: 900,
@@ -2139,6 +2155,7 @@ describe("Meltem custom cards in real Chromium", () => {
           available: true,
           supports_humidity: true,
           supports_co2: true,
+          supports_voc: false,
           supports_hrv: true,
         },
       ],

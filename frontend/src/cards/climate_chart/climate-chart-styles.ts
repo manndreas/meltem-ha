@@ -29,15 +29,29 @@ export const CLIMATE_CHART_STYLES = css`
       var(--primary-text-color, #1f2933)
     );
     --mc-color-co2: var(--mv-co2-color, #8b5cf6);
+    --mc-color-voc: color-mix(
+      in srgb,
+      var(--mv-voc-color, #db2777) 82%,
+      var(--primary-text-color, #1f2933)
+    );
     --mc-color-threshold: color-mix(
       in srgb,
       var(--warning-color, #f59e0b) 74%,
       var(--primary-text-color, #1f2933)
     );
+    --mc-plot-height: 168px;
   }
 
   ha-card {
     overflow-anchor: none;
+  }
+
+  /* Keep the alert live region mounted so screen readers observe insertions while taking 0px when empty. */
+  .mv-alert-stack.is-empty {
+    height: 0;
+    overflow: hidden;
+    margin-block-end: calc(-1 * var(--mv-stack-gap, 12px));
+    pointer-events: none;
   }
 
   .mc-tabpanel {
@@ -55,17 +69,37 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-unit-select {
-    min-height: 32px;
-    height: 32px;
+    min-height: 34px;
+    height: 34px;
     padding-inline: 10px 30px;
     font-size: var(--mv-font-xs);
-    max-width: 190px;
+    max-width: 210px;
+  }
+
+  .mc-unit-pills .mv-seg-btn {
+    min-height: 28px;
+    padding-inline: 9px;
+    max-width: 150px;
+  }
+
+  .mc-unit-pill-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mc-unit-offline-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--error-color, #e53935);
+    flex-shrink: 0;
   }
 
   /* ── Metric Tabs ────────────────────────────────────────────────────────── */
   .mc-tabs {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
     gap: 5px;
   }
 
@@ -87,7 +121,7 @@ export const CLIMATE_CHART_STYLES = css`
     line-height: 1.25;
     cursor: pointer;
     text-align: start;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
   }
 
   .mc-tab:hover {
@@ -97,6 +131,7 @@ export const CLIMATE_CHART_STYLES = css`
   .mc-tab.is-active {
     border-color: color-mix(in srgb, var(--mc-accent, var(--primary-color, #03a9f4)) 72%, transparent);
     background: color-mix(in srgb, var(--mc-accent, var(--primary-color, #03a9f4)) 11%, transparent);
+    box-shadow: inset 0 -2px 0 var(--mc-accent, var(--primary-color, #03a9f4));
   }
 
   .mc-tab-label {
@@ -106,7 +141,7 @@ export const CLIMATE_CHART_STYLES = css`
     max-width: 100%;
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     line-height: 1.25;
   }
 
@@ -115,7 +150,14 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-tab-label ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
     --mdc-icon-size: 14px;
+    line-height: 1;
+    transform: translateY(-1px);
     flex-shrink: 0;
   }
 
@@ -142,11 +184,11 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-tab-val.is-muted {
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     font-weight: 600;
   }
 
-  /* ── Toolbar (Observed Span + Range Switcher + More-Info) ───────────────── */
+  /* ── Toolbar (Summary + Range Switcher + More-Info) ─────────────────────── */
   .mc-toolbar {
     display: flex;
     align-items: center;
@@ -158,15 +200,16 @@ export const CLIMATE_CHART_STYLES = css`
   .mc-meta-summary {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
     min-width: 0;
-    flex: 1 1 160px;
+    flex: 1 1 170px;
   }
 
   .mc-single-live {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    flex-wrap: wrap;
+    gap: 6px;
     font-size: var(--mv-font-m);
     font-weight: 700;
     color: var(--primary-text-color);
@@ -180,11 +223,24 @@ export const CLIMATE_CHART_STYLES = css`
     flex-shrink: 0;
   }
 
+  .mc-summary-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    min-width: 0;
+  }
+
   .mc-span-text {
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
     line-height: 1.3;
+  }
+
+  .mc-span-strong {
+    font-weight: 600;
+    color: var(--primary-text-color);
   }
 
   .mc-threshold-text {
@@ -201,6 +257,7 @@ export const CLIMATE_CHART_STYLES = css`
   .mc-controls {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
     margin-inline-start: auto;
     flex-shrink: 0;
@@ -208,13 +265,87 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-ranges .mv-seg-btn {
     min-height: 30px;
-    padding-inline: 9px;
+    padding-inline: 8px;
+  }
+
+  /* ── Docked Scrub Readout (Narrow / Mobile) ─────────────────────────────── */
+  .mc-scrub-dock {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 10px;
+    margin-bottom: 6px;
+    border-radius: var(--mv-radius-s);
+    border: 1px solid var(--mv-border-strong);
+    background: var(--mv-surface-subtle);
+    font-size: var(--mv-font-xs);
+    line-height: 1.35;
+    color: var(--primary-text-color);
+  }
+
+  .mc-scrub-dock-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .mc-scrub-dock-time {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mc-scrub-avg-tag {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
+  }
+
+  .mc-scrub-dismiss {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: var(--mv-radius-s);
+    border: 1px solid var(--mv-divider);
+    background: var(--mv-surface-card);
+    color: var(--primary-text-color);
+    --mdc-icon-size: 15px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .mc-scrub-dismiss:hover {
+    border-color: var(--primary-color, #03a9f4);
+  }
+
+  .mc-scrub-dock-items {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mc-scrub-dock-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
   }
 
   /* ── SVG Plot Stage (Zero-CLS) ──────────────────────────────────────────── */
   .mc-plot-area {
     position: relative;
-    min-height: 196px;
+    min-height: calc(var(--mc-plot-height) + 28px);
   }
 
   .mc-chart-stage.is-stale .mc-chart-shell {
@@ -225,7 +356,7 @@ export const CLIMATE_CHART_STYLES = css`
   .mc-chart-shell {
     display: grid;
     grid-template-columns: max-content 1fr;
-    grid-template-rows: auto 168px 24px;
+    grid-template-rows: auto var(--mc-plot-height) 24px;
     column-gap: 8px;
     row-gap: 3px;
     align-items: stretch;
@@ -247,7 +378,7 @@ export const CLIMATE_CHART_STYLES = css`
     grid-column: 1;
     grid-row: 2;
     position: relative;
-    height: 168px;
+    height: var(--mc-plot-height);
     min-width: 28px;
     user-select: none;
   }
@@ -274,18 +405,18 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-y-tick.is-top {
-    transform: translateY(-10%);
+    transform: translateY(-25%);
   }
 
   .mc-y-tick.is-bottom {
-    transform: translateY(-90%);
+    transform: translateY(-75%);
   }
 
   .mc-plot-wrap {
     grid-column: 2;
     grid-row: 2;
     position: relative;
-    height: 168px;
+    height: var(--mc-plot-height);
     border-radius: var(--mv-radius-s);
     overflow: visible;
     touch-action: pan-y;
@@ -300,6 +431,48 @@ export const CLIMATE_CHART_STYLES = css`
     background: color-mix(in srgb, var(--mv-surface-subtle) 72%, transparent);
     border: 1px solid var(--mv-divider);
     box-sizing: border-box;
+  }
+
+  .mc-midnight-lbl {
+    position: absolute;
+    top: 4px;
+    transform: translateX(-50%);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--mv-surface-card) 86%, transparent);
+    border: 1px solid var(--mv-divider);
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    line-height: 1.15;
+    color: var(--mv-subtle-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .mc-threshold-badge {
+    position: absolute;
+    inset-inline-end: 6px;
+    transform: translateY(-50%);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--mv-surface-card) 90%, transparent);
+    border: 1px solid color-mix(in srgb, var(--mc-color-threshold) 55%, transparent);
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.15;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .mc-threshold-badge.is-inactive {
+    border-style: dashed;
+    border-color: var(--mv-border-strong);
+    color: var(--mv-subtle-muted);
   }
 
   .mc-x-wrap {
@@ -356,6 +529,19 @@ export const CLIMATE_CHART_STYLES = css`
     right: 0;
   }
 
+  .mc-live-dot {
+    position: absolute;
+    box-sizing: border-box;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1.5px solid var(--mv-surface-card);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 2;
+  }
+
   .mc-dot-marker {
     position: absolute;
     box-sizing: border-box;
@@ -378,8 +564,8 @@ export const CLIMATE_CHART_STYLES = css`
     gap: 3px;
     box-sizing: border-box;
     pointer-events: none;
-    min-width: min(146px, calc(100% - 16px));
-    max-width: min(204px, calc(100% - 16px));
+    min-width: min(156px, calc(100% - 16px));
+    max-width: min(216px, calc(100% - 16px));
     padding: 8px 10px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);
@@ -403,11 +589,21 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-tt-time {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
     color: var(--secondary-text-color);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     padding-bottom: 3px;
     border-bottom: 1px solid var(--mv-divider);
+  }
+
+  .mc-tt-avg {
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
+    white-space: nowrap;
   }
 
   .mc-tt-row {
@@ -442,14 +638,16 @@ export const CLIMATE_CHART_STYLES = css`
   .mc-tt-meta {
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
+    padding-top: 2px;
+    border-top: 1px solid var(--mv-divider);
   }
 
-  /* ── Legend ─────────────────────────────────────────────────────────────── */
+  /* ── Interactive Legend ─────────────────────────────────────────────────── */
   .mc-legend {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 14px;
+    gap: 10px 14px;
     padding-top: 10px;
     margin-bottom: -2px;
     border-top: 1px solid var(--mv-divider);
@@ -463,6 +661,53 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: center;
     gap: 5px;
     font-weight: 500;
+  }
+
+  button.mc-leg-btn {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 26px;
+    margin: 0;
+    padding: 3px 6px 2px;
+    border-radius: var(--mv-radius-s);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--secondary-text-color);
+    font-family: inherit;
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    line-height: 1.25;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  button.mc-leg-btn:hover:not(:disabled) {
+    background: var(--mv-hover-bg);
+    border-color: var(--mv-divider);
+    color: var(--primary-text-color);
+  }
+
+  button.mc-leg-btn.is-hidden {
+    color: var(--mv-subtle-muted);
+    text-decoration: line-through;
+  }
+
+  button.mc-leg-btn.is-hidden .mc-swatch-line {
+    opacity: 0.35;
+  }
+
+  .mc-leg-val {
+    font-weight: 600;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  button.mc-leg-btn.is-hidden .mc-leg-val {
+    color: var(--mv-subtle-muted);
   }
 
   .mc-swatch-line {
@@ -487,6 +732,11 @@ export const CLIMATE_CHART_STYLES = css`
     flex-shrink: 0;
   }
 
+  .mc-swatch-area.is-cooling {
+    background: color-mix(in srgb, var(--mv-supply-color, #0288d1) 22%, transparent);
+    border-color: color-mix(in srgb, var(--mc-color-supply) 68%, transparent);
+  }
+
   .mc-swatch-minmax {
     width: 12px;
     height: 10px;
@@ -497,7 +747,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-empty-plot {
-    min-height: 196px;
+    min-height: calc(var(--mc-plot-height) + 28px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -505,7 +755,7 @@ export const CLIMATE_CHART_STYLES = css`
     border-radius: var(--mv-radius-s);
     border: 1px dashed var(--mv-divider);
     background: color-mix(in srgb, var(--mv-surface-subtle) 55%, transparent);
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     font-size: var(--mv-font-s);
     text-align: center;
     box-sizing: border-box;
@@ -526,11 +776,11 @@ export const CLIMATE_CHART_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 10px;
-    min-height: 232px;
+    min-height: calc(var(--mc-plot-height) + 64px);
   }
 
   .mc-skel-plot {
-    height: 196px;
+    height: calc(var(--mc-plot-height) + 28px);
   }
 
   .mc-skel-legend {
@@ -538,10 +788,34 @@ export const CLIMATE_CHART_STYLES = css`
     width: 65%;
   }
 
-  @container (max-width: 460px) {
-    .mc-tabs {
+  @container (min-width: 680px) {
+    .mc-chart-stage,
+    .mc-empty-plot,
+    .mc-skel-stage {
+      --mc-plot-height: 216px;
+    }
+  }
+
+  /* Balanced 2-row tab grids on narrow cards (zero empty orphan holes for 5/6 tabs). */
+  @container (max-width: 520px) {
+    .mc-tabs[data-count="5"] {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .mc-tabs[data-count="5"] > .mc-tab:nth-child(-n + 3) {
+      grid-column: span 2;
+    }
+    .mc-tabs[data-count="5"] > .mc-tab:nth-child(n + 4) {
+      grid-column: span 3;
+    }
+    .mc-tabs[data-count="6"] {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .mc-tabs[data-count="4"] {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+  }
+
+  @container (max-width: 460px) {
     .mc-controls {
       width: 100%;
       justify-content: flex-end;
@@ -556,11 +830,20 @@ export const CLIMATE_CHART_STYLES = css`
     .mc-x-lbl.is-quarter {
       display: none;
     }
+    .mc-tabs[data-count="5"],
+    .mc-tabs[data-count="6"] {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .mc-tabs[data-count="5"] > .mc-tab:nth-child(-n + 3),
+    .mc-tabs[data-count="5"] > .mc-tab:nth-child(n + 4) {
+      grid-column: auto;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
     .mc-tab,
-    .mc-chart-shell {
+    .mc-chart-shell,
+    button.mc-leg-btn {
       transition: none;
     }
   }
