@@ -3,15 +3,24 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeltemHouseControlCard } from "../src/cards/house/house-card.ts";
 import {
   collectIntensiveEntityIds,
+  collectIntensiveTargets,
   collectPresetModeEntityIds,
+  collectPresetModeTargets,
   computeActiveHousePreset,
   computeBalanceGauge,
   computeHouseCardTone,
+  computeHouseIntensiveState,
   computeHouseStatusPill,
+  computeHouseWriteStatus,
   defaultHouseCustomAirflow,
   HOUSE_QUICK_PRESETS,
+  hasAnyHouseIntensive,
+  hasIntensiveCapableUnits,
   housePresetLabel,
   isHouseIntensiveActive,
+  isSensorControlledOperationMode,
+  resolveHouseAirflowCap,
+  resolveHouseAirflowTarget,
   sortHouseAlerts,
 } from "../src/cards/house/house-logic.ts";
 import { COMMON_UI_I18N, HOUSE_CARD_I18N } from "../src/generated/card_i18n.ts";
@@ -109,46 +118,156 @@ function makeHouseHass(
   push: (next: HouseOverviewPayload) => void;
   callService: typeof callService;
 } {
-  let pushCb: ((p: unknown) => void) | null = null;
+  const sub: { push?: (p: unknown) => void } = {};
   const hass: HomeAssistant = {
     language: payload.language,
     states: {},
     connection: {
       subscribeMessage: vi.fn(async (cb) => {
-        pushCb = cb as (p: unknown) => void;
-        pushCb(payload);
+        sub.push = cb as (p: unknown) => void;
+        sub.push(payload);
         return () => {};
       }),
     },
     callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
     callService: callService as unknown as HomeAssistant["callService"],
   };
-  return { hass, push: (next) => pushCb?.(next), callService };
+  return { hass, push: (next) => sub.push?.(next), callService };
 }
 
 describe("house-logic pure helpers", () => {
   const enHouse = HOUSE_CARD_I18N.en;
   const enCommon = COMMON_UI_I18N.en;
 
-  it("builds Meltem presets, active preset state, card tones, status pills, sorted alerts, and balance gauges", () => {
+  it("handles presets, offline filtering, intensive states, and airflow targets cleanly", () => {
     expect(HOUSE_QUICK_PRESETS.map((p) => p.option)).toEqual(["low", "medium", "high"]);
     expect(housePresetLabel("off", enHouse)).toBe("All Off");
     expect(housePresetLabel("low", enHouse)).toBe("Low");
     expect(housePresetLabel("medium", enHouse)).toBe("Medium");
     expect(housePresetLabel("high", enHouse)).toBe("High");
+    expect(isSensorControlledOperationMode("humidity_control")).toBe(true);
+    expect(isSensorControlledOperationMode("co2_control")).toBe(true);
+    expect(isSensorControlledOperationMode("automatic")).toBe(true);
+    expect(isSensorControlledOperationMode("manual")).toBe(false);
+    expect(isSensorControlledOperationMode(null)).toBe(false);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: 97 }))).toBe(97);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: 0 }))).toBe(100);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: -5 }))).toBe(100);
 
-    expect(collectPresetModeEntityIds(makeHousePayload())).toEqual([
+    const base = makeHousePayload();
+    expect(hasIntensiveCapableUnits(base)).toBe(true);
+    expect(
+      hasIntensiveCapableUnits(
+        makeHousePayload({
+          units: [makeHouseUnit({ key: "slave_2", name: "Living", intensive_entity_id: null })],
+        }),
+      ),
+    ).toBe(false);
+    expect(collectPresetModeEntityIds(base)).toEqual([
       "select.slave_2_preset_mode",
       "select.slave_3_preset_mode",
       "select.slave_4_preset_mode",
     ]);
-    expect(collectIntensiveEntityIds(makeHousePayload())).toEqual([
+    expect(collectIntensiveEntityIds(base)).toEqual([
       "switch.slave_2_intensive",
       "switch.slave_3_intensive",
       "switch.slave_4_intensive",
     ]);
-    expect(isHouseIntensiveActive(makeHousePayload())).toBe(false);
+
+    // Partial outage skips offline unit for presets, intensive, and airflow target.
+    const partialOutage = makeHousePayload({
+      available_unit_count: 2,
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", available: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", available: true }),
+      ],
+    });
+    expect(collectPresetModeTargets(partialOutage)).toEqual([
+      { entityId: "select.slave_2_preset_mode", unitName: "Living" },
+      { entityId: "select.slave_4_preset_mode", unitName: "Bath" },
+    ]);
+    expect(collectIntensiveEntityIds(partialOutage)).toEqual([
+      "switch.slave_2_intensive",
+      "switch.slave_4_intensive",
+    ]);
+    expect(resolveHouseAirflowTarget(partialOutage)).toEqual({
+      target: { device_id: ["dev_slave_2", "dev_slave_4"] },
+      targetCount: 2,
+    });
+    // All online uses gateway_device_id; falls back to unit device_ids when gateway_device_id is null.
+    expect(resolveHouseAirflowTarget(base)).toEqual({
+      target: { device_id: "dev_gateway" },
+      targetCount: 3,
+    });
+    expect(resolveHouseAirflowTarget(makeHousePayload({ gateway_device_id: null }))).toEqual({
+      target: { device_id: ["dev_slave_2", "dev_slave_3", "dev_slave_4"] },
+      targetCount: 3,
+    });
+    // Offline gateway or 0 available units yields null.
+    expect(resolveHouseAirflowTarget(makeHousePayload({ gateway_connected: false }))).toBeNull();
+    expect(resolveHouseAirflowTarget(makeHousePayload({ available_unit_count: 0 }))).toBeNull();
+    expect(
+      resolveHouseAirflowTarget(
+        makeHousePayload({
+          gateway_device_id: null,
+          units: [makeHouseUnit({ key: "slave_2", name: "Living", device_id: null })],
+        }),
+      ),
+    ).toBeNull();
+
+    // Intensive states: none, partial (1 of 3), partial (2 online active + 1 offline), all.
+    expect(isHouseIntensiveActive(base)).toBe(false);
+    expect(hasAnyHouseIntensive(base)).toBe(false);
+    expect(computeHouseIntensiveState(base)).toMatchObject({
+      state: "none",
+      activeCount: 0,
+      allOnlineActive: false,
+    });
+
+    const partialIntensive = makeHousePayload({
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", intensive_active: false }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", intensive_active: false }),
+      ],
+    });
+    expect(hasAnyHouseIntensive(partialIntensive)).toBe(true);
+    expect(isHouseIntensiveActive(partialIntensive)).toBe(false);
+    expect(computeHouseIntensiveState(partialIntensive)).toMatchObject({
+      state: "partial",
+      activeCount: 1,
+      onlineCapableCount: 3,
+      allOnlineActive: false,
+    });
+    // Activating from partial state skips already-active Living.
+    expect(collectIntensiveTargets(partialIntensive, true).map((t) => t.entityId)).toEqual([
+      "switch.slave_3_intensive",
+      "switch.slave_4_intensive",
+    ]);
+    expect(computeHouseCardTone(partialIntensive)).toBe("amber");
+
+    const onlineIntensiveOneOffline = makeHousePayload({
+      available_unit_count: 2,
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", intensive_active: true }),
+      ],
+    });
+    expect(computeHouseIntensiveState(onlineIntensiveOneOffline)).toMatchObject({
+      state: "partial",
+      activeCount: 2,
+      onlineCapableCount: 2,
+      allOnlineActive: true,
+    });
+    expect(
+      collectIntensiveTargets(onlineIntensiveOneOffline, false).map((t) => t.entityId),
+    ).toEqual(["switch.slave_2_intensive", "switch.slave_4_intensive"]);
+
     const allIntensive = makeHousePayload({
+      configured_unit_count: 2,
+      available_unit_count: 2,
       units: [
         makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
         makeHouseUnit({ key: "slave_3", name: "Bath", intensive_active: true }),
@@ -156,10 +275,17 @@ describe("house-logic pure helpers", () => {
     });
     expect(isHouseIntensiveActive(allIntensive)).toBe(true);
     expect(computeHouseCardTone(allIntensive)).toBe("amber");
+  });
+
+  it("keeps All Off mutually exclusive with Intensive, sensor-idle, and partial outages", () => {
     expect(computeActiveHousePreset(makeHousePayload())).toBe("medium");
+    expect(computeActiveHousePreset(makeHousePayload({ configured_unit_count: 0 }))).toBeNull();
+    // Mixed presets -> null
     expect(
       computeActiveHousePreset(
         makeHousePayload({
+          configured_unit_count: 2,
+          available_unit_count: 2,
           units: [
             makeHouseUnit({ key: "slave_2", name: "Living", preset_mode: "low" }),
             makeHouseUnit({ key: "slave_3", name: "Bath", preset_mode: "high" }),
@@ -167,9 +293,73 @@ describe("house-logic pure helpers", () => {
         }),
       ),
     ).toBeNull();
+    // Partial outage -> never falsely claims unanimous preset or All Off
     expect(
       computeActiveHousePreset(
         makeHousePayload({
+          configured_unit_count: 3,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", preset_mode: "low" }),
+            makeHouseUnit({ key: "slave_3", name: "Bedroom", available: false }),
+            makeHouseUnit({ key: "slave_4", name: "Bath", preset_mode: "low" }),
+          ],
+        }),
+      ),
+    ).toBeNull();
+    // Intensive started from operation_mode "off" must NOT highlight All Off
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          configured_unit_count: 2,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "off",
+              intensive_active: true,
+              supply_air_flow: 97,
+              extract_air_flow: 97,
+            }),
+            makeHouseUnit({
+              key: "slave_3",
+              name: "Bath",
+              operation_mode: "off",
+              intensive_active: true,
+              supply_air_flow: 97,
+              extract_air_flow: 97,
+            }),
+          ],
+        }),
+      ),
+    ).toBeNull();
+    // Sensor-controlled unit idling at 0/0 m³/h must NOT mark All Off or grey card tone
+    const sensorIdle = makeHousePayload({
+      configured_unit_count: 1,
+      available_unit_count: 1,
+      total_supply_air_flow: 0,
+      total_extract_air_flow: 0,
+      units: [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          operation_mode: "humidity_control",
+          preset_mode: null,
+          supply_air_flow: 0,
+          extract_air_flow: 0,
+        }),
+      ],
+    });
+    expect(computeActiveHousePreset(sensorIdle)).toBeNull();
+    expect(computeHouseCardTone(sensorIdle)).toBe("green");
+
+    // Genuine All Off
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          configured_unit_count: 1,
+          available_unit_count: 1,
           units: [
             makeHouseUnit({
               key: "slave_2",
@@ -192,10 +382,13 @@ describe("house-logic pure helpers", () => {
       ),
     ).toBe("off");
     expect(computeActiveHousePreset(makeHousePayload({ units: [] }))).toBeNull();
+  });
 
+  it("computes card tones, status pills, write statuses, alerts, balance gauges, and default custom airflow", () => {
     expect(computeHouseCardTone(makeHousePayload())).toBe("green");
     expect(computeHouseCardTone(makeHousePayload({ gateway_connected: false }))).toBe("red");
     expect(computeHouseCardTone(makeHousePayload({ available_unit_count: 2 }))).toBe("amber");
+    expect(computeHouseCardTone(makeHousePayload({ write_issue_unit_count: 1 }))).toBe("amber");
     expect(
       computeHouseCardTone(
         makeHousePayload({
@@ -225,6 +418,45 @@ describe("house-logic pure helpers", () => {
     expect(
       computeHouseStatusPill(makeHousePayload({ gateway_connected: false }), enHouse).tone,
     ).toBe("error");
+
+    expect(computeHouseWriteStatus(makeHousePayload(), enHouse)).toBeNull();
+    expect(
+      computeHouseWriteStatus(makeHousePayload({ pending_unit_count: 2 }), enHouse),
+    ).toMatchObject({ kind: "pending", tone: "info", label: "Confirming 2 unit(s)…" });
+    expect(
+      computeHouseWriteStatus(
+        makeHousePayload({
+          write_issue_unit_count: 1,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              write_status: "mismatch",
+              write_status_detail: "Read back 20 m³/h",
+            }),
+          ],
+        }),
+        enHouse,
+      ),
+    ).toMatchObject({
+      kind: "issue",
+      tone: "warn",
+      label: "1 write issue(s)",
+      tooltip: "Living: Read back 20 m³/h",
+    });
+    expect(
+      computeHouseWriteStatus(
+        makeHousePayload({
+          write_issue_unit_count: 1,
+          units: [makeHouseUnit({ key: "slave_2", name: "Living", write_status: "failed" })],
+        }),
+        enHouse,
+      )?.tooltip,
+    ).toBe("Living");
+    expect(
+      computeHouseWriteStatus(makeHousePayload({ write_issue_unit_count: 1, units: [] }), enHouse)
+        ?.tooltip,
+    ).toBe(enHouse.write_issue_tooltip);
 
     const sorted = sortHouseAlerts([
       {
@@ -293,7 +525,17 @@ describe("house-logic pure helpers", () => {
     ).toMatchObject({ known: false, deltaText: "Incomplete" });
 
     expect(defaultHouseCustomAirflow(makeHousePayload())).toBe(35);
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({ total_supply_air_flow: 0, total_extract_air_flow: 0 }),
+      ),
+    ).toBe(35);
     expect(defaultHouseCustomAirflow(makeHousePayload({ totals_complete: false }))).toBe(35);
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({ totals_complete: false, max_common_airflow: 20 }),
+      ),
+    ).toBe(20);
   });
 });
 
@@ -303,16 +545,16 @@ describe("<meltem-house-control-card> component interactions", () => {
     dismissFallbackToast();
   });
 
-  it("renders chrome states, balance gauge, thermal chips, collapsible alerts, cross-vent banner, and presets with inline All-Off confirm", async () => {
+  it("renders chrome states, KPIs, thermal chips, alerts, cross-vent banner, and sequential bulk actions", async () => {
     const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
     expect(MeltemHouseControlCard.getStubConfig().type).toBe("custom:meltem-house-control-card");
     expect(MeltemHouseControlCard.getConfigForm()).toHaveProperty("schema");
-    card.setConfig({ show_header: true });
+    card.setConfig({ show_header: true, room_navigation_enabled: true });
     expect(card.getCardSize()).toBe(3);
     expect(card.getGridOptions()).toMatchObject({ columns: "full" });
     document.body.appendChild(card);
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector("ha-card")?.getAttribute("aria-busy")).toBe("true");
+    expect(card.shadowRoot?.querySelector(".mv-skeleton")?.getAttribute("aria-busy")).toBe("true");
 
     // WS error state
     card.hass = {
@@ -384,13 +626,28 @@ describe("<meltem-house-control-card> component interactions", () => {
       expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
     });
 
-    // Only 2 alerts visible initially; expand toggle shows all 3
+    // Balance track is aria-hidden inside interactive button (no duplicate SR announcement)
+    expect(card.shadowRoot?.querySelector(".mv-balance-track")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+
+    // Only 2 alerts visible initially; expand toggle sets aria-expanded and shows all 3
     expect(card.shadowRoot?.querySelectorAll(".mv-alert-row").length).toBe(2);
-    (
-      card.shadowRoot?.querySelector(".mv-house-alerts-toggle") as HTMLButtonElement | null
-    )?.click();
+    const alertsToggle = card.shadowRoot?.querySelector(
+      ".mv-house-alerts-toggle",
+    ) as HTMLButtonElement;
+    expect(alertsToggle.getAttribute("aria-expanded")).toBe("false");
+    alertsToggle.click();
     await card.updateComplete;
+    expect(alertsToggle.getAttribute("aria-expanded")).toBe("true");
     expect(card.shadowRoot?.querySelectorAll(".mv-alert-row").length).toBe(3);
+
+    // Alert buttons have unique aria-labels including alert title
+    const alertBtns = Array.from(
+      card.shadowRoot?.querySelectorAll(".mv-house-alert-action") ?? [],
+    ) as HTMLButtonElement[];
+    expect(alertBtns[0].getAttribute("aria-label")).toBe("Open details: Bath offline");
+    expect(alertBtns[1].getAttribute("aria-label")).toBe("Open details: Living frost");
 
     // Click thermal, status pill, alert action, and all 3 KPI tiles
     const moreInfos: string[] = [];
@@ -406,9 +663,6 @@ describe("<meltem-house-control-card> component interactions", () => {
       card.shadowRoot?.querySelectorAll(".mv-thermal-row button") ?? [],
     ) as HTMLButtonElement[];
     for (const btn of thermalBtns) btn.click();
-    const alertBtns = Array.from(
-      card.shadowRoot?.querySelectorAll(".mv-house-alert-action") ?? [],
-    ) as HTMLButtonElement[];
     for (const btn of alertBtns) btn.click();
     expect(moreInfos).toContain("sensor.meltem_hrv_w");
     expect(moreInfos).toContain("sensor.meltem_total_supply");
@@ -423,10 +677,18 @@ describe("<meltem-house-control-card> component interactions", () => {
       await card.updateComplete;
     };
 
-    // Cross-ventilation Return to balanced button
-    (
-      card.shadowRoot?.querySelector(".mv-cross-banner button") as HTMLButtonElement | null
-    )?.click();
+    // Cross-ventilation Return to balanced button displays target m³/h and closes Custom panel if open
+    const presetBtns = Array.from(
+      card.shadowRoot?.querySelectorAll(".mv-preset-btn") ?? [],
+    ) as HTMLButtonElement[];
+    presetBtns.find((b) => b.textContent?.includes("Custom"))?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).not.toBeNull();
+    const returnBtn = card.shadowRoot?.querySelector(
+      ".mv-cross-banner .mv-btn-tonal",
+    ) as HTMLButtonElement;
+    expect(returnBtn.textContent).toContain("35 m³/h");
+    returnBtn.click();
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith(
         "meltem_ventilation",
@@ -436,30 +698,34 @@ describe("<meltem-house-control-card> component interactions", () => {
       );
     });
     await settle();
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
 
-    // All Off requires inline confirmation; Cancel closes without calling service
-    const presetBtns = Array.from(
-      card.shadowRoot?.querySelectorAll(".mv-preset-btn") ?? [],
-    ) as HTMLButtonElement[];
-    presetBtns.find((b) => b.textContent?.includes("All Off"))?.click();
+    // All Off requires inline confirmation; clicking All Off again toggles closed; Escape closes too
+    const allOffBtn = card.shadowRoot?.querySelector(".mv-preset-off") as HTMLButtonElement;
+    allOffBtn.click();
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
-    (
-      card.shadowRoot?.querySelector(
-        ".mv-confirm-actions button:not(.is-danger)",
-      ) as HTMLButtonElement | null
-    )?.click();
+    expect(allOffBtn.getAttribute("aria-expanded")).toBe("true");
+    const confirmBar = card.shadowRoot?.querySelector(".mv-confirm-bar") as HTMLElement;
+    expect(confirmBar.getAttribute("role")).toBe("region");
+    // Pressing Escape on trigger closes confirm bar
+    allOffBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+
+    // Re-open, Cancel closes without calling service
+    allOffBtn.click();
+    await card.updateComplete;
+    (card.shadowRoot?.querySelector(".mv-confirm-cancel") as HTMLButtonElement | null)?.click();
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
     expect(callService).toHaveBeenCalledTimes(1);
 
     // Re-open All Off and confirm executes set_airflow(0, 0)
-    presetBtns.find((b) => b.textContent?.includes("All Off"))?.click();
+    allOffBtn.click();
     await card.updateComplete;
-    const confirmBtn = card.shadowRoot?.querySelector(
-      ".mv-confirm-actions .is-danger",
-    ) as HTMLButtonElement;
-    confirmBtn.click();
+    (
+      card.shadowRoot?.querySelector(".mv-confirm-actions .is-danger") as HTMLButtonElement | null
+    )?.click();
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith(
         "meltem_ventilation",
@@ -470,31 +736,33 @@ describe("<meltem-house-control-card> component interactions", () => {
     });
     await settle();
 
-    // Direct Low preset calls select.select_option on all unit preset_mode entities
+    // Direct Low preset calls select.select_option sequentially per available unit
+    callService.mockClear();
     presetBtns.find((b) => b.textContent?.includes("Low"))?.click();
     await vi.waitFor(() => {
-      expect(callService).toHaveBeenCalledWith("select", "select_option", {
-        entity_id: [
-          "select.slave_2_preset_mode",
-          "select.slave_3_preset_mode",
-          "select.slave_4_preset_mode",
-        ],
-        option: "low",
-      });
+      expect(callService).toHaveBeenCalledTimes(3);
     });
+    expect(callService.mock.calls).toEqual([
+      ["select", "select_option", { entity_id: "select.slave_2_preset_mode", option: "low" }],
+      ["select", "select_option", { entity_id: "select.slave_3_preset_mode", option: "low" }],
+      ["select", "select_option", { entity_id: "select.slave_4_preset_mode", option: "low" }],
+    ]);
     await settle();
 
-    // Intensive button turns on all unit intensive switches, then turns them off when all active
-    presetBtns.find((b) => b.textContent?.includes("Intensive"))?.click();
+    // Intensive button turns on each unit switch sequentially, then turns off when all active
+    callService.mockClear();
+    const intensiveBtn = card.shadowRoot?.querySelector(
+      ".mv-preset-intensive",
+    ) as HTMLButtonElement;
+    intensiveBtn.click();
     await vi.waitFor(() => {
-      expect(callService).toHaveBeenCalledWith("switch", "turn_on", {
-        entity_id: [
-          "switch.slave_2_intensive",
-          "switch.slave_3_intensive",
-          "switch.slave_4_intensive",
-        ],
-      });
+      expect(callService).toHaveBeenCalledTimes(3);
     });
+    expect(callService.mock.calls).toEqual([
+      ["switch", "turn_on", { entity_id: "switch.slave_2_intensive" }],
+      ["switch", "turn_on", { entity_id: "switch.slave_3_intensive" }],
+      ["switch", "turn_on", { entity_id: "switch.slave_4_intensive" }],
+    ]);
     await settle();
 
     push(
@@ -507,26 +775,35 @@ describe("<meltem-house-control-card> component interactions", () => {
       }),
     );
     await card.updateComplete;
-    const intensiveBtn = card.shadowRoot?.querySelector(
-      ".mv-preset-intensive",
-    ) as HTMLButtonElement | null;
-    expect(intensiveBtn?.getAttribute("aria-pressed")).toBe("true");
-    intensiveBtn?.click();
+    expect(intensiveBtn.getAttribute("aria-pressed")).toBe("true");
+    callService.mockClear();
+    intensiveBtn.click();
     await vi.waitFor(() => {
-      expect(callService).toHaveBeenCalledWith("switch", "turn_off", {
-        entity_id: [
-          "switch.slave_2_intensive",
-          "switch.slave_3_intensive",
-          "switch.slave_4_intensive",
-        ],
-      });
+      expect(callService).toHaveBeenCalledTimes(3);
     });
+    expect(callService.mock.calls).toEqual([
+      ["switch", "turn_off", { entity_id: "switch.slave_2_intensive" }],
+      ["switch", "turn_off", { entity_id: "switch.slave_3_intensive" }],
+      ["switch", "turn_off", { entity_id: "switch.slave_4_intensive" }],
+    ]);
     await settle();
     push(richPayload);
     await card.updateComplete;
 
-    // Expand Custom slider, Cancel closes it, then reopen and Apply to all
-    presetBtns.find((b) => b.textContent?.includes("Custom"))?.click();
+    // Expand Custom slider (min=1), Escape closes it, Cancel closes it, Apply sends value & closes on success
+    const customBtn = card.shadowRoot?.querySelector(".mv-preset-custom") as HTMLButtonElement;
+    customBtn.click();
+    await card.updateComplete;
+    const customSlider = card.shadowRoot?.querySelector(
+      ".mv-custom-panel mv-airflow-slider",
+    ) as HTMLElement & { min: number; max: number; value: number };
+    expect(customSlider.min).toBe(1);
+    expect(customSlider.max).toBe(97);
+    customBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
+
+    customBtn.click();
     await card.updateComplete;
     (
       card.shadowRoot?.querySelector(
@@ -536,14 +813,25 @@ describe("<meltem-house-control-card> component interactions", () => {
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
 
-    presetBtns.find((b) => b.textContent?.includes("Custom"))?.click();
+    customBtn.click();
     await card.updateComplete;
-    const customSlider = card.shadowRoot?.querySelector(
+    const sliderOpen = card.shadowRoot?.querySelector(
       ".mv-custom-panel mv-airflow-slider",
     ) as HTMLElement;
-    customSlider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 48 } }));
-    customSlider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 48 } }));
+    sliderOpen.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 48 } }));
+    sliderOpen.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 48 } }));
     await card.updateComplete;
+    // Keep panel open if service fails
+    callService.mockRejectedValueOnce(new Error("Modbus busy"));
+    (
+      card.shadowRoot?.querySelector(".mv-custom-actions .mv-btn-tonal") as HTMLButtonElement | null
+    )?.click();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain("Modbus busy");
+    });
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).not.toBeNull();
+    // Retry succeeds and closes panel
+    callService.mockClear();
     (
       card.shadowRoot?.querySelector(".mv-custom-actions .mv-btn-tonal") as HTMLButtonElement | null
     )?.click();
@@ -556,8 +844,9 @@ describe("<meltem-house-control-card> component interactions", () => {
       );
     });
     await settle();
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
 
-    // Non-entity gateway chips/status pill & show_header=false path
+    // Non-entity gateway renders static <div> KPI tiles (no disabled <button>) and non-clickable thermal chips
     push(
       makeHousePayload({
         gateway_entities: {},
@@ -565,7 +854,11 @@ describe("<meltem-house-control-card> component interactions", () => {
       }),
     );
     await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-house-kpis button").length).toBe(0);
+    expect(card.shadowRoot?.querySelectorAll(".mv-house-kpis div.mv-kpi-tile").length).toBe(3);
     expect(card.shadowRoot?.querySelector(".mv-thermal-row span.mv-chip")).not.toBeNull();
+
+    // show_header=false and cross_ventilation_path navigation
     card.setConfig({ show_header: false });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
@@ -583,7 +876,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     window.removeEventListener("location-changed", onLoc);
     expect(navEvents.length).toBeGreaterThanOrEqual(1);
 
-    // Incomplete totals & partial write failure inline alert + German labels
+    // Incomplete totals & dismissible action error + German labels
     push(
       makeHousePayload({
         language: "de",
@@ -602,16 +895,20 @@ describe("<meltem-house-control-card> component interactions", () => {
       ) as HTMLButtonElement | null
     )?.click();
 
-    callService.mockRejectedValueOnce(new Error("Partial failure: Bath failed; Living updated"));
+    // Sequential preset partial failure stops immediately on unit #2 and reports updated unit #1
+    callService.mockReset();
+    callService.mockResolvedValueOnce(undefined);
+    callService.mockRejectedValueOnce(new Error("timeout"));
     const dePresets = Array.from(
       card.shadowRoot?.querySelectorAll(".mv-preset-btn") ?? [],
     ) as HTMLButtonElement[];
     dePresets.find((b) => b.textContent?.includes("Mittel"))?.click();
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
-        "Partial failure",
-      );
+      const errText = card.shadowRoot?.querySelector(".mv-error-box")?.textContent ?? "";
+      expect(errText).toContain("Bedroom fehlgeschlagen");
+      expect(errText).toContain("Bereits aktualisiert: Living");
     });
+    expect(callService).toHaveBeenCalledTimes(2);
     (
       card.shadowRoot?.querySelector(".mv-error-box .mv-retry-btn") as HTMLButtonElement | null
     )?.click();
@@ -619,7 +916,286 @@ describe("<meltem-house-control-card> component interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
   });
 
-  it("disables cross-vent return when gateway is offline and keeps All Off confirm exclusive with Custom slider", async () => {
+  it("gates relative room alert navigation behind room_navigation_enabled and falls back to more-info on standalone cards", async () => {
+    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
+    // Standalone card: room_navigation_enabled not set
+    card.setConfig({ show_header: true });
+    const payload = makeHousePayload({
+      alerts: [
+        {
+          code: "unit_filter",
+          severity: "warning",
+          title: "Bath filter",
+          detail: "Replace soon",
+          unit_key: "slave_4",
+          entity_id: "binary_sensor.bath_filter",
+          navigation_path: "room-slave-4",
+        },
+        {
+          code: "custom_abs",
+          severity: "info",
+          title: "Custom view",
+          detail: "Check panel",
+          unit_key: null,
+          entity_id: null,
+          navigation_path: "/lovelace/ventilation",
+        },
+      ],
+    });
+    card.hass = makeHouseHass(payload).hass;
+    document.body.appendChild(card);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll(".mv-house-alert-action").length).toBe(2);
+    });
+
+    const moreInfos: string[] = [];
+    const navEvents: Event[] = [];
+    card.addEventListener("hass-more-info", (ev) => {
+      moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
+    });
+    const onLoc = (ev: Event) => navEvents.push(ev);
+    window.addEventListener("location-changed", onLoc);
+
+    const btns = Array.from(
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-house-alert-action") ?? [],
+    );
+    // Relative room-slave-4 falls back to hass-more-info
+    btns[0].click();
+    expect(moreInfos).toEqual(["binary_sensor.bath_filter"]);
+    expect(navEvents.length).toBe(0);
+    // Absolute path still navigates
+    btns[1].click();
+    expect(navEvents.length).toBe(1);
+    window.removeEventListener("location-changed", onLoc);
+  });
+
+  it("handles partial outages, total outages, partial intensive, write badges, clamping, busy locking, and malformed config", async () => {
+    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
+    // Non-string config fields must not crash render
+    card.setConfig({
+      show_header: true,
+      cross_ventilation_path: 123 as unknown as string,
+      language: true as unknown as string,
+    });
+
+    const deferred: { resolve?: () => void } = {};
+    const callService = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+
+    // Partial outage (2/3 online) + partial intensive (1 of 2 online) + pending write badge
+    const partialPayload = makeHousePayload({
+      configured_unit_count: 3,
+      available_unit_count: 2,
+      pending_unit_count: 1,
+      max_common_airflow: 100,
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", available: true, intensive_active: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", available: true, intensive_active: false }),
+      ],
+    });
+    const { hass, push } = makeHouseHass(partialPayload, callService);
+    card.hass = hass;
+    document.body.appendChild(card);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-preset-intensive")).not.toBeNull();
+    });
+
+    // Pending badge shown in live status region
+    expect(card.shadowRoot?.querySelector(".mv-house-status-live")?.textContent).toContain(
+      "Confirming 1 unit(s)…",
+    );
+
+    // Partial intensive shows aria-pressed="mixed" & .is-partial, only targets inactive Bath
+    const intensiveBtn = card.shadowRoot?.querySelector(
+      ".mv-preset-intensive",
+    ) as HTMLButtonElement;
+    expect(intensiveBtn.getAttribute("aria-pressed")).toBe("mixed");
+    expect(intensiveBtn.classList.contains("is-partial")).toBe(true);
+    intensiveBtn.click();
+    await card.updateComplete;
+    // In-flight busy state shows exact targeted count (1) and blocks double-clicks
+    expect(card.shadowRoot?.querySelector(".mv-house-status-live")?.textContent).toContain(
+      "Applying to 1 unit(s)…",
+    );
+    expect(intensiveBtn.disabled).toBe(true);
+    intensiveBtn.click();
+    expect(callService).toHaveBeenCalledTimes(1);
+    expect(callService).toHaveBeenCalledWith("switch", "turn_on", {
+      entity_id: "switch.slave_4_intensive",
+    });
+    deferred.resolve?.();
+    await vi.waitFor(() => {
+      expect(intensiveBtn.disabled).toBe(false);
+    });
+
+    // Partial All-Off confirm bar mentions 2 of 3 online units and targets online device_ids
+    callService.mockReset();
+    callService.mockResolvedValue(undefined);
+    (card.shadowRoot?.querySelector(".mv-preset-off") as HTMLButtonElement | null)?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")?.textContent).toContain("2 of 3");
+    (
+      card.shadowRoot?.querySelector(".mv-confirm-actions .is-danger") as HTMLButtonElement | null
+    )?.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith(
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 0, extract_airflow: 0 },
+        { device_id: ["dev_slave_2", "dev_slave_4"] },
+      );
+    });
+
+    // Custom slider clamps value if max_common_airflow shrinks while panel is open
+    await vi.waitFor(() => {
+      expect(
+        (card.shadowRoot?.querySelector(".mv-preset-custom") as HTMLButtonElement | null)?.disabled,
+      ).toBe(false);
+    });
+    callService.mockClear();
+    (card.shadowRoot?.querySelector(".mv-preset-custom") as HTMLButtonElement | null)?.click();
+    await card.updateComplete;
+    const slider = card.shadowRoot?.querySelector(
+      ".mv-custom-panel mv-airflow-slider",
+    ) as HTMLElement;
+    slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 100 } }));
+    await card.updateComplete;
+    push({ ...partialPayload, max_common_airflow: 80, write_issue_unit_count: 1 });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-house-status-live")?.textContent).toContain(
+      "1 write issue(s)",
+    );
+    const applyBtn = card.shadowRoot?.querySelector(
+      ".mv-custom-actions .mv-btn-tonal",
+    ) as HTMLButtonElement;
+    expect(applyBtn.textContent).toContain("80 m³/h");
+    applyBtn.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith(
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 80, extract_airflow: 80 },
+        { device_id: ["dev_slave_2", "dev_slave_4"] },
+      );
+    });
+
+    // Intensive sequential partial failure stops on 2nd unit and reports 1st unit
+    push(makeHousePayload());
+    await card.updateComplete;
+    callService.mockReset();
+    callService.mockResolvedValueOnce(undefined);
+    callService.mockRejectedValueOnce(new Error("bus err"));
+    (card.shadowRoot?.querySelector(".mv-preset-intensive") as HTMLButtonElement | null)?.click();
+    await vi.waitFor(() => {
+      const errText = card.shadowRoot?.querySelector(".mv-error-box")?.textContent ?? "";
+      expect(errText).toContain("Bedroom failed (bus err). Already updated: Living.");
+    });
+    expect(callService).toHaveBeenCalledTimes(2);
+
+    // Total unit outage (available_unit_count === 0 while gateway_connected is true) disables all controls
+    push(
+      makeHousePayload({
+        gateway_connected: true,
+        available_unit_count: 0,
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Living", available: false }),
+          makeHouseUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    for (const btn of Array.from(
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-preset-btn") ?? [],
+    )) {
+      expect(btn.disabled).toBe(true);
+    }
+
+    // Single configured unit hides .mv-house-cv-link even when cross_ventilation_path is set
+    card.setConfig({ show_header: true, cross_ventilation_path: "cross-ventilation" });
+    push(
+      makeHousePayload({
+        configured_unit_count: 1,
+        available_unit_count: 1,
+        units: [makeHouseUnit({ key: "slave_2", name: "Living" })],
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-house-cv-link")).toBeNull();
+  });
+
+  it("supports callWS-only fallback watching, post-load WS error banner, and clean disconnect", async () => {
+    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
+    card.setConfig({ show_header: true });
+    let wsCalls = 0;
+    let shouldFail = false;
+    const payload = makeHousePayload({
+      alerts: [
+        {
+          code: "w1",
+          severity: "warning",
+          title: "Filter due",
+          detail: "Replace",
+          unit_key: "slave_2",
+          entity_id: "binary_sensor.living_filter",
+          navigation_path: null,
+        },
+      ],
+    });
+    const callWS = vi.fn(async () => {
+      wsCalls += 1;
+      if (shouldFail) throw new Error("refresh lost");
+      return payload;
+    });
+    const callService = vi.fn(async () => {});
+    const makeFallbackHass = (presetState: string, updated: string): HomeAssistant => ({
+      language: "en",
+      states: {
+        "select.slave_2_preset_mode": { state: presetState, last_updated: updated },
+        "switch.slave_2_intensive": { state: "off", last_updated: "t1" },
+        "binary_sensor.living_filter": { state: "on", last_updated: "t1" },
+      },
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+      callService: callService as unknown as HomeAssistant["callService"],
+    });
+
+    card.hass = makeFallbackHass("medium", "t1");
+    document.body.appendChild(card);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-house-kpis")).not.toBeNull();
+    });
+    const initialCalls = wsCalls;
+
+    // Updating a watched unit preset_mode entity triggers fallback refresh
+    card.hass = makeFallbackHass("low", "t2");
+    await vi.waitFor(() => {
+      expect(wsCalls).toBeGreaterThan(initialCalls);
+    });
+
+    // Post-action fallback refresh + post-load WS error banner (data remains visible!)
+    shouldFail = true;
+    const presetBtns = Array.from(
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-preset-btn") ?? [],
+    );
+    presetBtns.find((b) => b.textContent?.includes("Low"))?.click();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
+        "refresh lost",
+      );
+    });
+    expect(card.shadowRoot?.querySelector(".mv-house-kpis")).not.toBeNull();
+
+    // Disconnecting resets state cleanly
+    card.remove();
+    expect(card.isConnected).toBe(false);
+  });
+
+  it("disables cross-vent return when gateway is offline", async () => {
     const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
     card.setConfig({});
     const { hass } = makeHouseHass(

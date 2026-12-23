@@ -14,6 +14,11 @@ export const HOUSE_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
+  :host(:dir(rtl)) .mv-house-alert-action ha-icon[icon="mdi:chevron-right"],
+  :host(:dir(rtl)) .mv-house-cv-chevron {
+    transform: scaleX(-1);
+  }
+
   .mv-cross-banner {
     display: flex;
     align-items: center;
@@ -70,6 +75,11 @@ export const HOUSE_CARD_STYLES = css`
     gap: 6px;
     flex-shrink: 0;
     margin-inline-start: auto;
+  }
+
+  .mv-cross-banner-actions .mv-btn-tonal,
+  .mv-custom-actions .mv-btn-tonal {
+    font-variant-numeric: tabular-nums;
   }
 
   .mv-house-kpis {
@@ -141,11 +151,10 @@ export const HOUSE_CARD_STYLES = css`
   .mv-balance-center {
     display: block;
     position: absolute;
-    inset-inline-start: 50%;
+    inset-inline-start: calc(50% - 1px);
     top: 0;
     bottom: 0;
     width: 2px;
-    transform: translateX(-50%);
     background: var(--secondary-text-color);
     opacity: 0.55;
     z-index: 2;
@@ -202,8 +211,14 @@ export const HOUSE_CARD_STYLES = css`
   .mv-actions-head-left {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
+  }
+
+  .mv-house-status-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .mv-house-cv-link {
@@ -211,12 +226,13 @@ export const HOUSE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 4px 8px;
+    min-height: 32px;
+    padding: 6px 8px;
     margin-inline-end: -8px;
     border-radius: var(--mv-radius-s);
     border: none;
     background: transparent;
-    color: var(--primary-color, #03a9f4);
+    color: var(--primary-text-color);
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
@@ -226,13 +242,18 @@ export const HOUSE_CARD_STYLES = css`
     transition: background-color 0.15s ease;
   }
 
+  .mv-house-cv-link ha-icon:first-child {
+    color: var(--primary-color, #03a9f4);
+  }
+
   .mv-house-cv-link:hover {
     background: var(--mv-hover-bg);
   }
 
   .mv-house-cv-chevron {
     --mdc-icon-size: 16px;
-    opacity: 0.8;
+    color: var(--secondary-text-color);
+    opacity: 0.85;
   }
 
   .mv-presets-row {
@@ -292,8 +313,29 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--mv-intensive-color);
   }
 
+  .mv-preset-intensive.is-partial {
+    border-color: color-mix(in srgb, var(--mv-intensive-color) 55%, transparent);
+    border-style: dashed;
+    background: color-mix(in srgb, var(--mv-intensive-color) 10%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-preset-intensive.is-partial ha-icon {
+    color: var(--mv-intensive-color);
+  }
+
   .mv-preset-off {
     flex: 0 0 auto;
+  }
+
+  .mv-preset-off.is-active {
+    border-color: color-mix(in srgb, var(--secondary-text-color) 45%, transparent);
+    background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-preset-off.is-active ha-icon {
+    color: var(--secondary-text-color);
   }
 
   .mv-preset-off:hover:not(:disabled),
@@ -305,15 +347,6 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-preset-off:hover:not(:disabled) ha-icon,
   .mv-preset-off.is-confirming ha-icon {
-    color: var(--error-color, #e53935);
-  }
-
-  .mv-preset-off.is-active {
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 65%, transparent);
-    background: color-mix(in srgb, var(--error-color, #e53935) 16%, transparent);
-  }
-
-  .mv-preset-off.is-active ha-icon {
     color: var(--error-color, #e53935);
   }
 
@@ -362,7 +395,8 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .mv-balance-fill {
+    .mv-balance-fill,
+    .mv-house-cv-link {
       transition: none;
     }
   }

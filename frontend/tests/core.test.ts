@@ -342,6 +342,9 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(houseCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
       "Show card header",
     );
+    expect(houseCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
+      "room subview",
+    );
     expect(cvCtor.getConfigForm().computeLabel({ name: "default_airflow" })).toContain("m³/h");
     expect(hrvCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Unit key");
     expect(hrvCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(

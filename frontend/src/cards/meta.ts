@@ -129,6 +129,7 @@ export const CARD_METAS: readonly CardMeta[] = [
       schema: [
         { name: "show_header", selector: { boolean: {} } },
         { name: "cross_ventilation_path", selector: { text: {} } },
+        { name: "room_navigation_enabled", selector: { boolean: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
         _localizedLabel(
@@ -136,10 +137,12 @@ export const CARD_METAS: readonly CardMeta[] = [
           {
             show_header: "Show card header",
             cross_ventilation_path: "Cross-ventilation view path (optional)",
+            room_navigation_enabled: "Enable room subview links on alerts",
           },
           {
             show_header: "Kartenkopf anzeigen",
             cross_ventilation_path: "Pfad zur Querlüftungs-Ansicht (optional)",
+            room_navigation_enabled: "Raum-Detailansichts-Links bei Hinweisen aktivieren",
           },
         ),
     }),

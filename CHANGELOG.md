@@ -130,6 +130,28 @@
 
 ### Fixed
 
+- **Whole-house card bulk-command safety, write status, accessibility, and RTL polish:**
+  Filtered bulk quick-mode, intensive, and balanced-airflow targets to online
+  units, disabled whole-house controls when zero units are online, executed
+  bulk quick-mode and intensive writes sequentially with stop-on-error partial-
+  failure reporting, and reported actual targeted unit counts in busy badges,
+  All-Off confirmations, and honest sent-command toasts; prevented simultaneous
+  `All Off` and `Intensive` active highlights, ignored sensor-controlled units
+  idling at `0 m³/h` when computing `All Off`, required unanimous online units
+  before highlighting whole-house presets, and surfaced partial Intensive
+  overrides via the amber card stripe and `aria-pressed="mixed"` (targeting
+  only inactive units on activation); gated relative `room-*` alert links
+  behind opt-in `room_navigation_enabled: true` (set automatically on the
+  built-in Meltem dashboard) so standalone cards fall back cleanly to native
+  `hass-more-info`; surfaced aggregate pending-confirmation and write-issue
+  badges with tooltips; enforced `min=1` and sanitized/clamped values on the
+  Custom airflow slider while preserving input on failed writes; expanded
+  fallback entity watching with post-action refresh and post-load WS error
+  banners; hardened keyboard `Escape`/focus return on the All-Off confirmation
+  bar and Custom panel, added unique alert action labels, `<mv-tooltip>` hints,
+  non-button static KPI tiles, AA contrast and `32 px` height on the
+  Cross-vent link, calm resting styling on `All Off`, RTL balance-center and
+  chevron mirroring, and `tabular-nums` on live action buttons.
 - **Room card safety, accessibility, contrast, and layout polish:** Preserved
   unknown (`null`) airflow readings honestly as `—` instead of collapsing them
   to `0 m³/h` ("Off") and blocked split-mode writes whenever the opposite
