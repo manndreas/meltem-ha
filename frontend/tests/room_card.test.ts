@@ -808,7 +808,7 @@ describe("<meltem-room-card> component interactions", () => {
     card.remove();
   });
 
-  it("renders single-option sensor control as a toggle and puts compact split balance in status strip", async () => {
+  it("renders single-option sensor control as a toggle and integrates compact split balance & filter warning inline in KPIs", async () => {
     const callService = vi.fn(async () => {});
     const sub = makeSubHass(
       makeRoomPayload({
@@ -819,6 +819,11 @@ describe("<meltem-room-card> component interactions", () => {
         airflow_linked: false,
         supply_level: 30,
         extract_level: 35,
+        days_until_filter_change: 22,
+        entities: {
+          ...makeRoomPayload().entities,
+          airflow_balance: "sensor.living_balance",
+        },
       }),
       callService,
     );
@@ -830,7 +835,17 @@ describe("<meltem-room-card> component interactions", () => {
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-sensor-toggle")).not.toBeNull();
     });
-    expect(card.shadowRoot?.querySelector(".mv-status-strip")?.textContent).toContain("Balance");
+    // Compact split keeps top aligned (no extra Balance status-strip or separate filter footer)
+    expect(card.shadowRoot?.querySelector(".mv-status-strip")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-card-footer")).toBeNull();
+    const kpiText = card.shadowRoot?.querySelector(".mv-metrics-grid")?.textContent ?? "";
+    expect(kpiText).toContain("Balance");
+    expect(kpiText).toContain("−5");
+    expect(kpiText).toContain("Filter: 22 d");
+    expect(
+      card.shadowRoot?.querySelector(".mv-metrics-grid .mv-metric-item.is-warn"),
+    ).not.toBeNull();
+    expect(card.shadowRoot?.querySelectorAll(".mv-split-slider").length).toBe(2);
     expect(card.shadowRoot?.querySelector(".mv-room-profile")).toBeNull();
     // Clicking active Humidity toggle returns unit to inactive (manual)
     (card.shadowRoot?.querySelector(".mv-sensor-toggle") as HTMLButtonElement | null)?.click();

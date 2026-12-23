@@ -514,6 +514,8 @@ class TestSubscriptionsAndWebSockets:
         empty_house = build_house_overview_response(hass, language="de")
         assert empty_house["found"] is False
         assert empty_house["language"] == "de"
+        assert empty_house["outdoor_air_temperature"] is None
+        assert empty_house["outdoor_temperature_entity_id"] is None
         empty_room = build_room_overview_response(hass, unit="slave_2")
         assert empty_room["found"] is False
         assert empty_room["supports_hrv"] is False
@@ -535,6 +537,7 @@ class TestSubscriptionsAndWebSockets:
         living_state = RoomState(
             supply_air_flow=40,
             extract_air_flow=40,
+            outdoor_air_temperature=7.4,
             operation_mode="manual",
             preset_mode="medium",
             intensive_active=False,
@@ -543,7 +546,7 @@ class TestSubscriptionsAndWebSockets:
             filter_change_due=True,
             days_until_filter_change=0,
         )
-        for group in ("flow", "flow_control", "intensive", "status", "filter"):
+        for group in ("flow", "flow_control", "intensive", "status", "filter", "temperature"):
             living_state = living_state.with_read_health(group, fresh)
 
         rooms = [
@@ -574,6 +577,10 @@ class TestSubscriptionsAndWebSockets:
         assert house["configured_unit_count"] == 3
         assert house["totals_complete"] is False
         assert len(house["unknown_units"]) == 2
+        assert house["outdoor_air_temperature"] == 7.4
+        assert house["outdoor_temperature_entity_id"] == resolve_unit_entity_ids(
+            hass, _entry.entry_id, "slave_2"
+        ).get("outdoor_air_temperature")
         codes = {a["code"] for a in house["alerts"]}
         assert {"gateway_offline", "unit_offline", "unit_error", "unit_frost", "unit_filter"} <= (
             codes
@@ -614,6 +621,8 @@ class TestSubscriptionsAndWebSockets:
         assert single_house["gateway_connected"] is True
         assert single_house["totals_complete"] is True
         assert single_house["total_airflow_balance"] == 0
+        assert single_house["outdoor_air_temperature"] is None
+        assert single_house["outdoor_temperature_entity_id"] is None
         assert build_room_overview_response(hass)["unit_key"] == "slave_5"
         with patch.object(coord, "unit_display_name", return_value="Renamed Office"):
             assert build_room_overview_response(hass, unit="renamed office")["unit_key"] == (

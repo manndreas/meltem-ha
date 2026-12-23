@@ -63,10 +63,11 @@ active Home Assistant language):
 ### `custom:meltem-room-card`
 
 Controls a single Meltem unit in native `m³/h` (`0..97` for `M-WRG-S`, `0..100`
-for `M-WRG-II`) with coupled or split supply/extract sliders using atomic
-`meltem_ventilation.set_airflow` writes, quick modes, intensive ventilation,
-capability-gated sensor control (`-F`, `-FC`, `O/VOC-AUL`), honest write
-confirmation feedback, alerts, and clickable climate/air-quality chips.
+for `M-WRG-II`) with coupled or unified compact inline split supply/extract
+sliders using atomic `meltem_ventilation.set_airflow` writes, quick modes,
+intensive ventilation, capability-gated sensor control (`-F`, `-FC`,
+`O/VOC-AUL`), honest write confirmation feedback, alerts, and clickable
+climate/air-quality chips.
 
 ```yaml
 type: custom:meltem-room-card
@@ -80,16 +81,19 @@ navigation_path: room-slave-2 # optional link to a room detail subview
 
 ### `custom:meltem-house-control-card`
 
-Provides the whole-house ventilation overview: total supply/extract flows, a
-centered balance gauge, optional thermal recovery/loss chips (when enabled),
+Provides a compact whole-house ventilation command bar (2-zone side-by-side
+layout on desktop, stacked on mobile): a unified supply/extract/balance strip
+with house capacity utilization bars and a centered bidirectional balance
+gauge, a capability-gated outdoor temperature chip in the header (in-memory,
+zero extra Modbus reads), optional thermal recovery/loss chips (when enabled),
 an active cross-ventilation banner with one-tap return to balanced airflow,
 collapsible house alerts (opening native `more-info` dialogs on standalone
 dashboards, or jumping to room subviews when `room_navigation_enabled: true`),
 aggregate pending/write-issue confirmation badges, and whole-house Meltem quick
 presets (**Low**, **Medium**, **High** applying each online unit's configured
 Meltem quick mode sequentially), whole-house **Intensive** override (with
-partial-state support), **Custom `m³/h`** (`1–max`), and **All Off** with
-inline confirmation.
+partial-state support), a full-width expandable **Custom `m³/h`** (`1–max`)
+slider, and **All Off** with inline confirmation.
 
 ```yaml
 type: custom:meltem-house-control-card

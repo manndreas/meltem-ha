@@ -5,6 +5,26 @@
 import { css } from "lit";
 
 export const HOUSE_CARD_STYLES = css`
+  :host {
+    --mv-house-extract-accent: color-mix(
+      in srgb,
+      var(--mv-extract-color, #f57c00) 84%,
+      var(--primary-text-color, #1f2933)
+    );
+  }
+
+  ha-card {
+    container-name: mv-house-card;
+  }
+
+  .mv-house-header-end {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-inline-start: auto;
+  }
+
   .mv-house-alerts-toggle {
     align-self: flex-start;
   }
@@ -82,70 +102,195 @@ export const HOUSE_CARD_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
-  .mv-house-kpis {
-    --mv-kpi-cols: 3;
-  }
-
-  .mv-house-kpis .mv-kpi-tile {
-    padding: 10px 12px;
-    gap: 5px;
-    justify-content: flex-start;
-  }
-
-  .mv-house-kpis .mv-kpi-val {
-    font-size: var(--mv-font-xl);
-    font-weight: 700;
-    line-height: 1.15;
-    letter-spacing: -0.01em;
-  }
-
-  .mv-kpi-val-row {
+  /* ── Main Interactive Body (Telemetry + Controls + Full-Width Drawers) ─── */
+  .mv-house-body {
     display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 2px 8px;
+    flex-direction: column;
+    gap: 10px;
   }
 
-  .mv-kpi-head {
+  .mv-house-main {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  /* ── Unified Airflow & Balance Strip ────────────────────────────────────── */
+  .mv-house-kpis {
+    container-type: inline-size;
+    container-name: mv-house-kpis;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr);
+    min-width: 0;
+    border-radius: var(--mv-radius-m);
+    border: 1px solid var(--mv-divider);
+    background: var(--mv-surface-subtle);
+    overflow: visible;
+  }
+
+  .mv-flow-cell {
+    appearance: none;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: stretch;
+    gap: 5px;
+    min-width: 0;
+    margin: 0;
+    padding: 9px 11px;
+    border: none;
+    border-inline-start: 1px solid var(--mv-divider);
+    background: transparent;
+    color: var(--primary-text-color);
+    font-family: inherit;
+    font-size: var(--mv-font-xs);
+    line-height: 1.25;
+    text-align: start;
+    overflow: visible;
+    transition: background-color 0.15s ease;
+  }
+
+  .mv-flow-cell:first-child {
+    border-inline-start: none;
+    border-start-start-radius: calc(var(--mv-radius-m) - 1px);
+    border-end-start-radius: calc(var(--mv-radius-m) - 1px);
+  }
+
+  .mv-balance-cell {
+    border-start-end-radius: calc(var(--mv-radius-m) - 1px);
+    border-end-end-radius: calc(var(--mv-radius-m) - 1px);
+  }
+
+  button.mv-flow-cell {
+    cursor: pointer;
+  }
+
+  button.mv-flow-cell:hover:not(:disabled) {
+    background: var(--mv-hover-bg);
+  }
+
+  button.mv-flow-cell:focus-visible {
+    position: relative;
+    z-index: 2;
+    outline: var(--mv-focus-ring);
+    outline-offset: -2px;
+  }
+
+  .mv-flow-head {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    min-width: 0;
+    padding-top: 2px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    color: var(--secondary-text-color);
-    --mdc-icon-size: 15px;
+    line-height: 1.25;
+    color: var(--mv-subtle-muted);
+    --mdc-icon-size: 14px;
   }
 
-  .mv-kpi-head.is-supply ha-icon {
+  .mv-flow-head ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    line-height: 1;
+    transform: translateY(-1px);
+    flex-shrink: 0;
+  }
+
+  .mv-flow-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mv-flow-head.is-supply ha-icon {
     color: var(--mv-supply-color);
   }
 
-  .mv-kpi-head.is-extract ha-icon {
-    color: var(--mv-extract-color);
+  .mv-flow-head.is-extract ha-icon {
+    color: var(--mv-house-extract-accent);
   }
 
-  .mv-kpi-head.is-balance ha-icon {
+  .mv-flow-head.is-balance ha-icon {
     color: var(--mv-primary-accent);
   }
 
-  .mv-kpi-sub {
+  .mv-flow-val-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    min-width: 0;
+  }
+
+  .mv-flow-num-group {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .mv-flow-num {
+    font-size: 1.28rem;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mv-flow-num.is-muted {
+    color: var(--mv-subtle-muted);
+  }
+
+  .mv-flow-unit {
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    font-weight: 600;
+    line-height: 1.15;
+    color: var(--mv-subtle-muted);
   }
 
-  .mv-balance-tile {
-    gap: 5px;
+  .mv-flow-meta {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--mv-subtle-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
+  .mv-flow-track,
   .mv-balance-track {
     display: block;
     position: relative;
     width: 100%;
-    height: 7px;
+    height: 5px;
     margin-top: 2px;
     border-radius: var(--mv-radius-pill);
-    background: color-mix(in srgb, var(--mv-divider) 65%, transparent);
+    background: color-mix(in srgb, var(--mv-divider) 78%, transparent);
     overflow: hidden;
+  }
+
+  .mv-flow-fill {
+    display: block;
+    height: 100%;
+    border-radius: var(--mv-radius-pill);
+    transition: width 0.2s ease;
+  }
+
+  .mv-flow-fill.is-supply {
+    background: var(--mv-supply-color);
+  }
+
+  .mv-flow-fill.is-extract {
+    background: var(--mv-house-extract-accent);
   }
 
   .mv-balance-center {
@@ -155,8 +300,8 @@ export const HOUSE_CARD_STYLES = css`
     top: 0;
     bottom: 0;
     width: 2px;
-    background: var(--secondary-text-color);
-    opacity: 0.55;
+    background: var(--mv-subtle-muted);
+    opacity: 0.7;
     z-index: 2;
   }
 
@@ -174,13 +319,14 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-balance-fill.dir-negative {
-    background: var(--mv-extract-color);
+    background: var(--mv-house-extract-accent);
   }
 
   .mv-incomplete-wrap {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    margin-top: auto;
   }
 
   .mv-thermal-row {
@@ -189,10 +335,13 @@ export const HOUSE_CARD_STYLES = css`
     gap: 6px;
   }
 
+  /* ── Whole-House Controls ───────────────────────────────────────────────── */
   .mv-actions-block {
     display: flex;
     flex-direction: column;
+    justify-content: center;
     gap: 8px;
+    min-width: 0;
     padding-top: 8px;
     border-top: 1px solid var(--mv-divider);
   }
@@ -226,8 +375,9 @@ export const HOUSE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 32px;
-    padding: 6px 8px;
+    min-height: 28px;
+    padding: 4px 8px;
+    margin-block: -4px;
     margin-inline-end: -8px;
     border-radius: var(--mv-radius-s);
     border: none;
@@ -259,22 +409,13 @@ export const HOUSE_CARD_STYLES = css`
   .mv-presets-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .mv-presets-primary {
-    display: flex;
-    align-items: center;
-    flex: 1 1 260px;
     flex-wrap: wrap;
     gap: 8px;
   }
 
   .mv-house-presets-seg .mv-seg-btn {
     min-height: 30px;
-    padding-inline: 12px;
+    padding-inline: 11px;
   }
 
   .mv-house-presets-seg .mv-seg-btn.is-active ha-icon {
@@ -284,7 +425,7 @@ export const HOUSE_CARD_STYLES = css`
   .mv-preset-btn:not(.mv-seg-btn) {
     flex: 0 0 auto;
     min-height: 36px;
-    padding-inline: 13px;
+    padding-inline: 12px;
   }
 
   .mv-preset-btn:not(.mv-seg-btn).is-active {
@@ -326,6 +467,7 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-preset-off {
     flex: 0 0 auto;
+    margin-inline-start: auto;
   }
 
   .mv-preset-off.is-active {
@@ -367,17 +509,65 @@ export const HOUSE_CARD_STYLES = css`
     flex-wrap: wrap;
   }
 
-  @container (max-width: 480px) {
+  /* ── Desktop 2-Zone Command Bar Split ───────────────────────────────────── */
+  @container mv-house-card (min-width: 860px) {
+    .mv-house-main {
+      display: grid;
+      grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    .mv-actions-block {
+      container-type: inline-size;
+      container-name: mv-house-actions;
+      padding-top: 0;
+      border-top: none;
+      padding-inline-start: 16px;
+      border-inline-start: 1px solid var(--mv-divider);
+      justify-content: space-between;
+      padding-block: 2px;
+    }
+  }
+
+  @container mv-house-card (min-width: 1160px) {
+    .mv-house-main {
+      grid-template-columns: minmax(0, 520px) minmax(0, 1fr);
+    }
+  }
+
+  /* ── Nested Strip Compact Density (narrow split-edge column) ────────────── */
+  @container mv-house-kpis (max-width: 430px) {
+    .mv-flow-cell {
+      padding: 8px 9px;
+    }
+
+    .mv-flow-num {
+      font-size: 1.18rem;
+    }
+  }
+
+  /* ── Narrow / Mobile / 1-Column Layout ──────────────────────────────────── */
+  @container mv-house-card (max-width: 480px) {
     .mv-house-kpis {
-      --mv-kpi-cols: 2;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .mv-balance-tile {
+    .mv-flow-cell:first-child {
+      border-end-start-radius: 0;
+    }
+
+    .mv-flow-cell:nth-child(2) {
+      border-start-end-radius: calc(var(--mv-radius-m) - 1px);
+    }
+
+    .mv-balance-cell {
       grid-column: 1 / -1;
-    }
-
-    .mv-presets-primary {
-      display: contents;
+      border-inline-start: none;
+      border-top: 1px solid var(--mv-divider);
+      border-start-end-radius: 0;
+      border-end-start-radius: calc(var(--mv-radius-m) - 1px);
+      border-end-end-radius: calc(var(--mv-radius-m) - 1px);
     }
 
     .mv-house-presets-seg {
@@ -388,13 +578,11 @@ export const HOUSE_CARD_STYLES = css`
     .mv-house-presets-seg .mv-seg-btn {
       flex: 1 1 0;
     }
-
-    .mv-preset-off {
-      margin-inline-start: auto;
-    }
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .mv-flow-cell,
+    .mv-flow-fill,
     .mv-balance-fill,
     .mv-house-cv-link {
       transition: none;

@@ -6,6 +6,7 @@ import {
   collectPresetModeTargets,
   computeActiveHousePreset,
   computeBalanceGauge,
+  computeHouseAirflowCapacity,
   computeHouseCardTone,
   computeHouseIntensiveState,
   computeHouseStatusPill,
@@ -76,6 +77,8 @@ function makeHousePayload(overrides: Partial<HouseOverviewPayload> = {}): HouseO
     total_airflow_balance: 0,
     totals_complete: true,
     unknown_units: [],
+    outdoor_air_temperature: 7.4,
+    outdoor_temperature_entity_id: "sensor.living_outdoor_temp",
     heat_recovery_power_w: null,
     heat_recovery_energy_kwh: null,
     heat_loss_power_w: null,
@@ -488,6 +491,7 @@ describe("house-logic pure helpers", () => {
       known: true,
       direction: "balanced",
       fillWidthPct: 0,
+      deltaValue: "0",
     });
     expect(
       computeBalanceGauge(
@@ -499,7 +503,12 @@ describe("house-logic pure helpers", () => {
         enHouse,
         enCommon,
       ),
-    ).toMatchObject({ direction: "positive", fillStartPct: 50, deltaText: "+30 m³/h" });
+    ).toMatchObject({
+      direction: "positive",
+      fillStartPct: 50,
+      deltaValue: "+30",
+      deltaText: "+30 m³/h",
+    });
     expect(
       computeBalanceGauge(
         makeHousePayload({
@@ -510,14 +519,70 @@ describe("house-logic pure helpers", () => {
         enHouse,
         enCommon,
       ),
-    ).toMatchObject({ direction: "negative", deltaText: "−30 m³/h" });
+    ).toMatchObject({ direction: "negative", deltaValue: "−30", deltaText: "−30 m³/h" });
     expect(
       computeBalanceGauge(
         makeHousePayload({ totals_complete: false, total_airflow_balance: null }),
         enHouse,
         enCommon,
       ),
-    ).toMatchObject({ known: false, deltaText: "Incomplete" });
+    ).toMatchObject({ known: false, deltaValue: "Incomplete", deltaText: "Incomplete" });
+
+    // Capacity utilization across mixed unit max_airflows, stopped fans, tiny non-zero flows, and incomplete states
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({
+          total_supply_air_flow: 95,
+          total_extract_air_flow: 100,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", slave: 2, max_airflow: 100 }),
+            makeHouseUnit({ key: "slave_3", name: "Bedroom", slave: 3, max_airflow: 100 }),
+            makeHouseUnit({ key: "slave_4", name: "Bath", slave: 4, max_airflow: 97 }),
+          ],
+        }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 297,
+      supplyPct: 32,
+      extractPct: 34,
+      supplyFillPct: 32,
+      extractFillPct: 34,
+    });
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({ total_supply_air_flow: 0, total_extract_air_flow: 2 }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 300,
+      supplyPct: 0,
+      extractPct: 1,
+      supplyFillPct: 0,
+      extractFillPct: 3,
+    });
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({
+          totals_complete: false,
+          total_supply_air_flow: null,
+          total_extract_air_flow: null,
+        }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 300,
+      supplyPct: null,
+      extractPct: null,
+      supplyFillPct: 0,
+      extractFillPct: 0,
+    });
+    expect(
+      computeHouseAirflowCapacity(makeHousePayload({ units: [], total_supply_air_flow: 0 })),
+    ).toEqual({
+      maxTotalAirflow: 0,
+      supplyPct: null,
+      extractPct: null,
+      supplyFillPct: 0,
+      extractFillPct: 0,
+    });
 
     expect(defaultHouseCustomAirflow(makeHousePayload())).toBe(35);
     expect(
@@ -653,7 +718,10 @@ describe("<meltem-house-control-card> component interactions", () => {
       card.shadowRoot?.querySelectorAll(".mv-house-kpis button") ?? [],
     ) as HTMLButtonElement[];
     for (const btn of kpiBtns) btn.click();
-    (card.shadowRoot?.querySelector(".mv-card-header button") as HTMLButtonElement | null)?.click();
+    const headerBtns = Array.from(
+      card.shadowRoot?.querySelectorAll(".mv-card-header button") ?? [],
+    ) as HTMLButtonElement[];
+    for (const btn of headerBtns) btn.click();
     const thermalBtns = Array.from(
       card.shadowRoot?.querySelectorAll(".mv-thermal-row button") ?? [],
     ) as HTMLButtonElement[];
@@ -663,6 +731,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     expect(moreInfos).toContain("sensor.meltem_total_supply");
     expect(moreInfos).toContain("sensor.meltem_total_extract");
     expect(moreInfos).toContain("sensor.meltem_total_delta");
+    expect(moreInfos).toContain("sensor.living_outdoor_temp");
     expect(moreInfos).toContain("binary_sensor.meltem_gw_conn");
     expect(moreInfos).toContain("binary_sensor.living");
 
@@ -841,17 +910,54 @@ describe("<meltem-house-control-card> component interactions", () => {
     await settle();
     expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
 
-    // Non-entity gateway renders static <div> KPI tiles (no disabled <button>) and non-clickable thermal chips
+    // Non-entity gateway renders static <div> flow cells (no disabled <button>), non-clickable outdoor chip & thermal chips
     push(
       makeHousePayload({
         gateway_entities: {},
+        outdoor_air_temperature: 7.4,
+        outdoor_temperature_entity_id: null,
         heat_recovery_power_w: 220,
       }),
     );
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll(".mv-house-kpis button").length).toBe(0);
-    expect(card.shadowRoot?.querySelectorAll(".mv-house-kpis div.mv-kpi-tile").length).toBe(3);
+    expect(card.shadowRoot?.querySelectorAll(".mv-house-kpis div.mv-flow-cell").length).toBe(3);
+    expect(
+      card.shadowRoot?.querySelector(".mv-house-header-end span.mv-chip")?.textContent,
+    ).toContain("Outdoor 7.4");
     expect(card.shadowRoot?.querySelector(".mv-thermal-row span.mv-chip")).not.toBeNull();
+
+    // Outdoor temperature chip opens more-info when backed by an entity and hides when null
+    const outdoorMoreInfo: string[] = [];
+    const onOutdoorInfo = (ev: Event) => {
+      outdoorMoreInfo.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
+    };
+    card.addEventListener("hass-more-info", onOutdoorInfo);
+    push(
+      makeHousePayload({
+        outdoor_air_temperature: 7.4,
+        outdoor_temperature_entity_id: "sensor.living_outdoor_temp",
+      }),
+    );
+    await card.updateComplete;
+    const outdoorBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".mv-house-header-end button.mv-chip",
+    );
+    expect(outdoorBtn?.textContent).toContain("Outdoor 7.4");
+    outdoorBtn?.click();
+    expect(outdoorMoreInfo).toEqual(["sensor.living_outdoor_temp"]);
+    card.removeEventListener("hass-more-info", onOutdoorInfo);
+
+    push(
+      makeHousePayload({
+        outdoor_air_temperature: null,
+        outdoor_temperature_entity_id: null,
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-house-header-end")?.textContent).not.toContain(
+      "Outdoor",
+    );
 
     // show_header=false and cross_ventilation_path navigation
     card.setConfig({ show_header: false });
@@ -880,6 +986,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     push(
       makeHousePayload({
         language: "de",
+        outdoor_air_temperature: 7.4,
         totals_complete: false,
         total_supply_air_flow: null,
         total_extract_air_flow: null,
@@ -889,6 +996,9 @@ describe("<meltem-house-control-card> component interactions", () => {
     );
     await card.updateComplete;
     expect(card.shadowRoot?.textContent).toContain("Unvollständig");
+    expect(card.shadowRoot?.querySelector(".mv-house-header-end")?.textContent).toContain(
+      "Außen 7,4",
+    );
     (
       card.shadowRoot?.querySelector(
         ".mv-incomplete-wrap button.mv-chip",

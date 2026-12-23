@@ -747,6 +747,8 @@ def build_house_overview_response(
             "total_airflow_balance": None,
             "totals_complete": False,
             "unknown_units": [],
+            "outdoor_air_temperature": None,
+            "outdoor_temperature_entity_id": None,
             "heat_recovery_power_w": None,
             "heat_recovery_energy_kwh": None,
             "heat_loss_power_w": None,
@@ -778,6 +780,8 @@ def build_house_overview_response(
     supply_total = 0
     extract_total = 0
     unknown_units: list[str] = []
+    outdoor_temps: list[float] = []
+    outdoor_temp_entity_id: str | None = None
     available_count = 0
     pending_unit_count = 0
     write_issue_unit_count = 0
@@ -801,6 +805,7 @@ def build_house_overview_response(
 
         status_ok = available and coordinator.read_group_available(room.key, "status")
         filter_ok = available and coordinator.read_group_available(room.key, "filter")
+        temp_ok = available and coordinator.read_group_available(room.key, "temperature")
         operation_mode, preset_mode, intensive_active = _resolved_live_mode(
             coordinator,
             room.key,
@@ -820,6 +825,14 @@ def build_house_overview_response(
         room_entities = resolve_unit_entity_ids(
             hass, coordinator.entry_id, room.key, entries=entry_entities
         )
+        if (
+            temp_ok
+            and room.profile in HUMIDITY_PROFILES
+            and state.outdoor_air_temperature is not None
+        ):
+            outdoor_temps.append(state.outdoor_air_temperature)
+            if outdoor_temp_entity_id is None:
+                outdoor_temp_entity_id = room_entities.get("outdoor_air_temperature")
         nav_path = room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave)
         units.append(
             {
@@ -853,6 +866,7 @@ def build_house_overview_response(
 
     totals_complete = bool(units) and not unknown_units
     max_common = min((unit["max_airflow"] for unit in units), default=100)
+    avg_outdoor_temp = round(sum(outdoor_temps) / len(outdoor_temps), 1) if outdoor_temps else None
     return {
         "found": True,
         "language": lang,
@@ -870,6 +884,10 @@ def build_house_overview_response(
         "total_airflow_balance": supply_total - extract_total if totals_complete else None,
         "totals_complete": totals_complete,
         "unknown_units": unknown_units,
+        "outdoor_air_temperature": avg_outdoor_temp,
+        "outdoor_temperature_entity_id": outdoor_temp_entity_id
+        if avg_outdoor_temp is not None
+        else None,
         "heat_recovery_power_w": _optional_house_thermal_power(
             hass, coordinator, gw_entities, "gateway_heat_recovery_power", is_loss=False
         ),
