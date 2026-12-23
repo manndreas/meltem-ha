@@ -221,6 +221,7 @@
     "state_stopped": "Fans stopped",
     "frost_active": "Frost protection active — supply airflow reduced or paused.",
     "kpi_temp_gain": "Temp. gain (ΔT)",
+    "kpi_temp_cooling": "Cooling (ΔT)",
     "kpi_dehumidify": "Dehumidification",
     "dehumidify_yes": "Possible",
     "dehumidify_no": "Not possible",
@@ -233,6 +234,7 @@
     "status_fans_stopped": "Efficiency is unavailable while supply or extract fan is stopped.",
     "status_spread_small": "Indoor–outdoor temperature spread is below 2 °C for a reliable efficiency ratio.",
     "status_missing": "Waiting for fresh temperature and airflow readings.",
+    "status_unavailable": "Unit is currently unavailable.",
     "aria_schematic": "Heat exchanger schematic: outdoor {outdoor} to supply {supply}, extract {extract} to exhaust {exhaust}, heat recovery {hrv}."
   },
   "climate_chart_card": {

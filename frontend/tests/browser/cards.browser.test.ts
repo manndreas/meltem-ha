@@ -591,23 +591,115 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-heat-recovery-card SVG schematic fits cleanly at 360px, 760px & 1280px in Light and Dark", async () => {
-    for (const [width, dark] of [
-      [360, false],
-      [360, true],
-      [760, false],
-      [1280, false],
-    ] as const) {
-      await page.viewport(width, 960);
-      applyTheme(dark);
+  it("meltem-heat-recovery-card SVG schematic fits cleanly at 360px, 440px, 460px, 760px & 1280px in Light, Dark, and RTL", async () => {
+    const sampleHrvRoom: RoomOverviewPayload = {
+      ...SAMPLE_ROOM,
+      entities: {
+        ...SAMPLE_ROOM.entities,
+        outdoor_air_temperature: "sensor.living_outdoor",
+        supply_air_temperature: "sensor.living_supply_temp",
+        exhaust_temperature: "sensor.living_exhaust_temp",
+        heat_recovery_efficiency: "sensor.living_hrv",
+        dehumidification_possible: "binary_sensor.living_dehum",
+      },
+    };
+    const scenarios = [
+      {
+        width: 360,
+        hostWidth: 344,
+        dark: false,
+        rtl: false,
+        expectNarrow: true,
+        payload: sampleHrvRoom,
+      },
+      {
+        width: 360,
+        hostWidth: 344,
+        dark: true,
+        rtl: false,
+        expectNarrow: true,
+        payload: sampleHrvRoom,
+      },
+      // HRV-1 dead-zone test: 440px host width -> ha-card content box ~408px <= 420px -> narrow SVG + 2-col grid.
+      {
+        width: 460,
+        hostWidth: 440,
+        dark: false,
+        rtl: false,
+        expectNarrow: true,
+        payload: sampleHrvRoom,
+      },
+      // Just above 420px content box: 460px host -> ~428px content box -> wide SVG + 3-col grid.
+      {
+        width: 480,
+        hostWidth: 460,
+        dark: false,
+        rtl: false,
+        expectNarrow: false,
+        payload: sampleHrvRoom,
+      },
+      // HRV-4 RTL mirroring test (wide + narrow)
+      {
+        width: 760,
+        hostWidth: 744,
+        dark: false,
+        rtl: true,
+        expectNarrow: false,
+        payload: sampleHrvRoom,
+      },
+      {
+        width: 360,
+        hostWidth: 344,
+        dark: false,
+        rtl: true,
+        expectNarrow: true,
+        payload: sampleHrvRoom,
+      },
+      // HRV-9 narrow 2-column KPI & wide 4-KPI layout with German "Nicht möglich" + "+10,5 g/m³"
+      {
+        width: 400,
+        hostWidth: 384,
+        dark: false,
+        rtl: false,
+        expectNarrow: true,
+        payload: {
+          ...sampleHrvRoom,
+          dehumidification_possible: false,
+          absolute_humidity_supply_air: 18.2,
+          absolute_humidity_extract_air: 7.7,
+        },
+      },
+      {
+        width: 1280,
+        hostWidth: 1264,
+        dark: false,
+        rtl: false,
+        expectNarrow: false,
+        payload: {
+          ...sampleHrvRoom,
+          dehumidification_possible: false,
+          absolute_humidity_supply_air: 18.2,
+          absolute_humidity_extract_air: 7.7,
+          heat_recovery_power_w: 240,
+          heat_recovery_energy_kwh: 18.4,
+          heat_loss_power_w: 65,
+          heat_loss_energy_kwh: 4.2,
+        },
+      },
+    ];
+
+    for (const sc of scenarios) {
+      await page.viewport(sc.width, 960);
+      applyTheme(sc.dark);
       const wrap = document.createElement("div");
-      wrap.style.width = `${width - 16}px`;
+      wrap.style.width = `${sc.hostWidth}px`;
       wrap.style.margin = "8px";
+      if (sc.rtl) wrap.dir = "rtl";
       const card = document.createElement("mv-browser-hrv-card") as MeltemHeatRecoveryCard;
       card.setConfig({ unit: "slave_2", show_header: true });
       card.hass = {
         language: "de",
-        callWS: vi.fn(async () => SAMPLE_ROOM) as unknown as HomeAssistant["callWS"],
+        callWS: vi.fn(async () => sc.payload) as unknown as HomeAssistant["callWS"],
       };
       wrap.appendChild(card);
       document.body.appendChild(wrap);
@@ -615,12 +707,40 @@ describe("Meltem custom cards in real Chromium", () => {
       await vi.waitFor(() => {
         expect(card.shadowRoot?.querySelector(".mv-hrv-svg")).not.toBeNull();
       });
+      // Wait for ResizeObserver / layout sync
+      await vi.waitFor(() => {
+        const svgEl = card.shadowRoot?.querySelector(".mv-hrv-svg");
+        expect(svgEl?.classList.contains("is-narrow")).toBe(sc.expectNarrow);
+      });
       await card.updateComplete;
 
       const svg = card.shadowRoot?.querySelector(".mv-hrv-svg") as SVGElement;
       const rect = svg.getBoundingClientRect();
       expect(rect.width).toBeGreaterThan(80);
       expect(rect.height).toBeGreaterThan(40);
+      expect(svg.getAttribute("viewBox")).toBe(sc.expectNarrow ? "0 0 260 96" : "0 0 180 132");
+
+      // HRV-1: Verify SVG orientation matches active CSS Grid column count (2 cols narrow vs 3 cols wide).
+      const schematic = card.shadowRoot?.querySelector(".mv-hrv-schematic") as HTMLElement;
+      const gridCols = getComputedStyle(schematic).gridTemplateColumns.trim().split(/\s+/);
+      expect(gridCols).toHaveLength(sc.expectNarrow ? 2 : 3);
+
+      // HRV-4: Verify horizontal mirroring in RTL so paths connect to flipped grid columns.
+      if (sc.rtl) {
+        expect(getComputedStyle(svg).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+      } else {
+        expect(getComputedStyle(svg).transform).toBe("none");
+      }
+
+      // HRV-3: Dehumidification KPI tile is a full-tile button meeting >= 24px WCAG 2.5.8 target height.
+      const dehumBtn = card.shadowRoot?.querySelector(
+        ".mv-hrv-kpi-tile-wrap > button.mv-kpi-tile",
+      ) as HTMLElement | null;
+      expect(dehumBtn).not.toBeNull();
+      if (dehumBtn) {
+        expect(dehumBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(40);
+      }
+
       const flowPaths = Array.from(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow") ?? []);
       expect(flowPaths.length).toBe(2);
       for (const pathEl of flowPaths) {

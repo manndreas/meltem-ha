@@ -4,7 +4,7 @@
 
 import type { CommonUiI18nKey, HrvCardI18nKey } from "../../generated/card_i18n.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
-import { formatDecimal } from "../../shared/format.ts";
+import { formatDecimal, formatPercent, formatSignedDecimal } from "../../shared/format.ts";
 import type { CardTone, ChipTone } from "../shared.ts";
 
 export interface HrvCardConfig {
@@ -22,7 +22,15 @@ export type HrvFlowMode =
 export type HrvLabels = Readonly<Record<HrvCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
-/** Effective live supply/extract airflows used by the schematic (measured preferred). */
+const _FLOW_DURATION_BUCKETS_S = [2.8, 2.3, 1.8, 1.3, 0.8] as const;
+
+/**
+ * Effective live supply/extract airflows used by the schematic.
+ *
+ * Uses target levels only while a Modbus write is `pending` (matching backend
+ * `_unit_live_flows`); otherwise relies strictly on fresh measured readings so
+ * stale/missing `flow` telemetry renders honestly as unavailable/idle.
+ */
 export function schematicAirflows(data: RoomOverviewPayload): {
   supply: number | null;
   extract: number | null;
@@ -30,9 +38,15 @@ export function schematicAirflows(data: RoomOverviewPayload): {
   if (!data.available) {
     return { supply: null, extract: null };
   }
+  if (data.level_source === "pending") {
+    return {
+      supply: data.supply_level ?? data.supply_measured,
+      extract: data.extract_level ?? data.extract_measured,
+    };
+  }
   return {
-    supply: data.supply_measured ?? data.supply_level,
-    extract: data.extract_measured ?? data.extract_level,
+    supply: data.supply_measured,
+    extract: data.extract_measured,
   };
 }
 
@@ -81,9 +95,11 @@ export function hrvFlowModeBadge(
 }
 
 /**
- * Compute flow animation duration in seconds proportional to airflow.
+ * Compute quantized flow animation duration in seconds proportional to airflow.
  *
- * Returns `null` when flow is unknown or zero (stopped duct stays static).
+ * Quantizes into 5 speed buckets so minor sensor-control fluctuations do not
+ * trigger jarring CSS animation phase jumps. Returns `null` when flow is
+ * unknown or zero (stopped duct stays static).
  */
 export function flowAnimationDurationSeconds(
   flow: number | null,
@@ -91,11 +107,15 @@ export function flowAnimationDurationSeconds(
 ): number | null {
   if (flow === null || !Number.isFinite(flow) || flow <= 0) return null;
   const cap = Number.isFinite(maxAirflow) && maxAirflow > 0 ? maxAirflow : 100;
-  const ratio = Math.min(1, Math.max(0.1, flow / cap));
-  return Number((3.2 - ratio * 2.4).toFixed(2));
+  const ratio = Math.min(1, Math.max(0, flow / cap));
+  const bucket = Math.min(
+    _FLOW_DURATION_BUCKETS_S.length - 1,
+    Math.max(0, Math.floor(ratio * (_FLOW_DURATION_BUCKETS_S.length - 1) + 0.5)),
+  );
+  return _FLOW_DURATION_BUCKETS_S[bucket];
 }
 
-/** Sensible temperature gain `ΔT = T_supply − T_outdoor` while supply fan moves air. */
+/** Sensible temperature delta `ΔT = T_supply − T_outdoor` while supply fan moves air. */
 export function computeTempGain(data: RoomOverviewPayload): number | null {
   if (!data.available) return null;
   const { supply } = schematicAirflows(data);
@@ -115,8 +135,10 @@ export function computeTempGain(data: RoomOverviewPayload): number | null {
 export function computeDehumidifyDelta(data: RoomOverviewPayload): number | null {
   if (
     !data.available ||
-    data.absolute_humidity_supply_air === null ||
-    data.absolute_humidity_extract_air === null
+    typeof data.absolute_humidity_supply_air !== "number" ||
+    !Number.isFinite(data.absolute_humidity_supply_air) ||
+    typeof data.absolute_humidity_extract_air !== "number" ||
+    !Number.isFinite(data.absolute_humidity_extract_air)
   ) {
     return null;
   }
@@ -125,20 +147,30 @@ export function computeDehumidifyDelta(data: RoomOverviewPayload): number | null
   );
 }
 
-/** Outer `<ha-card>` status stripe tone for the heat recovery card. */
+/**
+ * Outer `<ha-card>` status stripe tone for the heat recovery card.
+ *
+ * Follows `UI_STYLE_GUIDE.md` §3 and `room-card` conventions: omit the stripe
+ * (`green`) during normal balanced/unbalanced operation (including mild-weather
+ * `< 2 °C` spread), reserve `blue` for frost protection or one-sided flow,
+ * `grey` for stopped/missing flow, and `red` for offline units.
+ */
 export function computeHrvCardTone(data: RoomOverviewPayload): CardTone {
-  if (!data.available) return "grey";
-  if (data.frost_protection_active === true) return "amber";
+  if (!data.available) return "red";
+  if (data.frost_protection_active === true) return "blue";
   const mode = computeHrvFlowMode(data);
-  if (mode === "stopped") return "grey";
-  if (data.heat_recovery_efficiency !== null) {
-    return data.heat_recovery_efficiency >= 70 ? "green" : "blue";
-  }
-  return "blue";
+  if (mode === "stopped" || mode === "unavailable") return "grey";
+  if (mode === "supply_only" || mode === "extract_only") return "blue";
+  return "green";
 }
 
-/** Map backend `heat_recovery_status` to a clear user-facing tooltip explanation. */
-export function hrvExplanationText(status: string | null, labels: HrvLabels): string {
+/** Map backend `heat_recovery_status` + unit availability to a clear user-facing tooltip explanation. */
+export function hrvExplanationText(
+  status: string | null,
+  labels: HrvLabels,
+  available = true,
+): string {
+  if (!available) return labels.status_unavailable;
   switch (status) {
     case "ok":
       return labels.status_ok;
@@ -151,16 +183,16 @@ export function hrvExplanationText(status: string | null, labels: HrvLabels): st
   }
 }
 
-/** Format a signed temperature delta (`+15.1 °C`, `−2.4 °C`, `0.0 °C`). */
+/** Format a signed temperature delta (`+15.1 °C`, `−2.4 °C`, `0.0 °C`), or `—` when non-finite. */
 export function formatSignedTemp(delta: number, lang: string): string {
-  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
-  return `${sign}${formatDecimal(Math.abs(delta), 1, lang)} °C`;
+  if (!Number.isFinite(delta)) return "—";
+  return `${formatSignedDecimal(delta, 1, lang)} °C`;
 }
 
-/** Format a signed moisture difference (`−3.5 g/m³`, `+1.2 g/m³`). */
+/** Format a signed moisture difference (`−3.5`, `+1.2`, `0.0`), or `—` when non-finite. */
 export function formatSignedMoisture(delta: number, lang: string): string {
-  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
-  return `${sign}${formatDecimal(Math.abs(delta), 1, lang)}`;
+  if (!Number.isFinite(delta)) return "—";
+  return formatSignedDecimal(delta, 1, lang);
 }
 
 /** Build a clear screen-reader summary of the 4-airstream exchanger schematic. */
@@ -170,10 +202,11 @@ export function buildSchematicAriaLabel(
   lang: string,
 ): string {
   const fmtTemp = (val: number | null): string =>
-    val !== null ? `${formatDecimal(val, 1, lang)} °C` : "—";
+    typeof val === "number" && Number.isFinite(val) ? `${formatDecimal(val, 1, lang)} °C` : "—";
   const hrv =
-    data.heat_recovery_efficiency !== null
-      ? `${formatDecimal(data.heat_recovery_efficiency, 0, lang)} %`
+    typeof data.heat_recovery_efficiency === "number" &&
+    Number.isFinite(data.heat_recovery_efficiency)
+      ? formatPercent(data.heat_recovery_efficiency, 0, lang)
       : "—";
   return labels.aria_schematic
     .replaceAll("{outdoor}", fmtTemp(data.outdoor_air_temperature))

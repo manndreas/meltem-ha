@@ -130,6 +130,37 @@
 
 ### Fixed
 
+- **Heat recovery card responsive sync, WCAG contrast, RTL mirroring, accessibility, and animation performance:**
+  Observed `<ha-card>` content-box width synchronously instead of `:host` in
+  `custom:meltem-heat-recovery-card` so wide/narrow SVG orientation matches
+  `@container (max-width: 420px)` across `421–454 px` card widths without an
+  initial mobile flash; mirrored the exchanger SVG horizontally in RTL
+  (`:host(:dir(rtl))`) so airstreams and arrowheads align with flipped CSS Grid
+  columns; fixed WCAG 2.1 AA text contrast by keeping positive dehumidification
+  values at `var(--primary-text-color)` and replacing `.mv-hrv-node.is-idle`
+  container opacity dimming with desaturated chrome; converted the
+  dehumidification KPI tile to a full-tile accessible `<button>` with an
+  outside absolute-positioned `<mv-tooltip>` sibling to eliminate tiny inline
+  touch targets and hit-area overlap; restricted `schematicAirflows()` target
+  fallback to `level_source === "pending"` so missing measured flow renders
+  honestly as idle/unavailable; aligned `computeHrvCardTone()` with the style
+  guide and `room-card` (omitting the stripe during normal operation, using
+  `red` for offline and `blue` for frost protection or one-sided flow) and
+  matched `.is-good` to the rounded integer efficiency; selected thermal KPI
+  drill-down entities to match the displayed power or energy value; rendered a
+  Tier-1 offline alert when `show_header: false`, offline tooltip wording, and
+  inline post-load WebSocket refresh error banners via `chrome.ts`; prevented
+  unit wrapping in narrow KPI/stream tiles and raised the side-panel 2-column
+  KPI breakpoint to `1280 px`; kept the alert live region persistently mounted,
+  removed duplicate native `title` tooltips and added core-badge hover/hit-area
+  padding, and switched negative summer `ΔT` cooling KPIs to
+  `mdi:thermometer-minus` with localized cooling copy; paused off-screen flow
+  animations via `IntersectionObserver`, isolated SVG paint with
+  `contain: layout paint`, and quantized flow speed durations into 5 buckets;
+  normalized `setConfig()` YAML inputs, expanded fallback `_watchKey()` entity
+  coverage, fixed live `hass.language` precedence and `formatPercent`/finite
+  guards, deduplicated wide/narrow SVG and thermal KPI templates, and
+  documented `show_unit_badge` in `docs/DASHBOARD.md`.
 - **Maintenance card CSS consolidation, localization, timer gating, and style-guide polish:**
   Migrated `custom:meltem-health-maintenance-card` buttons, confirmation bar,
   KPI grid/tiles, callouts, pills/badges, loading skeleton, error boxes, and
