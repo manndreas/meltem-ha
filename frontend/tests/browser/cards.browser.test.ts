@@ -1674,14 +1674,14 @@ describe("Meltem custom cards in real Chromium", () => {
           ),
         ).toBeLessThanOrEqual(0.75);
 
-        // Optical vertical padding on pills (+0.5px top / -0.5px bottom counters Roboto's descender bias).
+        // Optical vertical padding on pills (+1px top / -1px bottom => 2px delta counters Roboto's bias).
         const firstFilterChip = card.shadowRoot?.querySelector<HTMLElement>(".hm-filter-status");
         expect(firstFilterChip).not.toBeNull();
         if (firstFilterChip) {
           const chipStyle = getComputedStyle(firstFilterChip);
           expect(
             Number.parseFloat(chipStyle.paddingTop) - Number.parseFloat(chipStyle.paddingBottom),
-          ).toBeCloseTo(1, 1);
+          ).toBeCloseTo(2, 1);
         }
 
         // Filter row: room name + profile sit on one baseline inside a vertically centered button aligned with chevron & right chip.

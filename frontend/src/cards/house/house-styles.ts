@@ -274,7 +274,7 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-house-presets-seg .mv-seg-btn {
     min-height: 30px;
-    padding: 4px 12px;
+    padding-inline: 12px;
   }
 
   .mv-house-presets-seg .mv-seg-btn.is-active ha-icon {

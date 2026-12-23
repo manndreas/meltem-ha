@@ -208,7 +208,7 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-ranges .mv-seg-btn {
     min-height: 30px;
-    padding: 3px 9px;
+    padding-inline: 9px;
   }
 
   /* ── SVG Plot Stage (Zero-CLS) ──────────────────────────────────────────── */
