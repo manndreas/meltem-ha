@@ -1339,6 +1339,9 @@ describe("Meltem custom cards in real Chromium", () => {
 
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      // MT-17: Attention status renders visible 3px amber card accent stripe via MV_STATUS_TONE_STYLES.
+      expect(haCard.classList.contains("tone-amber")).toBe(true);
+      expect(getComputedStyle(haCard, "::before").display).toBe("block");
 
       // MT-6: At 880px (ha-card content-box ~832px >= 820px -> 2-col split), each column is < 440px so nested grids stay uncrushed.
       if (width === 880) {
@@ -1351,7 +1354,7 @@ describe("Meltem custom cards in real Chromium", () => {
         expect(getComputedStyle(groupGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(1);
         expect(getComputedStyle(cumGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
         for (const tile of Array.from(
-          card.shadowRoot?.querySelectorAll<HTMLElement>(".hm-kpi") ?? [],
+          card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-kpi-tile") ?? [],
         )) {
           expect(tile.scrollWidth).toBeLessThanOrEqual(tile.clientWidth + 1);
         }
@@ -1367,23 +1370,58 @@ describe("Meltem custom cards in real Chromium", () => {
         expect(getComputedStyle(cumGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(3);
       }
 
-      // MT-10 & MT-16: Interactive controls meet >= 24px WCAG 2.5.8 target floor and optional chips without entity IDs are <span>.
+      // MT-10, MT-11 & MT-16: Interactive controls meet >= 24px WCAG 2.5.8 target floor, German grouping renders, and unbacked chips are <span>.
       if (width === 360 && !dark) {
         const gwOptionalChips = Array.from(
-          card.shadowRoot?.querySelectorAll(".hm-col-overview .hm-chip") ?? [],
+          card.shadowRoot?.querySelectorAll(".hm-col-overview .hm-chip-row .mv-chip") ?? [],
         );
         expect(gwOptionalChips.length).toBeGreaterThanOrEqual(3);
         expect(gwOptionalChips.every((el) => el.tagName === "SPAN")).toBe(true);
+        expect(card.shadowRoot?.querySelector(".hm-cum-grid")?.textContent).toContain("12.480");
 
         for (const ctrl of Array.from(
           card.shadowRoot?.querySelectorAll<HTMLElement>(
-            "button.hm-status-pill, button.hm-filter-status, .hm-filter-name-btn, .hm-meta-link, .hm-confirm-cancel",
+            "button.mv-chip, .hm-filter-name-btn, .hm-meta-link, .hm-confirm-cancel",
           ) ?? [],
         )) {
           expect(ctrl.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
         }
       }
 
+      wrap.remove();
+    }
+
+    // Verify RTL layout at 360px and 880px has zero horizontal overflow.
+    for (const rtlWidth of [360, 880] as const) {
+      await page.viewport(rtlWidth, 1100);
+      applyTheme(false);
+      const wrap = document.createElement("div");
+      wrap.dir = "rtl";
+      wrap.style.width = `${rtlWidth - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-maintenance-card",
+      ) as MeltemHealthMaintenanceCard;
+      card.setConfig({
+        show_header: true,
+        default_expand_diagnostics: true,
+        room_navigation_enabled: true,
+      });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
+      });
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
+      await card.updateComplete;
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();
     }
 
@@ -1409,14 +1447,15 @@ describe("Meltem custom cards in real Chromium", () => {
         expect(card.shadowRoot?.querySelector(".hm-title")).not.toBeNull();
       });
       if (sections === "diagnostics") {
+        expect(card.shadowRoot?.querySelector(".hm-col-overview")).toBeNull();
         card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
         card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
         await card.updateComplete;
-        const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".hm-confirm-bar");
+        const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-confirm-bar");
         expect(confirmBar).not.toBeNull();
         confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         await card.updateComplete;
-        expect(card.shadowRoot?.querySelector(".hm-confirm-bar")).toBeNull();
+        expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
       }
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);

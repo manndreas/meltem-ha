@@ -3,7 +3,6 @@
  */
 
 import {
-  type CardLocale,
   COMMON_UI_I18N,
   MAINTENANCE_CARD_I18N,
   type MaintenanceCardI18nKey,
@@ -18,7 +17,8 @@ import type {
   MaintenanceUnitHealthPayload,
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
-import { tCard } from "../shared.ts";
+import { formatDateTime } from "../../shared/format.ts";
+import { type CardTone, tCard } from "../shared.ts";
 
 export const FILTER_SCALE_DAYS = 180;
 export const FILTER_WARN_DAYS = 30;
@@ -78,13 +78,16 @@ const _GROUP_KEY_MAP: Readonly<Record<string, MaintenanceCardI18nKey>> = {
   value_error: "group_value_error",
 };
 
-const _SETTING_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
-  humidity_starting_point: "field_humidity_starting_point",
-  humidity_min_level: "field_humidity_min_level",
-  humidity_max_level: "field_humidity_max_level",
-  co2_starting_point: "field_co2_starting_point",
-  co2_min_level: "field_co2_min_level",
-  co2_max_level: "field_co2_max_level",
+const _CONTROL_SETTING_LABEL_MAP: Readonly<Record<string, MaintenanceCardI18nKey>> = {
+  humidity_starting_point: "write_setting_humidity_starting_point",
+  humidity_min_level: "write_setting_humidity_min_level",
+  humidity_max_level: "write_setting_humidity_max_level",
+  co2_starting_point: "write_setting_co2_starting_point",
+  co2_min_level: "write_setting_co2_min_level",
+  co2_max_level: "write_setting_co2_max_level",
+};
+
+const _EXTERNAL_INPUT_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
   external_input_level: "field_external_input_level",
   external_input_on_delay: "field_external_input_on_delay",
   external_input_run_on: "field_external_input_run_on",
@@ -130,6 +133,19 @@ export function overallSystemHealth(data: MaintenanceOverviewPayload): OverallHe
     return "waiting";
   }
   return "healthy";
+}
+
+export function maintenanceCardTone(overall: OverallHealthKind): CardTone {
+  switch (overall) {
+    case "offline":
+      return "red";
+    case "attention":
+      return "amber";
+    case "waiting":
+      return "blue";
+    case "healthy":
+      return "green";
+  }
 }
 
 export function filterUrgency(item: MaintenanceFilterItemPayload): FilterUrgencyKind {
@@ -266,12 +282,12 @@ export function transportLabelKey(kind: ConnectionKind): MaintenanceCardI18nKey 
   return "transport_serial";
 }
 
-export function readGroupLabel(group: string, lang: CardLocale): string {
+export function readGroupLabel(group: string, lang: string): string {
   const key = _GROUP_KEY_MAP[group];
   return key ? tCard(MAINTENANCE_CARD_I18N, lang, key) : group;
 }
 
-export function formatWriteKeyLabel(writeKey: string, lang: CardLocale): string {
+export function formatWriteKeyLabel(writeKey: string, lang: string): string {
   if (writeKey === "airflow_levels") {
     return tCard(MAINTENANCE_CARD_I18N, lang, "write_airflow_levels");
   }
@@ -286,15 +302,15 @@ export function formatWriteKeyLabel(writeKey: string, lang: CardLocale): string 
   }
   if (writeKey.startsWith("control_setting:")) {
     const rawKey = writeKey.slice("control_setting:".length);
-    const labelKey = _SETTING_LABEL_MAP[rawKey];
-    const friendly = labelKey ? tCard(UNIT_SETTINGS_CARD_I18N, lang, labelKey) : rawKey;
+    const labelKey = _CONTROL_SETTING_LABEL_MAP[rawKey];
+    const friendly = labelKey ? tCard(MAINTENANCE_CARD_I18N, lang, labelKey) : rawKey;
     return tCard(MAINTENANCE_CARD_I18N, lang, "write_control_setting", undefined, {
       key: friendly,
     });
   }
   if (writeKey.startsWith("external_input:")) {
     const rawKey = writeKey.slice("external_input:".length);
-    const labelKey = _SETTING_LABEL_MAP[rawKey];
+    const labelKey = _EXTERNAL_INPUT_LABEL_MAP[rawKey];
     const friendly = labelKey ? tCard(UNIT_SETTINGS_CARD_I18N, lang, labelKey) : rawKey;
     return tCard(MAINTENANCE_CARD_I18N, lang, "write_external_input", undefined, {
       key: friendly,
@@ -305,7 +321,7 @@ export function formatWriteKeyLabel(writeKey: string, lang: CardLocale): string 
 
 export function writeStatusBadge(
   status: WriteStatusKind,
-  lang: CardLocale,
+  lang: string,
 ): { label: string; tone: BadgeTone } {
   switch (status) {
     case "confirmed":
@@ -328,7 +344,7 @@ export function writeStatusBadge(
   }
 }
 
-export function formatRelativeAge(iso: string | null, nowMs: number, lang: CardLocale): string {
+export function formatRelativeAge(iso: string | null, nowMs: number, lang: string): string {
   if (!iso) return "—";
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return "—";
@@ -352,44 +368,46 @@ export function formatRelativeAge(iso: string | null, nowMs: number, lang: CardL
   });
 }
 
-export function formatAgeSeconds(seconds: number | null, lang: CardLocale): string {
+export function formatAgeSeconds(seconds: number | null, lang: string): string {
   if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return "—";
   const s = Math.round(seconds);
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return lang === "de" ? `${Math.floor(s / 60)} Min.` : `${Math.floor(s / 60)} min`;
-  if (s < 86_400) {
-    return lang === "de" ? `${Math.floor(s / 3600)} Std.` : `${Math.floor(s / 3600)} h`;
+  if (s < 60) {
+    return tCard(MAINTENANCE_CARD_I18N, lang, "age_seconds", undefined, { value: s });
   }
-  return lang === "de" ? `${Math.floor(s / 86_400)} T.` : `${Math.floor(s / 86_400)} d`;
+  if (s < 3600) {
+    return tCard(MAINTENANCE_CARD_I18N, lang, "age_minutes", undefined, {
+      value: Math.floor(s / 60),
+    });
+  }
+  if (s < 86_400) {
+    return tCard(MAINTENANCE_CARD_I18N, lang, "age_hours", undefined, {
+      value: Math.floor(s / 3600),
+    });
+  }
+  return tCard(MAINTENANCE_CARD_I18N, lang, "age_days", undefined, {
+    value: Math.floor(s / 86_400),
+  });
 }
 
-export function formatShortDate(iso: string | null, lang: CardLocale): string {
+export function formatShortDate(iso: string | null, lang: string): string {
   if (!iso) return "—";
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return "—";
-  try {
-    return new Intl.DateTimeFormat(lang === "de" ? "de-DE" : "en-US", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(new Date(parsed));
-  } catch {
-    return iso.slice(0, 16).replace("T", " ");
-  }
+  return formatDateTime(parsed, { dateStyle: "medium", timeStyle: "short" }, lang);
 }
 
 export function formatEstimatedDueDate(
   daysLeft: number | null,
   nowMs: number,
-  lang: CardLocale,
+  lang: string,
 ): string | null {
   if (daysLeft === null || !Number.isFinite(daysLeft) || daysLeft <= 0) return null;
-  const targetMs = nowMs + daysLeft * 86_400_000;
-  try {
-    return new Intl.DateTimeFormat(lang === "de" ? "de-DE" : "en-US", {
-      month: "short",
-      day: "numeric",
-    }).format(new Date(targetMs));
-  } catch {
-    return null;
-  }
+  if (!Number.isFinite(nowMs)) return null;
+  const nowDate = new Date(nowMs);
+  const targetDate = new Date(nowMs + daysLeft * 86_400_000);
+  const crossesYear = targetDate.getFullYear() !== nowDate.getFullYear();
+  const options: Intl.DateTimeFormatOptions = crossesYear
+    ? { month: "short", day: "numeric", year: "numeric" }
+    : { month: "short", day: "numeric" };
+  return formatDateTime(targetDate, options, lang);
 }

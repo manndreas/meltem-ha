@@ -39,113 +39,52 @@ export const MAINTENANCE_CARD_STYLES = css`
     }
   }
 
-  .hm-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .hm-title-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .hm-title-row ha-icon {
-    --mdc-icon-size: 20px;
-    color: var(--primary-color);
-    flex-shrink: 0;
-  }
-
   .hm-title {
     margin: 0;
-    font-size: var(--mv-card-title-size);
-    font-weight: 600;
-    line-height: 1.25;
-    color: var(--primary-text-color);
-  }
-
-  .hm-status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    color: var(--primary-text-color);
-    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.28));
-    background: var(--mv-surface-subtle);
   }
 
   .hm-post-error {
     margin-bottom: 10px;
   }
 
-  button.hm-status-pill {
+  /* Shared chip refinements for maintenance card pills, badges, and interactive chips */
+  button.mv-chip {
     min-height: 28px;
-    padding: 4px 10px;
-    cursor: pointer;
-    font-family: inherit;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
-  button.hm-status-pill:hover {
-    border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent);
-    background: var(--mv-hover-bg);
+  .mv-chip.is-compact {
+    padding: 2px 8px;
   }
 
-  .hm-status-pill ha-icon {
-    --mdc-icon-size: 14px;
-    flex-shrink: 0;
+  .mv-chip.is-muted {
+    font-weight: 500;
+    color: var(--secondary-text-color);
   }
 
-  .hm-status-pill.subtle {
-    background: var(--mv-surface-subtle);
-    border-color: var(--mv-divider);
+  .mv-chip ha-icon {
+    color: var(--secondary-text-color);
   }
 
-  .hm-status-pill.subtle ha-icon {
+  .mv-chip.is-ok ha-icon,
+  .mv-chip.is-subtle ha-icon {
     color: var(--mv-recovery-color);
   }
 
-  .hm-status-pill.ok {
-    background: color-mix(in srgb, var(--mv-recovery-color) 12%, transparent);
-    border-color: color-mix(in srgb, var(--mv-recovery-color) 38%, transparent);
-  }
-
-  .hm-status-pill.ok ha-icon {
-    color: var(--mv-recovery-color);
-  }
-
-  .hm-status-pill.warn {
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
-  }
-
-  .hm-status-pill.warn ha-icon {
+  .mv-chip.is-warn ha-icon {
     color: var(--warning-color, #f59e0b);
   }
 
-  .hm-status-pill.error {
-    background: color-mix(in srgb, var(--error-color, #e53935) 12%, transparent);
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 42%, transparent);
-  }
-
-  .hm-status-pill.error ha-icon {
+  .mv-chip.is-error ha-icon {
     color: var(--error-color, #e53935);
   }
 
-  .hm-status-pill.info {
-    background: color-mix(in srgb, var(--mv-supply-color) 12%, transparent);
-    border-color: color-mix(in srgb, var(--mv-supply-color) 38%, transparent);
+  .mv-chip.is-info ha-icon {
+    color: var(--mv-supply-color);
   }
 
-  .hm-status-pill.info ha-icon {
-    color: var(--mv-supply-color);
+  a.mv-btn-secondary {
+    box-sizing: border-box;
+    text-decoration: none;
   }
 
   .hm-section {
@@ -176,59 +115,18 @@ export const MAINTENANCE_CARD_STYLES = css`
     flex-wrap: wrap;
   }
 
-  .hm-transport-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-size: var(--mv-font-xs);
-    font-weight: 500;
-    color: var(--secondary-text-color);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-divider);
-  }
-
-  .hm-kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-
   @container (min-width: 440px) {
     .hm-kpi-grid {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      --mv-kpi-cols: 4;
+    }
+
+    .hm-cum-grid {
+      --mv-kpi-cols: 3;
     }
   }
 
-  .hm-kpi {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 3px;
-    padding: 8px 10px;
-    border-radius: var(--mv-radius-m);
-    border: 1px solid var(--mv-divider);
-    background: var(--mv-surface-subtle);
-    color: var(--primary-text-color);
-    text-align: start;
-    font: inherit;
-    min-width: 0;
-  }
-
-  button.hm-kpi {
-    cursor: pointer;
-    transition: background 120ms ease, border-color 120ms ease;
-  }
-
-  button.hm-kpi:hover {
-    background: var(--mv-hover-bg);
-    border-color: color-mix(in srgb, var(--primary-color) 42%, transparent);
-  }
-
-  button.hm-kpi:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
+  .hm-cum-grid {
+    --mv-kpi-bg: var(--mv-surface-card);
   }
 
   .hm-kpi-label {
@@ -268,28 +166,28 @@ export const MAINTENANCE_CARD_STYLES = css`
     background: var(--error-color, #e53935);
   }
 
-  .hm-kpi-value {
-    font-size: var(--mv-font-m);
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    line-height: 1.25;
-    color: var(--primary-text-color);
-  }
-
   .hm-kpi-sub {
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
   }
 
-  .hm-kpi.is-warn {
+  .mv-kpi-tile.is-warn {
     border-inline-start: 3px solid var(--warning-color, #f59e0b);
     background: color-mix(in srgb, var(--warning-color, #f59e0b) 10%, var(--mv-surface-subtle));
   }
 
-  .hm-kpi.is-error {
+  .mv-kpi-tile.is-error {
     border-inline-start: 3px solid var(--error-color, #e53935);
     background: color-mix(in srgb, var(--error-color, #e53935) 10%, var(--mv-surface-subtle));
+  }
+
+  button.mv-kpi-tile.is-warn:hover:not(:disabled) {
+    border-inline-start-color: var(--warning-color, #f59e0b);
+  }
+
+  button.mv-kpi-tile.is-error:hover:not(:disabled) {
+    border-inline-start-color: var(--error-color, #e53935);
   }
 
   .hm-chip-row {
@@ -298,78 +196,14 @@ export const MAINTENANCE_CARD_STYLES = css`
     gap: 6px;
   }
 
-  .hm-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 8px;
-    border-radius: 999px;
-    font-size: var(--mv-font-xs);
-    font-variant-numeric: tabular-nums;
-    color: var(--primary-text-color);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.24));
-    font-family: inherit;
-  }
-
-  button.hm-chip {
-    min-height: 28px;
-    padding: 4px 9px;
-    cursor: pointer;
-  }
-
-  button.hm-chip:hover {
-    background: var(--mv-hover-bg);
-  }
-
-  button.hm-chip:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
-  }
-
-  .hm-chip.warn {
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
-  }
-
-  .hm-chip.error {
-    background: color-mix(in srgb, var(--error-color, #e53935) 14%, transparent);
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 45%, transparent);
-  }
-
-  .hm-chip ha-icon {
-    --mdc-icon-size: 13px;
-    color: var(--secondary-text-color);
-  }
-
-  .hm-chip.warn ha-icon {
-    color: var(--warning-color, #f59e0b);
-  }
-
-  .hm-chip.error ha-icon {
-    color: var(--error-color, #e53935);
-  }
-
   .hm-callout {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: var(--mv-radius-s);
     font-size: var(--mv-font-xs);
-    line-height: 1.4;
-    color: var(--primary-text-color);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--warning-color, #f59e0b) 38%, transparent);
-    border-inline-start: 3px solid var(--warning-color, #f59e0b);
-    word-break: break-word;
   }
 
-  .hm-callout ha-icon {
-    --mdc-icon-size: 16px;
-    color: var(--warning-color, #f59e0b);
-    flex-shrink: 0;
-    margin-top: 1px;
+  .hm-callout-text {
+    min-width: 0;
+    flex: 1 1 140px;
+    overflow-wrap: anywhere;
   }
 
   .hm-list {
@@ -419,6 +253,7 @@ export const MAINTENANCE_CARD_STYLES = css`
     cursor: pointer;
     text-align: start;
     text-decoration: none;
+    transition: color 120ms ease;
   }
 
   .hm-filter-name-static {
@@ -439,12 +274,6 @@ export const MAINTENANCE_CARD_STYLES = css`
     color: var(--primary-color);
   }
 
-  .hm-filter-name-btn:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
-    border-radius: 4px;
-  }
-
   .hm-profile-tag {
     font-size: var(--mv-font-xs);
     font-weight: 500;
@@ -457,62 +286,17 @@ export const MAINTENANCE_CARD_STYLES = css`
     }
   }
 
-  .hm-filter-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    border: 1px solid transparent;
-    background: var(--mv-surface-subtle);
-    color: var(--primary-text-color);
-    font-family: inherit;
-  }
-
-  button.hm-filter-status {
-    min-height: 28px;
-    padding: 4px 9px;
-    cursor: pointer;
-  }
-
-  button.hm-filter-status:hover {
-    filter: brightness(0.96);
-  }
-
-  button.hm-filter-status:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
-  }
-
-  .hm-filter-status.due {
-    background: color-mix(in srgb, var(--error-color, #e53935) 14%, transparent);
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 45%, transparent);
-  }
-
-  .hm-filter-status.soon {
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 15%, transparent);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 45%, transparent);
-  }
-
-  .hm-filter-status.ok {
-    background: color-mix(in srgb, var(--mv-recovery-color) 12%, transparent);
-    border-color: color-mix(in srgb, var(--mv-recovery-color) 35%, transparent);
-  }
-
   .hm-bar-track {
     width: 100%;
     height: 6px;
-    border-radius: 999px;
+    border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-subtle);
     overflow: hidden;
   }
 
   .hm-bar-fill {
     height: 100%;
-    border-radius: 999px;
+    border-radius: var(--mv-radius-pill);
     transition: width 220ms ease;
   }
 
@@ -526,10 +310,6 @@ export const MAINTENANCE_CARD_STYLES = css`
 
   .hm-bar-fill.due {
     background: var(--error-color, #e53935);
-  }
-
-  .hm-bar-fill.unknown {
-    background: var(--divider-color, rgba(127, 127, 127, 0.35));
   }
 
   .hm-filter-meta {
@@ -556,6 +336,7 @@ export const MAINTENANCE_CARD_STYLES = css`
     cursor: pointer;
     text-decoration: underline dotted;
     text-underline-offset: 2px;
+    transition: color 120ms ease;
   }
 
   .hm-meta-link:hover {
@@ -583,15 +364,16 @@ export const MAINTENANCE_CARD_STYLES = css`
     font: inherit;
     cursor: pointer;
     text-align: start;
-    transition: background 120ms ease;
+    transition: background-color 120ms ease;
   }
 
   .hm-unit-summary:hover {
     background: var(--mv-hover-bg);
   }
 
-  .hm-unit-summary:focus-visible {
-    outline: 2px solid var(--primary-color);
+  .hm-unit-summary:focus-visible,
+  .hm-disclosure-btn:focus-visible {
+    outline: var(--mv-focus-ring);
     outline-offset: -2px;
   }
 
@@ -705,28 +487,9 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   .hm-groups-toggle {
-    appearance: none;
-    display: inline-flex;
-    align-items: center;
     gap: 3px;
-    min-height: 28px;
-    padding: 4px 10px;
-    border-radius: var(--mv-radius-pill);
-    border: 1px solid var(--mv-divider);
     background: var(--mv-surface-card);
-    color: var(--primary-text-color);
-    font: inherit;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    cursor: pointer;
     --mdc-icon-size: 15px;
-    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
-  }
-
-  .hm-groups-toggle:hover {
-    border-color: var(--primary-color, #03a9f4);
-    color: var(--primary-color, #03a9f4);
-    background: var(--mv-hover-bg);
   }
 
   .hm-subhead {
@@ -795,39 +558,6 @@ export const MAINTENANCE_CARD_STYLES = css`
     word-break: break-word;
   }
 
-  .hm-mini-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    color: var(--primary-text-color);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-divider);
-  }
-
-  .hm-mini-badge.ok {
-    background: color-mix(in srgb, var(--mv-recovery-color) 12%, transparent);
-    border-color: color-mix(in srgb, var(--mv-recovery-color) 35%, transparent);
-  }
-
-  .hm-mini-badge.warn {
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 15%, transparent);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
-  }
-
-  .hm-mini-badge.error {
-    background: color-mix(in srgb, var(--error-color, #e53935) 14%, transparent);
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 45%, transparent);
-  }
-
-  .hm-mini-badge.info {
-    background: color-mix(in srgb, var(--mv-supply-color) 12%, transparent);
-    border-color: color-mix(in srgb, var(--mv-supply-color) 38%, transparent);
-  }
-
   .hm-writes-list {
     display: flex;
     flex-direction: column;
@@ -841,7 +571,7 @@ export const MAINTENANCE_CARD_STYLES = css`
     gap: 8px;
     flex-wrap: wrap;
     padding: 5px 8px;
-    border-radius: 6px;
+    border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);
     border: 1px solid var(--mv-divider);
     font-size: var(--mv-font-xs);
@@ -859,7 +589,7 @@ export const MAINTENANCE_CARD_STYLES = css`
     gap: 8px;
   }
 
-  .hm-detail-actions .hm-btn {
+  .hm-detail-actions .mv-btn-secondary {
     background: var(--mv-surface-card);
   }
 
@@ -884,15 +614,11 @@ export const MAINTENANCE_CARD_STYLES = css`
     font-weight: 600;
     cursor: pointer;
     text-align: start;
+    transition: background-color 120ms ease;
   }
 
   .hm-disclosure-btn:hover {
     background: var(--mv-hover-bg);
-  }
-
-  .hm-disclosure-btn:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: -2px;
   }
 
   .hm-disclosure-left {
@@ -922,88 +648,11 @@ export const MAINTENANCE_CARD_STYLES = css`
     background: var(--mv-surface-subtle);
   }
 
-  .hm-cum-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  @container (min-width: 440px) {
-    .hm-cum-grid {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
-
   .hm-hint {
     margin: 0;
     font-size: var(--mv-font-xs);
     line-height: 1.45;
     color: var(--secondary-text-color);
-  }
-
-  .hm-confirm-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 8px 10px;
-    border-radius: var(--mv-radius-s);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
-    border-inline-start: 3px solid var(--warning-color, #f59e0b);
-    font-size: var(--mv-font-xs);
-  }
-
-  .hm-confirm-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .hm-btn {
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    padding: 5px 12px;
-    min-height: 32px;
-    border-radius: var(--mv-radius-pill);
-    border: 1px solid var(--mv-border-strong);
-    background: var(--mv-surface-subtle);
-    color: var(--primary-text-color);
-    font: inherit;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    line-height: 1.25;
-    cursor: pointer;
-    text-decoration: none;
-    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
-  }
-
-  .hm-btn ha-icon {
-    --mdc-icon-size: 15px;
-  }
-
-  .hm-btn:hover:not(:disabled) {
-    background: var(--mv-hover-bg);
-    border-color: color-mix(in srgb, var(--primary-color) 45%, transparent);
-  }
-
-  .hm-btn:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
-  }
-
-  .hm-btn:disabled {
-    opacity: 0.55;
-    cursor: default;
-  }
-
-  .hm-btn.danger {
-    background: color-mix(in srgb, var(--error-color, #e53935) 14%, transparent);
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 50%, transparent);
   }
 
   .hm-links-footer {
@@ -1014,35 +663,14 @@ export const MAINTENANCE_CARD_STYLES = css`
     border-top: 1px solid var(--mv-divider);
   }
 
-  .hm-skeleton-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .hm-skeleton-row {
-    height: 44px;
-    border-radius: var(--mv-radius-s);
-    background: var(--mv-surface-subtle);
-    animation: mv-pulse 1.4s ease-in-out infinite;
-  }
-
-  @keyframes mv-pulse {
-    0%,
-    100% {
-      opacity: 0.55;
-    }
-    50% {
-      opacity: 0.9;
-    }
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .hm-bar-fill,
     .hm-chevron,
-    .hm-skeleton-row {
+    .hm-unit-summary,
+    .hm-disclosure-btn,
+    .hm-filter-name-btn,
+    .hm-meta-link {
       transition: none;
-      animation: none;
     }
   }
 `;

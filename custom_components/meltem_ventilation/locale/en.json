@@ -403,7 +403,7 @@
     "group_stale": "Stale",
     "group_unsupported": "Unsupported",
     "group_waiting": "Waiting",
-    "group_failures": "{count} fail",
+    "group_failures": "{count} failed",
     "writes_label": "Recent commands",
     "writes_none": "No recent command outcomes recorded.",
     "write_airflow_levels": "Airflow",
@@ -412,6 +412,12 @@
     "write_intensive": "Intensive",
     "write_control_setting": "Setting ({key})",
     "write_external_input": "External input ({key})",
+    "write_setting_humidity_starting_point": "Humidity starting point",
+    "write_setting_humidity_min_level": "Humidity min level",
+    "write_setting_humidity_max_level": "Humidity max level",
+    "write_setting_co2_starting_point": "CO₂ starting point",
+    "write_setting_co2_min_level": "CO₂ min level",
+    "write_setting_co2_max_level": "CO₂ max level",
     "write_status_superseded": "Replaced",
     "last_room_error": "Last read error: {error}",
     "open_room": "Open room",
@@ -426,6 +432,7 @@
     "cumulative_read_failures": "Failed read groups",
     "cumulative_write_issues": "Command issues",
     "cumulative_disabled_hint": "Persistent cumulative counters and the reset button are disabled by default. Enable them on the gateway device page to track long-term bus statistics.",
+    "cumulative_no_counters_hint": "No cumulative counter sensors are enabled yet. Enable individual counter entities on the gateway device page.",
     "reset_counters_btn": "Reset counters",
     "reset_confirm_prompt": "Reset all persisted communication counters and start a new period?",
     "reset_confirm_btn": "Reset now",
@@ -437,6 +444,10 @@
     "ago_seconds": "{value} s ago",
     "ago_minutes": "{value} min ago",
     "ago_hours": "{value} h ago",
-    "ago_days": "{value} d ago"
+    "ago_days": "{value} d ago",
+    "age_seconds": "{value} s",
+    "age_minutes": "{value} min",
+    "age_hours": "{value} h",
+    "age_days": "{value} d"
   }
 }

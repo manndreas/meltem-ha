@@ -20,18 +20,25 @@ import type {
   MaintenanceOverviewPayload,
   MaintenanceUnitHealthPayload,
 } from "../../generated/ws_types.ts";
-import { formatDecimal, formatPercent } from "../../shared/format.ts";
+import { formatDecimal, formatInteger, formatPercent } from "../../shared/format.ts";
 import {
+  MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
   MV_KPI_TILE_STYLES,
+  MV_STATUS_TONE_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
-import { renderPostLoadErrorBanner } from "../chrome.ts";
+import {
+  renderCardSkeleton,
+  renderEmptyState,
+  renderErrorBox,
+  renderPostLoadErrorBanner,
+} from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
 import {
   callHaService,
@@ -45,6 +52,7 @@ import {
 import {
   type BadgeTone,
   classifyReadGroup,
+  type FilterUrgencyKind,
   filterBarPercent,
   filterUrgency,
   formatAgeSeconds,
@@ -52,6 +60,8 @@ import {
   formatRelativeAge,
   formatShortDate,
   formatWriteKeyLabel,
+  maintenanceCardTone,
+  type OverallHealthKind,
   overallSystemHealth,
   partitionReadGroups,
   readGroupLabel,
@@ -79,14 +89,35 @@ const _META = cardMeta("meltem-health-maintenance-card");
 const _WS_TYPE = "meltem_ventilation/maintenance_overview";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_maintenance_overview";
 
+function _chipToneClass(tone: BadgeTone | FilterUrgencyKind | "subtle" | "" | undefined): string {
+  switch (tone) {
+    case "ok":
+      return " is-ok";
+    case "warn":
+    case "soon":
+      return " is-warn";
+    case "error":
+    case "due":
+      return " is-error";
+    case "info":
+      return " is-info";
+    case "subtle":
+      return " is-subtle";
+    default:
+      return "";
+  }
+}
+
 export class MeltemHealthMaintenanceCard extends LitElement {
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
+    MV_ALERT_STYLES,
     MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
     MV_CONFIRM_BAR_STYLES,
     MV_KPI_TILE_STYLES,
+    MV_STATUS_TONE_STYLES,
     MAINTENANCE_CARD_STYLES,
   ];
 
@@ -110,6 +141,18 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
   private readonly _widget: WidgetDataController<MaintenanceOverviewPayload>;
   private readonly _clock: IntervalController;
+  private _cumulativeUserToggled = false;
+  private _lastDefaultExpandDiag: boolean | undefined;
+
+  private readonly _onVisibilityChange = (): void => {
+    if (
+      typeof document !== "undefined" &&
+      !document.hidden &&
+      this._hasVisibleRelativeTimestamps()
+    ) {
+      this._nowMs = Date.now();
+    }
+  };
 
   constructor() {
     super();
@@ -142,16 +185,26 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     return _META.configForm ? _META.configForm() : { schema: [] };
   }
 
-  private _cumulativeUserToggled = false;
-  private _lastDefaultExpandDiag: boolean | undefined;
-
   public override connectedCallback(): void {
     super.connectedCallback();
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this._onVisibilityChange);
+    }
     this._clock.ensure(() => {
-      if (typeof document === "undefined" || !document.hidden) {
+      if (
+        (typeof document === "undefined" || !document.hidden) &&
+        this._hasVisibleRelativeTimestamps()
+      ) {
         this._nowMs = Date.now();
       }
     }, 10_000);
+  }
+
+  public override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this._onVisibilityChange);
+    }
   }
 
   public setConfig(config: HealthMaintenanceCardConfig | null | undefined): void {
@@ -188,6 +241,12 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     return "all";
   }
 
+  private _hasVisibleRelativeTimestamps(): boolean {
+    const data = this._widget.data;
+    if (!data?.found || !data.gateway) return false;
+    return this._sectionsMode() !== "diagnostics" || this._expandedUnits.size > 0;
+  }
+
   public getGridOptions(): Record<string, unknown> {
     return { ..._META.gridOptions };
   }
@@ -221,6 +280,10 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     return parts.join("|");
   }
 
+  private _locale(): string {
+    return resolveCardLang(this._widget.hass, this._config.language || this._widget.data?.language);
+  }
+
   private _lang(): CardLocale {
     return resolveCardLangKey(
       this._widget.hass,
@@ -242,6 +305,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       next.delete(key);
     } else {
       next.add(key);
+      this._nowMs = Date.now();
     }
     this._expandedUnits = next;
   }
@@ -268,6 +332,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
   private _focusElement(selector: string): void {
     void this.updateComplete.then(() => {
+      if (!this.isConnected) return;
       this.shadowRoot?.querySelector<HTMLElement>(selector)?.focus();
     });
   }
@@ -309,11 +374,10 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     }
   }
 
-  private _renderHeader(data: MaintenanceOverviewPayload): TemplateResult | typeof nothing {
+  private _renderHeader(overall: OverallHealthKind): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
     const mode = this._sectionsMode();
-    const overall = overallSystemHealth(data);
-    const pillClass =
+    const pillTone: BadgeTone =
       overall === "offline"
         ? "error"
         : overall === "attention"
@@ -350,16 +414,16 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           ? "mdi:pulse"
           : "mdi:wrench-cog";
     return html`
-      <div class="mv-card-header hm-header">
-        <div class="hm-title-row">
+      <div class="mv-card-header">
+        <h2 class="mv-card-title hm-title">
           <ha-icon icon=${titleIcon} aria-hidden="true"></ha-icon>
-          <h2 class="hm-title">${this._t(titleKey)}</h2>
-        </div>
+          <span>${this._t(titleKey)}</span>
+        </h2>
         ${
           mode !== "diagnostics"
             ? html`
-                <span class="hm-status-pill ${pillClass}">
-                  <ha-icon icon="${pillIcon}" aria-hidden="true"></ha-icon>
+                <span class="mv-chip${_chipToneClass(pillTone)}">
+                  <ha-icon icon=${pillIcon} aria-hidden="true"></ha-icon>
                   <span>${pillText}</span>
                 </span>
               `
@@ -373,14 +437,14 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     icon: string,
     text: string,
     entityId?: string,
-    tone?: "warn" | "error",
+    tone?: BadgeTone | "subtle",
   ): TemplateResult {
-    const toneClass = tone ? ` ${tone}` : "";
+    const cls = `mv-chip${_chipToneClass(tone)}`;
     if (entityId) {
       return html`
         <button
           type="button"
-          class="hm-chip${toneClass}"
+          class=${cls}
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
           <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
@@ -389,10 +453,19 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       `;
     }
     return html`
-      <span class="hm-chip${toneClass}">
+      <span class=${cls}>
         <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
         <span>${text}</span>
       </span>
+    `;
+  }
+
+  private _renderCallout(message: string): TemplateResult {
+    return html`
+      <div class="mv-alert-row sev-warning hm-callout" role="status">
+        <ha-icon class="mv-alert-row-icon" icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
+        <span class="hm-callout-text">${message}</span>
+      </div>
     `;
   }
 
@@ -400,8 +473,8 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     gw: MaintenanceGatewayPayload,
     overallHealthy: boolean,
   ): TemplateResult {
-    const lang = this._lang();
-    const connClass =
+    const locale = this._locale();
+    const connTone: BadgeTone | "subtle" =
       gw.connected === true
         ? overallHealthy
           ? "subtle"
@@ -436,15 +509,15 @@ export class MeltemHealthMaintenanceCard extends LitElement {
         : "";
     const respText =
       gw.mean_response_time_ms !== null
-        ? `${formatDecimal(gw.mean_response_time_ms, 0, lang)} ms`
+        ? `${formatDecimal(gw.mean_response_time_ms, 0, locale)} ms`
         : "—";
     const rateText =
-      gw.request_success_rate !== null ? formatPercent(gw.request_success_rate, 0, lang) : "—";
-    const lastAnswerText = formatRelativeAge(gw.last_answer_iso, this._serverNow(), lang);
+      gw.request_success_rate !== null ? formatPercent(gw.request_success_rate, 0, locale) : "—";
+    const lastAnswerText = formatRelativeAge(gw.last_answer_iso, this._serverNow(), locale);
 
     const optChips: TemplateResult[] = [];
     if (gw.rf_load_current_hour !== null) {
-      const val = formatPercent(gw.rf_load_current_hour, 2, lang);
+      const val = formatPercent(gw.rf_load_current_hour, 2, locale);
       optChips.push(
         this._renderChip(
           "mdi:radio-tower",
@@ -457,7 +530,9 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       optChips.push(
         this._renderChip(
           "mdi:message-processing-outline",
-          this._t("chip_rf_messages", { count: gw.rf_messages_current_hour }),
+          this._t("chip_rf_messages", {
+            count: formatInteger(gw.rf_messages_current_hour, locale),
+          }),
           gw.entities.gateway_rf_messages_current_hour,
         ),
       );
@@ -466,7 +541,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       optChips.push(
         this._renderChip(
           "mdi:timer-outline",
-          this._t("chip_uptime", { days: formatDecimal(gw.uptime_days, 1, lang) }),
+          this._t("chip_uptime", { days: formatDecimal(gw.uptime_days, 1, locale) }),
           gw.entities.gateway_uptime,
         ),
       );
@@ -485,7 +560,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       optChips.push(
         this._renderChip(
           "mdi:alert-outline",
-          this._t("chip_timeouts", { count: gw.consecutive_timeouts }),
+          this._t("chip_timeouts", { count: formatInteger(gw.consecutive_timeouts, locale) }),
           undefined,
           "warn",
         ),
@@ -498,32 +573,14 @@ export class MeltemHealthMaintenanceCard extends LitElement {
         <div class="hm-section-head">
           <h3 class="hm-section-title">${this._t("gateway_heading")}</h3>
           <div class="hm-gateway-head-badges">
-            <span class="hm-transport-badge">
+            <span class="mv-chip is-muted">
               ${this._t(transportLabelKey(gw.connection_type))}
             </span>
-            ${
-              connEntity
-                ? html`
-                    <button
-                      type="button"
-                      class="hm-status-pill ${connClass}"
-                      @click=${() => dispatchMoreInfo(this, connEntity)}
-                    >
-                      <ha-icon icon="${connIcon}" aria-hidden="true"></ha-icon>
-                      <span>${connText}</span>
-                    </button>
-                  `
-                : html`
-                    <span class="hm-status-pill ${connClass}">
-                      <ha-icon icon="${connIcon}" aria-hidden="true"></ha-icon>
-                      <span>${connText}</span>
-                    </span>
-                  `
-            }
+            ${this._renderChip(connIcon, connText, connEntity, connTone)}
           </div>
         </div>
 
-        <div class="hm-kpi-grid">
+        <div class="mv-kpi-grid hm-kpi-grid">
           ${this._renderKpiTile(
             this._t("kpi_units"),
             `${gw.available_unit_count}/${gw.configured_unit_count}`,
@@ -557,12 +614,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
         ${optChips.length > 0 ? html`<div class="hm-chip-row">${optChips}</div>` : nothing}
         ${
           gw.last_job_error
-            ? html`
-                <div class="hm-callout" role="status">
-                  <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-                  <span>${this._t("last_job_error", { error: gw.last_job_error })}</span>
-                </div>
-              `
+            ? this._renderCallout(this._t("last_job_error", { error: gw.last_job_error }))
             : nothing
         }
       </section>
@@ -582,7 +634,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       <span class="hm-kpi-label">${label}</span>
       <span class="hm-kpi-val-row">
         ${showDot ? html`<span class="hm-kpi-dot ${tone}" aria-hidden="true"></span>` : nothing}
-        <span class="hm-kpi-value">${value}</span>
+        <span class="mv-kpi-val">${value}</span>
       </span>
       ${sub ? html`<span class="hm-kpi-sub">${sub}</span>` : nothing}
     `;
@@ -590,21 +642,21 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       return html`
         <button
           type="button"
-          class="hm-kpi${tileToneClass}"
+          class="mv-kpi-tile${tileToneClass}"
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
           ${content}
         </button>
       `;
     }
-    return html`<div class="hm-kpi${tileToneClass}">${content}</div>`;
+    return html`<div class="mv-kpi-tile${tileToneClass}">${content}</div>`;
   }
 
   private _renderFiltersSection(filters: readonly MaintenanceFilterItemPayload[]): TemplateResult {
     const lang = this._lang();
     const summary = summarizeFilters(filters);
     const missing = summary.unavailable + summary.unknown;
-    let badgeTone = "";
+    let badgeTone: BadgeTone = "muted";
     let badgeText: string;
     if (summary.due > 0) {
       badgeTone = "error";
@@ -613,13 +665,13 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       badgeTone = "warn";
       badgeText = this._t("filters_soon_count", { count: summary.soon });
     } else if (summary.total > 0 && missing === summary.total) {
-      badgeTone = "";
+      badgeTone = "muted";
       badgeText =
         summary.unavailable === summary.total
           ? tCard(COMMON_UI_I18N, lang, "unavailable")
           : this._t("filters_waiting");
     } else if (missing > 0) {
-      badgeTone = "";
+      badgeTone = "muted";
       badgeText = this._t("filters_partial_ok", { ok: summary.ok, total: summary.total });
     } else {
       badgeTone = "ok";
@@ -629,7 +681,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       <section class="hm-section">
         <div class="hm-section-head">
           <h3 class="hm-section-title">${this._t("filters_heading")}</h3>
-          <span class="hm-mini-badge ${badgeTone}">
+          <span class="mv-chip is-compact${_chipToneClass(badgeTone)}">
             ${badgeText}
           </span>
         </div>
@@ -643,11 +695,12 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
   private _renderFilterRow(item: MaintenanceFilterItemPayload): TemplateResult {
     const lang = this._lang();
+    const locale = this._locale();
     const urgency = filterUrgency(item);
     const pct = filterBarPercent(item);
     const estDate =
       urgency !== "due"
-        ? formatEstimatedDueDate(item.days_until_filter_change, this._serverNow(), lang)
+        ? formatEstimatedDueDate(item.days_until_filter_change, this._serverNow(), locale)
         : null;
     const baseStatus =
       urgency === "due"
@@ -655,11 +708,14 @@ export class MeltemHealthMaintenanceCard extends LitElement {
         : urgency === "unavailable"
           ? tCard(COMMON_UI_I18N, lang, "unavailable")
           : item.days_until_filter_change !== null
-            ? this._t("filter_days_left", { days: item.days_until_filter_change })
+            ? this._t("filter_days_left", {
+                days: formatInteger(item.days_until_filter_change, locale),
+              })
             : this._t("filter_unknown");
     const statusText = estDate
       ? `${baseStatus} · ${this._t("filter_due_date", { date: estDate })}`
       : baseStatus;
+    const statusChipClass = `mv-chip hm-filter-status${_chipToneClass(urgency)}`;
     const targetEntity = item.days_entity_id ?? item.filter_entity_id;
     const fallbackNameEntity =
       targetEntity ?? item.operating_hours_entity_id ?? item.fan_motor_hours_entity_id;
@@ -712,13 +768,14 @@ export class MeltemHealthMaintenanceCard extends LitElement {
               ? html`
                   <button
                     type="button"
-                    class="hm-filter-status ${urgency}"
+                    class=${statusChipClass}
+                    data-urgency=${urgency}
                     @click=${() => dispatchMoreInfo(this, targetEntity)}
                   >
                     ${statusText}
                   </button>
                 `
-              : html`<span class="hm-filter-status ${urgency}">${statusText}</span>`
+              : html`<span class=${statusChipClass} data-urgency=${urgency}>${statusText}</span>`
           }
         </div>
         <div
@@ -745,10 +802,18 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                               class="hm-meta-link"
                               @click=${() => dispatchMoreInfo(this, opEntity)}
                             >
-                              ${this._t("filter_hours", { op: item.operating_hours })}
+                              ${this._t("filter_hours", {
+                                op: formatInteger(item.operating_hours, locale),
+                              })}
                             </button>
                           `
-                        : html`<span>${this._t("filter_hours", { op: item.operating_hours })}</span>`
+                        : html`
+                            <span>
+                              ${this._t("filter_hours", {
+                                op: formatInteger(item.operating_hours, locale),
+                              })}
+                            </span>
+                          `
                       : nothing
                   }
                   ${
@@ -760,10 +825,18 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                               class="hm-meta-link"
                               @click=${() => dispatchMoreInfo(this, fanEntity)}
                             >
-                              ${this._t("filter_motor_hours", { fan: item.fan_motor_hours })}
+                              ${this._t("filter_motor_hours", {
+                                fan: formatInteger(item.fan_motor_hours, locale),
+                              })}
                             </button>
                           `
-                        : html`<span>${this._t("filter_motor_hours", { fan: item.fan_motor_hours })}</span>`
+                        : html`
+                            <span>
+                              ${this._t("filter_motor_hours", {
+                                fan: formatInteger(item.fan_motor_hours, locale),
+                              })}
+                            </span>
+                          `
                       : nothing
                   }
                 </div>
@@ -804,14 +877,14 @@ export class MeltemHealthMaintenanceCard extends LitElement {
             : health === "ok"
               ? this._t("unit_status_ok")
               : this._t("unit_status_unknown");
-    const badgeTone =
+    const badgeTone: BadgeTone =
       health === "offline" || health === "fault"
         ? "error"
         : health === "stale"
           ? "warn"
           : health === "ok"
             ? "ok"
-            : "";
+            : "muted";
 
     return html`
       <div class="hm-unit-item">
@@ -858,15 +931,15 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           <div class="hm-unit-right">
             ${
               health !== "fault" && hasFaultFlag
-                ? html`<span class="hm-mini-badge error">${this._t("unit_fault_badge")}</span>`
+                ? html`<span class="mv-chip is-compact is-error">${this._t("unit_fault_badge")}</span>`
                 : nothing
             }
             ${
               health === "fault" && unit.data_health_stale === true
-                ? html`<span class="hm-mini-badge warn">${this._t("unit_status_stale")}</span>`
+                ? html`<span class="mv-chip is-compact is-warn">${this._t("unit_status_stale")}</span>`
                 : nothing
             }
-            <span class="hm-mini-badge ${badgeTone}">${statusLabel}</span>
+            <span class="mv-chip is-compact${_chipToneClass(badgeTone)}">${statusLabel}</span>
             <ha-icon
               class="hm-chevron ${expanded ? "open" : ""}"
               icon="mdi:chevron-down"
@@ -1021,8 +1094,8 @@ export class MeltemHealthMaintenanceCard extends LitElement {
             fresh: healthyGroups.length,
             total,
           });
-    const summaryTone =
-      issueGroups.length > 0 ? "warn" : healthyGroups.length === total ? "ok" : "";
+    const summaryTone: BadgeTone =
+      issueGroups.length > 0 ? "warn" : healthyGroups.length === total ? "ok" : "muted";
     const gridId = `hm-unit-groups-${unit.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
     return html`
@@ -1030,7 +1103,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
         <div class="hm-groups-head">
           <span class="hm-subhead">${this._t("read_groups_label")}</span>
           <span class="hm-groups-head-right">
-            <span class="hm-mini-badge ${summaryTone}">
+            <span class="mv-chip is-compact${_chipToneClass(summaryTone)}">
               ${summaryText}
             </span>
             ${
@@ -1038,7 +1111,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                 ? html`
                     <button
                       type="button"
-                      class="hm-groups-toggle"
+                      class="mv-chip hm-groups-toggle"
                       aria-expanded=${showAll ? "true" : "false"}
                       aria-controls=${visibleGroups.length > 0 ? gridId : nothing}
                       @click=${() => this._toggleReadGroups(unit.key)}
@@ -1066,7 +1139,6 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                 <div id=${gridId} class="hm-group-grid">
                   ${visibleGroups.map((grp) => {
                     const cls = classifyReadGroup(grp);
-                    const badgeClass = cls.tone === "warn" ? "warn" : cls.tone === "ok" ? "ok" : "";
                     const stateText =
                       cls.state === "stale"
                         ? this._t("group_stale")
@@ -1086,7 +1158,9 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                           <span class="hm-group-age">
                             ${formatRelativeAge(grp.last_successful_read, nowMs, lang)}
                           </span>
-                          <span class="hm-mini-badge ${badgeClass}">${stateText}</span>
+                          <span class="mv-chip is-compact${_chipToneClass(cls.tone)}">
+                            ${stateText}
+                          </span>
                         </div>
                         ${
                           grp.consecutive_failures > 0 || grp.last_error
@@ -1128,12 +1202,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       <div id=${panelId} class="hm-unit-details">
         ${
           unit.last_room_error
-            ? html`
-                <div class="hm-callout" role="status">
-                  <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-                  <span>${this._t("last_room_error", { error: unit.last_room_error })}</span>
-                </div>
-              `
+            ? this._renderCallout(this._t("last_room_error", { error: unit.last_room_error }))
             : nothing
         }
 
@@ -1151,7 +1220,9 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                       return html`
                         <div class="hm-write-row">
                           <span>${formatWriteKeyLabel(wr.write_key, lang)}</span>
-                          <span class="hm-mini-badge ${badge.tone}">${badge.label}</span>
+                          <span class="mv-chip is-compact${_chipToneClass(badge.tone)}">
+                            ${badge.label}
+                          </span>
                           ${
                             wr.last_error
                               ? html`<span class="hm-write-err">${wr.last_error}</span>`
@@ -1174,7 +1245,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                     canNav
                       ? html`
                           <a
-                            class="hm-btn"
+                            class="mv-btn-secondary"
                             href=${this._roomHref(unit.navigation_path)}
                             @click=${(ev: MouseEvent) =>
                               this._navigateLink(ev, unit.navigation_path)}
@@ -1187,7 +1258,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                         ? html`
                             <button
                               type="button"
-                              class="hm-btn"
+                              class="mv-btn-secondary"
                               @click=${() => dispatchMoreInfo(this, fallbackEntity)}
                             >
                               <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
@@ -1200,7 +1271,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                     unit.device_url
                       ? html`
                           <a
-                            class="hm-btn"
+                            class="mv-btn-secondary"
                             href=${unit.device_url}
                             @click=${(ev: MouseEvent) => this._navigateLink(ev, unit.device_url)}
                           >
@@ -1220,6 +1291,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
   private _renderCumulativeSection(data: MaintenanceOverviewPayload): TemplateResult {
     const lang = this._lang();
+    const locale = this._locale();
     const cum = data.cumulative;
     const gwUrl = data.gateway?.device_url ?? null;
     const resetEntity = cum.reset_button_entity_id;
@@ -1281,7 +1353,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
             <span>${this._t("cumulative_title")}</span>
           </span>
           <span class="hm-disclosure-right">
-            <span class="hm-mini-badge ${cum.any_enabled ? "info" : ""}">
+            <span class="mv-chip is-compact${cum.any_enabled ? " is-info" : ""}">
               ${this._t(cum.any_enabled ? "cumulative_badge_enabled" : "cumulative_badge_optional")}
             </span>
             <ha-icon
@@ -1304,7 +1376,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                               ? html`
                                   <p class="hm-hint">
                                     ${this._t("cumulative_since", {
-                                      date: formatShortDate(cum.period_started_at, lang),
+                                      date: formatShortDate(cum.period_started_at, locale),
                                     })}
                                   </p>
                                 `
@@ -1313,11 +1385,11 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                           ${
                             tiles.length > 0
                               ? html`
-                                  <div class="hm-cum-grid">
+                                  <div class="mv-kpi-grid hm-cum-grid">
                                     ${tiles.map((tile) =>
                                       this._renderKpiTile(
                                         tile.label,
-                                        String(tile.value),
+                                        formatInteger(tile.value, locale),
                                         "",
                                         "muted",
                                         tile.entityId,
@@ -1325,7 +1397,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                                     )}
                                   </div>
                                 `
-                              : nothing
+                              : html`<p class="hm-hint">${this._t("cumulative_no_counters_hint")}</p>`
                           }
                           ${
                             resetEntity
@@ -1333,7 +1405,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                                 ? html`
                                     <div
                                       id="hm-reset-confirm-bar"
-                                      class="hm-confirm-bar"
+                                      class="mv-confirm-bar is-warn"
                                       role="region"
                                       aria-label=${this._t("reset_counters_btn")}
                                       @keydown=${(ev: KeyboardEvent) => {
@@ -1344,10 +1416,10 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                                       }}
                                     >
                                       <span role="status">${this._t("reset_confirm_prompt")}</span>
-                                      <div class="hm-confirm-actions">
+                                      <div class="mv-confirm-actions">
                                         <button
                                           type="button"
-                                          class="hm-btn hm-confirm-cancel"
+                                          class="mv-btn-secondary hm-confirm-cancel"
                                           ?disabled=${this._resetting}
                                           @click=${() => this._cancelResetConfirm()}
                                         >
@@ -1355,7 +1427,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                                         </button>
                                         <button
                                           type="button"
-                                          class="hm-btn danger"
+                                          class="mv-btn-secondary is-danger hm-confirm-submit"
                                           ?disabled=${this._resetting}
                                           @click=${() => this._confirmResetCounters(resetEntity)}
                                         >
@@ -1368,7 +1440,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                                     <div>
                                       <button
                                         type="button"
-                                        class="hm-btn hm-reset-trigger"
+                                        class="mv-btn-secondary hm-reset-trigger"
                                         @click=${() => this._openResetConfirm()}
                                       >
                                         <ha-icon icon="mdi:restart" aria-hidden="true"></ha-icon>
@@ -1386,7 +1458,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                               ? html`
                                   <div>
                                     <a
-                                      class="hm-btn"
+                                      class="mv-btn-secondary"
                                       href=${gwUrl}
                                       @click=${(ev: MouseEvent) => this._navigateLink(ev, gwUrl)}
                                     >
@@ -1418,7 +1490,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           intUrl
             ? html`
                 <a
-                  class="hm-btn"
+                  class="mv-btn-secondary"
                   href=${intUrl}
                   @click=${(ev: MouseEvent) => this._navigateLink(ev, intUrl)}
                 >
@@ -1432,7 +1504,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           repUrl
             ? html`
                 <a
-                  class="hm-btn"
+                  class="mv-btn-secondary"
                   href=${repUrl}
                   @click=${(ev: MouseEvent) => this._navigateLink(ev, repUrl)}
                 >
@@ -1446,7 +1518,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           gwUrl
             ? html`
                 <a
-                  class="hm-btn"
+                  class="mv-btn-secondary"
                   href=${gwUrl}
                   @click=${(ev: MouseEvent) => this._navigateLink(ev, gwUrl)}
                 >
@@ -1466,50 +1538,39 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
     if (loading && !data) {
       return html`
-        <ha-card aria-busy="true">
-          <div class="hm-skeleton-stack">
-            <div class="hm-skeleton-row"></div>
-            <div class="hm-skeleton-row"></div>
-            <div class="hm-skeleton-row"></div>
-          </div>
+        <ha-card class="is-chrome-state">
+          ${renderCardSkeleton([24, 72, 72], tCard(COMMON_UI_I18N, lang, "loading"))}
         </ha-card>
       `;
     }
 
     if (error && !data) {
       return html`
-        <ha-card>
-          <div class="mv-error-box" role="alert">
-            <span>${error}</span>
-            <button type="button" class="hm-btn" @click=${() => this._widget.retry()}>
-              ${tCard(COMMON_UI_I18N, lang, "retry")}
-            </button>
-          </div>
+        <ha-card class="is-chrome-state">
+          ${renderErrorBox(error, tCard(COMMON_UI_I18N, lang, "retry"), () => this._widget.retry())}
         </ha-card>
       `;
     }
 
     if (!data?.found || !data.gateway) {
       return html`
-        <ha-card>
-          <div class="mv-empty-state">
-            <ha-icon icon="mdi:wrench-cog" aria-hidden="true"></ha-icon>
-            <span>${tCard(COMMON_UI_I18N, lang, "no_units")}</span>
-          </div>
+        <ha-card class="is-chrome-state">
+          ${renderEmptyState(tCard(COMMON_UI_I18N, lang, "no_units"), "mdi:wrench-cog")}
         </ha-card>
       `;
     }
 
     const mode = this._sectionsMode();
-    const overallHealthy = overallSystemHealth(data) === "healthy";
+    const overall = overallSystemHealth(data);
+    const tone = maintenanceCardTone(overall);
+    const overallHealthy = overall === "healthy";
     const showOverview = mode === "all" || mode === "overview";
     const showDiagnostics = mode === "all" || mode === "diagnostics";
-
     const isAllMode = showOverview && showDiagnostics;
 
     return html`
-      <ha-card>
-        ${this._renderHeader(data)}
+      <ha-card class="tone-${tone}">
+        ${this._renderHeader(overall)}
         ${
           error
             ? html`
@@ -1522,23 +1583,23 @@ export class MeltemHealthMaintenanceCard extends LitElement {
             : nothing
         }
         <div class="hm-wrap ${isAllMode ? "is-all" : ""}">
-          <div class="hm-col-overview">
-            ${showOverview ? this._renderGatewaySection(data.gateway, overallHealthy) : nothing}
-            ${
-              data.units.length > 0
-                ? showOverview
-                  ? this._renderFiltersSection(data.filters)
-                  : nothing
-                : showOverview
-                  ? html`
-                      <div class="mv-empty-state">
-                        <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
-                        <span>${tCard(COMMON_UI_I18N, lang, "no_units")}</span>
-                      </div>
-                    `
-                  : nothing
-            }
-          </div>
+          ${
+            showOverview
+              ? html`
+                  <div class="hm-col-overview">
+                    ${this._renderGatewaySection(data.gateway, overallHealthy)}
+                    ${
+                      data.units.length > 0
+                        ? this._renderFiltersSection(data.filters)
+                        : renderEmptyState(
+                            tCard(COMMON_UI_I18N, lang, "no_units"),
+                            "mdi:air-filter",
+                          )
+                    }
+                  </div>
+                `
+              : nothing
+          }
           ${
             showDiagnostics
               ? html`
