@@ -80,9 +80,11 @@
   sidebar dashboard, Lovelace strategies, all seven custom cards, YAML/JSON
   export, and copy-pasteable standard Home Assistant card examples in
   [docs/DASHBOARD.md](./docs/DASHBOARD.md).
-- **Documentation screenshots:** Added theme-adaptive light/dark screenshots
-  across [README.md](./README.md), [docs/DASHBOARD.md](./docs/DASHBOARD.md),
-  and [docs/SETUP.md](./docs/SETUP.md), along with a reproducible local capture
+- **Documentation & visual overview:** Overhauled [README.md](./README.md) with
+  a theme-adaptive light/dark architecture diagram
+  (`docs/images/how-it-works-{light,dark}.svg`) and screenshot gallery across
+  [README.md](./README.md), [docs/DASHBOARD.md](./docs/DASHBOARD.md), and
+  [docs/SETUP.md](./docs/SETUP.md), along with a reproducible local capture
   script (`make screenshots`).
 
 ### Changed
