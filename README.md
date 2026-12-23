@@ -13,11 +13,13 @@ Use this integration at your own risk. It is an unofficial project and comes
 with no warranty. The authors are not liable for damage to Meltem devices,
 gateways, Home Assistant hosts, or other connected equipment.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-overview-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-overview-light.png">
-  <img alt="Meltem Modbus Home Assistant ventilation dashboard" src="./docs/images/screenshots/dashboard-overview-dark.png">
-</picture>
+<a href="./docs/images/screenshots/dashboard-overview-dark.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-overview-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-overview-light.png">
+    <img alt="Meltem Modbus Home Assistant ventilation dashboard" src="./docs/images/screenshots/dashboard-overview-dark.png">
+  </picture>
+</a>
 
 ## Features
 
@@ -71,29 +73,123 @@ automations. See the [trigger guide](./docs/TRIGGER_FILTER_CHANGE_DUE.md),
 
 ## Screenshots
 
-All screenshots adapt automatically to your GitHub light/dark theme. The hero
-image above shows the built-in **Meltem** sidebar dashboard (**Overview** tab
-with `meltem-house-control-card` and `meltem-room-card` tiles); the views below
-cover the remaining dashboard tabs, custom cards, devices, and setup wizard.
-Full-size dashboard views are also listed in the
-[dashboard guide](./docs/DASHBOARD.md#screenshots) and
-[setup guide](./docs/SETUP.md#screenshots).
+All screenshots adapt automatically to your light/dark theme. Click any image
+to open it full-size, or use the **Light / Dark** links to view a specific
+theme in full resolution. The hero image above shows the built-in **Overview**
+tab (`meltem-house-control-card` and `meltem-room-card`); expand any view below
+to inspect the remaining dashboard tabs, device pages, and setup wizard. Full
+walkthroughs are also in the [dashboard guide](./docs/DASHBOARD.md#screenshots)
+and [setup guide](./docs/SETUP.md#screenshots).
 
-| Room Detail (`room-card`, `unit-settings-card`, `heat-recovery-card`, `climate-chart-card`) | Cross-Ventilation Studio (`cross-ventilation-card`, `climate-chart-card`) |
-| --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-room-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-room-light.png"><img alt="Meltem room detail view showing full room control, sensor control curves, heat recovery schematic, and history chart" src="./docs/images/screenshots/dashboard-room-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-cross-vent-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-cross-vent-light.png"><img alt="Meltem Cross-ventilation Studio showing room supply/extract assignments, live balanced flow preview, and whole-house airflow history" src="./docs/images/screenshots/dashboard-cross-vent-dark.png"></picture> |
+<details open>
+<summary><strong>Room detail</strong> — room control, humidity &amp; CO2 curves, HRV schematic, and history</summary>
 
-| Climate & HRV (`climate-chart-card`, `heat-recovery-card`) | Maintenance & System (`health-maintenance-card`) |
-| --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-climate-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-climate-light.png"><img alt="Meltem Climate and HRV tab showing 24-hour heat recovery temperature chart and room heat exchanger schematics" src="./docs/images/screenshots/dashboard-climate-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-maintenance-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-maintenance-light.png"><img alt="Meltem Maintenance and System tab showing gateway link KPIs, filter countdown bars, and expandable per-unit read health" src="./docs/images/screenshots/dashboard-maintenance-dark.png"></picture> |
+Cards: `meltem-room-card`, `meltem-unit-settings-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card` · Full size: [Light](./docs/images/screenshots/dashboard-room-light.png) · [Dark](./docs/images/screenshots/dashboard-room-dark.png)
 
-| Room Unit Device Page (`M-WRG-II -FC`) | Gateway Device Page (`M-WRG-GW`) |
-| --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-unit-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-unit-light.png"><img alt="Meltem room unit device page showing controls, sensors, and automations" src="./docs/images/screenshots/device-unit-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-gateway-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-gateway-light.png"><img alt="Meltem gateway device page showing whole-house airflow totals and connection status" src="./docs/images/screenshots/device-gateway-dark.png"></picture> |
+<a href="./docs/images/screenshots/dashboard-room-dark.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-room-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-room-light.png">
+    <img alt="Meltem room detail view showing full room control, sensor control curves, heat recovery schematic, and history chart" src="./docs/images/screenshots/dashboard-room-dark.png">
+  </picture>
+</a>
 
-| Integration & Unit Subentries | Setup — Unit Discovery & Profiles |
-| --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/integration-overview-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/integration-overview-light.png"><img alt="Meltem Modbus integration overview page with gateway hub and unit subentries" src="./docs/images/screenshots/integration-overview-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/setup-profiles-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/setup-profiles-light.png"><img alt="Meltem Modbus setup wizard showing detected units and model profile assignment" src="./docs/images/screenshots/setup-profiles-dark.png"></picture> |
+</details>
+
+<details>
+<summary><strong>Cross-ventilation Studio</strong> — room supply/extract pairing, live balance preview, and airflow history</summary>
+
+Cards: `meltem-cross-ventilation-card`, `meltem-climate-chart-card` · Full size: [Light](./docs/images/screenshots/dashboard-cross-vent-light.png) · [Dark](./docs/images/screenshots/dashboard-cross-vent-dark.png)
+
+<a href="./docs/images/screenshots/dashboard-cross-vent-dark.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-cross-vent-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-cross-vent-light.png">
+    <img alt="Meltem Cross-ventilation Studio showing room supply/extract assignments, live balanced flow preview, and whole-house airflow history" src="./docs/images/screenshots/dashboard-cross-vent-dark.png">
+  </picture>
+</a>
+
+</details>
+
+<details>
+<summary><strong>Climate &amp; HRV</strong> — 24-hour temperature recovery chart and per-room heat exchanger schematics</summary>
+
+Cards: `meltem-climate-chart-card`, `meltem-heat-recovery-card` · Full size: [Light](./docs/images/screenshots/dashboard-climate-light.png) · [Dark](./docs/images/screenshots/dashboard-climate-dark.png)
+
+<a href="./docs/images/screenshots/dashboard-climate-dark.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-climate-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-climate-light.png">
+    <img alt="Meltem Climate and HRV tab showing 24-hour heat recovery temperature chart and room heat exchanger schematics" src="./docs/images/screenshots/dashboard-climate-dark.png">
+  </picture>
+</a>
+
+</details>
+
+<details>
+<summary><strong>Maintenance &amp; System</strong> — gateway link KPIs, filter countdown bars, and expandable per-unit read health</summary>
+
+Card: `meltem-health-maintenance-card` · Full size: [Light](./docs/images/screenshots/dashboard-maintenance-light.png) · [Dark](./docs/images/screenshots/dashboard-maintenance-dark.png)
+
+<a href="./docs/images/screenshots/dashboard-maintenance-dark.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-maintenance-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-maintenance-light.png">
+    <img alt="Meltem Maintenance and System tab showing gateway link KPIs, filter countdown bars, and expandable per-unit read health" src="./docs/images/screenshots/dashboard-maintenance-dark.png">
+  </picture>
+</a>
+
+</details>
+
+<details>
+<summary><strong>Device pages</strong> — room unit controls &amp; sensors and gateway whole-house totals</summary>
+
+**Room Unit (`M-WRG-II -FC`)** · Full size: [Light](./docs/images/screenshots/device-unit-light.png) · [Dark](./docs/images/screenshots/device-unit-dark.png)
+
+<a href="./docs/images/screenshots/device-unit-dark.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-unit-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-unit-light.png">
+    <img alt="Meltem room unit device page showing controls, sensors, and automations" src="./docs/images/screenshots/device-unit-dark.png">
+  </picture>
+</a>
+
+**Gateway (`M-WRG-GW`)** · Full size: [Light](./docs/images/screenshots/device-gateway-light.png) · [Dark](./docs/images/screenshots/device-gateway-dark.png)
+
+<a href="./docs/images/screenshots/device-gateway-dark.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-gateway-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-gateway-light.png">
+    <img alt="Meltem gateway device page showing whole-house airflow totals and connection status" src="./docs/images/screenshots/device-gateway-dark.png">
+  </picture>
+</a>
+
+</details>
+
+<details>
+<summary><strong>Setup wizard &amp; integration overview</strong> — unit discovery, profile assignment, and subentries</summary>
+
+**Integration & Unit Subentries** · Full size: [Light](./docs/images/screenshots/integration-overview-light.png) · [Dark](./docs/images/screenshots/integration-overview-dark.png)
+
+<a href="./docs/images/screenshots/integration-overview-dark.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/integration-overview-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/integration-overview-light.png">
+    <img alt="Meltem Modbus integration overview page with gateway hub and unit subentries" src="./docs/images/screenshots/integration-overview-dark.png">
+  </picture>
+</a>
+
+**Setup — Unit Discovery & Profiles** · Full size: [Light](./docs/images/screenshots/setup-profiles-light.png) · [Dark](./docs/images/screenshots/setup-profiles-dark.png)
+
+<a href="./docs/images/screenshots/setup-profiles-dark.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/setup-profiles-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/setup-profiles-light.png">
+    <img alt="Meltem Modbus setup wizard showing detected units and model profile assignment" src="./docs/images/screenshots/setup-profiles-dark.png">
+  </picture>
+</a>
+
+</details>
 
 ## Installation
 
