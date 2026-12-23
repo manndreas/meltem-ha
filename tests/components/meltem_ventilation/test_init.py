@@ -200,7 +200,8 @@ def setup_mocks(hass: HomeAssistant) -> Iterator[_SetupMocks]:
         coordinator_cls.return_value.polling_stopped = False
 
         async def _read_gateway_mac() -> str | None:
-            return await client_cls.return_value.async_read_gateway_mac()
+            result: str | None = await client_cls.return_value.async_read_gateway_mac()
+            return result
 
         coordinator_cls.return_value.async_read_gateway_mac.side_effect = _read_gateway_mac
         yield _SetupMocks(resolve, client_cls, coordinator_cls, forward)
@@ -1066,13 +1067,14 @@ class TestDeviceRegistrySync:
         # The entity platform registers each unit's device from its device info;
         # a stale code on the other device used to abort every entity of both units.
         for room, device in zip(rooms, (first, second), strict=True):
+            room_data: dict[str, Any] = room
             identifiers = room_identifiers(
                 RoomConfig(
-                    key=room["key"],
-                    name=room["name"],
-                    profile=room["profile"],
-                    slave=room["slave"],
-                    app_setup_code=room["app_setup_code"],
+                    key=room_data["key"],
+                    name=room_data["name"],
+                    profile=room_data["profile"],
+                    slave=room_data["slave"],
+                    app_setup_code=room_data["app_setup_code"],
                 )
             )
             registered = registry.async_get_or_create(
@@ -1119,8 +1121,8 @@ class TestSharedModbusConnection:
     @staticmethod
     def _patch_link(
         links: list[MockModbusConnection], *, gateway_silent: bool = False, two_rooms: bool = False
-    ):
-        def _connection(params, **kwargs) -> MockModbusConnection:
+    ) -> Any:
+        def _connection(params: Any, **kwargs: Any) -> MockModbusConnection:
             link = MockModbusConnection()
             gateway = link.for_unit(1)
             gateway.holding.update(
@@ -1376,7 +1378,7 @@ class TestSharedModbusConnection:
                         raise ModbusTimeoutError("response lost after apply")
 
             unit.on_write(_apply_write)
-            unit.write_register = _lose_apply_response
+            unit.write_register = _lose_apply_response  # type: ignore[method-assign]
             supply_id = er.async_get(hass).async_get_entity_id(
                 Platform.FAN, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_supply_level"
             )
@@ -1461,10 +1463,10 @@ class TestSharedModbusConnection:
                     if address == cancel_address:
                         raise asyncio.CancelledError()
 
-                unit.write_register = cancel_at_register
+                unit.write_register = cancel_at_register  # type: ignore[method-assign]
                 with pytest.raises(asyncio.CancelledError):
                     await coordinator.async_set_airflow("unit_1", 80, 80)
-                unit.write_register = write_register
+                unit.write_register = write_register  # type: ignore[method-assign]
 
                 assert not coordinator._gateway_lock.locked()
                 assert coordinator.effective_levels("unit_1") == (None, None)
@@ -1514,10 +1516,10 @@ class TestSharedModbusConnection:
                     if address == REGISTER_APPLY:
                         raise asyncio.CancelledError()
 
-                unit.write_register = cancel_after_apply
+                unit.write_register = cancel_after_apply  # type: ignore[method-assign]
                 with pytest.raises(asyncio.CancelledError):
                     await coordinator.async_set_airflow("unit_1", 80, 80)
-                unit.write_register = write_register
+                unit.write_register = write_register  # type: ignore[method-assign]
 
                 assert not coordinator._gateway_lock.locked()
                 confirmation = coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"]
@@ -1587,11 +1589,12 @@ class TestSharedModbusConnection:
             if write_fails:
                 unit.fail_write(failed_register, IllegalDataValueError())
 
-            platform, key, service, service_data = {
+            platform_specs: dict[str, tuple[Platform, str, str, dict[str, Any]]] = {
                 "number": (Platform.NUMBER, "humidity_starting_point", "set_value", {"value": 65}),
                 "select": (Platform.SELECT, "preset_mode", "select_option", {"option": "high"}),
                 "switch": (Platform.SWITCH, "intensive", "turn_on", {}),
-            }[kind]
+            }
+            platform, key, service, service_data = platform_specs[kind]
             entity_id = er.async_get(hass).async_get_entity_id(
                 platform, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_{key}"
             )

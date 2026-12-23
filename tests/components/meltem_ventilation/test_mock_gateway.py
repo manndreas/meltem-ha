@@ -62,7 +62,6 @@ from custom_components.meltem_ventilation.const import (
 from custom_components.meltem_ventilation.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.meltem_ventilation.flow_helpers import detect_slave_details
 from custom_components.meltem_ventilation.gateway_connection import (
     ModbusTcpGatewayConnection,
     RtuTcpGatewayConnection,
@@ -70,6 +69,7 @@ from custom_components.meltem_ventilation.gateway_connection import (
 from custom_components.meltem_ventilation.identifiers import room_entity_unique_id
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
+    detect_slave_details,
     discover_gateway_nodes,
     read_gateway_node_count,
 )

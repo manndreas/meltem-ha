@@ -55,12 +55,12 @@
 - Keep the `register_ranges` of the components unchanged unless a gateway benchmark backs the change; the parity test in `tests/components/meltem_ventilation/test_modbus_client.py` guards them
 - Do not remove or rewrite observed hardware quirks without checking `docs/dev/MELTEM.md` and `docs/dev/DEVELOPER.md`
 - Keep the link settings in `tools/_link.py` in line with `const.py`; `tests/components/meltem_ventilation/test_tools.py` checks them
-- When changing versioned release metadata, update `manifest.json`, `pyproject.toml`, and `CHANGELOG.md`; the release workflow rejects a tag that differs from the first two (see Git, PR & release workflow)
+- When changing versioned release metadata, update `custom_components/meltem_ventilation/manifest.json` (single source of truth; `pyproject.toml` declares `dynamic = ["version"]`) and `CHANGELOG.md`; the release workflow rejects a tag that differs from `manifest.json` (see Git, PR & release workflow)
 
 ## Validation
 
-- Tests need Python 3.14; see `CONTRIBUTING.md` for the setup and the Windows workarounds
-- Run everything CI runs with `make check`. Run tests with `pytest -n auto --dist worksteal`, lint with `ruff check custom_components tests tools`, type-check with `mypy`, and check the TypeScript + Lit frontend with `make js-check` and `make test-browser`; CI runs all of these plus `ruff format --check`, Pyright on `custom_components`, `tests` and `tools`, Markdownlint, hassfest, and HACS validation, gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
+- Tests need Python `>= 3.14.2` (`uv sync --frozen --group dev && npm ci`); see `CONTRIBUTING.md` for the setup and the Windows workarounds
+- Run everything CI runs with `make check` (or `make check-full` to include real-Chromium browser tests). Run tests with `pytest -n auto --dist worksteal`, lint with `ruff check custom_components tests tools`, type-check with `mypy` (strict across `custom_components/meltem_ventilation`, `tests`, and `tools`), and check the TypeScript + Lit frontend with `make js-check` and `make test-browser`; CI runs all of these plus `ruff format --check`, repository hygiene, Markdownlint, hassfest, and HACS validation (with PR path filtering and `.mypy_cache` / Playwright caching), gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
 - Focused runs are usually enough while iterating, for example:
   - `pytest tests/components/meltem_ventilation/test_modbus_client.py`
   - `pytest tests/components/meltem_ventilation/test_transport.py`
@@ -91,10 +91,12 @@
   6. Merge cleanly via squash-merge and delete the remote/local branch
      (`gh pr merge --squash --delete-branch`), then return to `main` and fast-forward
      (`git checkout main && git pull --ff-only`).
-- **Versioning & releases:** Change the version in
-  `custom_components/meltem_ventilation/manifest.json`, `pyproject.toml`, and
-  `CHANGELOG.md` together via a release PR (`chore(release): …`). After the
-  release PR is merged and the `CI` run on `main` is green
-  (`gh run list --branch main --limit 3`), tag and push `vX.Y.Z` on `main`;
-  `release.yml` rejects tags that disagree with both version files or whose
-  `main` CI run has not passed.
+- **Versioning & releases:** `custom_components/meltem_ventilation/manifest.json`
+  is the single source of truth for the version (`pyproject.toml` declares it as
+  `dynamic`, `package.json` has none; `test_entity_descriptions.py` enforces
+  this). Bump it together with `CHANGELOG.md` via a release PR
+  (`chore(release): …`). After the release PR is merged and the `CI` run on
+  `main` is green (`gh run list --branch main --limit 3`), tag and push `vX.Y.Z`
+  on `main`; `release.yml` rejects tags that disagree with `manifest.json` or
+  whose `main` CI run has not passed, and extracts release notes directly from
+  `CHANGELOG.md`.

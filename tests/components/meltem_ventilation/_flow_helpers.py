@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
@@ -110,7 +110,7 @@ def gateway_link_fixture() -> Iterator[MockModbusConnection]:
     connection = MockModbusConnection()
 
     @asynccontextmanager
-    async def _temporary_unit(hass, params, unit_id):
+    async def _temporary_unit(hass: Any, params: Any, unit_id: int) -> AsyncIterator[Any]:
         yield connection.for_unit(unit_id)
 
     with patch(f"{_PATCHES_BASE}.async_get_temporary_unit", new=_temporary_unit):
@@ -118,23 +118,23 @@ def gateway_link_fixture() -> Iterator[MockModbusConnection]:
 
 
 @asynccontextmanager
-async def _conflicting_unit(hass, params, unit_id):
+async def _conflicting_unit(hass: Any, params: Any, unit_id: int) -> AsyncIterator[Any]:
     raise HomeAssistantError("already in use with different link settings")
     yield  # pragma: no cover
 
 
-def _patch_validate_ok():
+def _patch_validate_ok() -> Any:
     return patch(f"{_PATCHES_BASE}.read_gateway_node_count", new=AsyncMock(return_value=1))
 
 
-def _patch_scan(slaves: list[int]):
+def _patch_scan(slaves: list[int]) -> Any:
     return patch(
         f"{_PATCHES_BASE}.discover_gateway_nodes",
         new=AsyncMock(return_value=slaves),
     )
 
 
-def _patch_scan_error(error: Exception):
+def _patch_scan_error(error: Exception) -> Any:
     return patch(
         f"{_PATCHES_BASE}.discover_gateway_nodes",
         new=AsyncMock(side_effect=error),
@@ -147,18 +147,18 @@ def _patch_detect(
     *,
     product_id: int | None = None,
     app_setup_code: str | None = None,
-):
+) -> Any:
     return patch(
         f"{_PATCHES_BASE}.detect_slave_details",
         new=AsyncMock(return_value=UnitProbeResult(profile, preview, product_id, app_setup_code)),
     )
 
 
-def _patch_resolve(port: str = _STABLE_PORT):
+def _patch_resolve(port: str = _STABLE_PORT) -> Any:
     return patch(f"{_PATCHES_BASE}.resolve_preferred_port_path", return_value=port)
 
 
-def _patch_resolve_unchanged():
+def _patch_resolve_unchanged() -> Any:
     return patch(f"{_PATCHES_BASE}.resolve_preferred_port_path", side_effect=lambda port: port)
 
 

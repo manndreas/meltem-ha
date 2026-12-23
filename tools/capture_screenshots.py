@@ -57,7 +57,7 @@ from tools._mock_model import word_swapped_float
 from tools.mock_gateway import RtuTcpMockGateway
 
 if TYPE_CHECKING:
-    from playwright.async_api import (  # pyright: ignore[reportMissingImports]
+    from playwright.async_api import (
         Browser,
         BrowserContext,
         Page,
@@ -290,7 +290,7 @@ class _MockGatewayThread:
     def _run(self) -> None:
         try:
             asyncio.run(self._serve())
-        except BaseException as err:
+        except BaseException as err:  # noqa: BLE001 - capture worker thread failure for caller
             self._error = err
             self._ready.set()
 
@@ -476,7 +476,7 @@ async def _dismiss_http_confirm_if_present(page: Page) -> None:
         if await confirm_btn.count() > 0 and await confirm_btn.first.is_visible():
             await confirm_btn.first.click()
             await page.wait_for_timeout(150)
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional UI dialog dismissal
         pass
 
 
@@ -853,6 +853,96 @@ async def _configure_demo_devices_and_dashboard(client: _DemoClient) -> dict[str
     return metadata
 
 
+def _demo_indoor_temp(i: int, steps: int) -> float:
+    frac = i / (steps - 1)
+    val = 21.3 + 0.5 * math.cos((1.0 - frac) * 2.0 * math.pi)
+    return round(21.8 if i == steps - 1 else val, 1)
+
+
+def _demo_outdoor_temp(i: int, steps: int) -> float:
+    frac = i / (steps - 1)
+    val = 5.4 + 2.0 * math.cos((1.0 - frac) * 2.0 * math.pi)
+    return round(7.4 if i == steps - 1 else val, 1)
+
+
+def _demo_supply_temp(i: int, steps: int) -> float:
+    indoor = _demo_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    # Realistic ~84.7% sensible heat recovery efficiency
+    val = outdoor + 0.847 * (indoor - outdoor)
+    return round(19.6 if i == steps - 1 else val, 1)
+
+
+def _demo_exhaust_temp(i: int, steps: int) -> float:
+    indoor = _demo_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    val = outdoor + 0.17 * (indoor - outdoor)
+    return round(9.8 if i == steps - 1 else val, 1)
+
+
+def _demo_hrv_efficiency(i: int, steps: int) -> float:
+    if i == steps - 1:
+        return 84.7
+    frac = i / (steps - 1)
+    return round(84.2 + 1.1 * math.sin(frac * 2.0 * math.pi), 1)
+
+
+def _demo_living_flow(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 40
+    return 25 if i < 16 else (45 if 20 <= i <= 26 else 40)
+
+
+def _demo_living_co2(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 685
+    frac = i / (steps - 1)
+    return round(640 + 210 * max(0.0, math.sin(frac * 2.0 * math.pi)))
+
+
+def _demo_living_rh(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 48
+    frac = i / (steps - 1)
+    return round(47 + 6 * math.sin(frac * math.pi))
+
+
+def _build_demo_history_curves(
+    living_entities: dict[str, str],
+    gateway_entities: dict[str, str] | None,
+    steps: int,
+) -> dict[str, Any]:
+    """Build deterministic 24h demo telemetry curves keyed by entity_id."""
+
+    curves: dict[str, Any] = {
+        living_entities["extract_air_temperature"]: lambda i: _demo_indoor_temp(i, steps),
+        living_entities["supply_air_temperature"]: lambda i: _demo_supply_temp(i, steps),
+        living_entities["outdoor_air_temperature"]: lambda i: _demo_outdoor_temp(i, steps),
+    }
+    optional_living: tuple[tuple[str, Any], ...] = (
+        ("exhaust_temperature", lambda i: _demo_exhaust_temp(i, steps)),
+        ("heat_recovery_efficiency", lambda i: _demo_hrv_efficiency(i, steps)),
+        ("supply_air_flow", lambda i: _demo_living_flow(i, steps)),
+        ("extract_air_flow", lambda i: _demo_living_flow(i, steps)),
+        ("airflow_balance", lambda _i: 0),
+        ("co2_extract_air", lambda i: _demo_living_co2(i, steps)),
+        ("humidity_extract_air", lambda i: _demo_living_rh(i, steps)),
+    )
+    for key, fn in optional_living:
+        if entity_id := living_entities.get(key):
+            curves[entity_id] = fn
+    if gateway_entities:
+        optional_gateway: tuple[tuple[str, Any], ...] = (
+            ("gateway_supply_air_flow", lambda i: _demo_living_flow(i, steps) + 55),
+            ("gateway_extract_air_flow", lambda i: _demo_living_flow(i, steps) + 60),
+            ("gateway_airflow_delta", lambda _i: -5),
+        )
+        for key, fn in optional_gateway:
+            if entity_id := gateway_entities.get(key):
+                curves[entity_id] = fn
+    return curves
+
+
 def _seed_recorder_history(
     living_entities: dict[str, str],
     gateway_entities: dict[str, str] | None = None,
@@ -865,88 +955,7 @@ def _seed_recorder_history(
     now_ts = DEMO_FIXED_NOW_UTC.timestamp()
     steps = 49
     step_s = 1800  # 30 minutes across 48 intervals -> full 24h window
-
-    def _indoor_temp(i: int) -> float:
-        frac = i / (steps - 1)
-        val = 21.3 + 0.5 * math.cos((1.0 - frac) * 2.0 * math.pi)
-        return round(21.8 if i == steps - 1 else val, 1)
-
-    def _outdoor_temp(i: int) -> float:
-        frac = i / (steps - 1)
-        val = 5.4 + 2.0 * math.cos((1.0 - frac) * 2.0 * math.pi)
-        return round(7.4 if i == steps - 1 else val, 1)
-
-    def _supply_temp(i: int) -> float:
-        indoor = _indoor_temp(i)
-        outdoor = _outdoor_temp(i)
-        # Realistic ~84.7% sensible heat recovery efficiency
-        val = outdoor + 0.847 * (indoor - outdoor)
-        return round(19.6 if i == steps - 1 else val, 1)
-
-    def _exhaust_temp(i: int) -> float:
-        indoor = _indoor_temp(i)
-        outdoor = _outdoor_temp(i)
-        val = outdoor + 0.17 * (indoor - outdoor)
-        return round(9.8 if i == steps - 1 else val, 1)
-
-    def _hrv_efficiency(i: int) -> float:
-        if i == steps - 1:
-            return 84.7
-        frac = i / (steps - 1)
-        return round(84.2 + 1.1 * math.sin(frac * 2.0 * math.pi), 1)
-
-    def _living_flow(i: int) -> int:
-        if i == steps - 1:
-            return 40
-        return 25 if i < 16 else (45 if 20 <= i <= 26 else 40)
-
-    def _house_supply(i: int) -> int:
-        return _living_flow(i) + 55
-
-    def _house_extract(i: int) -> int:
-        return _living_flow(i) + 60
-
-    def _house_delta(i: int) -> int:
-        return _house_supply(i) - _house_extract(i)
-
-    def _living_co2(i: int) -> int:
-        if i == steps - 1:
-            return 685
-        frac = i / (steps - 1)
-        return round(640 + 210 * max(0.0, math.sin(frac * 2.0 * math.pi)))
-
-    def _living_rh(i: int) -> int:
-        if i == steps - 1:
-            return 48
-        frac = i / (steps - 1)
-        return round(47 + 6 * math.sin(frac * math.pi))
-
-    def _living_balance(_i: int) -> int:
-        return 0
-
-    curves: dict[str, Any] = {
-        living_entities["extract_air_temperature"]: _indoor_temp,
-        living_entities["supply_air_temperature"]: _supply_temp,
-        living_entities["outdoor_air_temperature"]: _outdoor_temp,
-    }
-    for key, fn in (
-        ("exhaust_temperature", _exhaust_temp),
-        ("heat_recovery_efficiency", _hrv_efficiency),
-        ("supply_air_flow", _living_flow),
-        ("extract_air_flow", _living_flow),
-        ("airflow_balance", _living_balance),
-        ("co2_extract_air", _living_co2),
-        ("humidity_extract_air", _living_rh),
-    ):
-        if entity_id := living_entities.get(key):
-            curves[entity_id] = fn
-    if gateway_entities:
-        if entity_id := gateway_entities.get("gateway_supply_air_flow"):
-            curves[entity_id] = _house_supply
-        if entity_id := gateway_entities.get("gateway_extract_air_flow"):
-            curves[entity_id] = _house_extract
-        if entity_id := gateway_entities.get("gateway_airflow_delta"):
-            curves[entity_id] = _house_delta
+    curves = _build_demo_history_curves(living_entities, gateway_entities, steps)
 
     # Wait up to 12s for Recorder to flush initial states_meta rows
     deadline = time.monotonic() + 12.0
@@ -1252,7 +1261,7 @@ class _WorkerState:
                     arg=path,
                     timeout=3000,
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - fall back to full navigation if SPA route stalls
                 await self.page.goto(f"{BASE_URL}{path}", wait_until="domcontentloaded")
 
         try:
@@ -1263,7 +1272,7 @@ class _WorkerState:
                 required_text=required_text,
                 timeout_ms=15000 if self.initialized else 25000,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - retry once after hard reload
             await self.page.goto(f"{BASE_URL}{path}", wait_until="domcontentloaded")
             await _wait_for_view_ready(
                 self.page,
@@ -1363,7 +1372,7 @@ async def _capture_group_primary(worker: _WorkerState, *, metadata: dict[str, An
             await worker.page.locator("hui-logbook-card .entry-container").first.wait_for(
                 timeout=5000
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - logbook entries are optional during demo capture
             pass
         await worker.capture_selectors(
             "dashboard-room",
@@ -1507,7 +1516,7 @@ async def _capture_group_config(worker: _WorkerState, *, metadata: dict[str, Any
 
 def _encode_webp_bytes(png_bytes: bytes, path: Path, *, lossless: bool = True) -> tuple[int, int]:
     """Encode raw Playwright PNG bytes directly to RGB WebP (lossless by default)."""
-    from PIL import Image  # pyright: ignore[reportMissingImports]
+    from PIL import Image
 
     with Image.open(io.BytesIO(png_bytes)) as img:
         rgb = img.convert("RGB")
@@ -1535,7 +1544,7 @@ def _encode_webp_worker(args: tuple[bytes, str, bool]) -> tuple[int, int]:
 
 def _reoptimize_webp_worker(args: tuple[str, bool]) -> tuple[int, int]:
     """Top-level picklable worker to re-encode an existing WebP file."""
-    from PIL import Image  # pyright: ignore[reportMissingImports]
+    from PIL import Image
 
     path_str, lossless = args
     path = Path(path_str)
@@ -1682,7 +1691,7 @@ async def _capture_responsive_views(
                         await page.locator("hui-logbook-card .entry-container").first.wait_for(
                             timeout=5000
                         )
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - logbook entries are optional during mobile audit
                         pass
                 elif view_slug == "maintenance":
                     toggle = page.locator("meltem-health-maintenance-card .hm-unit-summary").first
@@ -1872,7 +1881,7 @@ async def _run_demo_session(
     responsive_dir: Path | None,
     t_total_start: float,
 ) -> None:
-    from playwright.async_api import async_playwright  # pyright: ignore[reportMissingImports]
+    from playwright.async_api import async_playwright
 
     await asyncio.to_thread(OUTPUT_DIR.mkdir, parents=True, exist_ok=True)
     timeout = aiohttp.ClientTimeout(total=30)
@@ -2017,7 +2026,7 @@ async def _run_demo_session(
 def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
     """Boot Home Assistant in-process under a ticking fixed wall-clock anchor."""
     try:
-        import time_machine  # pyright: ignore[reportMissingImports]
+        import time_machine
     except ImportError:
         print(
             "ERROR: time-machine is required for deterministic screenshots. "
@@ -2027,7 +2036,7 @@ def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
         )
         return 1
 
-    from homeassistant.__main__ import main as ha_main  # pyright: ignore[reportMissingImports]
+    from homeassistant.__main__ import main as ha_main
 
     # Remove REPO_ROOT from sys.path so Home Assistant resolves `custom_components`
     # from `config_dir` via the demo symlink.

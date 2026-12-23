@@ -566,7 +566,7 @@ class TestSubscriptionsAndWebSockets:
             },
             transport_diag={"seconds_since_any_answer": 99.0},
         )
-        coord._runtimes["slave_3"].read_failures = 3  # noqa: SLF001
+        coord._runtimes["slave_3"].read_failures = 3
         coord.write_confirmations.record_pending(
             "slave_2", "airflow_levels", (40, 40), baseline=fresh
         )
@@ -611,12 +611,12 @@ class TestSubscriptionsAndWebSockets:
             "flow", fresh
         )
         coord.rooms = [single_room]
-        coord._rooms_by_key = {single_room.key: single_room}  # noqa: SLF001
-        coord._runtimes[single_room.key] = coord._runtimes["slave_2"]  # noqa: SLF001
+        coord._rooms_by_key = {single_room.key: single_room}
+        coord._runtimes[single_room.key] = coord._runtimes["slave_2"]
         coord.data = {single_room.key: single_state}
-        coord.client.transport_diagnostics = lambda: {}  # type: ignore[method-assign]
+        coord.client.transport_diagnostics = lambda: {}
         assert build_house_overview_response(hass, language="en")["gateway_connected"] is None
-        coord.client.transport_diagnostics = lambda: {"seconds_since_any_answer": 5.0}  # type: ignore[method-assign]
+        coord.client.transport_diagnostics = lambda: {"seconds_since_any_answer": 5.0}
         single_house = build_house_overview_response(hass, language="en")
         assert single_house["gateway_connected"] is True
         assert single_house["totals_complete"] is True
@@ -641,7 +641,7 @@ class TestSubscriptionsAndWebSockets:
         assert single_dash["views"][0]["sections"][0]["cards"][0]["layout"] == "full"
         # Restore multi-room coordinator for subsequent assertions
         coord.rooms = rooms
-        coord._rooms_by_key = {r.key: r for r in rooms}  # noqa: SLF001
+        coord._rooms_by_key = {r.key: r for r in rooms}
         coord.data = {"slave_2": living_state, "slave_3": offline_state, "slave_4": RoomState()}
 
         # Dashboard, view, and section strategies
@@ -945,14 +945,14 @@ class TestSubscriptionsAndWebSockets:
         assert room_balanced["heat_recovery_efficiency"] is not None
         assert build_house_overview_response(hass)["active_cross_ventilation"]["active"] is False
         # Pending cross-ventilation levels also trigger the active banner immediately.
-        coord._optimistic_levels.set("slave_2", (45, 0))  # noqa: SLF001
-        coord._optimistic_levels.set("slave_3", (0, 45))  # noqa: SLF001
+        coord._optimistic_levels.set("slave_2", (45, 0))
+        coord._optimistic_levels.set("slave_3", (0, 45))
         pending_cv = build_house_overview_response(hass)["active_cross_ventilation"]
         assert pending_cv["active"] is True
         assert pending_cv["supply_flow"] == 45
         assert pending_cv["extract_flow"] == 45
-        coord._optimistic_levels.clear("slave_2")  # noqa: SLF001
-        coord._optimistic_levels.clear("slave_3")  # noqa: SLF001
+        coord._optimistic_levels.clear("slave_2")
+        coord._optimistic_levels.clear("slave_3")
 
         # Missing temperature group reports missing_readings HRV status when unit is available.
         coord.data["slave_2"] = RoomState(supply_air_flow=40, extract_air_flow=40).with_read_health(
@@ -971,8 +971,8 @@ class TestSubscriptionsAndWebSockets:
             supported_entity_keys=frozenset({"supply_level", "extract_level"}),
         )
         coord.rooms.append(plain_only)
-        coord._rooms_by_key[plain_only.key] = plain_only  # noqa: SLF001
-        coord._runtimes[plain_only.key] = coord._runtimes["slave_2"]  # noqa: SLF001
+        coord._rooms_by_key[plain_only.key] = plain_only
+        coord._runtimes[plain_only.key] = coord._runtimes["slave_2"]
         coord.data[plain_only.key] = RoomState()
         plain_payload = build_room_overview_response(hass, unit="slave_6", language="en")
         assert plain_payload["sensor_control_options"] == []
@@ -1202,7 +1202,7 @@ class TestSubscriptionsAndWebSockets:
         coord.write_confirmations.set_status(
             "slave_2", "control_setting:humidity_starting_point", "confirmed", actual_value=60
         )
-        coord._optional_reads.store_external_input_value("slave_2", "external_input_level", 70)  # noqa: SLF001
+        coord._optional_reads.store_external_input_value("slave_2", "external_input_level", 70)
 
         settings_default = build_unit_settings_response(hass, unit="slave_2", language="en")
         assert settings_default["found"] is True
@@ -1225,7 +1225,7 @@ class TestSubscriptionsAndWebSockets:
             device_id=bath_dev.id,
         )
         coord.set_external_input_enabled("slave_3", "external_input_level", True)
-        coord._optional_reads.store_external_input_value("slave_3", "external_input_level", 60)  # noqa: SLF001
+        coord._optional_reads.store_external_input_value("slave_3", "external_input_level", 60)
         coord.write_confirmations.record_pending(
             "slave_3", "external_input:external_input_level", 60, baseline=fresh
         )
@@ -1257,7 +1257,7 @@ class TestSubscriptionsAndWebSockets:
 
         # Plain-only coordinator still builds a clean Climate view with house/room airflow chart.
         coord.rooms = [bath]
-        coord._rooms_by_key = {bath.key: bath}  # noqa: SLF001
+        coord._rooms_by_key = {bath.key: bath}
         plain_climate = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
         assert plain_climate["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-climate-chart-card"
@@ -1267,7 +1267,7 @@ class TestSubscriptionsAndWebSockets:
         assert build_climate_history_meta_response(hass)["scope"] == "room"
         # Missing flow marks house totals incomplete (None).
         coord.rooms = [living, bath]
-        coord._rooms_by_key = {living.key: living, bath.key: bath}  # noqa: SLF001
+        coord._rooms_by_key = {living.key: living, bath.key: bath}
         coord.data["slave_3"] = RoomState()
         assert (
             build_climate_history_meta_response(hass, scope="house")["live"]["supply_air_flow"]
@@ -1482,8 +1482,8 @@ class TestSubscriptionsAndWebSockets:
                 "link_recycles": 2,
             },
         )
-        coord._last_job_error = MeltemModbusError(f"Lost {port_path} R00A002")  # noqa: SLF001
-        coord._backoff_seconds = 15.0  # noqa: SLF001
+        coord._last_job_error = MeltemModbusError(f"Lost {port_path} R00A002")
+        coord._backoff_seconds = 15.0
         coord.room_runtime("slave_3").last_read_error = RoomReadError(
             f"Error on {port_path} R00A003", ts
         )
@@ -1830,7 +1830,7 @@ class TestSubscriptionsAndWebSockets:
         assert room_view_path("living-room", rooms=colliding_rooms, slave=3) == "room-living-room-3"
 
         # 7. Non-admin WS user receives redacted maintenance overview without admin URLs/errors.
-        coord._last_job_error = secret_err  # noqa: SLF001
+        coord._last_job_error = secret_err
         register_ws_commands(hass)
         ws_handlers = hass.data["websocket_api"]
         non_admin_conn = _FakeWsConnection(is_admin=False)
@@ -2107,9 +2107,9 @@ class TestSubscriptionsAndWebSockets:
         coord.write_confirmations.record_pending(
             "slave_2", "airflow_levels", (0, 0), baseline=fresh
         )
-        coord._optimistic_levels.set("slave_2", (0, 0))  # noqa: SLF001
-        coord._optimistic_presets.clear("slave_2")  # noqa: SLF001
-        coord._optimistic_intensive.clear("slave_2")  # noqa: SLF001
+        coord._optimistic_levels.set("slave_2", (0, 0))
+        coord._optimistic_presets.clear("slave_2")
+        coord._optimistic_intensive.clear("slave_2")
         house_off = build_house_overview_response(hass, language="en")
         assert house_off["pending_unit_count"] == 1
         assert house_off["write_issue_unit_count"] == 0
@@ -2128,7 +2128,7 @@ class TestSubscriptionsAndWebSockets:
         assert room_off["intensive_active"] is False
 
         # Pending balanced non-zero write derives "manual" and preserves intensive_active.
-        coord._optimistic_levels.set("slave_2", (55, 55))  # noqa: SLF001
+        coord._optimistic_levels.set("slave_2", (55, 55))
         house_man = build_house_overview_response(hass, language="en")
         living_man = next(u for u in house_man["units"] if u["key"] == "slave_2")
         assert living_man["operation_mode"] == "manual"
@@ -2136,7 +2136,7 @@ class TestSubscriptionsAndWebSockets:
         assert living_man["intensive_active"] is True
 
         # Pending unbalanced write derives "unbalanced" and propagates to cross_ventilation.
-        coord._optimistic_levels.set("slave_2", (50, 0))  # noqa: SLF001
+        coord._optimistic_levels.set("slave_2", (50, 0))
         coord.write_confirmations.set_status(
             "slave_2", "airflow_levels", "mismatch", actual_value=(40, 40)
         )
@@ -2157,7 +2157,7 @@ class TestSubscriptionsAndWebSockets:
         assert {"supply_level", "extract_level", "frost_protection_active", "connectivity"} <= set(
             cv_living["entities"]
         )
-        coord._optimistic_levels.clear("slave_2")  # noqa: SLF001
+        coord._optimistic_levels.clear("slave_2")
 
         # 4. Climate chart subscription ignores diagnostics-only topic updates (CC-12).
         chart_conn = _FakeWsConnection(is_admin=True)

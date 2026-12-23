@@ -464,7 +464,8 @@ class TestCoordinator:
             await coordinator.async_set_preset_mode("unit_1", "medium")
 
         assert client.write_preset_mode_calls == [("unit_1", "medium")]
-        assert client.write_level_calls == client.write_unbalanced_calls == []
+        assert client.write_level_calls == []
+        assert client.write_unbalanced_calls == []
         assert len(client.read_calls) == 1
         sleep.assert_awaited_once_with(WRITE_SETTLE_SECONDS)
 
@@ -750,7 +751,7 @@ class TestCoordinator:
             client.next_read_state = _set_control_level(client.next_read_state, setting_key, value)
             return value
 
-        client.write_control_setting = _yielding_write
+        client.write_control_setting = _yielding_write  # type: ignore[method-assign]
         writes = [(min_key, 80), (max_key, 20)]
         if not minimum_first:
             writes.reverse()
@@ -785,7 +786,7 @@ class TestCoordinator:
         coordinator, client = _build_coordinator(hass, [_UNIT_F])
         min_key, max_key = f"{family}_min_level", f"{family}_max_level"
         coordinator.data = {"unit_1": _control_level_state(family, 10, 100)}
-        client.read_room = _failing("readback failed")
+        client.read_room = _failing("readback failed")  # type: ignore[method-assign]
         writes = [(min_key, 80), (max_key, 20)]
         if not minimum_first:
             writes.reverse()

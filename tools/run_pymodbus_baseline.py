@@ -16,7 +16,9 @@ from pymodbus.client import ModbusSerialClient
 try:
     from tools._pymodbus_compat import install_pymodbus_unit_keyword_compat
 except ModuleNotFoundError:
-    from _pymodbus_compat import install_pymodbus_unit_keyword_compat
+    from _pymodbus_compat import (  # type: ignore[import-not-found, no-redef]
+        install_pymodbus_unit_keyword_compat,
+    )
 
 
 class _StubPlatform(StrEnum):

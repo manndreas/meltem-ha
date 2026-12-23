@@ -6,6 +6,7 @@ import asyncio
 import subprocess
 import sys
 from argparse import ArgumentTypeError, Namespace
+from collections import Counter
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -458,7 +459,7 @@ class TestIntegrationLikeBenchmark:
             ),
             patch.object(bil, "_timed_write", new=AsyncMock(wraps=bil._timed_write)) as write,
             patch.object(bil, "_observe", new=AsyncMock()),
-            patch.object(bil.asyncio, "sleep", new=AsyncMock()),
+            patch.object(asyncio, "sleep", new=AsyncMock()),
         ):
             await bil.run_mode(experiment_args, client, [room])
 
@@ -485,7 +486,7 @@ class TestIntegrationLikeBenchmark:
             ),
             patch.object(bil, "_timed_write", new=AsyncMock(wraps=bil._timed_write)) as write,
             patch.object(bil, "_observe", new=AsyncMock(side_effect=error)),
-            patch.object(bil.asyncio, "sleep", new=AsyncMock()),
+            patch.object(asyncio, "sleep", new=AsyncMock()),
             pytest.raises(type(error), match=str(error)),
         ):
             await bil.run_mode(experiment_args, client, [room])
@@ -511,7 +512,7 @@ class TestIntegrationLikeBenchmark:
                 "_timed_write",
                 new=AsyncMock(side_effect=[bil.MeltemConnectionError("write failed"), None]),
             ) as write,
-            patch.object(bil.asyncio, "sleep", new=AsyncMock()),
+            patch.object(asyncio, "sleep", new=AsyncMock()),
             pytest.raises(bil.MeltemConnectionError, match="write failed"),
         ):
             await bil.run_mode(experiment_args, client, [room])
@@ -870,7 +871,7 @@ class TestAdditionalCliTools:
         link = MockModbusConnection()
         unit = link.for_unit(2)
         unit.holding.update({41020: [30, 30], REGISTER_MODE_STATUS: [3, 60, 0]})
-        counts: count_requests.Counter[int] = count_requests.Counter()
+        counts: Counter[int] = Counter()
         client = count_requests.counting_client(
             _benchmark_connection(link), "/dev/ttyX", counts=counts
         )
@@ -890,7 +891,7 @@ class TestAdditionalCliTools:
             )
         assert "  ok\n" in capsys.readouterr().out
         assert "old error" not in capsys.readouterr().out
-        assert count_requests.CountingUnit.counts == count_requests.Counter()
+        assert count_requests.CountingUnit.counts == Counter()
 
         with (
             patch.object(sys, "argv", ["count_requests", "--diagnostics-every", "0"]),

@@ -717,7 +717,7 @@ async def test_repair_flow_warns_on_model_family_mismatch_and_resolves_suffixed_
         ],
     )
     entry.add_to_hass(hass)
-    entry.add_update_listener(lambda _hass, _entry: asyncio.sleep(0))  # type: ignore[arg-type]
+    entry.add_update_listener(lambda _hass, _entry: asyncio.sleep(0))
     # Legacy issue without ``data`` must still resolve ``slave_2_2``, not ``slave_2``.
     issue_id = f"missing_sensor_{entry.entry_id}_slave_2_2_co2_extract_air"
     ir.async_create_issue(

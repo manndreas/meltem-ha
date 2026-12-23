@@ -5,27 +5,29 @@ MYPY := $(shell if [ -x "$(VENV)/bin/mypy" ]; then echo "$(VENV)/bin/mypy"; else
 PYTEST := $(shell if [ -x "$(VENV)/bin/pytest" ]; then echo "$(VENV)/bin/pytest"; else echo pytest; fi)
 SCREENSHOT_PYTHON ?= .venv-screenshots/bin/python
 
-.PHONY: help check lint hygiene format mypy pyright test frontend-build js-check test-browser ws-types i18n-sync i18n-check docs-lint screenshots
+.PHONY: help check check-full lint hygiene format mypy test frontend-build js-check test-browser ws-types i18n-sync i18n-check docs-lint screenshots
 
 help:
 	@echo "Meltem developer targets:"
-	@echo "  make check           Run the local CI mirror (lint, hygiene, mypy, pyright, js-check, docs-lint, test; run make test-browser for Chromium)"
+	@echo "  make check           Run the local CI mirror (lint, hygiene, mypy, i18n-check, js-check, docs-lint, test)"
+	@echo "  make check-full      Run make check plus real-Chromium Vitest Browser Mode tests"
 	@echo "  make lint            Run ruff format --check and ruff check"
 	@echo "  make hygiene         Run repository hygiene checks (CodeQL workflow and executable bits)"
 	@echo "  make format          Auto-format Python files with ruff"
-	@echo "  make mypy            Run strict mypy type checking"
-	@echo "  make pyright         Run pinned pyright type checking across code, tests, and tools"
-	@echo "  make test            Run pytest in parallel with the coverage gate from pyproject.toml"
+	@echo "  make mypy            Run strict mypy type checking across code, tests, and tools"
+	@echo "  make test            Run pytest in parallel with >= 98% branch coverage gate"
 	@echo "  make frontend-build  Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"
-	@echo "  make js-check        Verify ws_types/card_i18n sync, Biome, tsc, bundle build, JS syntax, and Vitest coverage"
+	@echo "  make js-check        Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
 	@echo "  make test-browser    Run real-Chromium Vitest Browser Mode Lit component tests"
 	@echo "  make ws-types        Regenerate frontend/src/generated/ws_types.ts from frontend/schemas.py"
 	@echo "  make i18n-sync       Sync translations/en.json & card_i18n.ts and validate locale parity"
 	@echo "  make i18n-check      Verify translations, Hassfest rules, locale parity, and card_i18n.ts without writing"
-	@echo "  make docs-lint       Run pinned markdownlint-cli2 on all tracked Markdown files"
+	@echo "  make docs-lint       Run pinned local markdownlint-cli2 on all tracked Markdown files"
 	@echo "  make screenshots     Regenerate README and docs screenshots using .venv-screenshots"
 
-check: lint hygiene mypy pyright js-check docs-lint test
+check: lint hygiene mypy i18n-check js-check docs-lint test
+
+check-full: check test-browser
 
 lint:
 	$(RUFF) format --check custom_components tests tools
@@ -41,9 +43,6 @@ format:
 mypy:
 	$(MYPY)
 
-pyright:
-	npx --yes pyright@1.1.414 --pythonpath "$(PYTHON)" custom_components tests tools
-
 test:
 	$(PYTEST) -n auto --dist worksteal --cov --cov-report=term
 
@@ -52,12 +51,10 @@ frontend-build:
 
 js-check:
 	$(PYTHON) tools/generate_ws_types.py --check
-	$(PYTHON) tools/sync_translations.py --check
 	./node_modules/.bin/biome check
 	./node_modules/.bin/tsc --noEmit
-	node frontend/build.mjs
-	@if [ -n "$$(git status --porcelain -- custom_components/meltem_ventilation/frontend/bundle/)" ]; then echo "Frontend bundle is out of sync; commit make frontend-build output." >&2; exit 1; fi
-	@git ls-files -z -- '*.js' '*.mjs' | xargs -0 -n 1 node --check
+	node frontend/build.mjs --check
+	@git ls-files -z -- '*.js' '*.mjs' | xargs -0 -P 4 -n 1 node --check
 	./node_modules/.bin/vitest run --coverage
 
 test-browser:

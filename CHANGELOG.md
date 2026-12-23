@@ -101,6 +101,16 @@
 
 ### Changed
 
+- **Unified & faster CI/CD pipeline (`uv.lock`, strict `mypy`, release notes):**
+  Migrated Python dev/screenshot dependencies from `requirements-test.txt` to
+  `pyproject.toml` `[dependency-groups]` + `uv.lock`, made `manifest.json` the
+  single version source of truth (`dynamic = ["version"]`), extended
+  `mypy --strict` and Ruff (`BLE`, `C901`, `RUF100`) across `custom_components`,
+  `tests`, and `tools` (removing the duplicate Pyright job), ported non-mutating
+  `frontend/build.mjs --check` with atomic swaps, added PR path filtering,
+  `.mypy_cache` caching, version-pinned Playwright headless-shell caching,
+  `ubuntu-slim` glue runners, a PR screenshot-staleness hint, Dependabot `uv` +
+  `npm` tracking, and `CHANGELOG.md` release-note extraction in `release.yml`.
 - **Lossless WebP documentation screenshots & faster parallel capture:**
   Migrated all 20 light/dark documentation screenshots under
   `docs/images/screenshots/` from PNG to lossless RGB WebP (−59% total size)

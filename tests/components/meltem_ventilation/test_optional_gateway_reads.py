@@ -552,7 +552,7 @@ class TestExternalInputDiagnostics:
             coordinator.write_confirmations.by_room["unit_1"][
                 "external_input:external_input_level"
             ].status
-            == "confirmed"
+            == "confirmed"  # type: ignore[comparison-overlap]
         )
 
         # Mismatched device readback marks mismatch and schedules an early retry.
@@ -709,7 +709,7 @@ class TestExternalInputDiagnostics:
             coordinator.write_confirmations.by_room["unit_1"][
                 "external_input:external_input_level"
             ].status
-            == "confirmed"
+            == "confirmed"  # type: ignore[comparison-overlap]
         )
         await coordinator.async_shutdown()
         client.shutdown()

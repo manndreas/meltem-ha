@@ -19,63 +19,26 @@ env:
   PYTHON_VERSION: "3.14"
 
 jobs:
-  hassfest:
-    name: Hassfest
-    runs-on: ubuntu-26.04
+  changes:
+    name: Detect Changes & Hygiene
+    runs-on: ubuntu-slim
+    outputs:
+      ha_meta: ${{ steps.filter.outputs.ha_meta }}
+      python: ${{ steps.filter.outputs.python }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      frontend_browser: ${{ steps.filter.outputs.frontend_browser }}
+      docs: ${{ steps.filter.outputs.docs }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
           persist-credentials: false
-
-      - name: Run hassfest
-        uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master
-
-  hacs:
-    name: HACS Validation
-    runs-on: ubuntu-26.04
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Run HACS validation
-        uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
-        with:
-          category: integration
-
-  ruff:
-    name: Ruff
-    runs-on: ubuntu-26.04
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install ruff
-        run: |
-          RUFF_SPEC="$(grep -E '^ruff==' requirements-test.txt)"
-          test -n "${RUFF_SPEC}"
-          python -m pip install --upgrade pip "${RUFF_SPEC}"
-
-      - name: Run Ruff
-        run: |
-          ruff format --check custom_components tests tools
-          ruff check custom_components tests tools
 
       - name: Check repository hygiene
         run: |
-          python - <<'PY'
+          python3 - <<'PY'
           import subprocess
           from pathlib import Path
 
@@ -91,8 +54,44 @@ jobs:
           assert not bad_exec, f"Unexpected executable bit on tracked files: {bad_exec[:10]}"
           PY
 
-  markdownlint:
-    name: Markdownlint
+      - name: Classify changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          emit() {
+            printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT}"
+            printf '%s=%s\n' "$1" "$2"
+          }
+
+          if [[ "${EVENT_NAME}" != "pull_request" ]]; then
+            for k in ha_meta python frontend frontend_browser docs; do emit "$k" true; done
+            exit 0
+          fi
+
+          changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
+          if [[ -z "${changed}" ]] || printf '%s\n' "${changed}" | grep -Eq '^(\.github/workflows/ci\.yml|pyproject\.toml|uv\.lock|package\.json|package-lock\.json)$'; then
+            for k in ha_meta python frontend frontend_browser docs; do emit "$k" true; done
+            exit 0
+          fi
+
+          match() {
+            printf '%s\n' "${changed}" | grep -Eq "$1" && echo true || echo false
+          }
+
+          emit ha_meta "$(match '^(custom_components/|hacs\.json$|README\.md$)')"
+          emit python "$(match '^(custom_components/|tests/|tools/|\.github/.*\.ya?ml$|hacs\.json$|CHANGELOG\.md$)')"
+          emit frontend "$(match '^(frontend/|vitest\.config\.ts$|biome\.json$|tsconfig\.json$|custom_components/meltem_ventilation/frontend/|custom_components/meltem_ventilation/strings\.json$|custom_components/meltem_ventilation/translations/|custom_components/meltem_ventilation/locale/|tools/generate_ws_types\.py$|tools/sync_translations\.py$)')"
+          emit frontend_browser "$(match '^(frontend/src/|frontend/tests/browser/|vitest\.browser\.config\.ts$|custom_components/meltem_ventilation/frontend/schemas\.py$|custom_components/meltem_ventilation/locale/|custom_components/meltem_ventilation/strings\.json$)')"
+          emit docs "$(match '(\.md$|^\.markdownlint-cli2\.jsonc$)')"
+
+  hassfest:
+    name: Hassfest
+    needs: changes
+    if: ${{ needs.changes.outputs.ha_meta == 'true' }}
     runs-on: ubuntu-26.04
 
     steps:
@@ -101,20 +100,30 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Run hassfest
+        uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master
+
+  hacs:
+    name: HACS Validation
+    needs: changes
+    if: ${{ needs.changes.outputs.ha_meta == 'true' && !github.event.repository.private }}
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: "26"
-          cache: "npm"
+          persist-credentials: false
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - name: Run HACS validation
+        uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
+        with:
+          category: integration
 
-      - name: Lint Markdown
-        run: git ls-files -z -- '*.md' | xargs -0 ./node_modules/.bin/markdownlint-cli2
-
-  frontend-js:
-    name: Frontend JS
+  ruff:
+    name: Ruff
+    needs: changes
+    if: ${{ needs.changes.outputs.python == 'true' }}
     runs-on: ubuntu-26.04
 
     steps:
@@ -124,6 +133,34 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install ruff from pyproject.toml pin
+        run: |
+          RUFF_SPEC="$(python -c "import tomllib; deps = tomllib.load(open('pyproject.toml', 'rb'))['dependency-groups']['dev']; print(next(d for d in deps if d.startswith('ruff==')))")"
+          python -m pip install --disable-pip-version-check --no-deps "${RUFF_SPEC}"
+
+      - name: Run Ruff
+        run: |
+          ruff format --check custom_components tests tools
+          ruff check custom_components tests tools
+
+  frontend-js:
+    name: Frontend JS
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true' }}
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        if: ${{ needs.changes.outputs.frontend == 'true' }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -138,30 +175,41 @@ jobs:
         run: npm ci
 
       - name: Verify generated WS TypeScript types are in sync
+        if: ${{ needs.changes.outputs.frontend == 'true' }}
         run: python tools/generate_ws_types.py --check
 
       - name: Verify English translation sync, locale parity, and generated card i18n
+        if: ${{ needs.changes.outputs.frontend == 'true' }}
         run: python tools/sync_translations.py --check
 
       - name: Check TypeScript formatting and lint (Biome)
+        if: ${{ needs.changes.outputs.frontend == 'true' }}
         run: npm run format:check
 
       - name: Typecheck TypeScript frontend
+        if: ${{ needs.changes.outputs.frontend == 'true' }}
         run: npm run typecheck
 
       - name: Verify frontend bundle is up to date
-        run: |
-          npm run build
-          test -z "$(git status --porcelain custom_components/meltem_ventilation/frontend/bundle/)"
+        if: ${{ needs.changes.outputs.frontend == 'true' }}
+        run: npm run build:check
 
       - name: Check JavaScript syntax
-        run: git ls-files -z -- '*.js' '*.mjs' | xargs -0 -n 1 node --check
+        if: ${{ needs.changes.outputs.frontend == 'true' }}
+        run: git ls-files -z -- '*.js' '*.mjs' | xargs -0 -P 4 -n 1 node --check
 
       - name: Run frontend Vitest suite with coverage gate
+        if: ${{ needs.changes.outputs.frontend == 'true' }}
         run: npm run test:cov
+
+      - name: Lint Markdown
+        if: ${{ needs.changes.outputs.docs == 'true' }}
+        run: git ls-files -z -- '*.md' | xargs -0 ./node_modules/.bin/markdownlint-cli2
 
   frontend-browser:
     name: Frontend Browser (Chromium)
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend_browser == 'true' }}
     runs-on: ubuntu-26.04
 
     steps:
@@ -179,25 +227,28 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Cache Playwright Chromium binaries
+      - name: Resolve Playwright version
+        id: pw-ver
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache Playwright Chromium headless shell
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+          key: ${{ runner.os }}-playwright-shell-${{ steps.pw-ver.outputs.version }}
 
-      - name: Install Playwright Chromium binaries
+      - name: Install Playwright Chromium headless shell
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install chromium
-
-      - name: Install Playwright Chromium system dependencies
-        run: npx playwright install-deps chromium
+        run: npx playwright install --only-shell chromium
 
       - name: Run real-Chromium Vitest Browser Mode suite
         run: npm run test:browser
 
   pytest:
     name: Pytest
+    needs: changes
+    if: ${{ needs.changes.outputs.python == 'true' }}
     runs-on: ubuntu-26.04
 
     steps:
@@ -206,71 +257,81 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Set up uv
+      - name: Set up uv and Python
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
-          cache-dependency-glob: requirements-test.txt
+          cache-dependency-glob: uv.lock
 
       - name: Install test dependencies
-        run: uv pip install --system -r requirements-test.txt
+        run: uv sync --frozen --group dev
+
+      - name: Cache mypy state
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .mypy_cache
+          key: ${{ runner.os }}-mypy-${{ hashFiles('uv.lock', 'pyproject.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-mypy-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
 
       - name: Run mypy
-        run: mypy
+        run: uv run --no-sync mypy
 
       - name: Run test suite with coverage gate
-        run: pytest -n auto --dist worksteal --cov --cov-report=term
+        run: uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term
 
-  pyright:
-    name: Pyright
-    runs-on: ubuntu-26.04
+  screenshot-staleness:
+    name: Screenshot Staleness Hint
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-slim
 
     steps:
-      - name: Check out repository
+      - name: Check out PR head with base commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: requirements-test.txt
-
-      - name: Install test dependencies
-        run: uv pip install --system -r requirements-test.txt
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-
-      - name: Run Pyright
-        run: npx --yes pyright@1.1.414 --pythonpath "$(command -v python)" custom_components tests tools
+      - name: Check whether UI/locale changes may have made README screenshots stale
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
+          ui_changed="$(printf '%s\n' "${changed}" | grep -E '^(frontend/src/|custom_components/meltem_ventilation/frontend/(dashboard|panel|widgets)\.py$|custom_components/meltem_ventilation/locale/|custom_components/meltem_ventilation/strings\.json$)' || true)"
+          shots_changed="$(printf '%s\n' "${changed}" | grep -E '^docs/images/screenshots/' || true)"
+          if [[ -n "${ui_changed}" && -z "${shots_changed}" ]]; then
+            echo "::notice title=Screenshots may be stale::UI, dashboard, or locale files changed without updating docs/images/screenshots/. Run \`make screenshots\` if visible UI changed."
+            {
+              echo "### Screenshots May Be Stale (Non-Blocking Hint)"
+              echo ""
+              echo "This PR modifies frontend, dashboard, or locale files without touching \`docs/images/screenshots/\`."
+              echo "If the visible UI changed noticeably, refresh the light/dark screenshots with \`make screenshots\`."
+              echo ""
+              echo "<details><summary>Changed UI / locale files</summary>"
+              echo ""
+              echo '```text'
+              printf '%s\n' "${ui_changed}"
+              echo '```'
+              echo "</details>"
+            } >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "Screenshot staleness check: no unreflected UI/locale changes detected." >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
   ci-gate:
     name: CI Gate
     if: always()
     needs:
+      - changes
       - hassfest
       - hacs
       - ruff
-      - markdownlint
       - frontend-js
       - frontend-browser
       - pytest
-      - pyright
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
 
     steps:
       - name: Verify all required CI checks passed
@@ -282,7 +343,11 @@ jobs:
           needs = json.load(sys.stdin)
           failed = False
           for name, data in needs.items():
-              print(f'{name}: {data[\"result\"]}')
-              failed |= data['result'] != 'success'
+              result = data['result']
+              print(f'{name}: {result}')
+              if name == 'changes':
+                  failed |= result != 'success'
+              else:
+                  failed |= result not in ('success', 'skipped')
           sys.exit(1 if failed else 0)
           "

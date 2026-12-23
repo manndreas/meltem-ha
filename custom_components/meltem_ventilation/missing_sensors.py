@@ -81,6 +81,62 @@ class MissingSensorIssues:
             return False
         return not (other_prefixes and issue_id.startswith(other_prefixes))
 
+    def _restore_grouped_issue(
+        self,
+        issue_id: str,
+        issue: ir.IssueEntry,
+        grouped_prefix: str,
+        expected_by_room: dict[str, frozenset[str]],
+        rooms_to_sync: set[str],
+    ) -> None:
+        room_key = issue_id.removeprefix(grouped_prefix)
+        expected_sensors = expected_by_room.get(room_key, frozenset())
+        still_expected = _issue_sensors(issue) & expected_sensors
+        if not still_expected:
+            ir.async_delete_issue(self._hass, DOMAIN, issue_id)
+        elif issue.active:
+            for sensor in still_expected:
+                self._raised.add((room_key, sensor))
+                self._missing_reads[(room_key, sensor)] = MISSING_SENSOR_ISSUE_AFTER_READS
+            rooms_to_sync.add(room_key)
+        else:
+            self._inactive_sensors[room_key] = set(still_expected)
+
+    def _restore_legacy_issue(
+        self,
+        issue_id: str,
+        issue: ir.IssueEntry,
+        legacy_prefix: str,
+        expected_by_room: dict[str, frozenset[str]],
+        rooms_to_sync: set[str],
+        legacy_dismissed_by_room: dict[str, set[str]],
+        legacy_undismissed_rooms: set[str],
+    ) -> None:
+        remainder = issue_id.removeprefix(legacy_prefix)
+        matched = next(
+            (
+                (room_key, sensor)
+                for room_key, sensors in expected_by_room.items()
+                for sensor in sensors
+                if remainder == f"{room_key}_{sensor}"
+            ),
+            None,
+        )
+        dismissed = issue.dismissed_version is not None
+        active = issue.active
+        ir.async_delete_issue(self._hass, DOMAIN, issue_id)
+        if matched is None:
+            return
+        matched_room_key, matched_sensor = matched
+        if active or dismissed:
+            self._raised.add(matched)
+            self._missing_reads[matched] = MISSING_SENSOR_ISSUE_AFTER_READS
+            rooms_to_sync.add(matched_room_key)
+        if dismissed:
+            legacy_dismissed_by_room.setdefault(matched_room_key, set()).add(matched_sensor)
+        elif active:
+            legacy_undismissed_rooms.add(matched_room_key)
+
     def restore(self, rooms: Iterable[RoomConfig]) -> None:
         """Take over the issues of an earlier run and drop the ones that no longer apply.
 
@@ -110,45 +166,19 @@ class MissingSensorIssues:
             if domain != DOMAIN:
                 continue
             if self._belongs_to_entry(issue_id, issue, grouped_prefix, other_grouped_prefixes):
-                room_key = issue_id.removeprefix(grouped_prefix)
-                expected_sensors = expected_by_room.get(room_key, frozenset())
-                still_expected = _issue_sensors(issue) & expected_sensors
-                if not still_expected:
-                    ir.async_delete_issue(self._hass, DOMAIN, issue_id)
-                elif issue.active:
-                    for sensor in still_expected:
-                        self._raised.add((room_key, sensor))
-                        self._missing_reads[(room_key, sensor)] = MISSING_SENSOR_ISSUE_AFTER_READS
-                    rooms_to_sync.add(room_key)
-                else:
-                    self._inactive_sensors[room_key] = set(still_expected)
-                continue
-
-            if self._belongs_to_entry(issue_id, issue, legacy_prefix, other_legacy_prefixes):
-                remainder = issue_id.removeprefix(legacy_prefix)
-                matched: tuple[str, str] | None = None
-                for room_key, sensors in expected_by_room.items():
-                    for sensor in sensors:
-                        if remainder == f"{room_key}_{sensor}":
-                            matched = (room_key, sensor)
-                            break
-                    if matched is not None:
-                        break
-                dismissed = issue.dismissed_version is not None
-                active = issue.active
-                ir.async_delete_issue(self._hass, DOMAIN, issue_id)
-                if matched is not None:
-                    matched_room_key, matched_sensor = matched
-                    if active or dismissed:
-                        self._raised.add(matched)
-                        self._missing_reads[matched] = MISSING_SENSOR_ISSUE_AFTER_READS
-                        rooms_to_sync.add(matched_room_key)
-                    if dismissed:
-                        legacy_dismissed_by_room.setdefault(matched_room_key, set()).add(
-                            matched_sensor
-                        )
-                    elif active:
-                        legacy_undismissed_rooms.add(matched_room_key)
+                self._restore_grouped_issue(
+                    issue_id, issue, grouped_prefix, expected_by_room, rooms_to_sync
+                )
+            elif self._belongs_to_entry(issue_id, issue, legacy_prefix, other_legacy_prefixes):
+                self._restore_legacy_issue(
+                    issue_id,
+                    issue,
+                    legacy_prefix,
+                    expected_by_room,
+                    rooms_to_sync,
+                    legacy_dismissed_by_room,
+                    legacy_undismissed_rooms,
+                )
 
         for room_key in rooms_to_sync:
             self._sync_room_issue(rooms_by_key[room_key])

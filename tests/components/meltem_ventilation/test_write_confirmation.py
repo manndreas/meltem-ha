@@ -301,7 +301,7 @@ def test_off_mode_confirms_zero_without_target_read_and_mismatches_nonzero_write
     )
     assert not should_read
     assert confirmations.confirm({"unit_1": off_with_stale_set_register}) is True
-    assert confirmations.by_room["unit_1"]["airflow_levels"].status == "mismatch"
+    assert confirmations.by_room["unit_1"]["airflow_levels"].status == "mismatch"  # type: ignore[comparison-overlap]
     assert confirmations.by_room["unit_1"]["airflow_levels"].actual_value == (0, 0)
 
 

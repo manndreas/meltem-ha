@@ -959,7 +959,7 @@ class TestReadOneJob:
         assert client.target_read_calls == ["unit_1"]
         assert (
             coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
-            == "confirmed"
+            == "confirmed"  # type: ignore[comparison-overlap]
         )
 
     async def test_failed_read_preserves_previous(

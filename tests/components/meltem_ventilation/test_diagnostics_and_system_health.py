@@ -109,7 +109,8 @@ def _entry(hass: HomeAssistant, *, with_runtime: bool = True) -> MockConfigEntry
 def _loaded_coordinator(hass: HomeAssistant) -> MagicMock:
     entry = _entry(hass)
     entry.mock_state(hass, ConfigEntryState.LOADED)
-    return entry.runtime_data.coordinator
+    coordinator: MagicMock = entry.runtime_data.coordinator
+    return coordinator
 
 
 def _dump(diagnostics: dict[str, Any]) -> str:

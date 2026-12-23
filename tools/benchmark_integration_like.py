@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from modbus_connection import ModbusSerialParams, ModbusTcpParams
 from modbus_connection.tmodbus import ModbusConnection
@@ -57,16 +58,40 @@ MODEL_PROFILES: tuple[str, ...] = const.MODEL_PROFILES
 DEFAULT_GAP_SECONDS: float = const.REQUEST_GAP_SECONDS
 DEFAULT_MAX_REQUESTS_PER_SECOND: float = const.DEFAULT_MAX_REQUESTS_PER_SECOND
 
-RefreshPlan = models.RefreshPlan
-RoomConfig = models.RoomConfig
-RoomState = models.RoomState
-MeltemModbusClient = modbus_client.MeltemModbusClient
-MeltemConnectionError = modbus_helpers.MeltemConnectionError
-build_serial_params = modbus_helpers.build_serial_params
-detect_slave_details = modbus_helpers.detect_slave_details
-discover_gateway_nodes = modbus_helpers.discover_gateway_nodes
-new_transport_policy = modbus_helpers.new_transport_policy
-prepare_unit = modbus_helpers.prepare_unit
+if TYPE_CHECKING:
+    from custom_components.meltem_ventilation.modbus_client import (
+        MeltemModbusClient as MeltemModbusClient,
+    )
+    from custom_components.meltem_ventilation.modbus_helpers import (
+        MeltemConnectionError as MeltemConnectionError,
+    )
+    from custom_components.meltem_ventilation.modbus_helpers import (
+        build_serial_params as build_serial_params,
+    )
+    from custom_components.meltem_ventilation.modbus_helpers import (
+        detect_slave_details as detect_slave_details,
+    )
+    from custom_components.meltem_ventilation.modbus_helpers import (
+        discover_gateway_nodes as discover_gateway_nodes,
+    )
+    from custom_components.meltem_ventilation.modbus_helpers import (
+        new_transport_policy as new_transport_policy,
+    )
+    from custom_components.meltem_ventilation.modbus_helpers import prepare_unit as prepare_unit
+    from custom_components.meltem_ventilation.models import RefreshPlan as RefreshPlan
+    from custom_components.meltem_ventilation.models import RoomConfig as RoomConfig
+    from custom_components.meltem_ventilation.models import RoomState as RoomState
+else:
+    RefreshPlan = models.RefreshPlan
+    RoomConfig = models.RoomConfig
+    RoomState = models.RoomState
+    MeltemModbusClient = modbus_client.MeltemModbusClient
+    MeltemConnectionError = modbus_helpers.MeltemConnectionError
+    build_serial_params = modbus_helpers.build_serial_params
+    detect_slave_details = modbus_helpers.detect_slave_details
+    discover_gateway_nodes = modbus_helpers.discover_gateway_nodes
+    new_transport_policy = modbus_helpers.new_transport_policy
+    prepare_unit = modbus_helpers.prepare_unit
 
 AIRFLOW_PLAN = RefreshPlan.only(refresh_airflow=True)
 SCHEDULER_PLANS: dict[str, RefreshPlan] = {
@@ -236,7 +261,7 @@ async def run_cycles(
                     states[room.key], outcome = await client.read_room(
                         room, states.get(room.key, RoomState()), plan
                     )
-                except Exception as err:
+                except Exception as err:  # noqa: BLE001 - record per-sample failures without aborting
                     record(
                         samples, room.slave, label, start, f"{type(err).__name__}: {err}", ok=False
                     )

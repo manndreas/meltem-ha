@@ -23,6 +23,7 @@ permissions:
 jobs:
   analyze:
     name: Analyze Python
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-26.04
 
     steps:

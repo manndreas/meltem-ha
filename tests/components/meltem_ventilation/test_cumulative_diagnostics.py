@@ -86,7 +86,7 @@ async def test_snapshot_has_nested_breakdowns(hass: HomeAssistant) -> None:
     assert snapshot["write_issues"] == {"room": {"unconfirmed": {"operation_mode": 1}}}
 
 
-def test_save_requests_are_rate_limited(monkeypatch) -> None:
+def test_save_requests_are_rate_limited(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(
         "custom_components.meltem_ventilation.cumulative_diagnostics.time",
@@ -104,7 +104,9 @@ def test_save_requests_are_rate_limited(monkeypatch) -> None:
     assert store.async_delay_save.call_count == 2
 
 
-def test_save_after_initial_delay_schedules_remaining_interval(monkeypatch) -> None:
+def test_save_after_initial_delay_schedules_remaining_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(
         "custom_components.meltem_ventilation.cumulative_diagnostics.time",
@@ -320,7 +322,9 @@ async def test_reset_notifies_listeners_even_if_flush_raises() -> None:
     assert diagnostics.request_failures == 0
 
 
-async def test_flush_preserves_concurrent_schedule_save_timestamp(monkeypatch) -> None:
+async def test_flush_preserves_concurrent_schedule_save_timestamp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(
         "custom_components.meltem_ventilation.cumulative_diagnostics.time",
