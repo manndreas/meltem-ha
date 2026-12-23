@@ -227,6 +227,7 @@ def _maintenance_logbook_card_config(
         "type": "logbook",
         "title": t(lang, "dashboard.logbook_maintenance_title"),
         "hours_to_show": 24,
+        "name_detail": "device",
         "entities": tracked,
         "grid_options": {"columns": "full", "rows": "auto"},
     }
@@ -236,6 +237,7 @@ _ROOM_LOGBOOK_ENTITY_KEYS: tuple[str, ...] = (
     "operation_mode",
     "preset_mode",
     "intensive",
+    "link_airflow",
     "error_status",
     "frost_protection_active",
     "filter_change_due",
@@ -257,6 +259,7 @@ def _room_logbook_card_config(
         "type": "logbook",
         "title": t(lang, "dashboard.logbook_room_title"),
         "hours_to_show": 24,
+        "name_detail": "entity",
         "entities": tracked,
         "grid_options": {"columns": "full", "rows": "auto"},
     }
@@ -268,6 +271,7 @@ def _room_card_config(
     rooms: Sequence[RoomConfig] | None = None,
     layout: str = "compact",
     include_navigation: bool = True,
+    show_kpis: bool = True,
 ) -> dict[str, Any]:
     card: dict[str, Any] = {
         "type": "custom:meltem-room-card",
@@ -276,6 +280,8 @@ def _room_card_config(
         "show_header": True,
         "grid_options": {"columns": "full", "rows": "auto"},
     }
+    if not show_kpis:
+        card["show_kpis"] = False
     if include_navigation:
         card["navigation_path"] = room_view_path(room.key, rooms=rooms, slave=room.slave)
     return card
@@ -461,16 +467,20 @@ def _room_subview(
     room: RoomConfig,
     lang: str,
 ) -> dict[str, Any]:
+    has_hrv = room.profile in HUMIDITY_PROFILES
     primary_cards: list[dict[str, Any]] = [
-        _room_card_config(room, layout="full", include_navigation=False),
+        _room_card_config(
+            room,
+            layout="full",
+            include_navigation=False,
+            show_kpis=not has_hrv,
+        ),
     ]
-    if room.profile in HUMIDITY_PROFILES or has_enabled_external_input_entities(
-        hass, coordinator.entry_id, room.key
-    ):
+    if has_hrv or has_enabled_external_input_entities(hass, coordinator.entry_id, room.key):
         primary_cards.append(_unit_settings_card_config(room, show_profile_badge=False))
 
     secondary_cards: list[dict[str, Any]] = []
-    if room.profile in HUMIDITY_PROFILES:
+    if has_hrv:
         secondary_cards.append(_hrv_card_config(room, show_unit_badge=False))
     secondary_cards.append(
         _climate_chart_card_config(

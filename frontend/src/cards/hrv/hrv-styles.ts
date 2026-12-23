@@ -24,6 +24,12 @@ export const HRV_CARD_STYLES = css`
     flex-shrink: 1;
   }
 
+  .mv-hrv-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-stack-gap, 12px);
+  }
+
   .mv-hrv-schematic {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(136px, 176px) minmax(0, 1fr);
@@ -172,12 +178,19 @@ export const HRV_CARD_STYLES = css`
   .mv-hrv-fin {
     stroke: var(--mv-border-strong);
     stroke-width: 1;
-    stroke-opacity: 0.35;
+    stroke-opacity: 0.38;
+    stroke-linecap: round;
+  }
+
+  .mv-hrv-port {
+    stroke: var(--mv-border-strong);
+    stroke-width: 2.3;
+    stroke-linecap: round;
   }
 
   .mv-hrv-track {
     fill: none;
-    stroke-width: 6;
+    stroke-width: 5.5;
     stroke-linecap: round;
     opacity: 0.28;
   }
@@ -189,10 +202,10 @@ export const HRV_CARD_STYLES = css`
 
   .mv-hrv-arrow {
     fill: none;
-    stroke-width: 2.25;
+    stroke-width: 2.6;
     stroke-linecap: round;
     stroke-linejoin: round;
-    opacity: 0.85;
+    opacity: 0.92;
   }
 
   .mv-hrv-arrow.is-idle {
@@ -229,8 +242,10 @@ export const HRV_CARD_STYLES = css`
     pointer-events: auto;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
-    padding: 4px 8px;
+    min-width: 54px;
+    padding: 4px 10px;
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-card);
@@ -310,6 +325,7 @@ export const HRV_CARD_STYLES = css`
     justify-content: space-between;
     gap: 5px;
     width: 100%;
+    min-height: 18px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--secondary-text-color);
@@ -321,6 +337,12 @@ export const HRV_CARD_STYLES = css`
     align-items: center;
     gap: 5px;
     min-width: 0;
+  }
+
+  .mv-hrv-kpi-head-main > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .mv-hrv-kpi-head-main ha-icon {
@@ -346,13 +368,50 @@ export const HRV_CARD_STYLES = css`
 
   .mv-hrv-kpi-row {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
     gap: 6px;
   }
 
-  @container (max-width: 420px) {
+  @container (min-width: 820px) {
+    .mv-hrv-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1.85fr) minmax(240px, 1fr);
+      gap: 20px;
+      align-items: stretch;
+    }
+
     .mv-hrv-schematic {
+      grid-template-columns: minmax(0, 1fr) minmax(156px, 200px) minmax(0, 1fr);
+    }
+
+    .mv-hrv-kpis {
+      --mv-kpi-cols: 1;
+      padding-top: 22px;
+      padding-inline-start: 20px;
+      border-inline-start: 1px solid var(--mv-divider);
+      align-content: stretch;
+    }
+
+    .mv-hrv-kpis .mv-kpi-tile {
+      justify-content: center;
+    }
+  }
+
+  @container (min-width: 1120px) {
+    .mv-hrv-kpis:has(> :nth-child(3)) {
+      --mv-kpi-cols: 2;
+    }
+  }
+
+  @container (max-width: 420px) {
+    .mv-hrv-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-stack-gap, 12px);
+  }
+
+  .mv-hrv-schematic {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       grid-template-rows: auto auto auto auto;
       grid-template-areas:
@@ -365,9 +424,11 @@ export const HRV_CARD_STYLES = css`
 
     .mv-hrv-svg {
       max-height: 92px;
-      max-width: 240px;
+      max-width: 300px;
     }
+  }
 
+  @container (max-width: 370px) {
     .mv-hrv-kpis {
       --mv-kpi-cols: 1;
     }

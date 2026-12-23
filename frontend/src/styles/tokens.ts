@@ -108,7 +108,7 @@ export const MV_DIVIDER_LIST_STYLES = css`
   }
 
   .mv-divider-item {
-    padding: 10px 6px;
+    padding: 10px 0;
     border-top: 1px solid var(--mv-divider, rgba(127, 127, 127, 0.24));
     background: transparent;
     transition: background-color 0.15s ease;
@@ -121,16 +121,22 @@ export const MV_DIVIDER_LIST_STYLES = css`
 
   .mv-divider-item.is-interactive:hover {
     background: var(--mv-hover-bg);
+    padding-inline: 8px;
+    margin-inline: -8px;
     border-radius: var(--mv-radius-s, 6px);
   }
 
   .mv-divider-item.is-warn {
     background: color-mix(in srgb, var(--warning-color, #f59e0b) 9%, transparent);
+    padding-inline: 8px;
+    margin-inline: -8px;
     border-radius: var(--mv-radius-s, 6px);
   }
 
   .mv-divider-item.is-error {
     background: color-mix(in srgb, var(--error-color, #e53935) 9%, transparent);
+    padding-inline: 8px;
+    margin-inline: -8px;
     border-radius: var(--mv-radius-s, 6px);
   }
 `;
@@ -235,6 +241,7 @@ export const MV_CARD_CHROME_STYLES = css`
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+    min-height: 30px;
     margin-bottom: 10px;
     padding-bottom: 8px;
     border-bottom: 1px solid var(--mv-divider);
@@ -509,7 +516,7 @@ export const MV_SEGMENTED_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 2px;
-    padding: 3px;
+    padding: 2px;
     border-radius: var(--mv-radius-m, 10px);
     background: var(--mv-surface-subtle);
     border: 1px solid var(--mv-divider);
@@ -524,10 +531,10 @@ export const MV_SEGMENTED_STYLES = css`
     gap: 5px;
     min-height: 30px;
     padding: 4px 10px;
-    border-radius: calc(var(--mv-radius-m, 10px) - 3px);
+    border-radius: calc(var(--mv-radius-m, 10px) - 2px);
     border: 1px solid transparent;
     background: transparent;
-    color: var(--secondary-text-color);
+    color: color-mix(in srgb, var(--primary-text-color) 74%, var(--secondary-text-color));
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;

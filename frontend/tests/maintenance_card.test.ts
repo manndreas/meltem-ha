@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeltemHealthMaintenanceCard } from "../src/cards/maintenance/maintenance-card.ts";
 import {
   countDueFilters,
+  countSoonFilters,
   filterBarPercent,
   filterUrgency,
   formatAgeSeconds,
@@ -267,6 +268,7 @@ describe("maintenance-logic pure helpers", () => {
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 90 }))).toBe(50);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(4);
     expect(countDueFilters(makePayload().filters)).toBe(1);
+    expect(countSoonFilters([makeFilter({ days_until_filter_change: 22 }), makeFilter()])).toBe(1);
 
     expect(successRateTone(null)).toBe("muted");
     expect(successRateTone(99)).toBe("ok");

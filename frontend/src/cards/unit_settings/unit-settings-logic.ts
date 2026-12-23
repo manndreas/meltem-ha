@@ -38,6 +38,9 @@ export interface CurveSvgGeometry {
   padBottom: number;
   xDomainMin: number;
   xDomainMax: number;
+  rampEndVal: number;
+  loPct: number;
+  hiPct: number;
   xStart: number;
   xRampEnd: number;
   yMin: number;
@@ -248,7 +251,7 @@ export function buildControlCurveGeometry(
   liveValue: number | null,
 ): CurveSvgGeometry {
   const padLeft = 38;
-  const padRight = 18;
+  const padRight = 36;
   const padTop = 14;
   const padBottom = 26;
   const plotW = CURVE_W - padLeft - padRight;
@@ -311,6 +314,9 @@ export function buildControlCurveGeometry(
     padBottom,
     xDomainMin,
     xDomainMax,
+    rampEndVal,
+    loPct: lo,
+    hiPct: hi,
     xStart: x1,
     xRampEnd: x2,
     yMin,

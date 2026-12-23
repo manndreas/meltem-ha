@@ -627,6 +627,7 @@ class TestSubscriptionsAndWebSockets:
         assert room_view["path"] == "room-slave-2"
         assert room_view["sections"][0]["cards"][0]["type"] == "custom:meltem-room-card"
         assert room_view["sections"][0]["cards"][0]["layout"] == "full"
+        assert room_view["sections"][0]["cards"][0]["show_kpis"] is False
         assert room_view["sections"][0]["cards"][1]["type"] == "custom:meltem-unit-settings-card"
         assert room_view["sections"][0]["cards"][1]["show_profile_badge"] is False
         assert room_view["sections"][1]["cards"][0]["type"] == "custom:meltem-heat-recovery-card"
@@ -636,10 +637,12 @@ class TestSubscriptionsAndWebSockets:
         assert room_view["sections"][1]["cards"][1]["compact_title"] is True
         assert room_view["sections"][1]["cards"][2]["type"] == "logbook"
         assert room_view["sections"][1]["cards"][2]["title"] == "Recent activity"
+        assert room_view["sections"][1]["cards"][2]["name_detail"] == "entity"
         plain_room_view = build_view_config(hass, view="room", unit="slave_4")
         assert [c["type"] for c in plain_room_view["sections"][0]["cards"]] == [
             "custom:meltem-room-card"
         ]
+        assert "show_kpis" not in plain_room_view["sections"][0]["cards"][0]
         assert plain_room_view["sections"][1]["cards"][0]["type"] == (
             "custom:meltem-climate-chart-card"
         )
@@ -1543,6 +1546,7 @@ class TestSubscriptionsAndWebSockets:
         assert maint_view["sections"][1]["cards"][0]["sections"] == "diagnostics"
         assert maint_view["sections"][1]["cards"][1]["type"] == "logbook"
         assert maint_view["sections"][1]["cards"][1]["title"] == "System & fault log"
+        assert maint_view["sections"][1]["cards"][1]["name_detail"] == "device"
         assert build_section_config(hass, section="maintenance")["cards"][0]["type"] == (
             "custom:meltem-health-maintenance-card"
         )

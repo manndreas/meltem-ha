@@ -88,6 +88,12 @@ export const CROSS_VENT_CARD_STYLES = css`
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
   }
 
+  .mv-cv-workspace,
+  .mv-cv-units-col,
+  .mv-cv-console-col {
+    display: contents;
+  }
+
   .mv-cv-unit-row {
     display: flex;
     align-items: center;
@@ -176,9 +182,34 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-slider-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+
+  .mv-cv-slider-readout {
+    display: inline-flex;
+    align-items: center;
     gap: 8px;
+    margin-inline-start: auto;
+  }
+
+  .mv-cv-limit-pill {
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--secondary-text-color);
+    padding: 2px 7px;
+    border-radius: var(--mv-radius-pill);
+    background: var(--mv-surface-subtle);
+    border: 1px solid var(--mv-divider);
+  }
+
+  .mv-cv-limit-pill.is-exceeded {
+    color: var(--primary-text-color);
+    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 55%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent);
   }
 
   .mv-cv-slider-val {
@@ -199,17 +230,73 @@ export const CROSS_VENT_CARD_STYLES = css`
   .mv-cv-balance-wrap {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     min-width: 0;
   }
 
-  .mv-cv-balance-btn.is-active {
-    border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 55%, transparent);
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
+  .mv-cv-balance-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 4px 10px 4px 6px;
+    border-radius: var(--mv-radius-pill);
+    border: 1px solid var(--mv-divider);
+    background: var(--mv-surface-subtle);
+    color: var(--primary-text-color);
+    font-family: inherit;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.25;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
-  .mv-cv-balance-btn.is-active ha-icon {
-    color: var(--primary-color, #03a9f4);
+  .mv-cv-balance-btn:hover:not(:disabled) {
+    border-color: var(--primary-color, #03a9f4);
+  }
+
+  .mv-cv-balance-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .mv-cv-switch-track {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 32px;
+    height: 18px;
+    padding: 2px;
+    box-sizing: border-box;
+    border-radius: var(--mv-radius-pill);
+    background: color-mix(in srgb, var(--secondary-text-color) 38%, transparent);
+    flex-shrink: 0;
+    transition: background-color 0.16s ease;
+  }
+
+  .mv-cv-switch-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+    transform: translateX(0);
+    transition: transform 0.16s ease;
+  }
+
+  .mv-cv-balance-btn.is-active {
+    border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent);
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 10%, transparent);
+  }
+
+  .mv-cv-balance-btn.is-active .mv-cv-switch-track {
+    background: var(--primary-color, #03a9f4);
+  }
+
+  .mv-cv-balance-btn.is-active .mv-cv-switch-thumb {
+    transform: translateX(14px);
   }
 
   .mv-cv-preview {
@@ -234,6 +321,12 @@ export const CROSS_VENT_CARD_STYLES = css`
     font-size: var(--mv-font-s);
     color: var(--secondary-text-color);
     line-height: var(--mv-lh-normal);
+  }
+
+  .mv-cv-neutral-note {
+    font-size: var(--mv-font-xs);
+    color: var(--secondary-text-color);
+    line-height: 1.3;
   }
 
   .mv-cv-preview-flow {
@@ -301,6 +394,39 @@ export const CROSS_VENT_CARD_STYLES = css`
     gap: 8px;
     padding-top: 8px;
     border-top: 1px solid var(--mv-divider);
+  }
+
+  .mv-cv-footer-actions > button {
+    min-height: 36px;
+  }
+
+  @container (min-width: 820px) {
+    .mv-cv-workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    .mv-cv-units-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .mv-cv-console-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+      padding-inline-start: 20px;
+      border-inline-start: 1px solid var(--mv-divider);
+    }
+
+    .mv-cv-console-col .mv-cv-controls {
+      padding-top: 0;
+      border-top: none;
+    }
   }
 
   @container (max-width: 440px) {

@@ -477,6 +477,21 @@ export class MeltemCrossVentilationCard extends LitElement {
       1,
       ...(data.units.length > 0 ? data.units.map((u) => u.max_airflow) : [100]),
     );
+    const effectiveLimit =
+      plan.maxFeasibleAirflow > 0 && plan.maxFeasibleAirflow < maxSlider
+        ? plan.maxFeasibleAirflow
+        : null;
+    const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
+    const returnFlow = Math.min(cap, DEFAULT_RESUME_BALANCED_AIRFLOW);
+    const neutralUnbalancedUnits = data.units
+      .filter(
+        (u) =>
+          (this._roles[u.key] ?? "neutral") === "neutral" &&
+          u.supply_air_flow !== null &&
+          u.extract_air_flow !== null &&
+          u.supply_air_flow !== u.extract_air_flow,
+      )
+      .map((u) => u.name);
     const hasAnyAssigned = plan.supplyAssignments.length > 0 || plan.extractAssignments.length > 0;
     const presets = (this._config.presets ?? []).filter((p): p is CrossVentPresetConfig =>
       Boolean(p && typeof p.name === "string" && p.name.trim()),
@@ -594,22 +609,38 @@ export class MeltemCrossVentilationCard extends LitElement {
               : nothing
           }
 
-          <div class="mv-divider-list">
-            ${data.units.map((unit) => this._renderUnitRow(unit))}
-          </div>
+          <div class="mv-cv-workspace">
+            <div class="mv-cv-units-col">
+              <div class="mv-divider-list">
+                ${data.units.map((unit) => this._renderUnitRow(unit))}
+              </div>
+            </div>
 
-          <div class="mv-cv-controls">
+            <div class="mv-cv-console-col">
+              <div class="mv-cv-controls">
             <div class="mv-cv-slider-head">
               <span class="mv-cv-section-label">
                 ${this._balanceAirflow ? labels.airflow_label_balanced : labels.airflow_label}
               </span>
-              <span class="mv-cv-slider-val">${this._airflow} ${common.m3h_unit}</span>
+              <span class="mv-cv-slider-readout">
+                ${
+                  effectiveLimit !== null
+                    ? html`
+                        <span class="mv-cv-limit-pill ${this._airflow > effectiveLimit ? "is-exceeded" : ""}">
+                          ${labels.slider_limit_hint.replaceAll("{max}", String(effectiveLimit))}
+                        </span>
+                      `
+                    : nothing
+                }
+                <span class="mv-cv-slider-val">${this._airflow} ${common.m3h_unit}</span>
+              </span>
             </div>
 
             <mv-airflow-slider
               .value=${this._airflow}
               .min=${1}
               .max=${maxSlider}
+              .softMax=${effectiveLimit}
               .tone=${"balanced"}
               .disabled=${controlsBusy}
               .label=${this._balanceAirflow ? labels.airflow_label_balanced : labels.airflow_label}
@@ -628,18 +659,18 @@ export class MeltemCrossVentilationCard extends LitElement {
               <span class="mv-cv-balance-wrap">
                 <button
                   type="button"
-                  class="mv-btn-secondary mv-cv-balance-btn ${this._balanceAirflow ? "is-active" : ""}"
-                  aria-pressed=${this._balanceAirflow ? "true" : "false"}
+                  role="switch"
+                  class="mv-cv-balance-btn ${this._balanceAirflow ? "is-active" : ""}"
+                  aria-checked=${this._balanceAirflow ? "true" : "false"}
                   ?disabled=${controlsBusy}
                   @click=${() => {
                     this._balanceAirflow = !this._balanceAirflow;
                     this._activePreset = null;
                   }}
                 >
-                  <ha-icon
-                    icon=${this._balanceAirflow ? "mdi:scale-balance" : "mdi:scale-unbalanced"}
-                    aria-hidden="true"
-                  ></ha-icon>
+                  <span class="mv-cv-switch-track" aria-hidden="true">
+                    <span class="mv-cv-switch-thumb"></span>
+                  </span>
                   <span>${labels.balance_toggle}</span>
                 </button>
                 <mv-tooltip
@@ -719,6 +750,18 @@ export class MeltemCrossVentilationCard extends LitElement {
                         )}
                       </span>
                     </div>
+                    ${
+                      neutralUnbalancedUnits.length > 0
+                        ? html`
+                            <span class="mv-cv-neutral-note">
+                              ${labels.neutral_unbalanced_note.replaceAll(
+                                "{units}",
+                                neutralUnbalancedUnits.join(", "),
+                              )}
+                            </span>
+                          `
+                        : nothing
+                    }
                   `
                 : html`<span class="mv-cv-preview-empty">${labels.preview_empty}</span>`
             }
@@ -761,9 +804,15 @@ export class MeltemCrossVentilationCard extends LitElement {
                 aria-hidden="true"
               ></ha-icon>
               <span>
-                ${this._busyAction === "resume" ? labels.resuming : labels.resume_balanced_btn}
+                ${
+                  this._busyAction === "resume"
+                    ? labels.resuming
+                    : labels.resume_balanced_btn.replaceAll("{value}", String(returnFlow))
+                }
               </span>
             </button>
+          </div>
+            </div>
           </div>
         </div>
       </ha-card>

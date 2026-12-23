@@ -70,7 +70,7 @@ describe("format & shared utilities", () => {
     expect(formatPercent(Number.NaN, 1, "en")).toBe("—");
     expect(formatAirflow(40)).toBe("40 m³/h");
     expect(formatAirflow(10, true)).toBe("+10 m³/h");
-    expect(formatAirflow(-5, true)).toBe("-5 m³/h");
+    expect(formatAirflow(-5, true)).toBe("−5 m³/h");
     expect(formatAirflow(null)).toBe("—");
   });
 

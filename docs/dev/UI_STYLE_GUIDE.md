@@ -61,10 +61,12 @@ Use CSS logical properties (`inset-inline-start`, `border-inline-start`,
 - **Calm visual hierarchy:** Keep `--mv-surface-subtle` softly blended with the
   active card surface so Light and Dark modes feel airy like native Home
   Assistant tile cards. Reserve filled `.mv-btn-primary` for the single primary
-  call to action, use `.mv-btn-secondary` for secondary controls, and show the
-  3 px start status bar (`ha-card::before`) only for active special modes,
-  warnings, errors, or stopped/offline states (omitting it in normal healthy
-  operation).
+  call to action, use `.mv-btn-secondary` for secondary controls (avoiding
+  permanent `.is-danger` red borders on resting controls such as **All Off**),
+  and show the 3 px start status bar (`ha-card::before`) only for active
+  special overrides/locks (frost protection, intensive ventilation, active
+  cross-ventilation), warnings, errors, or stopped/offline states — omitting it
+  during normal manual or automatic sensor-controlled operation.
 - **100% MDI icons (`<ha-icon icon="mdi:...">`):** No system emojis in card UI.
   Set `aria-hidden="true"` on decorative icons paired with visible labels.
 - **Readability floor:** Never render text smaller than `12px` (`--mv-font-xs`).

@@ -89,7 +89,13 @@ export const METRIC_SERIES_DEFS: Readonly<
   Record<MeltemChartMetric, readonly ChartSeriesDescriptor[]>
 > = {
   airflow: [
-    { key: "supply_air_flow", labelKey: "series_supply_flow", color: "#0288d1", strokeWidth: 2.6 },
+    {
+      key: "supply_air_flow",
+      labelKey: "series_supply_flow",
+      color: "#0288d1",
+      strokeWidth: 2.6,
+      areaFill: true,
+    },
     {
       key: "extract_air_flow",
       labelKey: "series_extract_flow",

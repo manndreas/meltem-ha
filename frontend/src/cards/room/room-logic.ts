@@ -42,6 +42,7 @@ export interface RoomCardConfig {
   layout?: "full" | "compact";
   show_header?: boolean;
   show_profile_badge?: boolean;
+  show_kpis?: boolean;
   navigation_path?: string;
   language?: string;
 }
@@ -99,13 +100,6 @@ export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
   }
   if (data.intensive_active || data.alerts.some((a) => a.severity === "warning")) {
     return "amber";
-  }
-  if (
-    data.operation_mode === "humidity_control" ||
-    data.operation_mode === "co2_control" ||
-    data.operation_mode === "automatic"
-  ) {
-    return "blue";
   }
   const { supply, extract } = effectiveTargetPair(data);
   if (supply === 0 && extract === 0) {

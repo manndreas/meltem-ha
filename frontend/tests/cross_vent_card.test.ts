@@ -314,11 +314,13 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     );
 
     const balanceBtn = card.shadowRoot?.querySelector(".mv-cv-balance-btn") as HTMLButtonElement;
+    expect(balanceBtn.getAttribute("role")).toBe("switch");
     balanceBtn.click();
     await card.updateComplete;
-    expect(balanceBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(balanceBtn.getAttribute("aria-checked")).toBe("false");
     balanceBtn.click();
     await card.updateComplete;
+    expect(balanceBtn.getAttribute("aria-checked")).toBe("true");
 
     // Slider preview & commit update airflow live
     const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
@@ -364,7 +366,8 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     });
     await settle(card);
 
-    // Frost protection disables unit's supply/extract buttons & blocks start
+    // Frost protection disables unit's supply/extract buttons & blocks start;
+    // an unchanged unit running unbalanced displays the neutral-unbalanced note.
     const frostPayload = makePayload({
       units: [
         makeUnit({
@@ -372,7 +375,13 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
           name: "Living Room",
           frost_protection_active: true,
         }),
-        makeUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        makeUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          available: false,
+          supply_air_flow: 20,
+          extract_air_flow: 35,
+        }),
         makeUnit({ key: "slave_4", name: "Bath" }),
       ],
     });
@@ -468,9 +477,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       max: number;
     };
     expect(slider.max).toBe(97);
-    // Outdoor temp context chip, Skip role label, and filled primary Start CTA when idle
+    // Outdoor temp context chip, Unchanged role label, and filled primary Start CTA when idle
     expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).toContain("6.2 °C");
-    expect(card.shadowRoot?.querySelector(".role-neutral")?.textContent?.trim()).toBe("Skip");
+    expect(card.shadowRoot?.querySelector(".role-neutral")?.textContent?.trim()).toBe("Unchanged");
     expect(card.shadowRoot?.querySelector(".mv-cv-start-btn")?.className).toContain(
       "mv-btn-primary",
     );

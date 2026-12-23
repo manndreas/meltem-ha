@@ -299,6 +299,7 @@ describe("Meltem custom cards in real Chromium", () => {
       [360, false],
       [360, true],
       [560, false],
+      [1280, false],
     ] as const) {
       await page.viewport(width, 900);
       applyTheme(dark);
@@ -365,11 +366,12 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-cross-ventilation-card renders without overflow at 360px & 760px in Light and Dark", async () => {
+  it("meltem-cross-ventilation-card renders without overflow at 360px, 760px & 1280px in Light and Dark", async () => {
     for (const [width, dark] of [
       [360, false],
       [360, true],
       [760, false],
+      [1280, false],
     ] as const) {
       await page.viewport(width, 960);
       applyTheme(dark);
@@ -411,11 +413,12 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-heat-recovery-card SVG schematic fits cleanly at 360px & 760px in Light and Dark", async () => {
+  it("meltem-heat-recovery-card SVG schematic fits cleanly at 360px, 760px & 1280px in Light and Dark", async () => {
     for (const [width, dark] of [
       [360, false],
       [360, true],
       [760, false],
+      [1280, false],
     ] as const) {
       await page.viewport(width, 960);
       applyTheme(dark);
@@ -568,7 +571,7 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-unit-settings-card renders curves and save bar without overflow at 360px & 760px", async () => {
+  it("meltem-unit-settings-card renders curves and save bar without overflow at 360px, 760px & 1280px", async () => {
     const sampleUnitSettings: UnitSettingsPayload = {
       found: true,
       language: "de",
@@ -709,6 +712,7 @@ describe("Meltem custom cards in real Chromium", () => {
       [360, false],
       [360, true],
       [760, false],
+      [1280, false],
     ] as const) {
       await page.viewport(width, 960);
       applyTheme(dark);
@@ -744,7 +748,7 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-health-maintenance-card renders without overflow at 360px & 760px in Light and Dark", async () => {
+  it("meltem-health-maintenance-card renders without overflow at 360px, 760px & 1280px in Light and Dark", async () => {
     const sampleMaintenance: MaintenanceOverviewPayload = {
       found: true,
       language: "de",
@@ -914,6 +918,7 @@ describe("Meltem custom cards in real Chromium", () => {
       [360, false],
       [360, true],
       [760, false],
+      [1280, false],
     ] as const) {
       await page.viewport(width, 1100);
       applyTheme(dark);

@@ -57,23 +57,46 @@ export class MeltemHeatRecoveryCard extends LitElement {
 
   static override properties = {
     _config: { state: true },
+    _isNarrow: { state: true },
   };
 
   declare private _config: HrvCardConfig;
+  declare private _isNarrow: boolean;
 
   private readonly _svgUid: number;
   private readonly _widget: WidgetDataController<RoomOverviewPayload>;
+  private _resizeObserver: ResizeObserver | null = null;
 
   constructor() {
     super();
     this._svgUid = ++_hrvSvgSeq;
     this._config = {};
+    this._isNarrow = false;
     this._widget = new WidgetDataController<RoomOverviewPayload>(this, {
       subscribeType: "meltem_ventilation/subscribe_room_overview",
       fallbackType: "meltem_ventilation/room_overview",
       getParams: () => this._wsParams(),
       getWatchKey: () => this._watchKey(),
     });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    if (typeof ResizeObserver !== "undefined" && !this._resizeObserver) {
+      this._resizeObserver = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect.width ?? 0;
+        if (width > 0) {
+          this._isNarrow = width <= 420;
+        }
+      });
+      this._resizeObserver.observe(this);
+    }
+  }
+
+  override disconnectedCallback(): void {
+    this._resizeObserver?.disconnect();
+    this._resizeObserver = null;
+    super.disconnectedCallback();
   }
 
   static getStubConfig(): Record<string, unknown> {
@@ -483,6 +506,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                         ? html`<span class="mv-hrv-unit-pill">${data.name}</span>`
                         : nothing
                     }
+                    <mv-tooltip .text=${hrvTip} .label=${labels.core_label}></mv-tooltip>
                   </span>
                   <span
                     class="mv-chip ${flowBadge.tone === "neutral" ? "" : `is-${flowBadge.tone}`}"
@@ -513,7 +537,8 @@ export class MeltemHeatRecoveryCard extends LitElement {
               : nothing
           }
 
-          <div class="mv-hrv-schematic" role="group" aria-label=${labels.title}>
+          <div class="mv-hrv-body">
+            <div class="mv-hrv-schematic" role="group" aria-label=${labels.title}>
             <span class="mv-hrv-side-label mv-hrv-side-outside" aria-hidden="true">
               <ha-icon icon="mdi:tree-outline"></ha-icon>
               <span>${labels.side_outside}</span>
@@ -528,6 +553,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
               icon: "mdi:weather-windy",
               label: labels.stream_outdoor,
               temp: data.outdoor_air_temperature,
+              flow: supply,
               idle: supplyIdle,
               entityId: data.entities.outdoor_air_temperature,
               lang,
@@ -548,70 +574,163 @@ export class MeltemHeatRecoveryCard extends LitElement {
             })}
 
             <div class="mv-hrv-core">
-              <svg class="mv-hrv-svg" viewBox="0 0 180 128" role="img" aria-label=${ariaSchematic}>
-                <defs>
-                  <linearGradient id=${gradSupplyId} x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stop-color="var(--mv-outdoor-color, #26a69a)" />
-                    <stop offset="100%" stop-color="var(--mv-supply-color, #0288d1)" />
-                  </linearGradient>
-                  <linearGradient id=${gradExtractId} x1="100%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stop-color="var(--mv-extract-color, #f57c00)" />
-                    <stop offset="100%" stop-color="var(--mv-exhaust-color, #78909c)" />
-                  </linearGradient>
-                </defs>
+              ${
+                this._isNarrow
+                  ? html`
+                      <svg
+                        class="mv-hrv-svg is-narrow"
+                        viewBox="0 0 260 96"
+                        role="img"
+                        aria-label=${ariaSchematic}
+                      >
+                        <defs>
+                          <linearGradient id=${gradSupplyId} x1="20%" y1="0%" x2="80%" y2="100%">
+                            <stop offset="0%" stop-color="var(--mv-outdoor-color, #26a69a)" />
+                            <stop offset="100%" stop-color="var(--mv-supply-color, #0288d1)" />
+                          </linearGradient>
+                          <linearGradient id=${gradExtractId} x1="80%" y1="0%" x2="20%" y2="100%">
+                            <stop offset="0%" stop-color="var(--mv-extract-color, #f57c00)" />
+                            <stop offset="100%" stop-color="var(--mv-exhaust-color, #78909c)" />
+                          </linearGradient>
+                        </defs>
 
-                <rect class="mv-hrv-box" x="44" y="20" width="92" height="88" rx="14" />
-                <line class="mv-hrv-fin" x1="56" y1="34" x2="124" y2="34" />
-                <line class="mv-hrv-fin" x1="56" y1="48" x2="124" y2="48" />
-                <line class="mv-hrv-fin" x1="56" y1="80" x2="124" y2="80" />
-                <line class="mv-hrv-fin" x1="56" y1="94" x2="124" y2="94" />
-
-                <path
-                  class="mv-hrv-track ${supplyIdle ? "is-idle" : ""}"
-                  d="M 8 24 C 66 24, 114 104, 172 104"
-                  stroke=${`url(#${gradSupplyId})`}
-                />
-                <path
-                  class="mv-hrv-arrow ${supplyIdle ? "is-idle" : ""}"
-                  d="M 165 99 L 173 104 L 165 109"
-                  stroke="var(--mv-supply-color, #0288d1)"
-                />
-                ${
-                  supplyDur !== null
-                    ? svg`
                         <path
-                          class="mv-hrv-stream-flow is-supply"
-                          d="M 8 24 C 66 24, 114 104, 172 104"
-                          stroke=${`url(#${gradSupplyId})`}
-                          style=${`--mv-flow-dur: ${supplyDur}s`}
+                          class="mv-hrv-box"
+                          d="M 102 12 L 158 12 Q 164 12 167.5 16.9 L 186.5 43.1 Q 190 48 186.5 52.9 L 167.5 79.1 Q 164 84 158 84 L 102 84 Q 96 84 92.5 79.1 L 73.5 52.9 Q 70 48 73.5 43.1 L 92.5 16.9 Q 96 12 102 12 Z"
                         />
-                      `
-                    : nothing
-                }
+                        <line class="mv-hrv-fin" x1="97" y1="21" x2="163" y2="21" />
+                        <line class="mv-hrv-fin" x1="97" y1="75" x2="163" y2="75" />
+                        <line class="mv-hrv-port" x1="81" y1="33" x2="87.4" y2="24" />
+                        <line class="mv-hrv-port" x1="172.6" y1="24" x2="179" y2="33" />
+                        <line class="mv-hrv-port" x1="81" y1="63" x2="87.4" y2="72" />
+                        <line class="mv-hrv-port" x1="172.6" y1="72" x2="179" y2="63" />
 
-                <path
-                  class="mv-hrv-track ${extractIdle ? "is-idle" : ""}"
-                  d="M 172 24 C 114 24, 66 104, 8 104"
-                  stroke=${`url(#${gradExtractId})`}
-                />
-                <path
-                  class="mv-hrv-arrow ${extractIdle ? "is-idle" : ""}"
-                  d="M 15 99 L 7 104 L 15 109"
-                  stroke="var(--mv-exhaust-color, #78909c)"
-                />
-                ${
-                  extractDur !== null
-                    ? svg`
                         <path
-                          class="mv-hrv-stream-flow is-extract"
-                          d="M 172 24 C 114 24, 66 104, 8 104"
+                          class="mv-hrv-track ${extractIdle ? "is-idle" : ""}"
+                          d="M 196 3 L 196 8 Q 196 20 185 24.7 L 75 71.3 Q 64 76 64 88 L 64 90"
                           stroke=${`url(#${gradExtractId})`}
-                          style=${`--mv-flow-dur: ${extractDur}s`}
                         />
-                      `
-                    : nothing
-                }
-              </svg>
+                        <path
+                          class="mv-hrv-arrow ${extractIdle ? "is-idle" : ""}"
+                          d="M 59.5 84.5 L 64 92.5 L 68.5 84.5"
+                          stroke="color-mix(in srgb, var(--primary-text-color) 42%, var(--mv-exhaust-color, #78909c))"
+                        />
+                        ${
+                          extractDur !== null
+                            ? svg`
+                                <path
+                                  class="mv-hrv-stream-flow is-extract"
+                                  d="M 196 3 L 196 8 Q 196 20 185 24.7 L 75 71.3 Q 64 76 64 88 L 64 90"
+                                  stroke=${`url(#${gradExtractId})`}
+                                  style=${`--mv-flow-dur: ${extractDur}s`}
+                                />
+                              `
+                            : nothing
+                        }
+
+                        <path
+                          class="mv-hrv-track ${supplyIdle ? "is-idle" : ""}"
+                          d="M 64 3 L 64 8 Q 64 20 75 24.7 L 185 71.3 Q 196 76 196 88 L 196 90"
+                          stroke=${`url(#${gradSupplyId})`}
+                        />
+                        <path
+                          class="mv-hrv-arrow ${supplyIdle ? "is-idle" : ""}"
+                          d="M 191.5 84.5 L 196 92.5 L 200.5 84.5"
+                          stroke="var(--mv-supply-color, #0288d1)"
+                        />
+                        ${
+                          supplyDur !== null
+                            ? svg`
+                                <path
+                                  class="mv-hrv-stream-flow is-supply"
+                                  d="M 64 3 L 64 8 Q 64 20 75 24.7 L 185 71.3 Q 196 76 196 88 L 196 90"
+                                  stroke=${`url(#${gradSupplyId})`}
+                                  style=${`--mv-flow-dur: ${supplyDur}s`}
+                                />
+                              `
+                            : nothing
+                        }
+                      </svg>
+                    `
+                  : html`
+                      <svg
+                        class="mv-hrv-svg"
+                        viewBox="0 0 180 132"
+                        role="img"
+                        aria-label=${ariaSchematic}
+                      >
+                        <defs>
+                          <linearGradient id=${gradSupplyId} x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="var(--mv-outdoor-color, #26a69a)" />
+                            <stop offset="100%" stop-color="var(--mv-supply-color, #0288d1)" />
+                          </linearGradient>
+                          <linearGradient id=${gradExtractId} x1="100%" y1="0%" x2="0%" y2="100%">
+                            <stop offset="0%" stop-color="var(--mv-extract-color, #f57c00)" />
+                            <stop offset="100%" stop-color="var(--mv-exhaust-color, #78909c)" />
+                          </linearGradient>
+                        </defs>
+
+                        <path
+                          class="mv-hrv-box"
+                          d="M 66 18 L 114 18 Q 120 18 123.3 23 L 148.7 61 Q 152 66 148.7 71 L 123.3 109 Q 120 114 114 114 L 66 114 Q 60 114 56.7 109 L 31.3 71 Q 28 66 31.3 61 L 56.7 23 Q 60 18 66 18 Z"
+                        />
+                        <line class="mv-hrv-fin" x1="59" y1="28" x2="121" y2="28" />
+                        <line class="mv-hrv-fin" x1="54" y1="36" x2="126" y2="36" />
+                        <line class="mv-hrv-fin" x1="54" y1="96" x2="126" y2="96" />
+                        <line class="mv-hrv-fin" x1="59" y1="104" x2="121" y2="104" />
+                        <line class="mv-hrv-port" x1="43.5" y1="42.8" x2="50.7" y2="32" />
+                        <line class="mv-hrv-port" x1="129.3" y1="32" x2="136.5" y2="42.8" />
+                        <line class="mv-hrv-port" x1="43.5" y1="89.2" x2="50.7" y2="100" />
+                        <line class="mv-hrv-port" x1="129.3" y1="100" x2="136.5" y2="89.2" />
+
+                        <path
+                          class="mv-hrv-track ${extractIdle ? "is-idle" : ""}"
+                          d="M 174 26 L 164 26 Q 150 26 138.4 33.8 L 41.6 98.2 Q 30 106 16 106 L 9 106"
+                          stroke=${`url(#${gradExtractId})`}
+                        />
+                        <path
+                          class="mv-hrv-arrow ${extractIdle ? "is-idle" : ""}"
+                          d="M 15.5 100.5 L 6.5 106 L 15.5 111.5"
+                          stroke="color-mix(in srgb, var(--primary-text-color) 42%, var(--mv-exhaust-color, #78909c))"
+                        />
+                        ${
+                          extractDur !== null
+                            ? svg`
+                                <path
+                                  class="mv-hrv-stream-flow is-extract"
+                                  d="M 174 26 L 164 26 Q 150 26 138.4 33.8 L 41.6 98.2 Q 30 106 16 106 L 9 106"
+                                  stroke=${`url(#${gradExtractId})`}
+                                  style=${`--mv-flow-dur: ${extractDur}s`}
+                                />
+                              `
+                            : nothing
+                        }
+
+                        <path
+                          class="mv-hrv-track ${supplyIdle ? "is-idle" : ""}"
+                          d="M 6 26 L 16 26 Q 30 26 41.6 33.8 L 138.4 98.2 Q 150 106 164 106 L 171 106"
+                          stroke=${`url(#${gradSupplyId})`}
+                        />
+                        <path
+                          class="mv-hrv-arrow ${supplyIdle ? "is-idle" : ""}"
+                          d="M 164.5 100.5 L 173.5 106 L 164.5 111.5"
+                          stroke="var(--mv-supply-color, #0288d1)"
+                        />
+                        ${
+                          supplyDur !== null
+                            ? svg`
+                                <path
+                                  class="mv-hrv-stream-flow is-supply"
+                                  d="M 6 26 L 16 26 Q 30 26 41.6 33.8 L 138.4 98.2 Q 150 106 164 106 L 171 106"
+                                  stroke=${`url(#${gradSupplyId})`}
+                                  style=${`--mv-flow-dur: ${supplyDur}s`}
+                                />
+                              `
+                            : nothing
+                        }
+                      </svg>
+                    `
+              }
 
               <div class="mv-hrv-core-badge-wrap">
                 <div
@@ -620,6 +739,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                       ? "is-good"
                       : ""
                   }"
+                  title=${hrvTip}
                 >
                   <button
                     type="button"
@@ -632,7 +752,11 @@ export class MeltemHeatRecoveryCard extends LitElement {
                     <span class="mv-hrv-core-label">${labels.core_label}</span>
                     <span class="mv-hrv-core-val">${hrvVal}</span>
                   </button>
-                  <mv-tooltip .text=${hrvTip} .label=${labels.core_label}></mv-tooltip>
+                  ${
+                    !showHeader
+                      ? html`<mv-tooltip .text=${hrvTip} .label=${labels.core_label}></mv-tooltip>`
+                      : nothing
+                  }
                 </div>
               </div>
             </div>
@@ -642,6 +766,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
               icon: "mdi:export",
               label: labels.stream_exhaust,
               temp: data.exhaust_temperature,
+              flow: extract,
               idle: extractIdle,
               entityId: data.entities.exhaust_temperature,
               lang,
@@ -663,6 +788,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
           </div>
 
           ${this._renderKpis(data)}
+          </div>
         </div>
       </ha-card>
     `;

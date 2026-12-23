@@ -23,6 +23,7 @@ import {
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
   MV_KPI_TILE_STYLES,
+  MV_SEGMENTED_STYLES,
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
@@ -62,6 +63,7 @@ export class MeltemHouseControlCard extends LitElement {
     MV_CARD_CHROME_STYLES,
     MV_ALERT_STYLES,
     MV_BUTTON_STYLES,
+    MV_SEGMENTED_STYLES,
     MV_CONFIRM_BAR_STYLES,
     MV_CHIP_STYLES,
     MV_KPI_TILE_STYLES,
@@ -606,65 +608,79 @@ export class MeltemHouseControlCard extends LitElement {
               <span class="mv-kpi-val">${extractVal}</span>
             </button>
 
-            <button
-              type="button"
-              class="mv-kpi-tile"
-              ?disabled=${!gw.gateway_airflow_delta}
-              @click=${() => {
-                if (gw.gateway_airflow_delta) dispatchMoreInfo(this, gw.gateway_airflow_delta);
-              }}
-            >
-              <span class="mv-kpi-head is-balance">
-                <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-                <span>${house.total_balance}</span>
-              </span>
-              <span class="mv-kpi-val-row">
-                <span class="mv-kpi-val">${gauge.deltaText}</span>
-                ${
-                  gauge.known
-                    ? html`<span class="mv-kpi-sub">${gauge.directionLabel}</span>`
-                    : nothing
-                }
-              </span>
-            </button>
-          </div>
-
-          <div class="mv-balance-box">
-            <div
-              class="mv-balance-track"
-              role="img"
-              aria-label=${`${house.total_balance}: ${gauge.deltaText} (${gauge.directionLabel})`}
-            >
-              <div class="mv-balance-center"></div>
-              ${
-                gauge.known && gauge.fillWidthPct > 0
-                  ? html`
-                      <div
-                        class="mv-balance-fill dir-${gauge.direction}"
-                        style=${`inset-inline-start: ${gauge.fillStartPct}%; width: ${gauge.fillWidthPct}%;`}
-                      ></div>
-                    `
-                  : nothing
-              }
-            </div>
-            <div class="mv-balance-scale">
-              <span>${house.balance_negative}</span>
-              ${
-                !data.totals_complete
-                  ? html`
+            ${
+              data.totals_complete
+                ? html`
+                    <button
+                      type="button"
+                      class="mv-kpi-tile mv-balance-tile"
+                      ?disabled=${!gw.gateway_airflow_delta}
+                      @click=${() => {
+                        if (gw.gateway_airflow_delta) {
+                          dispatchMoreInfo(this, gw.gateway_airflow_delta);
+                        }
+                      }}
+                    >
+                      <span class="mv-kpi-head is-balance">
+                        <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
+                        <span>${house.total_balance}</span>
+                      </span>
+                      <span class="mv-kpi-val-row">
+                        <span class="mv-kpi-val">${gauge.deltaText}</span>
+                        ${
+                          gauge.known
+                            ? html`<span class="mv-kpi-sub">${gauge.directionLabel}</span>`
+                            : nothing
+                        }
+                      </span>
+                      <span
+                        class="mv-balance-track"
+                        role="img"
+                        aria-label=${`${house.total_balance}: ${gauge.deltaText} (${gauge.directionLabel})`}
+                      >
+                        <span class="mv-balance-center"></span>
+                        ${
+                          gauge.known && gauge.fillWidthPct > 0
+                            ? html`
+                                <span
+                                  class="mv-balance-fill dir-${gauge.direction}"
+                                  style=${`inset-inline-start: ${gauge.fillStartPct}%; width: ${gauge.fillWidthPct}%;`}
+                                ></span>
+                              `
+                            : nothing
+                        }
+                      </span>
+                    </button>
+                  `
+                : html`
+                    <div class="mv-kpi-tile mv-balance-tile">
+                      <span class="mv-kpi-head is-balance">
+                        <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
+                        <span>${house.total_balance}</span>
+                      </span>
                       <span class="mv-incomplete-wrap">
-                        <span class="mv-chip is-warn">${house.totals_incomplete}</span>
+                        ${
+                          gw.gateway_airflow_delta
+                            ? html`
+                                <button
+                                  type="button"
+                                  class="mv-chip is-warn"
+                                  @click=${() => dispatchMoreInfo(this, gw.gateway_airflow_delta!)}
+                                >
+                                  ${house.totals_incomplete}
+                                </button>
+                              `
+                            : html`<span class="mv-chip is-warn">${house.totals_incomplete}</span>`
+                        }
                         ${
                           data.unknown_units.length > 0
                             ? html`<mv-tooltip .text=${incompleteTip} .label=${house.totals_incomplete}></mv-tooltip>`
                             : nothing
                         }
                       </span>
-                    `
-                  : html`<span>${house.balance_balanced}</span>`
-              }
-              <span>${house.balance_positive}</span>
-            </div>
+                    </div>
+                  `
+            }
           </div>
 
           ${this._renderThermalChips(data)}
@@ -734,29 +750,35 @@ export class MeltemHouseControlCard extends LitElement {
 
             <div class="mv-presets-row">
               <div class="mv-presets-primary">
-                ${HOUSE_QUICK_PRESETS.map((preset) => {
-                  const title = housePresetLabel(preset.id, house);
-                  const isActive = activePreset === preset.id;
-                  return html`
-                    <button
-                      type="button"
-                      class="mv-btn-secondary mv-preset-btn ${isActive ? "is-active" : ""}"
-                      aria-pressed=${isActive ? "true" : "false"}
-                      title=${house.preset_all_hint}
-                      ?disabled=${presetsDisabled}
-                      @click=${() =>
-                        void this._applyHousePreset(
-                          data,
-                          preset,
-                          title,
-                          house.toast_house_preset_sent,
-                        )}
-                    >
-                      <ha-icon icon=${preset.icon} aria-hidden="true"></ha-icon>
-                      <span>${title}</span>
-                    </button>
-                  `;
-                })}
+                <div
+                  class="mv-segmented mv-house-presets-seg"
+                  role="group"
+                  aria-label=${house.quick_actions}
+                >
+                  ${HOUSE_QUICK_PRESETS.map((preset) => {
+                    const title = housePresetLabel(preset.id, house);
+                    const isActive = activePreset === preset.id;
+                    return html`
+                      <button
+                        type="button"
+                        class="mv-seg-btn mv-preset-btn ${isActive ? "is-active" : ""}"
+                        aria-pressed=${isActive ? "true" : "false"}
+                        title=${house.preset_all_hint}
+                        ?disabled=${presetsDisabled}
+                        @click=${() =>
+                          void this._applyHousePreset(
+                            data,
+                            preset,
+                            title,
+                            house.toast_house_preset_sent,
+                          )}
+                      >
+                        <ha-icon icon=${preset.icon} aria-hidden="true"></ha-icon>
+                        <span>${title}</span>
+                      </button>
+                    `;
+                  })}
+                </div>
                 ${
                   intensiveEntityIds.length > 0
                     ? html`
@@ -785,18 +807,23 @@ export class MeltemHouseControlCard extends LitElement {
                 }
                 <button
                   type="button"
-                  class="mv-btn-secondary mv-preset-btn ${this._customOpen ? "is-active" : ""}"
+                  class="mv-btn-secondary mv-preset-btn mv-preset-custom ${this._customOpen ? "is-active" : ""}"
                   aria-expanded=${this._customOpen ? "true" : "false"}
                   ?disabled=${controlsDisabled}
                   @click=${() => this._toggleCustomSlider(data)}
                 >
                   <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
                   <span>${house.preset_custom}</span>
+                  <ha-icon
+                    class="mv-disclosure-chevron"
+                    icon=${this._customOpen ? "mdi:chevron-up" : "mdi:chevron-down"}
+                    aria-hidden="true"
+                  ></ha-icon>
                 </button>
               </div>
               <button
                 type="button"
-                class="mv-btn-secondary mv-preset-btn mv-preset-off is-danger ${activePreset === "off" ? "is-active" : ""}"
+                class="mv-btn-secondary mv-preset-btn mv-preset-off ${this._confirmAllOff ? "is-confirming" : ""} ${activePreset === "off" ? "is-active" : ""}"
                 aria-pressed=${activePreset === "off" ? "true" : "false"}
                 ?disabled=${controlsDisabled}
                 @click=${() => {

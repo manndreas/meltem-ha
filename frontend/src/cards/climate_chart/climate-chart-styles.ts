@@ -123,6 +123,23 @@ export const CLIMATE_CHART_STYLES = css`
     flex: 1 1 160px;
   }
 
+  .mc-single-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--mv-font-m);
+    font-weight: 700;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+    --mdc-icon-size: 16px;
+  }
+
+  .mc-single-live ha-icon {
+    color: var(--mc-accent, var(--primary-color, #03a9f4));
+    flex-shrink: 0;
+  }
+
   .mc-span-text {
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
@@ -150,7 +167,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-ranges .mv-seg-btn {
-    min-height: 28px;
+    min-height: 30px;
     padding: 3px 9px;
   }
 
@@ -406,15 +423,16 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-swatch-line {
-    width: 14px;
-    height: 0;
-    border-top: 2.5px solid currentColor;
-    border-radius: 2px;
+    width: 17px;
+    height: 2.5px;
+    background: currentColor;
+    border-radius: 1px;
     flex-shrink: 0;
   }
 
   .mc-swatch-line.is-dashed {
-    border-top-style: dashed;
+    background: repeating-linear-gradient(90deg, currentColor 0 6px, transparent 6px 11px);
+    border-radius: 0;
   }
 
   .mc-swatch-area {

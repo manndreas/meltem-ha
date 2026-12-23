@@ -36,6 +36,9 @@ export function formatPercent(value: number, decimals: number, lang: string): st
 export function formatAirflow(value: number | null | undefined, signed = false): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   const rounded = Math.round(value);
+  if (rounded < 0) {
+    return `−${Math.abs(rounded)} m³/h`;
+  }
   const sign = signed && rounded > 0 ? "+" : "";
   return `${sign}${rounded} m³/h`;
 }

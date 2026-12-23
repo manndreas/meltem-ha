@@ -274,7 +274,13 @@ def _wait_for_ha(timeout_s: float = 90.0) -> None:
         try:
             _http_json("GET", "/api/onboarding")
             return
-        except OSError, urllib.error.URLError, json.JSONDecodeError, ValueError:
+        except urllib.error.URLError as err:
+            if isinstance(err.reason, PermissionError):
+                raise err.reason from err
+            time.sleep(0.5)
+        except PermissionError:
+            raise
+        except OSError, json.JSONDecodeError, ValueError:
             time.sleep(0.5)
     raise TimeoutError("Home Assistant did not become ready in time")
 
@@ -839,8 +845,8 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
     page.screenshot(path=str(OUTPUT_DIR / f"device-gateway-{mode}.png"))
 
 
-def _optimize_png(path: Path, *, lossless: bool = False) -> tuple[int, int]:
-    """Shrink a PNG offline via pngquant/Pillow + oxipng/optipng."""
+def _optimize_png(path: Path, *, lossless: bool = True) -> tuple[int, int]:
+    """Optimize a PNG offline while preserving Truecolor RGB/RGBA by default."""
     before = path.stat().st_size
 
     if not lossless:
@@ -886,28 +892,29 @@ def _optimize_png(path: Path, *, lossless: bool = False) -> tuple[int, int]:
 
     oxipng = shutil.which("oxipng")
     if oxipng:
-        subprocess.run(
-            [oxipng, "-o", "4", "--strip", "safe", "--quiet", str(path)],
-            check=False,
-            capture_output=True,
-        )
+        cmd = [oxipng, "-o", "4", "--strip", "safe", "--quiet"]
+        if lossless:
+            cmd.append("--nc")
+        cmd.append(str(path))
+        subprocess.run(cmd, check=False, capture_output=True)
         return before, path.stat().st_size
 
     optipng = shutil.which("optipng")
     if optipng:
-        subprocess.run(
-            [optipng, "-o2", "-quiet", str(path)],
-            check=False,
-            capture_output=True,
-        )
+        cmd = [optipng, "-o2", "-quiet"]
+        if lossless:
+            cmd.append("-nc")
+        cmd.append(str(path))
+        subprocess.run(cmd, check=False, capture_output=True)
         return before, path.stat().st_size
 
     from PIL import Image  # pyright: ignore[reportMissingImports]
 
     current_size = path.stat().st_size
     with Image.open(path) as img:
+        out_img = img.convert("RGBA") if lossless and img.mode == "P" else img
         buf = io.BytesIO()
-        img.save(buf, format="PNG", optimize=True, compress_level=9)
+        out_img.save(buf, format="PNG", optimize=True, compress_level=9)
         data = buf.getvalue()
     if len(data) < current_size:
         path.write_bytes(data)
@@ -915,7 +922,7 @@ def _optimize_png(path: Path, *, lossless: bool = False) -> tuple[int, int]:
     return before, path.stat().st_size
 
 
-def _optimize_screenshots(directory: Path = OUTPUT_DIR, *, lossless: bool = False) -> None:
+def _optimize_screenshots(directory: Path = OUTPUT_DIR, *, lossless: bool = True) -> None:
     """Optimize all generated light/dark PNG screenshots in ``directory``."""
     targets = sorted(
         p for p in directory.glob("*.png") if p.name.endswith(("-light.png", "-dark.png"))
@@ -969,7 +976,106 @@ def _find_cached_chromium() -> Path | None:
     return None
 
 
-def _capture_all(tokens: dict[str, Any], *, lossless: bool = False) -> None:
+def _capture_responsive_views(
+    page: Page, *, mode: str, metadata: dict[str, Any], out_dir: Path
+) -> None:
+    """Capture mobile (360px, 390px) and tablet (768px) views and verify zero horizontal overflow."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    living_path = metadata.get("livingPath")
+    card_selectors = (
+        "meltem-house-control-card",
+        "meltem-room-card",
+        "meltem-cross-ventilation-card",
+        "meltem-heat-recovery-card",
+        "meltem-climate-chart-card",
+        "meltem-unit-settings-card",
+        "meltem-health-maintenance-card",
+        "hui-logbook-card",
+    )
+
+    views: list[tuple[str, str, str]] = [
+        ("overview", "/meltem-ventilation/overview", "meltem-room-card"),
+        ("cross-vent", "/meltem-ventilation/cross-ventilation", "meltem-cross-ventilation-card"),
+        ("climate", "/meltem-ventilation/climate", "meltem-heat-recovery-card"),
+        ("maintenance", "/meltem-ventilation/maintenance", "meltem-health-maintenance-card"),
+    ]
+    if living_path:
+        views.insert(1, ("room", f"/meltem-ventilation/{living_path}", "meltem-unit-settings-card"))
+
+    for bp_label, width in (("mobile-360", 360), ("mobile-390", 390), ("tablet-768", 768)):
+        for view_slug, rel_url, wait_sel in views:
+            if bp_label == "mobile-390" and view_slug not in ("overview", "room"):
+                continue
+            page.set_viewport_size({"width": width, "height": 2400})
+            page.goto(f"{BASE_URL}{rel_url}")
+            _dismiss_http_confirm_if_present(page)
+            page.locator(wait_sel).first.wait_for(timeout=25000)
+            _settle_ui(page, 1600)
+
+            if view_slug == "cross-vent":
+                rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
+                if rows.count() >= 3:
+                    rows.nth(0).locator(".role-supply").click()
+                    rows.nth(1).locator(".role-supply").click()
+                    rows.nth(2).locator(".role-extract").click()
+                    page.wait_for_timeout(350)
+            elif view_slug == "room":
+                try:
+                    page.locator("hui-logbook-card .entry-container").first.wait_for(timeout=6000)
+                except Exception:
+                    page.wait_for_timeout(800)
+            elif view_slug == "maintenance":
+                toggle = page.locator("meltem-health-maintenance-card .hm-unit-summary").first
+                if toggle.count() > 0:
+                    toggle.click()
+                    page.mouse.move(0, 0)
+                    page.wait_for_timeout(350)
+
+            max_bottom = 720
+            for sel in card_selectors:
+                loc = page.locator(sel)
+                for idx in range(loc.count()):
+                    box = loc.nth(idx).bounding_box()
+                    if box is not None:
+                        max_bottom = max(max_bottom, int(box["y"] + box["height"] + 24))
+
+            page.set_viewport_size({"width": width, "height": min(3200, max_bottom)})
+            page.wait_for_timeout(200)
+
+            overflows: list[str] = page.evaluate(
+                """(selectors) => {
+                    const bad = [];
+                    if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+                        bad.push(`document(${document.documentElement.scrollWidth}>${window.innerWidth})`);
+                    }
+                    for (const sel of selectors) {
+                        for (const host of document.querySelectorAll(sel)) {
+                            const card = host.shadowRoot && host.shadowRoot.querySelector('ha-card');
+                            if (card && card.scrollWidth > card.clientWidth + 1) {
+                                bad.push(`${sel}(${card.scrollWidth}>${card.clientWidth})`);
+                            }
+                        }
+                    }
+                    return bad;
+                }""",
+                list(card_selectors[:-1]),
+            )
+            if overflows:
+                print(
+                    f"WARNING: horizontal overflow on {bp_label} {view_slug} ({mode}): {overflows}",
+                    file=sys.stderr,
+                )
+
+            out_path = out_dir / f"{bp_label}-{view_slug}-{mode}.png"
+            page.screenshot(path=str(out_path))
+
+
+def _capture_all(
+    tokens: dict[str, Any],
+    *,
+    lossless: bool = True,
+    responsive_dir: Path | None = None,
+) -> None:
     from playwright.sync_api import sync_playwright  # pyright: ignore[reportMissingImports]
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1046,17 +1152,33 @@ def _capture_all(tokens: dict[str, Any], *, lossless: bool = False) -> None:
             page = ctx.new_page()
             _inject_auth(page, tokens, dark=dark)
             _capture_configured_theme(page, mode=mode, metadata=metadata)
+            if responsive_dir is not None:
+                print(f"Capturing {mode} responsive mobile & tablet screenshots...")
+                _capture_responsive_views(
+                    page, mode=mode, metadata=metadata, out_dir=responsive_dir
+                )
             ctx.close()
 
         browser.close()
 
     _optimize_screenshots(OUTPUT_DIR, lossless=lossless)
+    if responsive_dir is not None:
+        _optimize_screenshots(responsive_dir, lossless=lossless)
 
 
 def main() -> int:
-    lossless = "--lossless" in sys.argv[1:]
-    if "--optimize-only" in sys.argv[1:]:
+    args = sys.argv[1:]
+    lossless = "--quantize" not in args
+    responsive_dir: Path | None = None
+    for idx, arg in enumerate(args):
+        if arg == "--responsive-dir" and idx + 1 < len(args):
+            responsive_dir = Path(args[idx + 1]).expanduser().resolve()
+        elif arg.startswith("--responsive-dir="):
+            responsive_dir = Path(arg.split("=", 1)[1]).expanduser().resolve()
+    if "--optimize-only" in args:
         _optimize_screenshots(OUTPUT_DIR, lossless=lossless)
+        if responsive_dir is not None:
+            _optimize_screenshots(responsive_dir, lossless=lossless)
         return 0
 
     hass_bin = Path(sys.executable).parent / "hass"
@@ -1086,7 +1208,7 @@ def main() -> int:
             print("Completing onboarding...")
             tokens = _complete_onboarding()
             print("Capturing screenshots with Playwright...")
-            _capture_all(tokens, lossless=lossless)
+            _capture_all(tokens, lossless=lossless, responsive_dir=responsive_dir)
             print(f"Done! Screenshots saved to {OUTPUT_DIR}")
             return 0
         finally:
