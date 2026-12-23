@@ -13,6 +13,8 @@ export interface HrvCardConfig {
   entity?: string;
   show_header?: boolean;
   show_unit_badge?: boolean;
+  room_navigation_enabled?: boolean;
+  chart_sync_enabled?: boolean;
   language?: string;
 }
 
@@ -69,10 +71,21 @@ export function hrvFlowModeBadge(
   mode: HrvFlowMode,
   labels: HrvLabels,
   common: CommonLabels,
+  balancedFlow: number | null = null,
+  m3hUnit = "",
 ): { label: string; tone: ChipTone; icon: string } {
   switch (mode) {
-    case "balanced":
-      return { label: labels.state_balanced, tone: "ok", icon: "mdi:scale-balance" };
+    case "balanced": {
+      const flowSuffix =
+        balancedFlow !== null && Number.isFinite(balancedFlow) && balancedFlow > 0 && m3hUnit
+          ? ` · ${balancedFlow}\u00a0${m3hUnit}`
+          : "";
+      return {
+        label: `${labels.state_balanced}${flowSuffix}`,
+        tone: "ok",
+        icon: "mdi:scale-balance",
+      };
+    }
     case "unbalanced":
       return { label: labels.state_unbalanced, tone: "info", icon: "mdi:scale-unbalanced" };
     case "supply_only":
@@ -131,6 +144,22 @@ export function computeTempGain(data: RoomOverviewPayload): number | null {
   return Math.round((data.supply_air_temperature - data.outdoor_air_temperature) * 10) / 10;
 }
 
+/** Comfort delta `T_supply − T_extract` showing how close incoming air is to room temperature. */
+export function computeSupplyRoomDelta(data: RoomOverviewPayload): number | null {
+  if (!data.available) return null;
+  const { supply } = schematicAirflows(data);
+  if (supply === null || !Number.isFinite(supply) || supply <= 0) return null;
+  if (
+    typeof data.supply_air_temperature !== "number" ||
+    !Number.isFinite(data.supply_air_temperature) ||
+    typeof data.extract_air_temperature !== "number" ||
+    !Number.isFinite(data.extract_air_temperature)
+  ) {
+    return null;
+  }
+  return Math.round((data.supply_air_temperature - data.extract_air_temperature) * 10) / 10;
+}
+
 /** Moisture delta `supply − extract` in `g/m³` (negative = ventilating dries the room). */
 export function computeDehumidifyDelta(data: RoomOverviewPayload): number | null {
   if (
@@ -183,6 +212,18 @@ export function hrvExplanationText(
   }
 }
 
+/** Short inline sub-label under `HRV —` so mild-weather or standby states explain themselves immediately. */
+export function hrvCoreSubLabel(
+  status: string | null,
+  labels: HrvLabels,
+  available = true,
+): string {
+  if (!available) return "";
+  if (status === "temperature_spread_too_small") return labels.core_sub_spread_small;
+  if (status === "fans_stopped") return labels.core_sub_stopped;
+  return "";
+}
+
 /** Format a signed temperature delta (`+15.1 °C`, `−2.4 °C`, `0.0 °C`), or `—` when non-finite. */
 export function formatSignedTemp(delta: number, lang: string): string {
   if (!Number.isFinite(delta)) return "—";
@@ -193,6 +234,18 @@ export function formatSignedTemp(delta: number, lang: string): string {
 export function formatSignedMoisture(delta: number, lang: string): string {
   if (!Number.isFinite(delta)) return "—";
   return formatSignedDecimal(delta, 1, lang);
+}
+
+/** Format moisture delta as human-friendly directional copy (`2.1 g/m³ drier`, `0.8 g/m³ moister`). */
+export function formatDehumidifyDeltaLabel(delta: number, labels: HrvLabels, lang: string): string {
+  if (!Number.isFinite(delta)) return "";
+  if (delta < -0.05) {
+    return labels.dehumidify_drier.replaceAll("{delta}", formatDecimal(Math.abs(delta), 1, lang));
+  }
+  if (delta > 0.05) {
+    return labels.dehumidify_moister.replaceAll("{delta}", formatDecimal(Math.abs(delta), 1, lang));
+  }
+  return labels.dehumidify_equal;
 }
 
 /** Build a clear screen-reader summary of the 4-airstream exchanger schematic. */

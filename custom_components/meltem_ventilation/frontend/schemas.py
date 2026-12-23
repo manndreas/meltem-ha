@@ -216,6 +216,7 @@ class ClimateHistoryUnitOptionPayload(TypedDict):
     profile_label: str
     supports_humidity: bool
     supports_co2: bool
+    supports_voc: bool
     supports_hrv: bool
     available: bool
 
@@ -233,8 +234,10 @@ class ClimateHistoryMetaPayload(TypedDict):
     profile: str
     profile_label: str
     available: bool
+    operation_mode: str | None
     supports_humidity: bool
     supports_co2: bool
+    supports_voc: bool
     supports_hrv: bool
     humidity_starting_point: int | None
     co2_starting_point: int | None

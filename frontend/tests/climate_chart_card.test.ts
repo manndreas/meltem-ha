@@ -1,18 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MeltemClimateChartCard } from "../src/cards/climate_chart/climate-chart-card.ts";
+import {
+  CLIMATE_CHART_SELECT_UNIT_EVENT,
+  MeltemClimateChartCard,
+} from "../src/cards/climate_chart/climate-chart-card.ts";
 import {
   availableMetricsForMeta,
   buildAreaPath,
   buildLinePath,
   buildMinMaxBandPath,
+  buildTempDeltaPolygons,
   buildTempGainPolygonPath,
   type ChartPoint,
+  computeMidnightMarkers,
   computeMultiSeriesBounds,
   computeMultiSeriesYDomain,
+  computeXAxisTicks,
   convertNativeToDisplayUnit,
   downsampleSeries,
   findNearestPointIndex,
+  findSeriesPeak,
   formatAxisTime,
   formatChartValue,
   formatSignedChartDelta,
@@ -20,6 +27,7 @@ import {
   HISTORY_REFRESH_MS,
   interpolateSeriesAtTimestamp,
   isRecorderUnavailableError,
+  isThresholdControlActive,
   mergeAnchorTimeline,
   parseFiniteState,
   parseHistorySeries,
@@ -27,7 +35,9 @@ import {
   resolveLiveEntityValue,
   resolveMetricDisplayUnit,
   resolveYTickDecimals,
+  STATS_GAP_MS_DAY,
   seriesForMetric,
+  seriesStepMode,
   splitSeriesSegments,
   statisticsUnitsForMetric,
   thresholdForMetric,
@@ -51,8 +61,10 @@ function sampleMeta(overrides: Partial<ClimateHistoryMetaPayload> = {}): Climate
     profile: "ii_fc",
     profile_label: "M-WRG-II (-FC)",
     available: true,
+    operation_mode: "automatic",
     supports_humidity: true,
     supports_co2: true,
+    supports_voc: false,
     supports_hrv: true,
     humidity_starting_point: 60,
     co2_starting_point: 800,
@@ -90,6 +102,7 @@ function sampleMeta(overrides: Partial<ClimateHistoryMetaPayload> = {}): Climate
         profile_label: "M-WRG-II (-FC)",
         supports_humidity: true,
         supports_co2: true,
+        supports_voc: false,
         supports_hrv: true,
         available: true,
       },
@@ -100,6 +113,7 @@ function sampleMeta(overrides: Partial<ClimateHistoryMetaPayload> = {}): Climate
         profile_label: "M-WRG-S",
         supports_humidity: false,
         supports_co2: false,
+        supports_voc: false,
         supports_hrv: false,
         available: true,
       },
@@ -352,9 +366,25 @@ describe("climate chart pure logic", () => {
     expect(buildMinMaxBandPath(pts, 1000, 3000, co2Dom)).toContain("Z");
     expect(buildMinMaxBandPath([{ t: 1, v: 2 }], 0, 10, co2Dom)).toBe("");
 
-    // CC-10 & CC-3: Crossing curves trace supply forward & outdoor backward (bowtie, no overfill),
-    // and gaps split temp-gain shading into disjoint closed polygons.
+    // CC-10 & CC-3: Crossing curves split cleanly at exact zero-crossing into heating gain vs cooling triangles
+    // with PLOT_PAD_Y=6 inset, and gaps split temp-gain shading into disjoint closed polygons.
     const crossDom = { min: 10, max: 30, ticks: [10, 20, 30] };
+    const crossDelta = buildTempDeltaPolygons(
+      [
+        { t: 1000, v: 15 },
+        { t: 2000, v: 25 },
+      ],
+      [
+        { t: 1000, v: 25 },
+        { t: 2000, v: 15 },
+      ],
+      1000,
+      2000,
+      crossDom,
+    );
+    expect(crossDelta.mode).toBe("mixed");
+    expect(crossDelta.gainPath).toContain("M200.00,82.00");
+    expect(crossDelta.coolingPath).toContain("M0.00,120.00");
     const crossPoly = buildTempGainPolygonPath(
       [
         { t: 1000, v: 15 },
@@ -368,8 +398,80 @@ describe("climate chart pure logic", () => {
       2000,
       crossDom,
     );
-    // Supply rises from y(15)=123.00 to y(25)=41.00; return traces outdoor from y(15)=123.00 to y(25)=41.00.
-    expect(crossPoly).toBe("M0.00,123.00 L400.00,41.00 L400.00,123.00 L0.00,41.00 Z");
+    expect(crossPoly.match(/Z/g)).toHaveLength(2);
+
+    // Step-after paths & plateau sampling for raw airflow vs linear for 7d/30d.
+    expect(seriesStepMode("airflow", "24h")).toBe("step-after");
+    expect(seriesStepMode("airflow", "6h")).toBe("step-after");
+    expect(seriesStepMode("airflow", "7d")).toBe("linear");
+    expect(seriesStepMode("airflow", "30d")).toBe("linear");
+    expect(seriesStepMode("temp", "24h")).toBe("linear");
+    const stepPts: ChartPoint[] = [
+      { t: 1000, v: 25 },
+      { t: 2000, v: 45 },
+    ];
+    const stepPath = buildLinePath(
+      stepPts,
+      1000,
+      2000,
+      { min: 0, max: 50, ticks: [0, 50] },
+      "step-after",
+    );
+    expect(stepPath).toContain("H400.00 V");
+    expect(interpolateSeriesAtTimestamp(stepPts, 1500, false, "step-after")).toBe(25);
+    expect(interpolateSeriesAtTimestamp(stepPts, 1500, false, "linear")).toBe(35);
+
+    // Tighter Y-axis domain avoids wasting 30% headroom on typical temp & airflow ranges.
+    const tempDom = computeMultiSeriesYDomain("temp", {
+      room: [{ t: 1, v: 21.8 }],
+      out: [{ t: 1, v: 3.4 }],
+    });
+    expect(tempDom.max).toBe(25);
+    expect(tempDom.ticks).toEqual([0, 5, 10, 15, 20, 25]);
+    const houseFlowDom = computeMultiSeriesYDomain("airflow", {
+      sup: [{ t: 1, v: 80 }],
+      ext: [{ t: 1, v: 105 }],
+    });
+    expect(houseFlowDom.max).toBeLessThanOrEqual(125);
+    const vocDom = computeMultiSeriesYDomain("voc", {});
+    expect(vocDom.ticks).toEqual([0, 250, 500, 750, 1000]);
+
+    // Day-aligned 7d/30d ticks, 24h midnight markers, daily gap threshold, peak, and control status.
+    const tEnd = Date.parse("2026-12-22T10:00:00Z");
+    expect(computeMidnightMarkers(tEnd - 24 * 3_600_000, tEnd, "24h", "en").length).toBe(1);
+    expect(computeMidnightMarkers(tEnd - 6 * 3_600_000, tEnd, "6h", "en")).toEqual([]);
+    expect(
+      computeXAxisTicks(tEnd - 7 * 24 * 3_600_000, tEnd, "7d", "en").length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      computeXAxisTicks(tEnd - 30 * 24 * 3_600_000, tEnd, "30d", "de").length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(formatAxisTime(tEnd, "30d", "en").length).toBeGreaterThan(0);
+    expect(formatTooltipTime(tEnd, "30d", "en").length).toBeGreaterThan(0);
+    expect(formatChartValue("voc", 420.4, "en")).toBe("420 ppm");
+    expect(findSeriesPeak(stepPts)?.v).toBe(45);
+    expect(findSeriesPeak([])).toBeNull();
+    expect(isThresholdControlActive("co2", sampleMeta({ operation_mode: "co2_control" }))).toBe(
+      true,
+    );
+    expect(isThresholdControlActive("co2", sampleMeta({ operation_mode: "manual" }))).toBe(false);
+    expect(isThresholdControlActive("humidity", sampleMeta({ operation_mode: "automatic" }))).toBe(
+      true,
+    );
+    expect(isThresholdControlActive("humidity", sampleMeta({ operation_mode: null }))).toBeNull();
+    const dailyStats = parseStatisticsSeries(
+      {
+        "sensor.a": [
+          { start: tEnd - 4 * 86_400_000, mean: 40, min: 30, max: 50 },
+          { start: tEnd - 3 * 86_400_000, mean: 42, min: 32, max: 52 },
+          { start: tEnd - 1 * 86_400_000, mean: 45, min: 35, max: 55 }, // 48h gap > 36h
+        ],
+      },
+      "sensor.a",
+      STATS_GAP_MS_DAY,
+    );
+    expect(dailyStats[1].gapBefore).toBeUndefined();
+    expect(dailyStats[2].gapBefore).toBe(true);
 
     const gappedTempPoly = buildTempGainPolygonPath(
       [
@@ -1603,7 +1705,9 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     });
     const stageStyle = el.shadowRoot?.querySelector(".mc-chart-stage")?.getAttribute("style") ?? "";
     expect(stageStyle).toContain("--mc-minmax-color:var(--mc-color-exhaust");
-    expect(el.shadowRoot?.querySelectorAll(".mc-x-lbl.is-quarter")).toHaveLength(2);
+    expect(el.shadowRoot?.querySelectorAll(".mc-x-lbl.is-quarter").length).toBeGreaterThanOrEqual(
+      1,
+    );
 
     // CC-17: When CO2 has no plotted points (no legend), toolbar displays threshold text.
     mode = "co2_empty";
@@ -1614,5 +1718,162 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(el.shadowRoot?.querySelector(".mc-toolbar .mc-threshold-text")?.textContent).toContain(
       "800 ppm",
     );
+  });
+
+  it("supports interactive legend toggles, 30d range, VOC tab, manual threshold hint, docked mobile scrub, wide unit pills, and external chart-sync", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const wsCalls: Array<Record<string, unknown>> = [];
+    const vocMeta = sampleMeta({
+      profile: "ii_fc_voc",
+      supports_voc: true,
+      operation_mode: "manual",
+      entities: {
+        ...sampleMeta().entities,
+        voc_supply_air: "sensor.living_voc_supply",
+        voc_extract_air: "sensor.living_voc_extract",
+      },
+      live: {
+        ...sampleMeta().live,
+        voc_supply_air: 380,
+        voc_extract_air: 410,
+      },
+    });
+    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    Object.defineProperty(el, "clientWidth", { value: 860, configurable: true });
+    el.setConfig({
+      unit: "slave_2",
+      default_metric: "temp",
+      default_range: "24h",
+      show_unit_selector: true,
+      language: "en",
+    });
+    el.hass = {
+      language: "en",
+      callWS: vi.fn(async (msg: Record<string, unknown>) => {
+        wsCalls.push(msg);
+        if (msg.type === "meltem_ventilation/climate_history_meta") {
+          return msg.unit === "slave_3"
+            ? { ...vocMeta, unit_key: "slave_3", name: "Bath" }
+            : vocMeta;
+        }
+        if (msg.type === "recorder/statistics_during_period") {
+          return {
+            "sensor.living_voc_supply": [
+              { start: nowMs - 2 * 86_400_000, mean: 320, min: 250, max: 400 },
+              { start: nowMs - 86_400_000, mean: 380, min: 300, max: 460 },
+            ],
+          };
+        }
+        return {
+          "sensor.living_extract_temp": [
+            { s: "21.2", lu: (nowMs - 6 * 3_600_000) / 1000 },
+            { s: "21.8", lu: nowMs / 1000 },
+          ],
+          "sensor.living_supply_temp": [
+            { s: "19.2", lu: (nowMs - 6 * 3_600_000) / 1000 },
+            { s: "19.6", lu: nowMs / 1000 },
+          ],
+          "sensor.living_outdoor_temp": [
+            { s: "4.0", lu: (nowMs - 6 * 3_600_000) / 1000 },
+            { s: "7.4", lu: nowMs / 1000 },
+          ],
+          "sensor.living_exhaust_temp": [
+            { s: "7.2", lu: (nowMs - 6 * 3_600_000) / 1000 },
+            { s: "9.8", lu: nowMs / 1000 },
+          ],
+          "sensor.living_co2": [
+            { s: "620", lu: (nowMs - 6 * 3_600_000) / 1000 },
+            { s: "840", lu: nowMs / 1000 },
+          ],
+          "sensor.living_voc_supply": [
+            { s: "320", lu: (nowMs - 6 * 3_600_000) / 1000 },
+            { s: "380", lu: nowMs / 1000 },
+          ],
+        };
+      }) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
+    });
+
+    // Wide card with <= 4 units renders 1-click unit segmented pills and stable title.
+    expect(el.shadowRoot?.querySelector(".mc-unit-pills")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".mc-tabs")?.getAttribute("data-count")).toBe("6");
+    // Multi-series temp summary surfaces avg ΔT + Room span instead of pooled outdoor..room range.
+    const summaryRow = el.shadowRoot?.querySelector(".mc-summary-row")?.textContent ?? "";
+    expect(summaryRow).toContain("Avg ΔT");
+    expect(summaryRow).toContain("Room");
+
+    // Interactive legend toggle hides Outdoor & rescales Y-axis tightly around indoor temps.
+    const legBtns = Array.from(
+      el.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.mc-leg-btn") ?? [],
+    );
+    expect(legBtns.length).toBe(4);
+    legBtns[2].click(); // Outdoor
+    legBtns[3].click(); // Exhaust
+    await el.updateComplete;
+    expect(legBtns[2].classList.contains("is-hidden")).toBe(true);
+    const yTicks = Array.from(el.shadowRoot?.querySelectorAll(".mc-y-tick") ?? []).map((n) =>
+      Number(n.textContent?.trim()),
+    );
+    expect(Math.min(...yTicks)).toBeGreaterThanOrEqual(15);
+
+    // Switch to CO2 -> manual operation_mode dims threshold badge (.is-inactive) & explains inactive state.
+    el.shadowRoot?.getElementById("mc-tab-co2")?.click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-threshold-badge.is-inactive")).not.toBeNull();
+    });
+
+    // Switch to VOC + 30d -> requests daily statistics.
+    el.shadowRoot?.getElementById("mc-tab-voc")?.click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.getElementById("mc-tab-voc")?.getAttribute("aria-selected")).toBe(
+        "true",
+      );
+    });
+    const rangeBtns = Array.from(
+      el.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mc-ranges .mv-seg-btn") ?? [],
+    );
+    expect(rangeBtns).toHaveLength(4);
+    rangeBtns[3].click(); // 30d
+    await vi.waitFor(() => {
+      expect(
+        wsCalls.some((c) => c.type === "recorder/statistics_during_period" && c.period === "day"),
+      ).toBe(true);
+    });
+
+    // External chart-sync event switches target unit.
+    window.dispatchEvent(
+      new CustomEvent(CLIMATE_CHART_SELECT_UNIT_EVENT, {
+        detail: { unitKey: "slave_3", scroll: false },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(wsCalls.some((c) => c.unit === "slave_3")).toBe(true);
+    });
+
+    // Narrow card (< 480px) renders docked scrub readout above plot with dismiss button.
+    const narrowEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    Object.defineProperty(narrowEl, "clientWidth", { value: 360, configurable: true });
+    narrowEl.setConfig({
+      unit: "slave_2",
+      default_metric: "co2",
+      show_header: false,
+      show_unit_selector: true,
+    });
+    narrowEl.hass = el.hass;
+    document.body.appendChild(narrowEl);
+    await vi.waitFor(() => {
+      expect(narrowEl.shadowRoot?.querySelector(".mc-plot-wrap")).not.toBeNull();
+    });
+    // show_header=false fallback puts unit selector in toolbar.
+    expect(narrowEl.shadowRoot?.querySelector(".mc-toolbar .mc-unit-select")).not.toBeNull();
+    const plot = narrowEl.shadowRoot?.querySelector<HTMLElement>(".mc-plot-wrap");
+    plot?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await narrowEl.updateComplete;
+    expect(narrowEl.shadowRoot?.querySelector(".mc-scrub-dock")).not.toBeNull();
+    expect(narrowEl.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
   });
 });

@@ -83,7 +83,13 @@ def _cross_ventilation_section(*, column_span: int | None = None) -> dict[str, A
     return section
 
 
-def _hrv_card_config(room: RoomConfig, *, show_unit_badge: bool = True) -> dict[str, Any]:
+def _hrv_card_config(
+    room: RoomConfig,
+    *,
+    show_unit_badge: bool = True,
+    room_navigation_enabled: bool = False,
+    chart_sync_enabled: bool = False,
+) -> dict[str, Any]:
     card: dict[str, Any] = {
         "type": "custom:meltem-heat-recovery-card",
         "unit": room.key,
@@ -92,13 +98,28 @@ def _hrv_card_config(room: RoomConfig, *, show_unit_badge: bool = True) -> dict[
     }
     if not show_unit_badge:
         card["show_unit_badge"] = False
+    if room_navigation_enabled:
+        card["room_navigation_enabled"] = True
+    if chart_sync_enabled:
+        card["chart_sync_enabled"] = True
     return card
 
 
-def _hrv_section(room: RoomConfig) -> dict[str, Any]:
+def _hrv_section(
+    room: RoomConfig,
+    *,
+    room_navigation_enabled: bool = False,
+    chart_sync_enabled: bool = False,
+) -> dict[str, Any]:
     return {
         "type": "grid",
-        "cards": [_hrv_card_config(room)],
+        "cards": [
+            _hrv_card_config(
+                room,
+                room_navigation_enabled=room_navigation_enabled,
+                chart_sync_enabled=chart_sync_enabled,
+            )
+        ],
     }
 
 
@@ -420,7 +441,11 @@ def _climate_view(
         elif len(climate_rooms) == 1:
             only_climate = climate_rooms[0]
             sections = [
-                _hrv_section(only_climate),
+                _hrv_section(
+                    only_climate,
+                    room_navigation_enabled=True,
+                    chart_sync_enabled=len(coordinator.rooms) >= 2,
+                ),
                 _climate_chart_section(
                     scope="room",
                     unit=only_climate.key,
@@ -437,7 +462,14 @@ def _climate_view(
                     show_unit_selector=True,
                     column_span=2,
                 ),
-                *(_hrv_section(room) for room in climate_rooms),
+                *(
+                    _hrv_section(
+                        room,
+                        room_navigation_enabled=True,
+                        chart_sync_enabled=True,
+                    )
+                    for room in climate_rooms
+                ),
             ]
     return {
         "title": t(lang, "dashboard.view_climate"),

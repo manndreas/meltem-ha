@@ -52,6 +52,7 @@ export const MV_TOKENS = css`
     --mv-recovery-color: var(--success-color, #10b981);
     --mv-intensive-color: #ef6c00;
     --mv-co2-color: #8b5cf6;
+    --mv-voc-color: #db2777;
   }
 
   /* Elevate active card above grid siblings so floating tooltips & menus never clip under neighbors. */

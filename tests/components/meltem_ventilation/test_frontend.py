@@ -1245,11 +1245,12 @@ class TestSubscriptionsAndWebSockets:
             "custom:meltem-unit-settings-card",
         ]
 
-        # Single climate-capable unit builds 2-column HRV + Climate Chart view.
+        # Single climate-capable unit builds 2-column HRV + Climate Chart view with opt-in navigation & chart sync.
         one_climate_view = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
-        assert one_climate_view["sections"][0]["cards"][0]["type"] == (
-            "custom:meltem-heat-recovery-card"
-        )
+        hrv_card = one_climate_view["sections"][0]["cards"][0]
+        assert hrv_card["type"] == "custom:meltem-heat-recovery-card"
+        assert hrv_card["room_navigation_enabled"] is True
+        assert hrv_card["chart_sync_enabled"] is True
         assert one_climate_view["sections"][1]["cards"][0]["type"] == (
             "custom:meltem-climate-chart-card"
         )
@@ -1304,6 +1305,81 @@ class TestSubscriptionsAndWebSockets:
         )
         assert 14 in conn.subscriptions
         conn.subscriptions[14]()
+
+    async def test_climate_chart_voc_operation_mode_and_multi_climate_view(
+        self, hass: HomeAssistant
+    ) -> None:
+        from homeassistant.util import dt as dt_util
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        office = RoomConfig(key="slave_5", name="Office", profile="ii_fc_voc", slave=5)
+
+        living_state = RoomState(
+            supply_air_flow=40, extract_air_flow=40, operation_mode="manual"
+        ).with_read_health("flow", fresh)
+        office_state = RoomState(
+            supply_air_flow=35,
+            extract_air_flow=35,
+            operation_mode="co2_control",
+            voc_supply_air=420,
+            voc_extract_air=390,
+        )
+        for grp in ("flow", "flow_control", "air_quality"):
+            office_state = office_state.with_read_health(grp, fresh)
+
+        entry, _coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, office],
+            states={"slave_2": living_state, "slave_5": office_state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        office_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_5"), entry.entry_id)
+        assert office_dev is not None
+        ent_reg.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_slave_5_voc_supply_air",
+            config_entry=entry,
+            device_id=office_dev.id,
+        )
+
+        voc_meta = build_climate_history_meta_response(
+            hass, scope="room", unit="slave_5", language="en"
+        )
+        assert voc_meta["supports_voc"] is True
+        assert voc_meta["operation_mode"] == "co2_control"
+        assert voc_meta["live"]["voc_supply_air"] == 420.0
+        # Disabled-by-default voc_extract_air stays strictly opt-in until registered/enabled.
+        assert "voc_extract_air" not in voc_meta["live"]
+        assert "voc_supply_air" in voc_meta["entities"]
+
+        # Enabling voc_extract_air exposes it cleanly in live & entities.
+        ent_reg.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_slave_5_voc_extract_air",
+            config_entry=entry,
+            device_id=office_dev.id,
+        )
+        voc_meta_both = build_climate_history_meta_response(
+            hass, scope="room", unit="slave_5", language="en"
+        )
+        assert voc_meta_both["live"]["voc_extract_air"] == 390.0
+
+        # Multi-climate view sets room_navigation_enabled & chart_sync_enabled on HRV cards.
+        climate_view = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        hrv_cards = [
+            sec["cards"][0]
+            for sec in climate_view["sections"][1:]
+            if sec["cards"][0]["type"] == "custom:meltem-heat-recovery-card"
+        ]
+        assert len(hrv_cards) == 2
+        assert all(c["room_navigation_enabled"] is True for c in hrv_cards)
+        assert all(c["chart_sync_enabled"] is True for c in hrv_cards)
 
     async def test_phase5_maintenance_overview_and_dashboard(self, hass: HomeAssistant) -> None:
         from homeassistant.helpers.dispatcher import async_dispatcher_connect

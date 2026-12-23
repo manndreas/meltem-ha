@@ -1293,9 +1293,12 @@ _ROOM_CHART_ENTITY_KEYS: tuple[str, ...] = (
     "outdoor_air_temperature",
     "exhaust_temperature",
     "co2_extract_air",
+    "voc_supply_air",
+    "voc_extract_air",
     "humidity_extract_air",
     "humidity_supply_air",
     "heat_recovery_efficiency",
+    "operation_mode",
 )
 
 _HOUSE_CHART_ENTITY_MAP: tuple[tuple[str, str], ...] = (
@@ -1340,6 +1343,7 @@ def _available_chart_units(
             "profile_label": profile_label(room.profile),
             "supports_humidity": room.profile in HUMIDITY_PROFILES,
             "supports_co2": room.profile in CO2_PROFILES,
+            "supports_voc": room.profile in VOC_PROFILES,
             "supports_hrv": _room_has_entity(room, "heat_recovery_efficiency"),
             "available": coordinator.last_update_success and coordinator.room_available(room.key),
         }
@@ -1409,8 +1413,10 @@ def build_climate_history_meta_response(
             "profile": "",
             "profile_label": "",
             "available": False,
+            "operation_mode": None,
             "supports_humidity": False,
             "supports_co2": False,
+            "supports_voc": False,
             "supports_hrv": False,
             "humidity_starting_point": None,
             "co2_starting_point": None,
@@ -1465,8 +1471,10 @@ def build_climate_history_meta_response(
             "profile": "",
             "profile_label": "",
             "available": any_available,
+            "operation_mode": None,
             "supports_humidity": False,
             "supports_co2": False,
+            "supports_voc": False,
             "supports_hrv": False,
             "humidity_starting_point": None,
             "co2_starting_point": None,
@@ -1488,8 +1496,10 @@ def build_climate_history_meta_response(
             "profile": "",
             "profile_label": "",
             "available": False,
+            "operation_mode": None,
             "supports_humidity": False,
             "supports_co2": False,
+            "supports_voc": False,
             "supports_hrv": False,
             "humidity_starting_point": None,
             "co2_starting_point": None,
@@ -1505,12 +1515,14 @@ def build_climate_history_meta_response(
     }
     available = coordinator.last_update_success and coordinator.room_available(room.key)
     flow_ok = available and coordinator.read_group_available(room.key, "flow")
+    flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
     temp_ok = available and coordinator.read_group_available(room.key, "temperature")
     aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
     ctrl_ok = available and coordinator.read_group_available(room.key, "control_settings")
 
     supports_humidity = room.profile in HUMIDITY_PROFILES
     supports_co2 = room.profile in CO2_PROFILES
+    supports_voc = room.profile in VOC_PROFILES
     supports_hrv = _room_has_entity(room, "heat_recovery_efficiency")
 
     supply = state.supply_air_flow if flow_ok else None
@@ -1567,6 +1579,16 @@ def build_climate_history_meta_response(
         live_map["co2_extract_air"] = (
             float(state.co2_extract_air) if aq_ok and state.co2_extract_air is not None else None
         )
+    if supports_voc:
+        live_map["voc_supply_air"] = (
+            float(state.voc_supply_air) if aq_ok and state.voc_supply_air is not None else None
+        )
+        if "voc_extract_air" in all_entities:
+            live_map["voc_extract_air"] = (
+                float(state.voc_extract_air)
+                if aq_ok and state.voc_extract_air is not None
+                else None
+            )
     if supports_hrv:
         live_map["heat_recovery_efficiency"] = hrv_eff
 
@@ -1581,8 +1603,10 @@ def build_climate_history_meta_response(
         "profile": room.profile,
         "profile_label": profile_label(room.profile),
         "available": available,
+        "operation_mode": state.operation_mode if flow_ctrl_fresh else None,
         "supports_humidity": supports_humidity,
         "supports_co2": supports_co2,
+        "supports_voc": supports_voc,
         "supports_hrv": supports_hrv,
         "humidity_starting_point": (
             state.humidity_starting_point if supports_humidity and ctrl_ok else None

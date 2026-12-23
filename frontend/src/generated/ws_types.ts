@@ -190,6 +190,7 @@ export interface ClimateHistoryUnitOptionPayload {
   profile_label: string;
   supports_humidity: boolean;
   supports_co2: boolean;
+  supports_voc: boolean;
   supports_hrv: boolean;
   available: boolean;
 }
@@ -205,8 +206,10 @@ export interface ClimateHistoryMetaPayload {
   profile: string;
   profile_label: string;
   available: boolean;
+  operation_mode: string | null;
   supports_humidity: boolean;
   supports_co2: boolean;
+  supports_voc: boolean;
   supports_hrv: boolean;
   humidity_starting_point: number | null;
   co2_starting_point: number | null;

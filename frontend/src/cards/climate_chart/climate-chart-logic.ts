@@ -15,8 +15,9 @@ import {
 } from "../../shared/format.ts";
 import type { ClimateChartScope, ClimateHistoryMetaPayload, HassEntityState } from "../../types.ts";
 
-export type MeltemChartMetric = "airflow" | "temp" | "co2" | "humidity" | "hrv";
-export type MeltemChartRange = "6h" | "24h" | "7d";
+export type MeltemChartMetric = "airflow" | "temp" | "co2" | "voc" | "humidity" | "hrv";
+export type MeltemChartRange = "6h" | "24h" | "7d" | "30d";
+export type ChartStepMode = "linear" | "step-after";
 
 export interface ChartPoint {
   t: number;
@@ -70,12 +71,17 @@ export interface LiveValueResult {
 
 export const PLOT_W = 400;
 export const PLOT_H = 164;
+/** Vertical inner plot inset (SVG user units) so strokes & markers at min/max never clip. */
+export const PLOT_PAD_Y = 6;
 export const MAX_DOWNSAMPLE_BUCKETS = 90;
 export const HISTORY_REFRESH_MS = 5 * 60 * 1000;
 /** Gap threshold for hourly `7d` statistics (`1.5 h`, DST-safe in UTC epoch ms). */
 export const STATS_GAP_MS = 1.5 * 3_600_000;
+/** Gap threshold for daily `30d` statistics (`36 h`, DST-safe in UTC epoch ms). */
+export const STATS_GAP_MS_DAY = 36 * 3_600_000;
 
 const _AXIS_7D_DATE_OPTS: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric" };
+const _AXIS_30D_DATE_OPTS: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
 const _AXIS_TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
 const _TOOLTIP_7D_OPTS: Intl.DateTimeFormatOptions = {
   weekday: "short",
@@ -83,6 +89,11 @@ const _TOOLTIP_7D_OPTS: Intl.DateTimeFormatOptions = {
   month: "short",
   hour: "2-digit",
   minute: "2-digit",
+};
+const _TOOLTIP_30D_OPTS: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
 };
 const _TOOLTIP_CROSS_DAY_OPTS: Intl.DateTimeFormatOptions = {
   weekday: "short",
@@ -96,12 +107,14 @@ export const RANGE_HOURS: Readonly<Record<MeltemChartRange, number>> = {
   "6h": 6,
   "24h": 24,
   "7d": 24 * 7,
+  "30d": 24 * 30,
 };
 
 export const METRIC_COLORS: Readonly<Record<MeltemChartMetric, string>> = {
   airflow: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
   temp: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
   co2: "var(--mc-color-co2, var(--mv-co2-color, #8b5cf6))",
+  voc: "var(--mc-color-voc, var(--mv-voc-color, #db2777))",
   humidity: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
   hrv: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
 };
@@ -109,9 +122,10 @@ export const METRIC_COLORS: Readonly<Record<MeltemChartMetric, string>> = {
 export const METRIC_ICONS: Readonly<Record<MeltemChartMetric, string>> = {
   airflow: "mdi:weather-windy",
   temp: "mdi:thermometer",
-  co2: "mdi:molecule-co2",
+  co2: "mdi:molecule",
+  voc: "mdi:air-purifier",
   humidity: "mdi:water-percent",
-  hrv: "mdi:heat-wave",
+  hrv: "mdi:swap-horizontal-circle-outline",
 };
 
 export const METRIC_SERIES_DEFS: Readonly<
@@ -129,8 +143,8 @@ export const METRIC_SERIES_DEFS: Readonly<
       key: "extract_air_flow",
       labelKey: "series_extract_flow",
       color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
-      dash: "6 4",
-      strokeWidth: 2.2,
+      dash: "6 6",
+      strokeWidth: 2.3,
     },
   ],
   temp: [
@@ -164,6 +178,20 @@ export const METRIC_SERIES_DEFS: Readonly<
       areaFill: true,
     },
   ],
+  voc: [
+    {
+      key: "voc_supply_air",
+      labelKey: "series_voc_supply",
+      color: "var(--mc-color-voc, var(--mv-voc-color, #db2777))",
+      areaFill: true,
+    },
+    {
+      key: "voc_extract_air",
+      labelKey: "series_voc_extract",
+      color: "var(--mc-color-co2, var(--mv-co2-color, #8b5cf6))",
+      dash: "4 3",
+    },
+  ],
   humidity: [
     {
       key: "humidity_extract_air",
@@ -187,7 +215,24 @@ export const METRIC_SERIES_DEFS: Readonly<
   ],
 };
 
-const _ALL_METRICS: readonly MeltemChartMetric[] = ["airflow", "temp", "co2", "humidity", "hrv"];
+const _ALL_METRICS: readonly MeltemChartMetric[] = [
+  "airflow",
+  "temp",
+  "co2",
+  "voc",
+  "humidity",
+  "hrv",
+];
+
+/** Return whether `metric` + `range` should render honest state plateaus (`step-after`) or linear ramps. */
+export function seriesStepMode(metric: MeltemChartMetric, range: MeltemChartRange): ChartStepMode {
+  return metric === "airflow" && (range === "6h" || range === "24h") ? "step-after" : "linear";
+}
+
+/** Return true for long-term Recorder statistics ranges (`7d` hourly, `30d` daily). */
+export function isStatisticsRange(range: MeltemChartRange): boolean {
+  return range === "7d" || range === "30d";
+}
 
 /** Parse epoch seconds, epoch milliseconds, or ISO timestamp into epoch ms. */
 export function toEpochMs(raw: unknown): number | null {
@@ -310,9 +355,13 @@ export function parseHistorySeries(
 /**
  * Parse HA `recorder/statistics_during_period` response for `entityId`.
  * Extracts `mean` (or fallback `state`) plus optional `min` and `max` envelope bounds,
- * marking missing hourly buckets (`dt > 1.5h`) or explicit null buckets with `gapBefore` / `gapAfter`.
+ * marking missing buckets (`dt > gapMs`) or explicit null buckets with `gapBefore` / `gapAfter`.
  */
-export function parseStatisticsSeries(rawResult: unknown, entityId: string): ChartPoint[] {
+export function parseStatisticsSeries(
+  rawResult: unknown,
+  entityId: string,
+  gapMs: number = STATS_GAP_MS,
+): ChartPoint[] {
   if (!rawResult || typeof rawResult !== "object") return [];
   const rawList = (rawResult as Record<string, unknown>)[entityId];
   if (!Array.isArray(rawList)) return [];
@@ -357,7 +406,7 @@ export function parseStatisticsSeries(rawResult: unknown, entityId: string): Cha
       continue;
     }
     const prev = points.length > 0 ? points[points.length - 1] : null;
-    if (prev && (sawGap || rec.pt.t - prev.t > STATS_GAP_MS)) {
+    if (prev && (sawGap || rec.pt.t - prev.t > gapMs)) {
       rec.pt.gapBefore = true;
     }
     sawGap = false;
@@ -473,6 +522,7 @@ function _metricForEntityKey(entityKey: string): MeltemChartMetric | null {
   if (entityKey.includes("temperature")) return "temp";
   if (entityKey.includes("flow") || entityKey === "airflow_balance") return "airflow";
   if (entityKey.includes("co2")) return "co2";
+  if (entityKey.includes("voc")) return "voc";
   if (entityKey.includes("humidity")) return "humidity";
   if (entityKey.includes("heat_recovery")) return "hrv";
   return null;
@@ -588,18 +638,90 @@ export function thresholdForMetric(
   return null;
 }
 
-function niceStep(rawStep: number): number {
-  if (!Number.isFinite(rawStep) || rawStep <= 0) return 1;
+/** Return whether sensor control is currently active for a threshold-bearing metric (`null` if unknown). */
+export function isThresholdControlActive(
+  metric: MeltemChartMetric,
+  meta: ClimateHistoryMetaPayload | null,
+): boolean | null {
+  const mode = meta?.operation_mode;
+  if (!mode) return null;
+  if (metric === "co2") {
+    return mode === "co2_control" || mode === "automatic";
+  }
+  if (metric === "humidity") {
+    return mode === "humidity_control" || mode === "automatic";
+  }
+  return null;
+}
+
+const _NICE_STEP_FACTORS = [1, 2, 2.5, 5, 10] as const;
+
+function _buildCandidateTicks(
+  lo: number,
+  hi: number,
+  step: number,
+  clampZero: boolean,
+  clampHundred: boolean,
+): number[] {
+  const niceMin = clampZero
+    ? Math.max(0, Math.floor(lo / step) * step)
+    : Math.floor(lo / step) * step;
+  const niceMax = clampHundred
+    ? Math.min(100, Math.ceil(hi / step) * step)
+    : Math.ceil(hi / step) * step;
+  const ticks: number[] = [];
+  for (let tick = niceMin; tick <= niceMax + step * 0.001; tick += step) {
+    const rounded = Number(tick.toFixed(1));
+    if (ticks.length === 0 || ticks[ticks.length - 1] !== rounded) {
+      ticks.push(rounded);
+    }
+    if (ticks.length > 9) break;
+  }
+  return ticks;
+}
+
+/**
+ * Select clean, tight Y-axis ticks targeting 4–5 intervals (5–6 ticks) so curves
+ * fill the vertical stage without jumping prematurely to coarse 10 °C / 50 m³/h steps.
+ */
+function _selectNiceTicks(
+  lo: number,
+  hi: number,
+  clampZero: boolean,
+  clampHundred: boolean,
+): number[] {
+  const span = Math.max(0.001, hi - lo);
+  const rawStep = span / 5;
   const exp = Math.floor(Math.log10(rawStep));
-  const pow = 10 ** exp;
-  const frac = rawStep / pow;
-  let nice = 1;
-  if (frac <= 1) nice = 1;
-  else if (frac <= 2) nice = 2;
-  else if (frac <= 2.5) nice = 2.5;
-  else if (frac <= 5) nice = 5;
-  else nice = 10;
-  return nice * pow;
+  const candidates: number[] = [];
+  for (const e of [exp - 1, exp, exp + 1]) {
+    const pow = 10 ** e;
+    for (const f of _NICE_STEP_FACTORS) {
+      const s = Number((f * pow).toPrecision(6));
+      if (s > 0 && !candidates.includes(s)) candidates.push(s);
+    }
+  }
+  candidates.sort((a, b) => a - b);
+
+  let bestTicks: number[] | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const step of candidates) {
+    const ticks = _buildCandidateTicks(lo, hi, step, clampZero, clampHundred);
+    const intervals = ticks.length - 1;
+    if (intervals < 3 || intervals > 6) continue;
+    const domSpan = Math.max(0.001, ticks[ticks.length - 1] - ticks[0]);
+    const waste = (domSpan - span) / domSpan;
+    // Prefer 4–5 intervals with minimal unused headroom; penalize 6 intervals slightly.
+    const intervalPenalty = intervals === 6 ? 0.14 : intervals === 3 ? 0.08 : 0;
+    const score = waste + intervalPenalty;
+    if (score < bestScore) {
+      bestScore = score;
+      bestTicks = ticks;
+    }
+  }
+  if (bestTicks) return bestTicks;
+  const fallbackExp = Math.floor(Math.log10(Math.max(0.001, span / 4)));
+  return _buildCandidateTicks(lo, hi, 10 ** fallbackExp, clampZero, clampHundred);
 }
 
 /** Compute clean Y-axis domain & ticks covering all active series and optional threshold. */
@@ -639,6 +761,7 @@ export function computeMultiSeriesYDomain(
       return { min: 0, max: 25, ticks: [0, 5, 10, 15, 20, 25] };
     }
     if (metric === "co2") return { min: 400, max: 1200, ticks: [400, 600, 800, 1000, 1200] };
+    if (metric === "voc") return { min: 0, max: 1000, ticks: [0, 250, 500, 750, 1000] };
     if (metric === "humidity") return { min: 30, max: 80, ticks: [30, 40, 50, 60, 70, 80] };
     return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
   }
@@ -661,13 +784,15 @@ export function computeMultiSeriesYDomain(
     const minSpan =
       metric === "temp"
         ? unit === "°F" || unit === "F"
-          ? 15
-          : 8
+          ? 8
+          : 4
         : metric === "co2"
           ? 300
-          : metric === "hrv"
-            ? 25
-            : 20;
+          : metric === "voc"
+            ? 200
+            : metric === "hrv"
+              ? 20
+              : 20;
     if (hi - lo < minSpan) {
       const mid = (lo + hi) / 2;
       lo = mid - minSpan / 2;
@@ -675,39 +800,25 @@ export function computeMultiSeriesYDomain(
     }
   }
 
-  const pad = (hi - lo) * 0.1;
+  const pad = (hi - lo) * 0.06;
   if (metric !== "airflow") lo -= pad;
   hi += pad;
 
-  if (metric === "airflow" || metric === "co2") {
-    lo = Math.max(0, lo);
-  } else if (metric === "humidity" || metric === "hrv") {
-    lo = Math.max(0, lo);
-    hi = Math.min(100, hi);
-  }
-
-  const step = niceStep((hi - lo) / 4);
   const clampZero =
-    metric === "airflow" || metric === "co2" || metric === "humidity" || metric === "hrv";
-  const niceMin = clampZero
-    ? Math.max(0, Math.floor(lo / step) * step)
-    : Math.floor(lo / step) * step;
-  const niceMax =
-    metric === "humidity" || metric === "hrv"
-      ? Math.min(100, Math.ceil(hi / step) * step)
-      : Math.ceil(hi / step) * step;
+    metric === "airflow" ||
+    metric === "co2" ||
+    metric === "voc" ||
+    metric === "humidity" ||
+    metric === "hrv";
+  const clampHundred = metric === "humidity" || metric === "hrv";
 
-  const ticks: number[] = [];
-  for (let tick = niceMin; tick <= niceMax + step * 0.001; tick += step) {
-    const rounded = Number(tick.toFixed(1));
-    if (ticks.length === 0 || ticks[ticks.length - 1] !== rounded) {
-      ticks.push(rounded);
-    }
-    if (ticks.length > 8) break;
-  }
+  if (clampZero) lo = Math.max(0, lo);
+  if (clampHundred) hi = Math.min(100, hi);
+
+  const ticks = _selectNiceTicks(lo, hi, clampZero, clampHundred);
   return {
-    min: ticks[0] ?? niceMin,
-    max: ticks[ticks.length - 1] ?? niceMax,
+    min: ticks[0] ?? lo,
+    max: ticks[ticks.length - 1] ?? hi,
     ticks,
   };
 }
@@ -734,7 +845,8 @@ export function computeMultiSeriesBounds(
 }
 
 /**
- * Sample a sorted history series at `targetMs` using linear interpolation matching SVG lines.
+ * Sample a sorted history series at `targetMs` using linear interpolation or
+ * `step-after` plateau holding matching the rendered SVG curve.
  * Returns `null` inside outage/statistics gaps (`gapBefore`) and outside the recorded span
  * unless `clampEnds` is explicitly set to `true`.
  */
@@ -742,6 +854,7 @@ export function interpolateSeriesAtTimestamp(
   points: readonly ChartPoint[],
   targetMs: number,
   clampEnds = false,
+  stepMode: ChartStepMode = "linear",
 ): number | null {
   if (points.length === 0) return null;
   if (targetMs < points[0].t) return clampEnds ? points[0].v : null;
@@ -764,6 +877,7 @@ export function interpolateSeriesAtTimestamp(
   if (targetMs === a.t) return a.v;
   if (targetMs === b.t) return b.v;
   if (b.gapBefore) return null;
+  if (stepMode === "step-after") return a.v;
   const dt = b.t - a.t;
   if (dt <= 0) return a.v;
   const frac = (targetMs - a.t) / dt;
@@ -799,7 +913,8 @@ export function xForTime(tsMs: number, startMs: number, endMs: number): number {
 export function yForValue(value: number, yDomain: YDomain): number {
   const span = Math.max(0.0001, yDomain.max - yDomain.min);
   const clamped = Math.max(yDomain.min, Math.min(yDomain.max, value));
-  return PLOT_H - ((clamped - yDomain.min) / span) * PLOT_H;
+  const innerH = PLOT_H - 2 * PLOT_PAD_Y;
+  return PLOT_H - PLOT_PAD_Y - ((clamped - yDomain.min) / span) * innerH;
 }
 
 function _buildSegmentLinePath(
@@ -807,6 +922,7 @@ function _buildSegmentLinePath(
   startMs: number,
   endMs: number,
   yDomain: YDomain,
+  stepMode: ChartStepMode = "linear",
 ): string {
   if (points.length === 0) return "";
   if (points.length === 1) {
@@ -818,7 +934,9 @@ function _buildSegmentLinePath(
     .map((pt, idx) => {
       const x = xForTime(pt.t, startMs, endMs).toFixed(2);
       const y = yForValue(pt.v, yDomain).toFixed(2);
-      return `${idx === 0 ? "M" : "L"}${x},${y}`;
+      if (idx === 0) return `M${x},${y}`;
+      if (stepMode === "step-after") return `H${x} V${y}`;
+      return `L${x},${y}`;
     })
     .join(" ");
 }
@@ -828,10 +946,11 @@ export function buildLinePath(
   startMs: number,
   endMs: number,
   yDomain: YDomain,
+  stepMode: ChartStepMode = "linear",
 ): string {
   if (points.length === 0) return "";
   return splitSeriesSegments(points)
-    .map((seg) => _buildSegmentLinePath(seg, startMs, endMs, yDomain))
+    .map((seg) => _buildSegmentLinePath(seg, startMs, endMs, yDomain, stepMode))
     .filter(Boolean)
     .join(" ");
 }
@@ -841,15 +960,17 @@ export function buildAreaPath(
   startMs: number,
   endMs: number,
   yDomain: YDomain,
+  stepMode: ChartStepMode = "linear",
 ): string {
   if (points.length < 2) return "";
+  const baseY = yForValue(yDomain.min, yDomain).toFixed(2);
   const parts: string[] = [];
   for (const seg of splitSeriesSegments(points)) {
     if (seg.length < 2) continue;
-    const line = _buildSegmentLinePath(seg, startMs, endMs, yDomain);
+    const line = _buildSegmentLinePath(seg, startMs, endMs, yDomain, stepMode);
     const lastX = xForTime(seg[seg.length - 1].t, startMs, endMs).toFixed(2);
     const firstX = xForTime(seg[0].t, startMs, endMs).toFixed(2);
-    parts.push(`${line} L${lastX},${PLOT_H} L${firstX},${PLOT_H} Z`);
+    parts.push(`${line} L${lastX},${baseY} L${firstX},${baseY} Z`);
   }
   return parts.join(" ");
 }
@@ -884,19 +1005,52 @@ export function buildMinMaxBandPath(
   return parts.join(" ");
 }
 
+export interface TempDeltaPolygons {
+  gainPath: string;
+  coolingPath: string;
+  avgDelta: number | null;
+  mode: "gain" | "cooling" | "mixed" | "none";
+}
+
+function _encodeTempDeltaRun(
+  pairs: ReadonlyArray<{ t: number; sup: number; out: number }>,
+  startMs: number,
+  endMs: number,
+  yDomain: YDomain,
+): string {
+  const forward = pairs
+    .map((p, idx) => {
+      const x = xForTime(p.t, startMs, endMs).toFixed(2);
+      const y = yForValue(p.sup, yDomain).toFixed(2);
+      return `${idx === 0 ? "M" : "L"}${x},${y}`;
+    })
+    .join(" ");
+  const backward = [...pairs]
+    .reverse()
+    .map((p) => {
+      const x = xForTime(p.t, startMs, endMs).toFixed(2);
+      const y = yForValue(p.out, yDomain).toFixed(2);
+      return `L${x},${y}`;
+    })
+    .join(" ");
+  return `${forward} ${backward} Z`;
+}
+
 /**
- * Build a shaded SVG polygon between Outdoor and Supply temperature showing
- * sensible heat exchange across contiguous aligned timestamps without bridging
- * outage gaps or over-filling rectangles when curves cross.
+ * Build separate heating-gain (`supply >= outdoor`) and summer-cooling
+ * (`supply < outdoor`) SVG polygons between Outdoor and Supply temperatures,
+ * breaking cleanly across outage gaps and exact zero-crossings.
  */
-export function buildTempGainPolygonPath(
+export function buildTempDeltaPolygons(
   supplyPts: readonly ChartPoint[],
   outdoorPts: readonly ChartPoint[],
   startMs: number,
   endMs: number,
   yDomain: YDomain,
-): string {
-  if (supplyPts.length < 2 || outdoorPts.length === 0) return "";
+): TempDeltaPolygons {
+  if (supplyPts.length < 2 || outdoorPts.length === 0) {
+    return { gainPath: "", coolingPath: "", avgDelta: null, mode: "none" };
+  }
   const overlapStart = Math.max(supplyPts[0].t, outdoorPts[0].t);
   const overlapEnd = Math.min(
     supplyPts[supplyPts.length - 1].t,
@@ -917,16 +1071,17 @@ export function buildTempGainPolygonPath(
     }
   }
   const timestamps = Array.from(tsSet).sort((a, b) => a - b);
-  if (timestamps.length < 2) return "";
+  if (timestamps.length < 2) {
+    return { gainPath: "", coolingPath: "", avgDelta: null, mode: "none" };
+  }
 
   const clamp = !useOverlap;
-  const runs: Array<Array<{ t: number; sup: number; out: number }>> = [];
-  let current: Array<{ t: number; sup: number; out: number }> = [];
+  type Pair = { t: number; sup: number; out: number };
+  const rawRuns: Pair[][] = [];
+  let current: Pair[] = [];
 
-  const flushRun = (): void => {
-    if (current.length >= 2 && current.some((p) => Math.abs(p.sup - p.out) > 0.2)) {
-      runs.push(current);
-    }
+  const flushRaw = (): void => {
+    if (current.length >= 2) rawRuns.push(current);
     current = [];
   };
 
@@ -934,7 +1089,7 @@ export function buildTempGainPolygonPath(
     const supVal = interpolateSeriesAtTimestamp(supplyPts, ts, clamp);
     const outVal = interpolateSeriesAtTimestamp(outdoorPts, ts, clamp);
     if (supVal === null || outVal === null) {
-      flushRun();
+      flushRaw();
       continue;
     }
     if (current.length > 0) {
@@ -944,34 +1099,90 @@ export function buildTempGainPolygonPath(
         interpolateSeriesAtTimestamp(supplyPts, midTs, clamp) === null ||
         interpolateSeriesAtTimestamp(outdoorPts, midTs, clamp) === null
       ) {
-        flushRun();
+        flushRaw();
       }
     }
     current.push({ t: ts, sup: supVal, out: outVal });
   }
-  flushRun();
+  flushRaw();
 
-  if (runs.length === 0) return "";
-  return runs
-    .map((pairs) => {
-      const forward = pairs
-        .map((p, idx) => {
-          const x = xForTime(p.t, startMs, endMs).toFixed(2);
-          const y = yForValue(p.sup, yDomain).toFixed(2);
-          return `${idx === 0 ? "M" : "L"}${x},${y}`;
-        })
-        .join(" ");
-      const backward = [...pairs]
-        .reverse()
-        .map((p) => {
-          const x = xForTime(p.t, startMs, endMs).toFixed(2);
-          const y = yForValue(p.out, yDomain).toFixed(2);
-          return `L${x},${y}`;
-        })
-        .join(" ");
-      return `${forward} ${backward} Z`;
-    })
+  const gainRuns: Pair[][] = [];
+  const coolingRuns: Pair[][] = [];
+  let weightedSum = 0;
+  let totalWeight = 0;
+
+  for (const run of rawRuns) {
+    let sub: Pair[] = [run[0]];
+    let subSign = run[0].sup - run[0].out >= 0 ? 1 : -1;
+
+    const pushSub = (arr: Pair[], sign: number): void => {
+      if (arr.length < 2 || !arr.some((p) => Math.abs(p.sup - p.out) > 0.2)) return;
+      if (sign >= 0) gainRuns.push(arr);
+      else coolingRuns.push(arr);
+    };
+
+    for (let i = 1; i < run.length; i += 1) {
+      const prev = run[i - 1];
+      const next = run[i];
+      const dPrev = prev.sup - prev.out;
+      const dNext = next.sup - next.out;
+      const dt = Math.max(0, next.t - prev.t);
+      if (dt > 0) {
+        weightedSum += ((dPrev + dNext) / 2) * dt;
+        totalWeight += dt;
+      }
+      const nextSign = dNext >= 0 ? 1 : -1;
+      if ((dPrev > 0 && dNext < 0) || (dPrev < 0 && dNext > 0)) {
+        const frac = Math.abs(dPrev) / (Math.abs(dPrev) + Math.abs(dNext));
+        const crossT = prev.t + frac * (next.t - prev.t);
+        const crossV = prev.sup + frac * (next.sup - prev.sup);
+        const crossPt: Pair = { t: crossT, sup: crossV, out: crossV };
+        sub.push(crossPt);
+        pushSub(sub, subSign);
+        sub = [crossPt, next];
+        subSign = nextSign;
+      } else {
+        if (dPrev === 0 && dNext !== 0) {
+          subSign = nextSign;
+        }
+        sub.push(next);
+      }
+    }
+    pushSub(sub, subSign);
+  }
+
+  const gainPath = gainRuns
+    .map((pairs) => _encodeTempDeltaRun(pairs, startMs, endMs, yDomain))
     .join(" ");
+  const coolingPath = coolingRuns
+    .map((pairs) => _encodeTempDeltaRun(pairs, startMs, endMs, yDomain))
+    .join(" ");
+  const avgDelta = totalWeight > 0 ? Math.round((weightedSum / totalWeight) * 10) / 10 : null;
+  const mode: TempDeltaPolygons["mode"] =
+    gainPath && coolingPath ? "mixed" : gainPath ? "gain" : coolingPath ? "cooling" : "none";
+  return { gainPath, coolingPath, avgDelta, mode };
+}
+
+/**
+ * Build a shaded SVG polygon between Outdoor and Supply temperature showing
+ * sensible heat exchange across contiguous aligned timestamps without bridging
+ * outage gaps or over-filling rectangles when curves cross.
+ */
+export function buildTempGainPolygonPath(
+  supplyPts: readonly ChartPoint[],
+  outdoorPts: readonly ChartPoint[],
+  startMs: number,
+  endMs: number,
+  yDomain: YDomain,
+): string {
+  const { gainPath, coolingPath } = buildTempDeltaPolygons(
+    supplyPts,
+    outdoorPts,
+    startMs,
+    endMs,
+    yDomain,
+  );
+  return [gainPath, coolingPath].filter(Boolean).join(" ");
 }
 
 /** Return true when a WS error indicates the optional HA `recorder` integration is absent. */
@@ -1006,6 +1217,7 @@ export function metricYAxisUnit(metric: MeltemChartMetric): string {
     case "temp":
       return "°C";
     case "co2":
+    case "voc":
       return "ppm";
     case "humidity":
     case "hrv":
@@ -1030,7 +1242,7 @@ export function formatChartValue(
     const u = unit?.trim() || "°C";
     return `${formatDecimal(value, 1, lang)} ${u}`;
   }
-  if (metric === "co2") {
+  if (metric === "co2" || metric === "voc") {
     const u = unit?.trim() || "ppm";
     return `${Math.round(value)} ${u}`;
   }
@@ -1056,7 +1268,151 @@ export function formatSignedChartDelta(
 }
 
 export function formatAxisTime(tsMs: number, range: MeltemChartRange, lang: string): string {
-  return formatDateTime(tsMs, range === "7d" ? _AXIS_7D_DATE_OPTS : _AXIS_TIME_OPTS, lang);
+  if (range === "30d") return formatDateTime(tsMs, _AXIS_30D_DATE_OPTS, lang);
+  if (range === "7d") return formatDateTime(tsMs, _AXIS_7D_DATE_OPTS, lang);
+  return formatDateTime(tsMs, _AXIS_TIME_OPTS, lang);
+}
+
+export interface XAxisTick {
+  frac: number;
+  label: string;
+  align: "start" | "mid" | "end";
+  isSecondary: boolean;
+}
+
+export interface DayBoundaryMarker {
+  frac: number;
+  label: string;
+}
+
+/**
+ * Compute X-axis ticks aligned cleanly to local calendar day boundaries for
+ * `7d` / `30d` statistics windows, and evenly spaced 25% ticks for `6h` / `24h`.
+ */
+export function computeXAxisTicks(
+  startMs: number,
+  endMs: number,
+  range: MeltemChartRange,
+  lang: string,
+): XAxisTick[] {
+  const span = Math.max(1, endMs - startMs);
+  if (range === "6h" || range === "24h") {
+    const fracs = [0, 0.25, 0.5, 0.75, 1] as const;
+    return fracs.map((f, idx) => ({
+      frac: f,
+      label: formatAxisTime(startMs + f * span, range, lang),
+      align: idx === 0 ? "start" : idx === fracs.length - 1 ? "end" : "mid",
+      isSecondary: idx === 1 || idx === 3,
+    }));
+  }
+
+  // Collect local midnights strictly inside the window.
+  const firstDate = new Date(startMs);
+  const nextMidnight = new Date(
+    firstDate.getFullYear(),
+    firstDate.getMonth(),
+    firstDate.getDate() + 1,
+    0,
+    0,
+    0,
+    0,
+  );
+  const midnights: number[] = [];
+  const cursor = new Date(nextMidnight.getTime());
+  while (cursor.getTime() < endMs) {
+    midnights.push(cursor.getTime());
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  if (range === "7d") {
+    // Pick up to 5 day-aligned ticks with clean spacing so labels never collide.
+    const chosen: number[] = [];
+    const stride = midnights.length > 5 ? 2 : 1;
+    for (let i = 0; i < midnights.length; i += stride) {
+      const f = (midnights[i] - startMs) / span;
+      if (f >= 0.04 && f <= 0.96) {
+        chosen.push(midnights[i]);
+      }
+    }
+    if (chosen.length >= 2) {
+      return chosen.map((ts, idx) => ({
+        frac: (ts - startMs) / span,
+        label: formatAxisTime(ts, "7d", lang),
+        align: "mid",
+        isSecondary: chosen.length >= 3 && idx % 2 === 1,
+      }));
+    }
+  } else {
+    // `30d`: sample ~5 day-boundary dates cleanly spaced across the month.
+    const stepDays = Math.max(1, Math.round(midnights.length / 5));
+    const chosen: number[] = [];
+    for (let i = Math.floor(stepDays / 2); i < midnights.length; i += stepDays) {
+      const f = (midnights[i] - startMs) / span;
+      if (f >= 0.06 && f <= 0.94) {
+        chosen.push(midnights[i]);
+      }
+    }
+    if (chosen.length >= 2) {
+      return chosen.map((ts, idx) => ({
+        frac: (ts - startMs) / span,
+        label: formatAxisTime(ts, "30d", lang),
+        align: "mid",
+        isSecondary: chosen.length >= 3 && idx % 2 === 1,
+      }));
+    }
+  }
+
+  const fallbackFracs = [0, 0.25, 0.5, 0.75, 1] as const;
+  return fallbackFracs.map((f, idx) => ({
+    frac: f,
+    label: formatAxisTime(startMs + f * span, range, lang),
+    align: idx === 0 ? "start" : idx === fallbackFracs.length - 1 ? "end" : "mid",
+    isSecondary: idx === 1 || idx === 3,
+  }));
+}
+
+/** Return local midnight boundary markers inside a `24h` window (empty for other ranges). */
+export function computeMidnightMarkers(
+  startMs: number,
+  endMs: number,
+  range: MeltemChartRange,
+  lang: string,
+): DayBoundaryMarker[] {
+  if (range !== "24h") return [];
+  const span = Math.max(1, endMs - startMs);
+  const startDate = new Date(startMs);
+  const cursor = new Date(
+    startDate.getFullYear(),
+    startDate.getMonth(),
+    startDate.getDate() + 1,
+    0,
+    0,
+    0,
+    0,
+  );
+  const markers: DayBoundaryMarker[] = [];
+  while (cursor.getTime() < endMs) {
+    const ts = cursor.getTime();
+    const frac = (ts - startMs) / span;
+    if (frac >= 0.08 && frac <= 0.92) {
+      markers.push({
+        frac,
+        label: formatDateTime(ts, _AXIS_7D_DATE_OPTS, lang),
+      });
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return markers;
+}
+
+/** Find the maximum point `{ t, v }` across a single series. */
+export function findSeriesPeak(points: readonly ChartPoint[]): ChartPoint | null {
+  if (points.length === 0) return null;
+  let peak = points[0];
+  for (let i = 1; i < points.length; i += 1) {
+    if (points[i].v > peak.v) peak = points[i];
+  }
+  return peak;
 }
 
 function _isDifferentCalendarDay(tsMs: number, referenceMs: number): boolean {
@@ -1075,6 +1431,9 @@ export function formatTooltipTime(
   lang: string,
   referenceEndMs?: number,
 ): string {
+  if (range === "30d") {
+    return formatDateTime(tsMs, _TOOLTIP_30D_OPTS, lang);
+  }
   if (range === "7d") {
     return formatDateTime(tsMs, _TOOLTIP_7D_OPTS, lang);
   }
