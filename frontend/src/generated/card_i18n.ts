@@ -429,6 +429,9 @@ export const CLIMATE_CHART_CARD_I18N = {
     "title_house": "Whole-house airflow history",
     "scope_house": "Whole house",
     "unit_selector_aria": "Select unit or whole house",
+    "metric_tabs_aria": "Chart metrics",
+    "range_group_aria": "Time range",
+    "plot_roledescription": "interactive chart",
     "tab_airflow": "Airflow",
     "tab_temp": "Temps",
     "tab_co2": "CO₂",
@@ -453,15 +456,20 @@ export const CLIMATE_CHART_CARD_I18N = {
     "threshold_co2": "CO₂ start ({value} ppm)",
     "threshold_humidity": "Humidity start ({value}%)",
     "threshold_tooltip_co2": "Configured CO₂ starting point where automatic CO₂ control begins ramping airflow.",
+    "threshold_tooltip_co2_aria": "Info about CO₂ starting point",
     "threshold_tooltip_humidity": "Configured humidity starting point where automatic humidity control begins ramping airflow.",
+    "threshold_tooltip_humidity_aria": "Info about humidity starting point",
     "temp_gain_tooltip": "Shaded region between outdoor and supply temperature shows sensible heat recovered by the heat exchanger.",
+    "temp_gain_tooltip_aria": "Info about temperature gain",
     "window_span": "{range} range: {min} – {max}",
     "open_history": "Open Home Assistant history",
     "no_data": "No recorded history data for this time range yet.",
     "no_metrics": "No enabled history sensors found for this target.",
     "recorder_unavailable": "Home Assistant Recorder is not available — history charts require the recorder integration.",
     "alert_unit_unavailable": "Unit is currently unavailable; live readings are paused.",
-    "aria_plot": "History chart for {metric} over {range}. Use left and right arrow keys to inspect values."
+    "alert_house_unavailable": "All units are currently unavailable; live readings are paused.",
+    "aria_plot": "{target} — {metric} history over {range}. Use left and right arrow keys to inspect values.",
+    "aria_plot_with_bounds": "{target} — {metric} history over {range}, ranging from {min} to {max}. Use left and right arrow keys to inspect values."
   },
   "de": {
     "title": "Lüftungs- & Klimaverlauf",
@@ -469,6 +477,9 @@ export const CLIMATE_CHART_CARD_I18N = {
     "title_house": "Gesamt-Luftstromverlauf",
     "scope_house": "Gesamtes Haus",
     "unit_selector_aria": "Gerät oder Gesamthaus auswählen",
+    "metric_tabs_aria": "Diagramm-Metriken",
+    "range_group_aria": "Zeitraum",
+    "plot_roledescription": "interaktives Diagramm",
     "tab_airflow": "Luftstrom",
     "tab_temp": "Temp.",
     "tab_co2": "CO₂",
@@ -493,15 +504,20 @@ export const CLIMATE_CHART_CARD_I18N = {
     "threshold_co2": "CO₂-Startpunkt ({value} ppm)",
     "threshold_humidity": "Feuchte-Startpunkt ({value} %)",
     "threshold_tooltip_co2": "Eingestellter CO₂-Startpunkt, ab dem die automatische CO₂-Regelung den Luftstrom erhöht.",
+    "threshold_tooltip_co2_aria": "Info zum CO₂-Startpunkt",
     "threshold_tooltip_humidity": "Eingestellter Feuchte-Startpunkt, ab dem die automatische Feuchteregelung den Luftstrom erhöht.",
+    "threshold_tooltip_humidity_aria": "Info zum Feuchte-Startpunkt",
     "temp_gain_tooltip": "Die schattierte Fläche zwischen Außen- und Zulufttemperatur zeigt den sensiblen Temperaturgewinn des Wärmetauschers.",
+    "temp_gain_tooltip_aria": "Info zum Temperaturgewinn",
     "window_span": "Bereich {range}: {min} – {max}",
     "open_history": "Home-Assistant-Verlauf öffnen",
     "no_data": "Für diesen Zeitraum liegen noch keine Verlaufsdaten vor.",
     "no_metrics": "Keine aktivierten Verlaufssensoren für dieses Ziel gefunden.",
     "recorder_unavailable": "Home Assistant Recorder ist nicht verfügbar – Verlaufsdiagramme benötigen die Recorder-Integration.",
     "alert_unit_unavailable": "Gerät ist derzeit nicht verfügbar; Live-Werte sind pausiert.",
-    "aria_plot": "Verlaufsdiagramm für {metric} über {range}. Mit Pfeiltasten links/rechts Werte inspizieren."
+    "alert_house_unavailable": "Alle Geräte sind derzeit nicht verfügbar; Live-Werte sind pausiert.",
+    "aria_plot": "{target} – {metric}-Verlauf über {range}. Mit Pfeiltasten links/rechts Werte inspizieren.",
+    "aria_plot_with_bounds": "{target} – {metric}-Verlauf über {range}, Bereich von {min} bis {max}. Mit Pfeiltasten links/rechts Werte inspizieren."
   }
 } as const;
 export type ClimateChartCardI18nKey = keyof typeof CLIMATE_CHART_CARD_I18N.en;

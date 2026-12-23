@@ -385,6 +385,15 @@ describe("climate chart pure logic", () => {
     expect(formatAxisTime(Date.parse("2026-12-22T15:30:00Z"), "24h", "en")).toMatch(/\d{2}:\d{2}/);
     expect(formatAxisTime(Date.parse("2026-12-22T15:30:00Z"), "7d", "de")).toBeTruthy();
     expect(formatTooltipTime(Date.parse("2026-12-22T15:30:00Z"), "7d", "en")).toBeTruthy();
+    // CC-16: Same-day 24h tooltip shows HH:MM only; cross-day 24h tooltip includes day/date.
+    const refEnd = new Date(2026, 11, 22, 20, 0).getTime();
+    const sameDayTs = new Date(2026, 11, 22, 14, 30).getTime();
+    const prevDayTs = new Date(2026, 11, 21, 20, 0).getTime();
+    const sameDayFmt = formatTooltipTime(sameDayTs, "24h", "en", refEnd);
+    const prevDayFmt = formatTooltipTime(prevDayTs, "24h", "en", refEnd);
+    expect(sameDayFmt).toMatch(/^\d{2}:\d{2}$/);
+    expect(prevDayFmt.length).toBeGreaterThan(sameDayFmt.length);
+    expect(prevDayFmt).toContain("21");
     expect(mergeAnchorTimeline({ a: [], b: pts }, ["a", "b"])).toEqual(pts);
     expect(mergeAnchorTimeline({}, ["a"])).toEqual([]);
   });
@@ -1160,5 +1169,397 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("supports touch scrubbing with outside-tap dismiss (CC-4) and dynamic tooltip clamping", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
+      if (msg.type === "meltem_ventilation/climate_history_meta") {
+        return sampleMeta();
+      }
+      return {
+        "sensor.living_supply_flow": [
+          { s: "35", lu: (nowMs - 22 * 3_600_000) / 1000 },
+          { s: "40", lu: (nowMs - 14 * 3_600_000) / 1000 },
+          { s: "45", lu: (nowMs - 2 * 3_600_000) / 1000 },
+        ],
+        "sensor.living_extract_flow": [
+          { s: "30", lu: (nowMs - 22 * 3_600_000) / 1000 },
+          { s: "35", lu: (nowMs - 14 * 3_600_000) / 1000 },
+          { s: "40", lu: (nowMs - 2 * 3_600_000) / 1000 },
+        ],
+      };
+    });
+
+    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    el.setConfig({ unit: "slave_2", language: "en" });
+    el.hass = {
+      language: "en",
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-plot-wrap")).not.toBeNull();
+    });
+
+    const wrap = el.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
+    vi.spyOn(wrap, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 260,
+      bottom: 168,
+      width: 260,
+      height: 168,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Touch tap opens tooltip; touch pointerleave & blur must NOT dismiss it.
+    wrap.dispatchEvent(
+      new PointerEvent("pointerdown", { clientX: 110, pointerType: "touch", bubbles: true }),
+    );
+    await el.updateComplete;
+    const tip = el.shadowRoot?.querySelector<HTMLElement>(".mc-tooltip");
+    expect(tip).not.toBeNull();
+    // Simulate rendered tooltip width = 210px on 260px plot and trigger resize clamping.
+    if (tip) {
+      vi.spyOn(tip, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 210,
+        bottom: 60,
+        width: 210,
+        height: 60,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+    }
+    window.dispatchEvent(new Event("resize"));
+    expect(tip?.style.left).toBe("46px");
+
+    wrap.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
+    wrap.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "touch", bubbles: true }));
+    wrap.dispatchEvent(new Event("blur"));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mc-tooltip")).not.toBeNull();
+
+    // Dragging touch to right side keeps tooltip pinned after pointerup and clamps right offset.
+    wrap.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        clientX: 110,
+        pointerType: "touch",
+        buttons: 1,
+        bubbles: true,
+      }),
+    );
+    wrap.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: 245,
+        pointerType: "touch",
+        buttons: 1,
+        bubbles: true,
+      }),
+    );
+    wrap.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
+    await el.updateComplete;
+    const tipRight = el.shadowRoot?.querySelector<HTMLElement>(".mc-tooltip");
+    expect(tipRight).not.toBeNull();
+    if (tipRight) {
+      vi.spyOn(tipRight, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 210,
+        bottom: 60,
+        width: 210,
+        height: 60,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      window.dispatchEvent(new Event("resize"));
+      expect(tipRight.style.right).toMatch(/^\d+px$/);
+    }
+
+    // Second tap on same pinned point toggles tooltip off on pointerup.
+    wrap.dispatchEvent(
+      new PointerEvent("pointerdown", { clientX: 245, pointerType: "touch", bubbles: true }),
+    );
+    wrap.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+
+    // Outside pointerdown dismisses touch-pinned tooltip cleanly.
+    wrap.dispatchEvent(
+      new PointerEvent("pointerdown", { clientX: 110, pointerType: "touch", bubbles: true }),
+    );
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mc-tooltip")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+  });
+
+  it("implements WAI-ARIA tabs, interactive plot role, sr-live extraLine, contextual tooltips, and zero-CLS stale switching (CC-5, CC-13, CC-14)", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    let deferTemp = false;
+    let resolveTemp!: (val: Record<string, unknown>) => void;
+
+    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
+      if (msg.type === "meltem_ventilation/climate_history_meta") {
+        return sampleMeta();
+      }
+      const ids = (msg.entity_ids as string[]) ?? [];
+      if (deferTemp && ids.some((id) => id.includes("temp"))) {
+        return await new Promise<Record<string, unknown>>((resolve) => {
+          resolveTemp = resolve;
+        });
+      }
+      return {
+        "sensor.living_supply_flow": [
+          { s: "40", lu: (nowMs - 3_600_000) / 1000 },
+          { s: "45", lu: (nowMs - 1_800_000) / 1000 },
+        ],
+        "sensor.living_extract_flow": [
+          { s: "35", lu: (nowMs - 3_600_000) / 1000 },
+          { s: "40", lu: (nowMs - 1_800_000) / 1000 },
+        ],
+        "sensor.living_extract_temp": [
+          { s: "21.0", lu: (nowMs - 3_600_000) / 1000 },
+          { s: "21.8", lu: (nowMs - 1_800_000) / 1000 },
+        ],
+        "sensor.living_supply_temp": [
+          { s: "19.0", lu: (nowMs - 3_600_000) / 1000 },
+          { s: "19.6", lu: (nowMs - 1_800_000) / 1000 },
+        ],
+        "sensor.living_outdoor_temp": [
+          { s: "4.0", lu: (nowMs - 3_600_000) / 1000 },
+          { s: "4.5", lu: (nowMs - 1_800_000) / 1000 },
+        ],
+        "sensor.living_co2": [
+          { s: "780", lu: (nowMs - 3_600_000) / 1000 },
+          { s: "840", lu: (nowMs - 1_800_000) / 1000 },
+        ],
+      };
+    });
+
+    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    el.setConfig({ unit: "slave_2", language: "en" });
+    el.hass = {
+      language: "en",
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
+    });
+
+    // CC-5: Complete tablist/tab/tabpanel semantics + roving tabindex.
+    const tablist = el.shadowRoot?.querySelector(".mc-tabs");
+    expect(tablist?.getAttribute("role")).toBe("tablist");
+    expect(tablist?.getAttribute("aria-label")).toBe("Chart metrics");
+    const tabs = Array.from(el.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mc-tab") ?? []);
+    expect(tabs[0].id).toBe("mc-tab-airflow");
+    expect(tabs[0].getAttribute("tabindex")).toBe("0");
+    expect(tabs[0].getAttribute("aria-controls")).toBe("mc-tabpanel");
+    expect(tabs[1].getAttribute("tabindex")).toBe("-1");
+    const tabpanel = el.shadowRoot?.getElementById("mc-tabpanel");
+    expect(tabpanel?.getAttribute("role")).toBe("tabpanel");
+    expect(tabpanel?.getAttribute("aria-labelledby")).toBe("mc-tab-airflow");
+
+    // CC-14: Range group aria-label, interactive plot role, enriched aria-label, and sr-live gating.
+    const rangeGroup = el.shadowRoot?.querySelector(".mc-ranges");
+    expect(rangeGroup?.getAttribute("aria-label")).toBe("Time range");
+    const plotWrap = el.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
+    expect(plotWrap.getAttribute("role")).toBe("application");
+    expect(plotWrap.getAttribute("aria-roledescription")).toBe("interactive chart");
+    expect(plotWrap.getAttribute("aria-label")).toContain("Living room");
+    expect(plotWrap.getAttribute("aria-label")).toContain("35 m³/h");
+
+    // Mouse pointermove does NOT flood sr-live; keyboard navigation DOES announce values + Balance extraLine.
+    vi.spyOn(plotWrap, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 400,
+      bottom: 168,
+      width: 400,
+      height: 168,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    plotWrap.dispatchEvent(
+      new PointerEvent("pointermove", { clientX: 200, pointerType: "mouse", bubbles: true }),
+    );
+    await el.updateComplete;
+    const srLive = el.shadowRoot?.querySelector(".mc-sr-live");
+    expect(srLive?.getAttribute("aria-atomic")).toBe("true");
+    expect(srLive?.textContent?.trim()).toBe("");
+
+    plotWrap.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await el.updateComplete;
+    expect(srLive?.textContent).toContain("Balance");
+    expect(srLive?.textContent).toContain("+5 m³/h");
+
+    // CC-5 + CC-13: ArrowRight on active tab switches to Temps, keeping previous chart dimmed under .is-stale (zero CLS).
+    deferTemp = true;
+    tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mc-chart-stage.is-stale")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".mc-skel-plot")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".mc-chart-stage")?.getAttribute("aria-busy")).toBe("true");
+    expect(el.shadowRoot?.getElementById("mc-tabpanel")?.getAttribute("aria-labelledby")).toBe(
+      "mc-tab-temp",
+    );
+
+    resolveTemp({
+      "sensor.living_extract_temp": [
+        { s: "21.0", lu: (nowMs - 3_600_000) / 1000 },
+        { s: "21.8", lu: (nowMs - 1_800_000) / 1000 },
+      ],
+      "sensor.living_supply_temp": [
+        { s: "19.0", lu: (nowMs - 3_600_000) / 1000 },
+        { s: "19.6", lu: (nowMs - 1_800_000) / 1000 },
+      ],
+      "sensor.living_outdoor_temp": [
+        { s: "4.0", lu: (nowMs - 3_600_000) / 1000 },
+        { s: "4.5", lu: (nowMs - 1_800_000) / 1000 },
+      ],
+    });
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-chart-stage.is-stale")).toBeNull();
+      expect(el.shadowRoot?.querySelector(".mc-swatch-area")).not.toBeNull();
+    });
+
+    // Contextual legend tooltip label (not generic "Info").
+    const tempGainTip = el.shadowRoot?.querySelector(".mc-legend mv-tooltip");
+    expect(tempGainTip?.getAttribute("label")).toBe("Info about temperature gain");
+
+    // Home / End / ArrowLeft tab navigation.
+    deferTemp = false;
+    tabs[1].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await el.updateComplete;
+    expect(tabs[4].getAttribute("aria-selected")).toBe("true");
+    tabs[4].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    await el.updateComplete;
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    await el.updateComplete;
+    expect(tabs[4].getAttribute("aria-selected")).toBe("true");
+
+    // CO2 tab: threshold shown ONLY in legend when data exists, not duplicated in toolbar; tooltip has contextual label.
+    tabs[2].click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-legend mv-tooltip")).not.toBeNull();
+    });
+    expect(el.shadowRoot?.querySelector(".mc-toolbar .mc-threshold-text")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".mc-legend mv-tooltip")?.getAttribute("label")).toBe(
+      "Info about CO₂ starting point",
+    );
+  });
+
+  it("handles house-unavailable copy (CC-16), recovery selector on not_found, non-duplicate threshold, quarter X labels, and plain-unit 7d color (CC-17)", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    let mode: "not_found" | "house_offline" | "plain_7d" | "co2_empty" = "not_found";
+
+    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
+      if (msg.type === "meltem_ventilation/climate_history_meta") {
+        if (mode === "not_found") {
+          return sampleMeta({ found: false, unit_key: null, name: "" });
+        }
+        if (mode === "house_offline") {
+          return sampleMeta({
+            scope: "house",
+            unit_key: null,
+            name: "Whole-house ventilation",
+            available: false,
+            supports_humidity: false,
+            supports_co2: false,
+            supports_hrv: false,
+            entities: {
+              supply_air_flow: "sensor.gw_supply",
+              extract_air_flow: "sensor.gw_extract",
+            },
+            live: { supply_air_flow: null, extract_air_flow: null },
+          });
+        }
+        if (mode === "plain_7d") {
+          return sampleMeta({
+            unit_key: "slave_3",
+            name: "Bath",
+            profile: "s_plain",
+            profile_label: "M-WRG-S",
+            supports_humidity: false,
+            supports_co2: false,
+            supports_hrv: false,
+            entities: {
+              exhaust_temperature: "sensor.bath_exhaust_temp",
+            },
+            live: { exhaust_temperature: 11.2 },
+          });
+        }
+        return sampleMeta({
+          entities: { co2_extract_air: "sensor.living_co2" },
+          live: { co2_extract_air: 810 },
+        });
+      }
+      if (msg.type === "recorder/statistics_during_period") {
+        return {
+          "sensor.bath_exhaust_temp": [
+            { start: nowMs - 7_200_000, mean: 10.5, min: 9.8, max: 11.2 },
+            { start: nowMs - 3_600_000, mean: 11.0, min: 10.4, max: 11.6 },
+          ],
+        };
+      }
+      return {};
+    });
+
+    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    el.setConfig({ unit: "deleted_unit", show_unit_selector: true, language: "en" });
+    el.hass = {
+      language: "en",
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+
+    // CC-17: not_found with show_unit_selector still renders the dropdown so the user can recover.
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
+    });
+    const recoverySel = el.shadowRoot?.querySelector<HTMLSelectElement>(".mc-unit-select");
+    expect(recoverySel).not.toBeNull();
+
+    // CC-16: Recover to offline whole-house -> shows house-specific unavailable alert.
+    mode = "house_offline";
+    if (recoverySel) {
+      recoverySel.value = "__house__";
+      recoverySel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-alert-row-title")?.textContent).toContain(
+        "All units are currently unavailable",
+      );
+    });
+
+    // CC-17: Plain M-WRG-S 7d exhaust temperature derives min-max band color from exhaust series (not orange).
+    mode = "plain_7d";
+    el.setConfig({ unit: "slave_3", default_metric: "temp", default_range: "7d", language: "en" });
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-swatch-minmax")).not.toBeNull();
+    });
+    const stageStyle = el.shadowRoot?.querySelector(".mc-chart-stage")?.getAttribute("style") ?? "";
+    expect(stageStyle).toContain("--mc-minmax-color:var(--mc-color-exhaust");
+    expect(el.shadowRoot?.querySelectorAll(".mc-x-lbl.is-quarter")).toHaveLength(2);
+
+    // CC-17: When CO2 has no plotted points (no legend), toolbar displays threshold text.
+    mode = "co2_empty";
+    el.setConfig({ unit: "slave_2", default_metric: "co2", default_range: "24h", language: "en" });
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-empty-plot")).not.toBeNull();
+    });
+    expect(el.shadowRoot?.querySelector(".mc-toolbar .mc-threshold-text")?.textContent).toContain(
+      "800 ppm",
+    );
   });
 });

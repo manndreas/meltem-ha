@@ -632,7 +632,7 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-climate-chart-card renders SVG trends without overflow at 360px & 760px in Light and Dark", async () => {
+  it("meltem-climate-chart-card renders SVG trends without overflow at 360px & 760px (incl. scrubbing tooltip bounds, touch pin, 7d German X-axis, zero-CLS tab switch, legend tooltip, and house scope)", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const sampleChartMeta: ClimateHistoryMetaPayload = {
       found: true,
@@ -701,6 +701,10 @@ describe("Meltem custom cards in real Chromium", () => {
     ] as const) {
       await page.viewport(width, 960);
       applyTheme(dark);
+      let deferAirflow = false;
+      const deferredAirflow: { resolve: ((val: Record<string, unknown>) => void) | null } = {
+        resolve: null,
+      };
       const wrap = document.createElement("div");
       wrap.style.width = `${width - 16}px`;
       wrap.style.margin = "8px";
@@ -719,14 +723,32 @@ describe("Meltem custom cards in real Chromium", () => {
           if (msg.type === "meltem_ventilation/climate_history_meta") {
             return sampleChartMeta;
           }
+          if (msg.type === "recorder/statistics_during_period") {
+            const ids = (msg.statistic_ids as string[]) ?? [];
+            const out: Record<string, unknown[]> = {};
+            for (const id of ids) {
+              const v = id.includes("outdoor") ? 4.5 : id.includes("supply") ? 19.6 : 21.8;
+              out[id] = [
+                { start: nowMs - 6 * 86_400_000, mean: v - 1.5, min: v - 2, max: v },
+                { start: nowMs - 3 * 86_400_000, mean: v - 0.5, min: v - 1, max: v + 0.5 },
+                { start: nowMs - 3_600_000, mean: v, min: v - 0.5, max: v + 0.5 },
+              ];
+            }
+            return out;
+          }
           const ids = (msg.entity_ids as string[]) ?? [];
+          if (deferAirflow && ids.some((id) => id.includes("flow"))) {
+            return await new Promise<Record<string, unknown>>((resolve) => {
+              deferredAirflow.resolve = resolve;
+            });
+          }
           const out: Record<string, unknown[]> = {};
           for (const id of ids) {
             const v = id.includes("outdoor") ? 4.5 : id.includes("supply") ? 19.6 : 21.8;
-            out[id] = [
-              { s: String(v - 1), lu: (nowMs - 7_200_000) / 1000 },
-              { s: String(v), lu: (nowMs - 1_800_000) / 1000 },
-            ];
+            out[id] = Array.from({ length: 12 }, (_, idx) => ({
+              s: String((v - 1 + idx * 0.1).toFixed(1)),
+              lu: (nowMs - (22 - idx * 2) * 3_600_000) / 1000,
+            }));
           }
           return out;
         }) as unknown as HomeAssistant["callWS"],
@@ -745,8 +767,145 @@ describe("Meltem custom cards in real Chromium", () => {
       expect(rect.height).toBeGreaterThan(100);
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // CC-4: Scrubbing tooltip at left, mid-left, mid-right, and right must stay strictly inside .mc-plot-wrap with zero card overflow.
+      const plotWrap = card.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
+      const plotRect = plotWrap.getBoundingClientRect();
+      for (const frac of [0.1, 0.4, 0.56, 0.9]) {
+        plotWrap.dispatchEvent(
+          new PointerEvent("pointermove", {
+            clientX: plotRect.left + plotRect.width * frac,
+            pointerType: "mouse",
+            bubbles: true,
+          }),
+        );
+        await card.updateComplete;
+        const tip = card.shadowRoot?.querySelector(".mc-tooltip") as HTMLElement | null;
+        expect(tip).not.toBeNull();
+        if (tip) {
+          const tipRect = tip.getBoundingClientRect();
+          expect(tipRect.left).toBeGreaterThanOrEqual(plotRect.left - 0.5);
+          expect(tipRect.right).toBeLessThanOrEqual(plotRect.right + 0.5);
+        }
+        expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      }
+
+      // CC-4: Touch tap pins tooltip across pointerleave and dismisses on outside tap.
+      plotWrap.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          clientX: plotRect.left + plotRect.width * 0.4,
+          pointerType: "touch",
+          bubbles: true,
+        }),
+      );
+      plotWrap.dispatchEvent(
+        new PointerEvent("pointerleave", { pointerType: "touch", bubbles: true }),
+      );
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mc-tooltip")).not.toBeNull();
+      document.body.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+      );
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+
+      // CC-14 & CC-15: Open legend tooltip at 360px -> contextual aria-label and zero horizontal overflow.
+      if (width === 360 && !dark) {
+        const tipEl = card.shadowRoot?.querySelector(".mc-legend mv-tooltip");
+        const tipBtn = tipEl?.shadowRoot?.querySelector("button") as HTMLButtonElement | null;
+        expect(tipBtn?.getAttribute("aria-label")).not.toBe("Info");
+        tipBtn?.click();
+        await card.updateComplete;
+        expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+        tipBtn?.click();
+        await card.updateComplete;
+
+        // CC-13: Zero-CLS stale stage while switching metric tab.
+        const heightBefore = haCard.getBoundingClientRect().height;
+        deferAirflow = true;
+        const airflowTab = card.shadowRoot?.querySelector("#mc-tab-airflow") as HTMLButtonElement;
+        airflowTab.click();
+        await card.updateComplete;
+        expect(card.shadowRoot?.querySelector(".mc-chart-stage.is-stale")).not.toBeNull();
+        expect(Math.abs(haCard.getBoundingClientRect().height - heightBefore)).toBeLessThanOrEqual(
+          1,
+        );
+        deferredAirflow.resolve?.({
+          "sensor.living_supply_flow": [{ s: "40", lu: (nowMs - 1_800_000) / 1000 }],
+          "sensor.living_extract_flow": [{ s: "40", lu: (nowMs - 1_800_000) / 1000 }],
+        });
+        await vi.waitFor(() => {
+          expect(card.shadowRoot?.querySelector(".mc-chart-stage.is-stale")).toBeNull();
+        });
+      }
+
+      // CC-17: 7d German mode has zero overflow and non-overlapping visible X-axis labels at both 360px and 760px.
+      const rangeBtns = Array.from(
+        card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mc-ranges .mv-seg-btn") ?? [],
+      );
+      rangeBtns[2].click();
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mc-chart-stage.is-stale")).toBeNull();
+        expect(rangeBtns[2].getAttribute("aria-pressed")).toBe("true");
+      });
+      await card.updateComplete;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      const visibleXLbls = Array.from(
+        card.shadowRoot?.querySelectorAll<HTMLElement>(".mc-x-lbl") ?? [],
+      ).filter((lbl) => getComputedStyle(lbl).display !== "none");
+      expect(visibleXLbls.length).toBe(width === 360 ? 3 : 5);
+      for (let i = 0; i < visibleXLbls.length - 1; i += 1) {
+        const curr = visibleXLbls[i].getBoundingClientRect();
+        const next = visibleXLbls[i + 1].getBoundingClientRect();
+        expect(curr.right).toBeLessThanOrEqual(next.left + 1);
+      }
+
       wrap.remove();
     }
+
+    // CC-15 & CC-16: House scope unavailable alert renders cleanly at 360px without overflow.
+    await page.viewport(360, 960);
+    applyTheme(false);
+    const houseWrap = document.createElement("div");
+    houseWrap.style.width = "344px";
+    houseWrap.style.margin = "8px";
+    const houseCard = document.createElement(
+      "mv-browser-climate-chart-card",
+    ) as MeltemClimateChartCard;
+    houseCard.setConfig({ scope: "house", show_header: true });
+    houseCard.hass = {
+      language: "de",
+      callWS: vi.fn(async (msg: Record<string, unknown>) => {
+        if (msg.type === "meltem_ventilation/climate_history_meta") {
+          return {
+            ...sampleChartMeta,
+            scope: "house" as const,
+            unit_key: null,
+            name: "Gesamtlüftung",
+            available: false,
+            supports_humidity: false,
+            supports_co2: false,
+            supports_hrv: false,
+            entities: {
+              supply_air_flow: "sensor.gw_supply",
+              extract_air_flow: "sensor.gw_extract",
+            },
+            live: { supply_air_flow: null, extract_air_flow: null },
+          };
+        }
+        return {};
+      }) as unknown as HomeAssistant["callWS"],
+    };
+    houseWrap.appendChild(houseCard);
+    document.body.appendChild(houseWrap);
+    await vi.waitFor(() => {
+      expect(houseCard.shadowRoot?.querySelector(".mv-alert-row-title")?.textContent).toContain(
+        "Alle Geräte sind derzeit nicht verfügbar",
+      );
+    });
+    const houseHaCard = houseCard.shadowRoot?.querySelector("ha-card") as HTMLElement;
+    expect(houseHaCard.scrollWidth).toBeLessThanOrEqual(houseHaCard.clientWidth + 1);
+    houseWrap.remove();
   });
 
   it("meltem-unit-settings-card renders curves, steppers, SVG floor, and focus ring cleanly across viewports", async () => {
