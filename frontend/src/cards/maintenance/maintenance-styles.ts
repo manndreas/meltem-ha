@@ -237,12 +237,12 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   .hm-filter-name-btn:hover {
-    color: var(--primary-color);
+    color: var(--mv-primary-ink);
   }
 
   .hm-filter-name-btn:hover .mv-drill-icon {
     opacity: 1;
-    color: var(--primary-color);
+    color: var(--mv-primary-accent);
   }
 
   .hm-profile-tag {
@@ -311,7 +311,7 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   .hm-meta-link:hover {
-    color: var(--primary-color);
+    color: var(--mv-primary-ink);
   }
 
   .hm-unit-item {

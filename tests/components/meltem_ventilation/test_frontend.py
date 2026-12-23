@@ -39,6 +39,7 @@ from custom_components.meltem_ventilation.frontend import (
     build_section_config,
     build_unit_settings_response,
     build_view_config,
+    register_entity_registry_sync,
 )
 from custom_components.meltem_ventilation.frontend.const import (
     CLIMATE_VIEW_PATH,
@@ -276,12 +277,76 @@ class TestFrontendPanelAndStaticAssets:
         info = await dash.async_get_info()
         assert info == {"mode": MODE_YAML, "views": 1}
         loaded = await dash.async_load(False)
-        assert loaded["views"][0]["path"] == "overview"
+        assert loaded == {
+            "title": "Meltem",
+            "strategy": {"type": f"custom:{DASHBOARD_URL_PATH}"},
+        }
         frag = await dash.async_json(False)
-        assert b"overview" in orjson.dumps(frag)
+        assert f"custom:{DASHBOARD_URL_PATH}".encode() in orjson.dumps(frag)
         with patch.object(dash, "_config_updated") as updated:
             dash.notify_updated()
         updated.assert_called_once()
+
+    async def test_entity_registry_sync_coalesces_and_filters_updates(
+        self, hass: HomeAssistant
+    ) -> None:
+        lovelace_data = SimpleNamespace(dashboards={})
+        cast(dict[Any, Any], hass.data)[LOVELACE_DATA] = lovelace_data
+        dash = MeltemLovelaceDashboard(hass, DASHBOARD_URL_PATH, {"title": "Meltem"})
+        lovelace_data.dashboards[DASHBOARD_URL_PATH] = dash
+
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        entry, _coord = _attach_loaded_entry(hass, rooms=[room], states={"slave_2": RoomState()})
+        ent_reg = er.async_get(hass)
+        meltem_ent = ent_reg.async_get_entity_id(
+            "fan", DOMAIN, f"{DOMAIN}_{entry.entry_id}_slave_2_supply_level"
+        )
+        assert meltem_ent is not None
+        other_ent = ent_reg.async_get_or_create("sensor", "other_domain", "other_uid")
+
+        register_entity_registry_sync(hass)
+
+        with (
+            patch.object(dash, "notify_updated") as notify_dash,
+            patch(
+                "custom_components.meltem_ventilation.frontend.panel.async_notify_frontend_update"
+            ) as notify_fe,
+        ):
+            # Ignored: non-update action, irrelevant field, non-string entity_id, foreign platform.
+            hass.bus.async_fire(
+                str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                {"action": "create", "entity_id": meltem_ent, "changes": {"name": "X"}},
+            )
+            hass.bus.async_fire(
+                str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                {"action": "update", "entity_id": meltem_ent, "changes": {"icon": "mdi:fan"}},
+            )
+            hass.bus.async_fire(
+                str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                {"action": "update", "entity_id": 123, "changes": {"name": "X"}},
+            )
+            hass.bus.async_fire(
+                str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                {"action": "update", "entity_id": other_ent.entity_id, "changes": {"name": "Y"}},
+            )
+            await hass.async_block_till_done()
+            await asyncio.sleep(0)
+            notify_dash.assert_not_called()
+            notify_fe.assert_not_called()
+
+            # Coalesced: two rapid Meltem ER updates trigger a single dashboard + frontend refresh.
+            hass.bus.async_fire(
+                str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                {"action": "update", "entity_id": meltem_ent, "changes": {"disabled_by": None}},
+            )
+            hass.bus.async_fire(
+                str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                {"action": "update", "entity_id": meltem_ent, "changes": {"name": "Living Air"}},
+            )
+            await hass.async_block_till_done()
+            await asyncio.sleep(0)
+            notify_dash.assert_called_once()
+            notify_fe.assert_called_once_with(hass, entry_id=entry.entry_id, topic="config")
 
     async def test_sidebar_dashboard_lifecycle_and_safety_guards(self, hass: HomeAssistant) -> None:
         # Without LOVELACE_DATA it returns cleanly.
@@ -325,11 +390,15 @@ class TestFrontendPanelAndStaticAssets:
                 await asyncio.sleep(0)
             notify.assert_called_once()
 
-            # During UNLOAD_IN_PROGRESS reload the sidebar panel stays registered (no flicker).
+            # During UNLOAD_IN_PROGRESS reload the sidebar panel stays registered without
+            # firing a mid-unload refresh broadcast that could flash an empty dashboard.
             entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
-            await async_sync_sidebar_dashboard(hass, unloading_entry_id=entry.entry_id)
+            with patch.object(dash, "notify_updated") as notify_reload:
+                await async_sync_sidebar_dashboard(hass, unloading_entry_id=entry.entry_id)
+                await asyncio.sleep(0)
             assert DASHBOARD_URL_PATH in lovelace_data.dashboards
             rem_panel.assert_not_called()
+            notify_reload.assert_not_called()
 
             # Turning off the option removes both dashboard and panel.
             entry.mock_state(hass, ConfigEntryState.LOADED)

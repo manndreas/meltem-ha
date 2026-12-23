@@ -89,6 +89,13 @@
 
 ### Changed
 
+- **Per-user sidebar dashboard language, live entity sync & AA contrast:**
+  The built-in **Meltem** sidebar dashboard now delegates rendering to the
+  `custom:meltem-ventilation` Lovelace strategy so each connected browser
+  renders views and headings in its own Home Assistant profile language,
+  refreshes live when Meltem entities are enabled, disabled, or renamed, avoids
+  empty-dashboard flashes during config reloads, and refines Light-mode primary
+  icon, hover-link, and muted-chip contrast to WCAG 2.1 AA.
 - **Localization focus (`en` / `de`):** Streamlined translations to English and
   German (`en`, `de`) across config flows, entities, and the new runtime
   dashboard/frontend localization catalog, removing unused community locales.

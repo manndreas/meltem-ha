@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, override
+from typing import Any, Final, override
 
 from homeassistant.components import frontend
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, add_extra_js_url
@@ -13,7 +13,8 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_YAML
 from homeassistant.components.lovelace.dashboard import LovelaceConfig
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import cached_json_fragment, json_fragment
 
 from ..const import (
@@ -29,6 +30,7 @@ from .const import (
     FRONTEND_STATIC_URL,
 )
 from .dashboard import build_dashboard_config
+from .subscriptions import async_notify_frontend_update
 
 _FRONTEND_DIR = Path(__file__).resolve().parent
 _BUNDLE_DIR = _FRONTEND_DIR / "bundle"
@@ -36,6 +38,13 @@ _JS_FILE = _BUNDLE_DIR / "meltem-ventilation-strategy.js"
 _CHUNKS_DIR = _BUNDLE_DIR / "chunks"
 _STATIC_PATHS_REGISTERED_KEY = "meltem_ventilation_frontend_static_paths_registered"
 _EXTRA_JS_REGISTERED_KEY = "meltem_ventilation_frontend_extra_js_registered"
+_ER_SYNC_FIELDS: Final[frozenset[str]] = frozenset({"disabled_by", "name", "entity_id"})
+# Delegate sidebar dashboard rendering to `ll-strategy-dashboard-meltem-ventilation` so every
+# connected browser builds views in its own Home Assistant profile language (`hass.locale.language`).
+_SIDEBAR_STRATEGY_CONFIG: Final[dict[str, Any]] = {
+    "title": "Meltem",
+    "strategy": {"type": f"custom:{DASHBOARD_URL_PATH}"},
+}
 
 
 def _read_manifest_version() -> str:
@@ -79,17 +88,20 @@ class MeltemLovelaceDashboard(LovelaceConfig):
 
     @override
     async def async_load(self, force: bool) -> dict[str, Any]:
-        """Generate the latest Meltem Lovelace configuration."""
+        """Return the client-side Lovelace strategy envelope for per-user language rendering."""
 
         del force
-        return build_dashboard_config(self.hass)
+        return {
+            "title": _SIDEBAR_STRATEGY_CONFIG["title"],
+            "strategy": dict(_SIDEBAR_STRATEGY_CONFIG["strategy"]),
+        }
 
     @override
     async def async_json(self, force: bool) -> json_fragment:
-        """Return JSON-serialized Lovelace configuration fragment."""
+        """Return JSON-serialized Lovelace strategy envelope fragment."""
 
         del force
-        return cached_json_fragment(build_dashboard_config(self.hass))
+        return cached_json_fragment(_SIDEBAR_STRATEGY_CONFIG)
 
     @callback
     def notify_updated(self) -> None:
@@ -142,6 +154,51 @@ async def async_register_static_assets(hass: HomeAssistant) -> None:
         hass.data[_EXTRA_JS_REGISTERED_KEY] = True
 
 
+def register_entity_registry_sync(hass: HomeAssistant) -> None:
+    """Refresh the sidebar dashboard when a Meltem entity is enabled, disabled, or renamed."""
+
+    pending = False
+    pending_entry_ids: set[str | None] = set()
+
+    @callback
+    def _flush_er_sync() -> None:
+        nonlocal pending
+        pending = False
+        entry_ids = set(pending_entry_ids)
+        pending_entry_ids.clear()
+        lovelace_data = hass.data.get(LOVELACE_DATA)
+        if lovelace_data is not None:
+            current = lovelace_data.dashboards.get(DASHBOARD_URL_PATH)
+            if isinstance(current, MeltemLovelaceDashboard):
+                current.notify_updated()
+        scoped_entry = next(iter(entry_ids)) if len(entry_ids) == 1 else None
+        async_notify_frontend_update(hass, entry_id=scoped_entry, topic="config")
+
+    @callback
+    def _on_entity_registry_updated(
+        event: Event[er.EventEntityRegistryUpdatedData],
+    ) -> None:
+        nonlocal pending
+        data = event.data
+        if data.get("action") != "update":
+            return
+        changes = data.get("changes")
+        if not isinstance(changes, dict) or not (set(changes) & _ER_SYNC_FIELDS):
+            return
+        entity_id = data.get("entity_id")
+        if not isinstance(entity_id, str):
+            return
+        reg_entry = er.async_get(hass).async_get(entity_id)
+        if reg_entry is None or reg_entry.platform != DOMAIN:
+            return
+        pending_entry_ids.add(reg_entry.config_entry_id)
+        if not pending:
+            pending = True
+            hass.loop.call_soon(_flush_er_sync)
+
+    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_entity_registry_updated)
+
+
 async def async_sync_sidebar_dashboard(
     hass: HomeAssistant,
     *,
@@ -182,6 +239,10 @@ async def async_sync_sidebar_dashboard(
         for entry in candidate_entries
     )
 
+    reloading_unloaded = any(
+        entry.entry_id == unloading_entry_id and entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+        for entry in candidate_entries
+    )
     has_loaded_candidate = any(
         entry.entry_id != unloading_entry_id and getattr(entry, "runtime_data", None) is not None
         for entry in candidate_entries
@@ -201,7 +262,8 @@ async def async_sync_sidebar_dashboard(
             if existing.config is not None and existing.config.get("title") != sidebar_title:
                 existing.config["title"] = sidebar_title
                 needs_panel_register = True
-            if has_loaded_candidate:
+            # Suppress mid-unload broadcasts during config-entry reloads to prevent empty flashes.
+            if has_loaded_candidate and not reloading_unloaded:
 
                 @callback
                 def _notify_if_still_registered() -> None:

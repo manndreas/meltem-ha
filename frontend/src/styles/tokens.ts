@@ -40,8 +40,11 @@ export const MV_TOKENS = css`
     );
     --mv-hover-bg: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, transparent);
     --mv-focus-ring: 2px solid var(--primary-color, #03a9f4);
-    /* WCAG 2.1 AA warning icon/accent token: darkens amber on light cards, brightens on dark cards. */
+    /* WCAG 2.1 AA accent & muted tokens: darken bright HA accents on light cards, brighten on dark cards. */
     --mv-warn-accent: color-mix(in srgb, var(--warning-color, #ffa600) 64%, var(--primary-text-color));
+    --mv-primary-accent: color-mix(in srgb, var(--primary-color, #03a9f4) 68%, var(--primary-text-color));
+    --mv-primary-ink: color-mix(in srgb, var(--primary-color, #03a9f4) 60%, var(--primary-text-color));
+    --mv-subtle-muted: color-mix(in srgb, var(--secondary-text-color) 70%, var(--primary-text-color));
 
     /* Meltem semantic air-stream & HVAC accents */
     --mv-supply-color: var(--info-color, #0288d1);
@@ -265,7 +268,7 @@ export const MV_CARD_CHROME_STYLES = css`
     --mdc-icon-size: 12px;
     line-height: 1;
     color: var(--secondary-text-color);
-    opacity: 0.55;
+    opacity: 0.78;
     flex-shrink: 0;
     transition: opacity 0.15s ease, color 0.15s ease;
   }
@@ -307,7 +310,7 @@ export const MV_CARD_CHROME_STYLES = css`
     width: 20px;
     height: 20px;
     --mdc-icon-size: 20px;
-    color: var(--primary-color, #03a9f4);
+    color: var(--mv-primary-accent);
     line-height: 1;
     flex-shrink: 0;
   }
@@ -501,7 +504,7 @@ export const MV_BUTTON_STYLES = css`
   }
 
   .mv-btn-tonal ha-icon {
-    color: var(--primary-color, #03a9f4);
+    color: var(--mv-primary-accent);
   }
 
   .mv-btn-tonal:hover:not(:disabled) {
@@ -736,7 +739,7 @@ export const MV_CHIP_STYLES = css`
 
   .mv-chip.is-muted {
     font-weight: 500;
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
   }
 
   .mv-chip-truncate {
