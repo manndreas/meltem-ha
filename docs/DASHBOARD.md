@@ -362,60 +362,60 @@ to open it full-size, or use the **Light / Dark** links for a specific theme.
 
 ### Overview (`meltem-house-control-card` & `meltem-room-card`)
 
-Full size: [Light](./images/screenshots/dashboard-overview-light.png) · [Dark](./images/screenshots/dashboard-overview-dark.png)
+Full size: [Light](./images/screenshots/dashboard-overview-light.webp) · [Dark](./images/screenshots/dashboard-overview-dark.webp)
 
-<a href="./images/screenshots/dashboard-overview-dark.png">
+<a href="./images/screenshots/dashboard-overview-dark.webp">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-overview-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-overview-light.png">
-    <img alt="Meltem built-in sidebar dashboard overview showing whole-house cockpit and room cards" src="./images/screenshots/dashboard-overview-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-overview-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-overview-light.webp">
+    <img alt="Meltem built-in sidebar dashboard overview showing whole-house cockpit and room cards" src="./images/screenshots/dashboard-overview-dark.webp">
   </picture>
 </a>
 
 ### Room detail (`meltem-room-card`, `meltem-unit-settings-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card`)
 
-Full size: [Light](./images/screenshots/dashboard-room-light.png) · [Dark](./images/screenshots/dashboard-room-dark.png)
+Full size: [Light](./images/screenshots/dashboard-room-light.webp) · [Dark](./images/screenshots/dashboard-room-dark.webp)
 
-<a href="./images/screenshots/dashboard-room-dark.png">
+<a href="./images/screenshots/dashboard-room-dark.webp">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-room-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-room-light.png">
-    <img alt="Meltem room detail subview showing full room card, humidity and CO2 control curves, heat recovery schematic, and history chart" src="./images/screenshots/dashboard-room-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-room-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-room-light.webp">
+    <img alt="Meltem room detail subview showing full room card, humidity and CO2 control curves, heat recovery schematic, and history chart" src="./images/screenshots/dashboard-room-dark.webp">
   </picture>
 </a>
 
 ### Cross-ventilation Studio (`meltem-cross-ventilation-card` & `meltem-climate-chart-card`)
 
-Full size: [Light](./images/screenshots/dashboard-cross-vent-light.png) · [Dark](./images/screenshots/dashboard-cross-vent-dark.png)
+Full size: [Light](./images/screenshots/dashboard-cross-vent-light.webp) · [Dark](./images/screenshots/dashboard-cross-vent-dark.webp)
 
-<a href="./images/screenshots/dashboard-cross-vent-dark.png">
+<a href="./images/screenshots/dashboard-cross-vent-dark.webp">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-cross-vent-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-cross-vent-light.png">
-    <img alt="Meltem Cross-ventilation Studio showing room role assignment, balanced distribution preview, and whole-house airflow trend" src="./images/screenshots/dashboard-cross-vent-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-cross-vent-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-cross-vent-light.webp">
+    <img alt="Meltem Cross-ventilation Studio showing room role assignment, balanced distribution preview, and whole-house airflow trend" src="./images/screenshots/dashboard-cross-vent-dark.webp">
   </picture>
 </a>
 
 ### Climate & HRV (`meltem-climate-chart-card` & `meltem-heat-recovery-card`)
 
-Full size: [Light](./images/screenshots/dashboard-climate-light.png) · [Dark](./images/screenshots/dashboard-climate-dark.png)
+Full size: [Light](./images/screenshots/dashboard-climate-light.webp) · [Dark](./images/screenshots/dashboard-climate-dark.webp)
 
-<a href="./images/screenshots/dashboard-climate-dark.png">
+<a href="./images/screenshots/dashboard-climate-dark.webp">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-climate-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-climate-light.png">
-    <img alt="Meltem Climate and HRV tab showing 24-hour temperature recovery chart and per-room heat exchanger schematics" src="./images/screenshots/dashboard-climate-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-climate-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-climate-light.webp">
+    <img alt="Meltem Climate and HRV tab showing 24-hour temperature recovery chart and per-room heat exchanger schematics" src="./images/screenshots/dashboard-climate-dark.webp">
   </picture>
 </a>
 
 ### Maintenance & System (`meltem-health-maintenance-card`)
 
-Full size: [Light](./images/screenshots/dashboard-maintenance-light.png) · [Dark](./images/screenshots/dashboard-maintenance-dark.png)
+Full size: [Light](./images/screenshots/dashboard-maintenance-light.webp) · [Dark](./images/screenshots/dashboard-maintenance-dark.webp)
 
-<a href="./images/screenshots/dashboard-maintenance-dark.png">
+<a href="./images/screenshots/dashboard-maintenance-dark.webp">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-maintenance-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-maintenance-light.png">
-    <img alt="Meltem Maintenance and System tab showing gateway telemetry, filter countdown bars, and expandable per-unit read-group health" src="./images/screenshots/dashboard-maintenance-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-maintenance-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-maintenance-light.webp">
+    <img alt="Meltem Maintenance and System tab showing gateway telemetry, filter countdown bars, and expandable per-unit read-group health" src="./images/screenshots/dashboard-maintenance-dark.webp">
   </picture>
 </a>
