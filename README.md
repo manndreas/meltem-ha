@@ -185,15 +185,15 @@ Explore the full guides: [Control behavior & actions](./docs/CONTROLS.md) · [Au
 
 Choose the profile matching the series and sensor suffix (`-F`, `-FC`, or `O/VOC-AUL`) on the unit's type plate. Operating variants (`T` touch sensor, `M` Modbus, `Z-T`, `P` plate heat exchanger, or `E` enthalpy heat exchanger) do not need separate profiles:
 
-| Series | Type plate examples | Profile | Optional sensors | Max flow |
-| --- | --- | --- | --- | --- |
-| `M-WRG-S` | `M-WRG-S`, `M-WRG-S M`, `M-WRG-S/Z-T` | `M-WRG-S` | — | `97 m³/h` |
-| `M-WRG-S` | `M-WRG-S M-F`, `M-WRG-S/Z-T-F` | `M-WRG-S (-F)` | Humidity | `97 m³/h` |
-| `M-WRG-S` | `M-WRG-S M-FC`, `M-WRG-S/Z-T-FC` | `M-WRG-S (-FC)` | Humidity, CO₂ | `97 m³/h` |
-| `M-WRG-II` | `M-WRG-II P`, `M-WRG-II E-T` | `M-WRG-II` | — | `100 m³/h` |
-| `M-WRG-II` | `M-WRG-II P-F`, `M-WRG-II E-T-F` | `M-WRG-II (-F)` | Humidity | `100 m³/h` |
-| `M-WRG-II` | `M-WRG-II P-FC`, `M-WRG-II E-T-FC` | `M-WRG-II (-FC)` | Humidity, CO₂ | `100 m³/h` |
-| `M-WRG-II` | `M-WRG-II` with `O/VOC-AUL` option | `M-WRG-II (O/VOC-AUL)` | Humidity, CO₂, VOC | `100 m³/h` |
+| Series | Type plate examples | Profile | Optional sensors |
+| --- | --- | --- | --- |
+| `M-WRG-S` | `M-WRG-S`, `M-WRG-S M`, `M-WRG-S/Z-T` | `M-WRG-S` | — |
+| `M-WRG-S` | `M-WRG-S M-F`, `M-WRG-S/Z-T-F` | `M-WRG-S (-F)` | Humidity |
+| `M-WRG-S` | `M-WRG-S M-FC`, `M-WRG-S/Z-T-FC` | `M-WRG-S (-FC)` | Humidity, CO₂ |
+| `M-WRG-II` | `M-WRG-II P`, `M-WRG-II E-T` | `M-WRG-II` | — |
+| `M-WRG-II` | `M-WRG-II P-F`, `M-WRG-II E-T-F` | `M-WRG-II (-F)` | Humidity |
+| `M-WRG-II` | `M-WRG-II P-FC`, `M-WRG-II E-T-FC` | `M-WRG-II (-FC)` | Humidity, CO₂ |
+| `M-WRG-II` | `M-WRG-II` with `O/VOC-AUL` option | `M-WRG-II (O/VOC-AUL)` | Humidity, CO₂, VOC |
 
 > [!NOTE]
 > **Manual profile selection & hardware testing status:**
