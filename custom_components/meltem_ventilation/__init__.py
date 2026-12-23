@@ -307,7 +307,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_on_change))
     await async_sync_sidebar_dashboard(hass)
-    async_notify_frontend_update(hass, entry_id=entry.entry_id, topic="config")
+    # Broadcast globally so all open cards pick up gateway/sidebar changes immediately.
+    async_notify_frontend_update(hass, topic="config")
     entry.async_create_background_task(
         hass,
         _async_initial_refresh_and_gateway_mac(hass, entry, entry.runtime_data.coordinator),
@@ -341,7 +342,7 @@ async def _async_reload_on_change(hass: HomeAssistant, entry: MeltemIntegrationC
         return
     if _setup_snapshot(entry) == runtime_data.setup_snapshot:
         await async_sync_sidebar_dashboard(hass)
-        async_notify_frontend_update(hass, entry_id=entry.entry_id, topic="config")
+        async_notify_frontend_update(hass, topic="config")
         return
     runtime_data.reload_scheduled = True
     hass.config_entries.async_schedule_reload(entry.entry_id)
@@ -360,7 +361,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: MeltemIntegrationConfig
             # the modbus integration closes the link once the entry releases it.
             runtime_data.coordinator.client.shutdown()
         await async_sync_sidebar_dashboard(hass, unloading_entry_id=entry.entry_id)
-        async_notify_frontend_update(hass, entry_id=entry.entry_id, topic="config")
+        async_notify_frontend_update(hass, topic="config")
 
     return unload_ok
 
@@ -370,3 +371,4 @@ async def async_remove_entry(hass: HomeAssistant, entry: MeltemIntegrationConfig
 
     await CumulativeDiagnostics.async_remove(hass, entry.entry_id)
     await async_sync_sidebar_dashboard(hass, removing_entry_id=entry.entry_id)
+    async_notify_frontend_update(hass, topic="config")

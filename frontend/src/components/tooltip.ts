@@ -41,7 +41,11 @@ export class MeltemTooltip extends LitElement {
       border-radius: 999px;
       border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.42));
       background: var(--secondary-background-color, rgba(127, 127, 127, 0.14));
-      color: var(--secondary-text-color, #666);
+      color: color-mix(
+        in srgb,
+        var(--secondary-text-color, #666) 70%,
+        var(--primary-text-color, #1c1c1c)
+      );
       font-family: inherit;
       font-size: var(--mv-tip-font-size, 12px);
       font-weight: 700;

@@ -125,7 +125,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-kpi-head.is-balance ha-icon {
-    color: var(--primary-color, #03a9f4);
+    color: var(--mv-primary-accent);
   }
 
   .mv-kpi-sub {
@@ -180,7 +180,7 @@ export const HOUSE_CARD_STYLES = css`
   .mv-incomplete-wrap {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 8px;
   }
 
   .mv-thermal-row {
@@ -243,7 +243,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-house-cv-link ha-icon:first-child {
-    color: var(--primary-color, #03a9f4);
+    color: var(--mv-primary-accent);
   }
 
   .mv-house-cv-link:hover {
@@ -278,7 +278,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-house-presets-seg .mv-seg-btn.is-active ha-icon {
-    color: var(--primary-color, #03a9f4);
+    color: var(--mv-primary-accent);
   }
 
   .mv-preset-btn:not(.mv-seg-btn) {
@@ -294,7 +294,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-preset-btn:not(.mv-seg-btn).is-active ha-icon {
-    color: var(--primary-color, #03a9f4);
+    color: var(--mv-primary-accent);
   }
 
   .mv-disclosure-chevron {

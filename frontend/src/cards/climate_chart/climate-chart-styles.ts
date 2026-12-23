@@ -358,8 +358,9 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-dot-marker {
     position: absolute;
-    width: 9px;
-    height: 9px;
+    box-sizing: border-box;
+    width: 11px;
+    height: 11px;
     border-radius: 50%;
     border: 2px solid var(--mv-surface-card);
     box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
@@ -377,8 +378,8 @@ export const CLIMATE_CHART_STYLES = css`
     gap: 3px;
     box-sizing: border-box;
     pointer-events: none;
-    min-width: min(146px, calc(100% - 8px));
-    max-width: min(220px, calc(100% - 8px));
+    min-width: min(146px, calc(100% - 16px));
+    max-width: min(204px, calc(100% - 16px));
     padding: 8px 10px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);

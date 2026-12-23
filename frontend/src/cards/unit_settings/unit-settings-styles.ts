@@ -134,7 +134,7 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-field {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 7px;
     min-width: 0;
     padding: 8px 9px;
     border-radius: var(--mv-radius-m);
@@ -157,7 +157,7 @@ export const UNIT_SETTINGS_STYLES = css`
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
+    gap: 8px;
     min-width: 0;
   }
 

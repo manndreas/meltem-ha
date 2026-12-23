@@ -298,6 +298,10 @@ export class MeltemClimateChartCard extends LitElement {
         }
       }, HISTORY_REFRESH_MS);
     }
+    // Resume any history fetch that was cancelled while detached (no-ops when already settled).
+    if (this._ctrl.data?.found) {
+      void this._fetchSeries(false);
+    }
   }
 
   override disconnectedCallback(): void {

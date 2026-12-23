@@ -4,10 +4,13 @@
 
 Once the integration is configured, Home Assistant automatically adds a live
 **Meltem** (`mdi:air-filter`) dashboard (`/meltem-ventilation`) to your sidebar
-— with no manual YAML or external HACS frontend resources required. You can show
-or hide it at any time under **Settings** → **Devices & services** → **Meltem
-Modbus** → **Configure** → **Dashboard settings** (without reloading your Modbus
-link).
+— with no manual YAML or external HACS frontend resources required. The sidebar
+dashboard renders through `custom:meltem-ventilation` so every connected browser
+automatically sees tabs, headings, and cards in its own Home Assistant profile
+language, and it refreshes live whenever Meltem entities are enabled, disabled,
+or renamed. You can show or hide it at any time under **Settings** → **Devices
+& services** → **Meltem Modbus** → **Configure** → **Dashboard settings**
+(without reloading your Modbus link).
 
 The dashboard adapts automatically to your configured units and profiles:
 

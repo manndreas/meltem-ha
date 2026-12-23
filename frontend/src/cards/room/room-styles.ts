@@ -177,7 +177,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-power-btn.is-on ha-icon {
-    color: var(--primary-color, #03a9f4);
+    color: var(--mv-primary-accent);
   }
 
   .mv-override-hint {

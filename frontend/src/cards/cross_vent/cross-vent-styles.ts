@@ -259,7 +259,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   .mv-cv-balance-wrap {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
     max-width: 100%;
   }

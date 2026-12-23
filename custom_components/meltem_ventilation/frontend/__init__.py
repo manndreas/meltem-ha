@@ -21,6 +21,7 @@ from .panel import (
     MeltemLovelaceDashboard,
     async_register_static_assets,
     async_sync_sidebar_dashboard,
+    register_entity_registry_sync,
 )
 from .subscriptions import async_notify_frontend_update
 from .widgets import (
@@ -47,10 +48,12 @@ __all__ = [
     "build_section_config",
     "build_unit_settings_response",
     "build_view_config",
+    "register_entity_registry_sync",
 ]
 
 _WS_REGISTERED_KEY = "meltem_ventilation_frontend_ws_registered"
 _LIFECYCLE_LISTENER_KEY = "meltem_ventilation_frontend_lifecycle_listener"
+_ER_SYNC_REGISTERED_KEY = "meltem_ventilation_frontend_er_sync_registered"
 _UNLOADED_SYNC_STATES = frozenset(
     {
         ConfigEntryState.NOT_LOADED,
@@ -79,5 +82,9 @@ async def async_setup_frontend(hass: HomeAssistant) -> None:
 
         async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _on_config_entry_changed)
         hass.data[_LIFECYCLE_LISTENER_KEY] = True
+
+    if not hass.data.get(_ER_SYNC_REGISTERED_KEY):
+        register_entity_registry_sync(hass)
+        hass.data[_ER_SYNC_REGISTERED_KEY] = True
 
     await async_register_static_assets(hass)
