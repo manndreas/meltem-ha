@@ -5,8 +5,45 @@
 import { css } from "lit";
 
 export const CLIMATE_CHART_STYLES = css`
+  :host {
+    /* Contrast-safe chart series strokes derived from MV_TOKENS (>= 3:1 in Light & Dark) */
+    --mc-color-supply: var(--mv-supply-color, #0288d1);
+    --mc-color-extract: color-mix(
+      in srgb,
+      var(--mv-extract-color, #f57c00) 80%,
+      var(--primary-text-color, #1f2933)
+    );
+    --mc-color-outdoor: color-mix(
+      in srgb,
+      var(--mv-outdoor-color, #26a69a) 82%,
+      var(--primary-text-color, #1f2933)
+    );
+    --mc-color-exhaust: color-mix(
+      in srgb,
+      var(--mv-exhaust-color, #78909c) 82%,
+      var(--primary-text-color, #1f2933)
+    );
+    --mc-color-recovery: color-mix(
+      in srgb,
+      var(--mv-recovery-color, #10b981) 76%,
+      var(--primary-text-color, #1f2933)
+    );
+    --mc-color-co2: var(--mv-co2-color, #8b5cf6);
+    --mc-color-threshold: color-mix(
+      in srgb,
+      var(--warning-color, #f59e0b) 74%,
+      var(--primary-text-color, #1f2933)
+    );
+  }
+
   ha-card {
     overflow-anchor: none;
+  }
+
+  .mc-tabpanel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-stack-gap, 12px);
   }
 
   .mc-header-right {
@@ -335,8 +372,9 @@ export const CLIMATE_CHART_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 3px;
+    box-sizing: border-box;
     pointer-events: none;
-    min-width: 146px;
+    min-width: min(146px, calc(100% - 8px));
     max-width: min(220px, calc(100% - 8px));
     padding: 8px 10px;
     border-radius: var(--mv-radius-s);
@@ -439,8 +477,8 @@ export const CLIMATE_CHART_STYLES = css`
     width: 12px;
     height: 10px;
     border-radius: 3px;
-    background: rgba(16, 185, 129, 0.22);
-    border: 1px solid rgba(16, 185, 129, 0.6);
+    background: color-mix(in srgb, var(--mv-recovery-color, #10b981) 22%, transparent);
+    border: 1px solid color-mix(in srgb, var(--mc-color-recovery) 68%, transparent);
     flex-shrink: 0;
   }
 
@@ -448,8 +486,8 @@ export const CLIMATE_CHART_STYLES = css`
     width: 12px;
     height: 10px;
     border-radius: 3px;
-    background: color-mix(in srgb, var(--mc-accent, #0288d1) 22%, transparent);
-    border: 1px solid color-mix(in srgb, var(--mc-accent, #0288d1) 55%, transparent);
+    background: color-mix(in srgb, var(--mc-minmax-color, var(--mc-accent, var(--mv-supply-color, #0288d1))) 22%, transparent);
+    border: 1px solid color-mix(in srgb, var(--mc-minmax-color, var(--mc-accent, var(--mv-supply-color, #0288d1))) 58%, transparent);
     flex-shrink: 0;
   }
 
@@ -479,8 +517,20 @@ export const CLIMATE_CHART_STYLES = css`
     height: 48px;
   }
 
+  .mc-skel-stage {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 232px;
+  }
+
   .mc-skel-plot {
-    height: 168px;
+    height: 196px;
+  }
+
+  .mc-skel-legend {
+    height: 24px;
+    width: 65%;
   }
 
   @container (max-width: 460px) {
@@ -494,6 +544,12 @@ export const CLIMATE_CHART_STYLES = css`
     }
     .mc-unit-select {
       max-width: 100%;
+    }
+  }
+
+  @container (max-width: 340px) {
+    .mc-x-lbl.is-quarter {
+      display: none;
     }
   }
 

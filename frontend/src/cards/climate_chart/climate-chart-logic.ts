@@ -84,6 +84,12 @@ const _TOOLTIP_7D_OPTS: Intl.DateTimeFormatOptions = {
   hour: "2-digit",
   minute: "2-digit",
 };
+const _TOOLTIP_CROSS_DAY_OPTS: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+};
 const _TOOLTIP_TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
 
 export const RANGE_HOURS: Readonly<Record<MeltemChartRange, number>> = {
@@ -93,11 +99,11 @@ export const RANGE_HOURS: Readonly<Record<MeltemChartRange, number>> = {
 };
 
 export const METRIC_COLORS: Readonly<Record<MeltemChartMetric, string>> = {
-  airflow: "#0288d1",
-  temp: "#f57c00",
-  co2: "#8b5cf6",
-  humidity: "#0288d1",
-  hrv: "#10b981",
+  airflow: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
+  temp: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
+  co2: "var(--mc-color-co2, var(--mv-co2-color, #8b5cf6))",
+  humidity: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
+  hrv: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
 };
 
 export const METRIC_ICONS: Readonly<Record<MeltemChartMetric, string>> = {
@@ -115,36 +121,59 @@ export const METRIC_SERIES_DEFS: Readonly<
     {
       key: "supply_air_flow",
       labelKey: "series_supply_flow",
-      color: "#0288d1",
+      color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
       strokeWidth: 2.6,
       areaFill: true,
     },
     {
       key: "extract_air_flow",
       labelKey: "series_extract_flow",
-      color: "#f57c00",
+      color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
       dash: "6 4",
       strokeWidth: 2.2,
     },
   ],
   temp: [
-    { key: "extract_air_temperature", labelKey: "series_room_temp", color: "#f57c00" },
-    { key: "supply_air_temperature", labelKey: "series_supply_temp", color: "#0288d1" },
-    { key: "outdoor_air_temperature", labelKey: "series_outdoor_temp", color: "#26a69a" },
+    {
+      key: "extract_air_temperature",
+      labelKey: "series_room_temp",
+      color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
+    },
+    {
+      key: "supply_air_temperature",
+      labelKey: "series_supply_temp",
+      color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
+    },
+    {
+      key: "outdoor_air_temperature",
+      labelKey: "series_outdoor_temp",
+      color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
+    },
     {
       key: "exhaust_temperature",
       labelKey: "series_exhaust_temp",
-      color: "color-mix(in srgb, var(--secondary-text-color, #607d8b) 82%, #90a4ae)",
+      color: "var(--mc-color-exhaust, var(--mv-exhaust-color, #78909c))",
       dash: "4 3",
     },
   ],
-  co2: [{ key: "co2_extract_air", labelKey: "series_co2", color: "#8b5cf6", areaFill: true }],
+  co2: [
+    {
+      key: "co2_extract_air",
+      labelKey: "series_co2",
+      color: "var(--mc-color-co2, var(--mv-co2-color, #8b5cf6))",
+      areaFill: true,
+    },
+  ],
   humidity: [
-    { key: "humidity_extract_air", labelKey: "series_humidity_room", color: "#0288d1" },
+    {
+      key: "humidity_extract_air",
+      labelKey: "series_humidity_room",
+      color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
+    },
     {
       key: "humidity_supply_air",
       labelKey: "series_humidity_supply",
-      color: "#26a69a",
+      color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
       dash: "4 3",
     },
   ],
@@ -152,7 +181,7 @@ export const METRIC_SERIES_DEFS: Readonly<
     {
       key: "heat_recovery_efficiency",
       labelKey: "series_hrv",
-      color: "#10b981",
+      color: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
       areaFill: true,
     },
   ],
@@ -999,8 +1028,34 @@ export function formatAxisTime(tsMs: number, range: MeltemChartRange, lang: stri
   return formatDateTime(tsMs, range === "7d" ? _AXIS_7D_DATE_OPTS : _AXIS_TIME_OPTS, lang);
 }
 
-export function formatTooltipTime(tsMs: number, range: MeltemChartRange, lang: string): string {
-  return formatDateTime(tsMs, range === "7d" ? _TOOLTIP_7D_OPTS : _TOOLTIP_TIME_OPTS, lang);
+function _isDifferentCalendarDay(tsMs: number, referenceMs: number): boolean {
+  const a = new Date(tsMs);
+  const b = new Date(referenceMs);
+  return (
+    a.getFullYear() !== b.getFullYear() ||
+    a.getMonth() !== b.getMonth() ||
+    a.getDate() !== b.getDate()
+  );
+}
+
+export function formatTooltipTime(
+  tsMs: number,
+  range: MeltemChartRange,
+  lang: string,
+  referenceEndMs?: number,
+): string {
+  if (range === "7d") {
+    return formatDateTime(tsMs, _TOOLTIP_7D_OPTS, lang);
+  }
+  if (
+    referenceEndMs !== undefined &&
+    Number.isFinite(referenceEndMs) &&
+    Number.isFinite(tsMs) &&
+    _isDifferentCalendarDay(tsMs, referenceEndMs)
+  ) {
+    return formatDateTime(tsMs, _TOOLTIP_CROSS_DAY_OPTS, lang);
+  }
+  return formatDateTime(tsMs, _TOOLTIP_TIME_OPTS, lang);
 }
 
 export function mergeAnchorTimeline(

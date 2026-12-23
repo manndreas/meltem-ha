@@ -130,6 +130,25 @@
 
 ### Fixed
 
+- **Climate chart card mobile touch scrubbing, accessibility, contrast, and layout polish:**
+  Preserved touch-pinned crosshairs across `pointerleave` on mobile screens
+  with second-tap and outside-tap dismissal, and dynamically clamped
+  `.mc-tooltip` strictly within plot bounds so scrubbing never overflows at
+  `360 px` or covers the Y-axis; completed WAI-ARIA `tablist`/`tab`/`tabpanel`
+  semantics with roving `tabindex` and RTL-aware arrow/Home/End keyboard
+  navigation, replaced `role="img"` on the keyboard-operable plot with
+  `role="application"` and localized `aria-roledescription`, added contextual
+  `aria-label`s for the range switcher and legend tooltips, enriched plot
+  `aria-label` with target name and observed bounds, and gated `.mc-sr-live`
+  (`aria-atomic="true"`, including balance/`ΔT`/`7d` min–max details) to
+  keyboard and touch scrubbing; eliminated tab-switch layout shift by keeping
+  the previous metric rendered dimmed under `.is-stale` while loading and
+  switched all chart colors and fills to contrast-safe `MV_TOKENS`-derived
+  variables (`>= 3:1` in Light and Dark themes); added cross-day date labels
+  for `24h` tooltips, whole-house unavailable wording, recovery unit-selector
+  headers on `unit_not_found`, non-duplicate threshold labels, narrow-card
+  (`<= 340 px`) quarter X-axis label hiding, series-matched plain-unit `7d`
+  min–max fills, and `cardMeta(...).cardSize` delegation.
 - **Climate chart card lifecycle, outage gaps, units, and scrubbing performance:**
   Fixed a reconnect bug where disconnecting `custom:meltem-climate-chart-card`
   during an in-flight history fetch left the chart permanently stuck empty;
