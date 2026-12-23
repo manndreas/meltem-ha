@@ -130,6 +130,23 @@
 
 ### Fixed
 
+- **Frontend shared accessibility, tokens, formatters, and editor defaults:**
+  Fixed the invisible keyboard focus ring on `<mv-airflow-slider>` (invalid
+  `outline: 2px solid var(--mv-focus-ring)` syntax), sanitized slider bounds and
+  added RTL tick/marker alignment, `softMax === min` support, cancelable commits,
+  and Shadow-DOM `aria-describedby` support; hardened `<mv-tooltip>` to dismiss
+  pinned popovers on keyboard `Tab` navigation and re-clamp on viewport resize;
+  added `--mv-co2-color`, fixed WCAG AA hover contrast on secondary/retry/icon/
+  tooltip buttons, fixed `.mv-select` RTL chevron positioning, added wrapping
+  and `prefers-reduced-motion` guards in `tokens.ts`, and elevated cards with
+  open tooltips on iOS Safari; optimized `WidgetDataController` to avoid
+  `JSON.stringify()` allocations on every HA state tick and removed redundant
+  double `requestUpdate()` calls; added shared locale-aware integer, signed
+  decimal, and cached date formatters; centralized `CardTone`, `ChipTone`,
+  `DEFAULT_BALANCED_RETURN_AIRFLOW`, and Lit chrome helpers; localized lazy
+  card chunk error fallbacks with `:focus-visible` styling and split maintenance
+  `getCardSize()`; and aligned visual editor defaults and HA-language detection
+  in `meta.ts`.
 - **Frontend WebSocket security and payload contracts:** Hardened WebSocket
   admin checks to fail closed when connection user metadata is missing, gated
   the unit settings `device_url`, raw setting write errors, and cumulative

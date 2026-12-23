@@ -46,6 +46,7 @@ Every Lit card MUST include `MV_TOKENS` as the first entry in
 | `--mv-recovery-color` | `var(--success-color, #10b981)` | Heat recovery / optimal range |
 | `--mv-intensive-color` | `#ef6c00` | Intensive ventilation override |
 | `--mv-frost-color` | `#29b6f6` | Frost protection active |
+| `--mv-co2-color` | `#8b5cf6` | CO₂ curve / air-quality series accent |
 
 Use CSS logical properties (`inset-inline-start`, `border-inline-start`,
 `margin-inline-start`, `text-align: start`) for layout alignment.

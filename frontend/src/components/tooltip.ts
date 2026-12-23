@@ -60,7 +60,7 @@ export class MeltemTooltip extends LitElement {
     .mv-tip-btn:hover,
     .mv-tip-btn[aria-expanded="true"] {
       border-color: var(--primary-color, #03a9f4);
-      color: var(--primary-color, #03a9f4);
+      color: var(--primary-text-color);
       background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
     }
 
@@ -227,11 +227,20 @@ export class MeltemTooltip extends LitElement {
     }
   };
 
+  private readonly _onWindowResize = (): void => {
+    if (this._open) {
+      this._syncViewportShift();
+    }
+  };
+
   private _addGlobalListeners(): void {
     if (this._outsideListening || typeof document === "undefined") return;
     this._outsideListening = true;
     document.addEventListener("pointerdown", this._onDocPointerDown, true);
     document.addEventListener("keydown", this._onKeyDown, true);
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", this._onWindowResize, { passive: true });
+    }
   }
 
   private _removeGlobalListeners(): void {
@@ -239,6 +248,9 @@ export class MeltemTooltip extends LitElement {
     this._outsideListening = false;
     document.removeEventListener("pointerdown", this._onDocPointerDown, true);
     document.removeEventListener("keydown", this._onKeyDown, true);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("resize", this._onWindowResize);
+    }
   }
 
   private _openTip(): void {
@@ -275,8 +287,13 @@ export class MeltemTooltip extends LitElement {
     this._openTip();
   }
 
-  private _onBlur(): void {
+  private _onBlur(ev: FocusEvent): void {
     if (!this._pinned) {
+      this._close();
+      return;
+    }
+    const related = ev.relatedTarget as Node | null;
+    if (related && !this.contains(related) && !this.shadowRoot?.contains(related)) {
       this._close();
     }
   }
@@ -294,6 +311,8 @@ export class MeltemTooltip extends LitElement {
   private _onTriggerKeyDown(ev: KeyboardEvent): void {
     if (ev.key === "Enter" || ev.key === " ") {
       ev.stopPropagation();
+    } else if (ev.key === "Tab" && this._open) {
+      this._close();
     }
   }
 

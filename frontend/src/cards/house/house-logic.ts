@@ -5,7 +5,7 @@
 import type { CommonUiI18nKey, HouseCardI18nKey } from "../../generated/card_i18n.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
 import { formatAirflow } from "../../shared/format.ts";
-import type { CardTone, ChipTone } from "../room/room-logic.ts";
+import { type CardTone, type ChipTone, DEFAULT_BALANCED_RETURN_AIRFLOW } from "../shared.ts";
 
 export interface HouseCardConfig {
   type?: string;
@@ -40,7 +40,7 @@ export interface BalanceGaugeGeometry {
 export type HouseLabels = Readonly<Record<HouseCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
-export const DEFAULT_BALANCED_RETURN_AIRFLOW = 35;
+export { DEFAULT_BALANCED_RETURN_AIRFLOW };
 
 /** Return the localized preset button title for a whole-house preset or All Off. */
 export function housePresetLabel(id: HouseQuickPresetId | "off", labels: HouseLabels): string {

@@ -10,6 +10,30 @@ import { WsSubscriptionController } from "./ws_subscription.ts";
 
 const _DEFAULT_RETRY_COOLDOWN_MS = 30_000;
 
+/**
+ * Fast equality check for flat primitive WS param bags.
+ * Returns `false` when any value is a non-null object/array so callers fall
+ * back to `JSON.stringify` for deep stability.
+ */
+function _shallowPrimitiveParamsEqual(
+  prev: Record<string, unknown> | null,
+  next: Record<string, unknown>,
+): boolean {
+  if (!prev) return false;
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (let i = 0; i < prevKeys.length; i += 1) {
+    const key = prevKeys[i];
+    if (!Object.hasOwn(next, key)) return false;
+    const prevVal = prev[key];
+    const nextVal = next[key];
+    if (prevVal !== nextVal) return false;
+    if (typeof prevVal === "object" && prevVal !== null) return false;
+  }
+  return true;
+}
+
 export interface WidgetDataOptions<T> {
   subscribeType: string;
   fallbackType: string;
@@ -35,6 +59,7 @@ export class WidgetDataController<T> implements ReactiveController {
   private _clockOffsetMs = 0;
   private _lastWatchKey = "";
   private _lastSubKey = "";
+  private _lastParams: Record<string, unknown> | null = null;
   private _lastConnection: HassConnection | null = null;
   private _readyConn: HassConnection | null = null;
 
@@ -66,11 +91,11 @@ export class WidgetDataController<T> implements ReactiveController {
         this._retryAfterMs = 0;
         this._options.onData?.(payload, nowClient);
         this._lastWatchKey = this._options.getWatchKey();
-        this._host.requestUpdate();
       },
       onError: (err) => {
         this._loading = false;
-        this._error = extractHaErrorMessage(err);
+        const lang = this._hass?.locale?.language ?? this._hass?.language;
+        this._error = extractHaErrorMessage(err, undefined, lang);
         this._retryAfterMs =
           Date.now() + (this._options.retryCooldownMs ?? _DEFAULT_RETRY_COOLDOWN_MS);
         this._host.requestUpdate();
@@ -143,6 +168,7 @@ export class WidgetDataController<T> implements ReactiveController {
     this._hass = hass || null;
     if (!this._hass) {
       this._lastSubKey = "";
+      this._lastParams = null;
       this._lastConnection = null;
       this._detachReadyListener();
       this._loading = false;
@@ -154,8 +180,12 @@ export class WidgetDataController<T> implements ReactiveController {
     if (!this._data && !this._loading) {
       if (Date.now() < this._retryAfterMs) {
         const nextConn = this._hass.connection ?? null;
-        const nextKey = JSON.stringify(this._options.getParams());
-        if (nextConn === this._lastConnection && nextKey === this._lastSubKey) {
+        const nextParams = this._options.getParams();
+        if (
+          nextConn === this._lastConnection &&
+          (_shallowPrimitiveParamsEqual(this._lastParams, nextParams) ||
+            JSON.stringify(nextParams) === this._lastSubKey)
+        ) {
           return;
         }
         this._retryAfterMs = 0;
@@ -187,9 +217,14 @@ export class WidgetDataController<T> implements ReactiveController {
   sync(forceRefresh = false): boolean {
     if (!this._hass) return false;
     const params = this._options.getParams();
-    const key = JSON.stringify(params);
-    const keyChanged = key !== this._lastSubKey;
-    this._lastSubKey = key;
+    let key = this._lastSubKey;
+    let keyChanged = false;
+    if (!_shallowPrimitiveParamsEqual(this._lastParams, params)) {
+      key = JSON.stringify(params);
+      keyChanged = key !== this._lastSubKey;
+      this._lastSubKey = key;
+      this._lastParams = { ...params };
+    }
     this._lastConnection = this._hass.connection ?? null;
     const canFetch =
       typeof this._hass.connection?.subscribeMessage === "function" ||
@@ -213,11 +248,15 @@ export class WidgetDataController<T> implements ReactiveController {
     this._error = null;
     this._retryAfterMs = 0;
     this._lastSubKey = "";
+    this._lastParams = null;
     this._lastConnection = null;
     this._lastWatchKey = "";
     this._wsSub.sync(null, "", {});
+    const wasLoading = this._loading;
     this.sync(false);
-    this._host.requestUpdate();
+    if (wasLoading === this._loading) {
+      this._host.requestUpdate();
+    }
   };
 
   resetForConfig(

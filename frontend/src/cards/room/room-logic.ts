@@ -9,9 +9,9 @@
 import type { CommonUiI18nKey, RoomCardI18nKey } from "../../generated/card_i18n.ts";
 import type { RoomOverviewPayload, WriteStatusKind } from "../../generated/ws_types.ts";
 import { formatAirflow, formatDecimal } from "../../shared/format.ts";
+import type { CardTone, ChipTone } from "../shared.ts";
 
-export type CardTone = "green" | "blue" | "amber" | "red" | "grey";
-export type ChipTone = "neutral" | "ok" | "warn" | "error" | "info";
+export type { CardTone, ChipTone };
 
 export interface ModeBadgeInfo {
   label: string;

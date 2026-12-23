@@ -49,11 +49,13 @@ export const MV_TOKENS = css`
     --mv-recovery-color: var(--success-color, #10b981);
     --mv-intensive-color: #ef6c00;
     --mv-frost-color: #29b6f6;
+    --mv-co2-color: #8b5cf6;
   }
 
   /* Elevate active card above grid siblings so floating tooltips & menus never clip under neighbors. */
   :host(:hover),
-  :host(:focus-within) {
+  :host(:focus-within),
+  :host(:has(mv-tooltip[data-open])) {
     position: relative;
     z-index: 20;
   }
@@ -89,6 +91,11 @@ export const MV_SELECT_STYLES = css`
     transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
+  .mv-select:dir(rtl),
+  :host(:dir(rtl)) .mv-select {
+    background-position: left 11px center;
+  }
+
   .mv-select:hover:not(:disabled) {
     border-color: var(--primary-color, #03a9f4);
   }
@@ -96,6 +103,12 @@ export const MV_SELECT_STYLES = css`
   .mv-select:disabled {
     opacity: 0.55;
     cursor: not-allowed;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-select {
+      transition: none;
+    }
   }
 `;
 
@@ -139,6 +152,12 @@ export const MV_DIVIDER_LIST_STYLES = css`
     margin-inline: -8px;
     border-radius: var(--mv-radius-s, 6px);
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-divider-item {
+      transition: none;
+    }
+  }
 `;
 
 export const MV_ALERT_STYLES = css`
@@ -151,6 +170,7 @@ export const MV_ALERT_STYLES = css`
   .mv-alert-row {
     display: flex;
     align-items: flex-start;
+    flex-wrap: wrap;
     gap: 8px;
     padding: 8px 10px;
     border-radius: var(--mv-radius-s, 6px);
@@ -186,7 +206,7 @@ export const MV_ALERT_STYLES = css`
     flex-direction: column;
     gap: 2px;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 1 1 140px;
   }
 
   .mv-alert-row-title {
@@ -253,9 +273,12 @@ export const MV_CARD_CHROME_STYLES = css`
     line-height: var(--mv-lh-tight, 1.28);
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 7px;
     color: var(--primary-text-color);
     min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .mv-card-title ha-icon {
@@ -329,6 +352,8 @@ export const MV_CARD_CHROME_STYLES = css`
     align-items: center;
     gap: 7px;
     min-width: 0;
+    flex: 1 1 160px;
+    overflow-wrap: anywhere;
   }
 
   .mv-error-msg ha-icon {
@@ -353,12 +378,13 @@ export const MV_CARD_CHROME_STYLES = css`
     font-weight: 600;
     cursor: pointer;
     flex-shrink: 0;
-    transition: border-color 0.15s ease, color 0.15s ease;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
   .mv-retry-btn:hover {
     border-color: var(--primary-color, #03a9f4);
-    color: var(--primary-color, #03a9f4);
+    background: var(--mv-hover-bg);
+    color: var(--primary-text-color);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -458,7 +484,7 @@ export const MV_BUTTON_STYLES = css`
   .mv-btn-secondary:hover:not(:disabled) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
-    color: var(--primary-color, #03a9f4);
+    color: var(--primary-text-color);
   }
 
   .mv-icon-btn {
@@ -483,7 +509,7 @@ export const MV_BUTTON_STYLES = css`
   .mv-icon-btn:hover:not(:disabled) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
-    color: var(--primary-color, #03a9f4);
+    color: var(--primary-text-color);
   }
 
   .mv-btn-secondary.is-danger {

@@ -8,6 +8,12 @@ import type { HomeAssistant } from "../types.ts";
 
 export { isGermanLang };
 
+export type CardTone = "green" | "blue" | "amber" | "red" | "grey";
+export type ChipTone = "neutral" | "ok" | "warn" | "error" | "info";
+
+/** Default airflow (m³/h) restored when returning from cross-ventilation to balanced mode. */
+export const DEFAULT_BALANCED_RETURN_AIRFLOW = 35;
+
 export function resolveCardLang(
   hass: HomeAssistant | null | undefined,
   configLanguage?: string,

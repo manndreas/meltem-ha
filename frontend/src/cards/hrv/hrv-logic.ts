@@ -5,7 +5,7 @@
 import type { CommonUiI18nKey, HrvCardI18nKey } from "../../generated/card_i18n.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
 import { formatDecimal } from "../../shared/format.ts";
-import type { CardTone, ChipTone } from "../room/room-logic.ts";
+import type { CardTone, ChipTone } from "../shared.ts";
 
 export interface HrvCardConfig {
   type?: string;

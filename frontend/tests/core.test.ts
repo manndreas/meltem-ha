@@ -19,15 +19,19 @@ import {
   tCard,
   unrefTimer,
 } from "../src/cards/shared.ts";
-import { extractHaErrorMessage } from "../src/errors.ts";
+import { defaultErrorFallback, extractHaErrorMessage } from "../src/errors.ts";
 import { COMMON_UI_I18N } from "../src/generated/card_i18n.ts";
 import { defineElementOnce, registerCustomCard } from "../src/registry.ts";
 import {
   formatAirflow,
   formatCompactDecimal,
+  formatDateTime,
   formatDecimal,
+  formatInteger,
   formatPercent,
+  formatSignedDecimal,
   isGermanLang,
+  resolveIntlLocale,
 } from "../src/shared/format.ts";
 import {
   MeltemDashboardStrategy,
@@ -52,6 +56,9 @@ describe("errors", () => {
     circular.self = circular;
     expect(extractHaErrorMessage(circular, "Cycle")).toBe("Cycle");
     expect(extractHaErrorMessage(null, "Empty")).toBe("Empty");
+    expect(defaultErrorFallback("de-DE")).toBe("Unbekannter Fehler");
+    expect(defaultErrorFallback("en")).toBe("Unknown error");
+    expect(extractHaErrorMessage(null, undefined, "de")).toBe("Unbekannter Fehler");
   });
 });
 
@@ -59,12 +66,30 @@ describe("format & shared utilities", () => {
   it("formats numbers, percentages, and airflows by locale", () => {
     expect(isGermanLang("de-AT")).toBe(true);
     expect(isGermanLang("en-US")).toBe(false);
+    expect(resolveIntlLocale("de")).toBe("de-DE");
+    expect(resolveIntlLocale("de_AT")).toBe("de-AT");
+    expect(resolveIntlLocale("en")).toBe("en-GB");
+    expect(resolveIntlLocale("")).toBe("en-GB");
+    expect(resolveIntlLocale("en-US")).toBe("en-US");
     expect(formatDecimal(84.7, 1, "en")).toBe("84.7");
     expect(formatDecimal(84.7, 1, "de")).toBe("84,7");
+    expect(formatDecimal(-2.5, 1, "de")).toBe("−2,5");
+    expect(formatDecimal(-0.04, 1, "en")).toBe("0.0");
     expect(formatDecimal(Number.NaN, 1, "en")).toBe("—");
+    expect(formatSignedDecimal(15.1, 1, "de")).toBe("+15,1");
+    expect(formatSignedDecimal(-2.4, 1, "en")).toBe("−2.4");
+    expect(formatSignedDecimal(-0.04, 1, "de")).toBe("0,0");
+    expect(formatSignedDecimal(Number.NaN, 1, "en")).toBe("—");
     expect(formatCompactDecimal(21.0, 1, "de")).toBe("21");
     expect(formatCompactDecimal(21.5, 2, "de")).toBe("21,5");
+    expect(formatCompactDecimal(-2.5, 2, "de")).toBe("−2,5");
     expect(formatCompactDecimal(Number.POSITIVE_INFINITY, 1, "en")).toBe("—");
+    expect(formatInteger(12480, "de")).toBe("12.480");
+    expect(formatInteger(12480, "en")).toBe("12,480");
+    expect(formatInteger(-1200, "en")).toBe("−1,200");
+    expect(formatInteger(-0.2, "de")).toBe("0");
+    expect(formatInteger(null, "en")).toBe("—");
+    expect(formatInteger(1000, "invalid-locale-@@@")).toBe("1,000");
     expect(formatPercent(85.2, 1, "en")).toBe("85.2%");
     expect(formatPercent(85.2, 1, "de")).toBe("85,2 %");
     expect(formatPercent(Number.NaN, 1, "en")).toBe("—");
@@ -72,6 +97,13 @@ describe("format & shared utilities", () => {
     expect(formatAirflow(10, true)).toBe("+10 m³/h");
     expect(formatAirflow(-5, true)).toBe("−5 m³/h");
     expect(formatAirflow(null)).toBe("—");
+    const ts = Date.parse("2026-12-22T15:30:00Z");
+    expect(formatDateTime(ts, { hour: "2-digit", minute: "2-digit" }, "en")).toMatch(/\d{2}:\d{2}/);
+    expect(formatDateTime(new Date(ts), { hour: "2-digit", minute: "2-digit" }, "de")).toMatch(
+      /\d{2}:\d{2}/,
+    );
+    expect(formatDateTime(Number.NaN, { hour: "2-digit" }, "en")).toBe("—");
+    expect(formatDateTime(ts, { year: "numeric" }, "invalid-locale-@@@")).toContain("2026");
   });
 
   it("resolves card languages, i18n labels, navigation paths, and HA services", async () => {
@@ -279,27 +311,61 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     const chartCtor = customElements.get("meltem-climate-chart-card") as PickerCtor;
     const settingsCtor = customElements.get("meltem-unit-settings-card") as PickerCtor;
     const maintCtor = customElements.get("meltem-health-maintenance-card") as PickerCtor;
-    expect(roomCtor.getStubConfig().type).toBe("custom:meltem-room-card");
+    expect(roomCtor.getStubConfig()).toMatchObject({
+      type: "custom:meltem-room-card",
+      show_kpis: true,
+      show_profile_badge: true,
+    });
     expect(houseCtor.getStubConfig().type).toBe("custom:meltem-house-control-card");
     expect(cvCtor.getStubConfig().type).toBe("custom:meltem-cross-ventilation-card");
-    expect(hrvCtor.getStubConfig().type).toBe("custom:meltem-heat-recovery-card");
-    expect(chartCtor.getStubConfig().type).toBe("custom:meltem-climate-chart-card");
-    expect(settingsCtor.getStubConfig().type).toBe("custom:meltem-unit-settings-card");
-    expect(maintCtor.getStubConfig().type).toBe("custom:meltem-health-maintenance-card");
+    expect(hrvCtor.getStubConfig()).toMatchObject({
+      type: "custom:meltem-heat-recovery-card",
+      show_unit_badge: true,
+    });
+    expect(chartCtor.getStubConfig()).toMatchObject({
+      type: "custom:meltem-climate-chart-card",
+      show_profile_badge: true,
+    });
+    expect(settingsCtor.getStubConfig()).toMatchObject({
+      type: "custom:meltem-unit-settings-card",
+      show_profile_badge: true,
+    });
+    expect(maintCtor.getStubConfig()).toMatchObject({
+      type: "custom:meltem-health-maintenance-card",
+      sections: "all",
+    });
     document.documentElement.lang = "en";
     expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Card layout");
+    expect(roomCtor.getConfigForm().computeLabel({ name: "show_profile_badge" })).toContain(
+      "profile badge",
+    );
     expect(houseCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
       "Show card header",
     );
     expect(cvCtor.getConfigForm().computeLabel({ name: "default_airflow" })).toContain("m³/h");
     expect(hrvCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Unit key");
+    expect(hrvCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
+      "unit badge",
+    );
     expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Chart scope");
     expect(settingsCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Unit key");
     expect(
       maintCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
     ).toContain("cumulative");
+    // Home Assistant shell locale overrides document.documentElement.lang.
+    const haShell = document.createElement("home-assistant") as HTMLElement & {
+      hass?: { locale?: { language?: string } };
+    };
+    haShell.hass = { locale: { language: "de-DE" } };
+    document.body.appendChild(haShell);
+    expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Karten-Layout");
+    haShell.remove();
+
     document.documentElement.lang = "de";
     expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Karten-Layout");
+    expect(roomCtor.getConfigForm().computeLabel({ name: "show_profile_badge" })).toContain(
+      "Geräteprofil-Badge",
+    );
     expect(roomCtor.getConfigForm().computeLabel({ name: "unknown_key" })).toBe("unknown_key");
     expect(houseCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
       "Kartenkopf anzeigen",
@@ -310,6 +376,9 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(hrvCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
       "Kartenkopf anzeigen",
     );
+    expect(hrvCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
+      "Geräte-Badge",
+    );
     expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Diagramm-Bereich");
     expect(settingsCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
       "Kartenkopf anzeigen",
@@ -318,6 +387,18 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       maintCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
     ).toContain("Diagnosezähler");
     document.documentElement.lang = "en";
+
+    // Pre-hydration getCardSize returns 4 for split maintenance sections and 6 for all.
+    const maintSizeEl = document.createElement("meltem-health-maintenance-card") as HTMLElement & {
+      setConfig: (c: Record<string, unknown>) => void;
+      getCardSize: () => number;
+    };
+    maintSizeEl.setConfig({ sections: "overview" });
+    expect(maintSizeEl.getCardSize()).toBe(4);
+    maintSizeEl.setConfig({ sections: "diagnostics" });
+    expect(maintSizeEl.getCardSize()).toBe(4);
+    maintSizeEl.setConfig({ sections: "all" });
+    expect(maintSizeEl.getCardSize()).toBe(6);
 
     // Mount all real lazy card shells to verify dynamic chunk loaders register their -impl tags.
     const lazyRoom = document.createElement("meltem-room-card");
@@ -394,10 +475,13 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       callWS: vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"],
     };
     document.body.appendChild(el);
-    el.setConfig({ unit: "slave_2" });
+    el.setConfig({ unit: "slave_2", language: "de" });
     await vi.waitFor(() => {
       expect(el.querySelector(".mv-lazy-error")).not.toBeNull();
     });
+    expect(el.querySelector(".mv-lazy-error")?.textContent).toContain("fehlgeschlagen");
+    expect(el.querySelector(".mv-lazy-retry")?.textContent).toBe("Erneut versuchen");
+    expect(el.querySelector("style")?.textContent).toContain(".mv-lazy-retry:focus-visible");
 
     // Cooldown suppresses non-forced hass retries immediately after a chunk error.
     el.hass = hass;

@@ -73,7 +73,7 @@ export class MeltemAirflowSlider extends LitElement {
       }
 
       .mv-track-shell:has(.mv-range-input:focus-visible) {
-        outline: 2px solid var(--mv-focus-ring);
+        outline: var(--mv-focus-ring);
         outline-offset: 2px;
       }
 
@@ -132,6 +132,10 @@ export class MeltemAirflowSlider extends LitElement {
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
         pointer-events: none;
         z-index: 2;
+      }
+
+      :host(:dir(rtl)) .mv-measured-marker {
+        transform: translate(50%, -50%);
       }
 
       .mv-range-input {
@@ -199,6 +203,30 @@ export class MeltemAirflowSlider extends LitElement {
         transform: translateX(-100%);
       }
 
+      :host(:dir(rtl)) .mv-tick {
+        transform: translateX(50%);
+      }
+
+      :host(:dir(rtl)) .mv-tick.is-start {
+        transform: translateX(0);
+      }
+
+      :host(:dir(rtl)) .mv-tick.is-end {
+        transform: translateX(100%);
+      }
+
+      .mv-sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+
       @media (prefers-reduced-motion: reduce) {
         .mv-fill {
           transition: none;
@@ -220,6 +248,7 @@ export class MeltemAirflowSlider extends LitElement {
     pending: { type: Boolean },
     autoModulated: { type: Boolean },
     label: { type: String },
+    description: { type: String },
     unitLabel: { type: String },
     showTicks: { type: Boolean },
     _draft: { state: true },
@@ -236,6 +265,7 @@ export class MeltemAirflowSlider extends LitElement {
   declare pending: boolean;
   declare autoModulated: boolean;
   declare label: string;
+  declare description: string;
   declare unitLabel: string;
   declare showTicks: boolean;
   declare private _draft: number | null;
@@ -256,6 +286,7 @@ export class MeltemAirflowSlider extends LitElement {
     this.pending = false;
     this.autoModulated = false;
     this.label = "Airflow";
+    this.description = "";
     this.unitLabel = "m³/h";
     this.showTicks = true;
     this._draft = null;
@@ -285,14 +316,17 @@ export class MeltemAirflowSlider extends LitElement {
 
   private _emitCommit(next: number): void {
     this._draft = null;
-    this.value = next;
-    this.dispatchEvent(
-      new CustomEvent("airflow-commit", {
-        detail: { value: next },
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    const ev = new CustomEvent("airflow-commit", {
+      detail: { value: next },
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    });
+    if (this.dispatchEvent(ev)) {
+      this.value = next;
+    } else {
+      this.requestUpdate();
+    }
   }
 
   private _flushKeyboardCommit(): void {
@@ -334,20 +368,25 @@ export class MeltemAirflowSlider extends LitElement {
     }
   }
 
-  private _clamp(raw: number): number {
+  private _bounds(): { lo: number; hi: number } {
     const lo = Number.isFinite(this.min) ? this.min : 0;
-    const hi = Number.isFinite(this.max) && this.max > lo ? this.max : 100;
+    const hi = Number.isFinite(this.max) && this.max > lo ? this.max : Math.max(lo + 1, 100);
+    return { lo, hi };
+  }
+
+  private _clamp(raw: number): number {
+    const { lo, hi } = this._bounds();
     const val = Number.isFinite(raw) ? raw : lo;
     return Math.min(hi, Math.max(lo, Math.round(val)));
   }
 
   private _percentOf(raw: number): number {
-    const lo = Number.isFinite(this.min) ? this.min : 0;
-    const hi = Number.isFinite(this.max) && this.max > lo ? this.max : 100;
+    const { lo, hi } = this._bounds();
     return ((this._clamp(raw) - lo) / (hi - lo)) * 100;
   }
 
   private _onInput(ev: Event): void {
+    if (this.disabled) return;
     const input = ev.target as HTMLInputElement;
     const next = this._clamp(Number(input.value));
     this._draft = next;
@@ -361,6 +400,7 @@ export class MeltemAirflowSlider extends LitElement {
   }
 
   private _onChange(ev: Event): void {
+    if (this.disabled) return;
     const input = ev.target as HTMLInputElement;
     const next = this._clamp(Number(input.value));
     if (this._keyboardStepping) {
@@ -380,8 +420,9 @@ export class MeltemAirflowSlider extends LitElement {
   }
 
   private _tickValues(): number[] {
-    const lo = this._clamp(this.min);
-    const hi = this._clamp(this.max);
+    const { lo: rawLo, hi: rawHi } = this._bounds();
+    const lo = this._clamp(rawLo);
+    const hi = this._clamp(rawHi);
     const candidates = [lo, 20, 40, 60, 80, hi];
     const unique: number[] = [];
     for (const tick of candidates) {
@@ -403,15 +444,16 @@ export class MeltemAirflowSlider extends LitElement {
       Math.abs(this.measured - active) >= 2;
     const measuredPct = showMeasured ? this._percentOf(this.measured as number) : 0;
     const ticks = this.showTicks ? this._tickValues() : [];
-    const lo = Number.isFinite(this.min) ? this.min : 0;
-    const hi = Number.isFinite(this.max) && this.max > lo ? this.max : 100;
+    const { lo, hi } = this._bounds();
+    const step = Number.isFinite(this.step) && this.step > 0 ? this.step : 1;
     const showSoftLimit =
       typeof this.softMax === "number" &&
       Number.isFinite(this.softMax) &&
-      this.softMax > lo &&
+      this.softMax >= lo &&
       this.softMax < hi;
     const softLimitPct = showSoftLimit ? this._percentOf(this.softMax as number) : 100;
     const isAutoVisual = this.autoModulated && this._draft === null;
+    const hasDescription = this.description.trim().length > 0;
 
     return html`
       <div class="mv-slider-wrap">
@@ -440,12 +482,13 @@ export class MeltemAirflowSlider extends LitElement {
           <input
             class="mv-range-input"
             type="range"
-            min=${this.min}
-            max=${this.max}
-            step=${this.step}
+            min=${lo}
+            max=${hi}
+            step=${step}
             .value=${live(String(active))}
             ?disabled=${this.disabled}
             aria-label=${this.label}
+            aria-describedby=${hasDescription ? "mv-slider-desc" : nothing}
             aria-valuetext="${active} ${this.unitLabel}"
             @keydown=${this._onKeyDown}
             @pointerdown=${this._onPointerDown}
@@ -454,6 +497,11 @@ export class MeltemAirflowSlider extends LitElement {
             @input=${this._onInput}
             @change=${this._onChange}
           />
+          ${
+            hasDescription
+              ? html`<span id="mv-slider-desc" class="mv-sr-only">${this.description}</span>`
+              : nothing
+          }
         </div>
         ${
           ticks.length > 0
