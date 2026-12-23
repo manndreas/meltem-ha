@@ -1183,7 +1183,13 @@ export class MeltemUnitSettingsCard extends LitElement {
                     data.name || (showProfileBadge && data.profile_label)
                       ? html`
                           <span class="us-header-meta">
-                            ${data.name ? html`<span class="us-unit-name">${data.name}</span>` : nothing}
+                            ${
+                              data.name
+                                ? html`<span class="mv-chip is-compact us-unit-name"
+                                    ><span class="mv-chip-truncate">${data.name}</span></span
+                                  >`
+                                : nothing
+                            }
                             ${
                               showProfileBadge && data.profile_label
                                 ? html`<span class="mv-chip">${data.profile_label}</span>`

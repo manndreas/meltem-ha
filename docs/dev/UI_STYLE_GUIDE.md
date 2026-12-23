@@ -86,7 +86,9 @@ and chrome helpers instead of duplicating card-local CSS:
     `--mv-frost-color`, `--success-color`, `--warning-color`, `--error-color`)
     on light surfaces. Keep values and prose at `var(--primary-text-color)` and
     convey semantics via an `<ha-icon>`, colored dot, `3px` start border, and
-    `10–14%` `color-mix()` tint.
+    `10–14%` `color-mix()` tint. For amber warning icons on card surfaces, use
+    `var(--mv-warn-accent)` (`color-mix` towards `--primary-text-color`) so
+    icons stay AA-legible on bright light themes.
   - **Never dim readable text with container `opacity < 1`:** Avoid applying
     `opacity: 0.7` to idle cards or schematic nodes containing text (it drops
     contrast below AA). Keep text at full `opacity: 1` and desaturate only
@@ -117,15 +119,25 @@ and chrome helpers instead of duplicating card-local CSS:
     explicitly set `margin: 0`, `line-height`, `min-height`, and `justify-content`
     on the base class so browser `<button>` defaults (`line-height: normal`,
     vertical centering) never shift sibling baselines or pill heights.
-  - **Lock mixed-size value + unit pairs to a shared baseline:** Use
-    `align-items: baseline` whenever a value and its unit or secondary tag sit
-    side by side (`60 %`, `800 ppm`, `40 m³/h`, `Living Room max 100 m³/h`).
-    Inside fixed-height input boxes, wrap `<input>` + unit in an inner
-    `inline-flex; align-items: baseline` span centered by the outer container.
-  - **Optical centering in pills:** Constrain `<ha-icon>` inside pills/buttons
-    to `display: inline-flex; width: var(--mdc-icon-size); height: var(--mdc-icon-size); line-height: 1`
-    and give clickable inline metric rows negative margin compensation so text
-    stays flush with the card's left content edge.
+  - **Lock mixed-size value + unit pairs to a shared baseline (2-layer rule):**
+    Use `align-items: baseline` whenever a value and its unit or secondary tag
+    sit side by side (`60 %`, `800 ppm`, `40 m³/h`, `Living Room max 100 m³/h`,
+    `Bathroom M-WRG-S (-F)`). Never put `align-items: baseline` directly on a
+    `min-height` flex container or alongside `<ha-icon>` siblings — CSS Flexbox
+    pins baseline items to `flex-start` (top edge), which misaligns centered
+    icons and creates excess bottom gap. Always wrap the text spans in an inner
+    `inline-flex; align-items: baseline` wrapper centered by an outer
+    `align-items: center` container.
+  - **Unified chips & optical vertical centering in pills:** Always build
+    secondary/compact badges on `.mv-chip` / `.mv-chip.is-compact` (with
+    `.mv-chip-truncate` for ellipsized labels) instead of card-local bespoke
+    pills. Counter Roboto's descender bias (`+1.12px` more font-box space below
+    the baseline than above caps) with a `+0.5px` top / `-0.5px` bottom optical
+    padding offset (e.g. `3.5px 9px 2.5px` on `.mv-chip`, `2.5px 8px 1.5px` on
+    `.mv-chip.is-compact`) paired with `transform: translateY(-0.5px)` on
+    constrained `<ha-icon>` boxes (`display: inline-flex; width/height: var(--mdc-icon-size); line-height: 1`).
+    Give clickable inline metric rows negative margin compensation so text stays
+    flush with the card's left content edge.
 - **Native units:** Always show airflow in `m³/h` (`0..97` for `M-WRG-S`,
   `0..100` for `M-WRG-II`), not raw percentages, and adapt display units
   (e.g. `°C` / `°F` in history charts) when Home Assistant reports them.
@@ -232,5 +244,6 @@ and chrome helpers instead of duplicating card-local CSS:
     Lit-free.
 - **Languages & Quality Gates:** Maintain bilingual `en` + `de` catalogs in
   `custom_components/meltem_ventilation/locale/{en,de}.json`, synced into
-  `frontend/src/generated/card_i18n.ts` via `make i18n-sync`, and verify every
-  change against `make check` and `make test-browser`.
+  `frontend/src/generated/card_i18n.ts` via `make i18n-sync`, keep all
+  template classes covered by `frontend/tests/css_parity.test.ts`, and verify
+  every change against `make check` and `make test-browser`.

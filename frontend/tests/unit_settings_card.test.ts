@@ -627,7 +627,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg").length).toBe(2);
     });
-    expect(el.shadowRoot?.querySelector(".mv-card-header .mv-chip")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".mv-card-header .mv-chip:not(.us-unit-name)")).toBeNull();
     expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-info")?.textContent).toContain(
       "manual mode",
     );
@@ -1016,9 +1016,9 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
 
       // US-14: Header displays unit room name alongside profile badge, and manual hint avoids spatial "oben".
       expect(el.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Wohnzimmer");
-      expect(el.shadowRoot?.querySelector(".mv-card-header .mv-chip")?.textContent).toBe(
-        "M-WRG-II (-FC)",
-      );
+      expect(
+        el.shadowRoot?.querySelector(".mv-card-header .mv-chip:not(.us-unit-name)")?.textContent,
+      ).toBe("M-WRG-II (-FC)");
       const hintText = el.shadowRoot?.querySelector(".mv-alert-row.sev-info")?.textContent ?? "";
       expect(hintText.toLowerCase()).not.toContain("oben");
 
@@ -1112,7 +1112,9 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       });
       expect(plainEl.getCardSize()).toBe(3);
       expect(plainEl.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Hallway");
-      expect(plainEl.shadowRoot?.querySelector(".mv-card-header .mv-chip")).toBeNull();
+      expect(
+        plainEl.shadowRoot?.querySelector(".mv-card-header .mv-chip:not(.us-unit-name)"),
+      ).toBeNull();
       plainEl.remove();
     } finally {
       window.removeEventListener("hass-more-info", onMoreInfo);

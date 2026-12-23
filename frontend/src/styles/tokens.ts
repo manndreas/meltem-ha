@@ -40,6 +40,8 @@ export const MV_TOKENS = css`
     );
     --mv-hover-bg: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, transparent);
     --mv-focus-ring: 2px solid var(--primary-color, #03a9f4);
+    /* WCAG 2.1 AA warning icon/accent token: darkens amber on light cards, brightens on dark cards. */
+    --mv-warn-accent: color-mix(in srgb, var(--warning-color, #ffa600) 64%, var(--primary-text-color));
 
     /* Meltem semantic air-stream & HVAC accents */
     --mv-supply-color: var(--info-color, #0288d1);
@@ -188,6 +190,7 @@ export const MV_ALERT_STYLES = css`
 
   .mv-alert-row.sev-warning {
     --mv-alert-color: var(--warning-color, #f59e0b);
+    --mv-alert-icon-color: var(--mv-warn-accent);
   }
 
   .mv-alert-row.sev-info {
@@ -195,8 +198,14 @@ export const MV_ALERT_STYLES = css`
   }
 
   .mv-alert-row-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    line-height: 1;
     --mdc-icon-size: 17px;
-    color: var(--mv-alert-color);
+    color: var(--mv-alert-icon-color, var(--mv-alert-color));
     flex-shrink: 0;
     margin-top: 1px;
   }
@@ -248,11 +257,21 @@ export const MV_CARD_CHROME_STYLES = css`
   }
 
   .mv-drill-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 12px);
+    height: var(--mdc-icon-size, 12px);
     --mdc-icon-size: 12px;
+    line-height: 1;
     color: var(--secondary-text-color);
     opacity: 0.55;
     flex-shrink: 0;
     transition: opacity 0.15s ease, color 0.15s ease;
+  }
+
+  :host(:dir(rtl)) .mv-drill-icon[icon="mdi:chevron-right"] {
+    transform: scaleX(-1);
   }
 
   .mv-card-header {
@@ -415,7 +434,7 @@ export const MV_BUTTON_STYLES = css`
     gap: 6px;
     min-height: 36px;
     margin: 0;
-    padding: 6px 15px;
+    padding: 6.5px 15px 5.5px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--primary-color, #03a9f4);
     background: var(--primary-color, #03a9f4);
@@ -443,6 +462,12 @@ export const MV_BUTTON_STYLES = css`
     flex-shrink: 0;
   }
 
+  .mv-btn-primary ha-icon,
+  .mv-btn-tonal ha-icon,
+  .mv-btn-secondary ha-icon {
+    transform: translateY(-0.5px);
+  }
+
   .mv-btn-primary ha-icon {
     color: currentColor;
   }
@@ -460,7 +485,7 @@ export const MV_BUTTON_STYLES = css`
     gap: 6px;
     min-height: 36px;
     margin: 0;
-    padding: 6px 14px;
+    padding: 6.5px 14px 5.5px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
@@ -493,7 +518,7 @@ export const MV_BUTTON_STYLES = css`
     gap: 5px;
     min-height: 32px;
     margin: 0;
-    padding: 5px 12px;
+    padding: 5.5px 12px 4.5px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-subtle);
@@ -506,6 +531,10 @@ export const MV_BUTTON_STYLES = css`
     cursor: pointer;
     --mdc-icon-size: 15px;
     transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+  }
+
+  a.mv-btn-secondary {
+    text-decoration: none;
   }
 
   .mv-btn-secondary:hover:not(:disabled) {
@@ -587,7 +616,7 @@ export const MV_SEGMENTED_STYLES = css`
     gap: 5px;
     min-height: 30px;
     margin: 0;
-    padding: 4px 10px;
+    padding: 4.5px 10px 3.5px;
     border-radius: calc(var(--mv-radius-m, 10px) - 2px);
     border: 1px solid transparent;
     background: transparent;
@@ -610,6 +639,7 @@ export const MV_SEGMENTED_STYLES = css`
     width: var(--mdc-icon-size, 15px);
     height: var(--mdc-icon-size, 15px);
     line-height: 1;
+    transform: translateY(-0.5px);
     flex-shrink: 0;
   }
 
@@ -684,7 +714,8 @@ export const MV_CHIP_STYLES = css`
     gap: 5px;
     min-height: 26px;
     margin: 0;
-    padding: 3px 9px;
+    /* +0.5px top / -0.5px bottom optical offset counters Roboto's 1.12px descender bias. */
+    padding: 3.5px 9px 2.5px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);
     font-weight: 600;
@@ -698,6 +729,23 @@ export const MV_CHIP_STYLES = css`
     max-width: 100%;
   }
 
+  .mv-chip.is-compact {
+    min-height: 22px;
+    padding: 2.5px 8px 1.5px;
+  }
+
+  .mv-chip.is-muted {
+    font-weight: 500;
+    color: var(--secondary-text-color);
+  }
+
+  .mv-chip-truncate {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .mv-chip ha-icon {
     display: inline-flex;
     align-items: center;
@@ -705,6 +753,8 @@ export const MV_CHIP_STYLES = css`
     width: var(--mdc-icon-size, 14px);
     height: var(--mdc-icon-size, 14px);
     line-height: 1;
+    color: var(--secondary-text-color);
+    transform: translateY(-0.5px);
     flex-shrink: 0;
   }
 
@@ -725,9 +775,18 @@ export const MV_CHIP_STYLES = css`
     border-color: color-mix(in srgb, var(--success-color, #10b981) 44%, transparent);
   }
 
+  .mv-chip.is-ok ha-icon,
+  .mv-chip.is-subtle ha-icon {
+    color: var(--mv-recovery-color);
+  }
+
   .mv-chip.is-warn {
     background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, transparent);
     border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
+  }
+
+  .mv-chip.is-warn ha-icon {
+    color: var(--mv-warn-accent);
   }
 
   .mv-chip.is-error {
@@ -735,9 +794,17 @@ export const MV_CHIP_STYLES = css`
     border-color: color-mix(in srgb, var(--error-color, #e53935) 44%, transparent);
   }
 
+  .mv-chip.is-error ha-icon {
+    color: var(--error-color, #e53935);
+  }
+
   .mv-chip.is-info {
     background: color-mix(in srgb, var(--info-color, #0288d1) 13%, transparent);
     border-color: color-mix(in srgb, var(--info-color, #0288d1) 44%, transparent);
+  }
+
+  .mv-chip.is-info ha-icon {
+    color: var(--mv-supply-color);
   }
 
   @media (prefers-reduced-motion: reduce) {

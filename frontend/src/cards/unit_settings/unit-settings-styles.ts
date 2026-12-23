@@ -14,23 +14,8 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-unit-name {
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 22px;
-    padding: 2px 8px;
-    border-radius: var(--mv-radius-pill);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-divider);
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    line-height: 1.15;
     color: var(--secondary-text-color);
     max-width: 160px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .us-mode-hint-text {
@@ -386,7 +371,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-write-tag.is-warn {
-    color: var(--warning-color, #ed6c02);
+    color: var(--mv-warn-accent);
   }
 
   .us-write-tag.is-error {
@@ -410,7 +395,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-write-tip.is-warn ha-icon {
-    color: var(--warning-color, #ed6c02);
+    color: var(--mv-warn-accent);
   }
 
   .us-write-tip.is-error ha-icon {

@@ -42,19 +42,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-room-profile {
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 22px;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    line-height: 1.15;
     color: var(--secondary-text-color);
-    padding: 2px 8px;
-    border-radius: var(--mv-radius-pill);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-divider);
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -373,7 +361,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-metric-item.is-warn {
-    padding: 2px 7px;
+    padding: 2.5px 7px 1.5px;
     margin-inline: 4px;
     border-radius: var(--mv-radius-pill);
     background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, transparent);
@@ -381,11 +369,12 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-metric-item.is-warn ha-icon {
-    color: var(--warning-color, #f59e0b);
+    color: var(--mv-warn-accent);
+    transform: translateY(-0.5px);
   }
 
   .mv-metric-item.is-error {
-    padding: 2px 7px;
+    padding: 2.5px 7px 1.5px;
     margin-inline: 4px;
     border-radius: var(--mv-radius-pill);
     background: color-mix(in srgb, var(--error-color, #e53935) 13%, transparent);
@@ -394,6 +383,7 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-metric-item.is-error ha-icon {
     color: var(--error-color, #e53935);
+    transform: translateY(-0.5px);
   }
 
   .mv-callouts-row {
@@ -502,7 +492,7 @@ export const ROOM_CARD_STYLES = css`
     }
 
     .mv-seg-btn {
-      padding: 4px 8px;
+      padding: 4.5px 8px 3.5px;
     }
   }
 

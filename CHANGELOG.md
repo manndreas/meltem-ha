@@ -139,15 +139,21 @@
   plot gaps) and carry the last finite reading forward to the exact
   `unknown`/`unavailable` outage start timestamp (preserving constant-airflow
   history across brief HA restarts); unified polymorphic `<button>`/`<div>` KPI
-  tile and `.mv-chip` box/line-height metrics, flush-left room metric rows and
-  symmetric card footers, split-airflow hero sizing (`m³/h`), value+unit input
-  baselines (`%` / `ppm`), crisp primary-text info banners, and wrapped mobile
-  header badges across the card suite; expanded the real-Chromium browser
-  verification matrix (`vitest.browser.config.ts`,
+  tile and `.mv-chip` box/line-height metrics, consolidated all compact/secondary
+  card pills onto shared `.mv-chip.is-compact`/`.is-muted`/`.mv-chip-truncate`
+  primitives with optical `+0.5 px` Roboto vertical padding and
+  `--mv-warn-accent` WCAG AA icon tinting, fixed `Filter maintenance` row
+  chevron/label centering via a 2-layer baseline wrapper and constrained
+  `.mv-drill-icon` box with RTL mirroring, refined flush-left room metric rows
+  and symmetric card footers, split-airflow hero sizing (`m³/h`), value+unit
+  input baselines (`%` / `ppm`), crisp primary-text info banners, and wrapped
+  mobile header badges across the card suite; added a static CSS-class parity
+  guard (`frontend/tests/css_parity.test.ts`), expanded the real-Chromium
+  browser verification matrix (`vitest.browser.config.ts`,
   `frontend/tests/browser/*.browser.test.ts`) across `360 px`–`1280 px`,
   Light/Dark themes, RTL mirroring, open tooltips, `Escape` dismissal, keyboard
-  `:focus-visible`, sub-pixel KPI baseline/chip-height checks, and Playwright
-  `prefers-reduced-motion: reduce` emulation; synchronized
+  `:focus-visible`, sub-pixel KPI/filter-row baseline and chip-height/padding
+  checks, and Playwright `prefers-reduced-motion: reduce` emulation; synchronized
   [docs/DASHBOARD.md](./docs/DASHBOARD.md) and
   [docs/dev/UI_STYLE_GUIDE.md](./docs/dev/UI_STYLE_GUIDE.md), pinned
   `tools/capture_screenshots.py` to a deterministic fixed clock (`time-machine`

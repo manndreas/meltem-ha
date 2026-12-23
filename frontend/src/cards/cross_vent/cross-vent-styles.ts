@@ -233,26 +233,11 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-limit-pill {
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 22px;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    line-height: 1.15;
-    font-variant-numeric: tabular-nums;
     color: var(--secondary-text-color);
-    padding: 2px 8px;
-    border-radius: var(--mv-radius-pill);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-divider);
   }
 
   .mv-cv-limit-pill.is-exceeded {
     color: var(--primary-text-color);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 55%, transparent);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent);
   }
 
   .mv-cv-slider-val {
@@ -285,7 +270,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     gap: 8px;
     min-height: 32px;
-    padding-block: 4px;
+    padding-block: 4.5px 3.5px;
     padding-inline: 6px 10px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-divider);
@@ -320,6 +305,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     border-radius: var(--mv-radius-pill);
     border: 1px solid color-mix(in srgb, var(--primary-text-color) 28%, transparent);
     background: color-mix(in srgb, var(--primary-text-color) 54%, var(--mv-surface-card));
+    transform: translateY(-0.5px);
     flex-shrink: 0;
     transition: background-color 0.16s ease, border-color 0.16s ease;
   }
@@ -399,21 +385,8 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-flow-pill {
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     gap: 4px;
-    min-height: 26px;
-    max-width: 100%;
     overflow-wrap: anywhere;
-    padding: 3px 9px;
-    border-radius: var(--mv-radius-pill);
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    line-height: 1.2;
-    color: var(--primary-text-color);
-    border: 1px solid var(--mv-divider);
     background: var(--mv-surface-card);
   }
 

@@ -1673,6 +1673,39 @@ describe("Meltem custom cards in real Chromium", () => {
               gwHeadChips[1].getBoundingClientRect().height,
           ),
         ).toBeLessThanOrEqual(0.75);
+
+        // Optical vertical padding on pills (+0.5px top / -0.5px bottom counters Roboto's descender bias).
+        const firstFilterChip = card.shadowRoot?.querySelector<HTMLElement>(".hm-filter-status");
+        expect(firstFilterChip).not.toBeNull();
+        if (firstFilterChip) {
+          const chipStyle = getComputedStyle(firstFilterChip);
+          expect(
+            Number.parseFloat(chipStyle.paddingTop) - Number.parseFloat(chipStyle.paddingBottom),
+          ).toBeCloseTo(1, 1);
+        }
+
+        // Filter row: room name + profile sit on one baseline inside a vertically centered button aligned with chevron & right chip.
+        const filterTop = card.shadowRoot?.querySelector<HTMLElement>(".hm-filter-top");
+        const nameBtn = filterTop?.querySelector<HTMLElement>(".hm-filter-name-btn");
+        const nameText = nameBtn?.querySelector<HTMLElement>(".hm-filter-name-text");
+        const drillIcon = nameBtn?.querySelector<HTMLElement>(".mv-drill-icon");
+        const statusChip = filterTop?.querySelector<HTMLElement>(".hm-filter-status");
+        expect(nameBtn).not.toBeNull();
+        expect(nameText).not.toBeNull();
+        expect(drillIcon).not.toBeNull();
+        expect(statusChip).not.toBeNull();
+        if (nameBtn && nameText && drillIcon && statusChip) {
+          expect(getComputedStyle(nameBtn).alignItems).toBe("center");
+          expect(getComputedStyle(nameText).alignItems).toBe("baseline");
+          const textRect = nameText.getBoundingClientRect();
+          const iconRect = drillIcon.getBoundingClientRect();
+          const chipRect = statusChip.getBoundingClientRect();
+          const textMid = textRect.top + textRect.height / 2;
+          const iconMid = iconRect.top + iconRect.height / 2;
+          const chipMid = chipRect.top + chipRect.height / 2;
+          expect(Math.abs(textMid - iconMid)).toBeLessThanOrEqual(1.5);
+          expect(Math.abs(textMid - chipMid)).toBeLessThanOrEqual(1.5);
+        }
       }
 
       // MT-10, MT-11 & MT-16: Interactive controls meet >= 24px WCAG 2.5.8 target floor, German grouping renders, and unbacked chips are <span>.
@@ -1727,6 +1760,13 @@ describe("Meltem custom cards in real Chromium", () => {
       await card.updateComplete;
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      const rtlDrillIcon = card.shadowRoot?.querySelector<HTMLElement>(
+        '.hm-filter-name-btn .mv-drill-icon[icon="mdi:chevron-right"]',
+      );
+      expect(rtlDrillIcon).not.toBeNull();
+      if (rtlDrillIcon) {
+        expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+      }
       wrap.remove();
     }
 

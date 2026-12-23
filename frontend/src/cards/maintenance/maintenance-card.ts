@@ -735,8 +735,10 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                     href=${this._roomHref(item.navigation_path)}
                     @click=${(ev: MouseEvent) => this._navigateLink(ev, item.navigation_path)}
                   >
-                    <span>${item.name}</span>
-                    <span class="hm-profile-tag">${item.profile_label}</span>
+                    <span class="hm-filter-name-text">
+                      <span>${item.name}</span>
+                      <span class="hm-profile-tag">${item.profile_label}</span>
+                    </span>
                     <ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
                   </a>
                 `
@@ -747,8 +749,10 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                       class="hm-filter-name-btn"
                       @click=${() => dispatchMoreInfo(this, fallbackNameEntity)}
                     >
-                      <span>${item.name}</span>
-                      <span class="hm-profile-tag">${item.profile_label}</span>
+                      <span class="hm-filter-name-text">
+                        <span>${item.name}</span>
+                        <span class="hm-profile-tag">${item.profile_label}</span>
+                      </span>
                       <ha-icon
                         class="mv-drill-icon"
                         icon="mdi:information-outline"
@@ -758,8 +762,10 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                   `
                 : html`
                     <span class="hm-filter-name-static">
-                      <span>${item.name}</span>
-                      <span class="hm-profile-tag">${item.profile_label}</span>
+                      <span class="hm-filter-name-text">
+                        <span>${item.name}</span>
+                        <span class="hm-profile-tag">${item.profile_label}</span>
+                      </span>
                     </span>
                   `
           }

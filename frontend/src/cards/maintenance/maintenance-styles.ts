@@ -47,43 +47,6 @@ export const MAINTENANCE_CARD_STYLES = css`
     margin-bottom: 10px;
   }
 
-  /* Shared chip refinements for maintenance card pills, badges, and interactive chips */
-  .mv-chip.is-compact {
-    min-height: 22px;
-    padding: 2px 8px;
-  }
-
-  .mv-chip.is-muted {
-    font-weight: 500;
-    color: var(--secondary-text-color);
-  }
-
-  .mv-chip ha-icon {
-    color: var(--secondary-text-color);
-  }
-
-  .mv-chip.is-ok ha-icon,
-  .mv-chip.is-subtle ha-icon {
-    color: var(--mv-recovery-color);
-  }
-
-  .mv-chip.is-warn ha-icon {
-    color: var(--warning-color, #f59e0b);
-  }
-
-  .mv-chip.is-error ha-icon {
-    color: var(--error-color, #e53935);
-  }
-
-  .mv-chip.is-info ha-icon {
-    color: var(--mv-supply-color);
-  }
-
-  a.mv-btn-secondary {
-    box-sizing: border-box;
-    text-decoration: none;
-  }
-
   .hm-section {
     display: flex;
     flex-direction: column;
@@ -216,7 +179,7 @@ export const MAINTENANCE_CARD_STYLES = css`
   .hm-filter-row {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
     padding: 10px 12px;
     background: transparent;
     border-bottom: 1px solid var(--mv-divider);
@@ -236,7 +199,7 @@ export const MAINTENANCE_CARD_STYLES = css`
 
   .hm-filter-name-btn {
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     gap: 6px;
     min-height: 26px;
     padding: 3px 4px;
@@ -256,14 +219,17 @@ export const MAINTENANCE_CARD_STYLES = css`
     transition: color 120ms ease;
   }
 
-  .hm-filter-name-btn .mv-drill-icon {
-    align-self: center;
+  .hm-filter-name-text {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
   }
 
   .hm-filter-name-static {
     display: inline-flex;
-    align-items: baseline;
-    gap: 6px;
+    align-items: center;
+    min-height: 26px;
     font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
