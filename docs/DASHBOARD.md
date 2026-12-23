@@ -168,6 +168,7 @@ enabled external-input entities.
 type: custom:meltem-unit-settings-card
 unit: slave_2
 show_header: true
+show_profile_badge: true
 ```
 
 ### `custom:meltem-health-maintenance-card`

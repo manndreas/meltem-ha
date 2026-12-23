@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
@@ -593,7 +593,7 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-unit-settings-card renders curves and save bar without overflow at 360px, 760px & 1280px", async () => {
+  it("meltem-unit-settings-card renders curves, steppers, SVG floor, and focus ring cleanly across viewports", async () => {
     const sampleUnitSettings: UnitSettingsPayload = {
       found: true,
       language: "de",
@@ -734,7 +734,10 @@ describe("Meltem custom cards in real Chromium", () => {
     for (const [width, dark] of [
       [360, false],
       [360, true],
+      [480, false],
       [760, false],
+      [840, false],
+      [1000, false],
       [1280, false],
     ] as const) {
       await page.viewport(width, 960);
@@ -761,12 +764,56 @@ describe("Meltem custom cards in real Chromium", () => {
       card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".us-step-btn")[1]?.click();
       await card.updateComplete;
 
-      const svg = card.shadowRoot?.querySelector(".us-curve-svg") as SVGElement;
+      const svg = card.shadowRoot?.querySelector(".us-curve-svg") as SVGSVGElement;
       const rect = svg.getBoundingClientRect();
       expect(rect.width).toBeGreaterThan(120);
       expect(rect.height).toBeGreaterThan(40);
+
+      // Verify SVG text stays >= 12px effective rendered size even on 360px mobile.
+      const svgLabel = card.shadowRoot?.querySelector(".us-svg-level") as SVGTextElement | null;
+      expect(svgLabel).not.toBeNull();
+      if (svgLabel) {
+        const vbWidth = svg.viewBox.baseVal.width || 300;
+        const vbHeight = svg.viewBox.baseVal.height || 128;
+        const scale = Math.min(rect.width / vbWidth, rect.height / vbHeight);
+        const cssFontSize = Number.parseFloat(getComputedStyle(svgLabel).fontSize);
+        expect(cssFontSize * scale).toBeGreaterThanOrEqual(12);
+      }
+
+      // Verify zero horizontal overflow on ha-card AND every individual field & stepper (US-5).
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      for (const el of Array.from(
+        card.shadowRoot?.querySelectorAll<HTMLElement>(".us-field, .us-stepper") ?? [],
+      )) {
+        expect(el.scrollWidth).toBeLessThanOrEqual(el.clientWidth + 1);
+      }
+
+      // At 840px (2-col curves), each .us-section is < 480px so .us-fields-grid must stack 1+2 (not crush 3 cols).
+      if (width === 840) {
+        const grid = card.shadowRoot?.querySelector(".us-fields-grid") as HTMLElement | null;
+        expect(grid).not.toBeNull();
+        if (grid) {
+          const cols = getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/);
+          expect(cols).toHaveLength(2);
+        }
+      }
+
+      // Keyboard Tab focus onto number input must show a visible focus ring on .us-num-wrap (US-7).
+      if (width === 760 && !dark) {
+        const firstMinus = card.shadowRoot?.querySelector<HTMLButtonElement>(".us-step-btn");
+        const firstWrap = card.shadowRoot?.querySelector<HTMLElement>(".us-num-wrap");
+        expect(firstMinus).not.toBeNull();
+        expect(firstWrap).not.toBeNull();
+        if (firstMinus && firstWrap) {
+          firstMinus.focus();
+          await userEvent.tab();
+          const style = getComputedStyle(firstWrap);
+          expect(style.outlineStyle).not.toBe("none");
+          expect(Number.parseFloat(style.outlineWidth)).toBeGreaterThanOrEqual(2);
+        }
+      }
+
       wrap.remove();
     }
   });

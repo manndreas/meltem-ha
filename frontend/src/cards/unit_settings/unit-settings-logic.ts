@@ -52,7 +52,7 @@ export interface CurveSvgGeometry {
   liveActive: boolean;
 }
 
-export const CURVE_W = 360;
+export const CURVE_W = 300;
 export const CURVE_H = 128;
 
 const _LEVEL_PAIRS: ReadonlyArray<{
@@ -290,10 +290,10 @@ export function buildControlCurveGeometry(
   maxPct: number | null,
   liveValue: number | null,
 ): CurveSvgGeometry {
-  const padLeft = 38;
-  const padRight = 36;
+  const padLeft = 44;
+  const padRight = 46;
   const padTop = 14;
-  const padBottom = 26;
+  const padBottom = 24;
   const plotW = CURVE_W - padLeft - padRight;
   const plotH = CURVE_H - padTop - padBottom;
 

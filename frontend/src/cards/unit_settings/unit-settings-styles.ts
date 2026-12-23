@@ -5,6 +5,21 @@
 import { css } from "lit";
 
 export const UNIT_SETTINGS_STYLES = css`
+  .us-header-meta {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .us-unit-name {
+    font-size: var(--mv-font-s);
+    font-weight: 500;
+    color: var(--secondary-text-color);
+    overflow-wrap: anywhere;
+  }
+
   .us-curves-grid {
     display: flex;
     flex-direction: column;
@@ -12,6 +27,8 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-section {
+    container-type: inline-size;
+    container-name: us-section;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -62,22 +79,36 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-svg-label {
-    font-size: 12px;
+    font-size: 12.5px;
     fill: var(--secondary-text-color, #6b7280);
     font-variant-numeric: tabular-nums;
   }
 
   .us-svg-trigger {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 700;
     fill: var(--primary-text-color, #111827);
     font-variant-numeric: tabular-nums;
   }
 
   .us-svg-level {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 700;
+    fill: var(--primary-text-color, #111827);
     font-variant-numeric: tabular-nums;
+  }
+
+  button.us-live-chip {
+    appearance: none;
+    font-family: inherit;
+    min-height: 24px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  button.us-live-chip:hover {
+    border-color: var(--primary-color, #03a9f4);
+    background: var(--mv-hover-bg);
   }
 
   .us-live-dot {
@@ -134,6 +165,45 @@ export const UNIT_SETTINGS_STYLES = css`
     white-space: nowrap;
   }
 
+  .us-field-label-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    min-height: 24px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--secondary-text-color);
+    font-family: inherit;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: start;
+    cursor: pointer;
+    transition: color 0.15s ease;
+  }
+
+  .us-field-label-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .us-field-label-btn:hover {
+    color: var(--primary-text-color);
+  }
+
+  .us-field-label-btn:hover .mv-drill-icon {
+    opacity: 1;
+    color: var(--primary-text-color);
+  }
+
+  :host(:dir(rtl)) .us-field-label-btn .mv-drill-icon {
+    transform: scaleX(-1);
+  }
+
   .us-dirty-dot {
     width: 6px;
     height: 6px;
@@ -169,7 +239,7 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-step-btn:hover:not(:disabled) {
     border-color: var(--primary-color, #03a9f4);
-    color: var(--primary-color, #03a9f4);
+    color: var(--primary-text-color);
     background: var(--mv-hover-bg);
   }
 
@@ -196,6 +266,12 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-num-wrap:focus-within {
     border-color: var(--primary-color, #03a9f4);
+  }
+
+  .us-num-wrap:has(.us-num-input:focus-visible) {
+    border-color: var(--primary-color, #03a9f4);
+    outline: var(--mv-focus-ring);
+    outline-offset: 1px;
   }
 
   .us-num-input {
@@ -277,10 +353,34 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-write-tag.is-warn {
-    color: var(--warning-color, #f59e0b);
+    color: var(--warning-color, #ed6c02);
   }
 
   .us-write-tag.is-error {
+    color: var(--error-color, #e53935);
+  }
+
+  .us-write-tip {
+    --mv-tip-size: 20px;
+    --mv-tip-gap: 0px;
+    --mv-tip-font-size: 13px;
+    --mdc-icon-size: 13px;
+    flex-shrink: 0;
+  }
+
+  .us-write-tip.is-confirmed ha-icon {
+    color: var(--success-color, #10b981);
+  }
+
+  .us-write-tip.is-pending ha-icon {
+    color: var(--info-color, #0288d1);
+  }
+
+  .us-write-tip.is-warn ha-icon {
+    color: var(--warning-color, #ed6c02);
+  }
+
+  .us-write-tip.is-error ha-icon {
     color: var(--error-color, #e53935);
   }
 
@@ -357,34 +457,6 @@ export const UNIT_SETTINGS_STYLES = css`
     min-width: 0;
   }
 
-  .us-toast {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 7px 10px;
-    border-radius: var(--mv-radius-s);
-    border: 1px solid color-mix(in srgb, var(--success-color, #10b981) 45%, transparent);
-    background: color-mix(in srgb, var(--success-color, #10b981) 12%, transparent);
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    color: var(--primary-text-color);
-    --mdc-icon-size: 16px;
-  }
-
-  .us-toast ha-icon {
-    color: var(--success-color, #10b981);
-    flex-shrink: 0;
-  }
-
-  .us-toast.is-warn {
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 50%, transparent);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, transparent);
-  }
-
-  .us-toast.is-warn ha-icon {
-    color: var(--warning-color, #f59e0b);
-  }
-
   .us-error-actions {
     display: inline-flex;
     align-items: center;
@@ -428,7 +500,7 @@ export const UNIT_SETTINGS_STYLES = css`
     }
   }
 
-  @container (max-width: 440px) {
+  @container us-section (max-width: 480px) {
     .us-fields-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -438,7 +510,7 @@ export const UNIT_SETTINGS_STYLES = css`
     }
   }
 
-  @container (max-width: 290px) {
+  @container us-section (max-width: 280px) {
     .us-fields-grid {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -447,7 +519,9 @@ export const UNIT_SETTINGS_STYLES = css`
   @media (prefers-reduced-motion: reduce) {
     .us-field,
     .us-step-btn,
-    .us-disclosure-btn {
+    .us-disclosure-btn,
+    .us-field-label-btn,
+    button.us-live-chip {
       transition: none;
     }
   }

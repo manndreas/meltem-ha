@@ -15,6 +15,7 @@ import {
 } from "../src/cards/unit_settings/unit-settings-logic.ts";
 import type { UnitSettingsPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
+import { dismissFallbackToast } from "../src/toast.ts";
 import type { HomeAssistant } from "../src/types.ts";
 
 defineElementOnce("mv-test-unit-settings-card", MeltemUnitSettingsCard);
@@ -270,6 +271,7 @@ describe("unit settings pure logic", () => {
 
 describe("MeltemUnitSettingsCard Shadow DOM", () => {
   afterEach(() => {
+    dismissFallbackToast();
     document.body.innerHTML = "";
   });
 
@@ -343,8 +345,12 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     failSecond = false;
     el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-retry-btn")?.click();
     await vi.waitFor(() => {
-      expect(el.shadowRoot?.querySelector(".us-toast")).not.toBeNull();
+      expect(document.getElementById("mv-fallback-toast")).not.toBeNull();
     });
+    expect(el.shadowRoot?.querySelector(".us-toast")).toBeNull();
+    expect(document.getElementById("mv-fallback-toast")?.classList.contains("is-success")).toBe(
+      true,
+    );
     expect(callService).toHaveBeenCalledTimes(3);
     expect(callService.mock.calls[2]).toEqual([
       "number",
@@ -373,7 +379,8 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     co2Inputs[4].dispatchEvent(new Event("change", { bubbles: true }));
     await el.updateComplete;
     const alertText = el.shadowRoot?.querySelector('[role="alert"]')?.textContent ?? "";
-    expect(alertText).toContain("between 40 and 80");
+    expect(alertText).toContain("between 40 and 80%.");
+    expect(alertText).toContain("Humidity control curve: Starting point");
     expect(alertText).toContain("CO₂");
     el.shadowRoot
       ?.querySelector<HTMLButtonElement>(".mv-confirm-actions .mv-btn-secondary")
@@ -422,7 +429,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     await el.updateComplete;
     el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-btn-tonal")?.click();
     await vi.waitFor(() => {
-      expect(el.shadowRoot?.querySelector(".us-toast")).not.toBeNull();
+      expect(document.getElementById("mv-fallback-toast")).not.toBeNull();
     });
     const updated = sampleSettings();
     updated.humidity_settings[0].value = 61;
@@ -831,8 +838,8 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       ?.click();
     await el.updateComplete;
 
-    // 2) US-3: Immediate mismatch readback BEFORE callService resolves is NOT overridden by optimistic _applied
-    // and shows warning toast instead of green "Saved".
+    // 2) US-3 & US-13: Immediate mismatch readback BEFORE callService resolves is NOT overridden by
+    // optimistic _applied and shows global warning toast instead of green "Saved".
     const humStart = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[0];
     if (!humStart) return;
     humStart.value = "75";
@@ -840,10 +847,12 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     await el.updateComplete;
     el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
     await vi.waitFor(() => {
-      expect(el.shadowRoot?.querySelector(".us-toast.is-warn")).not.toBeNull();
+      expect(document.getElementById("mv-fallback-toast")?.classList.contains("is-warning")).toBe(
+        true,
+      );
     });
     expect(humStart.value).toBe("70");
-    expect(el.shadowRoot?.querySelector(".us-toast.is-warn")?.textContent).toContain(
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toContain(
       "readback needs attention",
     );
 
@@ -854,9 +863,9 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     await el.updateComplete;
     el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
     await vi.waitFor(() => {
-      const toast = el.shadowRoot?.querySelector(".us-toast");
+      const toast = document.getElementById("mv-fallback-toast");
       expect(toast).not.toBeNull();
-      expect(toast?.classList.contains("is-warn")).toBe(false);
+      expect(toast?.classList.contains("is-success")).toBe(true);
     });
     expect(humStart.value).toBe("68");
 
@@ -962,6 +971,151 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       el.remove();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("provides accessible tooltips, scoped form ARIA, entity drill-downs, locale SVG labels, standalone header name, and dynamic card size", async () => {
+    const moreInfoIds: string[] = [];
+    const onMoreInfo = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ entityId?: string }>).detail;
+      if (detail?.entityId) moreInfoIds.push(detail.entityId);
+    };
+    window.addEventListener("hass-more-info", onMoreInfo);
+    try {
+      const payload = sampleSettings({
+        language: "de",
+        name: "Wohnzimmer",
+        operation_mode: "manual",
+        entities: {
+          humidity_extract_air: "sensor.living_humidity",
+          co2_extract_air: "sensor.living_co2",
+        },
+      });
+      payload.humidity_settings[1] = {
+        ...payload.humidity_settings[1],
+        write_status: "pending",
+        write_status_detail: "Queued",
+      };
+      payload.co2_settings[2] = {
+        ...payload.co2_settings[2],
+        write_status: "confirmed",
+        write_status_detail: "Verified",
+      };
+
+      const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
+      expect(el.getCardSize()).toBe(5);
+      el.setConfig({ unit: "slave_2", language: "de" });
+      el.hass = {
+        language: "de",
+        callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
+      };
+      document.body.appendChild(el);
+      await vi.waitFor(() => {
+        expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg")).toHaveLength(2);
+      });
+
+      // US-14: Header displays unit room name alongside profile badge, and manual hint avoids spatial "oben".
+      expect(el.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Wohnzimmer");
+      expect(el.shadowRoot?.querySelector(".mv-card-header .mv-chip")?.textContent).toBe(
+        "M-WRG-II (-FC)",
+      );
+      const hintText = el.shadowRoot?.querySelector(".mv-alert-row.sev-info")?.textContent ?? "";
+      expect(hintText.toLowerCase()).not.toContain("oben");
+
+      // US-8, US-10, US-14: SVG uses --mv-co2-color, no inline fill on .us-svg-level, German % spacing,
+      // and no fabricated heuristic ramp-end axis ticks ("78 %" / "1100").
+      const svgs = Array.from(el.shadowRoot?.querySelectorAll("svg.us-curve-svg") ?? []);
+      const humSvgText = svgs[0]?.textContent ?? "";
+      const co2SvgText = svgs[1]?.textContent ?? "";
+      expect(humSvgText).toContain("60 %");
+      expect(humSvgText).toContain("100 %");
+      expect(humSvgText).not.toContain("78 %");
+      expect(co2SvgText).not.toContain("1100");
+      for (const levelText of Array.from(el.shadowRoot?.querySelectorAll(".us-svg-level") ?? [])) {
+        expect(levelText.getAttribute("fill")).toBeNull();
+      }
+      const co2Section = el.shadowRoot?.querySelectorAll(".us-section")[1] as HTMLElement;
+      expect(co2Section.getAttribute("style")).toContain("--mv-co2-color");
+
+      // US-6: Actionable/detailed write tags use <mv-tooltip>; detail-free confirmed/pending use role="img".
+      const tips = Array.from(el.shadowRoot?.querySelectorAll("mv-tooltip.us-write-tip") ?? []);
+      expect(tips.length).toBeGreaterThanOrEqual(4);
+      const mismatchTip = tips.find((t) => (t as { text?: string }).text?.includes("Readback 790"));
+      expect(mismatchTip).toBeDefined();
+      const confirmedImg = el.shadowRoot?.querySelector('.us-write-tag.is-confirmed[role="img"]');
+      expect(confirmedImg?.getAttribute("aria-label")).toContain("Feuchte-Regelkurve: Startpunkt");
+
+      // US-7: All 6 inputs have distinct scoped aria-labels, groups have role="group",
+      // invalid inputs wire aria-invalid + aria-describedby to foot hint and alert id.
+      const inputs = Array.from(
+        el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input") ?? [],
+      );
+      const labels = inputs.map((i) => i.getAttribute("aria-label"));
+      expect(new Set(labels).size).toBe(6);
+      expect(labels[0]).toBe("Feuchte-Regelkurve: Startpunkt");
+      expect(labels[3]).toBe("CO₂-Regelkurve: Startpunkt");
+      expect(el.shadowRoot?.querySelectorAll('.us-field[role="group"]').length).toBe(6);
+
+      inputs[0].value = "95";
+      inputs[0].dispatchEvent(new Event("change"));
+      await el.updateComplete;
+      expect(inputs[0].getAttribute("aria-invalid")).toBe("true");
+      const describedIds = (inputs[0].getAttribute("aria-describedby") ?? "").split(/\s+/);
+      expect(describedIds.length).toBe(2);
+      for (const id of describedIds) {
+        expect(el.shadowRoot?.getElementById(id)).not.toBeNull();
+      }
+      expect(el.shadowRoot?.querySelector('[role="alert"]')?.textContent).toContain(
+        "zwischen 40 und 80 % liegen.",
+      );
+
+      // US-7: External input disclosure links aria-controls to body id.
+      const discBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(".us-disclosure-btn");
+      const controlsId = discBtn?.getAttribute("aria-controls") ?? "";
+      expect(controlsId).toBeTruthy();
+      discBtn?.click();
+      await el.updateComplete;
+      expect(el.shadowRoot?.getElementById(controlsId)).not.toBeNull();
+
+      // US-15: Dynamic getCardSize reacts to curves and disclosure expansion.
+      expect(el.getCardSize()).toBe(7); // 2 curves + expanded external input
+      discBtn?.click();
+      await el.updateComplete;
+      expect(el.getCardSize()).toBe(6); // 2 curves + collapsed external input
+
+      // US-13: Clicking field label button and live sensor chip dispatches hass-more-info.
+      el.shadowRoot?.querySelector<HTMLButtonElement>(".us-field-label-btn")?.click();
+      el.shadowRoot?.querySelector<HTMLButtonElement>(".us-live-chip")?.click();
+      expect(moreInfoIds).toEqual(["number.living_humidity_start", "sensor.living_humidity"]);
+      el.remove();
+
+      // US-15: Plain unit (0 curves) reports compact card size 3.
+      const plainEl = document.createElement(
+        "mv-test-unit-settings-card",
+      ) as MeltemUnitSettingsCard;
+      plainEl.setConfig({ unit: "slave_3", show_profile_badge: false, language: "en" });
+      plainEl.hass = {
+        language: "en",
+        callWS: vi.fn(async () =>
+          sampleSettings({
+            name: "Hallway",
+            supports_humidity_control: false,
+            supports_co2_control: false,
+            humidity_settings: [],
+            co2_settings: [],
+          }),
+        ) as unknown as HomeAssistant["callWS"],
+      };
+      document.body.appendChild(plainEl);
+      await vi.waitFor(() => {
+        expect(plainEl.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
+      });
+      expect(plainEl.getCardSize()).toBe(3);
+      expect(plainEl.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Hallway");
+      expect(plainEl.shadowRoot?.querySelector(".mv-card-header .mv-chip")).toBeNull();
+      plainEl.remove();
+    } finally {
+      window.removeEventListener("hass-more-info", onMoreInfo);
     }
   });
 });
