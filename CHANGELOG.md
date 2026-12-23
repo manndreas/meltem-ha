@@ -130,6 +130,40 @@
 
 ### Fixed
 
+- **Cross-ventilation card resilience, write confirmation, config guards, RTL, and accessibility:**
+  Surfaced gateway-offline states explicitly in
+  `custom:meltem-cross-ventilation-card` with a red `"Gateway offline"` header
+  pill and a Tier-1 error alert so disabled Start/Resume controls are always
+  explained (even with `show_header: false`); rendered per-unit
+  `level_source` (`pending`) and `write_status` (`pending` / `mismatch` /
+  `unconfirmed` / `unverifiable` / `failed`) chips with `<mv-tooltip>` details,
+  an honest `"Confirming via Modbus…"` indicator in the active banner, and a
+  top-level write-issue alert (with `"sent"` confirmation toasts); validated
+  and normalized `setConfig()`, YAML `presets`, and unit reference matching
+  against malformed/scalar inputs while resetting cleared defaults and stale
+  active presets; kept slider bounds, readout, and distribution plan in sync
+  on all-`M-WRG-S` (`97 m³/h`) houses across both `default_airflow` clamping
+  and presets exceeding `97 m³/h`; hydrated active cross-ventilation roles,
+  target airflow, and auto-balance mode via `draftFromActiveCrossVent()`
+  without overwriting user edits; fixed RTL switch thumb translation
+  (`:host(:dir(rtl))`), logical switch padding, and mirrored preview arrow;
+  aligned `computeCrossVentCardTone()` and `computeCrossVentStatusPill()` with
+  the style guide (omitting the resting grey bar, showing `"Select rooms"`
+  until both sides are assigned, and surfacing `device_missing`, `offline`, and
+  write issues); implemented live `callWS`-fallback `_watchKey()` tracking and
+  migrated chrome/post-load errors to `chrome.ts`; added
+  `prefers-reduced-motion` transition guards, `>= 3:1` inactive switch-track
+  contrast, and `text-align: start` for narrow wrapped buttons; added
+  screen-reader labels for `↑`/`↓` airflow indicators and overloaded preview
+  pills, `role="group"` + `aria-pressed` on scene presets, distinct tooltip
+  accessible names, `aria-invalid` / `aria-describedby` soft-limit feedback on
+  `<mv-airflow-slider>`, persistently mounted status/alert live regions, and
+  `aria-busy` on in-flight Start/Update/Resume actions; disabled the capacity
+  quick-fix action while busy with wrapped `360 px` alignment, guarded
+  impossible `0 m³/h` group ratios, updated the CTA label to `"Update
+  cross-ventilation"` when active, pre-validated frost/offline/missing-device
+  issues on single-sided assignments, and removed the unused `issue_need_both`
+  translation key.
 - **Heat recovery card responsive sync, WCAG contrast, RTL mirroring, accessibility, and animation performance:**
   Observed `<ha-card>` content-box width synchronously instead of `:host` in
   `custom:meltem-heat-recovery-card` so wide/narrow SVG orientation matches

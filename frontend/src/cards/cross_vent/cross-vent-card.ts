@@ -1,13 +1,14 @@
 /**
  * `custom:meltem-cross-ventilation-card` — Interactive Cross-Ventilation Studio.
  *
- * Provides 3-way unit role assignment (Supply | Neutral | Extract), real-time
- * frost-protection and capacity lockouts, live distribution preview matching
- * `services._distribute_airflow`, direction swapping, optional scene presets,
- * and one-click balanced return.
+ * Provides 3-way unit role assignment (Supply | Unchanged | Extract), real-time
+ * frost-protection, gateway-offline, capacity, and write-confirmation guards,
+ * live distribution preview matching `services._distribute_airflow`, direction
+ * swapping, optional scene presets, and one-click balanced return.
  */
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
@@ -31,21 +32,33 @@ import {
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
+import {
+  renderCardSkeleton,
+  renderEmptyState,
+  renderErrorBox,
+  renderPostLoadErrorBanner,
+} from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
 import { callHaService, resolveCardLabels, resolveCardLang } from "../shared.ts";
 import {
   type CrossVentCardConfig,
+  type CrossVentCommonLabels,
   type CrossVentIssue,
+  type CrossVentLabels,
   type CrossVentPlan,
   type CrossVentPresetConfig,
   type CrossVentRole,
+  type CrossVentWriteSummary,
   computeCrossVentCardTone,
   computeCrossVentPlan,
   computeCrossVentStatusPill,
+  computeUnitWriteBadge,
   DEFAULT_CROSS_VENT_AIRFLOW,
   DEFAULT_RESUME_BALANCED_AIRFLOW,
-  rolesFromActiveCrossVent,
+  draftFromActiveCrossVent,
+  normalizeCrossVentConfig,
   rolesFromPreset,
+  summarizeCrossVentWriteState,
   swapRoles,
 } from "./cross-vent-logic.ts";
 import { CROSS_VENT_CARD_STYLES } from "./cross-vent-styles.ts";
@@ -81,7 +94,8 @@ export class MeltemCrossVentilationCard extends LitElement {
   declare private _busyAction: "start" | "resume" | null;
   declare private _actionError: string | null;
 
-  private _initializedFromLive = false;
+  private _userDirty = false;
+  private _actionGen = 0;
   private readonly _widget: WidgetDataController<CrossVentilationPayload>;
 
   constructor() {
@@ -99,7 +113,7 @@ export class MeltemCrossVentilationCard extends LitElement {
       getParams: () => ({
         language: resolveCardLang(this._widget.hass, this._config.language),
       }),
-      getWatchKey: () => "",
+      getWatchKey: () => this._watchKey(),
       onData: (payload) => this._onPayload(payload),
     });
   }
@@ -113,12 +127,17 @@ export class MeltemCrossVentilationCard extends LitElement {
   }
 
   setConfig(config: CrossVentCardConfig): void {
-    this._config = { ...config };
-    if (typeof config.default_airflow === "number" && Number.isFinite(config.default_airflow)) {
-      this._airflow = Math.min(100, Math.max(1, Math.round(config.default_airflow)));
-    }
-    if (typeof config.default_balance_airflow === "boolean") {
-      this._balanceAirflow = config.default_balance_airflow;
+    const normalized = normalizeCrossVentConfig(config);
+    this._config = normalized;
+
+    const unitMax = this._loadedUnitMaxAirflow();
+    const defaultFlow = normalized.default_airflow ?? DEFAULT_CROSS_VENT_AIRFLOW;
+    this._airflow = unitMax !== null ? Math.min(unitMax, defaultFlow) : defaultFlow;
+    this._balanceAirflow = normalized.default_balance_airflow ?? true;
+
+    const presets = normalized.presets ?? [];
+    if (this._activePreset && !presets.some((p) => p.name === this._activePreset)) {
+      this._activePreset = null;
     }
     this._widget.resetForConfig(false);
   }
@@ -139,21 +158,66 @@ export class MeltemCrossVentilationCard extends LitElement {
     return { ...cardMeta("meltem-cross-ventilation-card").gridOptions };
   }
 
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._actionGen += 1;
+    this._busyAction = null;
+  }
+
+  private _loadedUnitMaxAirflow(): number | null {
+    const data = this._widget.data;
+    if (!data?.found || data.units.length === 0) return null;
+    return Math.max(1, ...data.units.map((u) => u.max_airflow));
+  }
+
+  private _watchKey(): string {
+    const states = this._widget.hass?.states;
+    const data = this._widget.data;
+    if (!states || !data?.found) return "";
+    const idSet = new Set<string>();
+    for (const id of Object.values(data.gateway_entities ?? {})) {
+      if (id) idSet.add(id);
+    }
+    for (const unit of data.units) {
+      for (const id of Object.values(unit.entities ?? {})) {
+        if (id) idSet.add(id);
+      }
+    }
+    return Array.from(idSet)
+      .sort()
+      .map((id) => `${id}:${states[id]?.state ?? ""}:${states[id]?.last_updated ?? ""}`)
+      .join("|");
+  }
+
   private _lang(): string {
-    return resolveCardLang(this._widget.hass, this._config.language || this._widget.data?.language);
+    return (
+      this._config.language ||
+      this._widget.hass?.locale?.language ||
+      this._widget.hass?.language ||
+      this._widget.data?.language ||
+      "en"
+    );
   }
 
   private _onPayload(payload: CrossVentilationPayload): void {
     if (!payload.found) return;
-    if (!this._initializedFromLive) {
-      this._initializedFromLive = true;
-      if (payload.active_cross_ventilation.active) {
-        this._roles = rolesFromActiveCrossVent(payload.units);
-      }
+    if (this._userDirty) return;
+
+    const unitMax =
+      payload.units.length > 0 ? Math.max(1, ...payload.units.map((u) => u.max_airflow)) : 100;
+
+    if (payload.active_cross_ventilation.active) {
+      const draft = draftFromActiveCrossVent(payload.units, payload.active_cross_ventilation);
+      this._roles = draft.roles;
+      this._airflow = Math.min(unitMax, draft.airflow);
+      this._balanceAirflow = draft.balanceAirflow;
+    } else if (this._airflow > unitMax) {
+      this._airflow = unitMax;
     }
   }
 
   private _setUnitRole(unitKey: string, role: CrossVentRole): void {
+    this._userDirty = true;
     this._roles = { ...this._roles, [unitKey]: role };
     this._activePreset = null;
     this._actionError = null;
@@ -163,6 +227,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     units: readonly CrossVentilationUnitPayload[],
     preset: CrossVentPresetConfig,
   ): void {
+    this._userDirty = true;
     this._roles = rolesFromPreset(units, preset);
     if (typeof preset.airflow === "number" && Number.isFinite(preset.airflow)) {
       this._airflow = Math.min(100, Math.max(1, Math.round(preset.airflow)));
@@ -175,7 +240,22 @@ export class MeltemCrossVentilationCard extends LitElement {
   }
 
   private _onSwapDirection(): void {
+    this._userDirty = true;
     this._roles = swapRoles(this._roles);
+    this._activePreset = null;
+    this._actionError = null;
+  }
+
+  private _setAirflow(value: number): void {
+    this._userDirty = true;
+    this._airflow = Math.max(1, Math.round(value));
+    this._activePreset = null;
+    this._actionError = null;
+  }
+
+  private _toggleBalance(): void {
+    this._userDirty = true;
+    this._balanceAirflow = !this._balanceAirflow;
     this._activePreset = null;
     this._actionError = null;
   }
@@ -192,6 +272,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     if (supplyDevices.length === 0 || extractDevices.length === 0) return;
 
     const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+    const gen = ++this._actionGen;
     this._busyAction = "start";
     this._actionError = null;
     try {
@@ -201,6 +282,7 @@ export class MeltemCrossVentilationCard extends LitElement {
         airflow: this._airflow,
         balance_airflow: this._balanceAirflow,
       });
+      if (gen !== this._actionGen || !this.isConnected) return;
       const toast = labels.toast_started
         .replaceAll("{supply}", String(plan.totalSupply))
         .replaceAll("{extract}", String(plan.totalExtract));
@@ -209,11 +291,14 @@ export class MeltemCrossVentilationCard extends LitElement {
         void this._widget.refresh();
       }
     } catch (err: unknown) {
+      if (gen !== this._actionGen || !this.isConnected) return;
       const msg = extractHaErrorMessage(err);
       this._actionError = msg;
       showToast(msg, { host: this, kind: "error" });
     } finally {
-      this._busyAction = null;
+      if (gen === this._actionGen) {
+        this._busyAction = null;
+      }
     }
   }
 
@@ -223,6 +308,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
     const returnFlow = Math.min(cap, DEFAULT_RESUME_BALANCED_AIRFLOW);
     const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+    const gen = ++this._actionGen;
     this._busyAction = "resume";
     this._actionError = null;
     try {
@@ -236,6 +322,7 @@ export class MeltemCrossVentilationCard extends LitElement {
         },
         { device_id: data.gateway_device_id },
       );
+      if (gen !== this._actionGen || !this.isConnected) return;
       showToast(labels.toast_resumed.replaceAll("{value}", String(returnFlow)), {
         host: this,
         kind: "info",
@@ -244,29 +331,43 @@ export class MeltemCrossVentilationCard extends LitElement {
         void this._widget.refresh();
       }
     } catch (err: unknown) {
+      if (gen !== this._actionGen || !this.isConnected) return;
       const msg = extractHaErrorMessage(err);
       this._actionError = msg;
       showToast(msg, { host: this, kind: "error" });
     } finally {
-      this._busyAction = null;
+      if (gen === this._actionGen) {
+        this._busyAction = null;
+      }
     }
   }
 
-  private _renderIssue(issue: CrossVentIssue): TemplateResult {
-    const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+  private _renderIssue(
+    issue: CrossVentIssue,
+    labels: CrossVentLabels,
+    controlsBusy: boolean,
+  ): TemplateResult {
     const joinedUnits = issue.units.join(", ");
-    let text = labels.issue_need_both;
+    let text = joinedUnits;
+    const hasFeasibleMax =
+      issue.kind === "capacity" &&
+      typeof issue.suggestedMax === "number" &&
+      issue.suggestedMax >= 1;
+
     if (issue.kind === "frost") {
       text = labels.issue_frost.replaceAll("{units}", joinedUnits);
     } else if (issue.kind === "capacity") {
-      text = labels.issue_capacity
-        .replaceAll("{units}", joinedUnits)
-        .replaceAll("{max}", String(issue.suggestedMax ?? 1));
+      text = hasFeasibleMax
+        ? labels.issue_capacity
+            .replaceAll("{units}", joinedUnits)
+            .replaceAll("{max}", String(issue.suggestedMax))
+        : labels.issue_capacity_impossible.replaceAll("{units}", joinedUnits);
     } else if (issue.kind === "offline") {
       text = labels.issue_offline.replaceAll("{units}", joinedUnits);
     } else if (issue.kind === "device_missing") {
       text = labels.issue_device_missing.replaceAll("{units}", joinedUnits);
     }
+
     const icon =
       issue.severity === "error"
         ? "mdi:alert-circle-outline"
@@ -281,15 +382,13 @@ export class MeltemCrossVentilationCard extends LitElement {
           <span class="mv-alert-row-title">${text}</span>
         </div>
         ${
-          issue.kind === "capacity" && issue.suggestedMax && issue.suggestedMax >= 1
+          hasFeasibleMax
             ? html`
                 <button
                   type="button"
                   class="mv-btn-secondary mv-cv-issue-action"
-                  @click=${() => {
-                    this._airflow = issue.suggestedMax as number;
-                    this._activePreset = null;
-                  }}
+                  ?disabled=${controlsBusy}
+                  @click=${() => this._setAirflow(issue.suggestedMax as number)}
                 >
                   ${labels.apply_max_btn.replaceAll("{max}", String(issue.suggestedMax))}
                 </button>
@@ -300,14 +399,21 @@ export class MeltemCrossVentilationCard extends LitElement {
     `;
   }
 
-  private _renderUnitRow(unit: CrossVentilationUnitPayload): TemplateResult {
-    const lang = this._lang();
-    const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, lang);
-    const common = resolveCardLabels(COMMON_UI_I18N, lang);
+  private _renderUnitRow(
+    unit: CrossVentilationUnitPayload,
+    lang: string,
+    labels: CrossVentLabels,
+    common: CrossVentCommonLabels,
+    controlsBusy: boolean,
+  ): TemplateResult {
     const role: CrossVentRole = this._roles[unit.key] ?? "neutral";
     const frostLocked = unit.frost_protection_active === true;
-    const roleDisabled = this._busyAction !== null || frostLocked || !unit.device_id;
-    const rowTone = !unit.available ? "is-error" : frostLocked ? "is-warn" : "";
+    const roleDisabled = controlsBusy || frostLocked || !unit.device_id;
+    const writeBadge = computeUnitWriteBadge(unit, common);
+    const hasWriteError = writeBadge?.kind === "failed";
+    const hasWriteWarn = writeBadge?.kind === "mismatch" || writeBadge?.kind === "unconfirmed";
+    const rowTone =
+      !unit.available || hasWriteError ? "is-error" : frostLocked || hasWriteWarn ? "is-warn" : "";
 
     return html`
       <div class="mv-divider-item mv-cv-unit-row ${rowTone}" data-unit-key=${unit.key}>
@@ -333,6 +439,28 @@ export class MeltemCrossVentilationCard extends LitElement {
                     <span class="mv-chip is-error">
                       <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
                       <span>${common.unavailable}</span>
+                    </span>
+                  `
+                : nothing
+            }
+            ${
+              writeBadge
+                ? html`
+                    <span class="mv-cv-write-badge" data-write-kind=${writeBadge.kind}>
+                      <span class="mv-chip is-${writeBadge.tone}">
+                        <ha-icon icon=${writeBadge.icon} aria-hidden="true"></ha-icon>
+                        <span>${writeBadge.label}</span>
+                      </span>
+                      ${
+                        writeBadge.detail
+                          ? html`
+                              <mv-tooltip
+                                .text=${writeBadge.detail}
+                                .label=${`${unit.name}: ${writeBadge.label}`}
+                              ></mv-tooltip>
+                            `
+                          : nothing
+                      }
                     </span>
                   `
                 : nothing
@@ -375,7 +503,14 @@ export class MeltemCrossVentilationCard extends LitElement {
                 ? html`
                     <span class="mv-cv-ctx-item">
                       <ha-icon icon="mdi:fan" aria-hidden="true"></ha-icon>
-                      <span>${unit.supply_air_flow} ↑ / ${unit.extract_air_flow} ↓</span>
+                      <span aria-hidden="true">
+                        ${unit.supply_air_flow} ↑ / ${unit.extract_air_flow} ↓
+                      </span>
+                      <span class="mv-sr-only">
+                        ${labels.unit_live_flow_aria
+                          .replaceAll("{supply}", String(unit.supply_air_flow))
+                          .replaceAll("{extract}", String(unit.extract_air_flow))}
+                      </span>
                     </span>
                   `
                 : nothing
@@ -383,11 +518,7 @@ export class MeltemCrossVentilationCard extends LitElement {
           </div>
         </div>
 
-        <div
-          class="mv-segmented mv-cv-role-group"
-          role="group"
-          aria-label=${unit.name}
-        >
+        <div class="mv-segmented mv-cv-role-group" role="group" aria-label=${unit.name}>
           <button
             type="button"
             class="mv-seg-btn mv-cv-role-btn role-supply ${role === "supply" ? "is-active" : ""}"
@@ -402,7 +533,7 @@ export class MeltemCrossVentilationCard extends LitElement {
             type="button"
             class="mv-seg-btn mv-cv-role-btn role-neutral ${role === "neutral" ? "is-active" : ""}"
             aria-pressed=${role === "neutral" ? "true" : "false"}
-            ?disabled=${this._busyAction !== null}
+            ?disabled=${controlsBusy}
             @click=${() => this._setUnitRole(unit.key, "neutral")}
           >
             <span>${labels.role_neutral}</span>
@@ -422,6 +553,455 @@ export class MeltemCrossVentilationCard extends LitElement {
     `;
   }
 
+  private _renderHeader(
+    data: CrossVentilationPayload,
+    plan: CrossVentPlan,
+    lang: string,
+    labels: CrossVentLabels,
+  ): TemplateResult | typeof nothing {
+    if (this._config.show_header === false) return nothing;
+    const statusPill = computeCrossVentStatusPill(data, plan, labels);
+    return html`
+      <div class="mv-card-header">
+        <span class="mv-card-title">
+          <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
+          <span>${labels.title}</span>
+        </span>
+        <span class="mv-cv-header-right">
+          ${
+            data.outdoor_air_temperature !== null
+              ? html`
+                  <span class="mv-chip">
+                    <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
+                    <span>
+                      ${labels.outdoor_temp_chip.replaceAll(
+                        "{temp}",
+                        `${formatDecimal(data.outdoor_air_temperature, 1, lang)} °C`,
+                      )}
+                    </span>
+                  </span>
+                `
+              : nothing
+          }
+          <span class="mv-chip ${statusPill.tone === "neutral" ? "" : `is-${statusPill.tone}`}">
+            <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
+            <span>${statusPill.label}</span>
+          </span>
+        </span>
+      </div>
+    `;
+  }
+
+  private _renderSystemAlerts(
+    data: CrossVentilationPayload,
+    writeSummary: CrossVentWriteSummary,
+    labels: CrossVentLabels,
+  ): TemplateResult {
+    const gatewayOffline = data.gateway_connected === false;
+    const hasWriteIssues = writeSummary.issueUnits.length > 0;
+    const isEmpty = !gatewayOffline && !hasWriteIssues;
+
+    const writeIssueSeverity = writeSummary.failedUnits.length > 0 ? "error" : "warning";
+    const writeIssueIcon =
+      writeIssueSeverity === "error" ? "mdi:alert-circle-outline" : "mdi:alert-outline";
+    const writeIssueList = writeSummary.issueUnits
+      .map((u) => (u.write_status_detail ? `${u.name} (${u.write_status_detail})` : u.name))
+      .join(", ");
+
+    return html`
+      <div
+        class="mv-alert-stack mv-cv-system-alerts ${isEmpty ? "is-empty" : ""}"
+        role="alert"
+      >
+        ${
+          gatewayOffline
+            ? html`
+                <div class="mv-alert-row sev-error mv-cv-gateway-offline">
+                  <ha-icon
+                    class="mv-alert-row-icon"
+                    icon="mdi:lan-disconnect"
+                    aria-hidden="true"
+                  ></ha-icon>
+                  <div class="mv-alert-row-text">
+                    <span class="mv-alert-row-title">${labels.issue_gateway_offline}</span>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
+        ${
+          hasWriteIssues
+            ? html`
+                <div class="mv-alert-row sev-${writeIssueSeverity} mv-cv-write-alert">
+                  <ha-icon
+                    class="mv-alert-row-icon"
+                    icon=${writeIssueIcon}
+                    aria-hidden="true"
+                  ></ha-icon>
+                  <div class="mv-alert-row-text">
+                    <span class="mv-alert-row-title">
+                      ${labels.issue_write_failed.replaceAll("{units}", writeIssueList)}
+                    </span>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  private _renderActiveBanner(
+    data: CrossVentilationPayload,
+    writeSummary: CrossVentWriteSummary,
+    labels: CrossVentLabels,
+  ): TemplateResult {
+    const activeCv = data.active_cross_ventilation;
+    return html`
+      <div
+        class="mv-cv-live-region ${activeCv.active ? "" : "is-empty"}"
+        role="status"
+        aria-live="polite"
+      >
+        ${
+          activeCv.active
+            ? html`
+                <div class="mv-cv-banner">
+                  <div class="mv-cv-banner-info">
+                    <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
+                    <div class="mv-cv-banner-text">
+                      <span class="mv-cv-banner-title-row">
+                        <span class="mv-cv-banner-title">${labels.active_banner_title}</span>
+                        ${
+                          writeSummary.activePending
+                            ? html`
+                                <span class="mv-chip is-info mv-cv-banner-pending">
+                                  <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+                                  <span>${labels.active_banner_pending}</span>
+                                </span>
+                              `
+                            : nothing
+                        }
+                      </span>
+                      <span class="mv-cv-banner-flow">
+                        ${labels.active_banner_flow
+                          .replaceAll("{supply_units}", activeCv.supply_units.join(", "))
+                          .replaceAll("{supply_flow}", String(activeCv.supply_flow))
+                          .replaceAll("{extract_units}", activeCv.extract_units.join(", "))
+                          .replaceAll("{extract_flow}", String(activeCv.extract_flow))}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  private _renderPresets(
+    data: CrossVentilationPayload,
+    labels: CrossVentLabels,
+    controlsBusy: boolean,
+  ): TemplateResult | typeof nothing {
+    const presets = Array.isArray(this._config.presets)
+      ? this._config.presets.filter((p): p is CrossVentPresetConfig =>
+          Boolean(p && typeof p.name === "string" && p.name.trim()),
+        )
+      : [];
+    if (presets.length === 0) return nothing;
+
+    return html`
+      <div class="mv-cv-presets">
+        <span class="mv-cv-section-label">${labels.presets_label}</span>
+        <div class="mv-cv-presets-row" role="group" aria-label=${labels.presets_label}>
+          ${presets.map((preset) => {
+            const selected = this._activePreset === preset.name;
+            return html`
+              <button
+                type="button"
+                class="mv-btn-secondary mv-cv-preset-btn ${selected ? "is-selected" : ""}"
+                aria-pressed=${selected ? "true" : "false"}
+                ?disabled=${controlsBusy}
+                @click=${() => this._applyPreset(data.units, preset)}
+              >
+                <ha-icon icon="mdi:bookmark-outline" aria-hidden="true"></ha-icon>
+                <span>${preset.name}</span>
+              </button>
+            `;
+          })}
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderControls(
+    unitMaxSlider: number,
+    effectiveLimit: number | null,
+    hasAnyAssigned: boolean,
+    labels: CrossVentLabels,
+    common: CrossVentCommonLabels,
+    controlsBusy: boolean,
+  ): TemplateResult {
+    const sliderMax = Math.max(unitMaxSlider, this._airflow);
+    const sliderSoftMax =
+      effectiveLimit !== null
+        ? effectiveLimit
+        : this._airflow > unitMaxSlider
+          ? unitMaxSlider
+          : null;
+    const limitExceeded = sliderSoftMax !== null && this._airflow > sliderSoftMax;
+    const sliderLabel = this._balanceAirflow ? labels.airflow_label_balanced : labels.airflow_label;
+    const sliderDescription =
+      sliderSoftMax !== null
+        ? limitExceeded
+          ? labels.slider_limit_exceeded.replaceAll("{max}", String(sliderSoftMax))
+          : labels.slider_limit_hint.replaceAll("{max}", String(sliderSoftMax))
+        : "";
+
+    return html`
+      <div class="mv-cv-controls">
+        <div class="mv-cv-slider-head">
+          <span class="mv-cv-section-label">${sliderLabel}</span>
+          <span class="mv-cv-slider-readout">
+            ${
+              sliderSoftMax !== null
+                ? html`
+                    <span class="mv-cv-limit-pill ${limitExceeded ? "is-exceeded" : ""}">
+                      ${labels.slider_limit_hint.replaceAll("{max}", String(sliderSoftMax))}
+                    </span>
+                  `
+                : nothing
+            }
+            <span class="mv-cv-slider-val">${this._airflow} ${common.m3h_unit}</span>
+          </span>
+        </div>
+
+        <mv-airflow-slider
+          .value=${live(this._airflow)}
+          .min=${1}
+          .max=${sliderMax}
+          .softMax=${sliderSoftMax}
+          .tone=${"balanced"}
+          .disabled=${controlsBusy}
+          .invalid=${limitExceeded}
+          .label=${sliderLabel}
+          .description=${sliderDescription}
+          .unitLabel=${common.m3h_unit}
+          @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
+            this._setAirflow(ev.detail.value);
+          }}
+          @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+            this._setAirflow(ev.detail.value);
+          }}
+        ></mv-airflow-slider>
+
+        <div class="mv-cv-options-row">
+          <span class="mv-cv-balance-wrap">
+            <button
+              type="button"
+              role="switch"
+              class="mv-cv-balance-btn ${this._balanceAirflow ? "is-active" : ""}"
+              aria-checked=${this._balanceAirflow ? "true" : "false"}
+              ?disabled=${controlsBusy}
+              @click=${this._toggleBalance}
+            >
+              <span class="mv-cv-switch-track" aria-hidden="true">
+                <span class="mv-cv-switch-thumb"></span>
+              </span>
+              <span>${labels.balance_toggle}</span>
+            </button>
+            <mv-tooltip
+              .text=${labels.balance_tooltip}
+              .label=${labels.balance_tooltip_label}
+            ></mv-tooltip>
+          </span>
+
+          <button
+            type="button"
+            class="mv-btn-secondary mv-cv-swap-btn"
+            ?disabled=${controlsBusy || !hasAnyAssigned}
+            @click=${this._onSwapDirection}
+          >
+            <ha-icon icon="mdi:swap-horizontal" aria-hidden="true"></ha-icon>
+            <span>${labels.swap_direction}</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderPreview(
+    plan: CrossVentPlan,
+    neutralUnbalancedUnits: readonly string[],
+    labels: CrossVentLabels,
+  ): TemplateResult {
+    const hasBothSides = plan.supplyAssignments.length > 0 && plan.extractAssignments.length > 0;
+    const pillSrText = (
+      unitName: string,
+      roleLabel: string,
+      flow: number,
+      maxAirflow: number,
+      exceedsMax: boolean,
+    ): string =>
+      (exceedsMax ? labels.preview_pill_overloaded_aria : labels.preview_pill_aria)
+        .replaceAll("{unit}", unitName)
+        .replaceAll("{role}", roleLabel)
+        .replaceAll("{flow}", String(flow))
+        .replaceAll("{max}", String(maxAirflow));
+
+    return html`
+      <div class="mv-cv-preview" role="region" aria-label=${labels.preview_heading}>
+        <div class="mv-cv-preview-head">
+          <span class="mv-cv-section-label">${labels.preview_heading}</span>
+          ${
+            hasBothSides
+              ? html`
+                  <span class="mv-chip ${plan.balanced ? "is-ok" : "is-info"}">
+                    ${
+                      plan.balanced
+                        ? labels.preview_balanced.replaceAll("{total}", String(plan.totalSupply))
+                        : labels.preview_unbalanced
+                            .replaceAll("{supply}", String(plan.totalSupply))
+                            .replaceAll("{extract}", String(plan.totalExtract))
+                    }
+                  </span>
+                `
+              : nothing
+          }
+        </div>
+
+        ${
+          hasBothSides
+            ? html`
+                <div class="mv-cv-preview-flow">
+                  <span class="mv-cv-flow-group" role="group" aria-label=${labels.role_supply}>
+                    ${plan.supplyAssignments.map(
+                      (entry) => html`
+                        <span
+                          class="mv-cv-flow-pill is-supply ${
+                            entry.exceedsMax ? "is-overloaded" : ""
+                          }"
+                        >
+                          <span aria-hidden="true">${entry.unit.name} ${entry.flow} ↑</span>
+                          <span class="mv-sr-only">
+                            ${pillSrText(
+                              entry.unit.name,
+                              labels.role_supply,
+                              entry.flow,
+                              entry.unit.max_airflow,
+                              entry.exceedsMax,
+                            )}
+                          </span>
+                        </span>
+                      `,
+                    )}
+                  </span>
+                  <ha-icon
+                    class="mv-cv-preview-arrow"
+                    icon="mdi:arrow-right"
+                    aria-hidden="true"
+                  ></ha-icon>
+                  <span class="mv-cv-flow-group" role="group" aria-label=${labels.role_extract}>
+                    ${plan.extractAssignments.map(
+                      (entry) => html`
+                        <span
+                          class="mv-cv-flow-pill is-extract ${
+                            entry.exceedsMax ? "is-overloaded" : ""
+                          }"
+                        >
+                          <span aria-hidden="true">${entry.unit.name} ${entry.flow} ↓</span>
+                          <span class="mv-sr-only">
+                            ${pillSrText(
+                              entry.unit.name,
+                              labels.role_extract,
+                              entry.flow,
+                              entry.unit.max_airflow,
+                              entry.exceedsMax,
+                            )}
+                          </span>
+                        </span>
+                      `,
+                    )}
+                  </span>
+                </div>
+                ${
+                  neutralUnbalancedUnits.length > 0
+                    ? html`
+                        <span class="mv-cv-neutral-note">
+                          ${labels.neutral_unbalanced_note.replaceAll(
+                            "{units}",
+                            neutralUnbalancedUnits.join(", "),
+                          )}
+                        </span>
+                      `
+                    : nothing
+                }
+              `
+            : html`<span class="mv-cv-preview-empty">${labels.preview_empty}</span>`
+        }
+      </div>
+    `;
+  }
+
+  private _renderFooter(
+    data: CrossVentilationPayload,
+    plan: CrossVentPlan,
+    returnFlow: number,
+    labels: CrossVentLabels,
+    controlsBusy: boolean,
+  ): TemplateResult {
+    const active = data.active_cross_ventilation.active;
+    const startingBusy = this._busyAction === "start";
+    const resumingBusy = this._busyAction === "resume";
+    const startLabel = startingBusy
+      ? active
+        ? labels.updating
+        : labels.starting
+      : active
+        ? labels.update_btn
+        : labels.start_btn;
+
+    return html`
+      <div class="mv-cv-footer-actions">
+        <button
+          type="button"
+          class="${active ? "mv-btn-tonal" : "mv-btn-primary"} mv-cv-start-btn"
+          aria-busy=${startingBusy ? "true" : "false"}
+          ?disabled=${controlsBusy || !plan.canStart || data.gateway_connected === false}
+          @click=${() => void this._startCrossVentilation(plan)}
+        >
+          <ha-icon
+            icon=${startingBusy ? "mdi:progress-clock" : "mdi:play-circle-outline"}
+            aria-hidden="true"
+          ></ha-icon>
+          <span>${startLabel}</span>
+        </button>
+
+        <button
+          type="button"
+          class="${active ? "mv-btn-primary" : "mv-btn-secondary"} mv-cv-resume-btn"
+          aria-busy=${resumingBusy ? "true" : "false"}
+          ?disabled=${controlsBusy || !data.gateway_device_id || data.gateway_connected === false}
+          @click=${() => void this._resumeBalanced(data)}
+        >
+          <ha-icon
+            icon=${resumingBusy ? "mdi:progress-clock" : "mdi:scale-balance"}
+            aria-hidden="true"
+          ></ha-icon>
+          <span>
+            ${
+              resumingBusy
+                ? labels.resuming
+                : labels.resume_balanced_btn.replaceAll("{value}", String(returnFlow))
+            }
+          </span>
+        </button>
+      </div>
+    `;
+  }
+
   protected override render(): TemplateResult {
     const lang = this._lang();
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
@@ -430,16 +1010,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     if (this._widget.error && !this._widget.data) {
       return html`
         <ha-card class="is-chrome-state">
-          <div class="mv-error-box" role="alert">
-            <span class="mv-error-msg">
-              <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-              <span>${this._widget.error}</span>
-            </span>
-            <button type="button" class="mv-retry-btn" @click=${this._widget.retry}>
-              <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
-              <span>${common.retry}</span>
-            </button>
-          </div>
+          ${renderErrorBox(this._widget.error, common.retry, this._widget.retry)}
         </ha-card>
       `;
     }
@@ -447,13 +1018,8 @@ export class MeltemCrossVentilationCard extends LitElement {
     const data = this._widget.data;
     if (!data) {
       return html`
-        <ha-card class="is-chrome-state" aria-busy="true" aria-label=${common.loading}>
-          <div class="mv-skeleton">
-            <div class="mv-skel-box" style="width: 45%; height: 20px;"></div>
-            <div class="mv-skel-box" style="width: 100%; height: 52px;"></div>
-            <div class="mv-skel-box" style="width: 100%; height: 52px;"></div>
-            <div class="mv-skel-box" style="width: 78%; height: 36px;"></div>
-          </div>
+        <ha-card class="is-chrome-state">
+          ${renderCardSkeleton([20, 52, 52, 36], common.loading)}
         </ha-card>
       `;
     }
@@ -461,24 +1027,29 @@ export class MeltemCrossVentilationCard extends LitElement {
     if (!data.found || data.units.length < 2) {
       return html`
         <ha-card class="is-chrome-state">
-          <div class="mv-empty-state">
-            <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
-            <span>${data.found ? labels.need_two_units : common.no_units}</span>
-          </div>
+          ${renderEmptyState(
+            data.found ? labels.need_two_units : common.no_units,
+            "mdi:swap-horizontal-bold",
+          )}
         </ha-card>
       `;
     }
 
-    const showHeader = this._config.show_header !== false;
-    const plan = computeCrossVentPlan(data.units, this._roles, this._airflow, this._balanceAirflow);
+    const plan = computeCrossVentPlan(
+      data.units,
+      this._roles,
+      this._airflow,
+      this._balanceAirflow,
+      common.m3h_unit,
+    );
     const tone = computeCrossVentCardTone(data, plan);
-    const statusPill = computeCrossVentStatusPill(data, plan, labels);
-    const maxSlider = Math.max(
+    const writeSummary = summarizeCrossVentWriteState(data.units, data.active_cross_ventilation);
+    const unitMaxSlider = Math.max(
       1,
       ...(data.units.length > 0 ? data.units.map((u) => u.max_airflow) : [100]),
     );
     const effectiveLimit =
-      plan.maxFeasibleAirflow > 0 && plan.maxFeasibleAirflow < maxSlider
+      plan.maxFeasibleAirflow > 0 && plan.maxFeasibleAirflow < unitMaxSlider
         ? plan.maxFeasibleAirflow
         : null;
     const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
@@ -493,72 +1064,17 @@ export class MeltemCrossVentilationCard extends LitElement {
       )
       .map((u) => u.name);
     const hasAnyAssigned = plan.supplyAssignments.length > 0 || plan.extractAssignments.length > 0;
-    const presets = (this._config.presets ?? []).filter((p): p is CrossVentPresetConfig =>
-      Boolean(p && typeof p.name === "string" && p.name.trim()),
-    );
-    const activeCv = data.active_cross_ventilation;
+    const visibleIssues = plan.issues.filter((issue) => issue.kind !== "need_both");
     const controlsBusy = this._busyAction !== null;
 
     return html`
       <ha-card class="tone-${tone}">
-        ${
-          showHeader
-            ? html`
-                <div class="mv-card-header">
-                  <span class="mv-card-title">
-                    <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
-                    <span>${labels.title}</span>
-                  </span>
-                  <span class="mv-cv-header-right">
-                    ${
-                      data.outdoor_air_temperature !== null
-                        ? html`
-                            <span class="mv-chip">
-                              <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
-                              <span>
-                                ${labels.outdoor_temp_chip.replaceAll(
-                                  "{temp}",
-                                  `${formatDecimal(data.outdoor_air_temperature, 1, lang)} °C`,
-                                )}
-                              </span>
-                            </span>
-                          `
-                        : nothing
-                    }
-                    <span
-                      class="mv-chip ${statusPill.tone === "neutral" ? "" : `is-${statusPill.tone}`}"
-                    >
-                      <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
-                      <span>${statusPill.label}</span>
-                    </span>
-                  </span>
-                </div>
-              `
-            : nothing
-        }
+        ${this._renderHeader(data, plan, lang, labels)}
 
         <div class="mv-stack">
-          ${
-            activeCv.active
-              ? html`
-                  <div class="mv-cv-banner" role="status">
-                    <div class="mv-cv-banner-info">
-                      <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
-                      <div class="mv-cv-banner-text">
-                        <span class="mv-cv-banner-title">${labels.active_banner_title}</span>
-                        <span class="mv-cv-banner-flow">
-                          ${labels.active_banner_flow
-                            .replaceAll("{supply_units}", activeCv.supply_units.join(", "))
-                            .replaceAll("{supply_flow}", String(activeCv.supply_flow))
-                            .replaceAll("{extract_units}", activeCv.extract_units.join(", "))
-                            .replaceAll("{extract_flow}", String(activeCv.extract_flow))}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                `
-              : nothing
-          }
+          ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
+          ${this._renderSystemAlerts(data, writeSummary, labels)}
+          ${this._renderActiveBanner(data, writeSummary, labels)}
 
           ${
             this._actionError
@@ -582,236 +1098,37 @@ export class MeltemCrossVentilationCard extends LitElement {
               : nothing
           }
 
-          ${
-            presets.length > 0
-              ? html`
-                  <div class="mv-cv-presets">
-                    <span class="mv-cv-section-label">${labels.presets_label}</span>
-                    <div class="mv-cv-presets-row">
-                      ${presets.map(
-                        (preset) => html`
-                          <button
-                            type="button"
-                            class="mv-btn-secondary mv-cv-preset-btn ${
-                              this._activePreset === preset.name ? "is-selected" : ""
-                            }"
-                            ?disabled=${controlsBusy}
-                            @click=${() => this._applyPreset(data.units, preset)}
-                          >
-                            <ha-icon icon="mdi:bookmark-outline" aria-hidden="true"></ha-icon>
-                            <span>${preset.name}</span>
-                          </button>
-                        `,
-                      )}
-                    </div>
-                  </div>
-                `
-              : nothing
-          }
+          ${this._renderPresets(data, labels, controlsBusy)}
 
           <div class="mv-cv-workspace">
             <div class="mv-cv-units-col">
               <div class="mv-divider-list">
-                ${data.units.map((unit) => this._renderUnitRow(unit))}
+                ${data.units.map((unit) =>
+                  this._renderUnitRow(unit, lang, labels, common, controlsBusy),
+                )}
               </div>
             </div>
 
             <div class="mv-cv-console-col">
-              <div class="mv-cv-controls">
-            <div class="mv-cv-slider-head">
-              <span class="mv-cv-section-label">
-                ${this._balanceAirflow ? labels.airflow_label_balanced : labels.airflow_label}
-              </span>
-              <span class="mv-cv-slider-readout">
-                ${
-                  effectiveLimit !== null
-                    ? html`
-                        <span class="mv-cv-limit-pill ${this._airflow > effectiveLimit ? "is-exceeded" : ""}">
-                          ${labels.slider_limit_hint.replaceAll("{max}", String(effectiveLimit))}
-                        </span>
-                      `
-                    : nothing
-                }
-                <span class="mv-cv-slider-val">${this._airflow} ${common.m3h_unit}</span>
-              </span>
-            </div>
+              ${this._renderControls(
+                unitMaxSlider,
+                effectiveLimit,
+                hasAnyAssigned,
+                labels,
+                common,
+                controlsBusy,
+              )}
+              ${this._renderPreview(plan, neutralUnbalancedUnits, labels)}
 
-            <mv-airflow-slider
-              .value=${this._airflow}
-              .min=${1}
-              .max=${maxSlider}
-              .softMax=${effectiveLimit}
-              .tone=${"balanced"}
-              .disabled=${controlsBusy}
-              .label=${this._balanceAirflow ? labels.airflow_label_balanced : labels.airflow_label}
-              .unitLabel=${common.m3h_unit}
-              @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
-                this._airflow = Math.max(1, ev.detail.value);
-                this._activePreset = null;
-              }}
-              @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
-                this._airflow = Math.max(1, ev.detail.value);
-                this._activePreset = null;
-              }}
-            ></mv-airflow-slider>
-
-            <div class="mv-cv-options-row">
-              <span class="mv-cv-balance-wrap">
-                <button
-                  type="button"
-                  role="switch"
-                  class="mv-cv-balance-btn ${this._balanceAirflow ? "is-active" : ""}"
-                  aria-checked=${this._balanceAirflow ? "true" : "false"}
-                  ?disabled=${controlsBusy}
-                  @click=${() => {
-                    this._balanceAirflow = !this._balanceAirflow;
-                    this._activePreset = null;
-                  }}
-                >
-                  <span class="mv-cv-switch-track" aria-hidden="true">
-                    <span class="mv-cv-switch-thumb"></span>
-                  </span>
-                  <span>${labels.balance_toggle}</span>
-                </button>
-                <mv-tooltip
-                  .text=${labels.balance_tooltip}
-                  .label=${labels.balance_toggle}
-                ></mv-tooltip>
-              </span>
-
-              <button
-                type="button"
-                class="mv-btn-secondary mv-cv-swap-btn"
-                ?disabled=${controlsBusy || !hasAnyAssigned}
-                @click=${this._onSwapDirection}
+              <div
+                class="mv-alert-stack ${visibleIssues.length === 0 ? "is-empty" : ""}"
+                role="status"
+                aria-live="polite"
               >
-                <ha-icon icon="mdi:swap-horizontal" aria-hidden="true"></ha-icon>
-                <span>${labels.swap_direction}</span>
-              </button>
-            </div>
-          </div>
+                ${visibleIssues.map((issue) => this._renderIssue(issue, labels, controlsBusy))}
+              </div>
 
-          <div class="mv-cv-preview" role="region" aria-label=${labels.preview_heading}>
-            <div class="mv-cv-preview-head">
-              <span class="mv-cv-section-label">${labels.preview_heading}</span>
-              ${
-                plan.supplyAssignments.length > 0 && plan.extractAssignments.length > 0
-                  ? html`
-                      <span class="mv-chip ${plan.balanced ? "is-ok" : "is-info"}">
-                        ${
-                          plan.balanced
-                            ? labels.preview_balanced.replaceAll(
-                                "{total}",
-                                String(plan.totalSupply),
-                              )
-                            : labels.preview_unbalanced
-                                .replaceAll("{supply}", String(plan.totalSupply))
-                                .replaceAll("{extract}", String(plan.totalExtract))
-                        }
-                      </span>
-                    `
-                  : nothing
-              }
-            </div>
-
-            ${
-              plan.supplyAssignments.length > 0 && plan.extractAssignments.length > 0
-                ? html`
-                    <div class="mv-cv-preview-flow">
-                      <span class="mv-cv-flow-group">
-                        ${plan.supplyAssignments.map(
-                          (entry) => html`
-                            <span
-                              class="mv-cv-flow-pill is-supply ${
-                                entry.exceedsMax ? "is-overloaded" : ""
-                              }"
-                            >
-                              ${entry.unit.name} ${entry.flow} ↑
-                            </span>
-                          `,
-                        )}
-                      </span>
-                      <ha-icon
-                        class="mv-cv-preview-arrow"
-                        icon="mdi:arrow-right"
-                        aria-hidden="true"
-                      ></ha-icon>
-                      <span class="mv-cv-flow-group">
-                        ${plan.extractAssignments.map(
-                          (entry) => html`
-                            <span
-                              class="mv-cv-flow-pill is-extract ${
-                                entry.exceedsMax ? "is-overloaded" : ""
-                              }"
-                            >
-                              ${entry.unit.name} ${entry.flow} ↓
-                            </span>
-                          `,
-                        )}
-                      </span>
-                    </div>
-                    ${
-                      neutralUnbalancedUnits.length > 0
-                        ? html`
-                            <span class="mv-cv-neutral-note">
-                              ${labels.neutral_unbalanced_note.replaceAll(
-                                "{units}",
-                                neutralUnbalancedUnits.join(", "),
-                              )}
-                            </span>
-                          `
-                        : nothing
-                    }
-                  `
-                : html`<span class="mv-cv-preview-empty">${labels.preview_empty}</span>`
-            }
-          </div>
-
-          ${
-            plan.issues.filter((issue) => issue.kind !== "need_both").length > 0
-              ? html`
-                  <div class="mv-alert-stack" role="status" aria-live="polite">
-                    ${plan.issues
-                      .filter((issue) => issue.kind !== "need_both")
-                      .map((issue) => this._renderIssue(issue))}
-                  </div>
-                `
-              : nothing
-          }
-
-          <div class="mv-cv-footer-actions">
-            <button
-              type="button"
-              class="${activeCv.active ? "mv-btn-tonal" : "mv-btn-primary"} mv-cv-start-btn"
-              ?disabled=${controlsBusy || !plan.canStart || data.gateway_connected === false}
-              @click=${() => void this._startCrossVentilation(plan)}
-            >
-              <ha-icon
-                icon=${this._busyAction === "start" ? "mdi:progress-clock" : "mdi:play-circle-outline"}
-                aria-hidden="true"
-              ></ha-icon>
-              <span>${this._busyAction === "start" ? labels.starting : labels.start_btn}</span>
-            </button>
-
-            <button
-              type="button"
-              class="${activeCv.active ? "mv-btn-primary" : "mv-btn-secondary"} mv-cv-resume-btn"
-              ?disabled=${controlsBusy || !data.gateway_device_id || data.gateway_connected === false}
-              @click=${() => void this._resumeBalanced(data)}
-            >
-              <ha-icon
-                icon=${this._busyAction === "resume" ? "mdi:progress-clock" : "mdi:scale-balance"}
-                aria-hidden="true"
-              ></ha-icon>
-              <span>
-                ${
-                  this._busyAction === "resume"
-                    ? labels.resuming
-                    : labels.resume_balanced_btn.replaceAll("{value}", String(returnFlow))
-                }
-              </span>
-            </button>
-          </div>
+              ${this._renderFooter(data, plan, returnFlow, labels, controlsBusy)}
             </div>
           </div>
         </div>

@@ -6,7 +6,7 @@
  * live preview always matches backend service execution to the single m³/h.
  */
 
-import type { CrossVentCardI18nKey } from "../../generated/card_i18n.ts";
+import type { CommonUiI18nKey, CrossVentCardI18nKey } from "../../generated/card_i18n.ts";
 import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
@@ -59,10 +59,96 @@ export interface CrossVentPlan {
   canStart: boolean;
 }
 
+export interface CrossVentActiveDraft {
+  roles: Record<string, CrossVentRole>;
+  airflow: number;
+  balanceAirflow: boolean;
+}
+
+export type CrossVentWriteBadgeKind =
+  "pending" | "mismatch" | "unconfirmed" | "unverifiable" | "failed";
+
+export interface CrossVentUnitWriteBadge {
+  kind: CrossVentWriteBadgeKind;
+  label: string;
+  tone: ChipTone;
+  icon: string;
+  detail: string | null;
+}
+
+export interface CrossVentWriteSummary {
+  hasPending: boolean;
+  activePending: boolean;
+  failedUnits: CrossVentilationUnitPayload[];
+  warningUnits: CrossVentilationUnitPayload[];
+  issueUnits: CrossVentilationUnitPayload[];
+}
+
 export type CrossVentLabels = Readonly<Record<CrossVentCardI18nKey, string>>;
+export type CrossVentCommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export const DEFAULT_CROSS_VENT_AIRFLOW = 30;
 export const DEFAULT_RESUME_BALANCED_AIRFLOW = DEFAULT_BALANCED_RETURN_AIRFLOW;
+
+function _normalizeStringRefList(raw: unknown): string[] | undefined {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+/** Validate and normalize raw YAML/editor card config without throwing on malformed optionals. */
+export function normalizeCrossVentConfig(config: unknown): CrossVentCardConfig {
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    throw new Error("Invalid configuration");
+  }
+  const raw = config as Record<string, unknown>;
+  const normalized: CrossVentCardConfig = {};
+
+  if (typeof raw.type === "string" && raw.type.trim()) {
+    normalized.type = raw.type.trim();
+  }
+  if (typeof raw.show_header === "boolean") {
+    normalized.show_header = raw.show_header;
+  }
+  if (typeof raw.default_airflow === "number" && Number.isFinite(raw.default_airflow)) {
+    normalized.default_airflow = Math.min(100, Math.max(1, Math.round(raw.default_airflow)));
+  }
+  if (typeof raw.default_balance_airflow === "boolean") {
+    normalized.default_balance_airflow = raw.default_balance_airflow;
+  }
+  if (typeof raw.language === "string" && raw.language.trim()) {
+    normalized.language = raw.language.trim();
+  }
+  if (Array.isArray(raw.presets)) {
+    const presets: CrossVentPresetConfig[] = [];
+    for (const item of raw.presets) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.name !== "string" || !rec.name.trim()) continue;
+      const preset: CrossVentPresetConfig = { name: rec.name.trim() };
+      const supplyUnits = _normalizeStringRefList(rec.supply_units);
+      if (supplyUnits !== undefined) preset.supply_units = supplyUnits;
+      const extractUnits = _normalizeStringRefList(rec.extract_units);
+      if (extractUnits !== undefined) preset.extract_units = extractUnits;
+      if (typeof rec.airflow === "number" && Number.isFinite(rec.airflow)) {
+        preset.airflow = Math.min(100, Math.max(1, Math.round(rec.airflow)));
+      }
+      if (typeof rec.balance_airflow === "boolean") {
+        preset.balance_airflow = rec.balance_airflow;
+      }
+      presets.push(preset);
+    }
+    normalized.presets = presets;
+  }
+
+  return normalized;
+}
 
 /**
  * Split `total` m³/h across units so their integer sum equals `total`.
@@ -125,7 +211,8 @@ export function computeMaxFeasibleAirflow(
 }
 
 /** Match a preset reference string against a unit's key, display name, or device_id. */
-export function matchUnitReference(unit: CrossVentilationUnitPayload, ref: string): boolean {
+export function matchUnitReference(unit: CrossVentilationUnitPayload, ref: unknown): boolean {
+  if (typeof ref !== "string") return false;
   const cleaned = ref.trim();
   if (!cleaned) return false;
   if (unit.device_id && unit.device_id === cleaned) return true;
@@ -152,14 +239,58 @@ export function rolesFromActiveCrossVent(
   return roles;
 }
 
-/** Build a role map from a configured scene preset. */
+/**
+ * Derive initial roles, per-unit airflow, and auto-balance flag from live active
+ * cross-ventilation so the studio mirrors running state instead of dropping back
+ * to the default airflow.
+ */
+export function draftFromActiveCrossVent(
+  units: readonly CrossVentilationUnitPayload[],
+  activeCv: CrossVentilationPayload["active_cross_ventilation"],
+): CrossVentActiveDraft {
+  const roles = rolesFromActiveCrossVent(units);
+  const supplyUnits = units.filter((u) => roles[u.key] === "supply");
+  const extractUnits = units.filter((u) => roles[u.key] === "extract");
+  const supplyCount = supplyUnits.length;
+  const extractCount = extractUnits.length;
+
+  const supplyTotal =
+    activeCv.supply_flow > 0
+      ? activeCv.supply_flow
+      : supplyUnits.reduce((sum, u) => sum + (u.supply_air_flow ?? 0), 0);
+  const extractTotal =
+    activeCv.extract_flow > 0
+      ? activeCv.extract_flow
+      : extractUnits.reduce((sum, u) => sum + (u.extract_air_flow ?? 0), 0);
+
+  let balanceAirflow = true;
+  let airflow = DEFAULT_CROSS_VENT_AIRFLOW;
+
+  if (supplyCount > 0 && extractCount > 0) {
+    balanceAirflow = supplyTotal === extractTotal;
+    if (balanceAirflow) {
+      const groupFactor = Math.max(supplyCount, extractCount);
+      airflow = Math.round(Math.max(supplyTotal, extractTotal) / groupFactor);
+    } else {
+      airflow = Math.round((supplyTotal + extractTotal) / (supplyCount + extractCount));
+    }
+    airflow = Math.min(100, Math.max(1, airflow));
+  } else if (supplyTotal > 0 || extractTotal > 0) {
+    const count = Math.max(1, supplyCount + extractCount);
+    airflow = Math.min(100, Math.max(1, Math.round((supplyTotal + extractTotal) / count)));
+  }
+
+  return { roles, airflow, balanceAirflow };
+}
+
+/** Build a role map from a configured scene preset, safely ignoring malformed references. */
 export function rolesFromPreset(
   units: readonly CrossVentilationUnitPayload[],
   preset: CrossVentPresetConfig,
 ): Record<string, CrossVentRole> {
   const roles: Record<string, CrossVentRole> = {};
-  const supplyRefs = preset.supply_units ?? [];
-  const extractRefs = preset.extract_units ?? [];
+  const supplyRefs = _normalizeStringRefList(preset.supply_units) ?? [];
+  const extractRefs = _normalizeStringRefList(preset.extract_units) ?? [];
   for (const unit of units) {
     if (supplyRefs.some((ref) => matchUnitReference(unit, ref))) {
       roles[unit.key] = "supply";
@@ -183,15 +314,57 @@ export function swapRoles(
   return swapped;
 }
 
+function _appendAssignedUnitIssues(
+  assigned: readonly CrossVentilationUnitPayload[],
+  issues: CrossVentIssue[],
+): void {
+  const frostUnits = assigned.filter((u) => u.frost_protection_active === true).map((u) => u.name);
+  if (frostUnits.length > 0) {
+    issues.push({
+      kind: "frost",
+      blocking: true,
+      severity: "warning",
+      units: frostUnits,
+    });
+  }
+
+  const missingDevices = assigned.filter((u) => !u.device_id).map((u) => u.name);
+  if (missingDevices.length > 0) {
+    issues.push({
+      kind: "device_missing",
+      blocking: true,
+      severity: "error",
+      units: missingDevices,
+    });
+  }
+}
+
+function _appendOfflineIssue(
+  assigned: readonly CrossVentilationUnitPayload[],
+  issues: CrossVentIssue[],
+): void {
+  const offlineUnits = assigned.filter((u) => !u.available).map((u) => u.name);
+  if (offlineUnits.length > 0) {
+    issues.push({
+      kind: "offline",
+      blocking: false,
+      severity: "warning",
+      units: offlineUnits,
+    });
+  }
+}
+
 /** Compute the complete live distribution preview and backend-matching validation guards. */
 export function computeCrossVentPlan(
   units: readonly CrossVentilationUnitPayload[],
   roles: Readonly<Record<string, CrossVentRole>>,
   airflow: number,
   balanceAirflow: boolean,
+  unitLabel = "m³/h",
 ): CrossVentPlan {
   const supplyUnits = units.filter((u) => roles[u.key] === "supply");
   const extractUnits = units.filter((u) => roles[u.key] === "extract");
+  const assigned = [...supplyUnits, ...extractUnits];
   const safeAirflow = Number.isFinite(airflow) ? Math.max(1, Math.round(airflow)) : 1;
 
   const issues: CrossVentIssue[] = [];
@@ -202,6 +375,8 @@ export function computeCrossVentPlan(
       severity: "info",
       units: [],
     });
+    _appendAssignedUnitIssues(assigned, issues);
+    _appendOfflineIssue(assigned, issues);
     return {
       supplyAssignments: supplyUnits.map((unit) => ({
         unit,
@@ -247,31 +422,12 @@ export function computeCrossVentPlan(
     exceedsMax: extractFlows[idx] > unit.max_airflow,
   }));
 
-  const assigned = [...supplyUnits, ...extractUnits];
-  const frostUnits = assigned.filter((u) => u.frost_protection_active === true).map((u) => u.name);
-  if (frostUnits.length > 0) {
-    issues.push({
-      kind: "frost",
-      blocking: true,
-      severity: "warning",
-      units: frostUnits,
-    });
-  }
-
-  const missingDevices = assigned.filter((u) => !u.device_id).map((u) => u.name);
-  if (missingDevices.length > 0) {
-    issues.push({
-      kind: "device_missing",
-      blocking: true,
-      severity: "error",
-      units: missingDevices,
-    });
-  }
+  _appendAssignedUnitIssues(assigned, issues);
 
   const maxFeasibleAirflow = computeMaxFeasibleAirflow(supplyCaps, extractCaps, balanceAirflow);
   const overloaded = [...supplyAssignments, ...extractAssignments]
     .filter((entry) => entry.exceedsMax)
-    .map((entry) => `${entry.unit.name} (${entry.flow}/${entry.unit.max_airflow} m³/h)`);
+    .map((entry) => `${entry.unit.name} (${entry.flow}/${entry.unit.max_airflow} ${unitLabel})`);
   if (overloaded.length > 0) {
     issues.push({
       kind: "capacity",
@@ -282,15 +438,7 @@ export function computeCrossVentPlan(
     });
   }
 
-  const offlineUnits = assigned.filter((u) => !u.available).map((u) => u.name);
-  if (offlineUnits.length > 0) {
-    issues.push({
-      kind: "offline",
-      blocking: false,
-      severity: "warning",
-      units: offlineUnits,
-    });
-  }
+  _appendOfflineIssue(assigned, issues);
 
   const totalSupply = supplyFlows.reduce((sum, v) => sum + v, 0);
   const totalExtract = extractFlows.reduce((sum, v) => sum + v, 0);
@@ -308,24 +456,136 @@ export function computeCrossVentPlan(
   };
 }
 
-/** Outer card status stripe tone for the cross-ventilation studio. */
+/** Map per-unit `write_status` / `level_source` to an honest user-facing chip. */
+export function computeUnitWriteBadge(
+  unit: CrossVentilationUnitPayload,
+  common: CrossVentCommonLabels,
+): CrossVentUnitWriteBadge | null {
+  switch (unit.write_status) {
+    case "failed":
+      return {
+        kind: "failed",
+        label: common.failed,
+        tone: "error",
+        icon: "mdi:alert-circle-outline",
+        detail: unit.write_status_detail,
+      };
+    case "mismatch":
+      return {
+        kind: "mismatch",
+        label: common.mismatch,
+        tone: "warn",
+        icon: "mdi:alert-outline",
+        detail: unit.write_status_detail,
+      };
+    case "unconfirmed":
+      return {
+        kind: "unconfirmed",
+        label: common.unconfirmed,
+        tone: "warn",
+        icon: "mdi:clock-alert-outline",
+        detail: unit.write_status_detail,
+      };
+    case "unverifiable":
+      return {
+        kind: "unverifiable",
+        label: common.unverifiable,
+        tone: "info",
+        icon: "mdi:information-outline",
+        detail: unit.write_status_detail,
+      };
+    case "pending":
+      return {
+        kind: "pending",
+        label: common.pending,
+        tone: "info",
+        icon: "mdi:progress-clock",
+        detail: null,
+      };
+    default:
+      if (unit.level_source === "pending") {
+        return {
+          kind: "pending",
+          label: common.pending,
+          tone: "info",
+          icon: "mdi:progress-clock",
+          detail: null,
+        };
+      }
+      return null;
+  }
+}
+
+/** Summarize unit write-confirmation state across the cross-ventilation studio. */
+export function summarizeCrossVentWriteState(
+  units: readonly CrossVentilationUnitPayload[],
+  activeCv: CrossVentilationPayload["active_cross_ventilation"],
+): CrossVentWriteSummary {
+  const isPending = (u: CrossVentilationUnitPayload): boolean =>
+    u.write_status === "pending" || u.level_source === "pending";
+
+  const hasPending = units.some(isPending);
+  const activeNames = new Set([...activeCv.supply_units, ...activeCv.extract_units]);
+  const activeUnits = activeCv.active
+    ? units.filter(
+        (u) =>
+          activeNames.has(u.name) ||
+          (u.supply_air_flow !== null &&
+            u.extract_air_flow !== null &&
+            ((u.supply_air_flow > 0 && u.extract_air_flow === 0) ||
+              (u.extract_air_flow > 0 && u.supply_air_flow === 0))),
+      )
+    : [];
+  const activePending = activeUnits.some(isPending);
+  const failedUnits = units.filter((u) => u.write_status === "failed");
+  const warningUnits = units.filter(
+    (u) => u.write_status === "mismatch" || u.write_status === "unconfirmed",
+  );
+
+  return {
+    hasPending,
+    activePending,
+    failedUnits,
+    warningUnits,
+    issueUnits: [...failedUnits, ...warningUnits],
+  };
+}
+
+/** Outer card status stripe tone for the cross-ventilation studio (UI Style Guide §3). */
 export function computeCrossVentCardTone(
   data: CrossVentilationPayload,
   plan: CrossVentPlan,
 ): CardTone {
   if (data.gateway_connected === false) return "red";
-  if (plan.issues.some((i) => i.kind === "capacity" || i.kind === "frost")) return "amber";
+  if (
+    plan.issues.some((i) => i.kind === "device_missing") ||
+    data.units.some((u) => u.write_status === "failed")
+  ) {
+    return "red";
+  }
+  if (
+    plan.issues.some((i) => i.kind === "capacity" || i.kind === "frost" || i.kind === "offline") ||
+    data.units.some((u) => u.write_status === "mismatch" || u.write_status === "unconfirmed")
+  ) {
+    return "amber";
+  }
   if (data.active_cross_ventilation.active) return "blue";
-  if (plan.canStart) return "green";
-  return "grey";
+  return "green";
 }
 
-/** Header status pill reflecting live cross-ventilation or draft readiness. */
+/** Header status pill reflecting gateway health, active state, or draft readiness. */
 export function computeCrossVentStatusPill(
   data: CrossVentilationPayload,
   plan: CrossVentPlan,
   labels: CrossVentLabels,
 ): { label: string; tone: ChipTone; icon: string } {
+  if (data.gateway_connected === false) {
+    return {
+      label: labels.gateway_offline,
+      tone: "error",
+      icon: "mdi:lan-disconnect",
+    };
+  }
   if (data.active_cross_ventilation.active) {
     return {
       label: labels.status_active,
@@ -340,9 +600,16 @@ export function computeCrossVentStatusPill(
       icon: "mdi:alert-outline",
     };
   }
+  if (plan.canStart) {
+    return {
+      label: labels.status_ready,
+      tone: "ok",
+      icon: "mdi:check-circle-outline",
+    };
+  }
   return {
-    label: labels.status_ready,
-    tone: plan.canStart ? "ok" : "neutral",
-    icon: plan.canStart ? "mdi:check-circle-outline" : "mdi:tune-variant",
+    label: labels.status_idle,
+    tone: "neutral",
+    icon: "mdi:tune-variant",
   };
 }

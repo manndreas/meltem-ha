@@ -307,6 +307,7 @@ describe("<mv-airflow-slider>", () => {
     slider.max = 0;
     slider.step = -5;
     slider.softMax = 0;
+    slider.invalid = true;
     slider.description = "Limited by frost protection";
     document.body.appendChild(slider);
     await flush(slider);
@@ -318,6 +319,7 @@ describe("<mv-airflow-slider>", () => {
     expect(input.getAttribute("max")).toBe("100");
     expect(input.getAttribute("step")).toBe("1");
     expect(input.getAttribute("aria-describedby")).toBe("mv-slider-desc");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(slider.shadowRoot?.getElementById("mv-slider-desc")?.textContent).toBe(
       "Limited by frost protection",
     );

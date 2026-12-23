@@ -544,18 +544,20 @@ describe("Meltem custom cards in real Chromium", () => {
     wrap.remove();
   });
 
-  it("meltem-cross-ventilation-card renders without overflow at 360px, 760px & 1280px in Light and Dark", async () => {
-    for (const [width, dark] of [
-      [360, false],
-      [360, true],
-      [760, false],
-      [1280, false],
+  it("meltem-cross-ventilation-card renders without overflow at 360px, 760px & 1280px in Light, Dark, and RTL with valid switch bounds & focus ring", async () => {
+    for (const [width, dark, rtl] of [
+      [360, false, false],
+      [360, true, false],
+      [360, false, true],
+      [760, false, false],
+      [1280, false, false],
     ] as const) {
       await page.viewport(width, 960);
       applyTheme(dark);
       const wrap = document.createElement("div");
       wrap.style.width = `${width - 16}px`;
       wrap.style.margin = "8px";
+      if (rtl) wrap.dir = "rtl";
       const card = document.createElement(
         "mv-browser-cross-vent-card",
       ) as MeltemCrossVentilationCard;
@@ -584,6 +586,71 @@ describe("Meltem custom cards in real Chromium", () => {
         expect(card.shadowRoot?.querySelector(".mv-cv-preview")).not.toBeNull();
       });
       await card.updateComplete;
+
+      // Apply preset to exercise capacity warning + quick-fix wrapping + preview pills & arrow at 360px & RTL
+      (card.shadowRoot?.querySelector(".mv-cv-preset-btn") as HTMLButtonElement | null)?.click();
+      await card.updateComplete;
+
+      // Verify persistent empty live region collapses to 0px height
+      const emptyBanner = card.shadowRoot?.querySelector<HTMLElement>(
+        ".mv-cv-live-region.is-empty",
+      );
+      if (emptyBanner) {
+        expect(emptyBanner.getBoundingClientRect().height).toBeLessThanOrEqual(0.5);
+      }
+
+      // Open balance tooltip and verify zero horizontal overflow at 360px
+      const tipTrigger = card.shadowRoot
+        ?.querySelector(".mv-cv-balance-wrap mv-tooltip")
+        ?.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn");
+      tipTrigger?.click();
+      await card.updateComplete;
+
+      // Verify switch thumb stays strictly inside its track in both ON and OFF states in LTR and RTL (CV-6)
+      const balanceBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-balance-btn");
+      const track = card.shadowRoot?.querySelector<HTMLElement>(".mv-cv-switch-track");
+      const thumb = card.shadowRoot?.querySelector<HTMLElement>(".mv-cv-switch-thumb");
+      expect(balanceBtn).not.toBeNull();
+      expect(track).not.toBeNull();
+      expect(thumb).not.toBeNull();
+      const assertThumbInsideTrack = (): void => {
+        if (!track || !thumb) return;
+        const trackRect = track.getBoundingClientRect();
+        const thumbRect = thumb.getBoundingClientRect();
+        expect(thumbRect.left).toBeGreaterThanOrEqual(trackRect.left - 0.5);
+        expect(thumbRect.right).toBeLessThanOrEqual(trackRect.right + 0.5);
+      };
+      assertThumbInsideTrack();
+      balanceBtn?.click();
+      await card.updateComplete;
+      await new Promise((r) => setTimeout(r, 200));
+      assertThumbInsideTrack();
+      balanceBtn?.click();
+      await card.updateComplete;
+
+      // Verify keyboard :focus-visible outline renders visibly on <mv-airflow-slider>
+      if (width === 760 && !rtl) {
+        const lastRoleBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+          '[data-unit-key="slave_4"] .role-extract',
+        );
+        lastRoleBtn?.focus();
+        await userEvent.tab();
+        const trackShell = card.shadowRoot
+          ?.querySelector("mv-airflow-slider")
+          ?.shadowRoot?.querySelector<HTMLElement>(".mv-track-shell");
+        expect(trackShell).not.toBeNull();
+        if (trackShell) {
+          expect(getComputedStyle(trackShell).outlineStyle).not.toBe("none");
+        }
+      }
+
+      if (rtl) {
+        const arrow = card.shadowRoot?.querySelector<HTMLElement>(".mv-cv-preview-arrow");
+        expect(arrow).not.toBeNull();
+        if (arrow) {
+          expect(getComputedStyle(arrow).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+        }
+      }
 
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
