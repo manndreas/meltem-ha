@@ -6,6 +6,7 @@ import {
   buildOrderedSettingWrites,
   computeDirtyKeys,
   effectiveSettingValue,
+  isCurveModeActive,
   isSettingFieldWritable,
   isTerminalWriteIssue,
   normalizeSettingInput,
@@ -221,6 +222,15 @@ describe("unit settings pure logic", () => {
     expect(isTerminalWriteIssue("confirmed")).toBe(false);
     expect(isTerminalWriteIssue(null)).toBe(false);
 
+    expect(isCurveModeActive("humidity", "automatic")).toBe(true);
+    expect(isCurveModeActive("co2", "automatic")).toBe(true);
+    expect(isCurveModeActive("humidity", "humidity_control")).toBe(true);
+    expect(isCurveModeActive("co2", "humidity_control")).toBe(false);
+    expect(isCurveModeActive("co2", "co2_control")).toBe(true);
+    expect(isCurveModeActive("humidity", "co2_control")).toBe(false);
+    expect(isCurveModeActive("humidity", "manual")).toBe(false);
+    expect(isCurveModeActive("co2", null)).toBe(false);
+
     const offlinePayload = sampleSettings({ available: false });
     expect(isSettingFieldWritable(offlinePayload, offlinePayload.humidity_settings[0])).toBe(false);
     expect(buildOrderedSettingWrites(offlinePayload, { humidity_starting_point: 55 })).toEqual([]);
@@ -290,10 +300,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     expect(MeltemUnitSettingsCard.getStubConfig().type).toBe("custom:meltem-unit-settings-card");
     expect(MeltemUnitSettingsCard.getConfigForm().schema).toBeDefined();
-    expect(el.getCardSize()).toBe(5);
+    expect(el.getCardSize()).toBe(3);
     expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
 
-    el.setConfig({ unit: "slave_2" });
+    el.setConfig({ unit: "slave_2", default_expand_curves: true });
+    expect(el.getCardSize()).toBe(6);
     el.hass = {
       language: "en",
       callWS: callWS as unknown as HomeAssistant["callWS"],
@@ -398,7 +409,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       resolveSub = r;
     });
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({ entity: "number.living_humidity_start", show_header: false });
+    el.setConfig({
+      entity: "number.living_humidity_start",
+      show_header: false,
+      default_expand_curves: true,
+    });
     el.hass = {
       language: "en",
       connection: {
@@ -451,11 +466,15 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     };
     document.body.appendChild(el);
     await vi.waitFor(() => {
-      expect(el.shadowRoot?.querySelector(".us-disclosure-btn")).not.toBeNull();
+      expect(
+        el.shadowRoot?.querySelector('.us-disclosure-btn[data-section="external_input"]'),
+      ).not.toBeNull();
     });
     expect(el.shadowRoot?.querySelector(".us-disclosure-body")).toBeNull();
 
-    el.shadowRoot?.querySelector<HTMLButtonElement>(".us-disclosure-btn")?.click();
+    el.shadowRoot
+      ?.querySelector<HTMLButtonElement>('.us-disclosure-btn[data-section="external_input"]')
+      ?.click();
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".us-optin-box")?.textContent).toContain("deaktiviert");
     el.shadowRoot?.querySelector<HTMLButtonElement>(".us-optin-box button")?.click();
@@ -537,7 +556,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     let pushSettings: ((p: UnitSettingsPayload) => void) | null = null;
     const callSvc = vi.fn(async () => undefined);
     const el3 = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el3.setConfig({ unit: "slave_2", language: "en" });
+    el3.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
     el3.hass = {
       language: "en",
       connection: {
@@ -611,10 +630,10 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     });
   });
 
-  it("shows manual-mode hint, hides profile badge when configured, and colors live marker honestly", async () => {
+  it("starts curves collapsed with calm mode chip, summaries, active/issue indicators, and expands on demand", async () => {
     const manualPayload = sampleSettings({
       operation_mode: "manual",
-      humidity_extract_air: 48, // below 60% starting point -> idle (info color)
+      humidity_extract_air: 48, // below 60% starting point -> idle (outdoor color)
       co2_extract_air: 950, // above 800 ppm starting point -> active (warning color)
     });
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
@@ -625,18 +644,162 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     };
     document.body.appendChild(el);
     await vi.waitFor(() => {
-      expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg").length).toBe(2);
+      expect(el.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(3);
     });
-    expect(el.shadowRoot?.querySelector(".mv-card-header .mv-chip:not(.us-unit-name)")).toBeNull();
+
+    // Collapsed by default: calm header mode chip shown, bulky info banner suppressed, no SVGs mounted.
+    expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg")).toHaveLength(0);
+    expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-info")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".us-mode-chip")?.textContent?.trim()).toBe(
+      "Inactive · Manual",
+    );
+    expect(
+      el.shadowRoot?.querySelector(
+        ".mv-card-header .mv-chip:not(.us-unit-name):not(.us-mode-chip)",
+      ),
+    ).toBeNull();
+
+    // Collapsed curve rows expose parameter summaries, live readings, and collapsed write-issue indicator.
+    const humBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(
+      '.us-disclosure-btn[data-curve="humidity"]',
+    );
+    const co2Btn = el.shadowRoot?.querySelector<HTMLButtonElement>(
+      '.us-disclosure-btn[data-curve="co2"]',
+    );
+    expect(humBtn?.getAttribute("aria-expanded")).toBe("false");
+    expect(humBtn?.getAttribute("aria-controls")).toBeNull();
+    expect(humBtn?.querySelector(".us-disclosure-sub")?.textContent).toContain("From 60% · 20–50%");
+    expect(humBtn?.textContent).toContain("48%");
+    expect(co2Btn?.querySelector(".us-disclosure-sub")?.textContent).toContain(
+      "From 800 ppm · 30–80%",
+    );
+    expect(co2Btn?.textContent).toContain("950 ppm");
+    expect(co2Btn?.querySelector(".us-row-issue-icon.is-error")).not.toBeNull();
+
+    // Expanding humidity curve mounts SVG + steppers, shows manual-mode hint, and sets aria-controls.
+    humBtn?.click();
+    await el.updateComplete;
+    expect(humBtn?.getAttribute("aria-expanded")).toBe("true");
+    const humBodyId = humBtn?.getAttribute("aria-controls") ?? "";
+    expect(humBodyId).toBeTruthy();
+    expect(el.shadowRoot?.getElementById(humBodyId)).not.toBeNull();
     expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-info")?.textContent).toContain(
       "manual mode",
     );
+
+    // Edit humidity starting point then collapse: dirty dot + summary update + confirm bar stay visible.
+    const humStartInput = el.shadowRoot?.querySelector<HTMLInputElement>("input.us-num-input");
+    if (humStartInput) {
+      humStartInput.value = "65";
+      humStartInput.dispatchEvent(new Event("change"));
+      await el.updateComplete;
+    }
+    humBtn?.click();
+    await el.updateComplete;
+    expect(humBtn?.classList.contains("is-dirty")).toBe(true);
+    expect(humBtn?.querySelector(".us-dirty-dot")).not.toBeNull();
+    expect(humBtn?.querySelector(".us-disclosure-sub")?.textContent).toContain("From 65% · 20–50%");
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+
+    // Display-only config change (show_header) preserves user's manual toggle state & draft.
+    el.setConfig({
+      unit: "slave_2",
+      show_profile_badge: false,
+      show_header: false,
+      language: "en",
+    });
+    await el.updateComplete;
+    expect(humBtn?.getAttribute("aria-expanded")).toBe("false");
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+
+    // Changing default_expand_curves to true expands both curves and colors live markers honestly.
+    el.setConfig({
+      unit: "slave_2",
+      show_profile_badge: false,
+      default_expand_curves: true,
+      language: "en",
+    });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg")).toHaveLength(2);
     expect(el.shadowRoot?.querySelectorAll(".us-num-unit").length).toBeGreaterThanOrEqual(6);
     const circles = Array.from(el.shadowRoot?.querySelectorAll("svg.us-curve-svg circle") ?? []);
     expect(circles[0]?.getAttribute("fill")).toContain("--mv-outdoor-color");
     expect(circles[1]?.getAttribute("fill")).toContain("--warning-color");
     expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg .us-svg-level").length).toBe(4);
+
+    // Validation error persists visually on the collapsed curve button too.
+    const humMinInput = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[1];
+    if (humMinInput) {
+      humMinInput.value = "90";
+      humMinInput.dispatchEvent(new Event("change"));
+      await el.updateComplete;
+    }
+    humBtn?.click();
+    await el.updateComplete;
+    expect(humBtn?.classList.contains("is-invalid")).toBe(true);
+    expect(humBtn?.querySelector(".us-row-issue-icon.is-error")).not.toBeNull();
     el.remove();
+
+    // Off mode renders calm Inactive · Off header chip; partial/null summary values & warn-only write issue handled cleanly.
+    const offPayload = sampleSettings({
+      operation_mode: "off",
+      humidity_extract_air: null,
+      co2_extract_air: null,
+    });
+    offPayload.humidity_settings[1] = { ...offPayload.humidity_settings[1], value: null };
+    offPayload.co2_settings[0] = { ...offPayload.co2_settings[0], value: null };
+    offPayload.co2_settings[1] = {
+      ...offPayload.co2_settings[1],
+      write_status: "unconfirmed",
+      write_status_detail: "Pending check",
+    };
+    const offEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
+    offEl.setConfig({ unit: "slave_2", language: "en" });
+    offEl.hass = {
+      language: "en",
+      callWS: vi.fn(async () => offPayload) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(offEl);
+    await vi.waitFor(() => {
+      expect(offEl.shadowRoot?.querySelector(".us-mode-chip")).not.toBeNull();
+    });
+    expect(offEl.shadowRoot?.querySelector(".us-mode-chip")?.textContent?.trim()).toBe(
+      "Inactive · Off",
+    );
+    expect(
+      offEl.shadowRoot?.querySelector(
+        '.us-disclosure-btn[data-curve="humidity"] .us-disclosure-sub',
+      )?.textContent,
+    ).toBe("From 60%");
+    expect(
+      offEl.shadowRoot?.querySelector('.us-disclosure-btn[data-curve="co2"] .us-disclosure-sub')
+        ?.textContent,
+    ).toBe("30–80%");
+    expect(
+      offEl.shadowRoot?.querySelector(
+        '.us-disclosure-btn[data-curve="co2"] .us-row-issue-icon.is-warn',
+      ),
+    ).not.toBeNull();
+    offEl.remove();
+
+    // Automatic mode shows Active chips on both curves and no inactive mode chip in the header.
+    const autoEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
+    autoEl.setConfig({ unit: "slave_2", language: "de" });
+    autoEl.hass = {
+      language: "de",
+      callWS: vi.fn(async () =>
+        sampleSettings({ operation_mode: "automatic" }),
+      ) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(autoEl);
+    await vi.waitFor(() => {
+      expect(autoEl.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(3);
+    });
+    expect(autoEl.shadowRoot?.querySelector(".us-mode-chip")).toBeNull();
+    expect(
+      autoEl.shadowRoot?.querySelectorAll(".us-disclosure-title-row .mv-chip.is-ok"),
+    ).toHaveLength(2);
+    autoEl.remove();
   });
 
   it("recovers from disconnect/target-switch mid-save, blocks offline writes, and aborts mid-batch offline", async () => {
@@ -673,7 +836,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     );
 
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({ unit: 2 as unknown as string, language: "en" });
+    el.setConfig({ unit: 2 as unknown as string, language: "en", default_expand_curves: true });
     el.hass = {
       language: "en",
       connection: {
@@ -698,7 +861,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     inputs[0].value = "70";
     inputs[0].dispatchEvent(new Event("change"));
     await el.updateComplete;
-    el.setConfig({ unit: "2", entity: "", language: "en" });
+    el.setConfig({ unit: "2", entity: "", language: "en", default_expand_curves: true });
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
 
@@ -718,7 +881,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     });
 
     // Switching target clears drafts cleanly; going offline disables Save & shows explicit offline alert.
-    el.setConfig({ unit: "slave_3", language: "en" });
+    el.setConfig({ unit: "slave_3", language: "en", default_expand_curves: true });
     await el.updateComplete;
     sub.push?.(sampleSettings());
     await el.updateComplete;
@@ -797,7 +960,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     });
 
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({ unit: "slave_2", language: "en" });
+    el.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
     el.hass = {
       language: "en",
       connection: {
@@ -900,7 +1063,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       });
     });
     const fbEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    fbEl.setConfig({ unit: "slave_2", language: "en" });
+    fbEl.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
     fbEl.hass = {
       language: "en",
       states: {
@@ -937,7 +1100,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     vi.useFakeTimers();
     try {
       const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-      el.setConfig({ unit: "slave_2", language: "en" });
+      el.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
       el.hass = {
         language: "en",
         connection: {
@@ -1003,7 +1166,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       };
 
       const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-      expect(el.getCardSize()).toBe(5);
+      expect(el.getCardSize()).toBe(3);
       el.setConfig({ unit: "slave_2", language: "de" });
       el.hass = {
         language: "de",
@@ -1011,13 +1174,28 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       };
       document.body.appendChild(el);
       await vi.waitFor(() => {
-        expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg")).toHaveLength(2);
+        expect(el.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(3);
       });
+      expect(el.getCardSize()).toBe(3);
+
+      // Expand both curves via their disclosure buttons.
+      el.shadowRoot
+        ?.querySelector<HTMLButtonElement>('.us-disclosure-btn[data-curve="humidity"]')
+        ?.click();
+      await el.updateComplete;
+      expect(el.getCardSize()).toBe(5);
+      el.shadowRoot
+        ?.querySelector<HTMLButtonElement>('.us-disclosure-btn[data-curve="co2"]')
+        ?.click();
+      await el.updateComplete;
+      expect(el.getCardSize()).toBe(6);
 
       // US-14: Header displays unit room name alongside profile badge, and manual hint avoids spatial "oben".
       expect(el.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Wohnzimmer");
       expect(
-        el.shadowRoot?.querySelector(".mv-card-header .mv-chip:not(.us-unit-name)")?.textContent,
+        el.shadowRoot?.querySelector(
+          ".mv-card-header .mv-chip:not(.us-unit-name):not(.us-mode-chip)",
+        )?.textContent,
       ).toBe("M-WRG-II (-FC)");
       const hintText = el.shadowRoot?.querySelector(".mv-alert-row.sev-info")?.textContent ?? "";
       expect(hintText.toLowerCase()).not.toContain("oben");
@@ -1069,19 +1247,22 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         "zwischen 40 und 80 % liegen.",
       );
 
-      // US-7: External input disclosure links aria-controls to body id.
-      const discBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(".us-disclosure-btn");
-      const controlsId = discBtn?.getAttribute("aria-controls") ?? "";
-      expect(controlsId).toBeTruthy();
+      // US-7: External input disclosure links aria-controls only while expanded.
+      const discBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(
+        '.us-disclosure-btn[data-section="external_input"]',
+      );
+      expect(discBtn?.getAttribute("aria-controls")).toBeNull();
       discBtn?.click();
       await el.updateComplete;
+      const controlsId = discBtn?.getAttribute("aria-controls") ?? "";
+      expect(controlsId).toBeTruthy();
       expect(el.shadowRoot?.getElementById(controlsId)).not.toBeNull();
 
       // US-15: Dynamic getCardSize reacts to curves and disclosure expansion.
-      expect(el.getCardSize()).toBe(7); // 2 curves + expanded external input
+      expect(el.getCardSize()).toBe(7); // 2 expanded curves + expanded external input
       discBtn?.click();
       await el.updateComplete;
-      expect(el.getCardSize()).toBe(6); // 2 curves + collapsed external input
+      expect(el.getCardSize()).toBe(6); // 2 expanded curves + collapsed external input
 
       // US-13: Clicking field label button and live sensor chip dispatches hass-more-info.
       el.shadowRoot?.querySelector<HTMLButtonElement>(".us-field-label-btn")?.click();

@@ -3,6 +3,9 @@
  *
  * Visualizes and safely edits Meltem humidity/CO₂ automation curves and strictly
  * opt-in 230 V external input settings with:
+ * - Collapsible humidity and CO₂ curve disclosures with at-a-glance trigger/level
+ *   summaries, active-mode badges, and live value indicators (collapsed by default
+ *   for calm day-to-day room views; optional `default_expand_curves: true`),
  * - Compact SVG control-curve plots showing starting point, min→max ramp, and live value marker,
  * - Instant client-side range and `min <= max` validation,
  * - Batched Save / Discard bar writing only modified entities sequentially in a safe order
@@ -57,15 +60,18 @@ import {
   allSettingFields,
   buildControlCurveGeometry,
   buildOrderedSettingWrites,
+  type CurveKind,
   computeDirtyKeys,
   effectiveSettingValue,
   findField,
+  isCurveModeActive,
   isSettingFieldWritable,
   isTerminalWriteIssue,
   normalizeSettingInput,
   percentToApproxAirflow,
   type SettingValidationIssue,
   stepSettingValue,
+  type TerminalWriteIssue,
   type UnitSettingsCardConfig,
   validateSettingDrafts,
 } from "./unit-settings-logic.ts";
@@ -124,6 +130,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     _drafts: { state: true },
     _editingRaw: { state: true },
     _applied: { state: true },
+    _expandedCurves: { state: true },
     _extExpanded: { state: true },
     _saving: { state: true },
     _saveDone: { state: true },
@@ -141,6 +148,8 @@ export class MeltemUnitSettingsCard extends LitElement {
 
   private readonly _uid = `us${++_curveInstanceCounter}`;
   private readonly _ctrl: WidgetDataController<UnitSettingsPayload>;
+  private _curvesUserToggled = false;
+  private _lastDefaultExpandCurves: boolean | undefined;
   private _extUserToggled = false;
   private _appliedExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -148,6 +157,7 @@ export class MeltemUnitSettingsCard extends LitElement {
   declare private _drafts: Record<string, number>;
   declare private _editingRaw: Record<string, string>;
   declare private _applied: Record<string, number>;
+  declare private _expandedCurves: ReadonlySet<CurveKind>;
   declare private _extExpanded: boolean;
   declare private _saving: boolean;
   declare private _saveDone: number;
@@ -160,6 +170,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._drafts = {};
     this._editingRaw = {};
     this._applied = {};
+    this._expandedCurves = new Set();
     this._extExpanded = false;
     this._saving = false;
     this._saveDone = 0;
@@ -256,6 +267,10 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._syncAppliedExpiryTimer();
   }
 
+  private _defaultExpandedCurves(expand: boolean): ReadonlySet<CurveKind> {
+    return expand ? new Set<CurveKind>(["humidity", "co2"]) : new Set<CurveKind>();
+  }
+
   private _cancelTransientState(clearDrafts: boolean): void {
     this._saveGen += 1;
     this._saving = false;
@@ -269,6 +284,10 @@ export class MeltemUnitSettingsCard extends LitElement {
       this._appliedPreValue = {};
       this._appliedAt = {};
       this._actionError = null;
+      this._curvesUserToggled = false;
+      this._expandedCurves = this._defaultExpandedCurves(
+        Boolean(this._config.default_expand_curves),
+      );
       this._extUserToggled = false;
       this._extExpanded = false;
     }
@@ -284,14 +303,22 @@ export class MeltemUnitSettingsCard extends LitElement {
     const raw = (config || {}) as Record<string, unknown>;
     const normalizedUnit = _normalizeTargetRef(raw.unit);
     const normalizedEntity = _normalizeTargetRef(raw.entity);
+    const defaultExpand =
+      typeof raw.default_expand_curves === "boolean" ? raw.default_expand_curves : undefined;
     this._config = {
       ...(config || {}),
       unit: normalizedUnit,
       entity: normalizedEntity,
+      default_expand_curves: defaultExpand,
     };
     const targetChanged = prev.unit !== this._config.unit || prev.entity !== this._config.entity;
+    const nextDefault = Boolean(defaultExpand);
     if (targetChanged) {
       this._cancelTransientState(true);
+      this._lastDefaultExpandCurves = nextDefault;
+    } else if (!this._curvesUserToggled || nextDefault !== this._lastDefaultExpandCurves) {
+      this._expandedCurves = this._defaultExpandedCurves(nextDefault);
+      this._lastDefaultExpandCurves = nextDefault;
     }
     this._ctrl.resetForConfig(targetChanged);
   }
@@ -306,10 +333,22 @@ export class MeltemUnitSettingsCard extends LitElement {
 
   getCardSize(): number {
     const data = this._ctrl.data;
-    if (!data?.found) return 5;
-    const curveCount =
-      (data.supports_humidity_control ? 1 : 0) + (data.supports_co2_control ? 1 : 0);
-    return Math.max(3, 2 + curveCount * 2 + (this._extExpanded ? 1 : 0));
+    if (!data?.found) {
+      return this._config.default_expand_curves
+        ? 6
+        : cardMeta("meltem-unit-settings-card").cardSize;
+    }
+    const humSupported = data.supports_humidity_control;
+    const co2Supported = data.supports_co2_control;
+    const curveCount = (humSupported ? 1 : 0) + (co2Supported ? 1 : 0);
+    const expandedCurves =
+      (humSupported && this._expandedCurves.has("humidity") ? 1 : 0) +
+      (co2Supported && this._expandedCurves.has("co2") ? 1 : 0);
+    const collapsedCurves = curveCount - expandedCurves;
+    return Math.max(
+      3,
+      2 + Math.ceil(collapsedCurves * 0.5) + expandedCurves * 2 + (this._extExpanded ? 1 : 0),
+    );
   }
 
   getGridOptions(): Record<string, unknown> {
@@ -423,9 +462,53 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._actionError = null;
   }
 
+  private _toggleCurve(kind: CurveKind): void {
+    this._curvesUserToggled = true;
+    const next = new Set(this._expandedCurves);
+    if (next.has(kind)) {
+      next.delete(kind);
+    } else {
+      next.add(kind);
+    }
+    this._expandedCurves = next;
+  }
+
   private _toggleExternalInput(): void {
     this._extUserToggled = true;
     this._extExpanded = !this._extExpanded;
+  }
+
+  private _formatCurveSummary(
+    kind: CurveKind,
+    startVal: number | null,
+    minVal: number | null,
+    maxVal: number | null,
+  ): string {
+    const lang = this._lang();
+    const isCo2 = kind === "co2";
+    const startText =
+      startVal !== null ? (isCo2 ? `${startVal} ppm` : formatPercent(startVal, 0, lang)) : "";
+    const rangeText =
+      minVal !== null && maxVal !== null ? `${minVal}–${formatPercent(maxVal, 0, lang)}` : "";
+    if (startText && rangeText) {
+      return this._t("curve_summary", { start: startText, range: rangeText });
+    }
+    if (startText) {
+      return this._t("curve_summary_start_only", { start: startText });
+    }
+    return rangeText;
+  }
+
+  private _worstSectionWriteIssue(
+    fields: readonly SettingFieldPayload[],
+  ): TerminalWriteIssue | null {
+    let worst: TerminalWriteIssue | null = null;
+    for (const f of fields) {
+      if (!isTerminalWriteIssue(f.write_status)) continue;
+      if (f.write_status === "failed") return "failed";
+      worst ??= f.write_status;
+    }
+    return worst;
   }
 
   private async _saveChanges(): Promise<void> {
@@ -722,7 +805,7 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   private _renderCurveSection(
-    kind: "humidity" | "co2",
+    kind: CurveKind,
     fields: readonly SettingFieldPayload[],
     liveValue: number | null,
     data: UnitSettingsPayload,
@@ -732,6 +815,8 @@ export class MeltemUnitSettingsCard extends LitElement {
   ): TemplateResult {
     const lang = this._lang();
     const isCo2 = kind === "co2";
+    const expanded = this._expandedCurves.has(kind);
+    const bodyId = `${this._uid}-${kind}-body`;
     const accent = isCo2 ? "var(--mv-co2-color, #8b5cf6)" : "var(--mv-supply-color, #0288d1)";
     const gradId = `${this._uid}-${kind}-grad`;
     const startField = fields.find((f) => f.key === `${kind}_starting_point`);
@@ -745,12 +830,21 @@ export class MeltemUnitSettingsCard extends LitElement {
     const maxVal = maxField ? effectiveSettingValue(maxField, this._drafts, this._applied) : null;
     const geom = buildControlCurveGeometry(kind, startVal, minVal, maxVal, liveValue);
 
-    const liveBadgeText =
+    const curveActive = data.available && isCurveModeActive(kind, data.operation_mode);
+    const hasDirty = fields.some((f) => dirtyKeySet.has(f.key));
+    const hasInvalid = fields.some((f) => invalidKeys.has(f.key));
+    const worstWriteIssue = this._worstSectionWriteIssue(fields);
+    const stateClass = hasInvalid ? "is-invalid" : hasDirty ? "is-dirty" : "";
+    const summaryText = this._formatCurveSummary(kind, startVal, minVal, maxVal);
+    const liveShortText =
       liveValue !== null
-        ? this._t("curve_live_badge", {
-            value: isCo2 ? `${Math.round(liveValue)} ppm` : formatPercent(liveValue, 0, lang),
-          })
+        ? isCo2
+          ? `${Math.round(liveValue)} ppm`
+          : formatPercent(liveValue, 0, lang)
         : "";
+    const liveBadgeText = liveShortText
+      ? this._t("curve_live_badge", { value: liveShortText })
+      : "";
     const liveEntityId = isCo2
       ? data.entities?.co2_extract_air
       : data.entities?.humidity_extract_air;
@@ -773,224 +867,311 @@ export class MeltemUnitSettingsCard extends LitElement {
 
     return html`
       <div class="us-section" style="--us-accent:${accent}">
-        <div class="us-section-head">
-          <span class="us-section-title">
+        <button
+          type="button"
+          class="us-disclosure-btn ${stateClass}"
+          data-curve=${kind}
+          aria-expanded=${expanded ? "true" : "false"}
+          aria-controls=${expanded ? bodyId : nothing}
+          @click=${() => this._toggleCurve(kind)}
+        >
+          <span class="us-disclosure-left">
             <ha-icon
+              class="us-curve-icon"
               icon=${isCo2 ? "mdi:molecule-co2" : "mdi:water-percent"}
               aria-hidden="true"
             ></ha-icon>
-            <span>${this._t(isCo2 ? "co2_curve_title" : "humidity_curve_title")}</span>
+            <span class="us-disclosure-text">
+              <span class="us-disclosure-title-row">
+                <span class="us-disclosure-title">
+                  ${this._t(isCo2 ? "co2_curve_title" : "humidity_curve_title")}
+                </span>
+                ${
+                  curveActive
+                    ? html`<span class="mv-chip is-compact is-ok">
+                        ${this._t("curve_badge_active")}
+                      </span>`
+                    : nothing
+                }
+                ${hasDirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
+                ${
+                  hasInvalid
+                    ? html`
+                        <ha-icon
+                          class="us-row-issue-icon is-error"
+                          icon="mdi:alert-circle-outline"
+                          aria-hidden="true"
+                        ></ha-icon>
+                      `
+                    : !expanded && worstWriteIssue
+                      ? html`
+                          <ha-icon
+                            class="us-row-issue-icon ${
+                              worstWriteIssue === "failed" ? "is-error" : "is-warn"
+                            }"
+                            icon=${
+                              worstWriteIssue === "failed"
+                                ? "mdi:alert-circle-outline"
+                                : "mdi:alert-outline"
+                            }
+                            aria-hidden="true"
+                          ></ha-icon>
+                          <span class="mv-sr-only">${this._common(worstWriteIssue)}</span>
+                        `
+                      : nothing
+                }
+              </span>
+              ${summaryText ? html`<span class="us-disclosure-sub">${summaryText}</span>` : nothing}
+            </span>
           </span>
-          ${
-            liveBadgeText
-              ? liveEntityId
+          <span class="us-disclosure-right">
+            ${
+              !expanded && liveShortText
                 ? html`
-                    <button
-                      type="button"
-                      class="mv-chip us-live-chip ${geom.liveActive ? "is-warn" : ""}"
-                      aria-label=${`${liveBadgeText}${formatDashSep(lang)}${this._common("open_details")}`}
-                      @click=${() => dispatchMoreInfo(this, liveEntityId)}
-                    >
+                    <span class="mv-chip is-compact ${geom.liveActive ? "is-warn" : ""}">
                       <span
                         class="us-live-dot"
                         style=${`background:${liveStroke}`}
                         aria-hidden="true"
                       ></span>
-                      <span>${liveBadgeText}</span>
-                    </button>
-                  `
-                : html`
-                    <span class="mv-chip ${geom.liveActive ? "is-warn" : ""}">
-                      <span
-                        class="us-live-dot"
-                        style=${`background:${liveStroke}`}
-                        aria-hidden="true"
-                      ></span>
-                      <span>${liveBadgeText}</span>
+                      <span>${liveShortText}</span>
                     </span>
                   `
-              : nothing
-          }
-        </div>
+                : nothing
+            }
+            <ha-icon
+              class="us-chevron"
+              icon=${expanded ? "mdi:chevron-up" : "mdi:chevron-down"}
+              aria-hidden="true"
+            ></ha-icon>
+          </span>
+        </button>
 
-        <div class="us-curve-wrap">
-          <svg
-            class="us-curve-svg"
-            viewBox="0 0 ${geom.width} ${geom.height}"
-            role="img"
-            aria-label=${ariaLabel}
-          >
-            <defs>
-              <linearGradient id=${gradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color=${accent} stop-opacity="0.24" />
-                <stop offset="100%" stop-color=${accent} stop-opacity="0.02" />
-              </linearGradient>
-            </defs>
-
-            ${[0, 50, 100].map((pct) => {
-              const y =
-                geom.padTop + (1 - pct / 100) * (geom.height - geom.padTop - geom.padBottom);
-              return svg`
-                <line
-                  x1=${geom.padLeft}
-                  x2=${geom.width - geom.padRight}
-                  y1=${y.toFixed(1)}
-                  y2=${y.toFixed(1)}
-                  stroke="var(--divider-color, rgba(127, 127, 127, 0.24))"
-                  stroke-width="1"
-                />
-                <text class="us-svg-label" x=${geom.padLeft - 4} y=${(y + 3.5).toFixed(1)} text-anchor="end">
-                  ${formatPercent(pct, 0, lang)}
-                </text>
-              `;
-            })}
-
-            <path d=${geom.areaPath} fill="url(#${gradId})" />
-
-            <line
-              x1=${geom.padLeft}
-              x2=${plotRight}
-              y1=${geom.yMax.toFixed(1)}
-              y2=${geom.yMax.toFixed(1)}
-              stroke=${accent}
-              stroke-width="1"
-              stroke-dasharray="2 3"
-              opacity="0.45"
-            />
-            <text
-              class="us-svg-level"
-              x=${plotRight + 4}
-              y=${(geom.yMax + 3.5).toFixed(1)}
-              text-anchor="start"
-            >
-              ${formatPercent(Math.round(geom.hiPct), 0, lang)}
-            </text>
-            ${
-              showBothLevels
-                ? svg`
-                    <line
-                      x1=${geom.padLeft}
-                      x2=${plotRight}
-                      y1=${geom.yMin.toFixed(1)}
-                      y2=${geom.yMin.toFixed(1)}
-                      stroke=${accent}
-                      stroke-width="1"
-                      stroke-dasharray="2 3"
-                      opacity="0.35"
-                    />
-                    <text
-                      class="us-svg-level"
-                      x=${plotRight + 4}
-                      y=${(geom.yMin + 3.5).toFixed(1)}
-                      text-anchor="start"
+        ${
+          expanded
+            ? html`
+                <div id=${bodyId} class="us-disclosure-body">
+                  <div class="us-curve-wrap">
+                    ${
+                      liveBadgeText
+                        ? html`
+                            <div class="us-curve-plot-head">
+                              ${
+                                liveEntityId
+                                  ? html`
+                                      <button
+                                        type="button"
+                                        class="mv-chip us-live-chip ${
+                                          geom.liveActive ? "is-warn" : ""
+                                        }"
+                                        aria-label=${`${liveBadgeText}${formatDashSep(lang)}${this._common("open_details")}`}
+                                        @click=${() => dispatchMoreInfo(this, liveEntityId)}
+                                      >
+                                        <span
+                                          class="us-live-dot"
+                                          style=${`background:${liveStroke}`}
+                                          aria-hidden="true"
+                                        ></span>
+                                        <span>${liveBadgeText}</span>
+                                      </button>
+                                    `
+                                  : html`
+                                      <span class="mv-chip ${geom.liveActive ? "is-warn" : ""}">
+                                        <span
+                                          class="us-live-dot"
+                                          style=${`background:${liveStroke}`}
+                                          aria-hidden="true"
+                                        ></span>
+                                        <span>${liveBadgeText}</span>
+                                      </span>
+                                    `
+                              }
+                            </div>
+                          `
+                        : nothing
+                    }
+                    <svg
+                      class="us-curve-svg"
+                      viewBox="0 0 ${geom.width} ${geom.height}"
+                      role="img"
+                      aria-label=${ariaLabel}
                     >
-                      ${formatPercent(Math.round(geom.loPct), 0, lang)}
-                    </text>
-                  `
-                : nothing
-            }
+                      <defs>
+                        <linearGradient id=${gradId} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stop-color=${accent} stop-opacity="0.24" />
+                          <stop offset="100%" stop-color=${accent} stop-opacity="0.02" />
+                        </linearGradient>
+                      </defs>
 
-            <line
-              x1=${geom.xStart.toFixed(1)}
-              x2=${geom.xStart.toFixed(1)}
-              y1=${geom.padTop}
-              y2=${geom.height - geom.padBottom}
-              stroke=${accent}
-              stroke-width="1.2"
-              stroke-dasharray="3 3"
-              opacity="0.7"
-            />
+                      ${[0, 50, 100].map((pct) => {
+                        const y =
+                          geom.padTop +
+                          (1 - pct / 100) * (geom.height - geom.padTop - geom.padBottom);
+                        return svg`
+                          <line
+                            x1=${geom.padLeft}
+                            x2=${geom.width - geom.padRight}
+                            y1=${y.toFixed(1)}
+                            y2=${y.toFixed(1)}
+                            stroke="var(--divider-color, rgba(127, 127, 127, 0.24))"
+                            stroke-width="1"
+                          />
+                          <text class="us-svg-label" x=${geom.padLeft - 4} y=${(y + 3.5).toFixed(1)} text-anchor="end">
+                            ${formatPercent(pct, 0, lang)}
+                          </text>
+                        `;
+                      })}
 
-            <path
-              d=${geom.linePath}
-              fill="none"
-              stroke=${accent}
-              stroke-width="2.5"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-            />
+                      <path d=${geom.areaPath} fill="url(#${gradId})" />
 
-            ${
-              showMinAxis
-                ? svg`
-                    <text
-                      class="us-svg-label"
-                      x=${geom.padLeft}
-                      y=${geom.height - 5}
-                      text-anchor="start"
-                    >
-                      ${minAxisText}
-                    </text>
-                  `
-                : nothing
-            }
+                      <line
+                        x1=${geom.padLeft}
+                        x2=${plotRight}
+                        y1=${geom.yMax.toFixed(1)}
+                        y2=${geom.yMax.toFixed(1)}
+                        stroke=${accent}
+                        stroke-width="1"
+                        stroke-dasharray="2 3"
+                        opacity="0.45"
+                      />
+                      <text
+                        class="us-svg-level"
+                        x=${plotRight + 4}
+                        y=${(geom.yMax + 3.5).toFixed(1)}
+                        text-anchor="start"
+                      >
+                        ${formatPercent(Math.round(geom.hiPct), 0, lang)}
+                      </text>
+                      ${
+                        showBothLevels
+                          ? svg`
+                              <line
+                                x1=${geom.padLeft}
+                                x2=${plotRight}
+                                y1=${geom.yMin.toFixed(1)}
+                                y2=${geom.yMin.toFixed(1)}
+                                stroke=${accent}
+                                stroke-width="1"
+                                stroke-dasharray="2 3"
+                                opacity="0.35"
+                              />
+                              <text
+                                class="us-svg-level"
+                                x=${plotRight + 4}
+                                y=${(geom.yMin + 3.5).toFixed(1)}
+                                text-anchor="start"
+                              >
+                                ${formatPercent(Math.round(geom.loPct), 0, lang)}
+                              </text>
+                            `
+                          : nothing
+                      }
 
-            <text
-              class="us-svg-trigger"
-              x=${geom.xStart.toFixed(1)}
-              y=${geom.height - 5}
-              text-anchor="middle"
-            >
-              ${startText}
-            </text>
+                      <line
+                        x1=${geom.xStart.toFixed(1)}
+                        x2=${geom.xStart.toFixed(1)}
+                        y1=${geom.padTop}
+                        y2=${geom.height - geom.padBottom}
+                        stroke=${accent}
+                        stroke-width="1.2"
+                        stroke-dasharray="3 3"
+                        opacity="0.7"
+                      />
 
-            ${
-              showMaxAxis
-                ? svg`
-                    <text
-                      class="us-svg-label"
-                      x=${plotRight}
-                      y=${geom.height - 5}
-                      text-anchor="end"
-                    >
-                      ${maxAxisText}
-                    </text>
-                  `
-                : nothing
-            }
+                      <path
+                        d=${geom.linePath}
+                        fill="none"
+                        stroke=${accent}
+                        stroke-width="2.5"
+                        stroke-linejoin="round"
+                        stroke-linecap="round"
+                      />
 
-            ${
-              geom.liveX !== null && geom.liveY !== null
-                ? svg`
-                    <line
-                      x1=${geom.liveX.toFixed(1)}
-                      x2=${geom.liveX.toFixed(1)}
-                      y1=${geom.padTop}
-                      y2=${geom.height - geom.padBottom}
-                      stroke=${liveStroke}
-                      stroke-width="1.6"
-                      opacity="0.92"
-                    />
-                    <polygon
-                      points="${(geom.liveX - 3.5).toFixed(1)},${geom.padTop - 4} ${(geom.liveX + 3.5).toFixed(1)},${geom.padTop - 4} ${geom.liveX.toFixed(1)},${geom.padTop + 1}"
-                      fill=${liveStroke}
-                    />
-                    <circle
-                      cx=${geom.liveX.toFixed(1)}
-                      cy=${geom.liveY.toFixed(1)}
-                      r="4.5"
-                      fill=${liveStroke}
-                      stroke="var(--ha-card-background, #fff)"
-                      stroke-width="1.8"
-                    />
-                  `
-                : nothing
-            }
-          </svg>
-        </div>
+                      ${
+                        showMinAxis
+                          ? svg`
+                              <text
+                                class="us-svg-label"
+                                x=${geom.padLeft}
+                                y=${geom.height - 5}
+                                text-anchor="start"
+                              >
+                                ${minAxisText}
+                              </text>
+                            `
+                          : nothing
+                      }
 
-        <div class="us-fields-grid">
-          ${fields.map((field) =>
-            this._renderFieldControl(
-              field,
-              data.max_airflow,
-              dirtyKeySet,
-              invalidKeys,
-              !data.available || !data.control_settings_available,
-              alertId,
-            ),
-          )}
-        </div>
+                      <text
+                        class="us-svg-trigger"
+                        x=${geom.xStart.toFixed(1)}
+                        y=${geom.height - 5}
+                        text-anchor="middle"
+                      >
+                        ${startText}
+                      </text>
+
+                      ${
+                        showMaxAxis
+                          ? svg`
+                              <text
+                                class="us-svg-label"
+                                x=${plotRight}
+                                y=${geom.height - 5}
+                                text-anchor="end"
+                              >
+                                ${maxAxisText}
+                              </text>
+                            `
+                          : nothing
+                      }
+
+                      ${
+                        geom.liveX !== null && geom.liveY !== null
+                          ? svg`
+                              <line
+                                x1=${geom.liveX.toFixed(1)}
+                                x2=${geom.liveX.toFixed(1)}
+                                y1=${geom.padTop}
+                                y2=${geom.height - geom.padBottom}
+                                stroke=${liveStroke}
+                                stroke-width="1.6"
+                                opacity="0.92"
+                              />
+                              <polygon
+                                points="${(geom.liveX - 3.5).toFixed(1)},${geom.padTop - 4} ${(geom.liveX + 3.5).toFixed(1)},${geom.padTop - 4} ${geom.liveX.toFixed(1)},${geom.padTop + 1}"
+                                fill=${liveStroke}
+                              />
+                              <circle
+                                cx=${geom.liveX.toFixed(1)}
+                                cy=${geom.liveY.toFixed(1)}
+                                r="4.5"
+                                fill=${liveStroke}
+                                stroke="var(--ha-card-background, #fff)"
+                                stroke-width="1.8"
+                              />
+                            `
+                          : nothing
+                      }
+                    </svg>
+                  </div>
+
+                  <div class="us-fields-grid">
+                    ${fields.map((field) =>
+                      this._renderFieldControl(
+                        field,
+                        data.max_airflow,
+                        dirtyKeySet,
+                        invalidKeys,
+                        !data.available || !data.control_settings_available,
+                        alertId,
+                      ),
+                    )}
+                  </div>
+                </div>
+              `
+            : nothing
+        }
       </div>
     `;
   }
@@ -1004,23 +1185,57 @@ export class MeltemUnitSettingsCard extends LitElement {
     const enabledFields = data.external_input_settings.filter((f) => f.enabled);
     const hasDisabledSome = enabledFields.length < data.external_input_settings.length;
     const allWaiting = data.external_input_enabled && enabledFields.every((f) => f.value === null);
+    const hasDirty = enabledFields.some((f) => dirtyKeySet.has(f.key));
+    const hasInvalid = enabledFields.some((f) => invalidKeys.has(f.key));
+    const worstWriteIssue = this._worstSectionWriteIssue(enabledFields);
+    const stateClass = hasInvalid ? "is-invalid" : hasDirty ? "is-dirty" : "";
     const extBodyId = `${this._uid}-ext-body`;
 
     return html`
       <div class="us-section">
         <button
           type="button"
-          class="us-disclosure-btn"
+          class="us-disclosure-btn ${stateClass}"
+          data-section="external_input"
           aria-expanded=${this._extExpanded ? "true" : "false"}
-          aria-controls=${extBodyId}
+          aria-controls=${this._extExpanded ? extBodyId : nothing}
           @click=${this._toggleExternalInput}
         >
           <span class="us-disclosure-left">
             <ha-icon icon="mdi:electric-switch" aria-hidden="true"></ha-icon>
-            <span>${this._t("external_input_title")}</span>
+            <span class="us-disclosure-title-row">
+              <span class="us-disclosure-title">${this._t("external_input_title")}</span>
+              ${hasDirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
+              ${
+                hasInvalid
+                  ? html`
+                      <ha-icon
+                        class="us-row-issue-icon is-error"
+                        icon="mdi:alert-circle-outline"
+                        aria-hidden="true"
+                      ></ha-icon>
+                    `
+                  : !this._extExpanded && worstWriteIssue
+                    ? html`
+                        <ha-icon
+                          class="us-row-issue-icon ${
+                            worstWriteIssue === "failed" ? "is-error" : "is-warn"
+                          }"
+                          icon=${
+                            worstWriteIssue === "failed"
+                              ? "mdi:alert-circle-outline"
+                              : "mdi:alert-outline"
+                          }
+                          aria-hidden="true"
+                        ></ha-icon>
+                        <span class="mv-sr-only">${this._common(worstWriteIssue)}</span>
+                      `
+                    : nothing
+              }
+            </span>
           </span>
           <span class="us-disclosure-right">
-            <span class="mv-chip ${data.external_input_enabled ? "is-info" : ""}">
+            <span class="mv-chip is-compact ${data.external_input_enabled ? "is-info" : ""}">
               ${this._t(
                 data.external_input_enabled
                   ? "external_input_badge_enabled"
@@ -1028,6 +1243,7 @@ export class MeltemUnitSettingsCard extends LitElement {
               )}
             </span>
             <ha-icon
+              class="us-chevron"
               icon=${this._extExpanded ? "mdi:chevron-up" : "mdi:chevron-down"}
               aria-hidden="true"
             ></ha-icon>
@@ -1125,8 +1341,9 @@ export class MeltemUnitSettingsCard extends LitElement {
     }
 
     if (!data) {
+      const heights = this._config.default_expand_curves ? [18, 104, 64] : [18, 48, 48, 40];
       return html`
-        <ha-card>${renderCardSkeleton([18, 104, 64], this._common("loading"))}</ha-card>
+        <ha-card>${renderCardSkeleton(heights, this._common("loading"))}</ha-card>
       `;
     }
 
@@ -1158,13 +1375,26 @@ export class MeltemUnitSettingsCard extends LitElement {
       });
 
     const hasCurves = data.supports_humidity_control || data.supports_co2_control;
+    const anyCurveExpanded =
+      (data.supports_humidity_control && this._expandedCurves.has("humidity")) ||
+      (data.supports_co2_control && this._expandedCurves.has("co2"));
     const showProfileBadge = this._config.show_profile_badge !== false;
     const alertId = `${this._uid}-validation-alert`;
-    const modeHintKey: UnitSettingsCardI18nKey | null =
+    const isManualMode = data.operation_mode === "manual" || data.operation_mode === "unbalanced";
+    const isOffMode = data.operation_mode === "off" || data.operation_mode === "inactive";
+    const modeChipKey: UnitSettingsCardI18nKey | null =
       hasCurves && data.available && data.control_settings_available
-        ? data.operation_mode === "manual" || data.operation_mode === "unbalanced"
+        ? isManualMode
+          ? "mode_chip_manual"
+          : isOffMode
+            ? "mode_chip_off"
+            : null
+        : null;
+    const modeHintKey: UnitSettingsCardI18nKey | null =
+      anyCurveExpanded && hasCurves && data.available && data.control_settings_available
+        ? isManualMode
           ? "manual_mode_hint"
-          : data.operation_mode === "off"
+          : isOffMode
             ? "off_mode_hint"
             : null
         : null;
@@ -1180,9 +1410,16 @@ export class MeltemUnitSettingsCard extends LitElement {
                     <span>${this._t("title")}</span>
                   </span>
                   ${
-                    data.name || (showProfileBadge && data.profile_label)
+                    modeChipKey || data.name || (showProfileBadge && data.profile_label)
                       ? html`
                           <span class="us-header-meta">
+                            ${
+                              modeChipKey
+                                ? html`<span class="mv-chip is-compact is-muted us-mode-chip"
+                                    >${this._t(modeChipKey)}</span
+                                  >`
+                                : nothing
+                            }
                             ${
                               data.name
                                 ? html`<span class="mv-chip is-compact us-unit-name"
