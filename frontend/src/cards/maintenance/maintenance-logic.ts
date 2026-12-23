@@ -107,6 +107,14 @@ export function countDueFilters(filters: readonly MaintenanceFilterItemPayload[]
   return due;
 }
 
+export function countSoonFilters(filters: readonly MaintenanceFilterItemPayload[]): number {
+  let soon = 0;
+  for (const item of filters) {
+    if (filterUrgency(item) === "soon") soon += 1;
+  }
+  return soon;
+}
+
 export function successRateTone(rate: number | null): BadgeTone {
   if (rate === null) return "muted";
   if (rate >= 98) return "ok";

@@ -848,10 +848,26 @@ export class MeltemClimateChartCard extends LitElement {
                   if (pts.length === 0) return nothing;
                   const linePath = buildLinePath(pts, startMs, endMs, yDomain);
                   const areaPath = s.areaFill ? buildAreaPath(pts, startMs, endMs, yDomain) : "";
+                  let overlapOffset = false;
+                  if (this._metric === "airflow" && s.key === "extract_air_flow") {
+                    const supplyPts = effectiveMap.supply_air_flow ?? [];
+                    if (supplyPts.length > 0) {
+                      let matched = 0;
+                      for (const pt of pts) {
+                        const supVal =
+                          interpolateSeriesAtTimestamp(supplyPts, pt.t) ??
+                          sampleSeriesAtTimestamp(supplyPts, pt.t);
+                        if (supVal !== null && Math.abs(pt.v - supVal) < 0.6) {
+                          matched += 1;
+                        }
+                      }
+                      overlapOffset = matched >= Math.ceil(pts.length * 0.5);
+                    }
+                  }
                   return svg`
                     ${
                       areaPath
-                        ? svg`<path d=${areaPath} fill="color-mix(in srgb, ${s.color} 12%, transparent)" stroke="none" />`
+                        ? svg`<path d=${areaPath} fill="color-mix(in srgb, ${s.color} 11%, transparent)" stroke="none" />`
                         : nothing
                     }
                     <path
@@ -862,6 +878,7 @@ export class MeltemClimateChartCard extends LitElement {
                       stroke-dasharray=${s.dash ?? ""}
                       stroke-linejoin="round"
                       stroke-linecap="round"
+                      transform=${overlapOffset ? "translate(0, -1.8)" : ""}
                       vector-effect="non-scaling-stroke"
                     />
                   `;
@@ -1231,6 +1248,16 @@ export class MeltemClimateChartCard extends LitElement {
 
           <div class="mc-toolbar">
             <div class="mc-meta-summary">
+              ${
+                availMetrics.length === 1
+                  ? html`
+                      <span class="mc-single-live">
+                        <ha-icon icon=${METRIC_ICONS[this._metric]} aria-hidden="true"></ha-icon>
+                        <span>${this._tabLiveSummary(this._metric, meta)}</span>
+                      </span>
+                    `
+                  : nothing
+              }
               ${
                 threshold !== null
                   ? html`

@@ -87,6 +87,25 @@ export class MeltemAirflowSlider extends LitElement {
         transition: width 0.08s ease;
       }
 
+      .mv-track-shell.is-auto .mv-fill {
+        background: color-mix(in srgb, var(--mv-slider-accent) 18%, transparent);
+        border-inline-end-style: dashed;
+      }
+
+      .mv-soft-limit-zone {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-end: 0;
+        background: repeating-linear-gradient(
+          -45deg,
+          color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent) 0 4px,
+          transparent 4px 8px
+        );
+        border-inline-start: 1.5px dashed color-mix(in srgb, var(--warning-color, #f59e0b) 75%, transparent);
+        pointer-events: none;
+        z-index: 1;
+      }
+
       .mv-track-shell.is-pending .mv-fill {
         animation: mv-slider-pending 1.2s ease-in-out infinite;
       }
@@ -194,10 +213,12 @@ export class MeltemAirflowSlider extends LitElement {
     measured: { type: Number },
     min: { type: Number },
     max: { type: Number },
+    softMax: { type: Number },
     step: { type: Number },
     tone: { type: String },
     disabled: { type: Boolean },
     pending: { type: Boolean },
+    autoModulated: { type: Boolean },
     label: { type: String },
     unitLabel: { type: String },
     showTicks: { type: Boolean },
@@ -208,10 +229,12 @@ export class MeltemAirflowSlider extends LitElement {
   declare measured: number | null;
   declare min: number;
   declare max: number;
+  declare softMax: number | null;
   declare step: number;
   declare tone: AirflowSliderTone;
   declare disabled: boolean;
   declare pending: boolean;
+  declare autoModulated: boolean;
   declare label: string;
   declare unitLabel: string;
   declare showTicks: boolean;
@@ -226,10 +249,12 @@ export class MeltemAirflowSlider extends LitElement {
     this.measured = null;
     this.min = 0;
     this.max = 100;
+    this.softMax = null;
     this.step = 1;
     this.tone = "balanced";
     this.disabled = false;
     this.pending = false;
+    this.autoModulated = false;
     this.label = "Airflow";
     this.unitLabel = "m³/h";
     this.showTicks = true;
@@ -378,13 +403,31 @@ export class MeltemAirflowSlider extends LitElement {
       Math.abs(this.measured - active) >= 2;
     const measuredPct = showMeasured ? this._percentOf(this.measured as number) : 0;
     const ticks = this.showTicks ? this._tickValues() : [];
+    const lo = Number.isFinite(this.min) ? this.min : 0;
+    const hi = Number.isFinite(this.max) && this.max > lo ? this.max : 100;
+    const showSoftLimit =
+      typeof this.softMax === "number" &&
+      Number.isFinite(this.softMax) &&
+      this.softMax > lo &&
+      this.softMax < hi;
+    const softLimitPct = showSoftLimit ? this._percentOf(this.softMax as number) : 100;
+    const isAutoVisual = this.autoModulated && this._draft === null;
 
     return html`
       <div class="mv-slider-wrap">
         <div
-          class="mv-track-shell tone-${this.tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""}"
+          class="mv-track-shell tone-${this.tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${isAutoVisual ? "is-auto" : ""}"
         >
           <div class="mv-fill" style="width:${fillPct.toFixed(2)}%"></div>
+          ${
+            showSoftLimit
+              ? html`<span
+                  class="mv-soft-limit-zone"
+                  style="inset-inline-start:${softLimitPct.toFixed(2)}%"
+                  aria-hidden="true"
+                ></span>`
+              : nothing
+          }
           ${
             showMeasured
               ? html`<span

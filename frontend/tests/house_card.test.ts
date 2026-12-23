@@ -278,7 +278,7 @@ describe("house-logic pure helpers", () => {
         enHouse,
         enCommon,
       ),
-    ).toMatchObject({ direction: "negative", deltaText: "-30 m³/h" });
+    ).toMatchObject({ direction: "negative", deltaText: "−30 m³/h" });
     expect(
       computeBalanceGauge(
         makeHousePayload({ totals_complete: false, total_airflow_balance: null }),
@@ -591,6 +591,11 @@ describe("<meltem-house-control-card> component interactions", () => {
     );
     await card.updateComplete;
     expect(card.shadowRoot?.textContent).toContain("Unvollständig");
+    (
+      card.shadowRoot?.querySelector(
+        ".mv-incomplete-wrap button.mv-chip",
+      ) as HTMLButtonElement | null
+    )?.click();
 
     callService.mockRejectedValueOnce(new Error("Partial failure: Bath failed; Living updated"));
     const dePresets = Array.from(

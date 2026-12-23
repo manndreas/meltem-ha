@@ -42,6 +42,7 @@ import {
 } from "../shared.ts";
 import {
   countDueFilters,
+  countSoonFilters,
   filterBarPercent,
   filterUrgency,
   formatAgeSeconds,
@@ -525,16 +526,20 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
   private _renderFiltersSection(filters: readonly MaintenanceFilterItemPayload[]): TemplateResult {
     const dueCount = countDueFilters(filters);
+    const soonCount = countSoonFilters(filters);
+    const badgeTone = dueCount > 0 ? "error" : soonCount > 0 ? "warn" : "ok";
+    const badgeText =
+      dueCount > 0
+        ? this._t("filters_due_count", { count: dueCount })
+        : soonCount > 0
+          ? this._t("filters_soon_count", { count: soonCount })
+          : this._t("filters_all_ok");
     return html`
       <section class="hm-section">
         <div class="hm-section-head">
           <h3 class="hm-section-title">${this._t("filters_heading")}</h3>
-          <span class="hm-mini-badge ${dueCount > 0 ? "error" : "ok"}">
-            ${
-              dueCount > 0
-                ? this._t("filters_due_count", { count: dueCount })
-                : this._t("filters_all_ok")
-            }
+          <span class="hm-mini-badge ${badgeTone}">
+            ${badgeText}
           </span>
         </div>
 
@@ -803,11 +808,17 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                                   aria-expanded=${showAll ? "true" : "false"}
                                   @click=${() => this._toggleReadGroups(unit.key)}
                                 >
-                                  ${
-                                    showAll
-                                      ? this._t("read_groups_hide_healthy")
-                                      : this._t("read_groups_show_all", { count: total })
-                                  }
+                                  <span>
+                                    ${
+                                      showAll
+                                        ? this._t("read_groups_hide_healthy")
+                                        : this._t("read_groups_show_all", { count: total })
+                                    }
+                                  </span>
+                                  <ha-icon
+                                    icon=${showAll ? "mdi:chevron-up" : "mdi:chevron-down"}
+                                    aria-hidden="true"
+                                  ></ha-icon>
                                 </button>
                               `
                             : nothing
@@ -985,15 +996,17 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           <span class="hm-disclosure-left">
             <ha-icon icon="mdi:counter" aria-hidden="true"></ha-icon>
             <span>${this._t("cumulative_title")}</span>
+          </span>
+          <span class="hm-disclosure-right">
             <span class="hm-mini-badge ${cum.any_enabled ? "info" : ""}">
               ${this._t(cum.any_enabled ? "cumulative_badge_enabled" : "cumulative_badge_optional")}
             </span>
+            <ha-icon
+              class="hm-chevron ${this._cumulativeExpanded ? "open" : ""}"
+              icon="mdi:chevron-down"
+              aria-hidden="true"
+            ></ha-icon>
           </span>
-          <ha-icon
-            class="hm-chevron ${this._cumulativeExpanded ? "open" : ""}"
-            icon="mdi:chevron-down"
-            aria-hidden="true"
-          ></ha-icon>
         </button>
 
         ${
@@ -1202,27 +1215,39 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     const showOverview = mode === "all" || mode === "overview";
     const showDiagnostics = mode === "all" || mode === "diagnostics";
 
+    const isAllMode = showOverview && showDiagnostics;
+
     return html`
       <ha-card>
         ${this._renderHeader(data)}
-        <div class="hm-wrap">
-          ${showOverview ? this._renderGatewaySection(data.gateway, overallHealthy) : nothing}
+        <div class="hm-wrap ${isAllMode ? "is-all" : ""}">
+          <div class="hm-col-overview">
+            ${showOverview ? this._renderGatewaySection(data.gateway, overallHealthy) : nothing}
+            ${
+              data.units.length > 0
+                ? showOverview
+                  ? this._renderFiltersSection(data.filters)
+                  : nothing
+                : showOverview
+                  ? html`
+                      <div class="mv-empty-state">
+                        <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
+                        <span>${tCard(COMMON_UI_I18N, lang, "no_units")}</span>
+                      </div>
+                    `
+                  : nothing
+            }
+          </div>
           ${
-            data.units.length > 0
+            showDiagnostics
               ? html`
-                  ${showOverview ? this._renderFiltersSection(data.filters) : nothing}
-                  ${showDiagnostics ? this._renderUnitsSection(data.units) : nothing}
+                  <div class="hm-col-diagnostics">
+                    ${data.units.length > 0 ? this._renderUnitsSection(data.units) : nothing}
+                    ${this._renderCumulativeSection(data)}
+                  </div>
                 `
-              : showOverview
-                ? html`
-                    <div class="mv-empty-state">
-                      <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
-                      <span>${tCard(COMMON_UI_I18N, lang, "no_units")}</span>
-                    </div>
-                  `
-                : nothing
+              : nothing
           }
-          ${showDiagnostics ? this._renderCumulativeSection(data) : nothing}
           ${showOverview ? this._renderQuickLinks(data) : nothing}
         </div>
       </ha-card>

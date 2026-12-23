@@ -163,7 +163,7 @@ describe("room-logic pure helpers", () => {
     expect(computeRoomCardTone(makeRoomPayload({ available: false }))).toBe("red");
     expect(computeRoomCardTone(makeRoomPayload({ frost_protection_active: true }))).toBe("blue");
     expect(computeRoomCardTone(makeRoomPayload({ intensive_active: true }))).toBe("amber");
-    expect(computeRoomCardTone(makeRoomPayload({ operation_mode: "co2_control" }))).toBe("blue");
+    expect(computeRoomCardTone(makeRoomPayload({ operation_mode: "co2_control" }))).toBe("green");
     expect(computeRoomCardTone(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toBe(
       "grey",
     );
@@ -514,6 +514,7 @@ describe("<meltem-room-card> component interactions", () => {
     await card.updateComplete;
     (card.shadowRoot?.querySelector(".mv-alert-row") as HTMLElement | null)?.click();
     expect(moreInfos).toContain("binary_sensor.living_frost");
+    (card.shadowRoot?.querySelector(".mv-room-title-btn") as HTMLButtonElement | null)?.click();
     (card.shadowRoot?.querySelector(".mv-nav-btn") as HTMLButtonElement | null)?.click();
 
     // Quick mode Off calls set_airflow(0, 0); active intensive turns off; active sensor mode toggles to inactive
@@ -735,6 +736,25 @@ describe("<meltem-room-card> component interactions", () => {
         option: "inactive",
       });
     });
+
+    // show_kpis=false omits duplicated thermal/humidity KPIs while preserving VOC if present
+    card.setConfig({ unit: "slave_3", layout: "full", show_kpis: false });
+    sub.push(
+      makeRoomPayload({
+        operation_mode: "humidity_control",
+        level_source: "measured",
+        supports_voc: true,
+        voc_supply_air: 310,
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-kpi-row")?.textContent).toContain("310 ppm");
+    expect(card.shadowRoot?.querySelector(".mv-kpi-row")?.textContent).not.toContain("21.5");
+    // Dragging slider in sensor-controlled mode shows manual override preview pill
+    const autoSlider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
+    autoSlider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 50 } }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.textContent).toContain("Manual");
     card.remove();
   });
 });

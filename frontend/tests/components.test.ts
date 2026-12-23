@@ -127,6 +127,8 @@ describe("<mv-airflow-slider>", () => {
     slider.value = 30;
     slider.measured = 50;
     slider.max = 97;
+    slider.softMax = 48;
+    slider.autoModulated = true;
     slider.tone = "supply";
     slider.pending = true;
     slider.label = "Supply airflow";
@@ -146,6 +148,8 @@ describe("<mv-airflow-slider>", () => {
     expect(input).not.toBeNull();
     expect(input!.getAttribute("aria-valuetext")).toBe("30 m³/h");
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).not.toBeNull();
+    expect(slider.shadowRoot?.querySelector(".mv-soft-limit-zone")).not.toBeNull();
+    expect(slider.shadowRoot?.querySelector(".mv-track-shell.is-auto")).not.toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-track-shell.is-pending")).not.toBeNull();
 
     // Drag updates preview only (Modbus safe: zero commit events during drag).

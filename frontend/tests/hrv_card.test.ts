@@ -347,4 +347,57 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       ),
     ).toBeNull();
   });
+
+  it("switches to the vertical-entry narrow hexagonal SVG when ResizeObserver reports <= 420px", async () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    const disconnect = vi.fn();
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect = disconnect;
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    try {
+      const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
+      card.setConfig({ unit: "slave_2" });
+      const { hass, push } = makeSubHass(makeHrvRoomPayload());
+      card.hass = hass;
+      document.body.appendChild(card);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-hrv-svg")).not.toBeNull();
+      });
+      expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("viewBox")).toBe(
+        "0 0 180 132",
+      );
+
+      // Simulate narrow mobile width (344px)
+      expect(callbacks.length).toBe(1);
+      const notify = callbacks[0];
+      notify([{ contentRect: { width: 344 } } as ResizeObserverEntry], {} as ResizeObserver);
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")?.getAttribute("viewBox")).toBe(
+        "0 0 260 96",
+      );
+      expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(2);
+
+      // Narrow stopped state (zero animated stream paths)
+      push(makeHrvRoomPayload({ supply_measured: 0, extract_measured: 0 }));
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(0);
+
+      // Zero-width entry is ignored
+      notify([{ contentRect: { width: 0 } } as ResizeObserverEntry], {} as ResizeObserver);
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
+
+      card.remove();
+      expect(disconnect).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

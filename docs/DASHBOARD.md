@@ -14,7 +14,7 @@ The dashboard adapts automatically to your configured units and profiles:
 | Tab / Subview | Path | Shown when | Highlights |
 | --- | --- | --- | --- |
 | **Overview** | `overview` | Always | Whole-house balance & preset cockpit (`meltem-house-control-card`) + responsive grid of directly operable `meltem-room-card` tiles with one-tap jump to each room detail view. |
-| **Cross-ventilation** | `cross-ventilation` | `>= 2` units | Interactive Supply / Skip / Extract studio (`meltem-cross-ventilation-card`) + whole-house airflow trend chart. |
+| **Cross-ventilation** | `cross-ventilation` | `>= 2` units | Interactive Supply / Unchanged / Extract studio (`meltem-cross-ventilation-card`) + whole-house airflow trend chart. |
 | **Climate & HRV** | `climate` | `>= 1` `-F`/`-FC`/`O/VOC-AUL` unit | Multi-unit climate trend chart with unit selector + heat recovery schematics for all climate-capable units. |
 | **Maintenance & System** | `maintenance` | Always | Filter countdown sorted by urgency, gateway Modbus link telemetry, expandable unit read-group & write health, opt-in cumulative counters (`meltem-health-maintenance-card`), and a 24 h native HA `logbook`. |
 | **Room detail** *(subview)* | `room-<unit_key>` | Per configured unit | Full `meltem-room-card`, sensor control curves (`meltem-unit-settings-card`), 4-airstream HRV schematic (`meltem-heat-recovery-card`), room history chart (`meltem-climate-chart-card`), and a 24 h room `logbook`. |
@@ -67,6 +67,7 @@ type: custom:meltem-room-card
 unit: slave_2
 layout: full # or compact
 show_header: true
+show_kpis: true # set false when paired beside meltem-heat-recovery-card
 ```
 
 ### `custom:meltem-house-control-card`
@@ -88,12 +89,14 @@ cross_ventilation_path: cross-ventilation # optional link to Cross-ventilation S
 ### `custom:meltem-cross-ventilation-card`
 
 Visual studio for `meltem_ventilation.set_cross_ventilation`: assigns each unit
-to **Supply**, **Skip**, or **Extract** with live temperature/humidity/CO₂ and
-outdoor-temperature context, real-time frost-protection lockouts, a live airflow
-distribution preview matching backend balancing, capacity warnings with a
-one-tap max-value shortcut, **Swap direction**, optional YAML scene presets,
-and one-tap return to balanced airflow. Automatically shown in the sidebar
-dashboard's **Cross-ventilation** tab when two or more units are configured.
+to **Supply**, **Unchanged**, or **Extract** with live temperature/humidity/CO₂ and
+outdoor-temperature context, real-time frost-protection lockouts, a visual
+slider capacity limit and live airflow distribution preview matching backend
+balancing, capacity warnings with a one-tap max-value shortcut, an
+**Auto-balance total flow** switch, **Swap direction**, optional YAML scene
+presets, and one-tap return to balanced airflow. Automatically shown in the
+sidebar dashboard's **Cross-ventilation** tab when two or more units are
+configured.
 
 ```yaml
 type: custom:meltem-cross-ventilation-card

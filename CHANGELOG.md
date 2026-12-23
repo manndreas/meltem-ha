@@ -11,30 +11,38 @@
   connection), backed by typed WebSocket push subscriptions, Lovelace
   `custom:meltem-ventilation` dashboard/view/section strategies, and
   native-`m³/h` custom cards registered in the Home Assistant Card Picker:
+  - **Responsive from `360 px` mobile to `100 %` full-width custom dashboards:**
+    Container-query (`@container`) layouts adapt every custom card cleanly from
+    narrow phones (`360 px`, zero horizontal overflow) up to full-width panel
+    and wide section dashboards (side-by-side Humidity/CO₂ control curves,
+    2-column Cross-ventilation studio, 2-column Maintenance overview +
+    diagnostics, side-aligned HRV KPIs, and single-row wide Room controls).
   - **`custom:meltem-room-card`** (`full` and `compact` layouts): coupled or
     split native-`m³/h` sliders committing atomically via
     `meltem_ventilation.set_airflow`, quick modes, intensive override,
     capability-gated sensor control, honest write/readback status, alerts, and
     clickable air-quality KPIs.
   - **`custom:meltem-house-control-card`**: whole-house supply/extract totals,
-    centered bidirectional balance gauge, optional opt-in thermal recovery/loss
-    chips, active cross-ventilation banner with one-tap return to balanced
-    ventilation, collapsible house alerts, whole-house Meltem quick presets
-    (**Low**, **Medium**, **High** with active-state highlight), whole-house
-    **Intensive** override, an expandable **Custom `m³/h`** slider, and **All
-    Off** with inline confirmation.
+    embedded bidirectional balance gauge inside the house-balance KPI tile,
+    optional opt-in thermal recovery/loss chips, active cross-ventilation
+    banner with one-tap return to balanced ventilation, collapsible house
+    alerts, segmented whole-house Meltem quick presets (**Low**, **Medium**,
+    **High** with active-state highlight), whole-house **Intensive** override,
+    an expandable **Custom `m³/h`** disclosure slider, and calm **All Off**
+    with inline confirmation.
   - **`custom:meltem-cross-ventilation-card`** & **Cross-ventilation** dashboard
-    tab (shown when 2+ units are configured): 3-way Supply / Skip / Extract
+    tab (shown when 2+ units are configured): 3-way Supply / Unchanged / Extract
     room assignment, outdoor temperature context, real-time frost-protection and
-    capacity guards, live distribution preview matching
-    `meltem_ventilation.set_cross_ventilation`, direction swap, optional YAML
-    scene presets, and one-tap balanced return.
+    capacity guards (with visual slider capacity limit), auto-balance switch,
+    live distribution preview matching `meltem_ventilation.set_cross_ventilation`,
+    direction swap, optional YAML scene presets, and one-tap balanced return.
   - **`custom:meltem-heat-recovery-card`** in room detail subviews and the
-    **Climate & HRV** tab (`-F`, `-FC`, `O/VOC-AUL`): 4-airstream SVG+HTML
-    heat-exchanger schematic with room badge, flow-proportional animation
-    (respecting `prefers-reduced-motion`), central HRV efficiency badge with
-    `calculation_status` tooltip, `ΔT` temperature gain, dehumidification margin
-    (`g/m³`), and opt-in thermal `W`/`kWh` KPIs.
+    **Climate & HRV** tab (`-F`, `-FC`, `O/VOC-AUL`): 4-airstream hexagonal
+    counterflow SVG+HTML heat-exchanger schematic (adapting to vertical
+    top-to-bottom flow on narrow mobile viewports) with room badge,
+    flow-proportional animation (respecting `prefers-reduced-motion`), central
+    HRV efficiency badge with `calculation_status` tooltip, `ΔT` temperature
+    gain, dehumidification margin (`g/m³`), and opt-in thermal `W`/`kWh` KPIs.
   - **`custom:meltem-climate-chart-card`** & **Climate & HRV** dashboard tab:
     interactive `6h`/`24h` (`history`) and `7d` (`recorder` statistics) SVG
     trend charts for room or whole-house airflow, HRV temperatures (with shaded

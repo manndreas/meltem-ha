@@ -78,8 +78,8 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-house-kpis .mv-kpi-tile {
     padding: 10px 12px;
-    gap: 4px;
-    justify-content: space-between;
+    gap: 5px;
+    justify-content: flex-start;
   }
 
   .mv-house-kpis .mv-kpi-val {
@@ -123,22 +123,23 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--secondary-text-color);
   }
 
-  .mv-balance-box {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+  .mv-balance-tile {
+    gap: 5px;
   }
 
   .mv-balance-track {
+    display: block;
     position: relative;
-    height: 10px;
+    width: 100%;
+    height: 7px;
+    margin-top: 2px;
     border-radius: var(--mv-radius-pill);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-divider);
+    background: color-mix(in srgb, var(--mv-divider) 65%, transparent);
     overflow: hidden;
   }
 
   .mv-balance-center {
+    display: block;
     position: absolute;
     inset-inline-start: 50%;
     top: 0;
@@ -151,6 +152,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-balance-fill {
+    display: block;
     position: absolute;
     top: 0;
     bottom: 0;
@@ -164,28 +166,6 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-balance-fill.dir-negative {
     background: var(--mv-extract-color);
-  }
-
-  .mv-balance-scale {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    gap: 8px;
-    font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
-  }
-
-  .mv-balance-scale > :first-child {
-    text-align: start;
-  }
-
-  .mv-balance-scale > :nth-child(2) {
-    text-align: center;
-    justify-self: center;
-  }
-
-  .mv-balance-scale > :last-child {
-    text-align: end;
   }
 
   .mv-incomplete-wrap {
@@ -232,6 +212,7 @@ export const HOUSE_CARD_STYLES = css`
     align-items: center;
     gap: 4px;
     padding: 4px 8px;
+    margin-inline-end: -8px;
     border-radius: var(--mv-radius-s);
     border: none;
     background: transparent;
@@ -264,24 +245,41 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-presets-primary {
     display: flex;
-    flex: 1 1 280px;
+    align-items: center;
+    flex: 1 1 260px;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
   }
 
-  .mv-preset-btn {
-    flex: 1 1 82px;
+  .mv-house-presets-seg .mv-seg-btn {
+    min-height: 30px;
+    padding: 4px 12px;
+  }
+
+  .mv-house-presets-seg .mv-seg-btn.is-active ha-icon {
+    color: var(--primary-color, #03a9f4);
+  }
+
+  .mv-preset-btn:not(.mv-seg-btn) {
+    flex: 0 0 auto;
     min-height: 36px;
+    padding-inline: 13px;
   }
 
-  .mv-preset-btn.is-active {
+  .mv-preset-btn:not(.mv-seg-btn).is-active {
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 55%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
     color: var(--primary-text-color);
   }
 
-  .mv-preset-btn.is-active ha-icon {
+  .mv-preset-btn:not(.mv-seg-btn).is-active ha-icon {
     color: var(--primary-color, #03a9f4);
+  }
+
+  .mv-disclosure-chevron {
+    --mdc-icon-size: 16px;
+    margin-inline-start: -1px;
+    opacity: 0.78;
   }
 
   .mv-preset-intensive.is-active {
@@ -296,12 +294,23 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-preset-off {
     flex: 0 0 auto;
-    min-width: 96px;
+  }
+
+  .mv-preset-off:hover:not(:disabled),
+  .mv-preset-off.is-confirming {
+    border-color: color-mix(in srgb, var(--error-color, #e53935) 55%, transparent);
+    background: color-mix(in srgb, var(--error-color, #e53935) 10%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-preset-off:hover:not(:disabled) ha-icon,
+  .mv-preset-off.is-confirming ha-icon {
+    color: var(--error-color, #e53935);
   }
 
   .mv-preset-off.is-active {
     border-color: color-mix(in srgb, var(--error-color, #e53935) 65%, transparent);
-    background: color-mix(in srgb, var(--error-color, #e53935) 18%, transparent);
+    background: color-mix(in srgb, var(--error-color, #e53935) 16%, transparent);
   }
 
   .mv-preset-off.is-active ha-icon {
@@ -325,9 +334,30 @@ export const HOUSE_CARD_STYLES = css`
     flex-wrap: wrap;
   }
 
-  @container (max-width: 440px) {
+  @container (max-width: 480px) {
     .mv-house-kpis {
       --mv-kpi-cols: 2;
+    }
+
+    .mv-balance-tile {
+      grid-column: 1 / -1;
+    }
+
+    .mv-presets-primary {
+      display: contents;
+    }
+
+    .mv-house-presets-seg {
+      display: flex;
+      width: 100%;
+    }
+
+    .mv-house-presets-seg .mv-seg-btn {
+      flex: 1 1 0;
+    }
+
+    .mv-preset-off {
+      margin-inline-start: auto;
     }
   }
 

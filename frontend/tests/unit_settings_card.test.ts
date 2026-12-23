@@ -587,8 +587,9 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     );
     expect(el.shadowRoot?.querySelectorAll(".us-num-unit").length).toBeGreaterThanOrEqual(6);
     const circles = Array.from(el.shadowRoot?.querySelectorAll("svg.us-curve-svg circle") ?? []);
-    expect(circles[0]?.getAttribute("fill")).toContain("--info-color");
+    expect(circles[0]?.getAttribute("fill")).toContain("--mv-outdoor-color");
     expect(circles[1]?.getAttribute("fill")).toContain("--warning-color");
+    expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg .us-svg-level").length).toBe(4);
     el.remove();
   });
 });

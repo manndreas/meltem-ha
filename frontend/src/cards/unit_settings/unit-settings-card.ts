@@ -21,7 +21,7 @@ import {
   UNIT_SETTINGS_CARD_I18N,
   type UnitSettingsCardI18nKey,
 } from "../../generated/card_i18n.ts";
-import { formatPercent } from "../../shared/format.ts";
+import { formatPercent, isGermanLang } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -435,6 +435,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     invalidKeys: ReadonlySet<string>,
     disabled: boolean,
   ): TemplateResult {
+    const lang = this._lang();
     const val = effectiveSettingValue(field, this._drafts, this._applied);
     const dirty = field.key in this._drafts && this._drafts[field.key] !== field.value;
     const isInvalid = invalidKeys.has(field.key);
@@ -443,6 +444,9 @@ export class MeltemUnitSettingsCard extends LitElement {
     const approxM3h = _PERCENT_AIRFLOW_KEYS.has(field.key)
       ? percentToApproxAirflow(val, maxAirflow)
       : null;
+    const unitSep = field.unit === "%" && !isGermanLang(lang) ? "" : " ";
+    const rangeText = `${field.min_value}–${field.max_value}${field.unit ? `${unitSep}${field.unit}` : ""}`;
+    const inputCh = Math.max(2, String(val ?? "").length) + 0.6;
 
     return html`
       <div class="us-field ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""}">
@@ -460,7 +464,7 @@ export class MeltemUnitSettingsCard extends LitElement {
           >
             <ha-icon icon="mdi:minus" aria-hidden="true"></ha-icon>
           </button>
-          <div class="us-num-wrap">
+          <label class="us-num-wrap" title=${rangeText}>
             <input
               type="number"
               class="us-num-input"
@@ -468,6 +472,7 @@ export class MeltemUnitSettingsCard extends LitElement {
               min=${field.min_value}
               max=${field.max_value}
               step=${field.step}
+              style=${`width: ${inputCh}ch`}
               .value=${live(val !== null ? String(val) : "")}
               placeholder="—"
               ?disabled=${isDisabled}
@@ -478,7 +483,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                 ? html`<span class="us-num-unit" aria-hidden="true">${field.unit}</span>`
                 : nothing
             }
-          </div>
+          </label>
           <button
             type="button"
             class="us-step-btn"
@@ -490,12 +495,8 @@ export class MeltemUnitSettingsCard extends LitElement {
           </button>
         </div>
         <div class="us-field-foot">
-          <span>
-            ${
-              approxM3h !== null
-                ? `${field.min_value}–${field.max_value} ${field.unit} · ${this._t("level_m3h_hint", { m3h: approxM3h })}`
-                : `${field.min_value}–${field.max_value} ${field.unit}`
-            }
+          <span class=${approxM3h !== null ? "us-m3h-hint" : ""}>
+            ${approxM3h !== null ? this._t("level_m3h_hint", { m3h: approxM3h }) : rangeText}
           </span>
           ${this._renderWriteTag(field.write_status, field.write_status_detail)}
         </div>
@@ -512,7 +513,7 @@ export class MeltemUnitSettingsCard extends LitElement {
   ): TemplateResult {
     const lang = this._lang();
     const isCo2 = kind === "co2";
-    const accent = isCo2 ? "#8b5cf6" : "#0288d1";
+    const accent = isCo2 ? "#8b5cf6" : "var(--mv-supply-color, #0288d1)";
     const gradId = `${this._uid}-${kind}-grad`;
     const startField = fields[0];
     const minField = fields[1];
@@ -537,13 +538,18 @@ export class MeltemUnitSettingsCard extends LitElement {
       max: maxVal ?? "—",
     });
     const startText = startVal !== null ? (isCo2 ? `${startVal} ppm` : `${startVal}%`) : "—";
+    const rampEndText = isCo2 ? `${geom.rampEndVal}` : `${geom.rampEndVal}%`;
     const minAxisText = isCo2 ? `${geom.xDomainMin}` : `${geom.xDomainMin}%`;
     const maxAxisText = isCo2 ? `${geom.xDomainMax} ppm` : `${geom.xDomainMax}%`;
+    const plotRight = geom.width - geom.padRight;
     const showMinAxis = geom.xStart - geom.padLeft > 44;
-    const showMaxAxis = geom.width - geom.padRight - geom.xStart > 58;
+    const showRampEndAxis =
+      geom.xRampEnd - geom.xStart > 46 && plotRight - geom.xRampEnd > (isCo2 ? 60 : 40);
+    const showMaxAxis = plotRight - geom.xStart > 58;
+    const showBothLevels = Math.abs(geom.yMin - geom.yMax) >= 13;
     const liveStroke = geom.liveActive
       ? "var(--warning-color, #f59e0b)"
-      : "var(--info-color, #0288d1)";
+      : "var(--mv-outdoor-color, #26a69a)";
 
     return html`
       <div class="us-section" style="--us-accent:${accent}">
@@ -558,8 +564,13 @@ export class MeltemUnitSettingsCard extends LitElement {
           ${
             liveBadgeText
               ? html`
-                  <span class="mv-chip ${geom.liveActive ? "is-warn" : "is-info"}">
-                    ${liveBadgeText}
+                  <span class="mv-chip ${geom.liveActive ? "is-warn" : ""}">
+                    <span
+                      class="us-live-dot"
+                      style=${`background:${liveStroke}`}
+                      aria-hidden="true"
+                    ></span>
+                    <span>${liveBadgeText}</span>
                   </span>
                 `
               : nothing
@@ -601,6 +612,51 @@ export class MeltemUnitSettingsCard extends LitElement {
             <path d=${geom.areaPath} fill="url(#${gradId})" />
 
             <line
+              x1=${geom.padLeft}
+              x2=${plotRight}
+              y1=${geom.yMax.toFixed(1)}
+              y2=${geom.yMax.toFixed(1)}
+              stroke=${accent}
+              stroke-width="1"
+              stroke-dasharray="2 3"
+              opacity="0.45"
+            />
+            <text
+              class="us-svg-level"
+              x=${plotRight + 4}
+              y=${(geom.yMax + 3.5).toFixed(1)}
+              fill=${accent}
+              text-anchor="start"
+            >
+              ${Math.round(geom.hiPct)}%
+            </text>
+            ${
+              showBothLevels
+                ? svg`
+                    <line
+                      x1=${geom.padLeft}
+                      x2=${plotRight}
+                      y1=${geom.yMin.toFixed(1)}
+                      y2=${geom.yMin.toFixed(1)}
+                      stroke=${accent}
+                      stroke-width="1"
+                      stroke-dasharray="2 3"
+                      opacity="0.35"
+                    />
+                    <text
+                      class="us-svg-level"
+                      x=${plotRight + 4}
+                      y=${(geom.yMin + 3.5).toFixed(1)}
+                      fill=${accent}
+                      text-anchor="start"
+                    >
+                      ${Math.round(geom.loPct)}%
+                    </text>
+                  `
+                : nothing
+            }
+
+            <line
               x1=${geom.xStart.toFixed(1)}
               x2=${geom.xStart.toFixed(1)}
               y1=${geom.padTop}
@@ -609,6 +665,16 @@ export class MeltemUnitSettingsCard extends LitElement {
               stroke-width="1.2"
               stroke-dasharray="3 3"
               opacity="0.7"
+            />
+            <line
+              x1=${geom.xRampEnd.toFixed(1)}
+              x2=${geom.xRampEnd.toFixed(1)}
+              y1=${geom.yMax.toFixed(1)}
+              y2=${geom.height - geom.padBottom}
+              stroke=${accent}
+              stroke-width="1"
+              stroke-dasharray="2 3"
+              opacity="0.45"
             />
 
             <path
@@ -645,11 +711,26 @@ export class MeltemUnitSettingsCard extends LitElement {
             </text>
 
             ${
+              showRampEndAxis
+                ? svg`
+                    <text
+                      class="us-svg-label"
+                      x=${geom.xRampEnd.toFixed(1)}
+                      y=${geom.height - 6}
+                      text-anchor="middle"
+                    >
+                      ${rampEndText}
+                    </text>
+                  `
+                : nothing
+            }
+
+            ${
               showMaxAxis
                 ? svg`
                     <text
                       class="us-svg-label"
-                      x=${geom.width - geom.padRight}
+                      x=${plotRight}
                       y=${geom.height - 6}
                       text-anchor="end"
                     >
@@ -669,7 +750,11 @@ export class MeltemUnitSettingsCard extends LitElement {
                       y2=${geom.height - geom.padBottom}
                       stroke=${liveStroke}
                       stroke-width="1.6"
-                      opacity="0.9"
+                      opacity="0.92"
+                    />
+                    <polygon
+                      points="${(geom.liveX - 3.5).toFixed(1)},${geom.padTop - 4} ${(geom.liveX + 3.5).toFixed(1)},${geom.padTop - 4} ${geom.liveX.toFixed(1)},${geom.padTop + 1}"
+                      fill=${liveStroke}
                     />
                     <circle
                       cx=${geom.liveX.toFixed(1)}
@@ -1003,26 +1088,37 @@ export class MeltemUnitSettingsCard extends LitElement {
           }
 
           ${
-            data.supports_humidity_control
-              ? this._renderCurveSection(
-                  "humidity",
-                  data.humidity_settings,
-                  data.humidity_extract_air,
-                  data,
-                  invalidKeys,
-                )
-              : nothing
-          }
-
-          ${
-            data.supports_co2_control
-              ? this._renderCurveSection(
-                  "co2",
-                  data.co2_settings,
-                  data.co2_extract_air,
-                  data,
-                  invalidKeys,
-                )
+            hasCurves
+              ? html`
+                  <div
+                    class="us-curves-grid ${
+                      data.supports_humidity_control && data.supports_co2_control ? "has-two" : ""
+                    }"
+                  >
+                    ${
+                      data.supports_humidity_control
+                        ? this._renderCurveSection(
+                            "humidity",
+                            data.humidity_settings,
+                            data.humidity_extract_air,
+                            data,
+                            invalidKeys,
+                          )
+                        : nothing
+                    }
+                    ${
+                      data.supports_co2_control
+                        ? this._renderCurveSection(
+                            "co2",
+                            data.co2_settings,
+                            data.co2_extract_air,
+                            data,
+                            invalidKeys,
+                          )
+                        : nothing
+                    }
+                  </div>
+                `
               : nothing
           }
 

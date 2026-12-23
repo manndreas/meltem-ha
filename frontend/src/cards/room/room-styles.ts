@@ -23,11 +23,29 @@ export const ROOM_CARD_STYLES = css`
     white-space: nowrap;
   }
 
+  .mv-room-title-btn {
+    appearance: none;
+    padding: 2px 6px;
+    margin-inline: -6px;
+    border-radius: var(--mv-radius-s);
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .mv-room-title-btn:hover {
+    background: var(--mv-hover-bg);
+    color: var(--primary-color, #03a9f4);
+  }
+
   .mv-room-profile {
     font-size: var(--mv-font-xs);
-    font-weight: 500;
+    font-weight: 600;
     color: var(--secondary-text-color);
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-subtle);
     border: 1px solid var(--mv-divider);
@@ -117,6 +135,10 @@ export const ROOM_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
+  .mv-hero-actions .mv-btn-secondary {
+    min-height: 36px;
+  }
+
   .mv-power-btn.is-on {
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
@@ -179,6 +201,12 @@ export const ROOM_CARD_STYLES = css`
     color: var(--mv-extract-color);
   }
 
+  .mv-room-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-stack-gap, 12px);
+  }
+
   .mv-controls-row {
     display: flex;
     align-items: center;
@@ -197,6 +225,10 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-sensor-row .mv-segmented {
     flex: 0 1 auto;
+  }
+
+  .mv-sensor-toggle {
+    min-height: 36px;
   }
 
   .mv-sensor-toggle.is-active {
@@ -223,6 +255,10 @@ export const ROOM_CARD_STYLES = css`
     align-items: center;
     gap: 4px;
     flex-shrink: 0;
+  }
+
+  .mv-intensive-btn {
+    min-height: 36px;
   }
 
   .mv-intensive-btn.is-active {
@@ -366,6 +402,39 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-room-card.is-compact {
     --mv-stack-gap: 10px;
+  }
+
+  @container (min-width: 740px) {
+    .mv-slider-group.is-split {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .mv-room-toolbar {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+    }
+
+    .mv-room-toolbar .mv-controls-row {
+      justify-content: flex-start;
+    }
+
+    .mv-room-toolbar .mv-sensor-row {
+      justify-content: flex-end;
+      margin-inline-start: auto;
+    }
+
+    .mv-kpi-row {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+    }
   }
 
   @container (max-width: 280px) {

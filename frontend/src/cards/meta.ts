@@ -68,6 +68,7 @@ export const CARD_METAS: readonly CardMeta[] = [
           },
         },
         { name: "show_header", selector: { boolean: {} } },
+        { name: "show_kpis", selector: { boolean: {} } },
         { name: "navigation_path", selector: { text: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
@@ -78,6 +79,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             entity: "Unit entity (optional)",
             layout: "Card layout",
             show_header: "Show card header",
+            show_kpis: "Show air-quality & thermal KPIs",
             navigation_path: "Detail view path (optional)",
           },
           {
@@ -85,6 +87,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             entity: "Geräte-Entität (optional)",
             layout: "Karten-Layout",
             show_header: "Kartenkopf anzeigen",
+            show_kpis: "Luftqualitäts- & Temperaturwerte anzeigen",
             navigation_path: "Pfad zur Detailansicht (optional)",
           },
         ),
