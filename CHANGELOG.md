@@ -130,6 +130,35 @@
 
 ### Fixed
 
+- **Frontend reduced-motion specificity, chart boundary anchoring, typography/baseline alignment, Chromium matrix & docs/screenshots sync:**
+  Fixed a CSS specificity bug in `<mv-airflow-slider>` where the pending pulse
+  animation (`.mv-track-shell.is-pending .mv-fill`) continued running under
+  `@media (prefers-reduced-motion: reduce)`; fixed `parseHistorySeries()` in
+  `custom:meltem-climate-chart-card` to project pre-window
+  `include_start_time_state` readings onto `windowStartMs` (eliminating left-edge
+  plot gaps) and carry the last finite reading forward to the exact
+  `unknown`/`unavailable` outage start timestamp (preserving constant-airflow
+  history across brief HA restarts); unified polymorphic `<button>`/`<div>` KPI
+  tile and `.mv-chip` box/line-height metrics, consolidated all compact/secondary
+  card pills onto shared `.mv-chip.is-compact`/`.is-muted`/`.mv-chip-truncate`
+  primitives with optical `+0.5 px` Roboto vertical padding and
+  `--mv-warn-accent` WCAG AA icon tinting, fixed `Filter maintenance` row
+  chevron/label centering via a 2-layer baseline wrapper and constrained
+  `.mv-drill-icon` box with RTL mirroring, refined flush-left room metric rows
+  and symmetric card footers, split-airflow hero sizing (`m³/h`), value+unit
+  input baselines (`%` / `ppm`), crisp primary-text info banners, and wrapped
+  mobile header badges across the card suite; added a static CSS-class parity
+  guard (`frontend/tests/css_parity.test.ts`), expanded the real-Chromium
+  browser verification matrix (`vitest.browser.config.ts`,
+  `frontend/tests/browser/*.browser.test.ts`) across `360 px`–`1280 px`,
+  Light/Dark themes, RTL mirroring, open tooltips, `Escape` dismissal, keyboard
+  `:focus-visible`, sub-pixel KPI/filter-row baseline and chip-height/padding
+  checks, and Playwright `prefers-reduced-motion: reduce` emulation; synchronized
+  [docs/DASHBOARD.md](./docs/DASHBOARD.md) and
+  [docs/dev/UI_STYLE_GUIDE.md](./docs/dev/UI_STYLE_GUIDE.md), pinned
+  `tools/capture_screenshots.py` to a deterministic fixed clock (`time-machine`
+  and Playwright `page.clock.set_fixed_time`), and refreshed all Light/Dark
+  documentation screenshots.
 - **Cross-ventilation card resilience, write confirmation, config guards, RTL, and accessibility:**
   Surfaced gateway-offline states explicitly in
   `custom:meltem-cross-ventilation-card` with a red `"Gateway offline"` header

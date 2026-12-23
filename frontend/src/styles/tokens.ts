@@ -40,6 +40,8 @@ export const MV_TOKENS = css`
     );
     --mv-hover-bg: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, transparent);
     --mv-focus-ring: 2px solid var(--primary-color, #03a9f4);
+    /* WCAG 2.1 AA warning icon/accent token: darkens amber on light cards, brightens on dark cards. */
+    --mv-warn-accent: color-mix(in srgb, var(--warning-color, #ffa600) 64%, var(--primary-text-color));
 
     /* Meltem semantic air-stream & HVAC accents */
     --mv-supply-color: var(--info-color, #0288d1);
@@ -188,6 +190,7 @@ export const MV_ALERT_STYLES = css`
 
   .mv-alert-row.sev-warning {
     --mv-alert-color: var(--warning-color, #f59e0b);
+    --mv-alert-icon-color: var(--mv-warn-accent);
   }
 
   .mv-alert-row.sev-info {
@@ -195,8 +198,14 @@ export const MV_ALERT_STYLES = css`
   }
 
   .mv-alert-row-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    line-height: 1;
     --mdc-icon-size: 17px;
-    color: var(--mv-alert-color);
+    color: var(--mv-alert-icon-color, var(--mv-alert-color));
     flex-shrink: 0;
     margin-top: 1px;
   }
@@ -248,11 +257,21 @@ export const MV_CARD_CHROME_STYLES = css`
   }
 
   .mv-drill-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 12px);
+    height: var(--mdc-icon-size, 12px);
     --mdc-icon-size: 12px;
+    line-height: 1;
     color: var(--secondary-text-color);
     opacity: 0.55;
     flex-shrink: 0;
     transition: opacity 0.15s ease, color 0.15s ease;
+  }
+
+  :host(:dir(rtl)) .mv-drill-icon[icon="mdi:chevron-right"] {
+    transform: scaleX(-1);
   }
 
   .mv-card-header {
@@ -282,8 +301,14 @@ export const MV_CARD_CHROME_STYLES = css`
   }
 
   .mv-card-title ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
     --mdc-icon-size: 20px;
     color: var(--primary-color, #03a9f4);
+    line-height: 1;
     flex-shrink: 0;
   }
 
@@ -293,7 +318,8 @@ export const MV_CARD_CHROME_STYLES = css`
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px 10px;
-    padding-top: 10px;
+    padding-top: 11px;
+    margin-bottom: -3px;
     border-top: 1px solid var(--mv-divider);
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
@@ -401,12 +427,14 @@ export const MV_CARD_CHROME_STYLES = css`
 export const MV_BUTTON_STYLES = css`
   .mv-btn-primary {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
     min-height: 36px;
-    padding: 6px 15px;
+    margin: 0;
+    padding: 6.5px 15px 5.5px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--primary-color, #03a9f4);
     background: var(--primary-color, #03a9f4);
@@ -414,15 +442,34 @@ export const MV_BUTTON_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-s);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.2;
+    vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 17px;
     transition: filter 0.15s ease, opacity 0.15s ease;
   }
 
+  .mv-btn-primary ha-icon,
+  .mv-btn-tonal ha-icon,
+  .mv-btn-secondary ha-icon,
+  .mv-icon-btn ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 16px);
+    height: var(--mdc-icon-size, 16px);
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .mv-btn-primary ha-icon,
+  .mv-btn-tonal ha-icon,
+  .mv-btn-secondary ha-icon {
+    transform: translateY(-0.5px);
+  }
+
   .mv-btn-primary ha-icon {
     color: currentColor;
-    flex-shrink: 0;
   }
 
   .mv-btn-primary:hover:not(:disabled) {
@@ -431,12 +478,14 @@ export const MV_BUTTON_STYLES = css`
 
   .mv-btn-tonal {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
     min-height: 36px;
-    padding: 6px 14px;
+    margin: 0;
+    padding: 6.5px 14px 5.5px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
@@ -444,7 +493,8 @@ export const MV_BUTTON_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-s);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.2;
+    vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 17px;
     transition: background-color 0.15s ease, border-color 0.15s ease;
@@ -452,7 +502,6 @@ export const MV_BUTTON_STYLES = css`
 
   .mv-btn-tonal ha-icon {
     color: var(--primary-color, #03a9f4);
-    flex-shrink: 0;
   }
 
   .mv-btn-tonal:hover:not(:disabled) {
@@ -462,12 +511,14 @@ export const MV_BUTTON_STYLES = css`
 
   .mv-btn-secondary {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
     min-height: 32px;
-    padding: 5px 12px;
+    margin: 0;
+    padding: 5.5px 12px 4.5px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-subtle);
@@ -475,10 +526,15 @@ export const MV_BUTTON_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.2;
+    vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 15px;
     transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+  }
+
+  a.mv-btn-secondary {
+    text-decoration: none;
   }
 
   .mv-btn-secondary:hover:not(:disabled) {
@@ -495,11 +551,13 @@ export const MV_BUTTON_STYLES = css`
     box-sizing: border-box;
     width: 36px;
     height: 36px;
+    margin: 0;
     padding: 0;
     border-radius: var(--mv-radius-m, 10px);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
     color: var(--primary-text-color);
+    vertical-align: middle;
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 18px;
@@ -551,12 +609,14 @@ export const MV_SEGMENTED_STYLES = css`
 
   .mv-seg-btn {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
     min-height: 30px;
-    padding: 4px 10px;
+    margin: 0;
+    padding: 4.5px 10px 3.5px;
     border-radius: calc(var(--mv-radius-m, 10px) - 2px);
     border: 1px solid transparent;
     background: transparent;
@@ -564,11 +624,23 @@ export const MV_SEGMENTED_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
+    vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 15px;
     transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .mv-seg-btn ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 15px);
+    height: var(--mdc-icon-size, 15px);
+    line-height: 1;
+    transform: translateY(-0.5px);
+    flex-shrink: 0;
   }
 
   .mv-seg-btn:hover:not(:disabled) {
@@ -638,13 +710,18 @@ export const MV_CHIP_STYLES = css`
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
-    padding: 4px 9px;
+    min-height: 26px;
+    margin: 0;
+    /* +0.5px top / -0.5px bottom optical offset counters Roboto's 1.12px descender bias. */
+    padding: 3.5px 9px 2.5px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    line-height: var(--mv-lh-tight);
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
+    vertical-align: middle;
     color: var(--primary-text-color);
     background: var(--mv-surface-subtle);
     border: 1px solid var(--mv-divider);
@@ -652,7 +729,32 @@ export const MV_CHIP_STYLES = css`
     max-width: 100%;
   }
 
+  .mv-chip.is-compact {
+    min-height: 22px;
+    padding: 2.5px 8px 1.5px;
+  }
+
+  .mv-chip.is-muted {
+    font-weight: 500;
+    color: var(--secondary-text-color);
+  }
+
+  .mv-chip-truncate {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .mv-chip ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 14px);
+    height: var(--mdc-icon-size, 14px);
+    line-height: 1;
+    color: var(--secondary-text-color);
+    transform: translateY(-0.5px);
     flex-shrink: 0;
   }
 
@@ -673,9 +775,18 @@ export const MV_CHIP_STYLES = css`
     border-color: color-mix(in srgb, var(--success-color, #10b981) 44%, transparent);
   }
 
+  .mv-chip.is-ok ha-icon,
+  .mv-chip.is-subtle ha-icon {
+    color: var(--mv-recovery-color);
+  }
+
   .mv-chip.is-warn {
     background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, transparent);
     border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
+  }
+
+  .mv-chip.is-warn ha-icon {
+    color: var(--mv-warn-accent);
   }
 
   .mv-chip.is-error {
@@ -683,9 +794,17 @@ export const MV_CHIP_STYLES = css`
     border-color: color-mix(in srgb, var(--error-color, #e53935) 44%, transparent);
   }
 
+  .mv-chip.is-error ha-icon {
+    color: var(--error-color, #e53935);
+  }
+
   .mv-chip.is-info {
     background: color-mix(in srgb, var(--info-color, #0288d1) 13%, transparent);
     border-color: color-mix(in srgb, var(--info-color, #0288d1) 44%, transparent);
+  }
+
+  .mv-chip.is-info ha-icon {
+    color: var(--mv-supply-color);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -707,14 +826,19 @@ export const MV_KPI_TILE_STYLES = css`
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
     gap: 3px;
     min-width: 0;
+    margin: 0;
     padding: 8px 10px;
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-kpi-bg, var(--mv-surface-subtle));
     color: var(--primary-text-color);
     font-family: inherit;
+    font-size: var(--mv-font-xs);
+    line-height: 1.25;
     text-align: start;
     transition: background-color 0.15s ease, border-color 0.15s ease;
   }

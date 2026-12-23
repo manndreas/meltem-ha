@@ -1,5 +1,13 @@
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
+import type { BrowserCommand } from "vitest/node";
+
+const setReducedMotion: BrowserCommand<[mode: "reduce" | "no-preference" | null]> = async (
+  ctx,
+  mode,
+) => {
+  await ctx.page.emulateMedia({ reducedMotion: mode });
+};
 
 export default defineConfig({
   optimizeDeps: {
@@ -11,6 +19,9 @@ export default defineConfig({
       enabled: true,
       headless: true,
       provider: playwright(),
+      commands: {
+        setReducedMotion,
+      },
       instances: [{ browser: "chromium" }],
     },
   },

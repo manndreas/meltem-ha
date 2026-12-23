@@ -610,7 +610,7 @@ export class MeltemCrossVentilationCard extends LitElement {
 
     return html`
       <div
-        class="mv-alert-stack mv-cv-system-alerts ${isEmpty ? "is-empty" : ""}"
+        class="mv-alert-stack ${isEmpty ? "is-empty" : ""}"
         role="alert"
       >
         ${
@@ -768,7 +768,11 @@ export class MeltemCrossVentilationCard extends LitElement {
             ${
               sliderSoftMax !== null
                 ? html`
-                    <span class="mv-cv-limit-pill ${limitExceeded ? "is-exceeded" : ""}">
+                    <span
+                      class="mv-chip is-compact mv-cv-limit-pill ${
+                        limitExceeded ? "is-warn is-exceeded" : ""
+                      }"
+                    >
                       ${labels.slider_limit_hint.replaceAll("{max}", String(sliderSoftMax))}
                     </span>
                   `
@@ -880,7 +884,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                     ${plan.supplyAssignments.map(
                       (entry) => html`
                         <span
-                          class="mv-cv-flow-pill is-supply ${
+                          class="mv-chip mv-cv-flow-pill is-supply ${
                             entry.exceedsMax ? "is-overloaded" : ""
                           }"
                         >
@@ -907,7 +911,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                     ${plan.extractAssignments.map(
                       (entry) => html`
                         <span
-                          class="mv-cv-flow-pill is-extract ${
+                          class="mv-chip mv-cv-flow-pill is-extract ${
                             entry.exceedsMax ? "is-overloaded" : ""
                           }"
                         >

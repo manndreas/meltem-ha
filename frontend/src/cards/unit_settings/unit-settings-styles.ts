@@ -14,9 +14,15 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-unit-name {
-    font-size: var(--mv-font-s);
-    font-weight: 500;
     color: var(--secondary-text-color);
+    max-width: 160px;
+  }
+
+  .us-mode-hint-text {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    line-height: var(--mv-lh-normal);
+    color: var(--primary-text-color);
     overflow-wrap: anywhere;
   }
 
@@ -250,10 +256,10 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-num-wrap {
     position: relative;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 3px;
     flex: 1 1 auto;
     min-width: 0;
     height: 30px;
@@ -262,6 +268,15 @@ export const UNIT_SETTINGS_STYLES = css`
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-card);
     cursor: text;
+  }
+
+  .us-num-inner {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 3px;
+    max-width: 100%;
+    min-width: 0;
   }
 
   .us-num-wrap:focus-within {
@@ -280,7 +295,8 @@ export const UNIT_SETTINGS_STYLES = css`
     max-width: 100%;
     min-width: 2.2ch;
     flex: 0 1 auto;
-    height: 100%;
+    height: auto;
+    margin: 0;
     padding: 0;
     border: none;
     background: transparent;
@@ -288,6 +304,7 @@ export const UNIT_SETTINGS_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-s);
     font-weight: 700;
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
     text-align: end;
     -moz-appearance: textfield;
@@ -304,6 +321,7 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-num-unit {
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 1.2;
     color: var(--secondary-text-color);
     flex-shrink: 0;
     user-select: none;
@@ -353,7 +371,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-write-tag.is-warn {
-    color: var(--warning-color, #ed6c02);
+    color: var(--mv-warn-accent);
   }
 
   .us-write-tag.is-error {
@@ -377,7 +395,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-write-tip.is-warn ha-icon {
-    color: var(--warning-color, #ed6c02);
+    color: var(--mv-warn-accent);
   }
 
   .us-write-tip.is-error ha-icon {

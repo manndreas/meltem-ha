@@ -5,13 +5,31 @@
  * mobile baseline, and Light/Dark theme rendering.
  */
 
+import { html, LitElement } from "lit";
 import { expect, test } from "vitest";
-import { userEvent } from "vitest/browser";
+import { commands, userEvent } from "vitest/browser";
 
 import "../../src/components/airflow_slider.ts";
 import "../../src/components/tooltip.ts";
 import type { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
 import type { MeltemTooltip } from "../../src/components/tooltip.ts";
+import { defineElementOnce } from "../../src/registry.ts";
+import { MV_SELECT_STYLES, MV_TOKENS } from "../../src/styles/tokens.ts";
+
+class MvBrowserSelectFixture extends LitElement {
+  static override styles = [MV_TOKENS, MV_SELECT_STYLES];
+
+  protected override render() {
+    return html`
+      <select class="mv-select" aria-label="Unit">
+        <option value="slave_2">Living room</option>
+        <option value="slave_3">Bedroom</option>
+      </select>
+    `;
+  }
+}
+
+defineElementOnce("mv-browser-select-fixture", MvBrowserSelectFixture);
 
 async function nextFrame(el?: { updateComplete?: Promise<boolean> } | null): Promise<void> {
   if (el?.updateComplete) {
@@ -167,4 +185,79 @@ test("mv-tooltip dismisses pinned popover when tabbing away in Chromium", async 
   expect(bubble.classList.contains("is-open")).toBe(false);
 
   host.remove();
+});
+
+test("mv-select mirrors chevron in RTL and shows keyboard :focus-visible ring", async () => {
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "width: 320px; padding: 12px; box-sizing: border-box;";
+  const beforeBtn = document.createElement("button");
+  beforeBtn.textContent = "Before";
+  const fixture = document.createElement("mv-browser-select-fixture") as MvBrowserSelectFixture;
+  wrap.append(beforeBtn, fixture);
+  document.body.appendChild(wrap);
+  await nextFrame(fixture);
+
+  const select = fixture.shadowRoot?.querySelector<HTMLSelectElement>("select.mv-select");
+  expect(select).not.toBeNull();
+  if (!select) return;
+
+  // LTR places the dropdown chevron at `right 11px center`.
+  const ltrBgPosX = getComputedStyle(select).backgroundPositionX;
+  expect(ltrBgPosX).not.toBe("11px");
+
+  // RTL flips the dropdown chevron to `left 11px center`.
+  wrap.dir = "rtl";
+  await nextFrame(fixture);
+  expect(getComputedStyle(select).backgroundPositionX).toBe("11px");
+  expect(wrap.scrollWidth).toBeLessThanOrEqual(wrap.clientWidth + 1);
+
+  // Keyboard Tab focus shows a visible focus ring via MV_TOKENS `:focus-visible`.
+  beforeBtn.focus();
+  await userEvent.tab();
+  const focusStyle = getComputedStyle(select);
+  expect(focusStyle.outlineStyle).not.toBe("none");
+  expect(Number.parseFloat(focusStyle.outlineWidth)).toBeGreaterThanOrEqual(2);
+
+  wrap.remove();
+});
+
+test("prefers-reduced-motion: reduce disables animations and transitions on shared components", async () => {
+  await commands.setReducedMotion("reduce");
+  try {
+    expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(true);
+
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "width: 360px; padding: 12px;";
+    const slider = document.createElement("mv-airflow-slider") as MeltemAirflowSlider;
+    slider.value = 50;
+    slider.pending = true;
+    const tip = document.createElement("mv-tooltip") as MeltemTooltip;
+    tip.label = "Info";
+    tip.text = "Reduced motion test";
+    const selectFixture = document.createElement(
+      "mv-browser-select-fixture",
+    ) as MvBrowserSelectFixture;
+    wrap.append(slider, tip, selectFixture);
+    document.body.appendChild(wrap);
+    await nextFrame(slider);
+    await nextFrame(tip);
+    await nextFrame(selectFixture);
+
+    const fill = slider.shadowRoot?.querySelector<HTMLElement>(".mv-fill");
+    const bubble = tip.shadowRoot?.querySelector<HTMLElement>("[role='tooltip']");
+    const select = selectFixture.shadowRoot?.querySelector<HTMLSelectElement>("select.mv-select");
+    expect(fill).not.toBeNull();
+    expect(bubble).not.toBeNull();
+    expect(select).not.toBeNull();
+    if (fill && bubble && select) {
+      expect(getComputedStyle(fill).animationName).toBe("none");
+      expect(getComputedStyle(fill).transitionDuration).toBe("0s");
+      expect(getComputedStyle(bubble).transitionDuration).toBe("0s");
+      expect(getComputedStyle(select).transitionDuration).toBe("0s");
+    }
+
+    wrap.remove();
+  } finally {
+    await commands.setReducedMotion("no-preference");
+  }
 });

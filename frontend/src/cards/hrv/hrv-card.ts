@@ -746,7 +746,9 @@ export class MeltemHeatRecoveryCard extends LitElement {
                     <span>${labels.title}</span>
                     ${
                       showUnitBadge && data.name
-                        ? html`<span class="mv-hrv-unit-pill">${data.name}</span>`
+                        ? html`<span class="mv-chip is-compact mv-hrv-unit-pill"
+                            ><span class="mv-chip-truncate">${data.name}</span></span
+                          >`
                         : nothing
                     }
                     <mv-tooltip .text=${hrvTip} .label=${labels.core_label}></mv-tooltip>

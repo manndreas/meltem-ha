@@ -540,7 +540,7 @@ export class MeltemRoomCard extends LitElement {
           }
           ${
             showProfileBadge
-              ? html`<span class="mv-room-profile">${data.profile_label}</span>`
+              ? html`<span class="mv-chip is-compact mv-room-profile">${data.profile_label}</span>`
               : nothing
           }
         </div>

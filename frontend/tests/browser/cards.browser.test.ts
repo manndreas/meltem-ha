@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 
 import { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
@@ -342,15 +342,17 @@ describe("Meltem custom cards in real Chromium", () => {
     document.body.innerHTML = "";
   });
 
-  it("meltem-room-card renders full, compact, split, unavailable, and drag preview cleanly across viewports", async () => {
+  it("meltem-room-card renders full, compact, split, unavailable, RTL, tooltip, and drag preview cleanly across viewports", async () => {
     const scenarios: Array<{
       width: number;
       dark: boolean;
+      rtl?: boolean;
       layout: "full" | "compact";
       payload: RoomOverviewPayload;
     }> = [
       { width: 360, dark: false, layout: "full", payload: SAMPLE_ROOM },
       { width: 360, dark: true, layout: "full", payload: SAMPLE_ROOM },
+      { width: 360, dark: false, rtl: true, layout: "full", payload: SAMPLE_ROOM },
       {
         width: 360,
         dark: false,
@@ -376,9 +378,23 @@ describe("Meltem custom cards in real Chromium", () => {
           level_source: "measured",
         },
       },
+      { width: 480, dark: false, layout: "full", payload: SAMPLE_ROOM },
       {
         width: 560,
         dark: false,
+        layout: "full",
+        payload: {
+          ...SAMPLE_ROOM,
+          airflow_linked: false,
+          supply_level: 65,
+          extract_level: 35,
+          level_source: "measured",
+        },
+      },
+      {
+        width: 560,
+        dark: false,
+        rtl: true,
         layout: "full",
         payload: {
           ...SAMPLE_ROOM,
@@ -397,6 +413,7 @@ describe("Meltem custom cards in real Chromium", () => {
       const wrap = document.createElement("div");
       wrap.style.width = `${sc.width - 16}px`;
       wrap.style.margin = "8px";
+      if (sc.rtl) wrap.dir = "rtl";
       const card = document.createElement("mv-browser-room-card") as MeltemRoomCard;
       card.setConfig({ unit: "slave_2", layout: sc.layout, navigation_path: "room-slave-2" });
       card.hass = {
@@ -416,7 +433,7 @@ describe("Meltem custom cards in real Chromium", () => {
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
 
       // RM-14: Previewing a slider drag in sensor-controlled mode must NOT shift slider vertically (0 px CLS).
-      if (sc.width === 360 && !sc.dark && sc.layout === "full" && sc.payload.available) {
+      if (sc.width === 360 && !sc.dark && !sc.rtl && sc.layout === "full" && sc.payload.available) {
         const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement | null;
         expect(slider).not.toBeNull();
         if (slider) {
@@ -428,7 +445,28 @@ describe("Meltem custom cards in real Chromium", () => {
           slider.dispatchEvent(new CustomEvent("airflow-cancel"));
           await card.updateComplete;
         }
-        // RM-13: Clickable metric items meet >= 24px WCAG 2.5.8 target height.
+        // Open inline <mv-tooltip> at 360px and verify zero horizontal overflow.
+        const tipBtn = card.shadowRoot
+          ?.querySelector("mv-tooltip")
+          ?.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn");
+        if (tipBtn) {
+          tipBtn.click();
+          await card.updateComplete;
+          expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+          tipBtn.click();
+          await card.updateComplete;
+        }
+        // RM-13: Clickable metric items meet >= 24px WCAG 2.5.8 target height and align flush-left with slider.
+        const firstMetricIcon = card.shadowRoot?.querySelector<HTMLElement>(
+          ".mv-metrics-grid .mv-metric-item ha-icon",
+        );
+        if (slider && firstMetricIcon) {
+          expect(
+            Math.abs(
+              firstMetricIcon.getBoundingClientRect().left - slider.getBoundingClientRect().left,
+            ),
+          ).toBeLessThanOrEqual(2);
+        }
         for (const btn of Array.from(
           card.shadowRoot?.querySelectorAll<HTMLElement>("button.mv-metric-item") ?? [],
         )) {
@@ -440,13 +478,14 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-house-control-card renders without overflow at 360px & 680px (incl. confirm, custom slider, incomplete tooltip, and RTL)", async () => {
+  it("meltem-house-control-card renders without overflow at 360px, 680px & 1280px (incl. confirm, custom slider, incomplete tooltip, Escape, and RTL)", async () => {
     const callService = vi.fn(async () => {});
     for (const [width, dark, rtl] of [
       [360, false, false],
       [360, true, false],
       [360, false, true],
       [680, false, false],
+      [1280, false, false],
     ] as const) {
       await page.viewport(width, 900);
       applyTheme(dark);
@@ -483,28 +522,44 @@ describe("Meltem custom cards in real Chromium", () => {
         expect(cvLink.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
       }
 
-      // HS-11: Balance track center tick stays centered in both LTR and RTL
+      // HS-11: Balance track center tick & active fill stay cleanly bounded in both LTR and RTL
       const track = card.shadowRoot?.querySelector(".mv-balance-track") as HTMLElement | null;
       const center = card.shadowRoot?.querySelector(".mv-balance-center") as HTMLElement | null;
+      const fill = card.shadowRoot?.querySelector(".mv-balance-fill") as HTMLElement | null;
       if (track && center) {
         const trackRect = track.getBoundingClientRect();
         const centerRect = center.getBoundingClientRect();
         const trackMid = trackRect.left + trackRect.width / 2;
         const centerMid = centerRect.left + centerRect.width / 2;
         expect(Math.abs(centerMid - trackMid)).toBeLessThanOrEqual(1.5);
+        if (fill) {
+          const fillRect = fill.getBoundingClientRect();
+          expect(fillRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
+          expect(fillRect.right).toBeLessThanOrEqual(trackRect.right + 1);
+        }
       }
 
-      // Expand All Off inline confirm bar and verify zero overflow
+      // Expand All Off inline confirm bar, verify zero overflow, and dismiss via Escape
       const allOffBtn = card.shadowRoot?.querySelector(".mv-preset-off") as HTMLButtonElement;
       allOffBtn.click();
       await card.updateComplete;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-confirm-bar");
+      expect(confirmBar).not.toBeNull();
+      confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
 
-      // Expand Custom slider panel and verify zero overflow
+      // Expand Custom slider panel, verify zero overflow, and dismiss via Escape
       const customBtn = card.shadowRoot?.querySelector(".mv-preset-custom") as HTMLButtonElement;
       customBtn.click();
       await card.updateComplete;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      const customPanel = card.shadowRoot?.querySelector<HTMLElement>(".mv-custom-panel");
+      expect(customPanel).not.toBeNull();
+      customPanel?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
 
       wrap.remove();
     }
@@ -544,11 +599,12 @@ describe("Meltem custom cards in real Chromium", () => {
     wrap.remove();
   });
 
-  it("meltem-cross-ventilation-card renders without overflow at 360px, 760px & 1280px in Light, Dark, and RTL with valid switch bounds & focus ring", async () => {
+  it("meltem-cross-ventilation-card renders without overflow at 360px, 480px, 760px & 1280px in Light, Dark, and RTL with valid switch bounds & focus ring", async () => {
     for (const [width, dark, rtl] of [
       [360, false, false],
       [360, true, false],
       [360, false, true],
+      [480, false, false],
       [760, false, false],
       [1280, false, false],
     ] as const) {
@@ -815,11 +871,26 @@ describe("Meltem custom cards in real Chromium", () => {
       }
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // Open HRV efficiency & dehumidification <mv-tooltip> popovers at 360px and verify zero overflow.
+      if (sc.width === 360 && !sc.dark && !sc.rtl) {
+        const tooltips = Array.from(card.shadowRoot?.querySelectorAll("mv-tooltip") ?? []);
+        expect(tooltips.length).toBeGreaterThanOrEqual(2);
+        for (const tip of tooltips) {
+          const btn = tip.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn");
+          btn?.click();
+          await card.updateComplete;
+          expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+          btn?.click();
+          await card.updateComplete;
+        }
+      }
+
       wrap.remove();
     }
   });
 
-  it("meltem-climate-chart-card renders SVG trends without overflow at 360px & 760px (incl. scrubbing tooltip bounds, touch pin, 7d German X-axis, zero-CLS tab switch, legend tooltip, and house scope)", async () => {
+  it("meltem-climate-chart-card renders SVG trends without overflow at 360px, 760px & 1280px (incl. RTL select chevron, scrubbing tooltip bounds, touch pin, 7d German X-axis, zero-CLS tab switch, legend tooltip, and house scope)", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const sampleChartMeta: ClimateHistoryMetaPayload = {
       found: true,
@@ -881,10 +952,12 @@ describe("Meltem custom cards in real Chromium", () => {
       ],
     };
 
-    for (const [width, dark] of [
-      [360, false],
-      [360, true],
-      [760, false],
+    for (const [width, dark, rtl] of [
+      [360, false, false],
+      [360, true, false],
+      [360, false, true],
+      [760, false, false],
+      [1280, false, false],
     ] as const) {
       await page.viewport(width, 960);
       applyTheme(dark);
@@ -895,6 +968,7 @@ describe("Meltem custom cards in real Chromium", () => {
       const wrap = document.createElement("div");
       wrap.style.width = `${width - 16}px`;
       wrap.style.margin = "8px";
+      if (rtl) wrap.dir = "rtl";
       const card = document.createElement(
         "mv-browser-climate-chart-card",
       ) as MeltemClimateChartCard;
@@ -955,6 +1029,19 @@ describe("Meltem custom cards in real Chromium", () => {
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
 
+      // Verify unit selector `.mv-select` chevron flips to inline-end (left) in RTL.
+      const unitSelect = card.shadowRoot?.querySelector<HTMLSelectElement>(
+        "select.mv-select.mc-unit-select",
+      );
+      expect(unitSelect).not.toBeNull();
+      if (unitSelect) {
+        if (rtl) {
+          expect(getComputedStyle(unitSelect).backgroundPositionX).toBe("11px");
+        } else {
+          expect(getComputedStyle(unitSelect).backgroundPositionX).not.toBe("11px");
+        }
+      }
+
       // CC-4: Scrubbing tooltip at left, mid-left, mid-right, and right must stay strictly inside .mc-plot-wrap with zero card overflow.
       const plotWrap = card.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
       const plotRect = plotWrap.getBoundingClientRect();
@@ -997,7 +1084,7 @@ describe("Meltem custom cards in real Chromium", () => {
       expect(card.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
 
       // CC-14 & CC-15: Open legend tooltip at 360px -> contextual aria-label and zero horizontal overflow.
-      if (width === 360 && !dark) {
+      if (width === 360 && !dark && !rtl) {
         const tipEl = card.shadowRoot?.querySelector(".mc-legend mv-tooltip");
         const tipBtn = tipEl?.shadowRoot?.querySelector("button") as HTMLButtonElement | null;
         expect(tipBtn?.getAttribute("aria-label")).not.toBe("Info");
@@ -1233,20 +1320,23 @@ describe("Meltem custom cards in real Chromium", () => {
       entities: {},
     };
 
-    for (const [width, dark] of [
-      [360, false],
-      [360, true],
-      [480, false],
-      [760, false],
-      [840, false],
-      [1000, false],
-      [1280, false],
+    for (const [width, dark, rtl] of [
+      [360, false, false],
+      [360, true, false],
+      [360, false, true],
+      [480, false, false],
+      [760, false, false],
+      [840, false, false],
+      [840, false, true],
+      [1000, false, false],
+      [1280, false, false],
     ] as const) {
       await page.viewport(width, 960);
       applyTheme(dark);
       const wrap = document.createElement("div");
       wrap.style.width = `${width - 16}px`;
       wrap.style.margin = "8px";
+      if (rtl) wrap.dir = "rtl";
       const card = document.createElement(
         "mv-browser-unit-settings-card",
       ) as MeltemUnitSettingsCard;
@@ -1301,7 +1391,13 @@ describe("Meltem custom cards in real Chromium", () => {
         }
       }
 
-      // Keyboard Tab focus onto number input must show a visible focus ring on .us-num-wrap (US-7).
+      // Keyboard Tab focus onto number input must show a visible focus ring on .us-num-wrap (US-7),
+      // and .us-num-inner aligns value + unit on the same typographic baseline.
+      const numInner = card.shadowRoot?.querySelector<HTMLElement>(".us-num-inner");
+      expect(numInner).not.toBeNull();
+      if (numInner) {
+        expect(getComputedStyle(numInner).alignItems).toBe("baseline");
+      }
       if (width === 760 && !dark) {
         const firstMinus = card.shadowRoot?.querySelector<HTMLButtonElement>(".us-step-btn");
         const firstWrap = card.shadowRoot?.querySelector<HTMLElement>(".us-num-wrap");
@@ -1492,6 +1588,7 @@ describe("Meltem custom cards in real Chromium", () => {
       [360, false],
       [360, true],
       [760, false],
+      [872, false],
       [880, false],
       [1280, false],
     ] as const) {
@@ -1530,8 +1627,8 @@ describe("Meltem custom cards in real Chromium", () => {
       expect(haCard.classList.contains("tone-amber")).toBe(true);
       expect(getComputedStyle(haCard, "::before").display).toBe("block");
 
-      // MT-6: At 880px (ha-card content-box ~832px >= 820px -> 2-col split), each column is < 440px so nested grids stay uncrushed.
-      if (width === 880) {
+      // MT-6: Right above the 820px content-box threshold (872px -> ~824px & 880px -> ~832px -> 2-col split), each column is < 440px so nested grids stay uncrushed.
+      if (width === 872 || width === 880) {
         const hmWrap = card.shadowRoot?.querySelector(".hm-wrap") as HTMLElement;
         expect(getComputedStyle(hmWrap).display).toBe("grid");
         const kpiGrid = card.shadowRoot?.querySelector(".hm-kpi-grid") as HTMLElement;
@@ -1547,7 +1644,8 @@ describe("Meltem custom cards in real Chromium", () => {
         }
       }
 
-      // At 1280px, each split column exceeds 440px so nested KPI/group/cumulative grids expand to 4/2/3 cols.
+      // At 1280px, each split column exceeds 440px so nested KPI/group/cumulative grids expand to 4/2/3 cols,
+      // all 4 Gateway KPI values (<button> + <div>) share the exact same horizontal baseline, and sibling chips match height.
       if (width === 1280) {
         const kpiGrid = card.shadowRoot?.querySelector(".hm-kpi-grid") as HTMLElement;
         const groupGrid = card.shadowRoot?.querySelector(".hm-group-grid") as HTMLElement;
@@ -1555,6 +1653,59 @@ describe("Meltem custom cards in real Chromium", () => {
         expect(getComputedStyle(kpiGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(4);
         expect(getComputedStyle(groupGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
         expect(getComputedStyle(cumGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(3);
+
+        const gwKpiVals = Array.from(kpiGrid.querySelectorAll<HTMLElement>(".mv-kpi-val"));
+        expect(gwKpiVals).toHaveLength(4);
+        const firstValTop = gwKpiVals[0].getBoundingClientRect().top;
+        for (const valEl of gwKpiVals.slice(1)) {
+          expect(Math.abs(valEl.getBoundingClientRect().top - firstValTop)).toBeLessThanOrEqual(
+            0.75,
+          );
+        }
+
+        const gwHeadChips = Array.from(
+          card.shadowRoot?.querySelectorAll<HTMLElement>(".hm-gateway-head-badges .mv-chip") ?? [],
+        );
+        expect(gwHeadChips).toHaveLength(2);
+        expect(
+          Math.abs(
+            gwHeadChips[0].getBoundingClientRect().height -
+              gwHeadChips[1].getBoundingClientRect().height,
+          ),
+        ).toBeLessThanOrEqual(0.75);
+
+        // Optical vertical padding on pills (+0.5px top / -0.5px bottom counters Roboto's descender bias).
+        const firstFilterChip = card.shadowRoot?.querySelector<HTMLElement>(".hm-filter-status");
+        expect(firstFilterChip).not.toBeNull();
+        if (firstFilterChip) {
+          const chipStyle = getComputedStyle(firstFilterChip);
+          expect(
+            Number.parseFloat(chipStyle.paddingTop) - Number.parseFloat(chipStyle.paddingBottom),
+          ).toBeCloseTo(1, 1);
+        }
+
+        // Filter row: room name + profile sit on one baseline inside a vertically centered button aligned with chevron & right chip.
+        const filterTop = card.shadowRoot?.querySelector<HTMLElement>(".hm-filter-top");
+        const nameBtn = filterTop?.querySelector<HTMLElement>(".hm-filter-name-btn");
+        const nameText = nameBtn?.querySelector<HTMLElement>(".hm-filter-name-text");
+        const drillIcon = nameBtn?.querySelector<HTMLElement>(".mv-drill-icon");
+        const statusChip = filterTop?.querySelector<HTMLElement>(".hm-filter-status");
+        expect(nameBtn).not.toBeNull();
+        expect(nameText).not.toBeNull();
+        expect(drillIcon).not.toBeNull();
+        expect(statusChip).not.toBeNull();
+        if (nameBtn && nameText && drillIcon && statusChip) {
+          expect(getComputedStyle(nameBtn).alignItems).toBe("center");
+          expect(getComputedStyle(nameText).alignItems).toBe("baseline");
+          const textRect = nameText.getBoundingClientRect();
+          const iconRect = drillIcon.getBoundingClientRect();
+          const chipRect = statusChip.getBoundingClientRect();
+          const textMid = textRect.top + textRect.height / 2;
+          const iconMid = iconRect.top + iconRect.height / 2;
+          const chipMid = chipRect.top + chipRect.height / 2;
+          expect(Math.abs(textMid - iconMid)).toBeLessThanOrEqual(1.5);
+          expect(Math.abs(textMid - chipMid)).toBeLessThanOrEqual(1.5);
+        }
       }
 
       // MT-10, MT-11 & MT-16: Interactive controls meet >= 24px WCAG 2.5.8 target floor, German grouping renders, and unbacked chips are <span>.
@@ -1609,6 +1760,13 @@ describe("Meltem custom cards in real Chromium", () => {
       await card.updateComplete;
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      const rtlDrillIcon = card.shadowRoot?.querySelector<HTMLElement>(
+        '.hm-filter-name-btn .mv-drill-icon[icon="mdi:chevron-right"]',
+      );
+      expect(rtlDrillIcon).not.toBeNull();
+      if (rtlDrillIcon) {
+        expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+      }
       wrap.remove();
     }
 
@@ -1647,6 +1805,67 @@ describe("Meltem custom cards in real Chromium", () => {
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();
+    }
+  });
+
+  it("cards respect prefers-reduced-motion: reduce in real Chromium", async () => {
+    await commands.setReducedMotion("reduce");
+    try {
+      expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(true);
+      await page.viewport(760, 900);
+      applyTheme(false);
+
+      // 1. Heat recovery schematic stops continuous SVG airstream flow animations.
+      const hrvWrap = document.createElement("div");
+      hrvWrap.style.width = "744px";
+      const hrvCard = document.createElement("mv-browser-hrv-card") as MeltemHeatRecoveryCard;
+      hrvCard.setConfig({ unit: "slave_2", show_header: true });
+      hrvCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => SAMPLE_ROOM) as unknown as HomeAssistant["callWS"],
+      };
+      hrvWrap.appendChild(hrvCard);
+      document.body.appendChild(hrvWrap);
+
+      await vi.waitFor(() => {
+        expect(hrvCard.shadowRoot?.querySelector(".mv-hrv-stream-flow")).not.toBeNull();
+      });
+      await hrvCard.updateComplete;
+      for (const pathEl of Array.from(
+        hrvCard.shadowRoot?.querySelectorAll<SVGElement>(".mv-hrv-stream-flow") ?? [],
+      )) {
+        expect(getComputedStyle(pathEl).animationName).toBe("none");
+      }
+      hrvWrap.remove();
+
+      // 2. Loading skeleton & card transitions disable animations/transitions under reduced motion.
+      const roomWrap = document.createElement("div");
+      roomWrap.style.width = "344px";
+      const roomCard = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+      roomCard.setConfig({ unit: "slave_2", show_header: true });
+      roomCard.hass = {
+        language: "de",
+        callWS: vi.fn(
+          () =>
+            new Promise<RoomOverviewPayload>(() => {
+              // Keep card in loading skeleton state to verify skeleton animation stops.
+            }),
+        ) as unknown as HomeAssistant["callWS"],
+      };
+      roomWrap.appendChild(roomCard);
+      document.body.appendChild(roomWrap);
+
+      await vi.waitFor(() => {
+        expect(roomCard.shadowRoot?.querySelector(".mv-skel-box")).not.toBeNull();
+      });
+      const skelBox = roomCard.shadowRoot?.querySelector<HTMLElement>(".mv-skel-box");
+      expect(skelBox).not.toBeNull();
+      if (skelBox) {
+        expect(getComputedStyle(skelBox).animationName).toBe("none");
+      }
+      roomWrap.remove();
+    } finally {
+      await commands.setReducedMotion("no-preference");
     }
   });
 });

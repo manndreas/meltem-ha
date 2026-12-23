@@ -26,7 +26,6 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-    margin-inline-start: auto;
   }
 
   /* Keep status live regions mounted for screen readers while occupying 0px when empty. */
@@ -141,7 +140,7 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-unit-title-row {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     flex-wrap: wrap;
     gap: 6px;
     min-width: 0;
@@ -150,12 +149,14 @@ export const CROSS_VENT_CARD_STYLES = css`
   .mv-cv-unit-name {
     font-size: var(--mv-font-m);
     font-weight: 600;
+    line-height: 1.25;
     color: var(--primary-text-color);
     overflow-wrap: anywhere;
   }
 
   .mv-cv-unit-cap {
     font-size: var(--mv-font-xs);
+    line-height: 1.25;
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
   }
@@ -163,6 +164,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   .mv-cv-write-badge {
     display: inline-flex;
     align-items: center;
+    align-self: center;
     gap: 4px;
   }
 
@@ -231,20 +233,11 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-limit-pill {
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
     color: var(--secondary-text-color);
-    padding: 2px 7px;
-    border-radius: var(--mv-radius-pill);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-divider);
   }
 
   .mv-cv-limit-pill.is-exceeded {
     color: var(--primary-text-color);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 55%, transparent);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent);
   }
 
   .mv-cv-slider-val {
@@ -277,7 +270,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     gap: 8px;
     min-height: 32px;
-    padding-block: 4px;
+    padding-block: 4.5px 3.5px;
     padding-inline: 6px 10px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-divider);
@@ -312,6 +305,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     border-radius: var(--mv-radius-pill);
     border: 1px solid color-mix(in srgb, var(--primary-text-color) 28%, transparent);
     background: color-mix(in srgb, var(--primary-text-color) 54%, var(--mv-surface-card));
+    transform: translateY(-0.5px);
     flex-shrink: 0;
     transition: background-color 0.16s ease, border-color 0.16s ease;
   }
@@ -391,17 +385,8 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-flow-pill {
-    display: inline-flex;
-    align-items: center;
     gap: 4px;
-    max-width: 100%;
     overflow-wrap: anywhere;
-    padding: 3px 8px;
-    border-radius: var(--mv-radius-pill);
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    color: var(--primary-text-color);
-    border: 1px solid var(--mv-divider);
     background: var(--mv-surface-card);
   }
 

@@ -228,7 +228,8 @@ export class MeltemAirflowSlider extends LitElement {
       }
 
       @media (prefers-reduced-motion: reduce) {
-        .mv-fill {
+        .mv-fill,
+        .mv-track-shell.is-pending .mv-fill {
           transition: none;
           animation: none;
         }

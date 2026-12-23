@@ -52,7 +52,10 @@ The dashboard adapts automatically to your configured units and profiles:
 ## Built-in custom cards
 
 The integration registers native-`m³/h` Lovelace cards in the Home Assistant
-Card Picker (`+ Add card`):
+Card Picker (`+ Add card`). Unit-scoped cards accept either `unit` (unit key or
+device name) or `entity` (any entity belonging to that Meltem unit), and every
+card accepts an optional `language: en | de` override (defaulting to your
+active Home Assistant language):
 
 ### `custom:meltem-room-card`
 
@@ -64,11 +67,12 @@ confirmation feedback, alerts, and clickable climate/air-quality chips.
 
 ```yaml
 type: custom:meltem-room-card
-unit: slave_2
+unit: slave_2 # or entity: fan.meltem_living_room_supply_air
 layout: full # or compact
 show_header: true
 show_profile_badge: true
 show_kpis: true # set false when paired beside meltem-heat-recovery-card
+navigation_path: room-slave-2 # optional link to a room detail subview
 ```
 
 ### `custom:meltem-house-control-card`
@@ -95,8 +99,9 @@ room_navigation_enabled: false # set true automatically on the Meltem sidebar da
 
 Visual studio for `meltem_ventilation.set_cross_ventilation`: assigns each unit
 to **Supply**, **Unchanged**, or **Extract** with live temperature/humidity/CO₂ and
-outdoor-temperature context, real-time frost-protection lockouts, a visual
-slider capacity limit and live airflow distribution preview matching backend
+outdoor-temperature context, gateway-offline and real-time frost-protection
+guards, per-unit Modbus write-confirmation status badges, a visual slider
+capacity limit and live airflow distribution preview matching backend
 balancing, capacity warnings with a one-tap max-value shortcut, an
 **Auto-balance total flow** switch, **Swap direction**, optional YAML scene
 presets, and one-tap return to balanced airflow. Automatically shown in the
@@ -146,15 +151,21 @@ whole house (`scope: room | house`):
   reference lines at the unit's configured sensor-control starting points
 - **HRV (`%`):** sensible heat recovery efficiency
 
-Includes peak-preserving downsampling, pointer/touch and keyboard scrubbing,
-Home Assistant `more-info` drill-down, and an optional unit switcher (`show_unit_selector: true`). Automatically appears in the **Climate & HRV** tab, beside the **Cross-ventilation** studio, and in every room detail subview.
+Includes peak-preserving downsampling, clean visual breaks across
+`unavailable`/`unknown` outages, Home Assistant display-unit adaptation,
+pointer/touch pinning and keyboard scrubbing, Home Assistant `more-info`
+drill-down, and an optional unit switcher (`show_unit_selector: true`).
+Automatically appears in the **Climate & HRV** tab, beside the
+**Cross-ventilation** studio, and in every room detail subview.
 
 ```yaml
 type: custom:meltem-climate-chart-card
+scope: room # room | house
 unit: slave_2
 default_metric: temp # airflow | temp | co2 | humidity | hrv
 default_range: 24h # 6h | 24h | 7d
 show_unit_selector: true
+show_profile_badge: true
 show_header: true
 ```
 
