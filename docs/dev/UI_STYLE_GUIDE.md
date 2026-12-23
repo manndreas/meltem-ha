@@ -50,13 +50,13 @@ is shared by two or more cards, promote it into
 | `--mv-font-xs` .. `--mv-font-l` | `MV_TOKENS` | HA-native type scale with a `>= 12px` readability floor |
 | `--mv-card-title-size` | `MV_TOKENS` | Card header title (`var(--ha-font-size-l, 1rem)`) |
 | `--mv-lh-tight` / `--mv-lh-normal` | `MV_TOKENS` | Condensed (`1.28`) for headings/pills, normal (`1.45`) for body copy |
-| `--mv-radius-s` / `-m` / `-l` / `-pill` | `MV_TOKENS` | Consistent radii (`6px`, `10px`, `12px`, `999px`) |
+| `--mv-radius-s` / `-m` / `-pill` | `MV_TOKENS` | Consistent radii (`6px`, `10px`, `999px`) |
 | `--mv-surface-card` / `--mv-surface-subtle` | `MV_TOKENS` | Card surface & softly blended chip/tile fill |
 | `--mv-divider` / `--mv-border-strong` | `MV_TOKENS` | Hairline separators & interactive control borders |
 | `--mv-hover-bg` / `--mv-focus-ring` | `MV_TOKENS` | Unified hover tint & accessible `:focus-visible` outline |
 | `--mv-warn-accent` | `MV_TOKENS` | WCAG 2.1 AA amber warning icon/accent (`64%` `--warning-color` mixed with `--primary-text-color`) |
 | `--mv-primary-accent` / `--mv-primary-ink` | `MV_TOKENS` | WCAG 2.1 AA primary accent for icons (`68%`) and hover/link text (`60%`) mixed toward `--primary-text-color` |
-| `MV_CARD_CHROME_STYLES` | `tokens.ts` | Standard `<ha-card>` shell, optional header bar (`.mv-card-header`), utilities (`.mv-tabular`, `.mv-stack`, `.mv-drill-icon`, `.mv-sr-only`, `.mv-card-footer`), pulsing skeleton, empty states, and error-with-retry box |
+| `MV_CARD_CHROME_STYLES` | `tokens.ts` | Standard `<ha-card>` shell, optional header bar (`.mv-card-header`), utilities (`.mv-stack`, `.mv-drill-icon`, `.mv-sr-only`, `.mv-card-footer`), pulsing skeleton, empty states, and error-with-retry box |
 | `MV_STATUS_TONE_STYLES` | `tokens.ts` | Shared `3px` start status accent strip (`ha-card::before`) and `.tone-*` accent variables (suppressed on `.tone-green` and `.is-chrome-state`) |
 | `MV_BUTTON_STYLES` | `tokens.ts` | HA-native buttons: `.mv-btn-primary` (single CTA), `.mv-btn-tonal`, `.mv-btn-secondary` (incl. `a.mv-btn-secondary`), `.mv-icon-btn` |
 | `MV_SEGMENTED_STYLES` | `tokens.ts` | Recessed segmented tab/filter track (`.mv-segmented` / `.mv-seg-btn`) for metric, range, and mode switchers |
@@ -143,7 +143,7 @@ Assistant Light Mode (`#ffffff` card, `#f0f0f0` subtle, `#ffa600` warning,
   semantics via a colored `<ha-icon>`, dot, `3px` start border, and `10–14%`
   `color-mix()` tint — never color primary values or labels with low-contrast
   accents (`--primary-color`, `--mv-supply-color`, `--mv-extract-color`,
-  `--mv-recovery-color`, `--mv-frost-color`, `--success-color`,
+  `--mv-recovery-color`, `--success-color`,
   `--warning-color`, `--error-color`) on light surfaces.
 - **Never use raw `--primary-color` (`#03a9f4`), `--warning-color` (`#ffa600`),
   or `--disabled-text-color` (`#bdbdbd`) on Light cards:**
@@ -262,9 +262,9 @@ Structure cards consistently from highest to lowest urgency:
   - Use shared cached formatters in
     [shared/format.ts](../../frontend/src/shared/format.ts): `formatDecimal()`,
     `formatSignedDecimal()` (typographic minus `−`, never `−0.0`),
-    `formatCompactDecimal()`, `formatInteger()`, `formatPercent()` (DIN 5008
-    `84,7 %` DE vs. `84.7%` EN), `formatAirflow()`, and cached
-    `formatDateTime()`.
+    `formatInteger()`, `formatPercent()` (DIN 5008
+    `84,7 %` with non-breaking space `\u00a0` in DE vs. `84.7%` EN),
+    `formatAirflow()`, and cached `formatDateTime()`.
   - Keep chip and legend labels concise (especially in German) so pills do not
     wrap awkwardly at `360px`; put detailed explanations into `<mv-tooltip>`.
 
@@ -526,5 +526,4 @@ Verify every new or redesigned card against this checklist before merging:
 | `--mv-exhaust-color` | `#78909c` | Exhaust air (`Fortluft`) |
 | `--mv-recovery-color` | `var(--success-color, #10b981)` | Heat recovery / optimal range |
 | `--mv-intensive-color` | `#ef6c00` | Intensive ventilation override |
-| `--mv-frost-color` | `#29b6f6` | Frost protection icon / border accent |
 | `--mv-co2-color` | `#8b5cf6` | CO₂ curve / air-quality series accent |

@@ -41,9 +41,6 @@ export interface WidgetDataOptions<T> {
   getWatchKey: () => string;
   retryCooldownMs?: number;
   onData?: (payload: T, receivedAtMs: number) => void;
-  onSubscribedHass?: () => void;
-  onFallbackHass?: (hass: HomeAssistant) => boolean;
-  onWatchChange?: () => void;
 }
 
 export class WidgetDataController<T> implements ReactiveController {
@@ -198,18 +195,11 @@ export class WidgetDataController<T> implements ReactiveController {
       return;
     }
     if (this._wsSub.isSubscribed) {
-      this._options.onSubscribedHass?.();
       return;
-    }
-    if (this._options.onFallbackHass) {
-      if (this._options.onFallbackHass(this._hass)) {
-        return;
-      }
     }
     const watchKey = this._options.getWatchKey();
     if (watchKey !== this._lastWatchKey) {
       this._lastWatchKey = watchKey;
-      this._options.onWatchChange?.();
       void this._wsSub.refresh();
     }
   }

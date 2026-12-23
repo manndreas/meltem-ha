@@ -24,7 +24,6 @@ from .const import (
 )
 from .models import EMPTY_ROOM_STATE, RefreshPlan, RoomConfig, RoomState
 
-FULL_REFRESH_PLAN = RefreshPlan()
 AIRFLOW_REFRESH_PLAN = RefreshPlan.only(refresh_airflow=True)
 CONTROL_SETTINGS_REFRESH_PLAN = RefreshPlan.only(refresh_control_settings=True)
 

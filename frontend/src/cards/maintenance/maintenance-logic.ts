@@ -204,14 +204,6 @@ export function summarizeFilters(
   return { due, soon, ok, unavailable, unknown, total: filters.length };
 }
 
-export function countDueFilters(filters: readonly MaintenanceFilterItemPayload[]): number {
-  return summarizeFilters(filters).due;
-}
-
-export function countSoonFilters(filters: readonly MaintenanceFilterItemPayload[]): number {
-  return summarizeFilters(filters).soon;
-}
-
 export function successRateTone(rate: number | null): BadgeTone {
   if (rate === null) return "muted";
   if (rate >= SUCCESS_RATE_OK_MIN) return "ok";
@@ -304,7 +296,7 @@ export function formatWriteKeyLabel(writeKey: string, lang: string): string {
     const rawKey = writeKey.slice("control_setting:".length);
     const labelKey = _CONTROL_SETTING_LABEL_MAP[rawKey];
     const friendly = labelKey ? tCard(MAINTENANCE_CARD_I18N, lang, labelKey) : rawKey;
-    return tCard(MAINTENANCE_CARD_I18N, lang, "write_control_setting", undefined, {
+    return tCard(MAINTENANCE_CARD_I18N, lang, "write_control_setting", {
       key: friendly,
     });
   }
@@ -312,7 +304,7 @@ export function formatWriteKeyLabel(writeKey: string, lang: string): string {
     const rawKey = writeKey.slice("external_input:".length);
     const labelKey = _EXTERNAL_INPUT_LABEL_MAP[rawKey];
     const friendly = labelKey ? tCard(UNIT_SETTINGS_CARD_I18N, lang, labelKey) : rawKey;
-    return tCard(MAINTENANCE_CARD_I18N, lang, "write_external_input", undefined, {
+    return tCard(MAINTENANCE_CARD_I18N, lang, "write_external_input", {
       key: friendly,
     });
   }
@@ -351,19 +343,19 @@ export function formatRelativeAge(iso: string | null, nowMs: number, lang: strin
   const diffSec = Math.max(0, Math.round((nowMs - parsed) / 1000));
   if (diffSec < 5) return tCard(MAINTENANCE_CARD_I18N, lang, "ago_just_now");
   if (diffSec < 60) {
-    return tCard(MAINTENANCE_CARD_I18N, lang, "ago_seconds", undefined, { value: diffSec });
+    return tCard(MAINTENANCE_CARD_I18N, lang, "ago_seconds", { value: diffSec });
   }
   if (diffSec < 3600) {
-    return tCard(MAINTENANCE_CARD_I18N, lang, "ago_minutes", undefined, {
+    return tCard(MAINTENANCE_CARD_I18N, lang, "ago_minutes", {
       value: Math.floor(diffSec / 60),
     });
   }
   if (diffSec < 86_400) {
-    return tCard(MAINTENANCE_CARD_I18N, lang, "ago_hours", undefined, {
+    return tCard(MAINTENANCE_CARD_I18N, lang, "ago_hours", {
       value: Math.floor(diffSec / 3600),
     });
   }
-  return tCard(MAINTENANCE_CARD_I18N, lang, "ago_days", undefined, {
+  return tCard(MAINTENANCE_CARD_I18N, lang, "ago_days", {
     value: Math.floor(diffSec / 86_400),
   });
 }
@@ -372,19 +364,19 @@ export function formatAgeSeconds(seconds: number | null, lang: string): string {
   if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return "—";
   const s = Math.round(seconds);
   if (s < 60) {
-    return tCard(MAINTENANCE_CARD_I18N, lang, "age_seconds", undefined, { value: s });
+    return tCard(MAINTENANCE_CARD_I18N, lang, "age_seconds", { value: s });
   }
   if (s < 3600) {
-    return tCard(MAINTENANCE_CARD_I18N, lang, "age_minutes", undefined, {
+    return tCard(MAINTENANCE_CARD_I18N, lang, "age_minutes", {
       value: Math.floor(s / 60),
     });
   }
   if (s < 86_400) {
-    return tCard(MAINTENANCE_CARD_I18N, lang, "age_hours", undefined, {
+    return tCard(MAINTENANCE_CARD_I18N, lang, "age_hours", {
       value: Math.floor(s / 3600),
     });
   }
-  return tCard(MAINTENANCE_CARD_I18N, lang, "age_days", undefined, {
+  return tCard(MAINTENANCE_CARD_I18N, lang, "age_days", {
     value: Math.floor(s / 86_400),
   });
 }

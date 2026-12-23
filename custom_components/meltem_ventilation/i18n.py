@@ -9,7 +9,6 @@ catalogs share one single source of truth.
 
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 from typing import Any, Final
@@ -77,52 +76,3 @@ def t(language: str | None, key: str, /, **params: Any) -> str:
     if not isinstance(value, str):
         raise KeyError(f"Missing i18n string key: {key}")
     return value.format(**params) if params else value
-
-
-def t_or(language: str | None, key: str, default: str, /, **params: Any) -> str:
-    """Return localized string for dotted ``key``, or ``default`` if key does not exist."""
-
-    value = _resolve_raw(language, key)
-    text = value if isinstance(value, str) else default
-    return text.format(**params) if params else text
-
-
-def _deep_merge_dicts(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
-    merged = copy.deepcopy(base)
-    for k, v in overlay.items():
-        if isinstance(v, dict) and isinstance(merged.get(k), dict):
-            merged[k] = _deep_merge_dicts(merged[k], v)
-        else:
-            merged[k] = copy.deepcopy(v)
-    return merged
-
-
-def t_section(language: str | None, key: str) -> dict[str, Any]:
-    """Return a defensive copy of a localized mapping section merged over English fallbacks."""
-
-    lang = normalize_language(language)
-    default_section = _resolve_in_locale(DEFAULT_LOCALE, key)
-    if lang == DEFAULT_LOCALE:
-        if not isinstance(default_section, dict):
-            raise KeyError(f"Missing i18n section key: {key}")
-        return copy.deepcopy(default_section)
-    local_section = _resolve_in_locale(lang, key)
-    if isinstance(default_section, dict) and isinstance(local_section, dict):
-        return _deep_merge_dicts(default_section, local_section)
-    if isinstance(local_section, dict):
-        return copy.deepcopy(local_section)
-    if isinstance(default_section, dict):
-        return copy.deepcopy(default_section)
-    raise KeyError(f"Missing i18n section key: {key}")
-
-
-def format_number(value: float, language: str | None, *, decimals: int | None = None) -> str:
-    """Format ``value`` with the locale decimal mark, dropping trailing ``.0`` when unfixed."""
-
-    if decimals is not None:
-        text = f"{value:.{decimals}f}"
-    else:
-        rounded = round(value, 1)
-        text = f"{int(rounded)}" if rounded.is_integer() else f"{rounded:.1f}"
-    sep = t(language, "format.decimal_sep")
-    return text.replace(".", sep) if sep != "." else text

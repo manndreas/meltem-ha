@@ -1051,7 +1051,7 @@ class TestReadOneJob:
 
         coordinator.data = state_map
         assert state_map["unit_1"].read_health_for("flow").consecutive_failures == 3
-        assert coordinator.read_group_stale("unit_1", "flow") is True
+        assert coordinator.data_health_attributes("unit_1")["flow"]["stale"] is True
         assert coordinator.read_group_available("unit_1", "flow") is False
 
     async def test_other_job_success_does_not_clear_airflow_failures(
@@ -1081,7 +1081,7 @@ class TestReadOneJob:
             "unit_1": RoomState(supply_air_flow=30).with_read_health("flow", expired)
         }
 
-        assert coordinator.read_group_stale("unit_1", "flow") is True
+        assert coordinator.data_health_attributes("unit_1")["flow"]["stale"] is True
         assert coordinator.read_group_available("unit_1", "flow") is False
 
     def test_airflow_health_metadata_does_not_count_as_room_data(self) -> None:

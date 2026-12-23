@@ -92,7 +92,6 @@ from .overlay import OptimisticOverlay
 from .polling import (
     AIRFLOW_REFRESH_PLAN,
     CONTROL_SETTINGS_REFRESH_PLAN,
-    IDLE_TICK_SECONDS,
     SILENT_ROOM_POLL_SECONDS,
     TRANSPORT_BACKOFF_AFTER_FAILURES,
     TRANSPORT_BACKOFF_MAX_SECONDS,
@@ -125,7 +124,6 @@ LOCAL_DIAGNOSTIC_REFRESH_INTERVAL = timedelta(seconds=10)
 CUMULATIVE_DIAGNOSTIC_REFRESH_INTERVAL = timedelta(seconds=60)
 
 __all__ = [
-    "IDLE_TICK_SECONDS",
     "MeltemDataUpdateCoordinator",
     "PRESET_OPTIMISTIC_SECONDS",
     "PollJob",
@@ -1014,16 +1012,6 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._backoff_seconds = seconds
         self._async_set_next_poll_delay(seconds)
 
-    async def async_set_level(self, room_key: str, level: int) -> None:
-        """Write a new target level for one room.
-
-        No confirmation poll is forced here: the fast airflow job picks up the
-        readback within a few seconds and an extra read only adds bus load.
-        """
-
-        async with self._gateway_lock:
-            await self._async_set_level_locked(room_key, level)
-
     async def _async_set_level_locked(self, room_key: str, level: int) -> None:
         """Write a balanced level while holding the gateway lock."""
 
@@ -1038,18 +1026,6 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             clear_overlays=("preset_mode", "intensive") if level == 0 else ("preset_mode",),
             extra_supersede=("intensive",) if level == 0 else (),
         )
-
-    async def async_set_unbalanced_levels(
-        self, room_key: str, supply_level: int, extract_level: int
-    ) -> None:
-        """Write separate supply and extract levels for one room.
-
-        No confirmation poll is forced here: the fast airflow job picks up the
-        readback within a few seconds and an extra read only adds bus load.
-        """
-
-        async with self._gateway_lock:
-            await self._async_set_unbalanced_levels_locked(room_key, supply_level, extract_level)
 
     async def async_set_airflow(self, room_key: str, supply_level: int, extract_level: int) -> None:
         """Write explicit supply and extract airflow targets in m³/h in one commit."""
@@ -1725,12 +1701,6 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         state = self.safe_data.get(room_key)
         return state is not None and read_health.group_available(state, group_key)
 
-    def read_group_stale(self, room_key: str, group_key: str) -> bool | None:
-        """Return whether a group's last successful read is stale."""
-
-        state = self.safe_data.get(room_key)
-        return None if state is None else read_health.group_stale(state, group_key)
-
     def data_health_stale(self, room_key: str) -> bool | None:
         """Return whether any read group or write confirmation is unhealthy."""
 
@@ -1785,15 +1755,6 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     def _record_write_issue(self, room_key: str, write_key: str, status: WriteStatus) -> None:
         if self.cumulative_diagnostics is not None:
             self.cumulative_diagnostics.record_write_issue(room_key, write_key, status)
-
-    async def _read_one_job(
-        self,
-        previous_states: dict[str, RoomState],
-        job: PollJob,
-    ) -> dict[str, RoomState]:
-        """Run one scheduled read job and merge the result into the state map."""
-
-        return (await self._async_execute_job(previous_states, job)).states
 
     async def _async_execute_job(
         self,

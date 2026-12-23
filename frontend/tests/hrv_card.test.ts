@@ -293,7 +293,7 @@ describe("hrv-logic pure helpers", () => {
     expect(ariaEn).toContain("87%");
     const ariaDe = buildSchematicAriaLabel(makeHrvRoomPayload(), HRV_CARD_I18N.de, "de");
     expect(ariaDe).toContain("4,5 °C");
-    expect(ariaDe).toContain("87 %");
+    expect(ariaDe).toContain("87\u00a0%");
     const ariaMissing = buildSchematicAriaLabel(
       makeHrvRoomPayload({
         outdoor_air_temperature: null,

@@ -435,7 +435,7 @@ class TestCoordinator:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(target_level=30)}
 
-        await coordinator.async_set_level("unit_1", 55)
+        await coordinator.async_set_airflow("unit_1", 55, 55)
 
         assert client.write_level_calls == [("unit_1", 55)]
         assert coordinator.data["unit_1"].target_level == 30
@@ -448,7 +448,7 @@ class TestCoordinator:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(target_level=30, extract_target_level=35)}
 
-        await coordinator.async_set_unbalanced_levels("unit_1", 40, 35)
+        await coordinator.async_set_airflow("unit_1", 40, 35)
 
         assert client.write_unbalanced_calls == [("unit_1", 40, 35)]
         assert client.read_calls == []

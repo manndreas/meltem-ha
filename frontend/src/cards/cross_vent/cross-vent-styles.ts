@@ -9,18 +9,6 @@
 import { css } from "lit";
 
 export const CROSS_VENT_CARD_STYLES = css`
-  .mv-sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
-  }
-
   .mv-cv-header-right {
     display: inline-flex;
     align-items: center;

@@ -2,9 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MeltemHouseControlCard } from "../src/cards/house/house-card.ts";
 import {
-  collectIntensiveEntityIds,
   collectIntensiveTargets,
-  collectPresetModeEntityIds,
   collectPresetModeTargets,
   computeActiveHousePreset,
   computeBalanceGauge,
@@ -17,7 +15,6 @@ import {
   hasAnyHouseIntensive,
   hasIntensiveCapableUnits,
   housePresetLabel,
-  isHouseIntensiveActive,
   isSensorControlledOperationMode,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
@@ -163,12 +160,12 @@ describe("house-logic pure helpers", () => {
         }),
       ),
     ).toBe(false);
-    expect(collectPresetModeEntityIds(base)).toEqual([
+    expect(collectPresetModeTargets(base).map((t) => t.entityId)).toEqual([
       "select.slave_2_preset_mode",
       "select.slave_3_preset_mode",
       "select.slave_4_preset_mode",
     ]);
-    expect(collectIntensiveEntityIds(base)).toEqual([
+    expect(collectIntensiveTargets(base, true).map((t) => t.entityId)).toEqual([
       "switch.slave_2_intensive",
       "switch.slave_3_intensive",
       "switch.slave_4_intensive",
@@ -187,7 +184,7 @@ describe("house-logic pure helpers", () => {
       { entityId: "select.slave_2_preset_mode", unitName: "Living" },
       { entityId: "select.slave_4_preset_mode", unitName: "Bath" },
     ]);
-    expect(collectIntensiveEntityIds(partialOutage)).toEqual([
+    expect(collectIntensiveTargets(partialOutage, true).map((t) => t.entityId)).toEqual([
       "switch.slave_2_intensive",
       "switch.slave_4_intensive",
     ]);
@@ -217,7 +214,6 @@ describe("house-logic pure helpers", () => {
     ).toBeNull();
 
     // Intensive states: none, partial (1 of 3), partial (2 online active + 1 offline), all.
-    expect(isHouseIntensiveActive(base)).toBe(false);
     expect(hasAnyHouseIntensive(base)).toBe(false);
     expect(computeHouseIntensiveState(base)).toMatchObject({
       state: "none",
@@ -233,7 +229,6 @@ describe("house-logic pure helpers", () => {
       ],
     });
     expect(hasAnyHouseIntensive(partialIntensive)).toBe(true);
-    expect(isHouseIntensiveActive(partialIntensive)).toBe(false);
     expect(computeHouseIntensiveState(partialIntensive)).toMatchObject({
       state: "partial",
       activeCount: 1,
@@ -273,7 +268,7 @@ describe("house-logic pure helpers", () => {
         makeHouseUnit({ key: "slave_3", name: "Bath", intensive_active: true }),
       ],
     });
-    expect(isHouseIntensiveActive(allIntensive)).toBe(true);
+    expect(computeHouseIntensiveState(allIntensive).state).toBe("all");
     expect(computeHouseCardTone(allIntensive)).toBe("amber");
   });
 
@@ -877,6 +872,11 @@ describe("<meltem-house-control-card> component interactions", () => {
     expect(navEvents.length).toBeGreaterThanOrEqual(1);
 
     // Incomplete totals & dismissible action error + German labels
+    card.setConfig({
+      show_header: true,
+      cross_ventilation_path: "cross-ventilation",
+      language: "de",
+    });
     push(
       makeHousePayload({
         language: "de",

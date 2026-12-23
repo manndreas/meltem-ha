@@ -307,6 +307,7 @@ export const UNIT_SETTINGS_STYLES = css`
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
     text-align: end;
+    appearance: textfield;
     -moz-appearance: textfield;
   }
 

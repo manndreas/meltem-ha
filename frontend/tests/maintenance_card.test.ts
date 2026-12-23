@@ -3,8 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeltemHealthMaintenanceCard } from "../src/cards/maintenance/maintenance-card.ts";
 import {
   classifyReadGroup,
-  countDueFilters,
-  countSoonFilters,
   filterBarPercent,
   filterUrgency,
   formatAgeSeconds,
@@ -334,8 +332,10 @@ describe("maintenance-logic pure helpers", () => {
       filterBarPercent(makeFilter({ available: false, days_until_filter_change: null })),
     ).toBeNull();
 
-    expect(countDueFilters(makePayload().filters)).toBe(1);
-    expect(countSoonFilters([makeFilter({ days_until_filter_change: 22 }), makeFilter()])).toBe(1);
+    expect(summarizeFilters(makePayload().filters).due).toBe(1);
+    expect(
+      summarizeFilters([makeFilter({ days_until_filter_change: 22 }), makeFilter()]).soon,
+    ).toBe(1);
     expect(
       summarizeFilters([
         makeFilter({ filter_change_due: true }),
@@ -535,19 +535,19 @@ describe("maintenance-logic pure helpers", () => {
     expect(formatRelativeAge("not-a-date", NOW_MS, "en")).toBe("—");
     expect(formatRelativeAge("2026-12-22T19:59:58Z", NOW_MS, "en")).toBe("just now");
     expect(formatRelativeAge("2026-12-22T19:59:30Z", NOW_MS, "en")).toBe("30 s ago");
-    expect(formatRelativeAge("2026-12-22T19:55:00Z", NOW_MS, "de")).toBe("vor 5 Min.");
+    expect(formatRelativeAge("2026-12-22T19:55:00Z", NOW_MS, "de")).toBe("vor 5\u00a0Min.");
     expect(formatRelativeAge("2026-12-22T17:00:00Z", NOW_MS, "en")).toBe("3 h ago");
-    expect(formatRelativeAge("2026-12-20T20:00:00Z", NOW_MS, "de")).toBe("vor 2 T.");
+    expect(formatRelativeAge("2026-12-20T20:00:00Z", NOW_MS, "de")).toBe("vor 2\u00a0T.");
 
     expect(formatAgeSeconds(null, "en")).toBe("—");
     expect(formatAgeSeconds(-5, "en")).toBe("—");
     expect(formatAgeSeconds(15, "en")).toBe("15 s");
     expect(formatAgeSeconds(180, "en")).toBe("3 min");
-    expect(formatAgeSeconds(180, "de")).toBe("3 Min.");
+    expect(formatAgeSeconds(180, "de")).toBe("3\u00a0Min.");
     expect(formatAgeSeconds(7200, "en")).toBe("2 h");
-    expect(formatAgeSeconds(7200, "de")).toBe("2 Std.");
+    expect(formatAgeSeconds(7200, "de")).toBe("2\u00a0Std.");
     expect(formatAgeSeconds(172_800, "en")).toBe("2 d");
-    expect(formatAgeSeconds(172_800, "de")).toBe("2 T.");
+    expect(formatAgeSeconds(172_800, "de")).toBe("2\u00a0T.");
 
     expect(formatShortDate(null, "en")).toBe("—");
     expect(formatShortDate("invalid", "en")).toBe("—");

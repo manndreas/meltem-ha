@@ -111,11 +111,6 @@ export function collectPresetModeTargets(data: HouseOverviewPayload): HouseEntit
   return targets;
 }
 
-/** Collect available unit `preset_mode` select entity IDs from the house payload. */
-export function collectPresetModeEntityIds(data: HouseOverviewPayload): string[] {
-  return collectPresetModeTargets(data).map((t) => t.entityId);
-}
-
 /**
  * Collect available unit `intensive` switch targets.
  * When `activate` is true, skips units already running Intensive so partial
@@ -132,17 +127,6 @@ export function collectIntensiveTargets(
     targets.push({ entityId: unit.intensive_entity_id, unitName: unit.name });
   }
   return targets;
-}
-
-/** Collect available unit `intensive` switch entity IDs from the house payload. */
-export function collectIntensiveEntityIds(data: HouseOverviewPayload): string[] {
-  const ids: string[] = [];
-  for (const unit of data.units) {
-    if (unit.available && unit.intensive_entity_id) {
-      ids.push(unit.intensive_entity_id);
-    }
-  }
-  return ids;
 }
 
 /**
@@ -210,11 +194,6 @@ export function computeHouseIntensiveState(data: HouseOverviewPayload): HouseInt
     onlineCapableCount: onlineCapable.length,
     allOnlineActive,
   };
-}
-
-/** Return true when all configured intensive-capable units are online and have intensive active. */
-export function isHouseIntensiveActive(data: HouseOverviewPayload): boolean {
-  return computeHouseIntensiveState(data).state === "all";
 }
 
 /**

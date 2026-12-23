@@ -341,4 +341,4 @@ async def run_job(
 ) -> dict[str, RoomState]:
     """Run one read job on ``states`` and return the merged state map."""
 
-    return await coordinator._read_one_job(states, job)
+    return (await coordinator._async_execute_job(states, job)).states

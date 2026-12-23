@@ -7,7 +7,7 @@ compiled into ``frontend/src/generated/ws_types.ts`` by
 
 from __future__ import annotations
 
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, TypedDict
 
 type AlertSeverity = Literal["error", "warning", "info"]
 type ClimateChartScope = Literal["room", "house"]
@@ -102,7 +102,6 @@ class HouseOverviewPayload(TypedDict):
     gateway_entities: dict[str, str]
     alerts: list[AlertItemPayload]
     units: list[HouseUnitSummaryPayload]
-    labels: NotRequired[dict[str, str]]
 
 
 class RoomOverviewPayload(TypedDict):
@@ -164,7 +163,6 @@ class RoomOverviewPayload(TypedDict):
     filter_change_due: bool | None
     entities: dict[str, str]
     alerts: list[AlertItemPayload]
-    labels: NotRequired[dict[str, str]]
 
 
 class CrossVentilationUnitPayload(TypedDict):
@@ -205,7 +203,6 @@ class CrossVentilationPayload(TypedDict):
     active_cross_ventilation: ActiveCrossVentilationPayload
     gateway_entities: dict[str, str]
     units: list[CrossVentilationUnitPayload]
-    labels: NotRequired[dict[str, str]]
 
 
 class ClimateHistoryUnitOptionPayload(TypedDict):
@@ -242,7 +239,6 @@ class ClimateHistoryMetaPayload(TypedDict):
     entities: dict[str, str]
     live: dict[str, float | None]
     available_units: list[ClimateHistoryUnitOptionPayload]
-    labels: NotRequired[dict[str, str]]
 
 
 class SettingFieldPayload(TypedDict):
@@ -286,7 +282,6 @@ class UnitSettingsPayload(TypedDict):
     external_input_enabled: bool
     external_input_settings: list[SettingFieldPayload]
     entities: dict[str, str]
-    labels: NotRequired[dict[str, str]]
 
 
 class MaintenanceFilterItemPayload(TypedDict):
@@ -405,4 +400,3 @@ class MaintenanceOverviewPayload(TypedDict):
     cumulative: MaintenanceCumulativeCountersPayload
     integration_url: str | None
     repairs_url: str | None
-    labels: NotRequired[dict[str, str]]

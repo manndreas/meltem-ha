@@ -89,6 +89,27 @@
 
 ### Changed
 
+- **Home Assistant `2026.12.3`, toolchain upgrades, DIN 5008 typography & dead-code cleanup:**
+  - **Breaking:** Requires Home Assistant `2026.12.3` or newer (migrated
+    `homeassistant.helpers.typing.UNDEFINED` to `Undefined`, bumped pinned
+    `modbus-connection[tmodbus]` to `4.12.8`, `tmodbus` to `1.1.0`, `pymodbus`
+    to `3.13.1`, `habluetooth` to `7.2.1`, TypeScript to `7.1.2`, Biome to
+    `2.6.12`, Ruff to `0.17.8`, mypy to `2.5.0`, Playwright to `1.66.1`, and
+    `markdownlint-cli2` to `0.25.0`, and added Playwright Chromium binary
+    caching in CI).
+  - **DIN 5008 & German typography compliance:** Added non-breaking spaces
+    (`\u00a0`) before German `%`, `m³/h`, `ppm`, `°C`, `dBm`, and abbreviated
+    units (`Min.`, `Std.`, `ca.`, `z. B.`, `Nr.`), standardized bare numeric
+    slashes (`40/30 m³/h`), hyphenated German compounds (`Meltem-M-WRG-Geräte`,
+    `Home-Assistant-Recorder`, `Geräteschlüssel`), used typographic minus (`−`)
+    for negative RSSI values, localized dash separators (` – ` in DE vs. ` — `
+    in EN), and fixed card language precedence (`config → hass.locale →
+    payload`).
+  - **Dead code & deprecated CSS cleanup:** Removed unused WebSocket label
+    override/caching shims, unused coordinator/widget/logic helpers, unused CSS
+    custom properties, and deprecated `clip: rect(0, 0, 0, 0)` rules (replaced
+    with centralized `.mv-sr-only` using `clip-path: inset(50%)` and standard
+    `appearance: textfield`).
 - **Per-user sidebar dashboard language, live entity sync & AA contrast:**
   The built-in **Meltem** sidebar dashboard now delegates rendering to the
   `custom:meltem-ventilation` Lovelace strategy so each connected browser

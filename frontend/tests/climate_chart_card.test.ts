@@ -422,16 +422,16 @@ describe("climate chart pure logic", () => {
     expect(resolveYTickDecimals("temp", [10, 12.5, 15])).toBe(1);
     expect(resolveYTickDecimals("airflow", [0, 50, 100])).toBe(0);
 
-    expect(formatChartValue("airflow", 40, "en")).toBe("40 m³/h");
+    expect(formatChartValue("airflow", 40, "en")).toBe("40\u00a0m³/h");
     expect(formatChartValue("airflow", 24, "en", "ft³/min")).toBe("24 ft³/min");
     expect(formatChartValue("airflow", 11.1, "de", "L/s")).toBe("11,1 L/s");
     expect(formatChartValue("temp", 21.4, "de")).toBe("21,4 °C");
     expect(formatChartValue("temp", 70.5, "en", "°F")).toBe("70.5 °F");
     expect(formatChartValue("co2", 815, "en")).toBe("815 ppm");
-    expect(formatChartValue("humidity", 55, "de")).toBe("55 %");
+    expect(formatChartValue("humidity", 55, "de")).toBe("55\u00a0%");
     expect(formatChartValue("hrv", 87, "en")).toBe("87%");
     expect(formatChartValue("hrv", null, "en")).toBe("—");
-    expect(formatSignedChartDelta("airflow", -5, "en")).toBe("−5 m³/h");
+    expect(formatSignedChartDelta("airflow", -5, "en")).toBe("−5\u00a0m³/h");
     expect(formatSignedChartDelta("airflow", 5.2, "de", "L/s")).toBe("+5,2 L/s");
     expect(formatSignedChartDelta("temp", -1.4, "de", "°C")).toBe("−1,4 °C");
     expect(formatSignedChartDelta("temp", 3.2, "en", "°F")).toBe("+3.2 °F");
@@ -1428,7 +1428,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(plotWrap.getAttribute("role")).toBe("application");
     expect(plotWrap.getAttribute("aria-roledescription")).toBe("interactive chart");
     expect(plotWrap.getAttribute("aria-label")).toContain("Living room");
-    expect(plotWrap.getAttribute("aria-label")).toContain("35 m³/h");
+    expect(plotWrap.getAttribute("aria-label")).toContain("35\u00a0m³/h");
 
     // Mouse pointermove does NOT flood sr-live; keyboard navigation DOES announce values + Balance extraLine.
     vi.spyOn(plotWrap, "getBoundingClientRect").mockReturnValue({
@@ -1453,7 +1453,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     plotWrap.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     await el.updateComplete;
     expect(srLive?.textContent).toContain("Balance");
-    expect(srLive?.textContent).toContain("+5 m³/h");
+    expect(srLive?.textContent).toContain("+5\u00a0m³/h");
 
     // CC-5 + CC-13: ArrowRight on active tab switches to Temps, keeping previous chart dimmed under .is-stale (zero CLS).
     deferTemp = true;

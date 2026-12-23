@@ -84,7 +84,6 @@ export interface HouseOverviewPayload {
   gateway_entities: Record<string, string>;
   alerts: AlertItemPayload[];
   units: HouseUnitSummaryPayload[];
-  labels?: Record<string, string>;
 }
 
 export interface RoomOverviewPayload {
@@ -144,7 +143,6 @@ export interface RoomOverviewPayload {
   filter_change_due: boolean | null;
   entities: Record<string, string>;
   alerts: AlertItemPayload[];
-  labels?: Record<string, string>;
 }
 
 export interface CrossVentilationUnitPayload {
@@ -181,7 +179,6 @@ export interface CrossVentilationPayload {
   active_cross_ventilation: ActiveCrossVentilationPayload;
   gateway_entities: Record<string, string>;
   units: CrossVentilationUnitPayload[];
-  labels?: Record<string, string>;
 }
 
 export interface ClimateHistoryUnitOptionPayload {
@@ -214,7 +211,6 @@ export interface ClimateHistoryMetaPayload {
   entities: Record<string, string>;
   live: Record<string, number | null>;
   available_units: ClimateHistoryUnitOptionPayload[];
-  labels?: Record<string, string>;
 }
 
 export interface SettingFieldPayload {
@@ -254,7 +250,6 @@ export interface UnitSettingsPayload {
   external_input_enabled: boolean;
   external_input_settings: SettingFieldPayload[];
   entities: Record<string, string>;
-  labels?: Record<string, string>;
 }
 
 export interface MaintenanceFilterItemPayload {
@@ -359,5 +354,4 @@ export interface MaintenanceOverviewPayload {
   cumulative: MaintenanceCumulativeCountersPayload;
   integration_url: string | null;
   repairs_url: string | null;
-  labels?: Record<string, string>;
 }

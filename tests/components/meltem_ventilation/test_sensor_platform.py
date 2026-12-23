@@ -25,7 +25,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.typing import Undefined
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -118,7 +118,7 @@ class TestSensorEntityCreation:
         assert isinstance(info, DeviceInfo)
         assert info.identifiers == {(DOMAIN, "gateway-entry")}
         if gateway_mac is None:
-            assert info.connections is UNDEFINED
+            assert info.connections is Undefined
         else:
             assert info.connections == {(CONNECTION_NETWORK_MAC, gateway_mac)}
 
@@ -133,7 +133,7 @@ class TestSensorEntityCreation:
         assert info.identifiers == {(DOMAIN, "unit_1")}
         assert info.sw_version == "42"
         if gateway_device_id is None:
-            assert info.via_device_id is UNDEFINED
+            assert info.via_device_id is Undefined
         else:
             assert info.via_device_id == gateway_device_id
 
@@ -150,7 +150,7 @@ class TestSensorEntityCreation:
         assert info.name == "Meltem M-WRG-II (R000001)"
         assert info.model == "M-WRG-II (O/VOC-AUL)"
         assert info.manufacturer == "Meltem"
-        assert info.serial_number is UNDEFINED
+        assert info.serial_number is Undefined
         assert _sensor("exhaust_temperature").device_info.name == "Meltem Modbus Living Room"
 
     async def test_cumulative_gateway_counter_metadata_value_and_attributes(
@@ -370,7 +370,7 @@ class TestSensorEntityCreation:
         assert info.sw_version == "42"
         assert info.hw_version == "116852"
         assert info.model_id == "VMD-22RPS44"
-        assert info.serial_number is UNDEFINED
+        assert info.serial_number is Undefined
         assert info.via_device_id == "gateway-device"
 
     def test_device_info_uses_structured_unit_identity(self) -> None:
@@ -391,7 +391,7 @@ class TestSensorEntityCreation:
             (DOMAIN, "unit_1"),
             (DOMAIN, "app_setup_code:R000001"),
         }
-        assert info.serial_number is UNDEFINED
+        assert info.serial_number is Undefined
 
     @pytest.mark.parametrize(
         ("product_id", "model_id"),
@@ -558,7 +558,7 @@ class TestSensorEntityCreation:
             sensor_hw_only._handle_coordinator_update()
 
         registry.async_update_device.assert_called_once_with(
-            "device-1", sw_version=UNDEFINED, hw_version="116852"
+            "device-1", sw_version=Undefined, hw_version="116852"
         )
 
         registry.reset_mock()
@@ -589,7 +589,7 @@ class TestSensorEntityCreation:
             sensor_sw_only._handle_coordinator_update()
 
         registry.async_update_device.assert_called_once_with(
-            "device-1", sw_version="42", hw_version=UNDEFINED
+            "device-1", sw_version="42", hw_version=Undefined
         )
 
     @pytest.mark.parametrize("updated", [False, True])

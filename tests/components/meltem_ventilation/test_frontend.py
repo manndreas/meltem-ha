@@ -73,7 +73,6 @@ from custom_components.meltem_ventilation.frontend.subscriptions import (
 )
 from custom_components.meltem_ventilation.frontend.widgets import (
     opt_str,
-    resolve_entity_id,
     resolve_room,
     resolve_unit_entity_ids,
     room_view_path,
@@ -208,24 +207,16 @@ def _attach_loaded_entry(
 
 
 class TestI18n:
-    def test_locale_loading_normalization_and_formatting(self) -> None:
+    def test_locale_loading_and_normalization(self) -> None:
         assert i18n.available_locales() == ("en", "de")
         assert i18n.normalize_language(None) == "en"
         assert i18n.normalize_language("de-AT") == "de"
         assert i18n.normalize_language("fr-FR") == "en"
         assert i18n.t("de", "dashboard.view_overview") == "Übersicht"
         assert i18n.t("en", "alerts.unit_error_title", unit="Living") == "Living: Device error"
-        assert i18n.t_or("de", "missing.key", "Fallback {v}", v=3) == "Fallback 3"
-        assert i18n.t_or("en", "dashboard.sidebar_title", "X") == "Meltem"
-        assert "retry" in i18n.t_section("de", "common_ui")
-        assert i18n.format_number(12.0, "en") == "12"
-        assert i18n.format_number(12.5, "de") == "12,5"
-        assert i18n.format_number(12.56, "de", decimals=1) == "12,6"
 
         with pytest.raises(KeyError):
             i18n.t("en", "does.not.exist")
-        with pytest.raises(KeyError):
-            i18n.t_section("en", "dashboard.title")
 
 
 class TestFrontendPanelAndStaticAssets:
@@ -434,11 +425,9 @@ class TestFrontendPanelAndStaticAssets:
 
 
 class TestSubscriptionsAndWebSockets:
-    async def test_subscription_deduplicates_and_omits_unchanged_labels(
-        self, hass: HomeAssistant
-    ) -> None:
+    async def test_subscription_deduplicates_semantic_updates(self, hass: HomeAssistant) -> None:
         conn = _FakeWsConnection()
-        tick = {"count": 0, "flow": 30, "label": "Retry"}
+        tick = {"count": 0, "flow": 30}
 
         def _build() -> dict[str, Any]:
             tick["count"] += 1
@@ -447,7 +436,6 @@ class TestSubscriptionsAndWebSockets:
                 "unit_key": "slave_2",
                 "server_now_utc": f"2026-12-22T20:00:0{tick['count']}+00:00",
                 "supply_level": tick["flow"],
-                "labels": {"retry": tick["label"]},
             }
 
         subscribe_widget_payload(
@@ -459,7 +447,7 @@ class TestSubscriptionsAndWebSockets:
         )
         assert conn.results == [(1, None)]
         assert len(conn.events) == 1
-        assert conn.events[0][1]["labels"] == {"retry": "Retry"}
+        assert conn.events[0][1]["supply_level"] == 30
 
         # Non-matching topic / entry / room are ignored.
         async_notify_frontend_update(hass, entry_id="e1", topic=FRONTEND_TOPIC_DIAGNOSTICS)
@@ -477,27 +465,19 @@ class TestSubscriptionsAndWebSockets:
         await asyncio.sleep(0.08)
         assert len(conn.events) == 1
 
-        # Semantic change pushes without repeating unchanged static labels.
+        # Semantic change pushes updated payload.
         tick["flow"] = 50
         async_notify_frontend_update(hass, entry_id="e1", topic=FRONTEND_TOPIC_CONFIG)
         await asyncio.sleep(0.08)
         assert len(conn.events) == 2
         assert conn.events[1][1]["supply_level"] == 50
-        assert "labels" not in conn.events[1][1]
-
-        # Changed labels are re-sent.
-        tick["label"] = "Erneut"
-        async_notify_frontend_update(hass, entry_id="e1", topic=FRONTEND_TOPIC_ROOM)
-        await asyncio.sleep(0.08)
-        assert len(conn.events) == 3
-        assert conn.events[2][1]["labels"] == {"retry": "Erneut"}
 
         # Unsubscribe cancels pending flushes cleanly.
         tick["flow"] = 70
         async_notify_frontend_update(hass, entry_id="e1", topic=FRONTEND_TOPIC_ROOM)
         conn.subscriptions[1]()
         await asyncio.sleep(0.08)
-        assert len(conn.events) == 3
+        assert len(conn.events) == 2
 
     async def test_subscription_tolerates_builder_and_send_errors(
         self, hass: HomeAssistant
@@ -604,7 +584,7 @@ class TestSubscriptionsAndWebSockets:
         assert by_name["found"] is True
         assert by_name["write_status"] == "pending"
         assert by_name["unit_key"] == "slave_2"
-        supply_eid = resolve_entity_id(hass, f"{DOMAIN}_{_entry.entry_id}_slave_2_supply_level")
+        supply_eid = resolve_unit_entity_ids(hass, _entry.entry_id, "slave_2").get("supply_level")
         assert supply_eid is not None
         by_eid = build_room_overview_response(hass, entity_id=supply_eid)
         assert by_eid["unit_key"] == "slave_2"
@@ -614,7 +594,6 @@ class TestSubscriptionsAndWebSockets:
         assert build_room_overview_response(hass, unit="nonexistent")["found"] is False
         assert build_room_overview_response(hass)["found"] is False
         assert build_room_overview_response(hass, entity_id="sensor.missing")["found"] is False
-        assert resolve_entity_id(hass, "missing-uid") is None
         assert build_room_overview_response(hass, unit="slave_3")["write_status"] is None
 
         # Single-unit default resolution, gateway connected, complete totals, and empty registries
@@ -1930,7 +1909,7 @@ class TestSubscriptionsAndWebSockets:
             f for f in us_admin["humidity_settings"] if f["key"] == "humidity_starting_point"
         )
         co2_de = next(f for f in us_admin["co2_settings"] if f["key"] == "co2_starting_point")
-        assert hum_de["write_status_detail"] == "Erwartet: 60 %, Gerät meldet: 55 %."
+        assert hum_de["write_status_detail"] == "Erwartet: 60\u00a0%, Gerät meldet: 55\u00a0%."
         assert co2_de["write_status_detail"] is not None
 
         ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
@@ -1971,7 +1950,7 @@ class TestSubscriptionsAndWebSockets:
         assert hum_exp["write_status"] is None
         assert hum_exp["write_status_detail"] is None
         assert co2_mm["write_status"] == "mismatch"
-        assert co2_mm["write_status_detail"] == "Expected 800 ppm, unit reported 750 ppm."
+        assert co2_mm["write_status_detail"] == "Expected 800\u00a0ppm, unit reported 750\u00a0ppm."
 
         # 2. Room, House, and Cross-Vent write_status_detail synthesis (mismatch & timeout).
         coord.write_confirmations.record_pending(
@@ -1982,10 +1961,16 @@ class TestSubscriptionsAndWebSockets:
         )
         room_mm_en = build_room_overview_response(hass, unit="slave_2", language="en")
         assert room_mm_en["write_status"] == "mismatch"
-        assert room_mm_en["write_status_detail"] == "Expected 40 m³/h, unit reported 30 m³/h."
+        assert (
+            room_mm_en["write_status_detail"]
+            == "Expected 40\u00a0m³/h, unit reported 30\u00a0m³/h."
+        )
         assert room_mm_en["write_status_at"] is not None
         room_mm_de = build_room_overview_response(hass, unit="slave_2", language="de")
-        assert room_mm_de["write_status_detail"] == "Erwartet: 40 m³/h, Gerät meldet: 30 m³/h."
+        assert (
+            room_mm_de["write_status_detail"]
+            == "Erwartet: 40\u00a0m³/h, Gerät meldet: 30\u00a0m³/h."
+        )
 
         # Unbalanced airflow + intensive boolean + operation_mode string mismatch formatting.
         coord.write_confirmations.set_status(
@@ -1993,7 +1978,7 @@ class TestSubscriptionsAndWebSockets:
         )
         assert (
             build_room_overview_response(hass, unit="slave_2", language="en")["write_status_detail"]
-            == "Expected 40 m³/h, unit reported 50 / 0 m³/h."
+            == "Expected 40\u00a0m³/h, unit reported 50/0\u00a0m³/h."
         )
         coord.write_confirmations.by_room["slave_2"].pop("airflow_levels")
         coord.write_confirmations.record_pending("slave_2", "intensive", True, baseline=fresh)
@@ -2077,7 +2062,9 @@ class TestSubscriptionsAndWebSockets:
         cv_living = next(u for u in cv["units"] if u["key"] == "slave_2")
         assert cv_living["level_source"] == "pending"
         assert cv_living["write_status"] == "mismatch"
-        assert cv_living["write_status_detail"] == "Expected 0 m³/h, unit reported 40 m³/h."
+        assert (
+            cv_living["write_status_detail"] == "Expected 0\u00a0m³/h, unit reported 40\u00a0m³/h."
+        )
         assert {"supply_level", "extract_level", "frost_protection_active", "connectivity"} <= set(
             cv_living["entities"]
         )

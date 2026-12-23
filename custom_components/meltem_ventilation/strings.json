@@ -616,7 +616,7 @@
       "message": "The current airflow of {unit} is unknown, so the operating mode cannot be changed without guessing a level. Set the airflow with the fan entities instead."
     },
     "control_level_range": {
-      "message": "The minimum level ({minimum} %) of {unit} must not be above its maximum level ({maximum} %)."
+      "message": "The minimum level ({minimum}%) of {unit} must not be above its maximum level ({maximum}%)."
     },
     "no_valid_units": {
       "message": "Select at least one loaded Meltem ventilation unit."
@@ -653,7 +653,7 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes an extract air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog—the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes an extract air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog — the sensor may be faulty, and this notice disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
@@ -686,7 +686,7 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes a supply air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog—the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes a supply air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog — the sensor may be faulty, and this notice disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
@@ -719,7 +719,7 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes an extract air CO2 sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog—the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes an extract air CO2 sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog — the sensor may be faulty, and this notice disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
@@ -752,7 +752,7 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes a supply air VOC sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog—the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes a supply air VOC sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog — the sensor may be faulty, and this notice disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
@@ -845,7 +845,7 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes sensors that keep reporting no reading, so they show unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the notice—the sensors may be faulty, and this notice disappears once the unit reports values again.",
+            "description": "The profile {profile} of {unit} includes sensors that keep reporting no reading, so they show unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the notice — the sensors may be faulty, and this notice disappears once the unit reports values again.",
             "data": {
               "profile": "Profile"
             },
