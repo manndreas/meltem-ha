@@ -130,6 +130,19 @@
 
 ### Fixed
 
+- **Unit settings card safety, lifecycle, and state handling:** Prevented a
+  permanent `_saving` UI deadlock when `custom:meltem-unit-settings-card`
+  disconnects or switches target units mid-save; blocked saves and aborted
+  in-flight multi-write batches whenever the unit or owning read group goes
+  offline or a curve `min`/`max` partner value is unknown; prevented optimistic
+  `_applied` values from overriding immediate Modbus readbacks or showing a
+  green "Saved" toast when a write settles with `mismatch`/`unconfirmed`/
+  `failed`; preserved in-progress keyboard input across incoming WebSocket
+  pushes; aligned `.is-dirty` indicators with `computeDirtyKeys()`; eliminated
+  the pre-`hass` "Unit not found" flash; surfaced explicit offline alerts on
+  both curve and plain units, dismissible action errors, and post-load refresh
+  error banners; and expanded `callWS`-fallback watching to unit connectivity,
+  operation mode, and live sensor entities.
 - **Frontend shared accessibility, tokens, formatters, and editor defaults:**
   Fixed the invisible keyboard focus ring on `<mv-airflow-slider>` (invalid
   `outline: 2px solid var(--mv-focus-ring)` syntax), sanitized slider bounds and

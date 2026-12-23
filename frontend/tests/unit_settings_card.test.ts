@@ -6,6 +6,8 @@ import {
   buildOrderedSettingWrites,
   computeDirtyKeys,
   effectiveSettingValue,
+  isSettingFieldWritable,
+  isTerminalWriteIssue,
   normalizeSettingInput,
   percentToApproxAirflow,
   stepSettingValue,
@@ -210,6 +212,42 @@ describe("unit settings pure logic", () => {
     });
     expect(lowerWrites.map((w) => w.key)).toEqual(["co2_min_level", "co2_max_level"]);
     expect(buildOrderedSettingWrites(payload, {})).toEqual([]);
+
+    // Offline, unavailable control group, or unknown min/max partner blocks writes safely.
+    expect(isTerminalWriteIssue("mismatch")).toBe(true);
+    expect(isTerminalWriteIssue("unconfirmed")).toBe(true);
+    expect(isTerminalWriteIssue("failed")).toBe(true);
+    expect(isTerminalWriteIssue("confirmed")).toBe(false);
+    expect(isTerminalWriteIssue(null)).toBe(false);
+
+    const offlinePayload = sampleSettings({ available: false });
+    expect(isSettingFieldWritable(offlinePayload, offlinePayload.humidity_settings[0])).toBe(false);
+    expect(buildOrderedSettingWrites(offlinePayload, { humidity_starting_point: 55 })).toEqual([]);
+
+    const staleCtrl = sampleSettings({
+      control_settings_available: false,
+      external_input_enabled: true,
+      external_input_settings: [
+        {
+          ...payload.external_input_settings[0],
+          entity_id: "number.living_ext_level",
+          enabled: true,
+          value: 50,
+        },
+        ...payload.external_input_settings.slice(1),
+      ],
+    });
+    expect(isSettingFieldWritable(staleCtrl, staleCtrl.humidity_settings[0])).toBe(false);
+    expect(isSettingFieldWritable(staleCtrl, staleCtrl.external_input_settings[0])).toBe(true);
+
+    const nullPartner = sampleSettings();
+    nullPartner.humidity_settings[2] = { ...nullPartner.humidity_settings[2], value: null };
+    expect(
+      isSettingFieldWritable(nullPartner, nullPartner.humidity_settings[1], {
+        humidity_min_level: 70,
+      }),
+    ).toBe(false);
+    expect(buildOrderedSettingWrites(nullPartner, { humidity_min_level: 70 })).toEqual([]);
   });
 
   it("computes SVG curve geometry for humidity and CO2 with live markers", () => {
@@ -592,5 +630,338 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     expect(circles[1]?.getAttribute("fill")).toContain("--warning-color");
     expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg .us-svg-level").length).toBe(4);
     el.remove();
+  });
+
+  it("recovers from disconnect/target-switch mid-save, blocks offline writes, and aborts mid-batch offline", async () => {
+    // Pre-hass renders loading skeleton (no 'unit not found' flash).
+    const preHassEl = document.createElement(
+      "mv-test-unit-settings-card",
+    ) as MeltemUnitSettingsCard;
+    preHassEl.setConfig({ unit: "" });
+    document.body.appendChild(preHassEl);
+    await preHassEl.updateComplete;
+    expect(preHassEl.shadowRoot?.querySelector(".mv-skeleton")).not.toBeNull();
+    expect(preHassEl.shadowRoot?.textContent).not.toContain("not found");
+    preHassEl.remove();
+
+    const sub: { push?: (p: UnitSettingsPayload) => void } = {};
+    let resolveHanging!: () => void;
+    let callCount = 0;
+    const callService = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          callCount += 1;
+          if (callCount === 1) {
+            resolveHanging = resolve;
+            return;
+          }
+          // Second scenario: unit goes offline mid-batch after first write!
+          if (callCount === 2) {
+            sub.push?.(sampleSettings({ available: false }));
+            resolve();
+            return;
+          }
+          resolve();
+        }),
+    );
+
+    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
+    el.setConfig({ unit: 2 as unknown as string, language: "en" });
+    el.hass = {
+      language: "en",
+      connection: {
+        subscribeMessage: vi.fn(async (cb) => {
+          sub.push = cb as (p: UnitSettingsPayload) => void;
+          sub.push(sampleSettings());
+          return () => {};
+        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
+      },
+      callWS: vi.fn(async () => sampleSettings()) as unknown as HomeAssistant["callWS"],
+      callService: callService as unknown as HomeAssistant["callService"],
+    };
+    document.body.appendChild(el);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll("input.us-num-input").length).toBe(6);
+    });
+
+    // Normalizing "" vs undefined does not clear unsaved draft.
+    const inputs = Array.from(
+      el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input") ?? [],
+    );
+    inputs[0].value = "70";
+    inputs[0].dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    el.setConfig({ unit: "2", entity: "", language: "en" });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+
+    // Start hanging save, then disconnect and reconnect -> must NOT deadlock _saving!
+    el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-btn-tonal")?.disabled).toBe(true);
+    el.remove();
+    resolveHanging();
+    await Promise.resolve();
+    document.body.appendChild(el);
+    await vi.waitFor(() => {
+      const saveBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(
+        ".mv-confirm-bar .mv-btn-tonal",
+      );
+      expect(saveBtn?.disabled).toBe(false);
+    });
+
+    // Switching target clears drafts cleanly; going offline disables Save & shows explicit offline alert.
+    el.setConfig({ unit: "slave_3", language: "en" });
+    await el.updateComplete;
+    sub.push?.(sampleSettings());
+    await el.updateComplete;
+    const inputs2 = Array.from(
+      el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input") ?? [],
+    );
+    inputs2[0].value = "72";
+    inputs2[0].dispatchEvent(new Event("change"));
+    inputs2[1].value = "30";
+    inputs2[1].dispatchEvent(new Event("change"));
+    await el.updateComplete;
+
+    // Push offline -> Save disabled, explicit offline banner visible, draft preserved.
+    sub.push?.(sampleSettings({ available: false }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-error")?.textContent).toContain(
+      "unreachable",
+    );
+    expect(
+      el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.disabled,
+    ).toBe(true);
+
+    // Back online -> start 2-write batch where unit drops offline during write #1 -> aborts before write #2!
+    sub.push?.(sampleSettings({ available: true }));
+    await el.updateComplete;
+    el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain("went offline");
+    });
+    expect(callService).toHaveBeenCalledTimes(2);
+    // Error box can be dismissed via its close button.
+    el.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+
+    // Plain unit offline also renders explicit offline alert.
+    sub.push?.(
+      sampleSettings({
+        available: false,
+        supports_humidity_control: false,
+        supports_co2_control: false,
+        humidity_settings: [],
+        co2_settings: [],
+      }),
+    );
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-error")?.textContent).toContain(
+      "unreachable",
+    );
+    el.remove();
+  });
+
+  it("handles immediate readback race honestly, preserves typing across pushes, aligns is-dirty, and surfaces post-load WS errors", async () => {
+    const sub: { push?: (p: UnitSettingsPayload) => void } = {};
+    let mode: "mismatch" | "confirmed" | "noop" = "mismatch";
+    const callService = vi.fn(async () => {
+      if (mode === "mismatch") {
+        // Immediate WS readback push BEFORE callService resolves!
+        const mismatchPayload = sampleSettings();
+        mismatchPayload.humidity_settings[0] = {
+          ...mismatchPayload.humidity_settings[0],
+          value: 70,
+          write_status: "mismatch",
+          write_status_detail: "Expected 75, device reported 70",
+        };
+        sub.push?.(mismatchPayload);
+      } else if (mode === "confirmed") {
+        const confirmedPayload = sampleSettings();
+        confirmedPayload.humidity_settings[0] = {
+          ...confirmedPayload.humidity_settings[0],
+          value: 68,
+          write_status: "confirmed",
+        };
+        sub.push?.(confirmedPayload);
+      }
+    });
+
+    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
+    el.setConfig({ unit: "slave_2", language: "en" });
+    el.hass = {
+      language: "en",
+      connection: {
+        subscribeMessage: vi.fn(async (cb) => {
+          sub.push = cb as (p: UnitSettingsPayload) => void;
+          sub.push(sampleSettings());
+          return () => {};
+        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
+      },
+      callWS: vi.fn(async () => {
+        throw new Error("Refresh timeout");
+      }) as unknown as HomeAssistant["callWS"],
+      callService: callService as unknown as HomeAssistant["callService"],
+    };
+    document.body.appendChild(el);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll("input.us-num-input").length).toBe(6);
+    });
+
+    // 1) US-4: Typing mid-keystroke is NOT clobbered by incoming WS sensor ticks; blur commits value.
+    const co2Start = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[3];
+    expect(co2Start).toBeDefined();
+    if (!co2Start) return;
+    co2Start.value = "9";
+    co2Start.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    sub.push?.(sampleSettings({ humidity_extract_air: 73 }));
+    await el.updateComplete;
+    expect(co2Start.value).toBe("9");
+    co2Start.value = "950";
+    co2Start.dispatchEvent(new Event("input", { bubbles: true }));
+    co2Start.dispatchEvent(new Event("blur"));
+    await el.updateComplete;
+    expect(co2Start.value).toBe("950");
+    // Discard clears draft cleanly.
+    el.shadowRoot
+      ?.querySelector<HTMLButtonElement>(".mv-confirm-actions .mv-btn-secondary")
+      ?.click();
+    await el.updateComplete;
+
+    // 2) US-3: Immediate mismatch readback BEFORE callService resolves is NOT overridden by optimistic _applied
+    // and shows warning toast instead of green "Saved".
+    const humStart = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[0];
+    if (!humStart) return;
+    humStart.value = "75";
+    humStart.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".us-toast.is-warn")).not.toBeNull();
+    });
+    expect(humStart.value).toBe("70");
+    expect(el.shadowRoot?.querySelector(".us-toast.is-warn")?.textContent).toContain(
+      "readback needs attention",
+    );
+
+    // 3) Confirmed immediate readback shows clean success toast.
+    mode = "confirmed";
+    humStart.value = "68";
+    humStart.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+    await vi.waitFor(() => {
+      const toast = el.shadowRoot?.querySelector(".us-toast");
+      expect(toast).not.toBeNull();
+      expect(toast?.classList.contains("is-warn")).toBe(false);
+    });
+    expect(humStart.value).toBe("68");
+
+    // 4) US-9: Reverting back to pre-applied value marks .us-field.is-dirty consistently with computeDirtyKeys!
+    mode = "noop";
+    sub.push?.(sampleSettings());
+    await el.updateComplete;
+    const humMin = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[1];
+    if (!humMin) return;
+    humMin.value = "40";
+    humMin.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+    await vi.waitFor(() => expect(callService).toHaveBeenCalledTimes(3));
+    await el.updateComplete;
+    humMin.value = "20";
+    humMin.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    const humMinField = el.shadowRoot?.querySelectorAll(".us-field")[1];
+    expect(humMinField?.classList.contains("is-dirty")).toBe(true);
+    expect(humMinField?.querySelector(".us-dirty-dot")).not.toBeNull();
+
+    // 5) SH-5 & US-16: Fallback mode watches data.entities and surfaces post-load WS refresh errors.
+    let failFallback = false;
+    const fallbackCallWS = vi.fn(async () => {
+      if (failFallback) throw new Error("Fallback poll failed");
+      return sampleSettings({
+        entities: {
+          connectivity: "binary_sensor.living_connectivity",
+          operation_mode: "sensor.living_mode",
+        },
+      });
+    });
+    const fbEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
+    fbEl.setConfig({ unit: "slave_2", language: "en" });
+    fbEl.hass = {
+      language: "en",
+      states: {
+        "binary_sensor.living_connectivity": { state: "on" },
+        "sensor.living_mode": { state: "automatic" },
+      },
+      callWS: fallbackCallWS as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(fbEl);
+    await vi.waitFor(() => {
+      expect(fbEl.shadowRoot?.querySelectorAll("svg.us-curve-svg").length).toBe(2);
+    });
+    failFallback = true;
+    fbEl.hass = {
+      ...fbEl.hass,
+      states: {
+        "binary_sensor.living_connectivity": { state: "off" },
+        "sensor.living_mode": { state: "automatic" },
+      },
+    };
+    await vi.waitFor(() => {
+      expect(fbEl.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
+        "Fallback poll failed",
+      );
+    });
+    // Loaded curves remain visible underneath the post-load error banner.
+    expect(fbEl.shadowRoot?.querySelectorAll("svg.us-curve-svg").length).toBe(2);
+
+    fbEl.remove();
+    el.remove();
+  });
+
+  it("expires optimistic _applied values after 20s even when no WebSocket push arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
+      el.setConfig({ unit: "slave_2", language: "en" });
+      el.hass = {
+        language: "en",
+        connection: {
+          subscribeMessage: vi.fn(async (cb) => {
+            (cb as (p: UnitSettingsPayload) => void)(sampleSettings());
+            return () => {};
+          }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
+        },
+        callWS: vi.fn(async () => sampleSettings()) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => undefined) as unknown as HomeAssistant["callService"],
+      };
+      document.body.appendChild(el);
+      await vi.advanceTimersByTimeAsync(10);
+      await el.updateComplete;
+
+      const humStart = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[0];
+      expect(humStart?.value).toBe("60");
+      if (!humStart) return;
+      humStart.value = "72";
+      humStart.dispatchEvent(new Event("change"));
+      await el.updateComplete;
+      el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+      await vi.advanceTimersByTimeAsync(10);
+      await el.updateComplete;
+      expect(humStart.value).toBe("72");
+
+      // After 20s with no WS confirmation, optimistic override expires back to live 60.
+      await vi.advanceTimersByTimeAsync(20_100);
+      await el.updateComplete;
+      expect(humStart.value).toBe("60");
+      el.remove();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -3,7 +3,7 @@
  * helpers for `custom:meltem-unit-settings-card`.
  */
 
-import type { SettingFieldPayload, UnitSettingsPayload } from "../../types.ts";
+import type { SettingFieldPayload, UnitSettingsPayload, WriteStatusKind } from "../../types.ts";
 
 export interface UnitSettingsCardConfig {
   type?: string;
@@ -77,6 +77,46 @@ export function findField(
   key: string,
 ): SettingFieldPayload | undefined {
   return allSettingFields(payload).find((f) => f.key === key);
+}
+
+/** Return true when a write status represents a terminal readback or transport issue. */
+export function isTerminalWriteIssue(status: WriteStatusKind | null | undefined): boolean {
+  return status === "failed" || status === "mismatch" || status === "unconfirmed";
+}
+
+/**
+ * Return true when `field` can currently be written safely over Modbus.
+ *
+ * Blocks writes when the unit is unreachable, when the owning read group is
+ * unavailable, or when a curve min/max partner's effective value is unknown
+ * (`null`) so `min <= max` invariants cannot be bypassed.
+ */
+export function isSettingFieldWritable(
+  payload: UnitSettingsPayload,
+  field: SettingFieldPayload,
+  drafts: Readonly<Record<string, number>> = {},
+  applied: Readonly<Record<string, number>> = {},
+): boolean {
+  if (!payload.found || !payload.available || !field.enabled || !field.entity_id) {
+    return false;
+  }
+  const isExternal = payload.external_input_settings.some((f) => f.key === field.key);
+  if (isExternal) {
+    return payload.external_input_enabled && (field.value !== null || field.key in applied);
+  }
+  if (!payload.control_settings_available) {
+    return false;
+  }
+  for (const pair of _LEVEL_PAIRS) {
+    if (field.key === pair.minKey || field.key === pair.maxKey) {
+      const partnerKey = field.key === pair.minKey ? pair.maxKey : pair.minKey;
+      const partner = findField(payload, partnerKey);
+      if (partner && effectiveSettingValue(partner, drafts, applied) === null) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 /** Return the effective displayed integer value for `field`, preferring local unsaved drafts then session applied values. */
@@ -199,7 +239,7 @@ export function buildOrderedSettingWrites(
   const pushKey = (key: string): void => {
     if (!dirtySet.has(key) || emitted.has(key)) return;
     const field = findField(payload, key);
-    if (!field?.entity_id) return;
+    if (!field?.entity_id || !isSettingFieldWritable(payload, field, drafts, applied)) return;
     const value = drafts[key];
     if (!Number.isFinite(value)) return;
     writes.push({ key, entity_id: field.entity_id, value });

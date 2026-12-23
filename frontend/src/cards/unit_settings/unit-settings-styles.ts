@@ -376,6 +376,22 @@ export const UNIT_SETTINGS_STYLES = css`
     flex-shrink: 0;
   }
 
+  .us-toast.is-warn {
+    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 50%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, transparent);
+  }
+
+  .us-toast.is-warn ha-icon {
+    color: var(--warning-color, #f59e0b);
+  }
+
+  .us-error-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
   .us-save-summary {
     font-weight: 600;
     font-variant-numeric: tabular-nums;

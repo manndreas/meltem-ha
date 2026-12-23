@@ -260,6 +260,7 @@
   "unit_settings_card": {
     "title": "Sensorregelung & Steuereingang",
     "unsupported_curves": "Automatische Feuchte- und CO₂-Regelkurven stehen auf -F-, -FC- und O/VOC-AUL-Geräten zur Verfügung.",
+    "unit_offline": "Gerät ist derzeit nicht erreichbar – Einstellungen können erst nach Wiederverbindung gespeichert werden.",
     "control_unavailable": "Regelungs-Einstellungen warten derzeit auf eine aktuelle Rückmeldung vom Gerät.",
     "manual_mode_hint": "Gerät läuft derzeit manuell – aktiviere oben die Sensorregelung, damit diese Kurven greifen.",
     "off_mode_hint": "Gerät ist derzeit aus – Regelkurven greifen bei aktiver Sensorregelung.",
@@ -285,6 +286,8 @@
     "save_changes": "Änderungen speichern",
     "saving_progress": "Speichere {done}/{total}…",
     "toast_saved": "{count} Einstellung(en) am Gerät gespeichert",
+    "toast_saved_with_issues": "{count} Einstellung(en) gesendet – Geräterückmeldung bitte prüfen",
+    "save_aborted_offline": "Gerät ist während des Speicherns offline gegangen – verbleibende Änderungen wurden nicht gesendet.",
     "external_input_title": "Externer 230-V-Steuereingang",
     "external_input_badge_enabled": "Aktiviert",
     "external_input_badge_optional": "Optional",
