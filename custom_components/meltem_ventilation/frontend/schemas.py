@@ -94,6 +94,8 @@ class HouseOverviewPayload(TypedDict):
     total_airflow_balance: int | None
     totals_complete: bool
     unknown_units: list[str]
+    outdoor_air_temperature: float | None
+    outdoor_temperature_entity_id: str | None
     heat_recovery_power_w: float | None
     heat_recovery_energy_kwh: float | None
     heat_loss_power_w: float | None

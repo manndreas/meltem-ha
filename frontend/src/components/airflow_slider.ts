@@ -47,9 +47,10 @@ export class MeltemAirflowSlider extends LitElement {
       }
 
       .mv-track-shell {
+        box-sizing: border-box;
         position: relative;
-        height: 40px;
-        border-radius: var(--mv-radius-m, 10px);
+        height: var(--mv-slider-height, 40px);
+        border-radius: var(--mv-track-radius, var(--mv-radius-m, 10px));
         background: var(--mv-surface-subtle);
         border: 1px solid var(--mv-divider);
         overflow: hidden;
@@ -139,12 +140,14 @@ export class MeltemAirflowSlider extends LitElement {
       }
 
       .mv-range-input {
+        box-sizing: border-box;
+        display: block;
         position: relative;
         z-index: 3;
         appearance: none;
         -webkit-appearance: none;
         width: 100%;
-        height: 40px;
+        height: 100%;
         margin: 0;
         padding: 0;
         background: transparent;
@@ -162,18 +165,18 @@ export class MeltemAirflowSlider extends LitElement {
       .mv-range-input::-webkit-slider-thumb {
         appearance: none;
         -webkit-appearance: none;
-        width: 18px;
-        height: 26px;
-        border-radius: 6px;
+        width: var(--mv-thumb-width, 18px);
+        height: var(--mv-thumb-height, 26px);
+        border-radius: var(--mv-thumb-radius, 6px);
         background: var(--mv-slider-accent);
         border: 2px solid var(--mv-surface-card);
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
       }
 
       .mv-range-input::-moz-range-thumb {
-        width: 18px;
-        height: 26px;
-        border-radius: 6px;
+        width: var(--mv-thumb-width, 18px);
+        height: var(--mv-thumb-height, 26px);
+        border-radius: var(--mv-thumb-radius, 6px);
         background: var(--mv-slider-accent);
         border: 2px solid var(--mv-surface-card);
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);

@@ -76,6 +76,8 @@ export interface HouseOverviewPayload {
   total_airflow_balance: number | null;
   totals_complete: boolean;
   unknown_units: string[];
+  outdoor_air_temperature: number | null;
+  outdoor_temperature_entity_id: string | null;
   heat_recovery_power_w: number | null;
   heat_recovery_energy_kwh: number | null;
   heat_loss_power_w: number | null;

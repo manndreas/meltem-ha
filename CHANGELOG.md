@@ -14,22 +14,26 @@
   - **Responsive from `360 px` mobile to `100 %` full-width custom dashboards:**
     Container-query (`@container`) layouts adapt every custom card cleanly from
     narrow phones (`360 px`, zero horizontal overflow) up to full-width panel
-    and wide section dashboards (side-by-side Humidity/CO₂ control curves,
-    2-column Cross-ventilation studio, 2-column Maintenance overview +
-    diagnostics, side-aligned HRV KPIs, and single-row wide Room controls).
+    and wide section dashboards (2-zone desktop Whole-House command bar,
+    side-by-side Humidity/CO₂ control curves, 2-column Cross-ventilation studio,
+    2-column Maintenance overview + diagnostics, side-aligned HRV KPIs, and
+    single-row wide Room controls).
   - **`custom:meltem-room-card`** (`full` and `compact` layouts): coupled or
-    split native-`m³/h` sliders committing atomically via
+    unified compact inline split native-`m³/h` sliders committing atomically via
     `meltem_ventilation.set_airflow`, quick modes, intensive override,
     capability-gated sensor control, honest write/readback status, alerts, and
-    clickable air-quality KPIs.
-  - **`custom:meltem-house-control-card`**: whole-house supply/extract totals,
-    embedded bidirectional balance gauge inside the house-balance KPI tile,
-    optional opt-in thermal recovery/loss chips, active cross-ventilation
-    banner with one-tap return to balanced ventilation, collapsible house
-    alerts, segmented whole-house Meltem quick presets (**Low**, **Medium**,
-    **High** with active-state highlight), whole-house **Intensive** override,
-    an expandable **Custom `m³/h`** disclosure slider, and calm **All Off**
-    with inline confirmation.
+    clickable air-quality KPIs (with compact inline balance and filter warnings
+    so split and balanced overview cards share the same visual rhythm).
+  - **`custom:meltem-house-control-card`**: compact 2-zone desktop command bar
+    pairing a unified supply/extract/balance strip (with house capacity
+    utilization bars and centered bidirectional balance gauge) alongside
+    whole-house controls, header outdoor temperature chip (capability-gated,
+    zero extra Modbus reads), optional opt-in thermal recovery/loss chips,
+    active cross-ventilation banner with one-tap return to balanced
+    ventilation, collapsible house alerts, segmented whole-house Meltem quick
+    presets (**Low**, **Medium**, **High** with active-state highlight),
+    whole-house **Intensive** override, a full-width expandable **Custom
+    `m³/h`** disclosure slider, and calm **All Off** with inline confirmation.
   - **`custom:meltem-cross-ventilation-card`** & **Cross-ventilation** dashboard
     tab (shown when 2+ units are configured): 3-way Supply / Unchanged / Extract
     room assignment, outdoor temperature context, real-time frost-protection and

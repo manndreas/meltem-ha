@@ -17,14 +17,13 @@ import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, HOUSE_CARD_I18N } from "../../generated/card_i18n.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
-import { formatDecimal } from "../../shared/format.ts";
+import { formatDecimal, formatPercent } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
-  MV_KPI_TILE_STYLES,
   MV_SEGMENTED_STYLES,
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
@@ -51,6 +50,7 @@ import {
   collectPresetModeTargets,
   computeActiveHousePreset,
   computeBalanceGauge,
+  computeHouseAirflowCapacity,
   computeHouseCardTone,
   computeHouseIntensiveState,
   computeHouseStatusPill,
@@ -98,7 +98,6 @@ export class MeltemHouseControlCard extends LitElement {
     MV_SEGMENTED_STYLES,
     MV_CONFIRM_BAR_STYLES,
     MV_CHIP_STYLES,
-    MV_KPI_TILE_STYLES,
     MV_STATUS_TONE_STYLES,
     HOUSE_CARD_STYLES,
   ];
@@ -202,6 +201,9 @@ export class MeltemHouseControlCard extends LitElement {
     const idSet = new Set<string>();
     for (const id of Object.values(data.gateway_entities)) {
       if (id) idSet.add(id);
+    }
+    if (data.outdoor_temperature_entity_id) {
+      idSet.add(data.outdoor_temperature_entity_id);
     }
     for (const unit of data.units) {
       if (unit.preset_mode_entity_id) idSet.add(unit.preset_mode_entity_id);
@@ -440,11 +442,21 @@ export class MeltemHouseControlCard extends LitElement {
 
   private _renderHeader(
     data: HouseOverviewPayload,
+    lang: string,
     house: HouseLabels,
   ): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
     const statusPill = computeHouseStatusPill(data, house);
     const gwConn = data.gateway_entities.gateway_connectivity;
+    const outdoorTemp = data.outdoor_air_temperature;
+    const outdoorEntity = data.outdoor_temperature_entity_id;
+    const outdoorLabel =
+      outdoorTemp !== null
+        ? house.outdoor_temp_chip.replaceAll(
+            "{temp}",
+            `${formatDecimal(outdoorTemp, 1, lang)}\u00a0°C`,
+          )
+        : null;
     return html`
       <div class="mv-card-header">
         <span class="mv-card-title">
@@ -454,25 +466,48 @@ export class MeltemHouseControlCard extends LitElement {
           ></ha-icon>
           <span>${house.title}</span>
         </span>
-        ${
-          gwConn
-            ? html`
-                <button
-                  type="button"
-                  class="mv-chip is-${statusPill.tone}"
-                  @click=${() => dispatchMoreInfo(this, gwConn)}
-                >
-                  <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
-                  <span>${statusPill.label}</span>
-                </button>
-              `
-            : html`
-                <span class="mv-chip is-${statusPill.tone}">
-                  <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
-                  <span>${statusPill.label}</span>
-                </span>
-              `
-        }
+        <span class="mv-house-header-end">
+          ${
+            outdoorLabel !== null
+              ? outdoorEntity
+                ? html`
+                    <button
+                      type="button"
+                      class="mv-chip"
+                      @click=${() => dispatchMoreInfo(this, outdoorEntity)}
+                    >
+                      <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
+                      <span>${outdoorLabel}</span>
+                    </button>
+                  `
+                : html`
+                    <span class="mv-chip">
+                      <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
+                      <span>${outdoorLabel}</span>
+                    </span>
+                  `
+              : nothing
+          }
+          ${
+            gwConn
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-chip is-${statusPill.tone}"
+                    @click=${() => dispatchMoreInfo(this, gwConn)}
+                  >
+                    <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
+                    <span>${statusPill.label}</span>
+                  </button>
+                `
+              : html`
+                  <span class="mv-chip is-${statusPill.tone}">
+                    <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
+                    <span>${statusPill.label}</span>
+                  </span>
+                `
+          }
+        </span>
       </div>
     `;
   }
@@ -627,48 +662,103 @@ export class MeltemHouseControlCard extends LitElement {
 
   private _renderKpis(
     data: HouseOverviewPayload,
+    lang: string,
     house: HouseLabels,
     common: CommonLabels,
   ): TemplateResult {
     const gw = data.gateway_entities;
     const gauge = computeBalanceGauge(data, house, common);
+    const capacity = computeHouseAirflowCapacity(data);
     const incompleteTip = house.totals_incomplete_tooltip.replaceAll(
       "{units}",
       data.unknown_units.join(", "),
     );
-    const supplyVal =
-      data.totals_complete && data.total_supply_air_flow !== null
-        ? `${data.total_supply_air_flow} ${common.m3h_unit}`
-        : "—";
-    const extractVal =
-      data.totals_complete && data.total_extract_air_flow !== null
-        ? `${data.total_extract_air_flow} ${common.m3h_unit}`
-        : "—";
+    const supplyKnown = data.totals_complete && data.total_supply_air_flow !== null;
+    const extractKnown = data.totals_complete && data.total_extract_air_flow !== null;
 
     const supplyContent = html`
-      <span class="mv-kpi-head is-supply">
+      <span class="mv-flow-head is-supply">
         <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
-        <span>${house.total_supply}</span>
+        <span class="mv-flow-label">${house.total_supply}</span>
       </span>
-      <span class="mv-kpi-val">${supplyVal}</span>
+      <span class="mv-flow-val-row">
+        <span class="mv-flow-num-group">
+          ${
+            supplyKnown
+              ? html`
+                  <span class="mv-flow-num">${data.total_supply_air_flow}</span>
+                  <span class="mv-flow-unit">${common.m3h_unit}</span>
+                `
+              : html`<span class="mv-flow-num is-muted">—</span>`
+          }
+        </span>
+        ${
+          capacity.supplyPct !== null
+            ? html`<span class="mv-flow-meta">${formatPercent(capacity.supplyPct, 0, lang)}</span>`
+            : nothing
+        }
+      </span>
+      <span class="mv-flow-track" aria-hidden="true">
+        ${
+          capacity.supplyFillPct > 0
+            ? html`
+                <span
+                  class="mv-flow-fill is-supply"
+                  style=${`width: ${capacity.supplyFillPct}%;`}
+                ></span>
+              `
+            : nothing
+        }
+      </span>
     `;
 
     const extractContent = html`
-      <span class="mv-kpi-head is-extract">
+      <span class="mv-flow-head is-extract">
         <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
-        <span>${house.total_extract}</span>
+        <span class="mv-flow-label">${house.total_extract}</span>
       </span>
-      <span class="mv-kpi-val">${extractVal}</span>
+      <span class="mv-flow-val-row">
+        <span class="mv-flow-num-group">
+          ${
+            extractKnown
+              ? html`
+                  <span class="mv-flow-num">${data.total_extract_air_flow}</span>
+                  <span class="mv-flow-unit">${common.m3h_unit}</span>
+                `
+              : html`<span class="mv-flow-num is-muted">—</span>`
+          }
+        </span>
+        ${
+          capacity.extractPct !== null
+            ? html`<span class="mv-flow-meta">${formatPercent(capacity.extractPct, 0, lang)}</span>`
+            : nothing
+        }
+      </span>
+      <span class="mv-flow-track" aria-hidden="true">
+        ${
+          capacity.extractFillPct > 0
+            ? html`
+                <span
+                  class="mv-flow-fill is-extract"
+                  style=${`width: ${capacity.extractFillPct}%;`}
+                ></span>
+              `
+            : nothing
+        }
+      </span>
     `;
 
     const balanceContent = html`
-      <span class="mv-kpi-head is-balance">
+      <span class="mv-flow-head is-balance">
         <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-        <span>${house.total_balance}</span>
+        <span class="mv-flow-label">${house.total_balance}</span>
       </span>
-      <span class="mv-kpi-val-row">
-        <span class="mv-kpi-val">${gauge.deltaText}</span>
-        ${gauge.known ? html`<span class="mv-kpi-sub">${gauge.directionLabel}</span>` : nothing}
+      <span class="mv-flow-val-row">
+        <span class="mv-flow-num-group">
+          <span class="mv-flow-num">${gauge.deltaValue}</span>
+          ${gauge.known ? html`<span class="mv-flow-unit">${common.m3h_unit}</span>` : nothing}
+        </span>
+        ${gauge.known ? html`<span class="mv-flow-meta">${gauge.directionLabel}</span>` : nothing}
       </span>
       <span class="mv-balance-track" aria-hidden="true">
         <span class="mv-balance-center"></span>
@@ -686,19 +776,19 @@ export class MeltemHouseControlCard extends LitElement {
     `;
 
     return html`
-      <div class="mv-kpi-grid mv-house-kpis">
+      <div class="mv-house-kpis">
         ${
           gw.gateway_supply_air_flow
             ? html`
                 <button
                   type="button"
-                  class="mv-kpi-tile"
+                  class="mv-flow-cell"
                   @click=${() => dispatchMoreInfo(this, gw.gateway_supply_air_flow!)}
                 >
                   ${supplyContent}
                 </button>
               `
-            : html`<div class="mv-kpi-tile">${supplyContent}</div>`
+            : html`<div class="mv-flow-cell">${supplyContent}</div>`
         }
 
         ${
@@ -706,13 +796,13 @@ export class MeltemHouseControlCard extends LitElement {
             ? html`
                 <button
                   type="button"
-                  class="mv-kpi-tile"
+                  class="mv-flow-cell"
                   @click=${() => dispatchMoreInfo(this, gw.gateway_extract_air_flow!)}
                 >
                   ${extractContent}
                 </button>
               `
-            : html`<div class="mv-kpi-tile">${extractContent}</div>`
+            : html`<div class="mv-flow-cell">${extractContent}</div>`
         }
 
         ${
@@ -721,18 +811,18 @@ export class MeltemHouseControlCard extends LitElement {
               ? html`
                   <button
                     type="button"
-                    class="mv-kpi-tile mv-balance-tile"
+                    class="mv-flow-cell mv-balance-cell"
                     @click=${() => dispatchMoreInfo(this, gw.gateway_airflow_delta!)}
                   >
                     ${balanceContent}
                   </button>
                 `
-              : html`<div class="mv-kpi-tile mv-balance-tile">${balanceContent}</div>`
+              : html`<div class="mv-flow-cell mv-balance-cell">${balanceContent}</div>`
             : html`
-                <div class="mv-kpi-tile mv-balance-tile">
-                  <span class="mv-kpi-head is-balance">
+                <div class="mv-flow-cell mv-balance-cell">
+                  <span class="mv-flow-head is-balance">
                     <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-                    <span>${house.total_balance}</span>
+                    <span class="mv-flow-label">${house.total_balance}</span>
                   </span>
                   <span class="mv-incomplete-wrap">
                     ${
@@ -841,9 +931,7 @@ export class MeltemHouseControlCard extends LitElement {
   private _renderActions(
     data: HouseOverviewPayload,
     house: HouseLabels,
-    common: CommonLabels,
     controlsDisabled: boolean,
-    airflowTargetCount: number,
   ): TemplateResult {
     const activePreset = computeActiveHousePreset(data);
     const presetTargets = collectPresetModeTargets(data);
@@ -862,8 +950,6 @@ export class MeltemHouseControlCard extends LitElement {
       intensiveTargets.length === 0;
     const cvPath = this._config.cross_ventilation_path;
     const writeStatus = computeHouseWriteStatus(data, house);
-    const cap = resolveHouseAirflowCap(data);
-    const clampedCustom = Math.min(cap, Math.max(1, Math.round(this._customValue)));
 
     const hintParts: string[] = [house.preset_all_hint];
     if (showIntensive) {
@@ -891,15 +977,8 @@ export class MeltemHouseControlCard extends LitElement {
           ? "is-partial"
           : "";
 
-    const confirmText =
-      airflowTargetCount < data.configured_unit_count
-        ? house.confirm_all_off_partial
-            .replaceAll("{count}", String(airflowTargetCount))
-            .replaceAll("{total}", String(data.configured_unit_count))
-        : house.confirm_all_off.replaceAll("{count}", String(airflowTargetCount));
-
     return html`
-      <div class="mv-actions-block" @keydown=${this._onActionsKeyDown}>
+      <div class="mv-actions-block">
         <div class="mv-actions-head">
           <div class="mv-actions-head-left">
             <span>${house.quick_actions}</span>
@@ -952,67 +1031,61 @@ export class MeltemHouseControlCard extends LitElement {
         </div>
 
         <div class="mv-presets-row">
-          <div class="mv-presets-primary">
-            <div
-              class="mv-segmented mv-house-presets-seg"
-              role="group"
-              aria-label=${house.quick_actions}
-            >
-              ${HOUSE_QUICK_PRESETS.map((preset) => {
-                const title = housePresetLabel(preset.id, house);
-                const isActive = activePreset === preset.id;
-                return html`
+          <div
+            class="mv-segmented mv-house-presets-seg"
+            role="group"
+            aria-label=${house.quick_actions}
+          >
+            ${HOUSE_QUICK_PRESETS.map((preset) => {
+              const title = housePresetLabel(preset.id, house);
+              const isActive = activePreset === preset.id;
+              return html`
+                <button
+                  type="button"
+                  class="mv-seg-btn mv-preset-btn ${isActive ? "is-active" : ""}"
+                  aria-pressed=${isActive ? "true" : "false"}
+                  ?disabled=${presetsDisabled}
+                  @click=${() => void this._applyHousePreset(data, preset, title, house)}
+                >
+                  <ha-icon icon=${preset.icon} aria-hidden="true"></ha-icon>
+                  <span>${title}</span>
+                </button>
+              `;
+            })}
+          </div>
+          ${
+            showIntensive
+              ? html`
                   <button
                     type="button"
-                    class="mv-seg-btn mv-preset-btn ${isActive ? "is-active" : ""}"
-                    aria-pressed=${isActive ? "true" : "false"}
-                    ?disabled=${presetsDisabled}
-                    @click=${() => void this._applyHousePreset(data, preset, title, house)}
+                    class="mv-btn-secondary mv-preset-btn mv-preset-intensive ${intensiveClass}"
+                    aria-pressed=${intensivePressed}
+                    ?disabled=${intensiveDisabled}
+                    @click=${() =>
+                      void this._toggleHouseIntensive(data, intensiveState.allOnlineActive, house)}
                   >
-                    <ha-icon icon=${preset.icon} aria-hidden="true"></ha-icon>
-                    <span>${title}</span>
+                    <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
+                    <span>${house.preset_intensive}</span>
                   </button>
-                `;
-              })}
-            </div>
-            ${
-              showIntensive
-                ? html`
-                    <button
-                      type="button"
-                      class="mv-btn-secondary mv-preset-btn mv-preset-intensive ${intensiveClass}"
-                      aria-pressed=${intensivePressed}
-                      ?disabled=${intensiveDisabled}
-                      @click=${() =>
-                        void this._toggleHouseIntensive(
-                          data,
-                          intensiveState.allOnlineActive,
-                          house,
-                        )}
-                    >
-                      <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
-                      <span>${house.preset_intensive}</span>
-                    </button>
-                  `
-                : nothing
-            }
-            <button
-              type="button"
-              class="mv-btn-secondary mv-preset-btn mv-preset-custom ${this._customOpen ? "is-active" : ""}"
-              aria-expanded=${this._customOpen ? "true" : "false"}
-              aria-controls=${this._customOpen ? "mv-house-custom-panel" : nothing}
-              ?disabled=${controlsDisabled}
-              @click=${() => this._toggleCustomSlider(data)}
-            >
-              <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
-              <span>${house.preset_custom}</span>
-              <ha-icon
-                class="mv-disclosure-chevron"
-                icon=${this._customOpen ? "mdi:chevron-up" : "mdi:chevron-down"}
-                aria-hidden="true"
-              ></ha-icon>
-            </button>
-          </div>
+                `
+              : nothing
+          }
+          <button
+            type="button"
+            class="mv-btn-secondary mv-preset-btn mv-preset-custom ${this._customOpen ? "is-active" : ""}"
+            aria-expanded=${this._customOpen ? "true" : "false"}
+            aria-controls=${this._customOpen ? "mv-house-custom-panel" : nothing}
+            ?disabled=${controlsDisabled}
+            @click=${() => this._toggleCustomSlider(data)}
+          >
+            <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+            <span>${house.preset_custom}</span>
+            <ha-icon
+              class="mv-disclosure-chevron"
+              icon=${this._customOpen ? "mdi:chevron-up" : "mdi:chevron-down"}
+              aria-hidden="true"
+            ></ha-icon>
+          </button>
           <button
             type="button"
             class="mv-btn-secondary mv-preset-btn mv-preset-off ${this._confirmAllOff ? "is-confirming" : ""} ${activePreset === "off" ? "is-active" : ""}"
@@ -1026,112 +1099,131 @@ export class MeltemHouseControlCard extends LitElement {
             <span>${housePresetLabel("off", house)}</span>
           </button>
         </div>
-
-        ${
-          this._confirmAllOff
-            ? html`
-                <div
-                  id="mv-house-confirm-bar"
-                  class="mv-confirm-bar is-warn"
-                  role="region"
-                  aria-label=${house.confirm_all_off_label}
-                >
-                  <span>${confirmText}</span>
-                  <div class="mv-confirm-actions">
-                    <button
-                      type="button"
-                      class="mv-btn-secondary mv-confirm-cancel"
-                      @click=${() => {
-                        this._confirmAllOff = false;
-                        this._focusElement(".mv-preset-off");
-                      }}
-                    >
-                      ${common.cancel}
-                    </button>
-                    <button
-                      type="button"
-                      class="mv-btn-secondary is-danger"
-                      ?disabled=${controlsDisabled}
-                      @click=${() =>
-                        void this._applyHouseAirflow(
-                          data,
-                          0,
-                          {
-                            full: house.toast_house_off,
-                            partial: house.toast_house_off_partial,
-                          },
-                          { closeCustomOnStart: true },
-                        )}
-                    >
-                      ${house.confirm_all_off_btn}
-                    </button>
-                  </div>
-                </div>
-              `
-            : nothing
-        }
-
-        ${
-          this._customOpen
-            ? html`
-                <div
-                  id="mv-house-custom-panel"
-                  class="mv-custom-panel"
-                  role="region"
-                  aria-label=${house.custom_panel_label}
-                >
-                  <mv-airflow-slider
-                    .value=${live(clampedCustom)}
-                    .min=${1}
-                    .max=${cap}
-                    .tone=${"balanced"}
-                    .disabled=${controlsDisabled}
-                    .label=${house.preset_custom}
-                    .unitLabel=${common.m3h_unit}
-                    @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
-                      this._customValue = ev.detail.value;
-                    }}
-                    @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
-                      this._customValue = ev.detail.value;
-                    }}
-                  ></mv-airflow-slider>
-                  <div class="mv-custom-actions">
-                    <button
-                      type="button"
-                      class="mv-btn-secondary"
-                      @click=${() => {
-                        this._customOpen = false;
-                        this._focusElement(".mv-preset-custom");
-                      }}
-                    >
-                      ${common.cancel}
-                    </button>
-                    <button
-                      type="button"
-                      class="mv-btn-tonal"
-                      ?disabled=${controlsDisabled}
-                      @click=${() =>
-                        void this._applyHouseAirflow(
-                          data,
-                          clampedCustom,
-                          {
-                            full: house.toast_house_sent,
-                            partial: house.toast_house_sent_partial,
-                          },
-                          { closeCustomOnSuccess: true },
-                        )}
-                    >
-                      <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
-                      <span>
-                        ${house.custom_apply.replaceAll("{value}", String(clampedCustom))}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              `
-            : nothing
-        }
       </div>
+    `;
+  }
+
+  private _renderActionDrawers(
+    data: HouseOverviewPayload,
+    house: HouseLabels,
+    common: CommonLabels,
+    controlsDisabled: boolean,
+    airflowTargetCount: number,
+  ): TemplateResult | typeof nothing {
+    if (!this._confirmAllOff && !this._customOpen) return nothing;
+    const cap = resolveHouseAirflowCap(data);
+    const clampedCustom = Math.min(cap, Math.max(1, Math.round(this._customValue)));
+    const confirmText =
+      airflowTargetCount < data.configured_unit_count
+        ? house.confirm_all_off_partial
+            .replaceAll("{count}", String(airflowTargetCount))
+            .replaceAll("{total}", String(data.configured_unit_count))
+        : house.confirm_all_off.replaceAll("{count}", String(airflowTargetCount));
+
+    return html`
+      ${
+        this._confirmAllOff
+          ? html`
+              <div
+                id="mv-house-confirm-bar"
+                class="mv-confirm-bar is-warn"
+                role="region"
+                aria-label=${house.confirm_all_off_label}
+              >
+                <span>${confirmText}</span>
+                <div class="mv-confirm-actions">
+                  <button
+                    type="button"
+                    class="mv-btn-secondary mv-confirm-cancel"
+                    @click=${() => {
+                      this._confirmAllOff = false;
+                      this._focusElement(".mv-preset-off");
+                    }}
+                  >
+                    ${common.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    class="mv-btn-secondary is-danger"
+                    ?disabled=${controlsDisabled}
+                    @click=${() =>
+                      void this._applyHouseAirflow(
+                        data,
+                        0,
+                        {
+                          full: house.toast_house_off,
+                          partial: house.toast_house_off_partial,
+                        },
+                        { closeCustomOnStart: true },
+                      )}
+                  >
+                    ${house.confirm_all_off_btn}
+                  </button>
+                </div>
+              </div>
+            `
+          : nothing
+      }
+      ${
+        this._customOpen
+          ? html`
+              <div
+                id="mv-house-custom-panel"
+                class="mv-custom-panel"
+                role="region"
+                aria-label=${house.custom_panel_label}
+              >
+                <mv-airflow-slider
+                  .value=${live(clampedCustom)}
+                  .min=${1}
+                  .max=${cap}
+                  .tone=${"balanced"}
+                  .disabled=${controlsDisabled}
+                  .label=${house.preset_custom}
+                  .unitLabel=${common.m3h_unit}
+                  @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
+                    this._customValue = ev.detail.value;
+                  }}
+                  @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+                    this._customValue = ev.detail.value;
+                  }}
+                ></mv-airflow-slider>
+                <div class="mv-custom-actions">
+                  <button
+                    type="button"
+                    class="mv-btn-secondary"
+                    @click=${() => {
+                      this._customOpen = false;
+                      this._focusElement(".mv-preset-custom");
+                    }}
+                  >
+                    ${common.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    class="mv-btn-tonal"
+                    ?disabled=${controlsDisabled}
+                    @click=${() =>
+                      void this._applyHouseAirflow(
+                        data,
+                        clampedCustom,
+                        {
+                          full: house.toast_house_sent,
+                          partial: house.toast_house_sent_partial,
+                        },
+                        { closeCustomOnSuccess: true },
+                      )}
+                  >
+                    <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                    <span>
+                      ${house.custom_apply.replaceAll("{value}", String(clampedCustom))}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            `
+          : nothing
+      }
     `;
   }
 
@@ -1172,44 +1264,51 @@ export class MeltemHouseControlCard extends LitElement {
 
     return html`
       <ha-card class="tone-${tone}">
-        ${this._renderHeader(data, house)}
+        ${this._renderHeader(data, lang, house)}
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
           ${this._renderAlerts(data.alerts, house, common)}
           ${this._renderCrossVentBanner(data, house, controlsDisabled)}
-          ${this._renderKpis(data, house, common)}
+
+          <div class="mv-house-body" @keydown=${this._onActionsKeyDown}>
+            <div class="mv-house-main">
+              ${this._renderKpis(data, lang, house, common)}
+              ${this._renderActions(data, house, controlsDisabled)}
+            </div>
+
+            ${
+              this._actionError
+                ? html`
+                    <div class="mv-error-box" role="alert">
+                      <span class="mv-error-msg">
+                        <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
+                        <span>${this._actionError}</span>
+                      </span>
+                      <button
+                        type="button"
+                        class="mv-retry-btn"
+                        @click=${() => {
+                          this._actionError = null;
+                        }}
+                      >
+                        ${common.close}
+                      </button>
+                    </div>
+                  `
+                : nothing
+            }
+
+            ${this._renderActionDrawers(
+              data,
+              house,
+              common,
+              controlsDisabled,
+              airflowTarget?.targetCount ?? data.available_unit_count,
+            )}
+          </div>
+
           ${this._renderThermalChips(data, lang, house)}
-
-          ${
-            this._actionError
-              ? html`
-                  <div class="mv-error-box" role="alert">
-                    <span class="mv-error-msg">
-                      <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-                      <span>${this._actionError}</span>
-                    </span>
-                    <button
-                      type="button"
-                      class="mv-retry-btn"
-                      @click=${() => {
-                        this._actionError = null;
-                      }}
-                    >
-                      ${common.close}
-                    </button>
-                  </div>
-                `
-              : nothing
-          }
-
-          ${this._renderActions(
-            data,
-            house,
-            common,
-            controlsDisabled,
-            airflowTarget?.targetCount ?? data.available_unit_count,
-          )}
         </div>
       </ha-card>
     `;

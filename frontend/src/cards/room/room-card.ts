@@ -666,29 +666,16 @@ export class MeltemRoomCard extends LitElement {
   private _renderStatusStrip(
     data: RoomOverviewPayload,
     room: RoomLabels,
-    headline: RoomHeadline,
     writeBadge: RoomWriteBadge | null,
     compact: boolean,
     isAutoModulated: boolean,
     isPreviewingOverride: boolean,
   ): TemplateResult | typeof nothing {
-    const showCompactBalance =
-      compact && headline.mode === "split" && Boolean(headline.balanceDelta);
     const showAutoSlot = !compact && isAutoModulated;
-    if (!writeBadge && !showAutoSlot && !showCompactBalance) return nothing;
+    if (!writeBadge && !showAutoSlot) return nothing;
 
     return html`
       <div class="mv-status-strip">
-        ${
-          showCompactBalance && headline.balanceDelta
-            ? html`
-                <span class="mv-chip">
-                  <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-                  <span>${room.balance_delta.replaceAll("{delta}", headline.balanceDelta)}</span>
-                </span>
-              `
-            : nothing
-        }
         ${
           writeBadge
             ? html`
@@ -751,14 +738,12 @@ export class MeltemRoomCard extends LitElement {
           splitMode
             ? html`
                 <div class="mv-split-slider-row">
-                  <div class="mv-split-slider-head">
-                    <span class="mv-split-slider-label is-supply">
-                      <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
-                      <span>${common.supply}</span>
-                    </span>
-                    <span>${this._previewSupply ?? target.supply ?? "—"} ${common.m3h_unit}</span>
-                  </div>
+                  <span class="mv-split-slider-label is-supply">
+                    <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+                    <span>${common.supply}</span>
+                  </span>
                   <mv-airflow-slider
+                    class="mv-split-slider"
                     .value=${live(this._previewSupply ?? target.supply ?? 0)}
                     .measured=${data.supply_measured}
                     .max=${data.max_airflow}
@@ -766,7 +751,7 @@ export class MeltemRoomCard extends LitElement {
                     .disabled=${sliderDisabled || target.extract === null}
                     .pending=${isPending}
                     .autoModulated=${isAutoModulated}
-                    .showTicks=${!compact}
+                    .showTicks=${false}
                     .label=${`${data.name} ${common.supply}`}
                     .unitLabel=${common.m3h_unit}
                     @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
@@ -784,16 +769,17 @@ export class MeltemRoomCard extends LitElement {
                       void this._sendAirflow(data, ev.detail.value, target.extract);
                     }}
                   ></mv-airflow-slider>
+                  <span class="mv-split-slider-val" aria-hidden="true">
+                    ${this._previewSupply ?? target.supply ?? "—"}
+                  </span>
                 </div>
                 <div class="mv-split-slider-row">
-                  <div class="mv-split-slider-head">
-                    <span class="mv-split-slider-label is-extract">
-                      <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
-                      <span>${common.extract}</span>
-                    </span>
-                    <span>${this._previewExtract ?? target.extract ?? "—"} ${common.m3h_unit}</span>
-                  </div>
+                  <span class="mv-split-slider-label is-extract">
+                    <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+                    <span>${common.extract}</span>
+                  </span>
                   <mv-airflow-slider
+                    class="mv-split-slider"
                     .value=${live(this._previewExtract ?? target.extract ?? 0)}
                     .measured=${data.extract_measured}
                     .max=${data.max_airflow}
@@ -801,7 +787,7 @@ export class MeltemRoomCard extends LitElement {
                     .disabled=${sliderDisabled || target.supply === null}
                     .pending=${isPending}
                     .autoModulated=${isAutoModulated}
-                    .showTicks=${!compact}
+                    .showTicks=${true}
                     .label=${`${data.name} ${common.extract}`}
                     .unitLabel=${common.m3h_unit}
                     @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
@@ -819,10 +805,14 @@ export class MeltemRoomCard extends LitElement {
                       void this._sendAirflow(data, target.supply, ev.detail.value);
                     }}
                   ></mv-airflow-slider>
+                  <span class="mv-split-slider-val" aria-hidden="true">
+                    ${this._previewExtract ?? target.extract ?? "—"}
+                  </span>
                 </div>
               `
             : html`
                 <mv-airflow-slider
+                  class="mv-coupled-slider"
                   .value=${live(this._previewSupply ?? coupledSliderValue(target))}
                   .measured=${singleMeasured}
                   .max=${data.max_airflow}
@@ -1115,6 +1105,7 @@ export class MeltemRoomCard extends LitElement {
   private _renderKpis(
     data: RoomOverviewPayload,
     room: RoomLabels,
+    headline: RoomHeadline,
   ): TemplateResult | typeof nothing {
     const lang = this._lang();
     const compact = this._config.layout === "compact";
@@ -1232,6 +1223,33 @@ export class MeltemRoomCard extends LitElement {
       }
     }
 
+    if (compact && headline.mode === "split" && headline.balanceDelta) {
+      metrics.push(
+        this._renderMetricItem(
+          "mdi:scale-balance",
+          room.kpi_balance,
+          headline.balanceDelta,
+          data.entities.airflow_balance,
+        ),
+      );
+    }
+
+    if (compact) {
+      const filterTone = filterChipTone(data.days_until_filter_change, data.filter_change_due);
+      const rawHasFilter =
+        data.days_until_filter_change !== null || data.filter_change_due === true;
+      if (rawHasFilter && filterTone !== "neutral") {
+        const filterLabel = data.filter_change_due
+          ? room.filter_due
+          : room.filter_days.replaceAll("{days}", String(data.days_until_filter_change ?? 0));
+        const filterEntity =
+          data.entities.days_until_filter_change ?? data.entities.filter_change_due;
+        metrics.push(
+          this._renderMetricItem("mdi:air-filter", "", filterLabel, filterEntity, filterTone),
+        );
+      }
+    }
+
     if (!metrics.length && !callouts.length) return nothing;
     return html`
       <div class="mv-kpi-row">
@@ -1247,11 +1265,11 @@ export class MeltemRoomCard extends LitElement {
   ): TemplateResult | typeof nothing {
     const lang = this._lang();
     const compact = this._config.layout === "compact";
+    if (compact) return nothing;
     const showFullKpis = this._config.show_kpis !== false;
     const filterTone = filterChipTone(data.days_until_filter_change, data.filter_change_due);
-    const rawHasFilter = data.days_until_filter_change !== null || data.filter_change_due === true;
-    const hasFilter = rawHasFilter && (!compact || filterTone !== "neutral");
-    const hasOutdoor = !compact && showFullKpis && data.outdoor_air_temperature !== null;
+    const hasFilter = data.days_until_filter_change !== null || data.filter_change_due === true;
+    const hasOutdoor = showFullKpis && data.outdoor_air_temperature !== null;
     if (!hasFilter && !hasOutdoor) return nothing;
 
     const filterLabel = data.filter_change_due
@@ -1378,7 +1396,6 @@ export class MeltemRoomCard extends LitElement {
           ${this._renderStatusStrip(
             data,
             room,
-            headline,
             writeBadge,
             compact,
             isAutoModulated,
@@ -1408,7 +1425,7 @@ export class MeltemRoomCard extends LitElement {
             controlsDisabled,
             compact,
           )}
-          ${this._renderKpis(data, room)}
+          ${this._renderKpis(data, room, headline)}
           ${this._renderFooter(data, room)}
         </div>
       </ha-card>

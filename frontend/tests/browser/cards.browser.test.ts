@@ -142,6 +142,8 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
   total_airflow_balance: 25,
   totals_complete: true,
   unknown_units: [],
+  outdoor_air_temperature: 7.4,
+  outdoor_temperature_entity_id: "sensor.living_outdoor_temp",
   heat_recovery_power_w: 420,
   heat_recovery_energy_kwh: 18.5,
   heat_loss_power_w: 65,
@@ -365,6 +367,7 @@ describe("Meltem custom cards in real Chromium", () => {
           supply_level: 97,
           extract_level: 45,
           max_airflow: 97,
+          days_until_filter_change: 22,
         },
       },
       {
@@ -432,6 +435,36 @@ describe("Meltem custom cards in real Chromium", () => {
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
 
+      // Unified split sliders: both tracks align on identical X bounds in LTR & RTL,
+      // stay >= 24px WCAG touch height, and match coupled slider + ticks height exactly (72px === 72px).
+      const splitSliders = Array.from(
+        card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-split-slider") ?? [],
+      );
+      if (splitSliders.length === 2) {
+        const supplyRect = splitSliders[0].getBoundingClientRect();
+        const extractRect = splitSliders[1].getBoundingClientRect();
+        expect(Math.abs(supplyRect.left - extractRect.left)).toBeLessThanOrEqual(1);
+        expect(Math.abs(supplyRect.right - extractRect.right)).toBeLessThanOrEqual(1);
+        expect(supplyRect.height).toBeGreaterThanOrEqual(24);
+        expect(supplyRect.height).toBeLessThanOrEqual(26);
+        const groupRect = card.shadowRoot
+          ?.querySelector<HTMLElement>(".mv-slider-group.is-split")
+          ?.getBoundingClientRect();
+        expect(groupRect?.height ?? 0).toBeGreaterThanOrEqual(70);
+        expect(groupRect?.height ?? 0).toBeLessThanOrEqual(74);
+        if (sc.layout === "compact") {
+          expect(card.shadowRoot?.querySelector(".mv-card-footer")).toBeNull();
+        }
+      } else {
+        const coupledGroup = card.shadowRoot
+          ?.querySelector<HTMLElement>(".mv-slider-group")
+          ?.getBoundingClientRect();
+        if (coupledGroup) {
+          expect(coupledGroup.height).toBeGreaterThanOrEqual(70);
+          expect(coupledGroup.height).toBeLessThanOrEqual(74);
+        }
+      }
+
       // RM-14: Previewing a slider drag in sensor-controlled mode must NOT shift slider vertically (0 px CLS).
       if (sc.width === 360 && !sc.dark && !sc.rtl && sc.layout === "full" && sc.payload.available) {
         const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement | null;
@@ -478,14 +511,19 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-house-control-card renders without overflow at 360px, 680px & 1280px (incl. confirm, custom slider, incomplete tooltip, Escape, and RTL)", async () => {
+  it("meltem-house-control-card renders without overflow at 360px, 412px, 680px, 860px & 1280px (incl. desktop 2-zone split, outdoor chip, full-width drawers, incomplete tooltip, Escape, and RTL)", async () => {
     const callService = vi.fn(async () => {});
     for (const [width, dark, rtl] of [
       [360, false, false],
       [360, true, false],
       [360, false, true],
+      [412, false, false],
       [680, false, false],
+      [860, false, false],
+      [910, false, false],
       [1280, false, false],
+      [1280, true, false],
+      [1280, false, true],
     ] as const) {
       await page.viewport(width, 900);
       applyTheme(dark);
@@ -515,7 +553,39 @@ describe("Meltem custom cards in real Chromium", () => {
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
 
-      // HS-8: Cross-vent link meets >= 24px (32px) WCAG 2.5.8 touch target floor
+      // Outdoor temperature chip renders in header beside online status pill
+      expect(card.shadowRoot?.querySelector(".mv-house-header-end")?.textContent).toContain(
+        "Außen 7,4",
+      );
+
+      // Responsive layout assertions: 2-zone desktop split at >= 860px, 2+1 flow strip at <= 480px
+      const kpisEl = card.shadowRoot?.querySelector(".mv-house-kpis") as HTMLElement;
+      const actionsEl = card.shadowRoot?.querySelector(".mv-actions-block") as HTMLElement;
+      const flowCells = Array.from(
+        card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-flow-cell") ?? [],
+      );
+      expect(flowCells.length).toBe(3);
+      const kpisRect = kpisEl.getBoundingClientRect();
+      const actionsRect = actionsEl.getBoundingClientRect();
+      const supplyRect = flowCells[0].getBoundingClientRect();
+      const balanceRect = flowCells[2].getBoundingClientRect();
+
+      if (width >= 900) {
+        // Wide desktop (>= 860px card content box): telemetry and controls sit side by side,
+        // and all 3 flow cells stay on one horizontal row (named @container prevents split-edge collapse).
+        if (rtl) {
+          expect(actionsRect.right).toBeLessThanOrEqual(kpisRect.left + 1);
+        } else {
+          expect(kpisRect.right).toBeLessThanOrEqual(actionsRect.left + 1);
+        }
+        expect(Math.abs(supplyRect.top - balanceRect.top)).toBeLessThanOrEqual(2);
+      } else if (width <= 480) {
+        // Mobile / 1-column: balance cell wraps cleanly to row 2 below supply & extract.
+        expect(balanceRect.top).toBeGreaterThanOrEqual(supplyRect.bottom - 1);
+        expect(actionsRect.top).toBeGreaterThanOrEqual(kpisRect.bottom - 1);
+      }
+
+      // HS-8: Cross-vent link meets >= 24px (28px) WCAG 2.5.8 touch target floor
       const cvLink = card.shadowRoot?.querySelector(".mv-house-cv-link") as HTMLElement | null;
       expect(cvLink).not.toBeNull();
       if (cvLink) {
@@ -539,24 +609,30 @@ describe("Meltem custom cards in real Chromium", () => {
         }
       }
 
-      // Expand All Off inline confirm bar, verify zero overflow, and dismiss via Escape
+      // Expand All Off inline confirm bar (full width below main band), verify zero overflow, and dismiss via Escape
       const allOffBtn = card.shadowRoot?.querySelector(".mv-preset-off") as HTMLButtonElement;
       allOffBtn.click();
       await card.updateComplete;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-confirm-bar");
       expect(confirmBar).not.toBeNull();
+      if (width >= 900 && confirmBar) {
+        expect(confirmBar.getBoundingClientRect().width).toBeGreaterThan(actionsRect.width);
+      }
       confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await card.updateComplete;
       expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
 
-      // Expand Custom slider panel, verify zero overflow, and dismiss via Escape
+      // Expand Custom slider panel (full width below main band), verify zero overflow, and dismiss via Escape
       const customBtn = card.shadowRoot?.querySelector(".mv-preset-custom") as HTMLButtonElement;
       customBtn.click();
       await card.updateComplete;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       const customPanel = card.shadowRoot?.querySelector<HTMLElement>(".mv-custom-panel");
       expect(customPanel).not.toBeNull();
+      if (width >= 900 && customPanel) {
+        expect(customPanel.getBoundingClientRect().width).toBeGreaterThan(actionsRect.width);
+      }
       customPanel?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await card.updateComplete;
       expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();

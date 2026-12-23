@@ -58,8 +58,17 @@ export interface BalanceGaugeGeometry {
   direction: "negative" | "balanced" | "positive";
   fillStartPct: number;
   fillWidthPct: number;
+  deltaValue: string;
   deltaText: string;
   directionLabel: string;
+}
+
+export interface HouseAirflowCapacity {
+  maxTotalAirflow: number;
+  supplyPct: number | null;
+  extractPct: number | null;
+  supplyFillPct: number;
+  extractFillPct: number;
 }
 
 export type HouseLabels = Readonly<Record<HouseCardI18nKey, string>>;
@@ -332,6 +341,42 @@ export function sortHouseAlerts(alerts: readonly AlertItemPayload[]): AlertItemP
   return [...alerts].sort((a, b) => rank[a.severity] - rank[b.severity]);
 }
 
+/** Compute total house airflow capacity and supply/extract utilization percentages from configured units. */
+export function computeHouseAirflowCapacity(data: HouseOverviewPayload): HouseAirflowCapacity {
+  const maxTotalAirflow = data.units.reduce(
+    (sum, u) =>
+      sum + (Number.isFinite(u.max_airflow) && u.max_airflow > 0 ? Math.round(u.max_airflow) : 0),
+    0,
+  );
+  if (!data.totals_complete || maxTotalAirflow <= 0) {
+    return {
+      maxTotalAirflow,
+      supplyPct: null,
+      extractPct: null,
+      supplyFillPct: 0,
+      extractFillPct: 0,
+    };
+  }
+  const calc = (flow: number | null): { pct: number | null; fillPct: number } => {
+    if (flow === null || !Number.isFinite(flow)) {
+      return { pct: null, fillPct: 0 };
+    }
+    const clampedFlow = Math.max(0, flow);
+    const pct = Math.min(100, Math.round((clampedFlow / maxTotalAirflow) * 100));
+    const fillPct = clampedFlow <= 0 ? 0 : Math.min(100, Math.max(3, pct));
+    return { pct, fillPct };
+  };
+  const supply = calc(data.total_supply_air_flow);
+  const extract = calc(data.total_extract_air_flow);
+  return {
+    maxTotalAirflow,
+    supplyPct: supply.pct,
+    extractPct: extract.pct,
+    supplyFillPct: supply.fillPct,
+    extractFillPct: extract.fillPct,
+  };
+}
+
 /** Compute centered bidirectional gauge geometry for house airflow balance. */
 export function computeBalanceGauge(
   data: HouseOverviewPayload,
@@ -344,6 +389,7 @@ export function computeBalanceGauge(
       direction: "balanced",
       fillStartPct: 50,
       fillWidthPct: 0,
+      deltaValue: labels.totals_incomplete,
       deltaText: labels.totals_incomplete,
       directionLabel: labels.totals_incomplete,
     };
@@ -358,23 +404,27 @@ export function computeBalanceGauge(
   const widthPct = Math.round(ratio * 50);
 
   if (delta > 0) {
+    const deltaValue = `+${delta}`;
     return {
       known: true,
       direction: "positive",
       fillStartPct: 50,
-      fillWidthPct: Math.max(4, widthPct),
-      deltaText: `+${delta} ${common.m3h_unit}`,
+      fillWidthPct: Math.max(6, widthPct),
+      deltaValue,
+      deltaText: `${deltaValue} ${common.m3h_unit}`,
       directionLabel: labels.balance_positive,
     };
   }
   if (delta < 0) {
-    const w = Math.max(4, widthPct);
+    const w = Math.max(6, widthPct);
+    const deltaValue = `−${Math.abs(delta)}`;
     return {
       known: true,
       direction: "negative",
       fillStartPct: 50 - w,
       fillWidthPct: w,
-      deltaText: `−${Math.abs(delta)} ${common.m3h_unit}`,
+      deltaValue,
+      deltaText: `${deltaValue} ${common.m3h_unit}`,
       directionLabel: labels.balance_negative,
     };
   }
@@ -383,6 +433,7 @@ export function computeBalanceGauge(
     direction: "balanced",
     fillStartPct: 50,
     fillWidthPct: 0,
+    deltaValue: "0",
     deltaText: `0 ${common.m3h_unit}`,
     directionLabel: labels.balance_balanced,
   };
