@@ -685,7 +685,8 @@ class TestSubscriptionsAndWebSockets:
         assert room_view["path"] == "room-slave-2"
         assert room_view["sections"][0]["cards"][0]["type"] == "custom:meltem-room-card"
         assert room_view["sections"][0]["cards"][0]["layout"] == "full"
-        assert room_view["sections"][0]["cards"][0]["show_kpis"] is False
+        assert room_view["sections"][0]["cards"][0]["kpi_mode"] == "air_quality"
+        assert "show_kpis" not in room_view["sections"][0]["cards"][0]
         assert room_view["sections"][0]["cards"][1]["type"] == "custom:meltem-unit-settings-card"
         assert room_view["sections"][0]["cards"][1]["show_profile_badge"] is False
         assert room_view["sections"][0]["cards"][2]["type"] == "logbook"
@@ -702,6 +703,7 @@ class TestSubscriptionsAndWebSockets:
             "custom:meltem-room-card"
         ]
         assert "show_kpis" not in plain_room_view["sections"][0]["cards"][0]
+        assert "kpi_mode" not in plain_room_view["sections"][0]["cards"][0]
         assert plain_room_view["sections"][1]["cards"][0]["type"] == (
             "custom:meltem-climate-chart-card"
         )

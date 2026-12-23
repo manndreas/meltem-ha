@@ -43,6 +43,8 @@ export interface RoomWriteBadge {
   detail: string | null;
 }
 
+export type RoomKpiMode = "all" | "air_quality" | "none";
+
 export interface RoomCardConfig {
   type?: string;
   unit?: string;
@@ -51,6 +53,7 @@ export interface RoomCardConfig {
   show_header?: boolean;
   show_profile_badge?: boolean;
   show_kpis?: boolean;
+  kpi_mode?: RoomKpiMode;
   navigation_path?: string;
   language?: string;
 }
@@ -59,6 +62,56 @@ export type RoomLabels = Readonly<Record<RoomCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export const DEFAULT_RESTORE_AIRFLOW = 40;
+const _LAST_AIRFLOW_STORAGE_PREFIX = "meltem_room_last_airflow:";
+
+/** Resolve effective KPI visibility mode, honoring legacy `show_kpis: false`. */
+export function resolveRoomKpiMode(config: RoomCardConfig): RoomKpiMode {
+  if (
+    config.kpi_mode === "all" ||
+    config.kpi_mode === "air_quality" ||
+    config.kpi_mode === "none"
+  ) {
+    return config.kpi_mode;
+  }
+  return config.show_kpis === false ? "none" : "all";
+}
+
+/** Load the last remembered non-zero airflow for `unitKey` from `localStorage` safely. */
+export function loadRememberedAirflow(
+  unitKey: string | null | undefined,
+  maxAirflow: number,
+): number {
+  if (!unitKey || typeof localStorage === "undefined") {
+    return clampAirflow(DEFAULT_RESTORE_AIRFLOW, maxAirflow);
+  }
+  try {
+    const raw = localStorage.getItem(`${_LAST_AIRFLOW_STORAGE_PREFIX}${unitKey}`);
+    if (raw === null) return clampAirflow(DEFAULT_RESTORE_AIRFLOW, maxAirflow);
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return clampAirflow(DEFAULT_RESTORE_AIRFLOW, maxAirflow);
+    }
+    return clampAirflow(parsed, maxAirflow);
+  } catch {
+    return clampAirflow(DEFAULT_RESTORE_AIRFLOW, maxAirflow);
+  }
+}
+
+/** Persist the last non-zero airflow for `unitKey` in `localStorage` safely. */
+export function saveRememberedAirflow(
+  unitKey: string | null | undefined,
+  airflow: number,
+  maxAirflow: number,
+): void {
+  if (!unitKey || typeof localStorage === "undefined") return;
+  const clamped = clampAirflow(airflow, maxAirflow);
+  if (clamped <= 0) return;
+  try {
+    localStorage.setItem(`${_LAST_AIRFLOW_STORAGE_PREFIX}${unitKey}`, String(clamped));
+  } catch {
+    // Ignore storage quota or private-mode access errors.
+  }
+}
 
 /** Clamp an airflow value into `0..maxAirflow`. */
 export function clampAirflow(value: number, maxAirflow: number): number {
@@ -217,18 +270,53 @@ export function computeModeBadge(
       if (known && supply !== extract) {
         return { label: room.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
       }
-      if (data.preset_mode === "low") {
-        return { label: room.preset_low, tone: "ok", icon: "mdi:fan-speed-1" };
-      }
-      if (data.preset_mode === "medium") {
-        return { label: room.preset_medium, tone: "ok", icon: "mdi:fan-speed-2" };
-      }
-      if (data.preset_mode === "high") {
-        return { label: room.preset_high, tone: "ok", icon: "mdi:fan-speed-3" };
-      }
-      return { label: common.balanced, tone: "ok", icon: "mdi:fan" };
+      return { label: room.mode_manual, tone: "ok", icon: "mdi:fan" };
     }
   }
+}
+
+/** Return true for short-lived write statuses rendered inline in the hero (0 px layout shift). */
+export function isTransientWriteStatus(status: WriteStatusKind | null): boolean {
+  return status === "pending" || status === "confirmed";
+}
+
+/**
+ * Return a compact measured-flow divergence string (e.g. `"28"` or `"28/35"`) when live
+ * measured airflow differs from the displayed target by >= 2 m³/h (ramp, frost, or lag).
+ */
+export function computeActualMismatchText(
+  data: RoomOverviewPayload,
+  target: EffectiveTargetPair,
+  splitMode: boolean,
+  headlineMode: RoomHeadline["mode"],
+  isPreviewing: boolean,
+): string | null {
+  if (
+    !data.available ||
+    isPreviewing ||
+    headlineMode === "pending_balanced" ||
+    data.level_source === "measured"
+  ) {
+    return null;
+  }
+  const isSplit = splitMode || target.supply !== target.extract;
+  if (!isSplit) {
+    const measuredAvg = averageMeasuredAirflow(data);
+    if (measuredAvg === null || target.supply === null) return null;
+    return Math.abs(measuredAvg - target.supply) >= 2 ? String(measuredAvg) : null;
+  }
+  const supplyDiff =
+    data.supply_measured !== null &&
+    target.supply !== null &&
+    Math.abs(data.supply_measured - target.supply) >= 2;
+  const extractDiff =
+    data.extract_measured !== null &&
+    target.extract !== null &&
+    Math.abs(data.extract_measured - target.extract) >= 2;
+  if (!supplyDiff && !extractDiff) return null;
+  const s = data.supply_measured !== null ? String(Math.round(data.supply_measured)) : "—";
+  const e = data.extract_measured !== null ? String(Math.round(data.extract_measured)) : "—";
+  return `${s}/${e}`;
 }
 
 /** Compute the hero airflow display in native `m³/h`. */
@@ -418,6 +506,20 @@ export function presetOptionLabel(option: string, room: RoomLabels): string {
       return room.preset_high;
     default:
       return option;
+  }
+}
+
+/** MDI icon matching Whole-House presets (`low` / `medium` / `high`). */
+export function presetOptionIcon(option: string): string {
+  switch (option) {
+    case "low":
+      return "mdi:fan-speed-1";
+    case "medium":
+      return "mdi:fan-speed-2";
+    case "high":
+      return "mdi:fan-speed-3";
+    default:
+      return "mdi:fan";
   }
 }
 

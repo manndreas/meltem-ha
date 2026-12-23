@@ -62,7 +62,7 @@ export const CARD_METAS: readonly CardMeta[] = [
       layout: "full",
       show_header: true,
       show_profile_badge: true,
-      show_kpis: true,
+      kpi_mode: "all",
     }),
     configForm: () => ({
       schema: [
@@ -82,7 +82,24 @@ export const CARD_METAS: readonly CardMeta[] = [
         },
         { name: "show_header", selector: { boolean: {} } },
         { name: "show_profile_badge", selector: { boolean: {} } },
-        { name: "show_kpis", selector: { boolean: {} } },
+        {
+          name: "kpi_mode",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "all", label: _isEditorGerman() ? "Alle Werte" : "All KPIs" },
+                {
+                  value: "air_quality",
+                  label: _isEditorGerman()
+                    ? "Nur Luftqualität (CO₂/VOC)"
+                    : "Air quality only (CO₂/VOC)",
+                },
+                { value: "none", label: _isEditorGerman() ? "Ausgeblendet" : "Hidden" },
+              ],
+            },
+          },
+        },
         { name: "navigation_path", selector: { text: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
@@ -94,7 +111,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             layout: "Card layout",
             show_header: "Show card header",
             show_profile_badge: "Show unit profile badge",
-            show_kpis: "Show air-quality & thermal KPIs",
+            kpi_mode: "Air-quality & thermal KPIs",
             navigation_path: "Detail view path (optional)",
           },
           {
@@ -103,7 +120,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             layout: "Karten-Layout",
             show_header: "Kartenkopf anzeigen",
             show_profile_badge: "Geräteprofil-Badge anzeigen",
-            show_kpis: "Luftqualitäts- & Temperaturwerte anzeigen",
+            kpi_mode: "Luftqualitäts- & Temperaturwerte",
             navigation_path: "Pfad zur Detailansicht (optional)",
           },
         ),

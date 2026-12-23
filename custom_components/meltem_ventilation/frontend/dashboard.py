@@ -286,7 +286,7 @@ def _room_card_config(
     rooms: Sequence[RoomConfig] | None = None,
     layout: str = "compact",
     include_navigation: bool = True,
-    show_kpis: bool = True,
+    kpi_mode: str | None = None,
 ) -> dict[str, Any]:
     card: dict[str, Any] = {
         "type": "custom:meltem-room-card",
@@ -295,8 +295,8 @@ def _room_card_config(
         "show_header": True,
         "grid_options": {"columns": "full", "rows": "auto"},
     }
-    if not show_kpis:
-        card["show_kpis"] = False
+    if kpi_mode is not None:
+        card["kpi_mode"] = kpi_mode
     if include_navigation:
         card["navigation_path"] = room_view_path(room.key, rooms=rooms, slave=room.slave)
     return card
@@ -491,7 +491,7 @@ def _room_subview(
             room,
             layout="full",
             include_navigation=False,
-            show_kpis=not has_hrv,
+            kpi_mode="air_quality" if has_hrv else None,
         ),
     ]
     if has_hrv or has_enabled_external_input_entities(hass, coordinator.entry_id, room.key):

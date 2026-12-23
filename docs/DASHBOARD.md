@@ -63,11 +63,13 @@ active Home Assistant language):
 ### `custom:meltem-room-card`
 
 Controls a single Meltem unit in native `m³/h` (`0..97` for `M-WRG-S`, `0..100`
-for `M-WRG-II`) with coupled or unified compact inline split supply/extract
-sliders using atomic `meltem_ventilation.set_airflow` writes, quick modes,
+for `M-WRG-II`) with coupled or unified compact inline split native-`m³/h`
+sliders (with floating drag-value preview, clickable scale ticks, hatched
+auto-modulated styling, and one-tap balance equalization) using atomic
+`meltem_ventilation.set_airflow` writes, quick modes (`Low`, `Medium`, `High`),
 intensive ventilation, capability-gated sensor control (`-F`, `-FC`,
-`O/VOC-AUL`), honest write confirmation feedback, alerts, and clickable
-climate/air-quality chips.
+`O/VOC-AUL`), persistent power-on airflow memory, zero-shift inline write
+confirmation feedback, alerts, and clickable climate/air-quality chips.
 
 ```yaml
 type: custom:meltem-room-card
@@ -75,7 +77,7 @@ unit: slave_2 # or entity: fan.meltem_living_room_supply_air
 layout: full # or compact
 show_header: true
 show_profile_badge: true
-show_kpis: true # set false when paired beside meltem-heat-recovery-card
+kpi_mode: all # all | air_quality | none (legacy show_kpis: false still supported)
 navigation_path: room-slave-2 # optional link to a room detail subview
 ```
 

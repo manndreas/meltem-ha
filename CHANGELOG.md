@@ -19,11 +19,17 @@
     2-column Maintenance overview + diagnostics, side-aligned HRV KPIs, and
     single-row wide Room controls).
   - **`custom:meltem-room-card`** (`full` and `compact` layouts): coupled or
-    unified compact inline split native-`m³/h` sliders committing atomically via
-    `meltem_ventilation.set_airflow`, quick modes, intensive override,
-    capability-gated sensor control, honest write/readback status, alerts, and
-    clickable air-quality KPIs (with compact inline balance and filter warnings
-    so split and balanced overview cards share the same visual rhythm).
+    unified compact inline split native-`m³/h` sliders (with floating
+    drag-value bubbles, clickable scale ticks, hatched sensor-auto visuals,
+    touch-friendly split heights, a 2-segment coupled/split toggle with one-tap
+    balance equalization, and persistent per-room power-on airflow memory)
+    committing atomically via `meltem_ventilation.set_airflow`, icon-aligned
+    quick modes (`Low`, `Medium`, `High`), intensive override, unified blue
+    capability-gated sensor control, zero-shift inline write confirmation and
+    measured-vs-target feedback, alerts, and configurable `kpi_mode`
+    (`all` | `air_quality` | `none`, keeping CO₂/VOC visible beside the HRV
+    schematic in room detail views and compact inline drying tooltips + filter
+    warnings so overview cards align cleanly).
   - **`custom:meltem-house-control-card`**: compact 2-zone desktop command bar
     pairing a unified supply/extract/balance strip (with house capacity
     utilization bars and centered bidirectional balance gauge) alongside

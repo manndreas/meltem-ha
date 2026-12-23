@@ -216,18 +216,44 @@ describe("<mv-airflow-slider>", () => {
     expect(slider.shadowRoot?.querySelector(".mv-track-shell.is-auto")).not.toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-track-shell.is-pending")).not.toBeNull();
 
-    // Drag updates preview only (Modbus safe: zero commit events during drag).
+    // Drag updates preview only (Modbus safe: zero commit events during drag) and shows floating drag bubble.
+    slider.overrideHint = "→ Manual";
     input!.value = "65";
     input!.dispatchEvent(new Event("input", { bubbles: true }));
     await flush(slider);
     expect(previewSpy).toHaveBeenCalledWith(65);
     expect(commitSpy).not.toHaveBeenCalled();
+    const bubble = slider.shadowRoot?.querySelector(".mv-drag-bubble");
+    expect(bubble?.textContent).toContain("65");
+    expect(bubble?.textContent).toContain("→ Manual");
 
-    // Release commits once.
+    // Release commits once and hides floating drag bubble.
     input!.dispatchEvent(new Event("change", { bubbles: true }));
     await flush(slider);
     expect(commitSpy).toHaveBeenCalledWith(65);
     expect(slider.value).toBe(65);
+    expect(slider.shadowRoot?.querySelector(".mv-drag-bubble")).toBeNull();
+
+    // Clicking a tick commits once; clicking current tick in manual mode is a no-op, while auto mode commits.
+    commitSpy.mockClear();
+    slider.autoModulated = false;
+    slider.value = 40;
+    await flush(slider);
+    const tickBtns = Array.from(
+      slider.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.mv-tick") ?? [],
+    );
+    expect(tickBtns.length).toBeGreaterThanOrEqual(4);
+    tickBtns.find((b) => b.textContent?.trim() === "40")?.click();
+    expect(commitSpy).not.toHaveBeenCalled();
+    tickBtns.find((b) => b.textContent?.trim() === "60")?.click();
+    await flush(slider);
+    expect(commitSpy).toHaveBeenCalledWith(60);
+
+    commitSpy.mockClear();
+    slider.autoModulated = true;
+    await flush(slider);
+    tickBtns.find((b) => b.textContent?.trim() === "60")?.click();
+    expect(commitSpy).toHaveBeenCalledWith(60);
 
     // Clamps out-of-range values to model max (97 for M-WRG-S).
     input!.value = "120";

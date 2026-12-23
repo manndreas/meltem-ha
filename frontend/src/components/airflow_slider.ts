@@ -43,7 +43,42 @@ export class MeltemAirflowSlider extends LitElement {
         position: relative;
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 2px;
+      }
+
+      .mv-track-outer {
+        position: relative;
+      }
+
+      .mv-drag-bubble {
+        position: absolute;
+        bottom: calc(100% + 6px);
+        z-index: 30;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 8px 2px;
+        border-radius: var(--mv-radius-s, 6px);
+        border: 1px solid var(--mv-border-strong);
+        background: var(--mv-surface-card);
+        color: var(--primary-text-color);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+        font-size: var(--mv-font-xs);
+        font-weight: 700;
+        line-height: 1.2;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        pointer-events: none;
+        transform: translateX(calc(-1 * var(--mv-bubble-pct, 50%)));
+      }
+
+      :host(:dir(rtl)) .mv-drag-bubble {
+        transform: translateX(var(--mv-bubble-pct, 50%));
+      }
+
+      .mv-drag-bubble-hint {
+        font-weight: 600;
+        color: var(--mv-primary-ink);
       }
 
       .mv-track-shell {
@@ -55,18 +90,22 @@ export class MeltemAirflowSlider extends LitElement {
         border: 1px solid var(--mv-divider);
         overflow: hidden;
         --mv-slider-accent: var(--primary-color, #03a9f4);
+        --mv-slider-auto-border: var(--mv-primary-accent);
       }
 
       .mv-track-shell.tone-supply {
         --mv-slider-accent: var(--mv-supply-color, #0288d1);
+        --mv-slider-auto-border: var(--mv-supply-color, #0288d1);
       }
 
       .mv-track-shell.tone-extract {
         --mv-slider-accent: var(--mv-extract-color, #f57c00);
+        --mv-slider-auto-border: color-mix(in srgb, var(--mv-extract-color, #f57c00) 80%, var(--primary-text-color));
       }
 
       .mv-track-shell.tone-intensive {
         --mv-slider-accent: var(--mv-intensive-color, #ef6c00);
+        --mv-slider-auto-border: color-mix(in srgb, var(--mv-intensive-color, #ef6c00) 80%, var(--primary-text-color));
       }
 
       .mv-track-shell.is-disabled {
@@ -89,8 +128,22 @@ export class MeltemAirflowSlider extends LitElement {
       }
 
       .mv-track-shell.is-auto .mv-fill {
-        background: color-mix(in srgb, var(--mv-slider-accent) 18%, transparent);
+        background: repeating-linear-gradient(
+          -45deg,
+          color-mix(in srgb, var(--mv-slider-accent) 22%, transparent) 0 5px,
+          color-mix(in srgb, var(--mv-slider-accent) 8%, transparent) 5px 10px
+        );
         border-inline-end-style: dashed;
+      }
+
+      .mv-track-shell.is-auto .mv-range-input::-webkit-slider-thumb {
+        background: var(--mv-surface-card);
+        border: 2.5px solid var(--mv-slider-auto-border);
+      }
+
+      .mv-track-shell.is-auto .mv-range-input::-moz-range-thumb {
+        background: var(--mv-surface-card);
+        border: 2.5px solid var(--mv-slider-auto-border);
       }
 
       .mv-soft-limit-zone {
@@ -184,25 +237,61 @@ export class MeltemAirflowSlider extends LitElement {
 
       .mv-ticks {
         position: relative;
-        height: 16px;
-        font-size: var(--mv-font-xs);
-        line-height: 16px;
-        color: var(--secondary-text-color);
-        font-variant-numeric: tabular-nums;
+        height: 24px;
         user-select: none;
       }
 
       .mv-tick {
+        appearance: none;
+        box-sizing: border-box;
         position: absolute;
-        transform: translateX(-50%);
+        top: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 24px;
+        min-height: 24px;
+        margin: 0;
+        padding: 3px 4px 1px;
+        border: none;
+        border-radius: var(--mv-radius-s, 6px);
+        background: transparent;
+        color: var(--secondary-text-color);
+        font-family: inherit;
+        font-size: var(--mv-font-xs);
+        font-weight: 500;
+        line-height: 1.2;
+        font-variant-numeric: tabular-nums;
         white-space: nowrap;
+        cursor: pointer;
+        transform: translateX(-50%);
+        transition: color 0.15s ease, background-color 0.15s ease;
+      }
+
+      .mv-tick:hover:not(:disabled) {
+        color: var(--mv-primary-ink);
+        background: var(--mv-hover-bg);
+      }
+
+      .mv-tick.is-current {
+        color: var(--primary-text-color);
+        font-weight: 700;
+      }
+
+      .mv-tick:disabled {
+        cursor: default;
+        opacity: 0.7;
       }
 
       .mv-tick.is-start {
+        justify-content: flex-start;
+        padding-inline-start: 0;
         transform: translateX(0);
       }
 
       .mv-tick.is-end {
+        justify-content: flex-end;
+        padding-inline-end: 0;
         transform: translateX(-100%);
       }
 
@@ -232,7 +321,8 @@ export class MeltemAirflowSlider extends LitElement {
 
       @media (prefers-reduced-motion: reduce) {
         .mv-fill,
-        .mv-track-shell.is-pending .mv-fill {
+        .mv-track-shell.is-pending .mv-fill,
+        .mv-tick {
           transition: none;
           animation: none;
         }
@@ -252,6 +342,7 @@ export class MeltemAirflowSlider extends LitElement {
     invalid: { type: Boolean },
     pending: { type: Boolean },
     autoModulated: { type: Boolean },
+    overrideHint: { type: String },
     label: { type: String },
     description: { type: String },
     unitLabel: { type: String },
@@ -270,6 +361,7 @@ export class MeltemAirflowSlider extends LitElement {
   declare invalid: boolean;
   declare pending: boolean;
   declare autoModulated: boolean;
+  declare overrideHint: string;
   declare label: string;
   declare description: string;
   declare unitLabel: string;
@@ -292,6 +384,7 @@ export class MeltemAirflowSlider extends LitElement {
     this.invalid = false;
     this.pending = false;
     this.autoModulated = false;
+    this.overrideHint = "";
     this.label = "Airflow";
     this.description = "";
     this.unitLabel = "m³/h";
@@ -426,6 +519,16 @@ export class MeltemAirflowSlider extends LitElement {
     this._emitCommit(next);
   }
 
+  private _onTickClick(tick: number): void {
+    if (this.disabled) return;
+    const clamped = this._clamp(tick);
+    this._cancelKeyboardCommit();
+    if (!this.autoModulated && clamped === this._clamp(this.value)) {
+      return;
+    }
+    this._emitCommit(clamped);
+  }
+
   private _tickValues(): number[] {
     const { lo: rawLo, hi: rawHi } = this._bounds();
     const lo = this._clamp(rawLo);
@@ -461,68 +564,97 @@ export class MeltemAirflowSlider extends LitElement {
     const softLimitPct = showSoftLimit ? this._percentOf(this.softMax as number) : 100;
     const isAutoVisual = this.autoModulated && this._draft === null;
     const hasDescription = this.description.trim().length > 0;
+    const showBubble = this._draft !== null;
+    const bubbleHint =
+      this.autoModulated && this.overrideHint.trim() ? this.overrideHint.trim() : "";
 
     return html`
       <div class="mv-slider-wrap">
-        <div
-          class="mv-track-shell tone-${this.tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${isAutoVisual ? "is-auto" : ""}"
-        >
-          <div class="mv-fill" style="width:${fillPct.toFixed(2)}%"></div>
+        <div class="mv-track-outer">
           ${
-            showSoftLimit
-              ? html`<span
-                  class="mv-soft-limit-zone"
-                  style="inset-inline-start:${softLimitPct.toFixed(2)}%"
+            showBubble
+              ? html`
+                  <div
+                    class="mv-drag-bubble"
+                    style="inset-inline-start:${fillPct.toFixed(2)}%;--mv-bubble-pct:${fillPct.toFixed(2)}%"
+                    aria-hidden="true"
+                  >
+                    <span>${active}\u00a0${this.unitLabel}</span>
+                    ${
+                      bubbleHint
+                        ? html`<span class="mv-drag-bubble-hint">${bubbleHint}</span>`
+                        : nothing
+                    }
+                  </div>
+                `
+              : nothing
+          }
+          <div
+            class="mv-track-shell tone-${this.tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${isAutoVisual ? "is-auto" : ""}"
+          >
+            <div class="mv-fill" style="width:${fillPct.toFixed(2)}%"></div>
+            ${
+              showSoftLimit
+                ? html`<span
+                    class="mv-soft-limit-zone"
+                    style="inset-inline-start:${softLimitPct.toFixed(2)}%"
+                    aria-hidden="true"
+                  ></span>`
+                : nothing
+            }
+            ${
+              showMeasured
+                ? html`<span
+                  class="mv-measured-marker"
+                  style="inset-inline-start:${measuredPct.toFixed(2)}%"
                   aria-hidden="true"
                 ></span>`
-              : nothing
-          }
-          ${
-            showMeasured
-              ? html`<span
-                class="mv-measured-marker"
-                style="inset-inline-start:${measuredPct.toFixed(2)}%"
-                title="${Math.round(this.measured as number)} ${this.unitLabel}"
-              ></span>`
-              : nothing
-          }
-          <input
-            class="mv-range-input"
-            type="range"
-            min=${lo}
-            max=${hi}
-            step=${step}
-            .value=${live(String(active))}
-            ?disabled=${this.disabled}
-            aria-label=${this.label}
-            aria-describedby=${hasDescription ? "mv-slider-desc" : nothing}
-            aria-invalid=${this.invalid ? "true" : nothing}
-            aria-valuetext="${active} ${this.unitLabel}"
-            @keydown=${this._onKeyDown}
-            @pointerdown=${this._onPointerDown}
-            @pointercancel=${this._onPointerCancel}
-            @blur=${this._onBlur}
-            @input=${this._onInput}
-            @change=${this._onChange}
-          />
-          ${
-            hasDescription
-              ? html`<span id="mv-slider-desc" class="mv-sr-only">${this.description}</span>`
-              : nothing
-          }
+                : nothing
+            }
+            <input
+              class="mv-range-input"
+              type="range"
+              min=${lo}
+              max=${hi}
+              step=${step}
+              .value=${live(String(active))}
+              ?disabled=${this.disabled}
+              aria-label=${this.label}
+              aria-describedby=${hasDescription ? "mv-slider-desc" : nothing}
+              aria-invalid=${this.invalid ? "true" : nothing}
+              aria-valuetext="${active} ${this.unitLabel}"
+              @keydown=${this._onKeyDown}
+              @pointerdown=${this._onPointerDown}
+              @pointercancel=${this._onPointerCancel}
+              @blur=${this._onBlur}
+              @input=${this._onInput}
+              @change=${this._onChange}
+            />
+            ${
+              hasDescription
+                ? html`<span id="mv-slider-desc" class="mv-sr-only">${this.description}</span>`
+                : nothing
+            }
+          </div>
         </div>
         ${
           ticks.length > 0
             ? html`
-              <div class="mv-ticks" aria-hidden="true">
+              <div class="mv-ticks">
                 ${ticks.map((tick, idx) => {
                   const pct = this._percentOf(tick);
                   const cls = idx === 0 ? "is-start" : idx === ticks.length - 1 ? "is-end" : "";
-                  return html`<span
-                    class="mv-tick ${cls}"
+                  return html`<button
+                    type="button"
+                    class="mv-tick ${cls} ${tick === active ? "is-current" : ""}"
+                    tabindex="-1"
+                    ?disabled=${this.disabled}
+                    aria-label="${this.label}: ${tick} ${this.unitLabel}"
                     style="inset-inline-start:${pct.toFixed(2)}%"
-                    >${tick}</span
-                  >`;
+                    @click=${() => this._onTickClick(tick)}
+                  >
+                    ${tick}
+                  </button>`;
                 })}
               </div>
             `
