@@ -13,6 +13,7 @@
 import { html, LitElement, nothing, svg, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
+import "../../components/tooltip.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import {
@@ -30,6 +31,7 @@ import {
   MV_CONFIRM_BAR_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
+import { showToast } from "../../toast.ts";
 import type {
   HomeAssistant,
   SettingFieldPayload,
@@ -45,6 +47,7 @@ import {
 import { cardMeta } from "../meta.ts";
 import {
   callHaService,
+  dispatchMoreInfo,
   navigateToLovelacePath,
   resolveCardLang,
   tCard,
@@ -126,8 +129,6 @@ export class MeltemUnitSettingsCard extends LitElement {
     _saveDone: { state: true },
     _saveTotal: { state: true },
     _actionError: { state: true },
-    _toast: { state: true },
-    _toastKind: { state: true },
   };
 
   static getStubConfig(): UnitSettingsCardConfig {
@@ -141,7 +142,6 @@ export class MeltemUnitSettingsCard extends LitElement {
   private readonly _uid = `us${++_curveInstanceCounter}`;
   private readonly _ctrl: WidgetDataController<UnitSettingsPayload>;
   private _extUserToggled = false;
-  private _toastTimer: ReturnType<typeof setTimeout> | null = null;
   private _appliedExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 
   declare private _config: UnitSettingsCardConfig;
@@ -153,8 +153,6 @@ export class MeltemUnitSettingsCard extends LitElement {
   declare private _saveDone: number;
   declare private _saveTotal: number;
   declare private _actionError: string | null;
-  declare private _toast: string | null;
-  declare private _toastKind: "success" | "warning";
 
   constructor() {
     super();
@@ -167,8 +165,6 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._saveDone = 0;
     this._saveTotal = 0;
     this._actionError = null;
-    this._toast = null;
-    this._toastKind = "success";
 
     this._ctrl = new WidgetDataController<UnitSettingsPayload>(this, {
       subscribeType: "meltem_ventilation/subscribe_unit_settings",
@@ -266,11 +262,6 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._saveDone = 0;
     this._saveTotal = 0;
     this._editingRaw = {};
-    if (this._toastTimer !== null) {
-      clearTimeout(this._toastTimer);
-      this._toastTimer = null;
-    }
-    this._toast = null;
     this._clearAppliedExpiryTimer();
     if (clearDrafts) {
       this._drafts = {};
@@ -314,7 +305,11 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   getCardSize(): number {
-    return 5;
+    const data = this._ctrl.data;
+    if (!data?.found) return 5;
+    const curveCount =
+      (data.supports_humidity_control ? 1 : 0) + (data.supports_co2_control ? 1 : 0);
+    return Math.max(3, 2 + curveCount * 2 + (this._extExpanded ? 1 : 0));
   }
 
   getGridOptions(): Record<string, unknown> {
@@ -341,6 +336,20 @@ export class MeltemUnitSettingsCard extends LitElement {
     return labelKey ? this._t(labelKey) : key;
   }
 
+  private _scopedFieldLabel(key: string): string {
+    const label = this._fieldLabel(key);
+    if (key.startsWith("humidity_")) {
+      return `${this._t("humidity_curve_title")}: ${label}`;
+    }
+    if (key.startsWith("co2_")) {
+      return `${this._t("co2_curve_title")}: ${label}`;
+    }
+    if (key.startsWith("external_input_")) {
+      return `${this._t("external_input_title")}: ${label}`;
+    }
+    return label;
+  }
+
   private _computeWatchKey(): string {
     const states = this._ctrl.hass?.states;
     const data = this._ctrl.data;
@@ -350,20 +359,6 @@ export class MeltemUnitSettingsCard extends LitElement {
       ...Object.values(data.entities ?? {}),
     ].filter((id): id is string => Boolean(id));
     return ids.map((id) => states[id]?.state ?? "").join("|");
-  }
-
-  private _showToast(msg: string, kind: "success" | "warning" = "success"): void {
-    if (!this.isConnected) return;
-    if (this._toastTimer !== null) {
-      clearTimeout(this._toastTimer);
-    }
-    this._toast = msg;
-    this._toastKind = kind;
-    this._toastTimer = setTimeout(() => {
-      this._toast = null;
-      this._toastTimer = null;
-    }, 3500);
-    unrefTimer(this._toastTimer);
   }
 
   private _clearEditingKey(key: string): void {
@@ -528,11 +523,14 @@ export class MeltemUnitSettingsCard extends LitElement {
         writtenKeys.some((key) =>
           isTerminalWriteIssue(findField(latestData as UnitSettingsPayload, key)?.write_status),
         );
-      this._showToast(
+      showToast(
         this._t(hasReadbackIssue ? "toast_saved_with_issues" : "toast_saved", {
           count: completed,
         }),
-        hasReadbackIssue ? "warning" : "success",
+        {
+          host: this,
+          kind: hasReadbackIssue ? "warning" : "success",
+        },
       );
     } catch (err) {
       if (saveGen !== this._saveGen || !this.isConnected) return;
@@ -554,44 +552,60 @@ export class MeltemUnitSettingsCard extends LitElement {
         max: issue.max,
       });
     }
+    const lang = this._lang();
+    const unitSep = issue.unit === "%" && !isGermanLang(lang) ? "" : " ";
+    const maxWithUnit = issue.unit ? `${issue.max}${unitSep}${issue.unit}` : String(issue.max);
     return this._t("validation_out_of_range", {
-      field: this._fieldLabel(issue.fieldKey ?? ""),
+      field: this._scopedFieldLabel(issue.fieldKey ?? ""),
       min: issue.min,
-      max: issue.max,
-      unit: issue.unit,
+      max_with_unit: maxWithUnit,
     });
   }
 
   private _renderWriteTag(
     status: WriteStatusKind | null,
     detail: string | null,
+    scopedLabel: string,
   ): TemplateResult | typeof nothing {
     if (!status || status === "superseded") return nothing;
-    if (status === "confirmed") {
+    const statusText = this._common(status);
+    if ((status === "confirmed" || status === "pending") && !detail) {
+      const icon = status === "confirmed" ? "mdi:check-circle-outline" : "mdi:progress-clock";
       return html`
-        <span class="us-write-tag is-confirmed" title=${this._common("confirmed")}>
-          <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
-        </span>
-      `;
-    }
-    if (status === "pending") {
-      return html`
-        <span class="us-write-tag is-pending" title=${this._common("pending")}>
-          <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+        <span
+          class="us-write-tag is-${status}"
+          role="img"
+          aria-label=${`${scopedLabel}: ${statusText}`}
+          title=${statusText}
+        >
+          <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
         </span>
       `;
     }
     const isErr = status === "failed";
+    const toneClass = isErr
+      ? "is-error"
+      : status === "confirmed"
+        ? "is-confirmed"
+        : status === "pending"
+          ? "is-pending"
+          : "is-warn";
+    const icon = isErr
+      ? "mdi:alert-circle-outline"
+      : status === "confirmed"
+        ? "mdi:check-circle-outline"
+        : status === "pending"
+          ? "mdi:progress-clock"
+          : "mdi:alert-outline";
+    const tipText = detail ? `${statusText}: ${detail}` : statusText;
     return html`
-      <span
-        class="us-write-tag ${isErr ? "is-error" : "is-warn"}"
-        title=${detail || this._common(status)}
+      <mv-tooltip
+        class="us-write-tip ${toneClass}"
+        .text=${tipText}
+        .label=${`${scopedLabel}: ${statusText}`}
       >
-        <ha-icon
-          icon=${isErr ? "mdi:alert-circle-outline" : "mdi:alert-outline"}
-          aria-hidden="true"
-        ></ha-icon>
-      </span>
+        <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
+      </mv-tooltip>
     `;
   }
 
@@ -601,6 +615,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     dirtyKeySet: ReadonlySet<string>,
     invalidKeys: ReadonlySet<string>,
     disabled: boolean,
+    alertId: string,
   ): TemplateResult {
     const lang = this._lang();
     const val = effectiveSettingValue(field, this._drafts, this._applied);
@@ -609,25 +624,52 @@ export class MeltemUnitSettingsCard extends LitElement {
     const dirty = dirtyKeySet.has(field.key);
     const isInvalid = invalidKeys.has(field.key);
     const label = this._fieldLabel(field.key);
-    const isDisabled = disabled || !field.enabled || !field.entity_id || this._saving;
+    const scopedLabel = this._scopedFieldLabel(field.key);
+    const entityId = field.entity_id;
+    const isDisabled = disabled || !field.enabled || !entityId || this._saving;
     const approxM3h = _PERCENT_AIRFLOW_KEYS.has(field.key)
       ? percentToApproxAirflow(val, maxAirflow)
       : null;
     const unitSep = field.unit === "%" && !isGermanLang(lang) ? "" : " ";
     const rangeText = `${field.min_value}–${field.max_value}${field.unit ? `${unitSep}${field.unit}` : ""}`;
     const inputCh = Math.max(2, displayValue.length) + 0.6;
+    const footId = `${this._uid}-foot-${field.key}`;
+    const describedBy = isInvalid ? `${footId} ${alertId}` : footId;
 
     return html`
-      <div class="us-field ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""}">
+      <div
+        class="us-field ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""}"
+        role="group"
+        aria-label=${scopedLabel}
+      >
         <div class="us-field-head">
-          <span class="us-field-label" title=${label}>${label}</span>
+          ${
+            entityId
+              ? html`
+                  <button
+                    type="button"
+                    class="us-field-label-btn"
+                    aria-label=${`${scopedLabel} — ${this._common("open_details")}`}
+                    title=${label}
+                    @click=${() => dispatchMoreInfo(this, entityId)}
+                  >
+                    <span class="us-field-label-text">${label}</span>
+                    <ha-icon
+                      class="mv-drill-icon"
+                      icon="mdi:chevron-right"
+                      aria-hidden="true"
+                    ></ha-icon>
+                  </button>
+                `
+              : html`<span class="us-field-label" title=${label}>${label}</span>`
+          }
           ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
         </div>
         <div class="us-stepper">
           <button
             type="button"
             class="us-step-btn"
-            aria-label=${this._t("decrease_value", { field: label })}
+            aria-label=${this._t("decrease_value", { field: scopedLabel })}
             ?disabled=${isDisabled || (val !== null && val <= field.min_value)}
             @click=${() => this._onStep(field, -1)}
           >
@@ -637,7 +679,9 @@ export class MeltemUnitSettingsCard extends LitElement {
             <input
               type="number"
               class="us-num-input"
-              aria-label=${label}
+              aria-label=${scopedLabel}
+              aria-invalid=${isInvalid ? "true" : nothing}
+              aria-describedby=${describedBy}
               min=${field.min_value}
               max=${field.max_value}
               step=${field.step}
@@ -658,7 +702,7 @@ export class MeltemUnitSettingsCard extends LitElement {
           <button
             type="button"
             class="us-step-btn"
-            aria-label=${this._t("increase_value", { field: label })}
+            aria-label=${this._t("increase_value", { field: scopedLabel })}
             ?disabled=${isDisabled || (val !== null && val >= field.max_value)}
             @click=${() => this._onStep(field, 1)}
           >
@@ -666,10 +710,10 @@ export class MeltemUnitSettingsCard extends LitElement {
           </button>
         </div>
         <div class="us-field-foot">
-          <span class=${approxM3h !== null ? "us-m3h-hint" : ""}>
+          <span id=${footId} class=${approxM3h !== null ? "us-m3h-hint" : ""}>
             ${approxM3h !== null ? this._t("level_m3h_hint", { m3h: approxM3h }) : rangeText}
           </span>
-          ${this._renderWriteTag(field.write_status, field.write_status_detail)}
+          ${this._renderWriteTag(field.write_status, field.write_status_detail, scopedLabel)}
         </div>
       </div>
     `;
@@ -682,10 +726,11 @@ export class MeltemUnitSettingsCard extends LitElement {
     data: UnitSettingsPayload,
     dirtyKeySet: ReadonlySet<string>,
     invalidKeys: ReadonlySet<string>,
+    alertId: string,
   ): TemplateResult {
     const lang = this._lang();
     const isCo2 = kind === "co2";
-    const accent = isCo2 ? "#8b5cf6" : "var(--mv-supply-color, #0288d1)";
+    const accent = isCo2 ? "var(--mv-co2-color, #8b5cf6)" : "var(--mv-supply-color, #0288d1)";
     const gradId = `${this._uid}-${kind}-grad`;
     const startField = fields.find((f) => f.key === `${kind}_starting_point`);
     const minField = fields.find((f) => f.key === `${kind}_min_level`);
@@ -704,20 +749,21 @@ export class MeltemUnitSettingsCard extends LitElement {
             value: isCo2 ? `${Math.round(liveValue)} ppm` : formatPercent(liveValue, 0, lang),
           })
         : "";
+    const liveEntityId = isCo2
+      ? data.entities?.co2_extract_air
+      : data.entities?.humidity_extract_air;
     const ariaLabel = this._t(isCo2 ? "curve_aria_co2" : "curve_aria_humidity", {
       start: startVal ?? "—",
       min: minVal ?? "—",
       max: maxVal ?? "—",
     });
-    const startText = startVal !== null ? (isCo2 ? `${startVal} ppm` : `${startVal}%`) : "—";
-    const rampEndText = isCo2 ? `${geom.rampEndVal}` : `${geom.rampEndVal}%`;
-    const minAxisText = isCo2 ? `${geom.xDomainMin}` : `${geom.xDomainMin}%`;
-    const maxAxisText = isCo2 ? `${geom.xDomainMax} ppm` : `${geom.xDomainMax}%`;
+    const startText =
+      startVal !== null ? (isCo2 ? `${startVal} ppm` : formatPercent(startVal, 0, lang)) : "—";
+    const minAxisText = isCo2 ? `${geom.xDomainMin}` : formatPercent(geom.xDomainMin, 0, lang);
+    const maxAxisText = isCo2 ? `${geom.xDomainMax} ppm` : formatPercent(geom.xDomainMax, 0, lang);
     const plotRight = geom.width - geom.padRight;
-    const showMinAxis = geom.xStart - geom.padLeft > 44;
-    const showRampEndAxis =
-      geom.xRampEnd - geom.xStart > 46 && plotRight - geom.xRampEnd > (isCo2 ? 60 : 40);
-    const showMaxAxis = plotRight - geom.xStart > 58;
+    const showMinAxis = geom.xStart - geom.padLeft > (isCo2 ? 62 : 48);
+    const showMaxAxis = plotRight - geom.xStart > (isCo2 ? 88 : 56);
     const showBothLevels = Math.abs(geom.yMin - geom.yMax) >= 13;
     const liveStroke = geom.liveActive
       ? "var(--warning-color, #f59e0b)"
@@ -735,16 +781,32 @@ export class MeltemUnitSettingsCard extends LitElement {
           </span>
           ${
             liveBadgeText
-              ? html`
-                  <span class="mv-chip ${geom.liveActive ? "is-warn" : ""}">
-                    <span
-                      class="us-live-dot"
-                      style=${`background:${liveStroke}`}
-                      aria-hidden="true"
-                    ></span>
-                    <span>${liveBadgeText}</span>
-                  </span>
-                `
+              ? liveEntityId
+                ? html`
+                    <button
+                      type="button"
+                      class="mv-chip us-live-chip ${geom.liveActive ? "is-warn" : ""}"
+                      aria-label=${`${liveBadgeText} — ${this._common("open_details")}`}
+                      @click=${() => dispatchMoreInfo(this, liveEntityId)}
+                    >
+                      <span
+                        class="us-live-dot"
+                        style=${`background:${liveStroke}`}
+                        aria-hidden="true"
+                      ></span>
+                      <span>${liveBadgeText}</span>
+                    </button>
+                  `
+                : html`
+                    <span class="mv-chip ${geom.liveActive ? "is-warn" : ""}">
+                      <span
+                        class="us-live-dot"
+                        style=${`background:${liveStroke}`}
+                        aria-hidden="true"
+                      ></span>
+                      <span>${liveBadgeText}</span>
+                    </span>
+                  `
               : nothing
           }
         </div>
@@ -775,8 +837,8 @@ export class MeltemUnitSettingsCard extends LitElement {
                   stroke="var(--divider-color, rgba(127, 127, 127, 0.24))"
                   stroke-width="1"
                 />
-                <text class="us-svg-label" x=${geom.padLeft - 4} y=${(y + 3).toFixed(1)} text-anchor="end">
-                  ${pct}%
+                <text class="us-svg-label" x=${geom.padLeft - 4} y=${(y + 3.5).toFixed(1)} text-anchor="end">
+                  ${formatPercent(pct, 0, lang)}
                 </text>
               `;
             })}
@@ -797,10 +859,9 @@ export class MeltemUnitSettingsCard extends LitElement {
               class="us-svg-level"
               x=${plotRight + 4}
               y=${(geom.yMax + 3.5).toFixed(1)}
-              fill=${accent}
               text-anchor="start"
             >
-              ${Math.round(geom.hiPct)}%
+              ${formatPercent(Math.round(geom.hiPct), 0, lang)}
             </text>
             ${
               showBothLevels
@@ -819,10 +880,9 @@ export class MeltemUnitSettingsCard extends LitElement {
                       class="us-svg-level"
                       x=${plotRight + 4}
                       y=${(geom.yMin + 3.5).toFixed(1)}
-                      fill=${accent}
                       text-anchor="start"
                     >
-                      ${Math.round(geom.loPct)}%
+                      ${formatPercent(Math.round(geom.loPct), 0, lang)}
                     </text>
                   `
                 : nothing
@@ -837,16 +897,6 @@ export class MeltemUnitSettingsCard extends LitElement {
               stroke-width="1.2"
               stroke-dasharray="3 3"
               opacity="0.7"
-            />
-            <line
-              x1=${geom.xRampEnd.toFixed(1)}
-              x2=${geom.xRampEnd.toFixed(1)}
-              y1=${geom.yMax.toFixed(1)}
-              y2=${geom.height - geom.padBottom}
-              stroke=${accent}
-              stroke-width="1"
-              stroke-dasharray="2 3"
-              opacity="0.45"
             />
 
             <path
@@ -864,7 +914,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                     <text
                       class="us-svg-label"
                       x=${geom.padLeft}
-                      y=${geom.height - 6}
+                      y=${geom.height - 5}
                       text-anchor="start"
                     >
                       ${minAxisText}
@@ -876,26 +926,11 @@ export class MeltemUnitSettingsCard extends LitElement {
             <text
               class="us-svg-trigger"
               x=${geom.xStart.toFixed(1)}
-              y=${geom.height - 6}
+              y=${geom.height - 5}
               text-anchor="middle"
             >
               ${startText}
             </text>
-
-            ${
-              showRampEndAxis
-                ? svg`
-                    <text
-                      class="us-svg-label"
-                      x=${geom.xRampEnd.toFixed(1)}
-                      y=${geom.height - 6}
-                      text-anchor="middle"
-                    >
-                      ${rampEndText}
-                    </text>
-                  `
-                : nothing
-            }
 
             ${
               showMaxAxis
@@ -903,7 +938,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                     <text
                       class="us-svg-label"
                       x=${plotRight}
-                      y=${geom.height - 6}
+                      y=${geom.height - 5}
                       text-anchor="end"
                     >
                       ${maxAxisText}
@@ -950,6 +985,7 @@ export class MeltemUnitSettingsCard extends LitElement {
               dirtyKeySet,
               invalidKeys,
               !data.available || !data.control_settings_available,
+              alertId,
             ),
           )}
         </div>
@@ -961,10 +997,12 @@ export class MeltemUnitSettingsCard extends LitElement {
     data: UnitSettingsPayload,
     dirtyKeySet: ReadonlySet<string>,
     invalidKeys: ReadonlySet<string>,
+    alertId: string,
   ): TemplateResult {
     const enabledFields = data.external_input_settings.filter((f) => f.enabled);
     const hasDisabledSome = enabledFields.length < data.external_input_settings.length;
     const allWaiting = data.external_input_enabled && enabledFields.every((f) => f.value === null);
+    const extBodyId = `${this._uid}-ext-body`;
 
     return html`
       <div class="us-section">
@@ -972,6 +1010,7 @@ export class MeltemUnitSettingsCard extends LitElement {
           type="button"
           class="us-disclosure-btn"
           aria-expanded=${this._extExpanded ? "true" : "false"}
+          aria-controls=${extBodyId}
           @click=${this._toggleExternalInput}
         >
           <span class="us-disclosure-left">
@@ -996,7 +1035,7 @@ export class MeltemUnitSettingsCard extends LitElement {
         ${
           this._extExpanded
             ? html`
-                <div class="us-disclosure-body">
+                <div id=${extBodyId} class="us-disclosure-body">
                   ${
                     data.external_input_enabled
                       ? html`
@@ -1018,6 +1057,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                                 dirtyKeySet,
                                 invalidKeys,
                                 !data.available || field.value === null,
+                                alertId,
                               ),
                             )}
                           </div>
@@ -1117,6 +1157,7 @@ export class MeltemUnitSettingsCard extends LitElement {
 
     const hasCurves = data.supports_humidity_control || data.supports_co2_control;
     const showProfileBadge = this._config.show_profile_badge !== false;
+    const alertId = `${this._uid}-validation-alert`;
     const modeHintKey: UnitSettingsCardI18nKey | null =
       hasCurves && data.available && data.control_settings_available
         ? data.operation_mode === "manual" || data.operation_mode === "unbalanced"
@@ -1137,8 +1178,17 @@ export class MeltemUnitSettingsCard extends LitElement {
                     <span>${this._t("title")}</span>
                   </span>
                   ${
-                    showProfileBadge
-                      ? html`<span class="mv-chip">${data.profile_label || data.name}</span>`
+                    data.name || (showProfileBadge && data.profile_label)
+                      ? html`
+                          <span class="us-header-meta">
+                            ${data.name ? html`<span class="us-unit-name">${data.name}</span>` : nothing}
+                            ${
+                              showProfileBadge && data.profile_label
+                                ? html`<span class="mv-chip">${data.profile_label}</span>`
+                                : nothing
+                            }
+                          </span>
+                        `
                       : nothing
                   }
                 </div>
@@ -1201,7 +1251,7 @@ export class MeltemUnitSettingsCard extends LitElement {
           ${
             issues.length > 0
               ? html`
-                  <div class="mv-alert-stack" role="alert">
+                  <div id=${alertId} class="mv-alert-stack" role="alert">
                     ${issues.map(
                       (issue) => html`
                         <div class="mv-alert-row sev-error">
@@ -1262,28 +1312,6 @@ export class MeltemUnitSettingsCard extends LitElement {
           }
 
           ${
-            this._toast
-              ? html`
-                  <div
-                    class="us-toast ${this._toastKind === "warning" ? "is-warn" : ""}"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    <ha-icon
-                      icon=${
-                        this._toastKind === "warning"
-                          ? "mdi:alert-outline"
-                          : "mdi:check-circle-outline"
-                      }
-                      aria-hidden="true"
-                    ></ha-icon>
-                    <span>${this._toast}</span>
-                  </div>
-                `
-              : nothing
-          }
-
-          ${
             !hasCurves
               ? renderEmptyState(this._t("unsupported_curves"))
               : html`
@@ -1301,6 +1329,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                             data,
                             dirtyKeySet,
                             invalidKeys,
+                            alertId,
                           )
                         : nothing
                     }
@@ -1313,6 +1342,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                             data,
                             dirtyKeySet,
                             invalidKeys,
+                            alertId,
                           )
                         : nothing
                     }
@@ -1320,7 +1350,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                 `
           }
 
-          ${this._renderExternalInputSection(data, dirtyKeySet, invalidKeys)}
+          ${this._renderExternalInputSection(data, dirtyKeySet, invalidKeys, alertId)}
 
           ${
             dirtyKeys.length > 0 || this._saving

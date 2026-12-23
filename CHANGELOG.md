@@ -130,6 +130,23 @@
 
 ### Fixed
 
+- **Unit settings card layout, accessibility, SVG readability, and drill-downs:**
+  Added named `@container us-section` queries so 3-field stepper grids switch
+  cleanly to 1+2 columns on both narrow single-column (`441–510 px`) and
+  2-column desktop (`780–1020 px`) layouts without crushing inputs; replaced
+  `title`-only write-status spans with accessible `<mv-tooltip>` popovers and
+  `role="img"` labels; scoped Humidity, CO₂, and External Input ARIA labels,
+  added `role="group"`, `aria-invalid`, `aria-describedby`, `aria-controls`,
+  AA stepper hover contrast, and a visible `:focus-visible` ring on
+  `.us-num-wrap`; switched CO₂ curve accents to `--mv-co2-color`, rendered SVG
+  level labels in high-contrast `var(--primary-text-color)` at `>= 12 px` even
+  on `360 px` viewports, and removed the heuristic ramp-end axis tick; replaced
+  the inline card toast with native Home Assistant `showToast()` notifications
+  and added `hass-more-info` entity drill-downs on setting labels and live
+  sensor badges; fixed German/English `%` spacing and removed spatial wording
+  from `manual_mode_hint`; displayed the unit room name in standalone card
+  headers alongside the optional profile badge; and computed `getCardSize()`
+  dynamically from supported curves and disclosure state.
 - **Unit settings card safety, lifecycle, and state handling:** Prevented a
   permanent `_saving` UI deadlock when `custom:meltem-unit-settings-card`
   disconnects or switches target units mid-save; blocked saves and aborted
