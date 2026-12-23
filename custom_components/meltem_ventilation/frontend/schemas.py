@@ -60,6 +60,7 @@ class HouseUnitSummaryPayload(TypedDict):
     supply_air_flow: int | None
     extract_air_flow: int | None
     airflow_balance: int | None
+    level_source: LevelSourceKind | None
     operation_mode: str | None
     preset_mode: str | None
     preset_mode_entity_id: str | None
@@ -69,6 +70,8 @@ class HouseUnitSummaryPayload(TypedDict):
     error_status: bool | None
     filter_change_due: bool | None
     days_until_filter_change: int | None
+    write_status: WriteStatusKind | None
+    write_status_detail: str | None
     navigation_path: str
 
 
@@ -83,6 +86,8 @@ class HouseOverviewPayload(TypedDict):
     gateway_connected: bool | None
     configured_unit_count: int
     available_unit_count: int
+    pending_unit_count: int
+    write_issue_unit_count: int
     max_common_airflow: int
     total_supply_air_flow: int | None
     total_extract_air_flow: int | None
@@ -129,6 +134,7 @@ class RoomOverviewPayload(TypedDict):
     data_health_stale: bool | None
     write_status: WriteStatusKind | None
     write_status_detail: str | None
+    write_status_at: str | None
     sensor_control_options: list[str]
     preset_options: list[str]
     supports_intensive: bool
@@ -175,9 +181,13 @@ class CrossVentilationUnitPayload(TypedDict):
     frost_protection_active: bool | None
     supply_air_flow: int | None
     extract_air_flow: int | None
+    level_source: LevelSourceKind | None
+    write_status: WriteStatusKind | None
+    write_status_detail: str | None
     extract_air_temperature: float | None
     humidity_extract_air: int | None
     co2_extract_air: int | None
+    entities: dict[str, str]
     navigation_path: str
 
 
@@ -193,6 +203,7 @@ class CrossVentilationPayload(TypedDict):
     max_common_airflow: int
     outdoor_air_temperature: float | None
     active_cross_ventilation: ActiveCrossVentilationPayload
+    gateway_entities: dict[str, str]
     units: list[CrossVentilationUnitPayload]
     labels: NotRequired[dict[str, str]]
 
@@ -274,6 +285,7 @@ class UnitSettingsPayload(TypedDict):
     co2_settings: list[SettingFieldPayload]
     external_input_enabled: bool
     external_input_settings: list[SettingFieldPayload]
+    entities: dict[str, str]
     labels: NotRequired[dict[str, str]]
 
 
@@ -335,6 +347,7 @@ class MaintenanceUnitHealthPayload(TypedDict):
     rf_signal_strength: int | None
     rf_last_seen_age_seconds: int | None
     rf_comm_status: bool | None
+    error_status: bool | None
     device_fault: bool | None
     value_error_status: bool | None
     read_groups: list[MaintenanceReadGroupPayload]

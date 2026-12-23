@@ -72,6 +72,7 @@ function makeUnit(
     rf_signal_strength: null,
     rf_last_seen_age_seconds: null,
     rf_comm_status: null,
+    error_status: false,
     device_fault: null,
     value_error_status: null,
     read_groups: [

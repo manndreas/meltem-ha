@@ -44,6 +44,7 @@ export interface HouseUnitSummaryPayload {
   supply_air_flow: number | null;
   extract_air_flow: number | null;
   airflow_balance: number | null;
+  level_source: LevelSourceKind | null;
   operation_mode: string | null;
   preset_mode: string | null;
   preset_mode_entity_id: string | null;
@@ -53,6 +54,8 @@ export interface HouseUnitSummaryPayload {
   error_status: boolean | null;
   filter_change_due: boolean | null;
   days_until_filter_change: number | null;
+  write_status: WriteStatusKind | null;
+  write_status_detail: string | null;
   navigation_path: string;
 }
 
@@ -65,6 +68,8 @@ export interface HouseOverviewPayload {
   gateway_connected: boolean | null;
   configured_unit_count: number;
   available_unit_count: number;
+  pending_unit_count: number;
+  write_issue_unit_count: number;
   max_common_airflow: number;
   total_supply_air_flow: number | null;
   total_extract_air_flow: number | null;
@@ -109,6 +114,7 @@ export interface RoomOverviewPayload {
   data_health_stale: boolean | null;
   write_status: WriteStatusKind | null;
   write_status_detail: string | null;
+  write_status_at: string | null;
   sensor_control_options: string[];
   preset_options: string[];
   supports_intensive: boolean;
@@ -153,9 +159,13 @@ export interface CrossVentilationUnitPayload {
   frost_protection_active: boolean | null;
   supply_air_flow: number | null;
   extract_air_flow: number | null;
+  level_source: LevelSourceKind | null;
+  write_status: WriteStatusKind | null;
+  write_status_detail: string | null;
   extract_air_temperature: number | null;
   humidity_extract_air: number | null;
   co2_extract_air: number | null;
+  entities: Record<string, string>;
   navigation_path: string;
 }
 
@@ -169,6 +179,7 @@ export interface CrossVentilationPayload {
   max_common_airflow: number;
   outdoor_air_temperature: number | null;
   active_cross_ventilation: ActiveCrossVentilationPayload;
+  gateway_entities: Record<string, string>;
   units: CrossVentilationUnitPayload[];
   labels?: Record<string, string>;
 }
@@ -242,6 +253,7 @@ export interface UnitSettingsPayload {
   co2_settings: SettingFieldPayload[];
   external_input_enabled: boolean;
   external_input_settings: SettingFieldPayload[];
+  entities: Record<string, string>;
   labels?: Record<string, string>;
 }
 
@@ -295,6 +307,7 @@ export interface MaintenanceUnitHealthPayload {
   rf_signal_strength: number | null;
   rf_last_seen_age_seconds: number | null;
   rf_comm_status: boolean | null;
+  error_status: boolean | null;
   device_fault: boolean | null;
   value_error_status: boolean | null;
   read_groups: MaintenanceReadGroupPayload[];

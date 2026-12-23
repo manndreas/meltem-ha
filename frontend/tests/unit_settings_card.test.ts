@@ -152,6 +152,7 @@ function sampleSettings(overrides: Partial<UnitSettingsPayload> = {}): UnitSetti
         write_status_detail: null,
       },
     ],
+    entities: {},
     ...overrides,
   };
 }

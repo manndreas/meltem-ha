@@ -49,6 +49,7 @@ function makeHrvRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): RoomO
     data_health_stale: false,
     write_status: null,
     write_status_detail: null,
+    write_status_at: null,
     sensor_control_options: ["humidity_control", "co2_control", "automatic"],
     preset_options: ["low", "medium", "high"],
     supports_intensive: true,

@@ -32,6 +32,13 @@
     "unit_filter_title": "{unit}: Filterwechsel fällig",
     "unit_filter_detail": "Tausche die Filter des Lüftungsgeräts aus."
   },
+  "write_status": {
+    "mismatch_detail": "Erwartet: {expected}, Gerät meldet: {actual}.",
+    "unconfirmed_timeout": "Keine bestätigende Rückmeldung innerhalb der Zeit erhalten.",
+    "value_on": "Ein",
+    "value_off": "Aus",
+    "mode_manual": "Manuell"
+  },
   "common_ui": {
     "retry": "Erneut versuchen",
     "cancel": "Abbrechen",

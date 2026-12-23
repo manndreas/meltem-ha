@@ -93,11 +93,11 @@ from .common import FakeCoordinatorClient
 class _FakeWsConnection:
     """Minimal ActiveConnection stub capturing WS replies, events, and unsubscribes."""
 
-    def __init__(self, *, fail_send: bool = False) -> None:
+    def __init__(self, *, fail_send: bool = False, is_admin: bool = True) -> None:
         self.subscriptions: dict[int, Any] = {}
         self.results: list[tuple[int, Any]] = []
         self.events: list[tuple[int, Any]] = []
-        self.user: Any = None
+        self.user: Any = SimpleNamespace(is_admin=is_admin)
         self._fail_send = fail_send
 
     def send_result(self, msg_id: int, result: Any = None) -> None:
@@ -1575,7 +1575,6 @@ class TestSubscriptionsAndWebSockets:
         self, hass: HomeAssistant
     ) -> None:
         from datetime import timedelta
-        from types import SimpleNamespace
 
         from homeassistant.util import dt as dt_util
 
@@ -1694,8 +1693,7 @@ class TestSubscriptionsAndWebSockets:
         coord._last_job_error = secret_err  # noqa: SLF001
         register_ws_commands(hass)
         ws_handlers = hass.data["websocket_api"]
-        non_admin_conn = _FakeWsConnection()
-        non_admin_conn.user = SimpleNamespace(is_admin=False)
+        non_admin_conn = _FakeWsConnection(is_admin=False)
         ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
             hass,
             non_admin_conn,
@@ -1707,6 +1705,332 @@ class TestSubscriptionsAndWebSockets:
         assert maint_non_admin["gateway"]["device_url"] is None
         assert maint_non_admin["gateway"]["last_job_error"] is None
         assert all(u["device_url"] is None for u in maint_non_admin["units"])
+
+    async def test_ap1_ws_admin_fail_closed_error_status_write_details_pending_and_topics(
+        self, hass: HomeAssistant
+    ) -> None:
+        from dataclasses import replace
+        from datetime import timedelta
+
+        from homeassistant.util import dt as dt_util
+
+        from custom_components.meltem_ventilation.const import (
+            WRITE_CONFIRMATION_TIMEOUT_SECONDS,
+        )
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+
+        living_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            operation_mode="manual",
+            preset_mode="medium",
+            intensive_active=True,
+            error_status=True,
+            humidity_starting_point=55,
+            co2_starting_point=750,
+            humidity_extract_air=52,
+            co2_extract_air=820,
+        )
+        for group in (
+            "flow",
+            "flow_control",
+            "intensive",
+            "status",
+            "air_quality",
+            "control_settings",
+        ):
+            living_state = living_state.with_read_health(group, fresh)
+        bath_state = RoomState(
+            supply_air_flow=30,
+            extract_air_flow=30,
+            operation_mode="manual",
+        )
+        for group in ("flow", "flow_control"):
+            bath_state = bath_state.with_read_health(group, fresh)
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": living_state, "slave_3": bath_state},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        gw_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        living_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        assert gw_dev is not None and living_dev is not None
+
+        # Register gateway reset button (only) + humidity/co2 sensors and control numbers.
+        ent_reg.async_get_or_create(
+            "button",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_gateway_reset_diagnostics",
+            config_entry=entry,
+            device_id=gw_dev.id,
+        )
+        for domain_name, key in (
+            ("sensor", "humidity_extract_air"),
+            ("sensor", "co2_extract_air"),
+            ("number", "humidity_starting_point"),
+            ("number", "co2_starting_point"),
+        ):
+            ent_reg.async_get_or_create(
+                domain_name,
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=living_dev.id,
+            )
+
+        # 1. Fail-closed admin check + unit_settings & maintenance cumulative reset gating.
+        coord.write_confirmations.record_pending(
+            "slave_2", "control_setting:humidity_starting_point", 60, baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2", "control_setting:humidity_starting_point", "mismatch", actual_value=55
+        )
+        coord.write_confirmations.record_pending(
+            "slave_2", "control_setting:co2_starting_point", 800, baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2",
+            "control_setting:co2_starting_point",
+            "failed",
+            error="raw bus failure on /dev/serial/by-id/usb-meltem",
+        )
+
+        register_ws_commands(hass)
+        ws_handlers = hass.data["websocket_api"]
+
+        # Connection with user=None fails closed (non-admin).
+        anon_conn = _FakeWsConnection()
+        anon_conn.user = None
+        ws_handlers[WS_TYPE_UNIT_SETTINGS][0](
+            hass,
+            anon_conn,
+            {"id": 31, "type": WS_TYPE_UNIT_SETTINGS, "unit": "slave_2", "language": "en"},
+        )
+        us_anon = anon_conn.results[-1][1]
+        assert us_anon["device_url"] is None
+        hum_f = next(
+            f for f in us_anon["humidity_settings"] if f["key"] == "humidity_starting_point"
+        )
+        co2_f = next(f for f in us_anon["co2_settings"] if f["key"] == "co2_starting_point")
+        assert hum_f["write_status"] == "mismatch"
+        assert hum_f["write_status_detail"] == "Expected 60%, unit reported 55%."
+        assert co2_f["write_status"] == "failed"
+        assert co2_f["write_status_detail"] is None
+        assert {
+            "connectivity",
+            "operation_mode",
+            "humidity_extract_air",
+            "co2_extract_air",
+        } <= set(us_anon["entities"])
+
+        # Connection with user missing is_admin attribute also fails closed.
+        no_attr_conn = _FakeWsConnection()
+        no_attr_conn.user = SimpleNamespace()
+        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+            hass,
+            no_attr_conn,
+            {"id": 32, "type": WS_TYPE_MAINTENANCE_OVERVIEW, "language": "de"},
+        )
+        maint_anon = no_attr_conn.results[-1][1]
+        assert maint_anon["integration_url"] is None
+        assert maint_anon["cumulative"]["reset_button_entity_id"] is None
+        assert "gateway_reset_diagnostics" not in maint_anon["cumulative"]["entities"]
+        assert maint_anon["cumulative"]["any_enabled"] is False
+
+        # Admin connection receives device_url, reset button, and error_status (MT-1).
+        admin_conn = _FakeWsConnection(is_admin=True)
+        ws_handlers[WS_TYPE_UNIT_SETTINGS][0](
+            hass,
+            admin_conn,
+            {"id": 33, "type": WS_TYPE_UNIT_SETTINGS, "unit": "slave_2", "language": "de"},
+        )
+        us_admin = admin_conn.results[-1][1]
+        assert us_admin["device_url"] == f"/config/devices/device/{living_dev.id}"
+        hum_de = next(
+            f for f in us_admin["humidity_settings"] if f["key"] == "humidity_starting_point"
+        )
+        co2_de = next(f for f in us_admin["co2_settings"] if f["key"] == "co2_starting_point")
+        assert hum_de["write_status_detail"] == "Erwartet: 60 %, Gerät meldet: 55 %."
+        assert co2_de["write_status_detail"] is not None
+
+        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+            hass,
+            admin_conn,
+            {"id": 34, "type": WS_TYPE_MAINTENANCE_OVERVIEW, "language": "en"},
+        )
+        maint_admin = admin_conn.results[-1][1]
+        assert maint_admin["cumulative"]["reset_button_entity_id"] is not None
+        assert maint_admin["cumulative"]["any_enabled"] is True
+        living_maint = next(u for u in maint_admin["units"] if u["key"] == "slave_2")
+        bath_maint = next(u for u in maint_admin["units"] if u["key"] == "slave_3")
+        assert living_maint["error_status"] is True
+        assert "error_status" in living_maint["entities"]
+        assert bath_maint["error_status"] is None
+        hum_write = next(
+            w
+            for w in living_maint["recent_writes"]
+            if w["write_key"] == "control_setting:humidity_starting_point"
+        )
+        assert hum_write["last_error"] == "Expected 60%, unit reported 55%."
+
+        # Expired setting write confirmation is pruned cleanly (US-6).
+        old_setting = coord.write_confirmations.by_room["slave_2"][
+            "control_setting:humidity_starting_point"
+        ]
+        coord.write_confirmations.by_room["slave_2"]["control_setting:humidity_starting_point"] = (
+            replace(old_setting, started_at=ts - timedelta(seconds=900))
+        )
+        coord.write_confirmations.set_status(
+            "slave_2", "control_setting:co2_starting_point", "mismatch", actual_value=750
+        )
+        us_expired = build_unit_settings_response(hass, unit="slave_2", language="en")
+        hum_exp = next(
+            f for f in us_expired["humidity_settings"] if f["key"] == "humidity_starting_point"
+        )
+        co2_mm = next(f for f in us_expired["co2_settings"] if f["key"] == "co2_starting_point")
+        assert hum_exp["write_status"] is None
+        assert hum_exp["write_status_detail"] is None
+        assert co2_mm["write_status"] == "mismatch"
+        assert co2_mm["write_status_detail"] == "Expected 800 ppm, unit reported 750 ppm."
+
+        # 2. Room, House, and Cross-Vent write_status_detail synthesis (mismatch & timeout).
+        coord.write_confirmations.record_pending(
+            "slave_2", "airflow_levels", (40, 40), baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2", "airflow_levels", "mismatch", actual_value=(30, 30)
+        )
+        room_mm_en = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_mm_en["write_status"] == "mismatch"
+        assert room_mm_en["write_status_detail"] == "Expected 40 m³/h, unit reported 30 m³/h."
+        assert room_mm_en["write_status_at"] is not None
+        room_mm_de = build_room_overview_response(hass, unit="slave_2", language="de")
+        assert room_mm_de["write_status_detail"] == "Erwartet: 40 m³/h, Gerät meldet: 30 m³/h."
+
+        # Unbalanced airflow + intensive boolean + operation_mode string mismatch formatting.
+        coord.write_confirmations.set_status(
+            "slave_2", "airflow_levels", "mismatch", actual_value=(50, 0)
+        )
+        assert (
+            build_room_overview_response(hass, unit="slave_2", language="en")["write_status_detail"]
+            == "Expected 40 m³/h, unit reported 50 / 0 m³/h."
+        )
+        coord.write_confirmations.by_room["slave_2"].pop("airflow_levels")
+        coord.write_confirmations.record_pending("slave_2", "intensive", True, baseline=fresh)
+        coord.write_confirmations.set_status("slave_2", "intensive", "mismatch", actual_value=False)
+        assert (
+            build_room_overview_response(hass, unit="slave_2", language="de")["write_status_detail"]
+            == "Erwartet: Ein, Gerät meldet: Aus."
+        )
+        coord.write_confirmations.by_room["slave_2"].pop("intensive")
+        coord.write_confirmations.record_pending(
+            "slave_2", "operation_mode", "automatic", baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2", "operation_mode", "mismatch", actual_value="manual"
+        )
+        assert (
+            build_room_overview_response(hass, unit="slave_2", language="en")["write_status_detail"]
+            == "Expected Auto, unit reported Manual."
+        )
+
+        # Timeout-unconfirmed write synthesizes localized timeout detail.
+        coord.write_confirmations.by_room["slave_2"].pop("operation_mode")
+        coord.write_confirmations.record_pending(
+            "slave_2", "airflow_levels", (45, 45), baseline=fresh
+        )
+        timed_out = coord.write_confirmations.by_room["slave_2"]["airflow_levels"]
+        coord.write_confirmations.by_room["slave_2"]["airflow_levels"] = replace(
+            timed_out,
+            started_at=ts - timedelta(seconds=WRITE_CONFIRMATION_TIMEOUT_SECONDS + 10),
+            started_monotonic=None,
+        )
+        room_to_en = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_to_en["write_status"] == "unconfirmed"
+        assert room_to_en["write_status_detail"] == "No confirming readback received in time."
+
+        # 3. House & Room pending airflow write: no stale preset leak, derived mode, counts.
+        coord.write_confirmations.record_pending(
+            "slave_2", "airflow_levels", (0, 0), baseline=fresh
+        )
+        coord._optimistic_levels.set("slave_2", (0, 0))  # noqa: SLF001
+        coord._optimistic_presets.clear("slave_2")  # noqa: SLF001
+        coord._optimistic_intensive.clear("slave_2")  # noqa: SLF001
+        house_off = build_house_overview_response(hass, language="en")
+        assert house_off["pending_unit_count"] == 1
+        assert house_off["write_issue_unit_count"] == 0
+        assert house_off["total_supply_air_flow"] == 30
+        assert house_off["total_extract_air_flow"] == 30
+        living_house = next(u for u in house_off["units"] if u["key"] == "slave_2")
+        assert living_house["level_source"] == "pending"
+        assert living_house["operation_mode"] == "off"
+        assert living_house["preset_mode"] is None
+        assert living_house["intensive_active"] is False
+        assert living_house["write_status"] == "pending"
+
+        room_off = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_off["operation_mode"] == "off"
+        assert room_off["preset_mode"] is None
+        assert room_off["intensive_active"] is False
+
+        # Pending balanced non-zero write derives "manual" and preserves intensive_active.
+        coord._optimistic_levels.set("slave_2", (55, 55))  # noqa: SLF001
+        house_man = build_house_overview_response(hass, language="en")
+        living_man = next(u for u in house_man["units"] if u["key"] == "slave_2")
+        assert living_man["operation_mode"] == "manual"
+        assert living_man["preset_mode"] is None
+        assert living_man["intensive_active"] is True
+
+        # Pending unbalanced write derives "unbalanced" and propagates to cross_ventilation.
+        coord._optimistic_levels.set("slave_2", (50, 0))  # noqa: SLF001
+        coord.write_confirmations.set_status(
+            "slave_2", "airflow_levels", "mismatch", actual_value=(40, 40)
+        )
+        house_unbal = build_house_overview_response(hass, language="en")
+        assert house_unbal["write_issue_unit_count"] == 1
+        assert (
+            next(u for u in house_unbal["units"] if u["key"] == "slave_2")["operation_mode"]
+            == "unbalanced"
+        )
+        cv = build_cross_ventilation_response(hass, language="en")
+        assert "gateway_connectivity" in cv["gateway_entities"]
+        cv_living = next(u for u in cv["units"] if u["key"] == "slave_2")
+        assert cv_living["level_source"] == "pending"
+        assert cv_living["write_status"] == "mismatch"
+        assert cv_living["write_status_detail"] == "Expected 0 m³/h, unit reported 40 m³/h."
+        assert {"supply_level", "extract_level", "frost_protection_active", "connectivity"} <= set(
+            cv_living["entities"]
+        )
+        coord._optimistic_levels.clear("slave_2")  # noqa: SLF001
+
+        # 4. Climate chart subscription ignores diagnostics-only topic updates (CC-12).
+        chart_conn = _FakeWsConnection(is_admin=True)
+        ws_handlers[WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META][0](
+            hass,
+            chart_conn,
+            {"id": 40, "type": WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META, "scope": "house"},
+        )
+        assert len(chart_conn.events) == 1
+        coord.data["slave_2"] = replace(living_state, supply_air_flow=60, extract_air_flow=60)
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_DIAGNOSTICS
+        )
+        await asyncio.sleep(0.08)
+        assert len(chart_conn.events) == 1
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_ROOM
+        )
+        await asyncio.sleep(0.08)
+        assert len(chart_conn.events) == 2
+        chart_conn.subscriptions[40]()
 
 
 class TestFrontendCodegenTools:
