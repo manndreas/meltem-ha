@@ -17,7 +17,7 @@ Thanks for helping improve the Meltem Home Assistant integration.
 ## Development setup
 
 The integration targets the Python version shipped with Home Assistant
-`2026.11`, which is why `pyproject.toml` declares `requires-python = ">=3.14"`.
+`2026.12`, which is why `pyproject.toml` declares `requires-python = ">=3.14"`.
 Home Assistant's test helpers currently require Python `>=3.14.2`, so use a
 suitable 3.14 interpreter for the virtual environment.
 
@@ -33,7 +33,7 @@ For an existing environment, first uninstall
 be installed together.
 
 The official `pytest-homeassistant` test helpers are pinned to the Home
-Assistant Core `2026.11.0` source tag.
+Assistant Core `2026.12.3` source tag.
 They do not install the requirements of Home Assistant's Modbus integration, so
 `requirements-test.txt` adds the
 `modbus-connection`, `tmodbus` and `pymodbus` versions pinned in

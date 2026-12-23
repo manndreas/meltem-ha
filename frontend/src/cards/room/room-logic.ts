@@ -276,7 +276,7 @@ export function computeAirflowHeadline(
     const eText = activeExtract !== null ? String(activeExtract) : "—";
     return {
       mode: "split",
-      primary: `${sText} / ${eText}`,
+      primary: `${sText}/${eText}`,
       secondary: common.m3h_unit,
       supplyText: `${sText} ↑`,
       extractText: `${eText} ↓`,

@@ -1,7 +1,4 @@
 {
-  "format": {
-    "decimal_sep": "."
-  },
   "dashboard": {
     "title": "Meltem Ventilation",
     "sidebar_title": "Meltem",
@@ -102,7 +99,7 @@
     "filter_days": "Filter: {days} d",
     "filter_due": "Filter change due",
     "balance_delta": "Balance {delta}",
-    "toast_airflow_sent": "Airflow target sent ({supply} / {extract} m³/h)",
+    "toast_airflow_sent": "Airflow target sent ({supply}/{extract} m³/h)",
     "toast_mode_sent": "Operating mode updated",
     "toast_preset_sent": "Quick mode updated",
     "toast_intensive_on": "Intensive ventilation started",
@@ -378,6 +375,7 @@
     "filter_motor_hours": "Fan {fan} h",
     "filter_bar_aria": "{unit}: {status}",
     "units_heading": "Unit communication & read health",
+    "unit_address": "#{slave}",
     "unit_status_ok": "Healthy",
     "unit_status_stale": "Stale",
     "unit_status_offline": "Offline",

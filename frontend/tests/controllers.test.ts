@@ -59,7 +59,7 @@ describe("IntervalController", () => {
 });
 
 describe("WsSubscriptionController & WidgetDataController", () => {
-  it("subscribes via subscribeMessage, hydrates cached labels, and handles disconnect races", async () => {
+  it("subscribes via subscribeMessage and handles disconnect races", async () => {
     const host = new TestHost();
     const received: Array<Record<string, unknown>> = [];
     const pushHold: { cb: ((payload: unknown) => void) | null } = { cb: null };
@@ -87,15 +87,12 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     await vi.waitFor(() => expect(sub.isSubscribed).toBe(true));
     expect(sub.sync(hass, "k1", { language: "en" })).toBe(false);
 
-    pushHold.cb?.({ supply: 40, labels: { retry: "Retry" } });
+    pushHold.cb?.({ supply: 40 });
     pushHold.cb?.({ supply: 55 });
-    expect(received).toEqual([
-      { supply: 40, labels: { retry: "Retry" } },
-      { supply: 55, labels: { retry: "Retry" } },
-    ]);
+    expect(received).toEqual([{ supply: 40 }, { supply: 55 }]);
 
     await sub.refresh();
-    expect(received[2]).toEqual({ supply: 80, labels: { retry: "Retry" } });
+    expect(received[2]).toEqual({ supply: 80 });
 
     host.disconnect();
     expect(unsub).toHaveBeenCalledOnce();
@@ -150,7 +147,7 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     await Promise.resolve();
   });
 
-  it("handles fallback callWS, errors, cooldown bypass, subscribed hooks, and config reset", async () => {
+  it("handles fallback callWS, errors, cooldown bypass, watch refresh, and config reset", async () => {
     const host = new TestHost();
     let failNext = true;
     let lang = "en";
@@ -172,9 +169,6 @@ describe("WsSubscriptionController & WidgetDataController", () => {
 
     let watch = "a";
     const onData = vi.fn();
-    const onWatchChange = vi.fn();
-    const onSubscribedHass = vi.fn();
-    const onFallbackHass = vi.fn(() => false);
     const ctrl = new WidgetDataController<{
       found: boolean;
       server_now_utc?: string;
@@ -186,9 +180,6 @@ describe("WsSubscriptionController & WidgetDataController", () => {
       getWatchKey: () => watch,
       retryCooldownMs: 5_000,
       onData,
-      onWatchChange,
-      onSubscribedHass,
-      onFallbackHass,
     });
 
     // Sync without hass is a no-op; hass without transport skips loading spinner.
@@ -218,8 +209,9 @@ describe("WsSubscriptionController & WidgetDataController", () => {
 
     // Successful refresh in fallback mode updates retry cooldown; unchanged watchKey is a no-op.
     await ctrl.refresh();
+    const callsBeforeNoop = (hass.callWS as ReturnType<typeof vi.fn>).mock.calls.length;
     ctrl.setHass(hass);
-    expect(onWatchChange).not.toHaveBeenCalled();
+    expect((hass.callWS as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBeforeNoop);
 
     // Force-refresh in fallback mode with unchanged params runs refresh immediately.
     ctrl.sync(true);
@@ -230,22 +222,19 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     await ctrl.refresh();
     expect(ctrl.error).toBe("Gateway busy");
 
-    // Watch change triggers fallback refresh unless onFallbackHass handles it.
+    // Watch change triggers fallback refresh.
     failNext = false;
+    const callsBeforeWatch = (hass.callWS as ReturnType<typeof vi.fn>).mock.calls.length;
     watch = "b";
     ctrl.setHass(hass);
-    expect(onWatchChange).toHaveBeenCalledOnce();
-    onFallbackHass.mockReturnValueOnce(true);
-    watch = "c";
-    ctrl.setHass(hass);
-    expect(onWatchChange).toHaveBeenCalledOnce();
+    expect((hass.callWS as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBeforeWatch + 1);
 
     // Re-sync on config change and disconnect/reconnect lifecycle.
     ctrl.resetForConfig(false, true);
     host.disconnect();
     host.connect();
 
-    // Live subscribed hass invokes onSubscribedHass and ignores stale error/non-fallback refresh.
+    // Live subscribed hass ignores watch-key fallback polling and surfaces manual refresh errors.
     const liveHass: HomeAssistant = {
       connection: {
         subscribeMessage: vi.fn(async (cb) => {
@@ -261,7 +250,7 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     ctrl.setHass(liveHass);
     await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
     ctrl.setHass(liveHass);
-    expect(onSubscribedHass).toHaveBeenCalled();
+    expect(liveHass.callWS).not.toHaveBeenCalled();
     await ctrl.refresh();
     expect(ctrl.error).toBe("live refresh fail");
 

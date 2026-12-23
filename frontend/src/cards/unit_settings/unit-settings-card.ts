@@ -22,7 +22,7 @@ import {
   UNIT_SETTINGS_CARD_I18N,
   type UnitSettingsCardI18nKey,
 } from "../../generated/card_i18n.ts";
-import { formatPercent, isGermanLang } from "../../shared/format.ts";
+import { formatDashSep, formatPercent, isGermanLang } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -324,7 +324,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     key: UnitSettingsCardI18nKey,
     params?: Readonly<Record<string, string | number>>,
   ): string {
-    return tCard(UNIT_SETTINGS_CARD_I18N, this._lang(), key, this._ctrl.data?.labels, params);
+    return tCard(UNIT_SETTINGS_CARD_I18N, this._lang(), key, params);
   }
 
   private _common(key: CommonUiI18nKey): string {
@@ -649,7 +649,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                   <button
                     type="button"
                     class="us-field-label-btn"
-                    aria-label=${`${scopedLabel} — ${this._common("open_details")}`}
+                    aria-label=${`${scopedLabel}${formatDashSep(this._lang())}${this._common("open_details")}`}
                     title=${label}
                     @click=${() => dispatchMoreInfo(this, entityId)}
                   >
@@ -788,7 +788,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                     <button
                       type="button"
                       class="mv-chip us-live-chip ${geom.liveActive ? "is-warn" : ""}"
-                      aria-label=${`${liveBadgeText} — ${this._common("open_details")}`}
+                      aria-label=${`${liveBadgeText}${formatDashSep(lang)}${this._common("open_details")}`}
                       @click=${() => dispatchMoreInfo(this, liveEntityId)}
                     >
                       <span

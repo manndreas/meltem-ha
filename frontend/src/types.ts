@@ -41,7 +41,6 @@ export interface HomeAssistant {
     serviceData?: Record<string, unknown>,
     target?: Record<string, unknown>,
   ): Promise<unknown>;
-  formatEntityState?(stateObj: HassEntityState, state?: string): string;
 }
 
 export interface CustomCardRegistration {

@@ -288,7 +288,7 @@ export class MeltemRoomCard extends LitElement {
   }
 
   private _lang(): string {
-    return resolveCardLang(this._widget.hass, this._config.language || this._widget.data?.language);
+    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private async _runAction(

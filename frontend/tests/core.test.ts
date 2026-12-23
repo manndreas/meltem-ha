@@ -24,7 +24,7 @@ import { COMMON_UI_I18N } from "../src/generated/card_i18n.ts";
 import { defineElementOnce, registerCustomCard } from "../src/registry.ts";
 import {
   formatAirflow,
-  formatCompactDecimal,
+  formatDashSep,
   formatDateTime,
   formatDecimal,
   formatInteger,
@@ -80,10 +80,6 @@ describe("format & shared utilities", () => {
     expect(formatSignedDecimal(-2.4, 1, "en")).toBe("−2.4");
     expect(formatSignedDecimal(-0.04, 1, "de")).toBe("0,0");
     expect(formatSignedDecimal(Number.NaN, 1, "en")).toBe("—");
-    expect(formatCompactDecimal(21.0, 1, "de")).toBe("21");
-    expect(formatCompactDecimal(21.5, 2, "de")).toBe("21,5");
-    expect(formatCompactDecimal(-2.5, 2, "de")).toBe("−2,5");
-    expect(formatCompactDecimal(Number.POSITIVE_INFINITY, 1, "en")).toBe("—");
     expect(formatInteger(12480, "de")).toBe("12.480");
     expect(formatInteger(12480, "en")).toBe("12,480");
     expect(formatInteger(-1200, "en")).toBe("−1,200");
@@ -91,12 +87,14 @@ describe("format & shared utilities", () => {
     expect(formatInteger(null, "en")).toBe("—");
     expect(formatInteger(1000, "invalid-locale-@@@")).toBe("1,000");
     expect(formatPercent(85.2, 1, "en")).toBe("85.2%");
-    expect(formatPercent(85.2, 1, "de")).toBe("85,2 %");
+    expect(formatPercent(85.2, 1, "de")).toBe("85,2\u00a0%");
     expect(formatPercent(Number.NaN, 1, "en")).toBe("—");
-    expect(formatAirflow(40)).toBe("40 m³/h");
-    expect(formatAirflow(10, true)).toBe("+10 m³/h");
-    expect(formatAirflow(-5, true)).toBe("−5 m³/h");
+    expect(formatAirflow(40)).toBe("40\u00a0m³/h");
+    expect(formatAirflow(10, true)).toBe("+10\u00a0m³/h");
+    expect(formatAirflow(-5, true)).toBe("−5\u00a0m³/h");
     expect(formatAirflow(null)).toBe("—");
+    expect(formatDashSep("de")).toBe(" – ");
+    expect(formatDashSep("en")).toBe(" — ");
     const ts = Date.parse("2026-12-22T15:30:00Z");
     expect(formatDateTime(ts, { hour: "2-digit", minute: "2-digit" }, "en")).toMatch(/\d{2}:\d{2}/);
     expect(formatDateTime(new Date(ts), { hour: "2-digit", minute: "2-digit" }, "de")).toMatch(
@@ -118,8 +116,7 @@ describe("format & shared utilities", () => {
     expect(resolveCardLangKey(hass)).toBe("de");
     expect(normalizeCardLocale("fr")).toBe("en");
     expect(tCard(COMMON_UI_I18N, "de", "retry")).toBe("Erneut versuchen");
-    expect(tCard(COMMON_UI_I18N, "en", "retry", { retry: "Try {n}" }, { n: 2 })).toBe("Try 2");
-    expect(resolveCardLabels(COMMON_UI_I18N, "en", { retry: "Again" }).retry).toBe("Again");
+    expect(resolveCardLabels(COMMON_UI_I18N, "en").retry).toBe("Retry");
     expect(resolveCardLabels(COMMON_UI_I18N, "de").cancel).toBe("Abbrechen");
 
     const unrefSpy = vi.fn();
@@ -545,14 +542,5 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(out).toContain('url("data:image/svg+xml,a b")');
     expect(out).toContain("<pre>  keep   spaces  </pre>");
     expect(out).not.toContain("/* comment */");
-  });
-
-  it("trims trailing zeros and -0 in formatCompactDecimal across locales", async () => {
-    const { formatCompactDecimal } = await import("../src/shared/format.ts");
-    expect(formatCompactDecimal(1.001, 1, "en")).toBe("1");
-    expect(formatCompactDecimal(1.004, 2, "en")).toBe("1");
-    expect(formatCompactDecimal(-0.01, 1, "en")).toBe("0");
-    expect(formatCompactDecimal(1.25, 2, "de")).toBe("1,25");
-    expect(formatCompactDecimal(5, 0, "en")).toBe("5");
   });
 });

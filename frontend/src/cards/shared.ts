@@ -17,15 +17,17 @@ export const DEFAULT_BALANCED_RETURN_AIRFLOW = 35;
 export function resolveCardLang(
   hass: HomeAssistant | null | undefined,
   configLanguage?: string,
+  fallbackLanguage?: string,
 ): string {
-  return configLanguage || hass?.locale?.language || hass?.language || "en";
+  return configLanguage || hass?.locale?.language || hass?.language || fallbackLanguage || "en";
 }
 
 export function resolveCardLangKey(
   hass: HomeAssistant | null | undefined,
   configLanguage?: string,
+  fallbackLanguage?: string,
 ): "en" | "de" {
-  return isGermanLang(resolveCardLang(hass, configLanguage)) ? "de" : "en";
+  return isGermanLang(resolveCardLang(hass, configLanguage, fallbackLanguage)) ? "de" : "en";
 }
 
 export function normalizeCardLocale(lang: string | null | undefined): CardLocale {
@@ -36,11 +38,9 @@ export function tCard<K extends string>(
   catalog: CardI18nCatalog<K>,
   lang: string | null | undefined,
   key: K,
-  overrides?: Readonly<Record<string, string>> | null,
   params?: Readonly<Record<string, string | number>>,
 ): string {
-  const override = overrides?.[key];
-  let text = override || catalog[normalizeCardLocale(lang)][key];
+  let text = catalog[normalizeCardLocale(lang)][key];
   if (params) {
     for (const [paramKey, paramVal] of Object.entries(params)) {
       text = text.replaceAll(`{${paramKey}}`, String(paramVal));
@@ -52,15 +52,8 @@ export function tCard<K extends string>(
 export function resolveCardLabels<K extends string>(
   catalog: CardI18nCatalog<K>,
   lang: string | null | undefined,
-  overrides?: Readonly<Record<string, string>> | null,
 ): Readonly<Record<K, string>> {
-  const base = catalog[normalizeCardLocale(lang)];
-  if (!overrides) return base;
-  const merged: Record<string, string> = { ...base };
-  for (const [k, v] of Object.entries(overrides)) {
-    if (v) merged[k] = v;
-  }
-  return merged as Readonly<Record<K, string>>;
+  return catalog[normalizeCardLocale(lang)];
 }
 
 export function unrefTimer(timer: unknown): void {

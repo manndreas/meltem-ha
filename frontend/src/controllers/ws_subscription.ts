@@ -36,7 +36,6 @@ export class WsSubscriptionController<T> implements ReactiveController {
   private _state: SubscriptionState = "idle";
   private _fallbackInFlight = false;
   private _retryAfterMs = 0;
-  private _cachedLabels: Record<string, string> | null = null;
   private _connected: boolean;
 
   private readonly _onConnectionReady = (): void => {
@@ -129,7 +128,7 @@ export class WsSubscriptionController<T> implements ReactiveController {
         if (this._state === "fallback") {
           this._retryAfterMs = Date.now() + _FALLBACK_RETRY_COOLDOWN_MS;
         }
-        this._options.onData(this._hydrateLabels(data));
+        this._options.onData(data);
         this._host.requestUpdate();
       }
     } catch (err) {
@@ -174,22 +173,9 @@ export class WsSubscriptionController<T> implements ReactiveController {
     this._detachReadyListener();
     this._fallbackInFlight = false;
     this._retryAfterMs = 0;
-    this._cachedLabels = null;
     const unsub = this._unsub;
     this._unsub = null;
     this._safeUnsub(unsub);
-  }
-
-  private _hydrateLabels(payload: unknown): T {
-    if (payload && typeof payload === "object" && !Array.isArray(payload)) {
-      const record = payload as Record<string, unknown>;
-      if (record.labels && typeof record.labels === "object") {
-        this._cachedLabels = record.labels as Record<string, string>;
-      } else if (this._cachedLabels !== null && !("labels" in record)) {
-        return { ...record, labels: this._cachedLabels } as T;
-      }
-    }
-    return payload as T;
   }
 
   private async _start(hass: HomeAssistant, params: Record<string, unknown>): Promise<void> {
@@ -207,7 +193,7 @@ export class WsSubscriptionController<T> implements ReactiveController {
           hass.connection,
           (payload: unknown) => {
             if (gen !== this._gen || !this._connected) return;
-            this._options.onData(this._hydrateLabels(payload));
+            this._options.onData(payload as T);
             this._host.requestUpdate();
           },
           { type: this._options.subscribeType, ...params },
@@ -244,7 +230,7 @@ export class WsSubscriptionController<T> implements ReactiveController {
       });
       if (gen === this._gen && refreshSeq === this._refreshSeq && this._connected) {
         this._retryAfterMs = Date.now() + _FALLBACK_RETRY_COOLDOWN_MS;
-        this._options.onData(this._hydrateLabels(data));
+        this._options.onData(data);
         this._host.requestUpdate();
       }
     } catch (err) {

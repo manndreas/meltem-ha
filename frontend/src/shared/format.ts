@@ -71,15 +71,6 @@ export function formatSignedDecimal(value: number, decimals: number, lang: strin
   return value > 0 ? `+${formatted}` : formatted;
 }
 
-/** Format a compact number trimming trailing `.0` / `,0`, normalizing `-0` and using typographic minus. */
-export function formatCompactDecimal(value: number, maxDecimals: number, lang: string): string {
-  if (!Number.isFinite(value)) return "—";
-  const fixed = value.toFixed(maxDecimals);
-  const trimmed = (maxDecimals > 0 ? fixed.replace(/\.?0+$/, "") : fixed).replace(/^-0$/, "0");
-  const normalized = _normalizeMinus(trimmed);
-  return isGermanLang(lang) ? normalized.replace(".", ",") : normalized;
-}
-
 /** Format an integer with locale grouping (`12,480` EN, `12.480` DE); `—` when absent or not finite. */
 export function formatInteger(value: number | null | undefined, lang: string): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
@@ -88,22 +79,27 @@ export function formatInteger(value: number | null | undefined, lang: string): s
   return _normalizeMinus(_getIntegerFormatter(lang).format(safe));
 }
 
-/** Format a percentage with locale-appropriate spacing (`84.7%` EN, `84,7 %` DE). */
+/** Return a locale-appropriate parenthetical dash separator (` – ` in DE per DIN 5008, ` — ` in EN). */
+export function formatDashSep(lang: string | null | undefined): string {
+  return isGermanLang(lang) ? " – " : " — ";
+}
+
+/** Format a percentage with locale-appropriate spacing (`84.7%` EN, `84,7\u00a0%` DE per DIN 5008). */
 export function formatPercent(value: number, decimals: number, lang: string): string {
   if (!Number.isFinite(value)) return "—";
   const num = formatDecimal(value, decimals, lang);
-  return isGermanLang(lang) ? `${num} %` : `${num}%`;
+  return isGermanLang(lang) ? `${num}\u00a0%` : `${num}%`;
 }
 
-/** Format an integer airflow reading in m³/h (`40 m³/h`), or `—` when absent. */
+/** Format an integer airflow reading in m³/h (`40\u00a0m³/h`), or `—` when absent. */
 export function formatAirflow(value: number | null | undefined, signed = false): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   const rounded = Math.round(value);
   if (rounded < 0) {
-    return `−${Math.abs(rounded)} m³/h`;
+    return `−${Math.abs(rounded)}\u00a0m³/h`;
   }
   const sign = signed && rounded > 0 ? "+" : "";
-  return `${sign}${rounded} m³/h`;
+  return `${sign}${rounded}\u00a0m³/h`;
 }
 
 /** Format a date/timestamp using a cached `Intl.DateTimeFormat` instance. */

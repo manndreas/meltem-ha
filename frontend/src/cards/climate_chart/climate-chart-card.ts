@@ -472,7 +472,7 @@ export class MeltemClimateChartCard extends LitElement {
     key: ClimateChartCardI18nKey,
     params?: Readonly<Record<string, string | number>>,
   ): string {
-    return tCard(CLIMATE_CHART_CARD_I18N, this._lang(), key, this._ctrl.data?.labels, params);
+    return tCard(CLIMATE_CHART_CARD_I18N, this._lang(), key, params);
   }
 
   private _common(key: CommonUiI18nKey): string {
@@ -1052,7 +1052,7 @@ export class MeltemClimateChartCard extends LitElement {
         const extFmt = formatChartValue("airflow", ext, lang, unit);
         if (supFmt === extFmt) return supFmt;
         const decimals = unit === "L/s" || unit === "l/s" || unit === "m³/min" ? 1 : 0;
-        return `${formatDecimal(sup, decimals, lang)} / ${formatDecimal(ext, decimals, lang)} ${unit}`;
+        return `${formatDecimal(sup, decimals, lang)}/${formatDecimal(ext, decimals, lang)}\u00a0${unit}`;
       }
       if (sup !== null) return formatChartValue("airflow", sup, lang, unit);
       if (ext !== null) return formatChartValue("airflow", ext, lang, unit);

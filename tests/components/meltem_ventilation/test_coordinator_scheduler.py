@@ -65,7 +65,6 @@ from custom_components.meltem_ventilation.models import (
 )
 from custom_components.meltem_ventilation.polling import (
     AIRFLOW_REFRESH_PLAN,
-    FULL_REFRESH_PLAN,
     JOB_GROUPS,
     room_needs_job,
 )
@@ -132,7 +131,7 @@ class TestFirstRefresh:
             assert attempts <= len(expected) * 2
 
         assert set(client.read_calls) == expected
-        assert all(plan != FULL_REFRESH_PLAN for _, plan in client.read_calls)
+        assert all(plan != RefreshPlan() for _, plan in client.read_calls)
         assert len(coordinator.data) == 2
 
     async def test_startup_failure_does_not_prevent_the_next_room_from_recovering(
@@ -505,7 +504,7 @@ class TestStartupWithRealClient:
             assert set(snapshots[0]) == {"unit_2"}
             assert snapshots[0]["unit_2"].supply_air_flow == 30
             assert snapshots[0]["unit_2"].error_status is None
-            assert coordinator.read_group_stale("unit_2", "status") is None
+            assert coordinator.data_health_attributes("unit_2")["status"]["stale"] is None
             status_description = next(
                 description
                 for description in BINARY_SENSOR_DESCRIPTIONS
@@ -595,7 +594,7 @@ class TestStartupWithRealClient:
         assert mode_health.last_error is not None
         # The refused map is never delivered, so Read health flags it right away
         # instead of waiting for the backed-off retries.
-        assert coordinator.read_group_stale("unit_1", "flow_control") is True
+        assert coordinator.data_health_attributes("unit_1")["flow_control"]["stale"] is True
         assert MeltemDataHealthBinarySensor(coordinator, _ROOM_1).is_on is True
         client.shutdown()
 
@@ -765,7 +764,7 @@ class TestAsyncUpdateData:
         await run_tick(coordinator)
 
         assert len(client.read_calls) == 1
-        assert client.read_calls[0][1] != FULL_REFRESH_PLAN
+        assert client.read_calls[0][1] != RefreshPlan()
 
     async def test_no_due_job_returns_existing_data(
         self,

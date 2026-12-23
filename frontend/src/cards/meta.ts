@@ -98,7 +98,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             navigation_path: "Detail view path (optional)",
           },
           {
-            unit: "Geräte-Schlüssel oder Name (optional)",
+            unit: "Geräteschlüssel oder Name (optional)",
             entity: "Geräte-Entität (optional)",
             layout: "Karten-Layout",
             show_header: "Kartenkopf anzeigen",
@@ -224,7 +224,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             show_unit_badge: "Show unit badge",
           },
           {
-            unit: "Geräte-Schlüssel oder Name (optional)",
+            unit: "Geräteschlüssel oder Name (optional)",
             entity: "Geräte-Entität (optional)",
             show_header: "Kartenkopf anzeigen",
             show_unit_badge: "Geräte-Badge anzeigen",
@@ -317,7 +317,7 @@ export const CARD_METAS: readonly CardMeta[] = [
           },
           {
             scope: "Diagramm-Bereich",
-            unit: "Geräte-Schlüssel oder Name (optional)",
+            unit: "Geräteschlüssel oder Name (optional)",
             entity: "Geräte-Entität (optional)",
             default_metric: "Standard-Metrik",
             default_range: "Standard-Zeitraum",
@@ -362,7 +362,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             show_profile_badge: "Show unit profile badge",
           },
           {
-            unit: "Geräte-Schlüssel oder Name (optional)",
+            unit: "Geräteschlüssel oder Name (optional)",
             entity: "Geräte-Entität (optional)",
             show_header: "Kartenkopf anzeigen",
             show_profile_badge: "Geräteprofil-Badge anzeigen",

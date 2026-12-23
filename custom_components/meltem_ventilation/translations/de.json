@@ -76,7 +76,7 @@
       },
       "confirm_usb": {
         "title": "Meltem-Modbus-Gateway erkannt",
-        "description": "Home Assistant hat ein USB-Gerät an {port} gefunden ({manufacturer}, {description}). Erforderlich ist ein M-WRG-GW-Gateway, das bereits mit allen unterstützten Meltem M-WRG Geräten in der Meltem-App eingerichtet und per USB mit dem Home-Assistant-Rechner verbunden ist.",
+        "description": "Home Assistant hat ein USB-Gerät an {port} gefunden ({manufacturer}, {description}). Erforderlich ist ein M-WRG-GW-Gateway, das bereits mit allen unterstützten Meltem-M-WRG-Geräten in der Meltem-App eingerichtet und per USB mit dem Home-Assistant-Rechner verbunden ist.",
         "data": {
           "port": "Serieller Port"
         },
@@ -85,8 +85,8 @@
         }
       },
       "profiles": {
-        "title": "Erkannte Meltem M-WRG Geräte",
-        "description": "Gefundene Meltem M-WRG Geräte: {device_count}. Wähle für jedes Gerät das passende Profil aus. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
+        "title": "Erkannte Meltem-M-WRG-Geräte",
+        "description": "Gefundene Meltem-M-WRG-Geräte: {device_count}. Wähle für jedes Gerät das passende Profil aus. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
         "data": {
           "slave_2": "Gerät 2{slave_2_details}",
           "slave_3": "Gerät 3{slave_3_details}",
@@ -137,7 +137,7 @@
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
       "invalid_host": "Gib einen gültigen Hostnamen oder eine IP-Adresse ein.",
       "invalid_serial_port": "Gib einen gültigen seriellen Gerätepfad ein.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem M-WRG Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits im M-WRG-GW-Gateway hinzugefügt und eingerichtet wurden, bevor du sie in Home Assistant einrichtest.",
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits im M-WRG-GW-Gateway hinzugefügt und eingerichtet wurden, bevor du sie in Home Assistant einrichtest.",
       "port_in_use": "Eine andere Integration verwendet diese Verbindung bereits mit anderen Einstellungen.",
       "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll."
     },
@@ -180,11 +180,11 @@
       },
       "rescan_units": {
         "title": "Meltem-Geräteliste neu scannen",
-        "description": "Scanne das Meltem-Gateway nach eingerichteten Meltem M-WRG Geräten und aktualisiere die Profile. Wenn bisher eingerichtete Geräte nicht gemeldet werden, kannst du wählen, ob sie behalten oder entfernt werden sollen."
+        "description": "Scanne das Meltem-Gateway nach eingerichteten Meltem-M-WRG-Geräten und aktualisiere die Profile. Wenn bisher eingerichtete Geräte nicht gemeldet werden, kannst du wählen, ob sie behalten oder entfernt werden sollen."
       },
       "confirm_remove": {
         "title": "Vom Gateway nicht gemeldete Geräte",
-        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}):\n\n{removed_units}\n\nWähle aus, ob diese Geräte behalten werden sollen (z. B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Einstellungen entfernt werden sollen. Geräte, deren Modbus-Adresse inzwischen an ein anderes erkanntes Gerät vergeben wurde, werden immer entfernt, um doppelte Adressen zu vermeiden.",
+        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}):\n\n{removed_units}\n\nWähle aus, ob diese Geräte behalten werden sollen (z.\u00a0B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Einstellungen entfernt werden sollen. Geräte, deren Modbus-Adresse inzwischen an ein anderes erkanntes Gerät vergeben wurde, werden immer entfernt, um doppelte Adressen zu vermeiden.",
         "data": {
           "action": "Wie sollen fehlende Geräte behandelt werden?"
         },
@@ -193,8 +193,8 @@
         }
       },
       "profiles": {
-        "title": "Erkannte Meltem M-WRG Geräte",
-        "description": "Beim erneuten Scan gefundene Meltem M-WRG Geräte: {device_count}. Wähle für jedes Gerät das passende Profil aus. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
+        "title": "Erkannte Meltem-M-WRG-Geräte",
+        "description": "Beim erneuten Scan gefundene Meltem-M-WRG-Geräte: {device_count}. Wähle für jedes Gerät das passende Profil aus. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
         "data": {
           "slave_2": "Gerät 2{slave_2_details}",
           "slave_3": "Gerät 3{slave_3_details}",
@@ -243,7 +243,7 @@
     },
     "error": {
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem M-WRG Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits im M-WRG-GW-Gateway hinzugefügt und eingerichtet wurden, bevor du sie in Home Assistant einrichtest."
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits im M-WRG-GW-Gateway hinzugefügt und eingerichtet wurden, bevor du sie in Home Assistant einrichtest."
     }
   },
   "triggers": {
@@ -574,7 +574,7 @@
         },
         "airflow": {
           "name": "Luftmenge",
-          "description": "Ziel-Luftmenge in m³/h pro Gerät der größeren Gruppe bzw. pro Gerät ohne Ausgleich (z. B. 2 Zu- + 1 Abluftgerät mit 30 m³/h ergibt 30 m³/h Zuluft und 60 m³/h Abluft)."
+          "description": "Ziel-Luftmenge in m³/h pro Gerät der größeren Gruppe bzw. pro Gerät ohne Ausgleich (z.\u00a0B. 2 Zu- und 1 Abluftgerät mit 30\u00a0m³/h ergibt 30\u00a0m³/h Zuluft und 60\u00a0m³/h Abluft)."
         },
         "balance_airflow": {
           "name": "Gesamtluftmenge ausgleichen",
@@ -616,7 +616,7 @@
       "message": "Der aktuelle Volumenstrom von {unit} ist unbekannt, daher kann die Betriebsart nicht ohne geratene Stufe gewechselt werden. Setze den Volumenstrom stattdessen über die Lüfter-Entitäten."
     },
     "control_level_range": {
-      "message": "Die Minimalstufe ({minimum} %) von {unit} darf nicht über der Maximalstufe ({maximum} %) liegen."
+      "message": "Die Minimalstufe ({minimum}\u00a0%) von {unit} darf nicht über der Maximalstufe ({maximum}\u00a0%) liegen."
     },
     "no_valid_units": {
       "message": "Wähle mindestens ein geladenes Meltem-Lüftungsgerät aus."
@@ -780,12 +780,12 @@
       }
     },
     "new_units_found": {
-      "title": "Nicht eingerichtete Meltem M-WRG Geräte am Gateway ({count})",
+      "title": "Nicht eingerichtete Meltem-M-WRG-Geräte am Gateway ({count})",
       "fix_flow": {
         "step": {
           "profiles": {
-            "title": "Erkannte Meltem M-WRG Geräte hinzufügen",
-            "description": "Neue vom Gateway gemeldete Meltem M-WRG Geräte: {device_count}. Wähle für jedes Gerät das passende Profil aus. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
+            "title": "Erkannte Meltem-M-WRG-Geräte hinzufügen",
+            "description": "Neue vom Gateway gemeldete Meltem-M-WRG-Geräte: {device_count}. Wähle für jedes Gerät das passende Profil aus. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
             "data": {
               "slave_2": "Gerät 2{slave_2_details}",
               "slave_3": "Gerät 3{slave_3_details}",
@@ -883,7 +883,7 @@
       "step": {
         "user": {
           "title": "Meltem M-WRG Gerät hinzufügen",
-          "description": "Nicht eingerichtete Meltem M-WRG Geräte am Gateway: {device_count}. Wähle das Gerät und das genaue Modellprofil aus (der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App).\n\nGeräte (Modbus-Adresse):\n\n{unit_details}",
+          "description": "Nicht eingerichtete Meltem-M-WRG-Geräte am Gateway: {device_count}. Wähle das Gerät und das genaue Modellprofil aus (der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App).\n\nGeräte (Modbus-Adresse):\n\n{unit_details}",
           "data": {
             "slave": "Modbus-Adresse",
             "slave_2": "Gerät 2{slave_2_details}",

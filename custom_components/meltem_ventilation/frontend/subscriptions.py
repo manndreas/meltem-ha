@@ -45,21 +45,6 @@ def _payload_digest(payload: Mapping[str, Any]) -> bytes:
     return _hash_json(semantic)
 
 
-def _prepare_wire_payload(
-    payload: Mapping[str, Any],
-    sent_labels_digest: bytes | None,
-) -> tuple[Mapping[str, Any], bytes | None]:
-    """Send static ``labels`` on the initial push (or if changed) and omit them when unchanged."""
-
-    labels = payload.get("labels")
-    if not isinstance(labels, Mapping):
-        return payload, sent_labels_digest
-    labels_digest = _hash_json(labels)
-    if sent_labels_digest == labels_digest:
-        return {k: v for k, v in payload.items() if k != "labels"}, sent_labels_digest
-    return payload, labels_digest
-
-
 def _topic_matches(topic: str, subscribed_topics: frozenset[FrontendUpdateTopic]) -> bool:
     return topic in _WILDCARD_TOPICS or topic in subscribed_topics
 
@@ -101,14 +86,13 @@ def subscribe_widget_payload(
         )
     )
     last_digest = _payload_digest(initial)
-    wire_initial, sent_labels_digest = _prepare_wire_payload(initial, None)
 
     pending_handle: asyncio.TimerHandle | None = None
     active = True
 
     @callback
     def _flush() -> None:
-        nonlocal pending_handle, target_entry_id, resolved_room_key, last_digest, sent_labels_digest
+        nonlocal pending_handle, target_entry_id, resolved_room_key, last_digest
         pending_handle = None
         if not active:
             return
@@ -129,9 +113,8 @@ def subscribe_widget_payload(
         digest = _payload_digest(payload)
         if digest == last_digest:
             return
-        wire_payload, next_labels_digest = _prepare_wire_payload(payload, sent_labels_digest)
         try:
-            connection.send_message(websocket_api.event_message(msg_id, wire_payload))
+            connection.send_message(websocket_api.event_message(msg_id, payload))
         except Exception:
             _LOGGER.debug(
                 "Failed sending WS push payload for subscription %s",
@@ -140,7 +123,6 @@ def subscribe_widget_payload(
             )
             return
         last_digest = digest
-        sent_labels_digest = next_labels_digest
 
     @callback
     def _on_signal(
@@ -184,4 +166,4 @@ def subscribe_widget_payload(
     # HA WS protocol requires registering unsubscribe and sending result before any event.
     connection.subscriptions[msg_id] = _unsubscribe
     connection.send_result(msg_id)
-    connection.send_message(websocket_api.event_message(msg_id, wire_initial))
+    connection.send_message(websocket_api.event_message(msg_id, initial))

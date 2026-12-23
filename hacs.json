@@ -1,6 +1,6 @@
 {
   "name": "Meltem Modbus",
-  "homeassistant": "2026.11.0",
+  "homeassistant": "2026.12.3",
   "hacs": "2.0.5",
   "render_readme": true
 }

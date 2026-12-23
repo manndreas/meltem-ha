@@ -1,6 +1,6 @@
 # <img src="./custom_components/meltem_ventilation/brand/logo.png" alt="Meltem logo" width="36" align="absmiddle"> Meltem Modbus
 
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11%2B-18BCF2.svg?logo=homeassistant&logoColor=white)](https://www.home-assistant.io)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.12%2B-18BCF2.svg?logo=homeassistant&logoColor=white)](https://www.home-assistant.io)
 [![HA Marketplace Custom](https://img.shields.io/badge/HA%20Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace)
 [![GitHub Release](https://img.shields.io/github/v/release/manndreas/meltem-ha)](https://github.com/manndreas/meltem-ha/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/manndreas/meltem-ha/ci.yml?branch=main&label=CI)](https://github.com/manndreas/meltem-ha/actions/workflows/ci.yml)
@@ -92,7 +92,7 @@ More screenshots — including the gateway device page, unit subentries, and set
 
 ### Requirements
 
-- **Home Assistant `2026.11.0`** or newer
+- **Home Assistant `2026.12.3`** or newer
 - **Meltem `M-WRG-GW` gateway** with supported `M-WRG-S` or `M-WRG-II` units paired in the Meltem app
 - **Connection:** a **data-capable USB cable** (charge-only cables will not work) to the Home Assistant host, or a reachable local TCP endpoint/bridge carrying raw **RTU over TCP** (default port `5020`) or experimental **Modbus TCP (MBAP)** (default port `502`)
 

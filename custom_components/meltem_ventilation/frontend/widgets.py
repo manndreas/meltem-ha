@@ -137,16 +137,6 @@ def resolve_loaded_coordinator(hass: HomeAssistant) -> MeltemDataUpdateCoordinat
     return None
 
 
-def resolve_entity_id(hass: HomeAssistant, unique_id: str) -> str | None:
-    """Resolve an enabled entity ID by unique ID across Meltem platforms."""
-
-    registry = er.async_get(hass)
-    for entry in registry.entities.values():
-        if entry.platform == DOMAIN and entry.unique_id == unique_id and entry.disabled_by is None:
-            return entry.entity_id
-    return None
-
-
 def resolve_unit_entity_ids(
     hass: HomeAssistant,
     entry_id: str,
@@ -458,14 +448,14 @@ def _format_write_value(value: Any, lang: str, *, unit: str = "") -> str:
     if isinstance(value, tuple) and len(value) == 2:
         supply, extract = value
         if supply == extract:
-            return f"{supply} m³/h"
-        return f"{supply} / {extract} m³/h"
+            return f"{supply}\u00a0m³/h"
+        return f"{supply}/{extract}\u00a0m³/h"
     if isinstance(value, bool):
         return t(lang, "write_status.value_on" if value else "write_status.value_off")
     if isinstance(value, int):
         if unit == "%":
-            return f"{value} %" if lang == "de" else f"{value}%"
-        return f"{value} {unit}" if unit else str(value)
+            return f"{value}\u00a0%" if lang == "de" else f"{value}%"
+        return f"{value}\u00a0{unit}" if unit else str(value)
     if isinstance(value, str):
         label_key = _WRITE_STRING_VALUE_KEYS.get(value)
         return t(lang, label_key) if label_key is not None else value

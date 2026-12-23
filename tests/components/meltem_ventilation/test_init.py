@@ -22,7 +22,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.typing import Undefined
 from modbus_connection import (
     ClientClosedError,
     IllegalDataValueError,
@@ -998,7 +998,7 @@ class TestDeviceRegistrySync:
         first_info = register.call_args_list[0].kwargs["device_info"]
         mac_info = register.call_args_list[1].kwargs["device_info"]
         assert isinstance(first_info, dr.DeviceInfo)
-        assert first_info.connections is UNDEFINED
+        assert first_info.connections is Undefined
         assert isinstance(mac_info, dr.DeviceInfo)
         assert mac_info.connections == {(dr.CONNECTION_NETWORK_MAC, _TEST_GATEWAY_MAC)}
         gateway = registry.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
@@ -1449,7 +1449,7 @@ class TestSharedModbusConnection:
                 coordinator = entry.runtime_data.coordinator
                 unit = links[0].for_unit(2)
                 if previous_write:
-                    await coordinator.async_set_level("unit_1", 60)
+                    await coordinator.async_set_airflow("unit_1", 60, 60)
                 write_register = unit.write_register
                 written: list[int] = []
 
@@ -1463,7 +1463,7 @@ class TestSharedModbusConnection:
 
                 unit.write_register = cancel_at_register
                 with pytest.raises(asyncio.CancelledError):
-                    await coordinator.async_set_level("unit_1", 80)
+                    await coordinator.async_set_airflow("unit_1", 80, 80)
                 unit.write_register = write_register
 
                 assert not coordinator._gateway_lock.locked()
@@ -1505,7 +1505,7 @@ class TestSharedModbusConnection:
                         unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [current // 2, current // 2]
 
                 unit.on_write(apply_write)
-                await coordinator.async_set_level("unit_1", 60)
+                await coordinator.async_set_airflow("unit_1", 60, 60)
                 assert coordinator.effective_levels("unit_1") == (60, 60)
                 write_register = unit.write_register
 
@@ -1516,7 +1516,7 @@ class TestSharedModbusConnection:
 
                 unit.write_register = cancel_after_apply
                 with pytest.raises(asyncio.CancelledError):
-                    await coordinator.async_set_level("unit_1", 80)
+                    await coordinator.async_set_airflow("unit_1", 80, 80)
                 unit.write_register = write_register
 
                 assert not coordinator._gateway_lock.locked()
@@ -1704,7 +1704,7 @@ class TestSharedModbusConnection:
             "custom_components.meltem_ventilation.device.transport.async_sleep", _sleep
         )
         links: list[MockModbusConnection] = []
-        entry = _entry(hass)
+        entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: 0.05})
 
         with self._patch_link(links):
             assert await hass.config_entries.async_setup(entry.entry_id)

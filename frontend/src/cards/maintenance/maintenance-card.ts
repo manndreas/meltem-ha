@@ -281,18 +281,19 @@ export class MeltemHealthMaintenanceCard extends LitElement {
   }
 
   private _locale(): string {
-    return resolveCardLang(this._widget.hass, this._config.language || this._widget.data?.language);
+    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private _lang(): CardLocale {
     return resolveCardLangKey(
       this._widget.hass,
-      this._config.language || this._widget.data?.language,
+      this._config.language,
+      this._widget.data?.language,
     );
   }
 
   private _t(key: MaintenanceCardI18nKey, vars?: Record<string, string | number>): string {
-    return tCard(MAINTENANCE_CARD_I18N, this._lang(), key, undefined, vars);
+    return tCard(MAINTENANCE_CARD_I18N, this._lang(), key, vars);
   }
 
   private _serverNow(): number {
@@ -906,7 +907,9 @@ export class MeltemHealthMaintenanceCard extends LitElement {
             <div class="hm-unit-text">
               <div class="hm-unit-name-line">
                 <span class="hm-unit-name">${unit.name}</span>
-                <span class="hm-unit-slave">#${unit.slave} · ${unit.profile_label}</span>
+                <span class="hm-unit-slave">
+                  ${this._t("unit_address", { slave: unit.slave })} · ${unit.profile_label}
+                </span>
               </div>
               ${
                 unit.rf_signal_strength !== null || unit.rf_last_seen_age_seconds !== null
@@ -914,7 +917,9 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                       <span class="hm-unit-sub">
                         ${
                           unit.rf_signal_strength !== null
-                            ? this._t("unit_rf_rssi", { rssi: unit.rf_signal_strength })
+                            ? this._t("unit_rf_rssi", {
+                                rssi: formatInteger(unit.rf_signal_strength, this._locale()),
+                              })
                             : ""
                         }${
                           unit.rf_signal_strength !== null && unit.rf_last_seen_age_seconds !== null
@@ -1058,7 +1063,9 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       chips.push(
         this._renderChip(
           "mdi:signal-variant",
-          this._t("unit_rf_rssi", { rssi: unit.rf_signal_strength }),
+          this._t("unit_rf_rssi", {
+            rssi: formatInteger(unit.rf_signal_strength, this._locale()),
+          }),
           unit.entities.rf_signal_strength,
         ),
       );

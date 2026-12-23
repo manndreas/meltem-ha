@@ -16,7 +16,6 @@ export const MV_TOKENS = css`
     --mv-font-xs: max(12px, var(--ha-font-size-s, 0.78rem));
     --mv-font-s: max(12.5px, var(--ha-font-size-s, 0.8125rem));
     --mv-font-m: var(--ha-font-size-m, 0.875rem);
-    --mv-font-subhead: 0.9375rem;
     --mv-font-l: var(--ha-font-size-l, 1rem);
     --mv-font-xl: var(--ha-font-size-xl, 1.25rem);
     --mv-card-title-size: var(--ha-font-size-l, 1rem);
@@ -27,7 +26,6 @@ export const MV_TOKENS = css`
     /* Radii, surfaces & borders */
     --mv-radius-s: 6px;
     --mv-radius-m: 10px;
-    --mv-radius-l: 12px;
     --mv-radius-pill: 999px;
 
     --mv-divider: var(--divider-color, rgba(127, 127, 127, 0.24));
@@ -53,7 +51,6 @@ export const MV_TOKENS = css`
     --mv-exhaust-color: #78909c;
     --mv-recovery-color: var(--success-color, #10b981);
     --mv-intensive-color: #ef6c00;
-    --mv-frost-color: #29b6f6;
     --mv-co2-color: #8b5cf6;
   }
 
@@ -249,8 +246,16 @@ export const MV_CARD_CHROME_STYLES = css`
     background: var(--mv-surface-card);
   }
 
-  .mv-tabular {
-    font-variant-numeric: tabular-nums;
+  .mv-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
 
   .mv-stack {

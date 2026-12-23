@@ -1027,9 +1027,9 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       const svgs = Array.from(el.shadowRoot?.querySelectorAll("svg.us-curve-svg") ?? []);
       const humSvgText = svgs[0]?.textContent ?? "";
       const co2SvgText = svgs[1]?.textContent ?? "";
-      expect(humSvgText).toContain("60 %");
-      expect(humSvgText).toContain("100 %");
-      expect(humSvgText).not.toContain("78 %");
+      expect(humSvgText).toContain("60\u00a0%");
+      expect(humSvgText).toContain("100\u00a0%");
+      expect(humSvgText).not.toContain("78\u00a0%");
       expect(co2SvgText).not.toContain("1100");
       for (const levelText of Array.from(el.shadowRoot?.querySelectorAll(".us-svg-level") ?? [])) {
         expect(levelText.getAttribute("fill")).toBeNull();
