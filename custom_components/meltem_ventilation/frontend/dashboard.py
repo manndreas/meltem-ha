@@ -47,6 +47,7 @@ def _house_section(
     *,
     column_span: int | None = None,
     include_cross_ventilation_link: bool = False,
+    include_room_navigation: bool = False,
 ) -> dict[str, Any]:
     card: dict[str, Any] = {
         "type": "custom:meltem-house-control-card",
@@ -55,6 +56,8 @@ def _house_section(
     }
     if include_cross_ventilation_link:
         card["cross_ventilation_path"] = CROSS_VENTILATION_VIEW_PATH
+    if include_room_navigation:
+        card["room_navigation_enabled"] = True
     section: dict[str, Any] = {
         "type": "grid",
         "cards": [card],
@@ -343,6 +346,7 @@ def _overview_view(
         _house_section(
             column_span=max_columns,
             include_cross_ventilation_link=len(coordinator.rooms) >= 2,
+            include_room_navigation=True,
         )
     ]
     sections.extend(

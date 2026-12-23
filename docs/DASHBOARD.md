@@ -76,15 +76,19 @@ show_kpis: true # set false when paired beside meltem-heat-recovery-card
 Provides the whole-house ventilation overview: total supply/extract flows, a
 centered balance gauge, optional thermal recovery/loss chips (when enabled),
 an active cross-ventilation banner with one-tap return to balanced airflow,
-collapsible house alerts, and whole-house Meltem quick presets (**Low**,
-**Medium**, **High** applying each unit's configured Meltem preset),
-whole-house **Intensive** override, **Custom `m³/h`**, and **All Off** with
+collapsible house alerts (opening native `more-info` dialogs on standalone
+dashboards, or jumping to room subviews when `room_navigation_enabled: true`),
+aggregate pending/write-issue confirmation badges, and whole-house Meltem quick
+presets (**Low**, **Medium**, **High** applying each online unit's configured
+Meltem quick mode sequentially), whole-house **Intensive** override (with
+partial-state support), **Custom `m³/h`** (`1–max`), and **All Off** with
 inline confirmation.
 
 ```yaml
 type: custom:meltem-house-control-card
 show_header: true
 cross_ventilation_path: cross-ventilation # optional link to Cross-ventilation Studio
+room_navigation_enabled: false # set true automatically on the Meltem sidebar dashboard
 ```
 
 ### `custom:meltem-cross-ventilation-card`

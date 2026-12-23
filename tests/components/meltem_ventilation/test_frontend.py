@@ -603,6 +603,7 @@ class TestSubscriptionsAndWebSockets:
             full_dash["views"][0]["sections"][0]["cards"][0]["cross_ventilation_path"]
             == CROSS_VENTILATION_VIEW_PATH
         )
+        assert full_dash["views"][0]["sections"][0]["cards"][0]["room_navigation_enabled"] is True
         assert full_dash["views"][0]["sections"][1]["cards"][0]["type"] == (
             "custom:meltem-room-card"
         )
@@ -679,9 +680,9 @@ class TestSubscriptionsAndWebSockets:
         assert build_section_config(hass, section="room", unit="nope")["cards"][0]["type"] == (
             "markdown"
         )
-        assert build_section_config(hass, section="house")["cards"][0]["type"] == (
-            "custom:meltem-house-control-card"
-        )
+        house_section_card = build_section_config(hass, section="house")["cards"][0]
+        assert house_section_card["type"] == "custom:meltem-house-control-card"
+        assert "room_navigation_enabled" not in house_section_card
 
         # Register and invoke WebSocket handlers
         register_ws_commands(hass)

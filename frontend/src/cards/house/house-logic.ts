@@ -4,13 +4,13 @@
 
 import type { CommonUiI18nKey, HouseCardI18nKey } from "../../generated/card_i18n.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
-import { formatAirflow } from "../../shared/format.ts";
 import { type CardTone, type ChipTone, DEFAULT_BALANCED_RETURN_AIRFLOW } from "../shared.ts";
 
 export interface HouseCardConfig {
   type?: string;
   show_header?: boolean;
   cross_ventilation_path?: string;
+  room_navigation_enabled?: boolean;
   language?: string;
 }
 
@@ -20,6 +20,31 @@ export interface HouseQuickPresetSpec {
   id: HouseQuickPresetId;
   option: "low" | "medium" | "high";
   icon: string;
+}
+
+export interface HouseEntityTarget {
+  entityId: string;
+  unitName: string;
+}
+
+export interface HouseAirflowTarget {
+  target: { device_id: string | string[] };
+  targetCount: number;
+}
+
+export interface HouseIntensiveState {
+  state: "all" | "partial" | "none";
+  activeCount: number;
+  onlineCapableCount: number;
+  allOnlineActive: boolean;
+}
+
+export interface HouseWriteStatusInfo {
+  kind: "pending" | "issue";
+  tone: ChipTone;
+  icon: string;
+  label: string;
+  tooltip: string;
 }
 
 export const HOUSE_QUICK_PRESETS: readonly HouseQuickPresetSpec[] = [
@@ -42,6 +67,20 @@ export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export { DEFAULT_BALANCED_RETURN_AIRFLOW };
 
+const _SENSOR_CONTROL_MODES = new Set(["humidity_control", "co2_control", "automatic"]);
+
+/** Return true when `operation_mode` is an active sensor-driven control mode. */
+export function isSensorControlledOperationMode(mode: string | null | undefined): boolean {
+  return typeof mode === "string" && _SENSOR_CONTROL_MODES.has(mode);
+}
+
+/** Return the sanitized whole-house maximum airflow cap (`> 0`, fallback `100`). */
+export function resolveHouseAirflowCap(data: HouseOverviewPayload): number {
+  return Number.isFinite(data.max_common_airflow) && data.max_common_airflow > 0
+    ? Math.round(data.max_common_airflow)
+    : 100;
+}
+
 /** Return the localized preset button title for a whole-house preset or All Off. */
 export function housePresetLabel(id: HouseQuickPresetId | "off", labels: HouseLabels): string {
   switch (id) {
@@ -56,45 +95,143 @@ export function housePresetLabel(id: HouseQuickPresetId | "off", labels: HouseLa
   }
 }
 
-/** Collect all configured unit `preset_mode` select entity IDs from the house payload. */
-export function collectPresetModeEntityIds(data: HouseOverviewPayload): string[] {
-  const ids: string[] = [];
-  for (const unit of data.units) {
-    if (unit.preset_mode_entity_id) {
-      ids.push(unit.preset_mode_entity_id);
-    }
-  }
-  return ids;
+/** Return true when at least one configured unit exposes an `intensive` switch entity. */
+export function hasIntensiveCapableUnits(data: HouseOverviewPayload): boolean {
+  return data.units.some((u) => Boolean(u.intensive_entity_id));
 }
 
-/** Collect all configured unit `intensive` switch entity IDs from the house payload. */
+/** Collect available unit `preset_mode` targets (skipping offline units). */
+export function collectPresetModeTargets(data: HouseOverviewPayload): HouseEntityTarget[] {
+  const targets: HouseEntityTarget[] = [];
+  for (const unit of data.units) {
+    if (unit.available && unit.preset_mode_entity_id) {
+      targets.push({ entityId: unit.preset_mode_entity_id, unitName: unit.name });
+    }
+  }
+  return targets;
+}
+
+/** Collect available unit `preset_mode` select entity IDs from the house payload. */
+export function collectPresetModeEntityIds(data: HouseOverviewPayload): string[] {
+  return collectPresetModeTargets(data).map((t) => t.entityId);
+}
+
+/**
+ * Collect available unit `intensive` switch targets.
+ * When `activate` is true, skips units already running Intensive so partial
+ * overrides do not needlessly re-write active units.
+ */
+export function collectIntensiveTargets(
+  data: HouseOverviewPayload,
+  activate: boolean,
+): HouseEntityTarget[] {
+  const targets: HouseEntityTarget[] = [];
+  for (const unit of data.units) {
+    if (!unit.available || !unit.intensive_entity_id) continue;
+    if (activate && unit.intensive_active === true) continue;
+    targets.push({ entityId: unit.intensive_entity_id, unitName: unit.name });
+  }
+  return targets;
+}
+
+/** Collect available unit `intensive` switch entity IDs from the house payload. */
 export function collectIntensiveEntityIds(data: HouseOverviewPayload): string[] {
   const ids: string[] = [];
   for (const unit of data.units) {
-    if (unit.intensive_entity_id) {
+    if (unit.available && unit.intensive_entity_id) {
       ids.push(unit.intensive_entity_id);
     }
   }
   return ids;
 }
 
-/** Return true when all available intensive-capable units currently have intensive active. */
+/**
+ * Resolve the safest service target for `meltem_ventilation.set_airflow`.
+ *
+ * - Returns `null` when the gateway is offline or zero units are available.
+ * - During a partial outage, targets only the online unit `device_id`s so
+ *   offline units do not abort sequential writes mid-batch.
+ * - When all configured units are online, targets `gateway_device_id` (falling
+ *   back to online unit `device_id`s if `gateway_device_id` is absent).
+ */
+export function resolveHouseAirflowTarget(data: HouseOverviewPayload): HouseAirflowTarget | null {
+  if (data.gateway_connected === false || data.available_unit_count <= 0) {
+    return null;
+  }
+  const onlineDeviceIds = data.units
+    .filter((u) => u.available && Boolean(u.device_id))
+    .map((u) => u.device_id as string);
+
+  if (data.available_unit_count < data.configured_unit_count && onlineDeviceIds.length > 0) {
+    return {
+      target: { device_id: onlineDeviceIds },
+      targetCount: onlineDeviceIds.length,
+    };
+  }
+  if (data.gateway_device_id) {
+    return {
+      target: { device_id: data.gateway_device_id },
+      targetCount: data.available_unit_count,
+    };
+  }
+  if (onlineDeviceIds.length > 0) {
+    return {
+      target: { device_id: onlineDeviceIds },
+      targetCount: onlineDeviceIds.length,
+    };
+  }
+  return null;
+}
+
+/** Return true when at least one available unit currently has intensive active. */
+export function hasAnyHouseIntensive(data: HouseOverviewPayload): boolean {
+  return data.units.some((u) => u.available && u.intensive_active === true);
+}
+
+/** Compute whole-house intensive state (`all`, `partial`, `none`) and online counts. */
+export function computeHouseIntensiveState(data: HouseOverviewPayload): HouseIntensiveState {
+  const configuredCapable = data.units.filter((u) => Boolean(u.intensive_entity_id));
+  const onlineCapable = configuredCapable.filter((u) => u.available);
+  const activeCount = onlineCapable.filter((u) => u.intensive_active === true).length;
+  const allOnlineActive = onlineCapable.length > 0 && activeCount === onlineCapable.length;
+
+  if (activeCount === 0) {
+    return {
+      state: "none",
+      activeCount: 0,
+      onlineCapableCount: onlineCapable.length,
+      allOnlineActive: false,
+    };
+  }
+  const allConfiguredOnline = onlineCapable.length === configuredCapable.length;
+  return {
+    state: allOnlineActive && allConfiguredOnline ? "all" : "partial",
+    activeCount,
+    onlineCapableCount: onlineCapable.length,
+    allOnlineActive,
+  };
+}
+
+/** Return true when all configured intensive-capable units are online and have intensive active. */
 export function isHouseIntensiveActive(data: HouseOverviewPayload): boolean {
-  const capable = data.units.filter((u) => u.available && Boolean(u.intensive_entity_id));
-  return capable.length > 0 && capable.every((u) => u.intensive_active === true);
+  return computeHouseIntensiveState(data).state === "all";
 }
 
 /**
- * Determine if all available units currently share a single Meltem quick preset
- * (`low` / `medium` / `high`) or are all turned off (`off`).
+ * Determine if all configured units are online and share a single Meltem quick
+ * preset (`low` / `medium` / `high`) or are all turned off (`off`).
  */
 export function computeActiveHousePreset(
   data: HouseOverviewPayload,
 ): HouseQuickPresetId | "off" | null {
+  if (data.configured_unit_count <= 0) {
+    return null;
+  }
   const availableUnits = data.units.filter((u) => u.available);
-  if (availableUnits.length === 0) {
+  if (data.units.length === 0) {
     if (
       data.totals_complete &&
+      data.available_unit_count === data.configured_unit_count &&
       data.total_supply_air_flow === 0 &&
       data.total_extract_air_flow === 0
     ) {
@@ -103,8 +240,16 @@ export function computeActiveHousePreset(
     return null;
   }
 
+  // Require all configured units to be online before declaring a unanimous house preset.
+  if (availableUnits.length < data.configured_unit_count) {
+    return null;
+  }
+
   const allOff = availableUnits.every(
-    (u) => u.operation_mode === "off" || (u.supply_air_flow === 0 && u.extract_air_flow === 0),
+    (u) =>
+      u.intensive_active !== true &&
+      !isSensorControlledOperationMode(u.operation_mode) &&
+      (u.operation_mode === "off" || (u.supply_air_flow === 0 && u.extract_air_flow === 0)),
   );
   if (allOff) {
     return "off";
@@ -128,15 +273,20 @@ export function computeHouseCardTone(data: HouseOverviewPayload): CardTone {
   if (
     data.alerts.some((a) => a.severity === "warning") ||
     data.available_unit_count < data.configured_unit_count ||
+    data.write_issue_unit_count > 0 ||
     !data.totals_complete ||
-    isHouseIntensiveActive(data)
+    hasAnyHouseIntensive(data)
   ) {
     return "amber";
   }
   if (data.active_cross_ventilation.active) {
     return "blue";
   }
-  if ((data.total_supply_air_flow ?? 0) === 0 && (data.total_extract_air_flow ?? 0) === 0) {
+  if (
+    (data.total_supply_air_flow ?? 0) === 0 &&
+    (data.total_extract_air_flow ?? 0) === 0 &&
+    !data.units.some((u) => u.available && isSensorControlledOperationMode(u.operation_mode))
+  ) {
     return "grey";
   }
   return "green";
@@ -157,6 +307,40 @@ export function computeHouseStatusPill(
     return { label, tone: "warn", icon: "mdi:alert-outline" };
   }
   return { label, tone: "ok", icon: "mdi:check-circle-outline" };
+}
+
+/** Compute aggregate write-confirmation badge from backend pending/issue counts. */
+export function computeHouseWriteStatus(
+  data: HouseOverviewPayload,
+  labels: HouseLabels,
+): HouseWriteStatusInfo | null {
+  if (data.write_issue_unit_count > 0) {
+    const issueDetails = data.units
+      .filter(
+        (u) =>
+          u.write_status === "failed" ||
+          u.write_status === "mismatch" ||
+          u.write_status === "unconfirmed",
+      )
+      .map((u) => (u.write_status_detail ? `${u.name}: ${u.write_status_detail}` : u.name));
+    return {
+      kind: "issue",
+      tone: "warn",
+      icon: "mdi:alert-outline",
+      label: labels.write_issue_units.replaceAll("{count}", String(data.write_issue_unit_count)),
+      tooltip: issueDetails.length > 0 ? issueDetails.join(" · ") : labels.write_issue_tooltip,
+    };
+  }
+  if (data.pending_unit_count > 0) {
+    return {
+      kind: "pending",
+      tone: "info",
+      icon: "mdi:progress-clock",
+      label: labels.write_pending_units.replaceAll("{count}", String(data.pending_unit_count)),
+      tooltip: labels.write_pending_tooltip,
+    };
+  }
+  return null;
 }
 
 /** Sort alerts by severity (errors first, then warnings, then info). */
@@ -185,7 +369,7 @@ export function computeBalanceGauge(
       directionLabel: labels.totals_incomplete,
     };
   }
-  const delta = data.total_airflow_balance;
+  const delta = Math.round(data.total_airflow_balance);
   const scale = Math.max(
     40,
     Math.abs(delta),
@@ -200,7 +384,7 @@ export function computeBalanceGauge(
       direction: "positive",
       fillStartPct: 50,
       fillWidthPct: Math.max(4, widthPct),
-      deltaText: formatAirflow(delta, true),
+      deltaText: `+${delta} ${common.m3h_unit}`,
       directionLabel: labels.balance_positive,
     };
   }
@@ -211,7 +395,7 @@ export function computeBalanceGauge(
       direction: "negative",
       fillStartPct: 50 - w,
       fillWidthPct: w,
-      deltaText: formatAirflow(delta, true),
+      deltaText: `−${Math.abs(delta)} ${common.m3h_unit}`,
       directionLabel: labels.balance_negative,
     };
   }
@@ -225,9 +409,9 @@ export function computeBalanceGauge(
   };
 }
 
-/** Estimate an initial value for the expandable whole-house custom airflow slider. */
+/** Estimate an initial non-zero value (`1..cap`) for the expandable whole-house custom airflow slider. */
 export function defaultHouseCustomAirflow(data: HouseOverviewPayload): number {
-  const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
+  const cap = resolveHouseAirflowCap(data);
   if (
     data.totals_complete &&
     data.configured_unit_count > 0 &&
@@ -237,7 +421,9 @@ export function defaultHouseCustomAirflow(data: HouseOverviewPayload): number {
     const avg = Math.round(
       (data.total_supply_air_flow + data.total_extract_air_flow) / (2 * data.configured_unit_count),
     );
-    return Math.min(cap, Math.max(0, avg));
+    if (avg > 0) {
+      return Math.min(cap, avg);
+    }
   }
-  return Math.min(cap, DEFAULT_BALANCED_RETURN_AIRFLOW);
+  return Math.min(cap, Math.max(1, DEFAULT_BALANCED_RETURN_AIRFLOW));
 }

@@ -199,6 +199,32 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
       navigation_path: "room-slave-2",
     },
     {
+      key: "slave_3",
+      name: "Schlafzimmer",
+      profile: "ii_f",
+      profile_label: "M-WRG-II (-F)",
+      slave: 3,
+      device_id: "dev_3",
+      max_airflow: 100,
+      available: true,
+      supply_air_flow: 50,
+      extract_air_flow: 20,
+      airflow_balance: 30,
+      level_source: "measured",
+      operation_mode: "manual",
+      preset_mode: "medium",
+      preset_mode_entity_id: "select.bedroom_preset",
+      intensive_active: false,
+      intensive_entity_id: "switch.bedroom_intensive",
+      frost_protection_active: false,
+      error_status: false,
+      filter_change_due: false,
+      days_until_filter_change: 112,
+      write_status: null,
+      write_status_detail: null,
+      navigation_path: "room-slave-3",
+    },
+    {
       key: "slave_4",
       name: "Bad",
       profile: "s_f",
@@ -414,20 +440,26 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-house-control-card renders without overflow at 360px & 680px and supports inline All-Off confirm", async () => {
+  it("meltem-house-control-card renders without overflow at 360px & 680px (incl. confirm, custom slider, incomplete tooltip, and RTL)", async () => {
     const callService = vi.fn(async () => {});
-    for (const [width, dark] of [
-      [360, false],
-      [360, true],
-      [680, false],
+    for (const [width, dark, rtl] of [
+      [360, false, false],
+      [360, true, false],
+      [360, false, true],
+      [680, false, false],
     ] as const) {
       await page.viewport(width, 900);
       applyTheme(dark);
       const wrap = document.createElement("div");
       wrap.style.width = `${width - 16}px`;
       wrap.style.margin = "8px";
+      if (rtl) wrap.dir = "rtl";
       const card = document.createElement("mv-browser-house-card") as MeltemHouseControlCard;
-      card.setConfig({ show_header: true });
+      card.setConfig({
+        show_header: true,
+        cross_ventilation_path: "cross-ventilation",
+        room_navigation_enabled: true,
+      });
       card.hass = {
         language: "de",
         callWS: vi.fn(async () => SAMPLE_HOUSE) as unknown as HomeAssistant["callWS"],
@@ -441,17 +473,75 @@ describe("Meltem custom cards in real Chromium", () => {
       });
       await card.updateComplete;
 
-      // Expand All Off inline confirm bar and verify zero overflow even with confirm bar open.
-      const allOffBtn = Array.from(card.shadowRoot?.querySelectorAll(".mv-preset-btn") ?? []).find(
-        (b) => b.textContent?.includes("Alle Aus"),
-      ) as HTMLButtonElement;
-      allOffBtn.click();
-      await card.updateComplete;
-
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // HS-8: Cross-vent link meets >= 24px (32px) WCAG 2.5.8 touch target floor
+      const cvLink = card.shadowRoot?.querySelector(".mv-house-cv-link") as HTMLElement | null;
+      expect(cvLink).not.toBeNull();
+      if (cvLink) {
+        expect(cvLink.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      }
+
+      // HS-11: Balance track center tick stays centered in both LTR and RTL
+      const track = card.shadowRoot?.querySelector(".mv-balance-track") as HTMLElement | null;
+      const center = card.shadowRoot?.querySelector(".mv-balance-center") as HTMLElement | null;
+      if (track && center) {
+        const trackRect = track.getBoundingClientRect();
+        const centerRect = center.getBoundingClientRect();
+        const trackMid = trackRect.left + trackRect.width / 2;
+        const centerMid = centerRect.left + centerRect.width / 2;
+        expect(Math.abs(centerMid - trackMid)).toBeLessThanOrEqual(1.5);
+      }
+
+      // Expand All Off inline confirm bar and verify zero overflow
+      const allOffBtn = card.shadowRoot?.querySelector(".mv-preset-off") as HTMLButtonElement;
+      allOffBtn.click();
+      await card.updateComplete;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // Expand Custom slider panel and verify zero overflow
+      const customBtn = card.shadowRoot?.querySelector(".mv-preset-custom") as HTMLButtonElement;
+      customBtn.click();
+      await card.updateComplete;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
       wrap.remove();
     }
+
+    // Incomplete totals + open tooltip at 360px must not overflow
+    await page.viewport(360, 900);
+    applyTheme(false);
+    const wrap = document.createElement("div");
+    wrap.style.width = "344px";
+    wrap.style.margin = "8px";
+    const card = document.createElement("mv-browser-house-card") as MeltemHouseControlCard;
+    card.setConfig({ show_header: true, cross_ventilation_path: "cross-ventilation" });
+    card.hass = {
+      language: "de",
+      callWS: vi.fn(async () => ({
+        ...SAMPLE_HOUSE,
+        totals_complete: false,
+        total_supply_air_flow: null,
+        total_extract_air_flow: null,
+        total_airflow_balance: null,
+        unknown_units: ["Bad"],
+      })) as unknown as HomeAssistant["callWS"],
+      callService: callService as unknown as HomeAssistant["callService"],
+    };
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-incomplete-wrap mv-tooltip")).not.toBeNull();
+    });
+    const tipTrigger = card.shadowRoot
+      ?.querySelector(".mv-incomplete-wrap mv-tooltip")
+      ?.shadowRoot?.querySelector("button") as HTMLButtonElement | null;
+    tipTrigger?.click();
+    await card.updateComplete;
+    const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+    expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+    wrap.remove();
   });
 
   it("meltem-cross-ventilation-card renders without overflow at 360px, 760px & 1280px in Light and Dark", async () => {
