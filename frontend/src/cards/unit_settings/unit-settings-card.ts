@@ -676,28 +676,30 @@ export class MeltemUnitSettingsCard extends LitElement {
             <ha-icon icon="mdi:minus" aria-hidden="true"></ha-icon>
           </button>
           <label class="us-num-wrap" title=${rangeText}>
-            <input
-              type="number"
-              class="us-num-input"
-              aria-label=${scopedLabel}
-              aria-invalid=${isInvalid ? "true" : nothing}
-              aria-describedby=${describedBy}
-              min=${field.min_value}
-              max=${field.max_value}
-              step=${field.step}
-              style=${`width: ${inputCh}ch`}
-              .value=${live(displayValue)}
-              placeholder="—"
-              ?disabled=${isDisabled}
-              @input=${(ev: Event) => this._onNumberTyping(field, ev)}
-              @blur=${(ev: Event) => this._onNumberBlur(field, ev)}
-              @change=${(ev: Event) => this._onNumberInput(field, ev)}
-            />
-            ${
-              field.unit
-                ? html`<span class="us-num-unit" aria-hidden="true">${field.unit}</span>`
-                : nothing
-            }
+            <span class="us-num-inner">
+              <input
+                type="number"
+                class="us-num-input"
+                aria-label=${scopedLabel}
+                aria-invalid=${isInvalid ? "true" : nothing}
+                aria-describedby=${describedBy}
+                min=${field.min_value}
+                max=${field.max_value}
+                step=${field.step}
+                style=${`width: ${inputCh}ch`}
+                .value=${live(displayValue)}
+                placeholder="—"
+                ?disabled=${isDisabled}
+                @input=${(ev: Event) => this._onNumberTyping(field, ev)}
+                @blur=${(ev: Event) => this._onNumberBlur(field, ev)}
+                @change=${(ev: Event) => this._onNumberInput(field, ev)}
+              />
+              ${
+                field.unit
+                  ? html`<span class="us-num-unit" aria-hidden="true">${field.unit}</span>`
+                  : nothing
+              }
+            </span>
           </label>
           <button
             type="button"
@@ -1241,7 +1243,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                       aria-hidden="true"
                     ></ha-icon>
                     <div class="mv-alert-row-text">
-                      <span class="mv-alert-row-detail">${this._t(modeHintKey)}</span>
+                      <span class="us-mode-hint-text">${this._t(modeHintKey)}</span>
                     </div>
                   </div>
                 `

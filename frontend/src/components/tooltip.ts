@@ -35,8 +35,9 @@ export class MeltemTooltip extends LitElement {
       box-sizing: border-box;
       min-width: var(--mv-tip-size, 18px);
       height: var(--mv-tip-size, 18px);
-      padding: 0 3px;
-      margin-inline-start: var(--mv-tip-gap, 3px);
+      margin: 0;
+      padding: 0 2px;
+      margin-inline-start: var(--mv-tip-gap, 0px);
       border-radius: 999px;
       border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.42));
       background: var(--secondary-background-color, rgba(127, 127, 127, 0.14));

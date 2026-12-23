@@ -26,7 +26,6 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-    margin-inline-start: auto;
   }
 
   /* Keep status live regions mounted for screen readers while occupying 0px when empty. */
@@ -141,7 +140,7 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-unit-title-row {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     flex-wrap: wrap;
     gap: 6px;
     min-width: 0;
@@ -150,12 +149,14 @@ export const CROSS_VENT_CARD_STYLES = css`
   .mv-cv-unit-name {
     font-size: var(--mv-font-m);
     font-weight: 600;
+    line-height: 1.25;
     color: var(--primary-text-color);
     overflow-wrap: anywhere;
   }
 
   .mv-cv-unit-cap {
     font-size: var(--mv-font-xs);
+    line-height: 1.25;
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
   }
@@ -163,6 +164,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   .mv-cv-write-badge {
     display: inline-flex;
     align-items: center;
+    align-self: center;
     gap: 4px;
   }
 
@@ -231,11 +233,17 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-limit-pill {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 22px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 1.15;
     font-variant-numeric: tabular-nums;
     color: var(--secondary-text-color);
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-subtle);
     border: 1px solid var(--mv-divider);
@@ -391,15 +399,19 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-flow-pill {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
+    min-height: 26px;
     max-width: 100%;
     overflow-wrap: anywhere;
-    padding: 3px 8px;
+    padding: 3px 9px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 1.2;
     color: var(--primary-text-color);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-card);

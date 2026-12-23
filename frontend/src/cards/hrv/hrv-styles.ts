@@ -11,13 +11,17 @@ import { css } from "lit";
 
 export const HRV_CARD_STYLES = css`
   .mv-hrv-unit-pill {
+    box-sizing: border-box;
+    display: inline-block;
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 16px;
     color: var(--secondary-text-color);
     background: var(--mv-surface-subtle);
     border: 1px solid var(--mv-divider);
     border-radius: var(--mv-radius-pill);
     padding: 2px 8px;
+    vertical-align: middle;
     white-space: nowrap;
     max-width: 150px;
     overflow: hidden;

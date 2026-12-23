@@ -282,8 +282,14 @@ export const MV_CARD_CHROME_STYLES = css`
   }
 
   .mv-card-title ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
     --mdc-icon-size: 20px;
     color: var(--primary-color, #03a9f4);
+    line-height: 1;
     flex-shrink: 0;
   }
 
@@ -293,7 +299,8 @@ export const MV_CARD_CHROME_STYLES = css`
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px 10px;
-    padding-top: 10px;
+    padding-top: 11px;
+    margin-bottom: -3px;
     border-top: 1px solid var(--mv-divider);
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
@@ -401,11 +408,13 @@ export const MV_CARD_CHROME_STYLES = css`
 export const MV_BUTTON_STYLES = css`
   .mv-btn-primary {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
     min-height: 36px;
+    margin: 0;
     padding: 6px 15px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--primary-color, #03a9f4);
@@ -414,15 +423,28 @@ export const MV_BUTTON_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-s);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.2;
+    vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 17px;
     transition: filter 0.15s ease, opacity 0.15s ease;
   }
 
+  .mv-btn-primary ha-icon,
+  .mv-btn-tonal ha-icon,
+  .mv-btn-secondary ha-icon,
+  .mv-icon-btn ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 16px);
+    height: var(--mdc-icon-size, 16px);
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
   .mv-btn-primary ha-icon {
     color: currentColor;
-    flex-shrink: 0;
   }
 
   .mv-btn-primary:hover:not(:disabled) {
@@ -431,11 +453,13 @@ export const MV_BUTTON_STYLES = css`
 
   .mv-btn-tonal {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
     min-height: 36px;
+    margin: 0;
     padding: 6px 14px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
@@ -444,7 +468,8 @@ export const MV_BUTTON_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-s);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.2;
+    vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 17px;
     transition: background-color 0.15s ease, border-color 0.15s ease;
@@ -452,7 +477,6 @@ export const MV_BUTTON_STYLES = css`
 
   .mv-btn-tonal ha-icon {
     color: var(--primary-color, #03a9f4);
-    flex-shrink: 0;
   }
 
   .mv-btn-tonal:hover:not(:disabled) {
@@ -462,11 +486,13 @@ export const MV_BUTTON_STYLES = css`
 
   .mv-btn-secondary {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
     min-height: 32px;
+    margin: 0;
     padding: 5px 12px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-border-strong);
@@ -475,7 +501,8 @@ export const MV_BUTTON_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.2;
+    vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 15px;
     transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
@@ -495,11 +522,13 @@ export const MV_BUTTON_STYLES = css`
     box-sizing: border-box;
     width: 36px;
     height: 36px;
+    margin: 0;
     padding: 0;
     border-radius: var(--mv-radius-m, 10px);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
     color: var(--primary-text-color);
+    vertical-align: middle;
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 18px;
@@ -551,11 +580,13 @@ export const MV_SEGMENTED_STYLES = css`
 
   .mv-seg-btn {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
     min-height: 30px;
+    margin: 0;
     padding: 4px 10px;
     border-radius: calc(var(--mv-radius-m, 10px) - 2px);
     border: 1px solid transparent;
@@ -564,11 +595,22 @@ export const MV_SEGMENTED_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
+    vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 15px;
     transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .mv-seg-btn ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 15px);
+    height: var(--mdc-icon-size, 15px);
+    line-height: 1;
+    flex-shrink: 0;
   }
 
   .mv-seg-btn:hover:not(:disabled) {
@@ -638,13 +680,17 @@ export const MV_CHIP_STYLES = css`
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
-    padding: 4px 9px;
+    min-height: 26px;
+    margin: 0;
+    padding: 3px 9px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    line-height: var(--mv-lh-tight);
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
+    vertical-align: middle;
     color: var(--primary-text-color);
     background: var(--mv-surface-subtle);
     border: 1px solid var(--mv-divider);
@@ -653,6 +699,12 @@ export const MV_CHIP_STYLES = css`
   }
 
   .mv-chip ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 14px);
+    height: var(--mdc-icon-size, 14px);
+    line-height: 1;
     flex-shrink: 0;
   }
 
@@ -707,14 +759,19 @@ export const MV_KPI_TILE_STYLES = css`
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
     gap: 3px;
     min-width: 0;
+    margin: 0;
     padding: 8px 10px;
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-kpi-bg, var(--mv-surface-subtle));
     color: var(--primary-text-color);
     font-family: inherit;
+    font-size: var(--mv-font-xs);
+    line-height: 1.25;
     text-align: start;
     transition: background-color 0.15s ease, border-color 0.15s ease;
   }

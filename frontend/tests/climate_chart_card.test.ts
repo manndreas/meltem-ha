@@ -137,25 +137,78 @@ describe("climate chart pure logic", () => {
       },
       "sensor.a",
     );
-    expect(hist.length).toBe(2);
-    expect(hist[0].v).toBe(35);
-    expect(hist[0].gapBefore).toBeUndefined();
-    expect(hist[1].gapBefore).toBe(true);
+    // Previous finite state carries forward to outage start (1700000150), then gaps until recovery (1700000160).
+    expect(hist).toEqual([
+      { t: 1700000100000, v: 35 },
+      { t: 1700000150000, v: 35 },
+      { t: Date.parse("2023-11-14T22:16:00Z"), v: 45, gapBefore: true },
+    ]);
     expect(parseHistorySeries(null, "sensor.a")).toEqual([]);
     expect(parseHistorySeries({}, "sensor.a")).toEqual([]);
 
-    // Leading outage does not mark first finite point; trailing outage marks gapAfter.
+    // Leading outage does not mark first finite point; trailing outage carries forward to outage start and marks gapAfter.
     const edgeHist = parseHistorySeries(
       {
         "sensor.a": [
           { s: "unknown", lu: 1700000000 },
           { s: "20", lu: 1700000100 },
           { s: "unavailable", lu: 1700000200 },
+          { s: "unknown", lu: 1700000250 }, // consecutive outage does not emit duplicate carry-forward
         ],
       },
       "sensor.a",
     );
-    expect(edgeHist).toEqual([{ t: 1700000100000, v: 20, gapAfter: true }]);
+    expect(edgeHist).toEqual([
+      { t: 1700000100000, v: 20 },
+      { t: 1700000200000, v: 20, gapAfter: true },
+    ]);
+
+    // Steady-state airflow across hours followed by a brief HA restart preserves history right up to the restart.
+    const restartHist = parseHistorySeries(
+      {
+        "sensor.flow": [
+          { s: "40", lu: 1700000000 },
+          { s: "unknown", lu: 1700036000 },
+          { s: "40", lu: 1700036005 },
+        ],
+      },
+      "sensor.flow",
+    );
+    expect(restartHist).toEqual([
+      { t: 1700000000000, v: 40 },
+      { t: 1700036000000, v: 40 },
+      { t: 1700036005000, v: 40, gapBefore: true },
+    ]);
+    expect(interpolateSeriesAtTimestamp(restartHist, 1700018000000)).toBe(40);
+    expect(interpolateSeriesAtTimestamp(restartHist, 1700036002000)).toBeNull();
+
+    // `include_start_time_state` pre-window boundary points project cleanly onto `windowStartMs` (x=0).
+    const startAnchored = parseHistorySeries(
+      {
+        "sensor.flow": [
+          { s: "25", lu: 1700000000 },
+          { s: "40", lu: 1700005000 },
+        ],
+      },
+      "sensor.flow",
+      1700002000000,
+    );
+    expect(startAnchored).toEqual([
+      { t: 1700002000000, v: 25 },
+      { t: 1700005000000, v: 40 },
+    ]);
+    // Leading pre-window `unavailable` does not fabricate a line before recovery.
+    const startOutage = parseHistorySeries(
+      {
+        "sensor.flow": [
+          { s: "unavailable", lu: 1700000000 },
+          { s: "40", lu: 1700005000 },
+        ],
+      },
+      "sensor.flow",
+      1700002000000,
+    );
+    expect(startOutage).toEqual([{ t: 1700005000000, v: 40 }]);
 
     const stats = parseStatisticsSeries(
       {

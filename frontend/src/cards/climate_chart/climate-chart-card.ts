@@ -626,6 +626,7 @@ export class MeltemClimateChartCard extends LitElement {
           start_time: new Date(startMs).toISOString(),
           end_time: new Date(endMs).toISOString(),
           entity_ids: entityIds,
+          include_start_time_state: true,
           minimal_response: true,
           no_attributes: true,
           significant_changes_only: false,
@@ -634,7 +635,10 @@ export class MeltemClimateChartCard extends LitElement {
         for (const s of activeSeries) {
           const eid = meta.entities[s.key];
           if (eid) {
-            nextMap[s.key] = downsampleSeries(parseHistorySeries(res, eid), MAX_DOWNSAMPLE_BUCKETS);
+            nextMap[s.key] = downsampleSeries(
+              parseHistorySeries(res, eid, startMs),
+              MAX_DOWNSAMPLE_BUCKETS,
+            );
           }
         }
       }
@@ -778,7 +782,7 @@ export class MeltemClimateChartCard extends LitElement {
         if (!liveVal.unavailable && liveVal.value !== null) {
           const lastPt = pts[pts.length - 1];
           const liveTs = Math.max(nowMs, lastPt.t);
-          if (liveTs - lastPt.t > 15_000) {
+          if (liveTs - lastPt.t > 1_000) {
             const hasGap =
               Boolean(lastPt.gapAfter) ||
               (this._seriesRange === "7d" && liveTs - lastPt.t > STATS_GAP_MS);

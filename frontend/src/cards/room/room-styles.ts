@@ -42,8 +42,14 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-room-profile {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 22px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 1.15;
     color: var(--secondary-text-color);
     padding: 2px 8px;
     border-radius: var(--mv-radius-pill);
@@ -116,13 +122,18 @@ export const ROOM_CARD_STYLES = css`
   .mv-hero-unit {
     font-size: var(--mv-font-s);
     font-weight: 600;
+    line-height: 1.15;
     color: var(--secondary-text-color);
+  }
+
+  .mv-hero-readout > .mv-chip {
+    align-self: center;
   }
 
   .mv-split-readout {
     display: inline-flex;
     align-items: baseline;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
     font-variant-numeric: tabular-nums;
   }
@@ -132,9 +143,17 @@ export const ROOM_CARD_STYLES = css`
     display: inline-flex;
     align-items: baseline;
     gap: 2px;
-    font-size: 1.25rem;
+    font-size: 1.5rem;
     font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
     color: var(--primary-text-color);
+  }
+
+  .mv-supply-arrow,
+  .mv-extract-arrow {
+    font-size: 0.82em;
+    line-height: 1;
   }
 
   .mv-supply-arrow {
@@ -146,6 +165,8 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-hero-sep {
+    font-size: 1.15rem;
+    line-height: 1.15;
     color: var(--secondary-text-color);
     font-weight: 500;
   }
@@ -294,7 +315,7 @@ export const ROOM_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding-top: 6px;
+    padding-top: var(--mv-stack-gap, 12px);
     border-top: 1px solid var(--mv-divider);
   }
 
@@ -302,24 +323,27 @@ export const ROOM_CARD_STYLES = css`
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 8px;
+    gap: 2px 10px;
+    margin-inline: -4px;
+    margin-block: -2px;
   }
 
   .mv-metric-item {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 28px;
-    padding: 4px 8px;
-    margin-inline: 0;
+    min-height: 24px;
+    margin: 0;
+    padding: 2px 4px;
     border-radius: var(--mv-radius-s);
     border: 1px solid transparent;
     background: transparent;
     color: var(--primary-text-color);
     font-family: inherit;
     font-size: var(--mv-font-xs);
-    line-height: var(--mv-lh-tight);
+    line-height: 1.2;
     --mdc-icon-size: 14px;
     transition: background-color 0.15s ease, border-color 0.15s ease;
   }
@@ -334,6 +358,12 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-metric-item ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    line-height: 1;
     color: var(--secondary-text-color);
     flex-shrink: 0;
   }
@@ -343,8 +373,8 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-metric-item.is-warn {
-    padding: 3px 8px;
-    margin-inline: 0;
+    padding: 2px 7px;
+    margin-inline: 4px;
     border-radius: var(--mv-radius-pill);
     background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, transparent);
     border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
@@ -355,8 +385,8 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-metric-item.is-error {
-    padding: 3px 8px;
-    margin-inline: 0;
+    padding: 2px 7px;
+    margin-inline: 4px;
     border-radius: var(--mv-radius-pill);
     background: color-mix(in srgb, var(--error-color, #e53935) 13%, transparent);
     border-color: color-mix(in srgb, var(--error-color, #e53935) 44%, transparent);
@@ -407,13 +437,10 @@ export const ROOM_CARD_STYLES = css`
     display: none;
   }
 
-  .mv-room-card.is-compact .mv-hero-value {
-    font-size: 1.35rem;
-  }
-
+  .mv-room-card.is-compact .mv-hero-value,
   .mv-room-card.is-compact .mv-supply-val,
   .mv-room-card.is-compact .mv-extract-val {
-    font-size: 1.12rem;
+    font-size: 1.35rem;
   }
 
   .mv-room-card.is-compact .mv-split-readout {
@@ -468,7 +495,9 @@ export const ROOM_CARD_STYLES = css`
       display: none;
     }
 
-    .mv-hero-value {
+    .mv-hero-value,
+    .mv-supply-val,
+    .mv-extract-val {
       font-size: 1.35rem;
     }
 

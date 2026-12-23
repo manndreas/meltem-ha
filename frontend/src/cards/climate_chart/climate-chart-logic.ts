@@ -229,7 +229,11 @@ export function parseFiniteState(raw: unknown): number | null {
  * Preserves `unavailable`/`unknown`/`none` transitions as `gapBefore` / `gapAfter` markers so
  * outages and stopped-fan periods are never bridged with fabricated lines or tooltips.
  */
-export function parseHistorySeries(rawResult: unknown, entityId: string): ChartPoint[] {
+export function parseHistorySeries(
+  rawResult: unknown,
+  entityId: string,
+  windowStartMs?: number,
+): ChartPoint[] {
   if (!rawResult || typeof rawResult !== "object") return [];
   const rawList = (rawResult as Record<string, unknown>)[entityId];
   if (!Array.isArray(rawList)) return [];
@@ -247,7 +251,7 @@ export function parseHistorySeries(rawResult: unknown, entityId: string): ChartP
   }
 
   records.sort((a, b) => a.t - b.t);
-  const dedupedRecords: Array<{ t: number; v: number | null }> = [];
+  let dedupedRecords: Array<{ t: number; v: number | null }> = [];
   for (const rec of records) {
     if (dedupedRecords.length > 0 && dedupedRecords[dedupedRecords.length - 1].t === rec.t) {
       dedupedRecords[dedupedRecords.length - 1] = rec;
@@ -256,10 +260,37 @@ export function parseHistorySeries(rawResult: unknown, entityId: string): ChartP
     }
   }
 
+  // Project HA's `include_start_time_state` boundary record (`t <= windowStartMs`) onto
+  // `windowStartMs` so curves reach the left plot edge without exposing pre-window hover timestamps.
+  if (typeof windowStartMs === "number" && Number.isFinite(windowStartMs)) {
+    let boundaryRec: { t: number; v: number | null } | null = null;
+    const afterStart: Array<{ t: number; v: number | null }> = [];
+    for (const rec of dedupedRecords) {
+      if (rec.t <= windowStartMs) {
+        boundaryRec = rec;
+      } else {
+        afterStart.push(rec);
+      }
+    }
+    if (boundaryRec) {
+      dedupedRecords = [{ t: windowStartMs, v: boundaryRec.v }, ...afterStart];
+    }
+  }
+
   const points: ChartPoint[] = [];
   let sawGap = false;
   for (const rec of dedupedRecords) {
     if (rec.v === null) {
+      // Home Assistant Recorder stores state changes and deduplicates unchanged values:
+      // the previous finite state remained valid up to the exact timestamp where the
+      // `unknown`/`unavailable` transition started. Carry it forward to `rec.t` so a
+      // brief HA restart after hours of constant airflow never erases valid history.
+      if (!sawGap && points.length > 0) {
+        const prev = points[points.length - 1];
+        if (rec.t > prev.t) {
+          points.push({ t: rec.t, v: prev.v });
+        }
+      }
       sawGap = true;
       continue;
     }

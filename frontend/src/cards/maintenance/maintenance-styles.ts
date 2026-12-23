@@ -48,11 +48,8 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   /* Shared chip refinements for maintenance card pills, badges, and interactive chips */
-  button.mv-chip {
-    min-height: 28px;
-  }
-
   .mv-chip.is-compact {
+    min-height: 22px;
     padding: 2px 8px;
   }
 
@@ -132,6 +129,7 @@ export const MAINTENANCE_CARD_STYLES = css`
   .hm-kpi-label {
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 1.25;
     color: var(--secondary-text-color);
     white-space: nowrap;
     overflow: hidden;
@@ -143,6 +141,7 @@ export const MAINTENANCE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    line-height: 1.25;
     min-width: 0;
     max-width: 100%;
   }
@@ -237,11 +236,11 @@ export const MAINTENANCE_CARD_STYLES = css`
 
   .hm-filter-name-btn {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     gap: 6px;
-    min-height: 28px;
-    padding: 2px 4px;
-    margin-block: -2px;
+    min-height: 26px;
+    padding: 3px 4px;
+    margin-block: -3px;
     margin-inline-start: -4px;
     border: none;
     border-radius: 4px;
@@ -250,18 +249,24 @@ export const MAINTENANCE_CARD_STYLES = css`
     font: inherit;
     font-size: var(--mv-font-s);
     font-weight: 600;
+    line-height: 1.25;
     cursor: pointer;
     text-align: start;
     text-decoration: none;
     transition: color 120ms ease;
   }
 
+  .hm-filter-name-btn .mv-drill-icon {
+    align-self: center;
+  }
+
   .hm-filter-name-static {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     gap: 6px;
     font-size: var(--mv-font-s);
     font-weight: 600;
+    line-height: 1.25;
     color: var(--primary-text-color);
   }
 

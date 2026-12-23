@@ -71,17 +71,20 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-tab {
     appearance: none;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 3px;
     min-width: 0;
+    margin: 0;
     padding: 6px 8px;
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
     color: var(--primary-text-color);
     font-family: inherit;
+    line-height: 1.25;
     cursor: pointer;
     text-align: start;
     transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -446,7 +449,8 @@ export const CLIMATE_CHART_STYLES = css`
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 14px;
-    padding-top: 8px;
+    padding-top: 10px;
+    margin-bottom: -2px;
     border-top: 1px solid var(--mv-divider);
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);

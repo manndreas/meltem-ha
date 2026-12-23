@@ -17,8 +17,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from custom_components.meltem_ventilation.const import (
     MODE_HUMIDITY_CONTROL_VALUE,
@@ -62,6 +64,12 @@ MOCK_GATEWAY_HOST = "127.0.0.1"
 MOCK_GATEWAY_PORT = 15020
 BASE_URL = "http://127.0.0.1:18124"
 CLIENT_ID = f"{BASE_URL}/"
+
+# Fixed daytime anchor (10:00 CET = 09:00 UTC) so 24h charts, filter due dates,
+# and activity log timestamps stay deterministic across runs and developer timezones.
+DEMO_TIMEZONE = "Europe/Berlin"
+DEMO_FIXED_NOW = datetime(2026, 12, 19, 10, 0, 0, tzinfo=ZoneInfo(DEMO_TIMEZONE))
+DEMO_FIXED_NOW_UTC = DEMO_FIXED_NOW.astimezone(UTC)
 
 VIEWPORT_MAIN = {"width": 1320, "height": 1400}
 VIEWPORT_ROOM = {"width": 1280, "height": 2000}
@@ -341,7 +349,7 @@ def _inject_auth(page: Page, tokens: dict[str, Any], *, dark: bool = False) -> N
         {
             "hassUrl": BASE_URL,
             "clientId": CLIENT_ID,
-            "expires": int(time.time() * 1000) + 1800_000,
+            "expires": int(DEMO_FIXED_NOW_UTC.timestamp() * 1000) + 1800_000,
             "access_token": tokens["access_token"],
             "refresh_token": tokens["refresh_token"],
             "token_type": "Bearer",
@@ -358,7 +366,7 @@ def _inject_auth(page: Page, tokens: dict[str, Any], *, dark: bool = False) -> N
 
 
 def _dismiss_http_confirm_if_present(page: Page) -> None:
-    confirm_btn = page.get_by_role("button", name="Confirm")
+    confirm_btn = page.get_by_role("button", name="Confirm", exact=True)
     try:
         confirm_btn.wait_for(timeout=3000)
         confirm_btn.click()
@@ -550,7 +558,23 @@ def _configure_demo_devices_and_dashboard(page: Page, token: str) -> dict[str, A
         },
         token=token,
     )
-    time.sleep(1.5)
+    # Wait for Modbus readback confirmation so overview-light captures the settled steady state.
+    confirm_deadline = time.monotonic() + 20.0
+    while time.monotonic() < confirm_deadline:
+        pending = page.evaluate(
+            """async () => {
+                const ha = document.querySelector('home-assistant');
+                if (!ha || !ha.hass) return 1;
+                const house = await ha.hass.callWS({
+                    type: 'meltem_ventilation/house_overview',
+                    language: 'en',
+                });
+                return Number(house.pending_unit_count || 0);
+            }"""
+        )
+        if pending == 0:
+            break
+        time.sleep(0.5)
 
     # Create a demo Filter change reminder automation linked to the units
     _http_json(
@@ -613,9 +637,9 @@ def _seed_recorder_history(
     if not db_path.exists():
         return
 
-    now_ts = time.time()
-    steps = 48
-    step_s = 1800  # 30 minutes -> 24h window
+    now_ts = DEMO_FIXED_NOW_UTC.timestamp()
+    steps = 49
+    step_s = 1800  # 30 minutes across 48 intervals -> full 24h window
 
     def _indoor_temp(i: int) -> float:
         frac = i / (steps - 1)
@@ -731,8 +755,24 @@ def _seed_recorder_history(
                     attributes_id = attr_row[0] if attr_row else None
 
                     rows_to_insert = []
-                    for i in range(steps):
-                        ts = now_ts - (steps - i) * step_s - 60.0
+                    # Seed 1-minute anchor points across the left 24h boundary [now-24h .. now-24h+6m]
+                    # so curves always start flush at x=0 even as tick=True advances by 1-3 minutes.
+                    start_val = str(fn(0))
+                    for minute_offset in range(0, 7):
+                        anchor_ts = now_ts - 86400.0 + minute_offset * 60.0
+                        rows_to_insert.append(
+                            (
+                                start_val,
+                                anchor_ts,
+                                anchor_ts,
+                                anchor_ts,
+                                attributes_id,
+                                0,
+                                metadata_id,
+                            )
+                        )
+                    for i in range(1, steps):
+                        ts = now_ts - (steps - 1 - i) * step_s
                         rows_to_insert.append(
                             (str(fn(i)), ts, ts, ts, attributes_id, 0, metadata_id)
                         )
@@ -1324,9 +1364,11 @@ def _capture_all(
                 viewport=VIEWPORT_DIALOG,
                 device_scale_factor=1,
                 color_scheme="dark" if dark else "light",
+                timezone_id=DEMO_TIMEZONE,
                 locale="en-US",
             )
             page = ctx.new_page()
+            page.clock.set_fixed_time(DEMO_FIXED_NOW)
             _inject_auth(page, tokens, dark=dark)
             _open_setup_flow_and_capture(page, mode=mode, submit_final=submit_final)
             ctx.close()
@@ -1348,9 +1390,11 @@ def _capture_all(
         setup_ctx = browser.new_context(
             viewport=VIEWPORT_MAIN,
             device_scale_factor=1,
+            timezone_id=DEMO_TIMEZONE,
             locale="en-US",
         )
         setup_page = setup_ctx.new_page()
+        setup_page.clock.set_fixed_time(DEMO_FIXED_NOW)
         _inject_auth(setup_page, tokens, dark=False)
         metadata = _configure_demo_devices_and_dashboard(setup_page, token)
         setup_ctx.close()
@@ -1371,9 +1415,11 @@ def _capture_all(
                 viewport=VIEWPORT_MAIN,
                 device_scale_factor=1,
                 color_scheme="dark" if dark else "light",
+                timezone_id=DEMO_TIMEZONE,
                 locale="en-US",
             )
             page = ctx.new_page()
+            page.clock.set_fixed_time(DEMO_FIXED_NOW)
             _inject_auth(page, tokens, dark=dark)
             _capture_configured_theme(page, mode=mode, metadata=metadata)
             if responsive_dir is not None:
@@ -1390,8 +1436,36 @@ def _capture_all(
         _optimize_screenshots(responsive_dir, lossless=lossless)
 
 
+def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
+    """Boot Home Assistant in-process under a ticking fixed wall-clock anchor."""
+    try:
+        import time_machine  # pyright: ignore[reportMissingImports]
+    except ImportError:
+        print(
+            "ERROR: time-machine is required for deterministic screenshots. "
+            "Install via: .venv-screenshots/bin/uv pip install "
+            "--python .venv-screenshots/bin/python time-machine",
+            file=sys.stderr,
+        )
+        return 1
+
+    from homeassistant.__main__ import main as ha_main  # pyright: ignore[reportMissingImports]
+
+    # Remove REPO_ROOT from sys.path so Home Assistant resolves `custom_components`
+    # from `config_dir` via the demo symlink.
+    repo_str = str(REPO_ROOT)
+    sys.path[:] = [p for p in sys.path if p not in ("", repo_str)]
+
+    with time_machine.travel(iso_timestamp, tick=True):
+        sys.argv = ["hass", "-c", config_dir]
+        return int(ha_main() or 0)
+
+
 def main() -> int:
     args = sys.argv[1:]
+    if len(args) >= 3 and args[0] == "--run-demo-hass":
+        return _run_demo_hass(args[1], args[2])
+
     lossless = "--quantize" not in args
     responsive_dir: Path | None = None
     for idx, arg in enumerate(args):
@@ -1420,7 +1494,14 @@ def main() -> int:
     hass_log_path = DEMO_CONFIG_DIR / "capture-hass.log"
     with hass_log_path.open("w", encoding="utf-8") as hass_log:
         proc = subprocess.Popen(
-            [str(hass_bin), "-c", str(DEMO_CONFIG_DIR)],
+            [
+                sys.executable,
+                "-m",
+                "tools.capture_screenshots",
+                "--run-demo-hass",
+                str(DEMO_CONFIG_DIR),
+                DEMO_FIXED_NOW.isoformat(),
+            ],
             stdout=hass_log,
             stderr=subprocess.STDOUT,
             text=True,
