@@ -7,6 +7,7 @@
  */
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
@@ -26,6 +27,12 @@ import {
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
+import {
+  renderCardSkeleton,
+  renderEmptyState,
+  renderErrorBox,
+  renderPostLoadErrorBanner,
+} from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
 import {
   callHaService,
@@ -36,6 +43,9 @@ import {
   unrefTimer,
 } from "../shared.ts";
 import {
+  airflowToFanPercentage,
+  averageMeasuredAirflow,
+  type CommonLabels,
   clampAirflow,
   co2ChipTone,
   computeAirflowHeadline,
@@ -43,19 +53,43 @@ import {
   computeRoomCardTone,
   computeRoomHeaderIcon,
   computeWriteBadge,
+  coupledSliderValue,
   DEFAULT_RESTORE_AIRFLOW,
+  type EffectiveTargetPair,
   effectiveTargetPair,
   filterChipTone,
   formatDehumidifyTooltip,
   hrvStatusTooltip,
+  isRoomStopped,
+  isSensorControlledMode,
+  type ModeBadgeInfo,
   presetOptionLabel,
   type RoomCardConfig,
+  type RoomHeadline,
+  type RoomLabels,
+  type RoomWriteBadge,
   resolveSplitMode,
+  sensorOptionIcon,
   sensorOptionLabel,
 } from "./room-logic.ts";
 import { ROOM_CARD_STYLES } from "./room-styles.ts";
 
 const _CONFIRMED_FLASH_MS = 4_000;
+
+function _normalizeTargetRef(raw: unknown): string | undefined {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed || undefined;
+  }
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return String(raw);
+  }
+  return undefined;
+}
+
+function _isTerminalWriteIssue(status: RoomOverviewPayload["write_status"]): boolean {
+  return status === "failed" || status === "mismatch" || status === "unconfirmed";
+}
 
 export class MeltemRoomCard extends LitElement {
   static override styles = [
@@ -89,6 +123,8 @@ export class MeltemRoomCard extends LitElement {
   private _lastAirflowLinked: boolean | null = null;
   private _confirmedTimer: ReturnType<typeof setTimeout> | null = null;
   private _awaitingConfirm = false;
+  private _awaitingConfirmSince: string | null = null;
+  private _actionGen = 0;
   private readonly _widget: WidgetDataController<RoomOverviewPayload>;
 
   constructor() {
@@ -117,18 +153,25 @@ export class MeltemRoomCard extends LitElement {
   }
 
   setConfig(config: RoomCardConfig): void {
-    const prevUnit = this._config.unit ?? "";
-    const prevEntity = this._config.entity ?? "";
-    this._config = { ...config };
-    const targetChanged =
-      (this._config.unit ?? "") !== prevUnit || (this._config.entity ?? "") !== prevEntity;
+    const prevUnit = this._config.unit;
+    const prevEntity = this._config.entity;
+    const raw = (config || {}) as Record<string, unknown>;
+    this._config = {
+      ...(config || {}),
+      unit: _normalizeTargetRef(raw.unit),
+      entity: _normalizeTargetRef(raw.entity),
+    };
+    const targetChanged = this._config.unit !== prevUnit || this._config.entity !== prevEntity;
     if (targetChanged) {
+      this._actionGen += 1;
+      this._busy = false;
       this._splitOverride = null;
       this._lastAirflowLinked = null;
       this._previewSupply = null;
       this._previewExtract = null;
       this._lastNonZero = DEFAULT_RESTORE_AIRFLOW;
       this._awaitingConfirm = false;
+      this._awaitingConfirmSince = null;
       this._clearConfirmedState();
     }
     this._widget.resetForConfig(targetChanged);
@@ -152,9 +195,12 @@ export class MeltemRoomCard extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._actionGen += 1;
+    this._busy = false;
     this._previewSupply = null;
     this._previewExtract = null;
     this._awaitingConfirm = false;
+    this._awaitingConfirmSince = null;
     this._clearConfirmedState();
   }
 
@@ -180,19 +226,18 @@ export class MeltemRoomCard extends LitElement {
   }
 
   private _watchKey(): string {
-    const hass = this._widget.hass;
-    const states = hass?.states;
+    const states = this._widget.hass?.states;
     const data = this._widget.data;
     if (!states || !data?.found) return "";
-    const keys = [
-      data.entities.supply_level,
-      data.entities.extract_level,
-      data.entities.preset_mode,
-      data.entities.operation_mode,
-      data.entities.intensive,
-      data.entities.link_airflow,
-    ].filter((id): id is string => Boolean(id));
-    return keys
+    const idSet = new Set<string>();
+    for (const id of Object.values(data.entities ?? {})) {
+      if (id) idSet.add(id);
+    }
+    for (const alert of data.alerts) {
+      if (alert.entity_id) idSet.add(alert.entity_id);
+    }
+    return Array.from(idSet)
+      .sort()
       .map((id) => `${id}:${states[id]?.state ?? ""}:${states[id]?.last_updated ?? ""}`)
       .join("|");
   }
@@ -210,19 +255,23 @@ export class MeltemRoomCard extends LitElement {
     }
     this._lastAirflowLinked = payload.airflow_linked;
     const { supply, extract } = effectiveTargetPair(payload);
-    const highest = Math.max(supply, extract);
+    const highest = Math.max(supply ?? 0, extract ?? 0);
     if (highest > 0 && !payload.intensive_active) {
       this._lastNonZero = highest;
     }
     if (payload.write_status === "confirmed" && this._awaitingConfirm) {
+      const isFresh =
+        payload.write_status_at === null ||
+        this._awaitingConfirmSince === null ||
+        payload.write_status_at !== this._awaitingConfirmSince;
+      if (isFresh) {
+        this._awaitingConfirm = false;
+        this._awaitingConfirmSince = null;
+        this._armConfirmedTimer();
+      }
+    } else if (_isTerminalWriteIssue(payload.write_status)) {
       this._awaitingConfirm = false;
-      this._armConfirmedTimer();
-    } else if (
-      payload.write_status === "failed" ||
-      payload.write_status === "mismatch" ||
-      payload.write_status === "unconfirmed"
-    ) {
-      this._awaitingConfirm = false;
+      this._awaitingConfirmSince = null;
     }
   }
 
@@ -242,22 +291,57 @@ export class MeltemRoomCard extends LitElement {
     return resolveCardLang(this._widget.hass, this._config.language || this._widget.data?.language);
   }
 
-  private async _runAction(action: () => Promise<void>, successToast?: string): Promise<boolean> {
+  private async _runAction(
+    action: () => Promise<void>,
+    options: { successToast?: string; expectConfirm?: boolean } = {},
+  ): Promise<boolean> {
     if (this._busy || !this._widget.hass) return false;
+    const expectConfirm = options.expectConfirm !== false;
+    const gen = ++this._actionGen;
+    const preData = this._widget.data;
+    const prevWriteAt = preData?.write_status_at ?? null;
     this._busy = true;
+    if (expectConfirm) {
+      this._awaitingConfirm = true;
+      this._awaitingConfirmSince = prevWriteAt;
+    }
     try {
       await action();
-      this._awaitingConfirm = true;
-      if (successToast) {
-        showToast(successToast, { host: this, kind: "info" });
+      if (gen !== this._actionGen || !this.isConnected) return false;
+      if (!this._widget.isSubscribed) {
+        await this._widget.refresh();
+        if (gen !== this._actionGen || !this.isConnected) return false;
+      }
+      const postData = this._widget.data;
+      const settledWithIssue =
+        expectConfirm &&
+        postData !== preData &&
+        Boolean(postData?.found) &&
+        _isTerminalWriteIssue(postData?.write_status ?? null);
+      if (settledWithIssue && postData?.write_status) {
+        const common = resolveCardLabels(COMMON_UI_I18N, this._lang());
+        const statusKey = postData.write_status;
+        const fallbackLabel =
+          statusKey === "mismatch" || statusKey === "unconfirmed" || statusKey === "failed"
+            ? common[statusKey]
+            : common.failed;
+        showToast(postData.write_status_detail || fallbackLabel, { host: this, kind: "warning" });
+      } else if (options.successToast) {
+        showToast(options.successToast, { host: this, kind: "info" });
       }
       return true;
     } catch (err: unknown) {
-      this._awaitingConfirm = false;
-      showToast(extractHaErrorMessage(err), { host: this, kind: "error" });
+      if (gen !== this._actionGen || !this.isConnected) return false;
+      if (expectConfirm) {
+        this._awaitingConfirm = false;
+        this._awaitingConfirmSince = null;
+      }
+      showToast(extractHaErrorMessage(err, undefined, this._lang()), { host: this, kind: "error" });
       return false;
     } finally {
-      this._busy = false;
+      if (gen === this._actionGen) {
+        this._busy = false;
+      }
     }
   }
 
@@ -267,7 +351,11 @@ export class MeltemRoomCard extends LitElement {
     extract: number,
   ): Promise<void> {
     const hass = this._widget.hass;
-    if (!hass || this._busy) return;
+    if (!hass || this._busy) {
+      this._previewSupply = null;
+      this._previewExtract = null;
+      return;
+    }
     const clampedSupply = clampAirflow(supply, data.max_airflow);
     const clampedExtract = clampAirflow(extract, data.max_airflow);
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
@@ -278,40 +366,47 @@ export class MeltemRoomCard extends LitElement {
     this._previewSupply = clampedSupply;
     this._previewExtract = clampedExtract;
     try {
-      await this._runAction(async () => {
-        if (data.device_id) {
-          await callHaService(
-            hass,
-            "meltem_ventilation",
-            "set_airflow",
-            {
-              supply_airflow: clampedSupply,
-              extract_airflow: clampedExtract,
-            },
-            { device_id: data.device_id },
-          );
-          return;
-        }
-        const supplyEntity = data.entities.supply_level;
-        const extractEntity = data.entities.extract_level;
-        if (!supplyEntity && !extractEntity) {
-          throw new Error("No target ventilation entity available");
-        }
-        const toPct = (v: number): number =>
-          v <= 0 ? 0 : Math.min(100, Math.max(1, Math.round((v / data.max_airflow) * 100)));
-        if (supplyEntity) {
-          await callHaService(hass, "fan", "set_percentage", {
-            entity_id: supplyEntity,
-            percentage: toPct(clampedSupply),
-          });
-        }
-        if (extractEntity && (!data.airflow_linked || clampedExtract !== clampedSupply)) {
-          await callHaService(hass, "fan", "set_percentage", {
-            entity_id: extractEntity,
-            percentage: toPct(clampedExtract),
-          });
-        }
-      }, toastMsg);
+      await this._runAction(
+        async () => {
+          if (data.device_id) {
+            await callHaService(
+              hass,
+              "meltem_ventilation",
+              "set_airflow",
+              {
+                supply_airflow: clampedSupply,
+                extract_airflow: clampedExtract,
+              },
+              { device_id: data.device_id },
+            );
+            return;
+          }
+          const supplyEntity = data.entities.supply_level;
+          const extractEntity = data.entities.extract_level;
+          if (!supplyEntity && !extractEntity) {
+            throw new Error(roomLabels.error_no_target_entity);
+          }
+          const splitFallback = clampedExtract !== clampedSupply;
+          if (splitFallback && data.airflow_linked && data.entities.link_airflow) {
+            await callHaService(hass, "switch", "turn_off", {
+              entity_id: data.entities.link_airflow,
+            });
+          }
+          if (supplyEntity) {
+            await callHaService(hass, "fan", "set_percentage", {
+              entity_id: supplyEntity,
+              percentage: airflowToFanPercentage(clampedSupply, data.max_airflow),
+            });
+          }
+          if (extractEntity && (!data.airflow_linked || splitFallback)) {
+            await callHaService(hass, "fan", "set_percentage", {
+              entity_id: extractEntity,
+              percentage: airflowToFanPercentage(clampedExtract, data.max_airflow),
+            });
+          }
+        },
+        { successToast: toastMsg },
+      );
     } finally {
       this._previewSupply = null;
       this._previewExtract = null;
@@ -319,12 +414,14 @@ export class MeltemRoomCard extends LitElement {
   }
 
   private async _onTogglePower(data: RoomOverviewPayload): Promise<void> {
-    const { supply, extract } = effectiveTargetPair(data);
-    if (supply > 0 || extract > 0) {
-      await this._sendAirflow(data, 0, 0);
-    } else {
+    if (isRoomStopped(data)) {
       const restore = clampAirflow(this._lastNonZero, data.max_airflow);
       await this._sendAirflow(data, restore, restore);
+      return;
+    }
+    const target = effectiveTargetPair(data);
+    if (target.known || isSensorControlledMode(data.operation_mode) || data.intensive_active) {
+      await this._sendAirflow(data, 0, 0);
     }
   }
 
@@ -338,11 +435,14 @@ export class MeltemRoomCard extends LitElement {
     if (!hass || !linkEntity) return;
     const wantLinked = !nextSplit;
     if (data.airflow_linked === wantLinked) return;
-    const ok = await this._runAction(async () => {
-      await callHaService(hass, "switch", wantLinked ? "turn_on" : "turn_off", {
-        entity_id: linkEntity,
-      });
-    });
+    const ok = await this._runAction(
+      async () => {
+        await callHaService(hass, "switch", wantLinked ? "turn_on" : "turn_off", {
+          entity_id: linkEntity,
+        });
+      },
+      { expectConfirm: false },
+    );
     if (!ok) {
       this._splitOverride = prevOverride;
     }
@@ -350,20 +450,29 @@ export class MeltemRoomCard extends LitElement {
 
   private async _onSelectPreset(data: RoomOverviewPayload, preset: string): Promise<void> {
     const hass = this._widget.hass;
-    if (!hass) return;
+    if (!hass || this._busy) return;
+    const stopped = isRoomStopped(data);
+    const sensorActive = isSensorControlledMode(data.operation_mode);
     if (preset === "off") {
+      if (stopped && !data.intensive_active && !sensorActive) return;
       await this._sendAirflow(data, 0, 0);
+      return;
+    }
+    if (data.preset_mode === preset && !stopped && !data.intensive_active && !sensorActive) {
       return;
     }
     const presetEntity = data.entities.preset_mode;
     if (!presetEntity) return;
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
-    await this._runAction(async () => {
-      await callHaService(hass, "select", "select_option", {
-        entity_id: presetEntity,
-        option: preset,
-      });
-    }, roomLabels.toast_preset_sent);
+    await this._runAction(
+      async () => {
+        await callHaService(hass, "select", "select_option", {
+          entity_id: presetEntity,
+          option: preset,
+        });
+      },
+      { successToast: roomLabels.toast_preset_sent },
+    );
   }
 
   private async _onToggleIntensive(data: RoomOverviewPayload): Promise<void> {
@@ -378,7 +487,7 @@ export class MeltemRoomCard extends LitElement {
           entity_id: intensiveEntity,
         });
       },
-      turnOn ? roomLabels.toast_intensive_on : roomLabels.toast_intensive_off,
+      { successToast: turnOn ? roomLabels.toast_intensive_on : roomLabels.toast_intensive_off },
     );
   }
 
@@ -388,12 +497,516 @@ export class MeltemRoomCard extends LitElement {
     if (!hass || !opEntity) return;
     const targetOption = data.operation_mode === option ? "inactive" : option;
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
-    await this._runAction(async () => {
-      await callHaService(hass, "select", "select_option", {
-        entity_id: opEntity,
-        option: targetOption,
-      });
-    }, roomLabels.toast_mode_sent);
+    await this._runAction(
+      async () => {
+        await callHaService(hass, "select", "select_option", {
+          entity_id: opEntity,
+          option: targetOption,
+        });
+      },
+      { successToast: roomLabels.toast_mode_sent },
+    );
+  }
+
+  private _renderHeader(
+    data: RoomOverviewPayload,
+    common: CommonLabels,
+    modeBadge: ModeBadgeInfo,
+    headerIcon: string,
+    showProfileBadge: boolean,
+    navPath: string | undefined,
+  ): TemplateResult {
+    return html`
+      <div class="mv-card-header">
+        <div class="mv-room-header-main">
+          ${
+            navPath
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-card-title mv-room-title-btn"
+                    @click=${() => navigateToLovelacePath(navPath)}
+                  >
+                    <ha-icon icon=${headerIcon} aria-hidden="true"></ha-icon>
+                    <span class="mv-room-name">${data.name}</span>
+                  </button>
+                `
+              : html`
+                  <span class="mv-card-title">
+                    <ha-icon icon=${headerIcon} aria-hidden="true"></ha-icon>
+                    <span class="mv-room-name">${data.name}</span>
+                  </span>
+                `
+          }
+          ${
+            showProfileBadge
+              ? html`<span class="mv-room-profile">${data.profile_label}</span>`
+              : nothing
+          }
+        </div>
+        <div class="mv-room-header-end">
+          <span class="mv-chip ${modeBadge.tone === "neutral" ? "" : `is-${modeBadge.tone}`}">
+            <ha-icon icon=${modeBadge.icon} aria-hidden="true"></ha-icon>
+            <span>${modeBadge.label}</span>
+          </span>
+          ${
+            navPath
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-icon-btn mv-nav-btn"
+                    aria-label=${`${data.name}: ${common.open_details}`}
+                    @click=${() => navigateToLovelacePath(navPath)}
+                  >
+                    <ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
+                  </button>
+                `
+              : nothing
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderHero(
+    data: RoomOverviewPayload,
+    room: RoomLabels,
+    common: CommonLabels,
+    headline: RoomHeadline,
+    splitMode: boolean,
+    isStopped: boolean,
+    canTogglePower: boolean,
+    controlsDisabled: boolean,
+    compact: boolean,
+  ): TemplateResult {
+    const isRunning = !isStopped && headline.mode !== "unknown";
+    const splitAriaLabel =
+      headline.mode === "split"
+        ? `${common.supply} ${headline.supplyValue ?? "—"} ${common.m3h_unit}, ${common.extract} ${headline.extractValue ?? "—"} ${common.m3h_unit}`
+        : undefined;
+
+    return html`
+      <div class="mv-hero-row">
+        <div class="mv-hero-readout">
+          ${
+            headline.mode === "split"
+              ? html`
+                  <span class="mv-split-readout" role="text" aria-label=${splitAriaLabel ?? nothing}>
+                    <span class="mv-supply-val" aria-hidden="true">
+                      <span>${headline.supplyValue ?? "—"}</span>
+                      <span class="mv-supply-arrow">↑</span>
+                    </span>
+                    <span class="mv-hero-sep" aria-hidden="true">/</span>
+                    <span class="mv-extract-val" aria-hidden="true">
+                      <span>${headline.extractValue ?? "—"}</span>
+                      <span class="mv-extract-arrow">↓</span>
+                    </span>
+                    <span class="mv-hero-unit" aria-hidden="true">${headline.secondary}</span>
+                  </span>
+                  ${
+                    !compact && headline.balanceDelta
+                      ? html`
+                          <span class="mv-chip">
+                            ${room.balance_delta.replaceAll("{delta}", headline.balanceDelta)}
+                          </span>
+                        `
+                      : nothing
+                  }
+                `
+              : html`
+                  <span
+                    class="mv-hero-value ${
+                      headline.mode === "unavailable" || headline.mode === "unknown"
+                        ? "is-muted"
+                        : ""
+                    } ${headline.mode === "pending_balanced" ? "mv-pending-pulse" : ""}"
+                    aria-label=${headline.mode === "unknown" ? common.unknown : nothing}
+                  >
+                    ${headline.primary}
+                  </span>
+                  ${
+                    headline.secondary
+                      ? html`<span class="mv-hero-unit">${headline.secondary}</span>`
+                      : nothing
+                  }
+                `
+          }
+        </div>
+
+        <div class="mv-hero-actions">
+          <button
+            type="button"
+            class="mv-btn-secondary mv-link-btn"
+            aria-label=${splitMode ? room.link_switch_to_coupled : room.link_switch_to_split}
+            title=${room.link_tooltip}
+            ?disabled=${controlsDisabled}
+            @click=${() => void this._onToggleLink(data, splitMode)}
+          >
+            <ha-icon
+              icon=${splitMode ? "mdi:link-variant-off" : "mdi:link-variant"}
+              aria-hidden="true"
+            ></ha-icon>
+            <span>${splitMode ? room.link_split : room.link_coupled}</span>
+          </button>
+
+          <button
+            type="button"
+            class="mv-icon-btn mv-power-btn ${isRunning ? "is-on" : ""}"
+            aria-label=${isRunning ? room.power_off : room.power_on}
+            ?disabled=${controlsDisabled || !canTogglePower}
+            @click=${() => void this._onTogglePower(data)}
+          >
+            <ha-icon icon="mdi:power" aria-hidden="true"></ha-icon>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderStatusStrip(
+    data: RoomOverviewPayload,
+    room: RoomLabels,
+    headline: RoomHeadline,
+    writeBadge: RoomWriteBadge | null,
+    compact: boolean,
+    isAutoModulated: boolean,
+    isPreviewingOverride: boolean,
+  ): TemplateResult | typeof nothing {
+    const showCompactBalance =
+      compact && headline.mode === "split" && Boolean(headline.balanceDelta);
+    const showAutoSlot = !compact && isAutoModulated;
+    if (!writeBadge && !showAutoSlot && !showCompactBalance) return nothing;
+
+    return html`
+      <div class="mv-status-strip">
+        ${
+          showCompactBalance && headline.balanceDelta
+            ? html`
+                <span class="mv-chip">
+                  <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
+                  <span>${room.balance_delta.replaceAll("{delta}", headline.balanceDelta)}</span>
+                </span>
+              `
+            : nothing
+        }
+        ${
+          writeBadge
+            ? html`
+                <span
+                  class="mv-chip ${writeBadge.tone === "neutral" ? "" : `is-${writeBadge.tone}`} ${
+                    data.write_status === "pending" ? "mv-pending-pulse" : ""
+                  }"
+                >
+                  <ha-icon icon=${writeBadge.icon} aria-hidden="true"></ha-icon>
+                  <span>${writeBadge.label}</span>
+                </span>
+                ${
+                  writeBadge.detail
+                    ? html`<mv-tooltip .text=${writeBadge.detail} .label=${writeBadge.label}></mv-tooltip>`
+                    : nothing
+                }
+              `
+            : nothing
+        }
+        ${
+          showAutoSlot
+            ? html`
+                <span class="mv-chip is-info">
+                  <ha-icon
+                    icon=${isPreviewingOverride ? "mdi:hand-back-right-outline" : "mdi:fan-auto"}
+                    aria-hidden="true"
+                  ></ha-icon>
+                  <span>
+                    ${isPreviewingOverride ? room.manual_override_preview : room.source_measured}
+                  </span>
+                </span>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  private _renderSliders(
+    data: RoomOverviewPayload,
+    room: RoomLabels,
+    common: CommonLabels,
+    target: EffectiveTargetPair,
+    splitMode: boolean,
+    controlsDisabled: boolean,
+    canControlAirflow: boolean,
+    isPending: boolean,
+    isAutoModulated: boolean,
+    isPreviewingOverride: boolean,
+    sliderTone: "balanced" | "intensive",
+    compact: boolean,
+  ): TemplateResult {
+    const sliderDisabled = controlsDisabled || !canControlAirflow;
+    const singleMeasured = averageMeasuredAirflow(data);
+    const showBelowOverride = isPreviewingOverride && !(!compact && isAutoModulated);
+
+    return html`
+      <div class="mv-slider-group ${splitMode ? "is-split" : ""}">
+        ${
+          splitMode
+            ? html`
+                <div class="mv-split-slider-row">
+                  <div class="mv-split-slider-head">
+                    <span class="mv-split-slider-label is-supply">
+                      <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+                      <span>${common.supply}</span>
+                    </span>
+                    <span>${this._previewSupply ?? target.supply ?? "—"} ${common.m3h_unit}</span>
+                  </div>
+                  <mv-airflow-slider
+                    .value=${live(this._previewSupply ?? target.supply ?? 0)}
+                    .measured=${data.supply_measured}
+                    .max=${data.max_airflow}
+                    .tone=${"supply"}
+                    .disabled=${sliderDisabled || target.extract === null}
+                    .pending=${isPending}
+                    .autoModulated=${isAutoModulated}
+                    .showTicks=${!compact}
+                    .label=${`${data.name} ${common.supply}`}
+                    .unitLabel=${common.m3h_unit}
+                    @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
+                      this._previewSupply = ev.detail.value;
+                    }}
+                    @airflow-cancel=${() => {
+                      this._previewSupply = null;
+                    }}
+                    @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+                      if (this._busy || target.extract === null) {
+                        ev.preventDefault();
+                        this._previewSupply = null;
+                        return;
+                      }
+                      void this._sendAirflow(data, ev.detail.value, target.extract);
+                    }}
+                  ></mv-airflow-slider>
+                </div>
+                <div class="mv-split-slider-row">
+                  <div class="mv-split-slider-head">
+                    <span class="mv-split-slider-label is-extract">
+                      <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+                      <span>${common.extract}</span>
+                    </span>
+                    <span>${this._previewExtract ?? target.extract ?? "—"} ${common.m3h_unit}</span>
+                  </div>
+                  <mv-airflow-slider
+                    .value=${live(this._previewExtract ?? target.extract ?? 0)}
+                    .measured=${data.extract_measured}
+                    .max=${data.max_airflow}
+                    .tone=${"extract"}
+                    .disabled=${sliderDisabled || target.supply === null}
+                    .pending=${isPending}
+                    .autoModulated=${isAutoModulated}
+                    .showTicks=${!compact}
+                    .label=${`${data.name} ${common.extract}`}
+                    .unitLabel=${common.m3h_unit}
+                    @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
+                      this._previewExtract = ev.detail.value;
+                    }}
+                    @airflow-cancel=${() => {
+                      this._previewExtract = null;
+                    }}
+                    @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+                      if (this._busy || target.supply === null) {
+                        ev.preventDefault();
+                        this._previewExtract = null;
+                        return;
+                      }
+                      void this._sendAirflow(data, target.supply, ev.detail.value);
+                    }}
+                  ></mv-airflow-slider>
+                </div>
+              `
+            : html`
+                <mv-airflow-slider
+                  .value=${live(this._previewSupply ?? coupledSliderValue(target))}
+                  .measured=${singleMeasured}
+                  .max=${data.max_airflow}
+                  .tone=${sliderTone}
+                  .disabled=${sliderDisabled}
+                  .pending=${isPending}
+                  .autoModulated=${isAutoModulated}
+                  .showTicks=${true}
+                  .label=${`${data.name} ${common.balanced}`}
+                  .unitLabel=${common.m3h_unit}
+                  @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
+                    this._previewSupply = ev.detail.value;
+                    this._previewExtract = ev.detail.value;
+                  }}
+                  @airflow-cancel=${() => {
+                    this._previewSupply = null;
+                    this._previewExtract = null;
+                  }}
+                  @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+                    if (this._busy) {
+                      ev.preventDefault();
+                      this._previewSupply = null;
+                      this._previewExtract = null;
+                      return;
+                    }
+                    void this._sendAirflow(data, ev.detail.value, ev.detail.value);
+                  }}
+                ></mv-airflow-slider>
+              `
+        }
+        ${
+          showBelowOverride
+            ? html`
+                <div class="mv-override-hint">
+                  <span class="mv-chip is-info">${room.manual_override_preview}</span>
+                </div>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  private _renderSensorControl(
+    data: RoomOverviewPayload,
+    room: RoomLabels,
+    controlsDisabled: boolean,
+    compact: boolean,
+  ): TemplateResult | typeof nothing {
+    if (data.sensor_control_options.length === 0) return nothing;
+    const isAnySensorActive = isSensorControlledMode(data.operation_mode);
+    const tipText = isAnySensorActive
+      ? `${room.sensor_tooltip} ${room.sensor_manual_hint}`
+      : room.sensor_tooltip;
+
+    if (data.sensor_control_options.length === 1) {
+      const onlyOpt = data.sensor_control_options[0];
+      const active = data.operation_mode === onlyOpt;
+      const optLabel = sensorOptionLabel(onlyOpt, room);
+      return html`
+        <div class="mv-sensor-row">
+          <span class="mv-control-label">
+            <span>${compact ? room.sensor_auto_short : room.sensor_control}</span>
+            ${
+              !compact
+                ? html`<mv-tooltip .text=${tipText} .label=${room.sensor_control}></mv-tooltip>`
+                : nothing
+            }
+          </span>
+          <button
+            type="button"
+            class="mv-btn-secondary mv-sensor-toggle ${active ? "is-active" : ""}"
+            aria-pressed=${active ? "true" : "false"}
+            title=${active ? room.sensor_manual_hint : room.sensor_tooltip}
+            ?disabled=${controlsDisabled || !data.entities.operation_mode}
+            @click=${() => void this._onSelectSensorMode(data, onlyOpt)}
+          >
+            <ha-icon icon=${sensorOptionIcon(onlyOpt)} aria-hidden="true"></ha-icon>
+            <span>${optLabel}</span>
+          </button>
+        </div>
+      `;
+    }
+
+    return html`
+      <div class="mv-sensor-row">
+        <span class="mv-control-label">
+          <span>${compact ? room.sensor_auto_short : room.sensor_control}</span>
+          ${
+            !compact
+              ? html`<mv-tooltip .text=${tipText} .label=${room.sensor_control}></mv-tooltip>`
+              : nothing
+          }
+        </span>
+        <div class="mv-segmented" role="group" aria-label=${room.sensor_control}>
+          ${data.sensor_control_options.map((opt) => {
+            const active = data.operation_mode === opt;
+            return html`
+              <button
+                type="button"
+                class="mv-seg-btn ${active ? "is-active" : ""}"
+                aria-pressed=${active ? "true" : "false"}
+                title=${active ? room.sensor_manual_hint : nothing}
+                ?disabled=${controlsDisabled || !data.entities.operation_mode}
+                @click=${() => void this._onSelectSensorMode(data, opt)}
+              >
+                ${sensorOptionLabel(opt, room)}
+              </button>
+            `;
+          })}
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderToolbar(
+    data: RoomOverviewPayload,
+    room: RoomLabels,
+    common: CommonLabels,
+    isStopped: boolean,
+    isSensorControlled: boolean,
+    canControlAirflow: boolean,
+    controlsDisabled: boolean,
+    compact: boolean,
+  ): TemplateResult {
+    return html`
+      <div class="mv-room-toolbar">
+        <div class="mv-controls-row">
+          ${
+            data.preset_options.length > 0
+              ? html`
+                  <div class="mv-segmented" role="group" aria-label=${room.quick_modes}>
+                    <button
+                      type="button"
+                      class="mv-seg-btn ${isStopped ? "is-active" : ""}"
+                      aria-pressed=${isStopped ? "true" : "false"}
+                      ?disabled=${controlsDisabled || !canControlAirflow}
+                      @click=${() => void this._onSelectPreset(data, "off")}
+                    >
+                      ${common.off}
+                    </button>
+                    ${data.preset_options.map((opt) => {
+                      const active = data.preset_mode === opt && !isStopped && !isSensorControlled;
+                      return html`
+                        <button
+                          type="button"
+                          class="mv-seg-btn ${active ? "is-active" : ""}"
+                          aria-pressed=${active ? "true" : "false"}
+                          ?disabled=${controlsDisabled || !data.entities.preset_mode}
+                          @click=${() => void this._onSelectPreset(data, opt)}
+                        >
+                          ${presetOptionLabel(opt, room)}
+                        </button>
+                      `;
+                    })}
+                  </div>
+                `
+              : nothing
+          }
+
+          ${
+            data.supports_intensive
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-btn-secondary mv-intensive-btn ${
+                      data.intensive_active ? "is-active" : ""
+                    }"
+                    aria-pressed=${data.intensive_active ? "true" : "false"}
+                    title=${room.intensive_tooltip}
+                    ?disabled=${controlsDisabled || !data.entities.intensive}
+                    @click=${() => void this._onToggleIntensive(data)}
+                  >
+                    <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
+                    <span>${room.intensive}</span>
+                  </button>
+                `
+              : nothing
+          }
+        </div>
+
+        ${this._renderSensorControl(data, room, controlsDisabled, compact)}
+      </div>
+    `;
   }
 
   private _renderAlerts(alerts: readonly AlertItemPayload[]): TemplateResult | typeof nothing {
@@ -453,7 +1066,7 @@ export class MeltemRoomCard extends LitElement {
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
           <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
-          <span class="mv-kpi-chip-label">${label}</span>
+          ${label ? html`<span class="mv-kpi-chip-label">${label}</span>` : nothing}
           <span class="mv-kpi-chip-val">${value}</span>
         </button>
       `;
@@ -461,7 +1074,7 @@ export class MeltemRoomCard extends LitElement {
     return html`
       <span class="mv-metric-item mv-kpi-chip ${toneClass}">
         <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
-        <span class="mv-kpi-chip-label">${label}</span>
+        ${label ? html`<span class="mv-kpi-chip-label">${label}</span>` : nothing}
         <span class="mv-kpi-chip-val">${value}</span>
       </span>
     `;
@@ -499,9 +1112,11 @@ export class MeltemRoomCard extends LitElement {
     `;
   }
 
-  private _renderKpis(data: RoomOverviewPayload): TemplateResult | typeof nothing {
+  private _renderKpis(
+    data: RoomOverviewPayload,
+    room: RoomLabels,
+  ): TemplateResult | typeof nothing {
     const lang = this._lang();
-    const room = resolveCardLabels(ROOM_CARD_I18N, lang);
     const compact = this._config.layout === "compact";
     const showFullKpis = this._config.show_kpis !== false;
     const metrics: TemplateResult[] = [];
@@ -552,17 +1167,12 @@ export class MeltemRoomCard extends LitElement {
       );
     }
 
-    const vocVal = data.voc_supply_air ?? data.voc_extract_air;
-    const vocEnt = data.entities.voc_supply_air ?? data.entities.voc_extract_air;
+    const useSupplyVoc = data.voc_supply_air !== null;
+    const vocVal = useSupplyVoc ? data.voc_supply_air : data.voc_extract_air;
+    const vocEnt = useSupplyVoc ? data.entities.voc_supply_air : data.entities.voc_extract_air;
     if (data.supports_voc && vocVal !== null) {
       metrics.push(
-        this._renderMetricItem(
-          "mdi:air-purifier",
-          room.kpi_voc,
-          `${vocVal} ppm`,
-          vocEnt,
-          "neutral",
-        ),
+        this._renderMetricItem("mdi:air-purifier", room.kpi_voc, `${vocVal} ppm`, vocEnt),
       );
     }
 
@@ -631,9 +1241,11 @@ export class MeltemRoomCard extends LitElement {
     `;
   }
 
-  private _renderFooter(data: RoomOverviewPayload): TemplateResult | typeof nothing {
+  private _renderFooter(
+    data: RoomOverviewPayload,
+    room: RoomLabels,
+  ): TemplateResult | typeof nothing {
     const lang = this._lang();
-    const room = resolveCardLabels(ROOM_CARD_I18N, lang);
     const compact = this._config.layout === "compact";
     const showFullKpis = this._config.show_kpis !== false;
     const filterTone = filterChipTone(data.days_until_filter_change, data.filter_change_due);
@@ -672,33 +1284,21 @@ export class MeltemRoomCard extends LitElement {
     const lang = this._lang();
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const room = resolveCardLabels(ROOM_CARD_I18N, lang);
+    const err = this._widget.error;
+    const data = this._widget.data;
 
-    if (this._widget.error && !this._widget.data) {
+    if (err && !data) {
       return html`
         <ha-card class="is-chrome-state">
-          <div class="mv-error-box" role="alert">
-            <span class="mv-error-msg">
-              <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-              <span>${this._widget.error}</span>
-            </span>
-            <button type="button" class="mv-retry-btn" @click=${this._widget.retry}>
-              <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
-              <span>${common.retry}</span>
-            </button>
-          </div>
+          ${renderErrorBox(err, common.retry, this._widget.retry)}
         </ha-card>
       `;
     }
 
-    const data = this._widget.data;
     if (!data) {
       return html`
         <ha-card class="is-chrome-state" aria-busy="true" aria-label=${common.loading}>
-          <div class="mv-skeleton">
-            <div class="mv-skel-box" style="width: 48%; height: 20px;"></div>
-            <div class="mv-skel-box" style="width: 100%; height: 40px;"></div>
-            <div class="mv-skel-box" style="width: 72%; height: 28px;"></div>
-          </div>
+          ${renderCardSkeleton([20, 40, 28], common.loading)}
         </ha-card>
       `;
     }
@@ -706,10 +1306,7 @@ export class MeltemRoomCard extends LitElement {
     if (!data.found) {
       return html`
         <ha-card class="is-chrome-state">
-          <div class="mv-empty-state">
-            <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
-            <span>${common.unit_not_found}</span>
-          </div>
+          ${renderEmptyState(common.unit_not_found, "mdi:air-filter")}
         </ha-card>
       `;
     }
@@ -734,437 +1331,85 @@ export class MeltemRoomCard extends LitElement {
       this._showConfirmed,
       common,
     );
-    const isRunning = target.supply > 0 || target.extract > 0;
+    const isSensorControlled = isSensorControlledMode(data.operation_mode);
+    const isStopped = isRoomStopped(data);
     const controlsDisabled = !data.available || this._busy;
+    const canControlAirflow = Boolean(
+      data.device_id || data.entities.supply_level || data.entities.extract_level,
+    );
+    const canTogglePower =
+      canControlAirflow &&
+      (isStopped || target.known || isSensorControlled || Boolean(data.intensive_active));
     const isPending = data.level_source === "pending" || this._busy;
     const sliderTone = data.intensive_active ? "intensive" : "balanced";
-    const singleMeasured =
-      data.supply_measured !== null && data.extract_measured !== null
-        ? Math.round((data.supply_measured + data.extract_measured) / 2)
-        : (data.supply_measured ?? data.extract_measured);
     const navPath = this._config.navigation_path?.trim();
-    const isSensorControlled =
-      data.operation_mode === "humidity_control" ||
-      data.operation_mode === "co2_control" ||
-      data.operation_mode === "automatic";
     const isAutoModulated = isSensorControlled && data.level_source === "measured";
     const isPreviewingOverride =
       isSensorControlled && (this._previewSupply !== null || this._previewExtract !== null);
+    const writeAnnouncement = writeBadge
+      ? writeBadge.detail
+        ? `${writeBadge.label}: ${writeBadge.detail}`
+        : writeBadge.label
+      : "";
 
     return html`
       <ha-card class="mv-room-card tone-${tone} ${compact ? "is-compact" : ""}">
         ${
           showHeader
-            ? html`
-                <div class="mv-card-header">
-                  <div class="mv-room-header-main">
-                    ${
-                      navPath
-                        ? html`
-                            <button
-                              type="button"
-                              class="mv-card-title mv-room-title-btn"
-                              @click=${() => navigateToLovelacePath(navPath)}
-                            >
-                              <ha-icon icon=${headerIcon} aria-hidden="true"></ha-icon>
-                              <span class="mv-room-name">${data.name}</span>
-                            </button>
-                          `
-                        : html`
-                            <span class="mv-card-title">
-                              <ha-icon icon=${headerIcon} aria-hidden="true"></ha-icon>
-                              <span class="mv-room-name">${data.name}</span>
-                            </span>
-                          `
-                    }
-                    ${
-                      showProfileBadge
-                        ? html`<span class="mv-room-profile">${data.profile_label}</span>`
-                        : nothing
-                    }
-                  </div>
-                  <div class="mv-room-header-end">
-                    <span class="mv-chip ${modeBadge.tone === "neutral" ? "" : `is-${modeBadge.tone}`}">
-                      <ha-icon icon=${modeBadge.icon} aria-hidden="true"></ha-icon>
-                      <span>${modeBadge.label}</span>
-                    </span>
-                    ${
-                      navPath
-                        ? html`
-                            <button
-                              type="button"
-                              class="mv-icon-btn mv-nav-btn"
-                              aria-label=${common.open_details}
-                              @click=${() => navigateToLovelacePath(navPath)}
-                            >
-                              <ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
-                            </button>
-                          `
-                        : nothing
-                    }
-                  </div>
-                </div>
-              `
+            ? this._renderHeader(data, common, modeBadge, headerIcon, showProfileBadge, navPath)
             : nothing
         }
 
         <div class="mv-stack">
+          ${renderPostLoadErrorBanner(err, common.retry, this._widget.retry)}
+          <span class="mv-sr-only" role="status" aria-live="polite">${writeAnnouncement}</span>
           ${this._renderAlerts(data.alerts)}
-
-          <div class="mv-hero-row">
-            <div class="mv-hero-readout">
-              ${
-                headline.mode === "split"
-                  ? html`
-                      <span class="mv-split-readout">
-                        <span class="mv-supply-val">${headline.supplyText}</span>
-                        <span class="mv-hero-sep">/</span>
-                        <span class="mv-extract-val">${headline.extractText}</span>
-                        <span class="mv-hero-unit">${headline.secondary}</span>
-                      </span>
-                      ${
-                        !compact && headline.balanceDelta
-                          ? html`
-                              <span class="mv-chip">
-                                ${room.balance_delta.replaceAll("{delta}", headline.balanceDelta)}
-                              </span>
-                            `
-                          : nothing
-                      }
-                    `
-                  : html`
-                      <span
-                        class="mv-hero-value ${headline.mode === "unavailable" ? "is-muted" : ""} ${
-                          headline.mode === "pending_balanced" ? "mv-pending-pulse" : ""
-                        }"
-                      >
-                        ${headline.primary}
-                      </span>
-                      ${
-                        headline.secondary
-                          ? html`<span class="mv-hero-unit">${headline.secondary}</span>`
-                          : nothing
-                      }
-                    `
-              }
-              ${
-                isPreviewingOverride
-                  ? html`<span class="mv-chip is-info">${room.manual_override_preview}</span>`
-                  : nothing
-              }
-            </div>
-
-            <div class="mv-hero-actions">
-              <span class="mv-link-wrap">
-                <button
-                  type="button"
-                  class="mv-btn-secondary"
-                  aria-pressed=${splitMode ? "true" : "false"}
-                  title=${room.link_tooltip}
-                  ?disabled=${controlsDisabled}
-                  @click=${() => void this._onToggleLink(data, splitMode)}
-                >
-                  <ha-icon
-                    icon=${splitMode ? "mdi:link-variant-off" : "mdi:link-variant"}
-                    aria-hidden="true"
-                  ></ha-icon>
-                  <span>${splitMode ? room.link_split : room.link_coupled}</span>
-                </button>
-              </span>
-
-              <button
-                type="button"
-                class="mv-icon-btn mv-power-btn ${isRunning ? "is-on" : ""}"
-                aria-label=${isRunning ? room.power_off : room.power_on}
-                aria-pressed=${isRunning ? "true" : "false"}
-                ?disabled=${controlsDisabled}
-                @click=${() => void this._onTogglePower(data)}
-              >
-                <ha-icon icon="mdi:power" aria-hidden="true"></ha-icon>
-              </button>
-            </div>
-          </div>
-
-          ${
-            writeBadge ||
-            (!compact && isAutoModulated) ||
-            (compact && headline.mode === "split" && headline.balanceDelta)
-              ? html`
-                  <div class="mv-status-strip">
-                    ${
-                      compact && headline.mode === "split" && headline.balanceDelta
-                        ? html`
-                            <span class="mv-chip">
-                              <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-                              <span>
-                                ${room.balance_delta.replaceAll("{delta}", headline.balanceDelta)}
-                              </span>
-                            </span>
-                          `
-                        : nothing
-                    }
-                    ${
-                      writeBadge
-                        ? html`
-                            <span
-                              class="mv-chip ${writeBadge.tone === "neutral" ? "" : `is-${writeBadge.tone}`} ${
-                                data.write_status === "pending" ? "mv-pending-pulse" : ""
-                              }"
-                            >
-                              <ha-icon icon=${writeBadge.icon} aria-hidden="true"></ha-icon>
-                              <span>${writeBadge.label}</span>
-                            </span>
-                            ${
-                              writeBadge.detail
-                                ? html`<mv-tooltip .text=${writeBadge.detail} .label=${writeBadge.label}></mv-tooltip>`
-                                : nothing
-                            }
-                          `
-                        : nothing
-                    }
-                    ${
-                      !compact && isAutoModulated
-                        ? html`
-                            <span class="mv-chip is-info">
-                              <ha-icon icon="mdi:fan-auto" aria-hidden="true"></ha-icon>
-                              <span>${room.source_measured}</span>
-                            </span>
-                          `
-                        : nothing
-                    }
-                  </div>
-                `
-              : nothing
-          }
-
-          <div class="mv-slider-group ${splitMode ? "is-split" : ""}">
-            ${
-              splitMode
-                ? html`
-                    <div class="mv-split-slider-row">
-                      <div class="mv-split-slider-head">
-                        <span class="mv-split-slider-label is-supply">
-                          <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
-                          <span>${common.supply}</span>
-                        </span>
-                        <span>${this._previewSupply ?? target.supply} ${common.m3h_unit}</span>
-                      </div>
-                      <mv-airflow-slider
-                        .value=${this._previewSupply ?? target.supply}
-                        .measured=${data.supply_measured}
-                        .max=${data.max_airflow}
-                        .tone=${"supply"}
-                        .disabled=${!data.available}
-                        .pending=${isPending}
-                        .autoModulated=${isAutoModulated}
-                        .showTicks=${!compact}
-                        .label=${`${data.name} ${common.supply}`}
-                        .unitLabel=${common.m3h_unit}
-                        @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
-                          this._previewSupply = ev.detail.value;
-                        }}
-                        @airflow-cancel=${() => {
-                          this._previewSupply = null;
-                        }}
-                        @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
-                          void this._sendAirflow(data, ev.detail.value, target.extract);
-                        }}
-                      ></mv-airflow-slider>
-                    </div>
-                    <div class="mv-split-slider-row">
-                      <div class="mv-split-slider-head">
-                        <span class="mv-split-slider-label is-extract">
-                          <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
-                          <span>${common.extract}</span>
-                        </span>
-                        <span>${this._previewExtract ?? target.extract} ${common.m3h_unit}</span>
-                      </div>
-                      <mv-airflow-slider
-                        .value=${this._previewExtract ?? target.extract}
-                        .measured=${data.extract_measured}
-                        .max=${data.max_airflow}
-                        .tone=${"extract"}
-                        .disabled=${!data.available}
-                        .pending=${isPending}
-                        .autoModulated=${isAutoModulated}
-                        .showTicks=${!compact}
-                        .label=${`${data.name} ${common.extract}`}
-                        .unitLabel=${common.m3h_unit}
-                        @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
-                          this._previewExtract = ev.detail.value;
-                        }}
-                        @airflow-cancel=${() => {
-                          this._previewExtract = null;
-                        }}
-                        @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
-                          void this._sendAirflow(data, target.supply, ev.detail.value);
-                        }}
-                      ></mv-airflow-slider>
-                    </div>
-                  `
-                : html`
-                    <mv-airflow-slider
-                      .value=${this._previewSupply ?? target.supply}
-                      .measured=${singleMeasured}
-                      .max=${data.max_airflow}
-                      .tone=${sliderTone}
-                      .disabled=${!data.available}
-                      .pending=${isPending}
-                      .autoModulated=${isAutoModulated}
-                      .showTicks=${true}
-                      .label=${`${data.name} ${common.balanced}`}
-                      .unitLabel=${common.m3h_unit}
-                      @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
-                        this._previewSupply = ev.detail.value;
-                        this._previewExtract = ev.detail.value;
-                      }}
-                      @airflow-cancel=${() => {
-                        this._previewSupply = null;
-                        this._previewExtract = null;
-                      }}
-                      @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
-                        void this._sendAirflow(data, ev.detail.value, ev.detail.value);
-                      }}
-                    ></mv-airflow-slider>
-                  `
-            }
-          </div>
-
-          <div class="mv-room-toolbar">
-          <div class="mv-controls-row">
-            ${
-              data.preset_options.length > 0
-                ? html`
-                    <div class="mv-segmented" role="group" aria-label=${room.quick_modes}>
-                      <button
-                        type="button"
-                        class="mv-seg-btn ${!isRunning ? "is-active" : ""}"
-                        aria-pressed=${!isRunning ? "true" : "false"}
-                        ?disabled=${controlsDisabled}
-                        @click=${() => void this._onSelectPreset(data, "off")}
-                      >
-                        ${common.off}
-                      </button>
-                      ${data.preset_options.map((opt) => {
-                        const active = data.preset_mode === opt && isRunning;
-                        return html`
-                          <button
-                            type="button"
-                            class="mv-seg-btn ${active ? "is-active" : ""}"
-                            aria-pressed=${active ? "true" : "false"}
-                            ?disabled=${controlsDisabled || !data.entities.preset_mode}
-                            @click=${() => void this._onSelectPreset(data, opt)}
-                          >
-                            ${presetOptionLabel(opt, room)}
-                          </button>
-                        `;
-                      })}
-                    </div>
-                  `
-                : nothing
-            }
-
-            ${
-              data.supports_intensive
-                ? html`
-                    <span class="mv-intensive-wrap">
-                      <button
-                        type="button"
-                        class="mv-btn-secondary mv-intensive-btn ${
-                          data.intensive_active ? "is-active" : ""
-                        }"
-                        aria-pressed=${data.intensive_active ? "true" : "false"}
-                        title=${room.intensive_tooltip}
-                        ?disabled=${controlsDisabled || !data.entities.intensive}
-                        @click=${() => void this._onToggleIntensive(data)}
-                      >
-                        <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
-                        <span>${room.intensive}</span>
-                      </button>
-                    </span>
-                  `
-                : nothing
-            }
-          </div>
-
-          ${
-            data.sensor_control_options.length === 1
-              ? (
-                  () => {
-                    const onlyOpt = data.sensor_control_options[0];
-                    const active = data.operation_mode === onlyOpt;
-                    const optLabel = sensorOptionLabel(onlyOpt, room);
-                    return html`
-                    <div class="mv-sensor-row">
-                      <span class="mv-control-label">
-                        <span>${compact ? room.sensor_auto_short : room.sensor_control}</span>
-                        ${
-                          !compact
-                            ? html`
-                                <mv-tooltip
-                                  .text=${room.sensor_tooltip}
-                                  .label=${room.sensor_control}
-                                ></mv-tooltip>
-                              `
-                            : nothing
-                        }
-                      </span>
-                      <button
-                        type="button"
-                        class="mv-btn-secondary mv-sensor-toggle ${active ? "is-active" : ""}"
-                        aria-pressed=${active ? "true" : "false"}
-                        title=${active ? room.sensor_manual_hint : room.sensor_tooltip}
-                        ?disabled=${controlsDisabled || !data.entities.operation_mode}
-                        @click=${() => void this._onSelectSensorMode(data, onlyOpt)}
-                      >
-                        <ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon>
-                        <span>${optLabel}</span>
-                      </button>
-                    </div>
-                  `;
-                  }
-                )()
-              : data.sensor_control_options.length > 1
-                ? html`
-                    <div class="mv-sensor-row">
-                      <span class="mv-control-label">
-                        <span>${compact ? room.sensor_auto_short : room.sensor_control}</span>
-                        ${
-                          !compact
-                            ? html`
-                                <mv-tooltip
-                                  .text=${room.sensor_tooltip}
-                                  .label=${room.sensor_control}
-                                ></mv-tooltip>
-                              `
-                            : nothing
-                        }
-                      </span>
-                      <div class="mv-segmented" role="group" aria-label=${room.sensor_control}>
-                        ${data.sensor_control_options.map((opt) => {
-                          const active = data.operation_mode === opt;
-                          return html`
-                            <button
-                              type="button"
-                              class="mv-seg-btn ${active ? "is-active" : ""}"
-                              aria-pressed=${active ? "true" : "false"}
-                              title=${active ? room.sensor_manual_hint : nothing}
-                              ?disabled=${controlsDisabled || !data.entities.operation_mode}
-                              @click=${() => void this._onSelectSensorMode(data, opt)}
-                            >
-                              ${sensorOptionLabel(opt, room)}
-                            </button>
-                          `;
-                        })}
-                      </div>
-                    </div>
-                  `
-                : nothing
-          }
-          </div>
-
-          ${this._renderKpis(data)}
-          ${this._renderFooter(data)}
+          ${this._renderHero(
+            data,
+            room,
+            common,
+            headline,
+            splitMode,
+            isStopped,
+            canTogglePower,
+            controlsDisabled,
+            compact,
+          )}
+          ${this._renderStatusStrip(
+            data,
+            room,
+            headline,
+            writeBadge,
+            compact,
+            isAutoModulated,
+            isPreviewingOverride,
+          )}
+          ${this._renderSliders(
+            data,
+            room,
+            common,
+            target,
+            splitMode,
+            controlsDisabled,
+            canControlAirflow,
+            isPending,
+            isAutoModulated,
+            isPreviewingOverride,
+            sliderTone,
+            compact,
+          )}
+          ${this._renderToolbar(
+            data,
+            room,
+            common,
+            isStopped,
+            isSensorControlled,
+            canControlAirflow,
+            controlsDisabled,
+            compact,
+          )}
+          ${this._renderKpis(data, room)}
+          ${this._renderFooter(data, room)}
         </div>
       </ha-card>
     `;

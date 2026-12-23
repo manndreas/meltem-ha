@@ -130,6 +130,27 @@
 
 ### Fixed
 
+- **Room card safety, accessibility, contrast, and layout polish:** Preserved
+  unknown (`null`) airflow readings honestly as `—` instead of collapsing them
+  to `0 m³/h` ("Off") and blocked split-mode writes whenever the opposite
+  direction target is unknown; bound `<mv-airflow-slider>` with `live(...)` and
+  disabled/cancelable commit guards while busy so previews and slider thumbs
+  never desynchronize; rendered split airflow numbers in high-contrast
+  `var(--primary-text-color)` with colored directional arrows and semantic
+  Supply/Extract ARIA labels (WCAG AA); removed contradictory `aria-pressed`
+  attributes on dynamic-label Power and Coupled/Split buttons; prevented false
+  `Confirmed` flashes on in-memory `link_airflow` toggles and timestamp-gated
+  readback confirmation; treated sensor-controlled units idling at `0 m³/h` as
+  active rather than stopped; aligned coupled slider position during one-sided
+  operation (`0 / 50`), matched VOC drill-downs to the displayed supply/extract
+  sensor, matched `fan.set_percentage` fallback rounding to Home Assistant's
+  `M-WRG-S` (`97 m³/h`) range, and short-circuited no-op Off/preset clicks;
+  eliminated mid-drag `→ Manual` slider layout shifts and widened the narrow
+  hero wrap breakpoint; added a persistent `role="status"` write live region,
+  `>= 28 px` KPI touch targets, room-scoped detail button labels, post-load WS
+  error banners, full fallback telemetry entity watching, localized missing
+  target errors and accurate `hrv_fans_stopped` copy, `prefers-reduced-motion`
+  transition guards, and decomposed `render()` into focused section helpers.
 - **Unit settings card layout, accessibility, SVG readability, and drill-downs:**
   Added named `@container us-section` queries so 3-field stepper grids switch
   cleanly to 1+2 columns on both narrow single-column (`441–510 px`) and

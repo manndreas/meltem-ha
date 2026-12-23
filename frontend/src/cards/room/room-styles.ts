@@ -38,7 +38,7 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-room-title-btn:hover {
     background: var(--mv-hover-bg);
-    color: var(--primary-color, #03a9f4);
+    color: var(--primary-text-color);
   }
 
   .mv-room-profile {
@@ -65,6 +65,22 @@ export const ROOM_CARD_STYLES = css`
     width: 30px;
     height: 30px;
     border-radius: var(--mv-radius-pill);
+  }
+
+  :host(:dir(rtl)) .mv-nav-btn ha-icon {
+    transform: scaleX(-1);
+  }
+
+  .mv-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 
   .mv-hero-row {
@@ -111,16 +127,22 @@ export const ROOM_CARD_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
-  .mv-supply-val {
+  .mv-supply-val,
+  .mv-extract-val {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 2px;
     font-size: 1.25rem;
     font-weight: 700;
+    color: var(--primary-text-color);
+  }
+
+  .mv-supply-arrow {
     color: var(--mv-supply-color);
   }
 
-  .mv-extract-val {
-    font-size: 1.25rem;
-    font-weight: 700;
-    color: var(--mv-extract-color);
+  .mv-extract-arrow {
+    color: color-mix(in srgb, var(--mv-extract-color) 75%, var(--primary-text-color));
   }
 
   .mv-hero-sep {
@@ -142,13 +164,16 @@ export const ROOM_CARD_STYLES = css`
   .mv-power-btn.is-on {
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-power-btn.is-on ha-icon {
     color: var(--primary-color, #03a9f4);
   }
 
-  .mv-link-wrap {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+  .mv-override-hint {
+    display: flex;
+    justify-content: flex-start;
   }
 
   .mv-status-strip {
@@ -250,15 +275,9 @@ export const ROOM_CARD_STYLES = css`
     color: var(--secondary-text-color);
   }
 
-  .mv-intensive-wrap {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-  }
-
   .mv-intensive-btn {
     min-height: 36px;
+    flex-shrink: 0;
   }
 
   .mv-intensive-btn.is-active {
@@ -283,7 +302,7 @@ export const ROOM_CARD_STYLES = css`
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 12px;
+    gap: 4px 8px;
   }
 
   .mv-metric-item {
@@ -291,8 +310,9 @@ export const ROOM_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 3px 6px;
-    margin-inline: -6px;
+    min-height: 28px;
+    padding: 4px 8px;
+    margin-inline: 0;
     border-radius: var(--mv-radius-s);
     border: 1px solid transparent;
     background: transparent;
@@ -437,7 +457,7 @@ export const ROOM_CARD_STYLES = css`
     }
   }
 
-  @container (max-width: 280px) {
+  @container (max-width: 340px) {
     .mv-hero-row {
       flex-wrap: wrap;
     }
@@ -460,6 +480,11 @@ export const ROOM_CARD_STYLES = css`
   @media (prefers-reduced-motion: reduce) {
     .mv-pending-pulse {
       animation: none;
+    }
+
+    .mv-room-title-btn,
+    .mv-metric-item {
+      transition: none;
     }
   }
 `;
