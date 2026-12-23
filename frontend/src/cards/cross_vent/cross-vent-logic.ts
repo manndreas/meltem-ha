@@ -11,7 +11,7 @@ import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
-import type { CardTone, ChipTone } from "../room/room-logic.ts";
+import { type CardTone, type ChipTone, DEFAULT_BALANCED_RETURN_AIRFLOW } from "../shared.ts";
 
 export type CrossVentRole = "supply" | "neutral" | "extract";
 
@@ -62,7 +62,7 @@ export interface CrossVentPlan {
 export type CrossVentLabels = Readonly<Record<CrossVentCardI18nKey, string>>;
 
 export const DEFAULT_CROSS_VENT_AIRFLOW = 30;
-export const DEFAULT_RESUME_BALANCED_AIRFLOW = 35;
+export const DEFAULT_RESUME_BALANCED_AIRFLOW = DEFAULT_BALANCED_RETURN_AIRFLOW;
 
 /**
  * Split `total` m³/h across units so their integer sum equals `total`.

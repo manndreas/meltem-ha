@@ -6,6 +6,7 @@
  */
 
 import { expect, test } from "vitest";
+import { userEvent } from "vitest/browser";
 
 import "../../src/components/airflow_slider.ts";
 import "../../src/components/tooltip.ts";
@@ -88,4 +89,82 @@ test("mv-airflow-slider renders with zero overflow at 360px and commits once on 
   expect(committed).toBe(75);
 
   wrap.remove();
+});
+
+test("mv-airflow-slider shows a real visible keyboard focus ring and stays within bounds in RTL", async () => {
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "width: 360px; padding: 12px; box-sizing: border-box;";
+  const beforeBtn = document.createElement("button");
+  beforeBtn.textContent = "Before";
+  const slider = document.createElement("mv-airflow-slider") as MeltemAirflowSlider;
+  slider.value = 40;
+  slider.measured = 70;
+  slider.max = 100;
+  slider.softMax = 0;
+  slider.label = "Airflow";
+  wrap.append(beforeBtn, slider);
+  document.body.appendChild(wrap);
+  await nextFrame(slider);
+
+  // Move focus into slider via real keyboard Tab so :focus-visible matches in Chromium.
+  beforeBtn.focus();
+  await userEvent.tab();
+  await nextFrame(slider);
+
+  const track = slider.shadowRoot?.querySelector<HTMLElement>(".mv-track-shell");
+  expect(track).not.toBeNull();
+  if (!track) return;
+  const trackStyle = getComputedStyle(track);
+  expect(trackStyle.outlineStyle).not.toBe("none");
+  expect(Number.parseFloat(trackStyle.outlineWidth)).toBeGreaterThanOrEqual(2);
+
+  // Verify RTL alignment of ticks and measured marker with zero horizontal overflow.
+  wrap.dir = "rtl";
+  await nextFrame(slider);
+  expect(wrap.scrollWidth).toBeLessThanOrEqual(wrap.clientWidth + 1);
+  const trackRect = track.getBoundingClientRect();
+  const ticks = Array.from(slider.shadowRoot?.querySelectorAll<HTMLElement>(".mv-tick") ?? []);
+  expect(ticks.length).toBeGreaterThanOrEqual(2);
+  for (const tick of ticks) {
+    const r = tick.getBoundingClientRect();
+    expect(r.left).toBeGreaterThanOrEqual(trackRect.left - 1);
+    expect(r.right).toBeLessThanOrEqual(trackRect.right + 1);
+  }
+  const marker = slider.shadowRoot?.querySelector<HTMLElement>(".mv-measured-marker");
+  expect(marker).not.toBeNull();
+  if (!marker) return;
+  const markerRect = marker.getBoundingClientRect();
+  expect(markerRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
+  expect(markerRect.right).toBeLessThanOrEqual(trackRect.right + 1);
+
+  wrap.remove();
+});
+
+test("mv-tooltip dismisses pinned popover when tabbing away in Chromium", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "padding: 40px;";
+  const tip = document.createElement("mv-tooltip") as MeltemTooltip;
+  tip.label = "Info";
+  tip.text = "Tooltip text";
+  const nextBtn = document.createElement("button");
+  nextBtn.textContent = "Next";
+  host.append(tip, nextBtn);
+  document.body.appendChild(host);
+  await nextFrame(tip);
+
+  const trigger = tip.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn");
+  const bubble = tip.shadowRoot?.querySelector<HTMLElement>("[role='tooltip']");
+  expect(trigger).not.toBeNull();
+  expect(bubble).not.toBeNull();
+  if (!trigger || !bubble) return;
+  trigger.focus();
+  trigger.click();
+  await nextFrame(tip);
+  expect(bubble.classList.contains("is-open")).toBe(true);
+
+  await userEvent.tab();
+  await nextFrame(tip);
+  expect(bubble.classList.contains("is-open")).toBe(false);
+
+  host.remove();
 });

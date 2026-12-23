@@ -343,4 +343,74 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     interval.ensure(() => {}, Number.NaN);
     expect(interval.running).toBe(false);
   });
+
+  it("avoids JSON.stringify churn on unchanged primitive params, triggers single update per push, and localizes fallback errors", async () => {
+    const host = new TestHost();
+    const pushHold: { cb: ((payload: unknown) => void) | null } = { cb: null };
+    const hass: HomeAssistant = {
+      locale: { language: "de-DE" },
+      connection: {
+        subscribeMessage: vi.fn(async (cb) => {
+          pushHold.cb = cb as (payload: unknown) => void;
+          return () => {};
+        }),
+      },
+      callWS: vi.fn(async () => ({ ok: true })) as unknown as HomeAssistant["callWS"],
+    };
+
+    let params: Record<string, unknown> = { unit: "slave_2", language: "de" };
+    const ctrl = new WidgetDataController<{ ok: boolean }>(host, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => ({ ...params }),
+      getWatchKey: () => "",
+    });
+
+    ctrl.setHass(hass);
+    await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
+
+    // Incoming WS push should call requestUpdate() exactly once (no double update).
+    const beforePush = host.updates;
+    pushHold.cb?.({ ok: true });
+    expect(host.updates - beforePush).toBe(1);
+
+    // Repeated HA state ticks with identical primitive params must not allocate via JSON.stringify.
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    ctrl.setHass(hass);
+    ctrl.setHass(hass);
+    ctrl.setHass(hass);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Non-primitive nested param or different key count falls back to JSON.stringify cleanly.
+    params = { unit: "slave_2", language: "de", extra: { nested: 1 } };
+    ctrl.setHass(hass);
+    expect(stringifySpy).toHaveBeenCalled();
+    params = { unit: "slave_2" };
+    ctrl.setHass(hass);
+    params = { other: "slave_2" };
+    ctrl.setHass(hass);
+    stringifySpy.mockRestore();
+
+    // Localized German fallback error when error payload is empty.
+    const errHost = new TestHost();
+    const errHass: HomeAssistant = {
+      locale: { language: "de" },
+      callWS: vi.fn(async () => {
+        throw null;
+      }) as unknown as HomeAssistant["callWS"],
+    };
+    const errCtrl = new WidgetDataController<{ ok: boolean }>(errHost, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => ({ unit: "slave_2" }),
+      getWatchKey: () => "",
+    });
+    errCtrl.setHass(errHass);
+    await vi.waitFor(() => expect(errCtrl.error).toBe("Unbekannter Fehler"));
+    // Cooldown path with identical primitive params avoids JSON.stringify too.
+    const cooldownSpy = vi.spyOn(JSON, "stringify");
+    errCtrl.setHass(errHass);
+    expect(cooldownSpy).not.toHaveBeenCalled();
+    cooldownSpy.mockRestore();
+  });
 });

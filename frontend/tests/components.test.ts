@@ -1,7 +1,14 @@
+import { render } from "lit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../src/components/airflow_slider.ts";
 import "../src/components/tooltip.ts";
+import {
+  renderCardSkeleton,
+  renderEmptyState,
+  renderErrorBox,
+  renderPostLoadErrorBanner,
+} from "../src/cards/chrome.ts";
 import type { MeltemAirflowSlider } from "../src/components/airflow_slider.ts";
 import type { MeltemTooltip } from "../src/components/tooltip.ts";
 
@@ -114,6 +121,63 @@ describe("<mv-tooltip>", () => {
     tip.text = "";
     await flush(tip);
     expect(tip.shadowRoot?.querySelector("button")).toBeNull();
+  });
+
+  it("dismisses a pinned tooltip on keyboard Tab / external blur and re-clamps on resize", async () => {
+    const tip = document.createElement("mv-tooltip") as MeltemTooltip;
+    tip.text = "Detailed explanation";
+    tip.label = "Info";
+    const externalBtn = document.createElement("button");
+    document.body.append(tip, externalBtn);
+    await flush(tip);
+
+    const btn = tip.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn");
+    const bubble = tip.shadowRoot?.querySelector<HTMLElement>("[role='tooltip']");
+    expect(btn).not.toBeNull();
+    expect(bubble).not.toBeNull();
+    if (!btn || !bubble) return;
+    const rectSpy = vi.spyOn(bubble, "getBoundingClientRect").mockReturnValue({
+      top: 100,
+      bottom: 140,
+      left: 100,
+      right: 260,
+      width: 160,
+      height: 40,
+      x: 100,
+      y: 100,
+      toJSON: () => ({}),
+    });
+
+    // Pin via click, then trigger window resize with overflow to verify dynamic reclamp.
+    btn.click();
+    await flush(tip);
+    expect(bubble.classList.contains("is-open")).toBe(true);
+    rectSpy.mockReturnValue({
+      top: 100,
+      bottom: 140,
+      left: window.innerWidth - 100,
+      right: window.innerWidth + 40,
+      width: 140,
+      height: 40,
+      x: window.innerWidth - 100,
+      y: 100,
+      toJSON: () => ({}),
+    });
+    window.dispatchEvent(new Event("resize"));
+    expect(bubble.style.getPropertyValue("--mv-tip-shift")).toBe("-48px");
+
+    // Keyboard Tab keydown closes pinned tooltip.
+    btn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    await flush(tip);
+    expect(bubble.classList.contains("is-open")).toBe(false);
+
+    // Focus moving via blur to an external element also closes a pinned tooltip.
+    btn.click();
+    await flush(tip);
+    expect(bubble.classList.contains("is-open")).toBe(true);
+    btn.dispatchEvent(new FocusEvent("blur", { relatedTarget: externalBtn }));
+    await flush(tip);
+    expect(bubble.classList.contains("is-open")).toBe(false);
   });
 });
 
@@ -234,5 +298,106 @@ describe("<mv-airflow-slider>", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("sanitizes input bounds, supports softMax === min, description, disabled guards, and cancelable commits", async () => {
+    const slider = document.createElement("mv-airflow-slider") as MeltemAirflowSlider;
+    slider.value = 30;
+    slider.min = Number.NaN;
+    slider.max = 0;
+    slider.step = -5;
+    slider.softMax = 0;
+    slider.description = "Limited by frost protection";
+    document.body.appendChild(slider);
+    await flush(slider);
+
+    const input = slider.shadowRoot?.querySelector<HTMLInputElement>("input.mv-range-input");
+    expect(input).not.toBeNull();
+    if (!input) return;
+    expect(input.getAttribute("min")).toBe("0");
+    expect(input.getAttribute("max")).toBe("100");
+    expect(input.getAttribute("step")).toBe("1");
+    expect(input.getAttribute("aria-describedby")).toBe("mv-slider-desc");
+    expect(slider.shadowRoot?.getElementById("mv-slider-desc")?.textContent).toBe(
+      "Limited by frost protection",
+    );
+    expect(
+      slider.shadowRoot?.querySelector(".mv-soft-limit-zone")?.getAttribute("style"),
+    ).toContain("0.00%");
+
+    // Rejected cancelable commit preserves authoritative `.value` and snaps input back.
+    const rejectListener = (ev: Event) => {
+      ev.preventDefault();
+    };
+    slider.addEventListener("airflow-commit", rejectListener);
+    input.value = "75";
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush(slider);
+    expect(slider.value).toBe(30);
+    expect(input.value).toBe("30");
+    slider.removeEventListener("airflow-commit", rejectListener);
+
+    // Inverted bounds (min > max) still guarantee hi > lo on the native input.
+    slider.min = 120;
+    slider.max = 100;
+    await flush(slider);
+    expect(input.getAttribute("min")).toBe("120");
+    expect(input.getAttribute("max")).toBe("121");
+
+    // Disabled slider ignores programmatic input/change events.
+    const commitSpy = vi.fn();
+    const previewSpy = vi.fn();
+    slider.addEventListener("airflow-commit", commitSpy);
+    slider.addEventListener("airflow-preview", previewSpy);
+    slider.disabled = true;
+    await flush(slider);
+    input.value = "121";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(previewSpy).not.toHaveBeenCalled();
+    expect(commitSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("shared card chrome templates", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("renders error box, post-load banner, empty state, and loading skeleton cleanly", () => {
+    const host = document.createElement("div");
+    const onRetry = vi.fn();
+
+    render(renderErrorBox("Gateway timeout", "Retry", onRetry), host);
+    expect(host.querySelector(".mv-error-box[role='alert']")?.textContent).toContain(
+      "Gateway timeout",
+    );
+    host.querySelector<HTMLButtonElement>(".mv-retry-btn")?.click();
+    expect(onRetry).toHaveBeenCalledOnce();
+
+    render(renderPostLoadErrorBanner(null, "Retry", onRetry), host);
+    expect(host.querySelector(".mv-error-box")).toBeNull();
+    render(renderPostLoadErrorBanner("Refresh failed", "Retry", onRetry), host);
+    expect(host.querySelector(".mv-error-box")?.textContent).toContain("Refresh failed");
+
+    render(renderEmptyState("No units configured"), host);
+    expect(host.querySelector(".mv-empty-state")?.textContent).toContain("No units configured");
+    expect(host.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:information-outline");
+
+    render(renderEmptyState("Custom icon", "mdi:fan-off"), host);
+    expect(host.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:fan-off");
+
+    render(renderCardSkeleton([16, 48], "Loading unit"), host);
+    const skel = host.querySelector(".mv-skeleton");
+    expect(skel?.getAttribute("aria-busy")).toBe("true");
+    expect(skel?.getAttribute("aria-label")).toBe("Loading unit");
+    const boxes = host.querySelectorAll(".mv-skel-box");
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]?.getAttribute("style")).toContain("width:45%");
+    expect(boxes[1]?.getAttribute("style")).toContain("height:48px");
+
+    render(renderCardSkeleton([24]), host);
+    expect(host.querySelector(".mv-skeleton")?.hasAttribute("aria-label")).toBe(false);
+    expect(host.querySelector(".mv-skel-box")?.getAttribute("style")).toBe("height:24px");
   });
 });

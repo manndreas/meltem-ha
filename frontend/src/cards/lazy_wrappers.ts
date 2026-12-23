@@ -8,6 +8,7 @@
  */
 
 import { defineElementOnce, registerCustomCard } from "../registry.ts";
+import { isGermanLang } from "../shared/format.ts";
 import type { CustomCardRegistration, HomeAssistant } from "../types.ts";
 import { CARD_METAS } from "./meta.ts";
 
@@ -100,6 +101,12 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
       if (spec.tagName === "meltem-room-card" && this._config?.layout === "compact") {
         return 3;
       }
+      if (
+        spec.tagName === "meltem-health-maintenance-card" &&
+        (this._config?.sections === "overview" || this._config?.sections === "diagnostics")
+      ) {
+        return 4;
+      }
       return spec.cardSize;
     }
 
@@ -141,29 +148,41 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
       } catch (err) {
         if (gen !== this._mountGen || !this.isConnected) return;
         this._retryAfterMs = Date.now() + _LAZY_RETRY_COOLDOWN_MS;
+        const lang =
+          (typeof this._config?.language === "string" ? this._config.language : undefined) ||
+          this._hass?.locale?.language ||
+          this._hass?.language ||
+          (typeof document !== "undefined" ? document.documentElement?.lang : undefined);
+        const de = isGermanLang(lang);
         const msg = err instanceof Error ? err.message : String(err);
         const cardWrap = document.createElement("ha-card");
         cardWrap.style.cssText =
           "display:block;padding:12px 14px;background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color);";
+        const styleEl = document.createElement("style");
+        styleEl.textContent =
+          ".mv-lazy-retry:hover{border-color:var(--primary-color,#03a9f4);background:color-mix(in srgb,var(--primary-color,#03a9f4) 7%,transparent);}.mv-lazy-retry:focus-visible{outline:2px solid var(--primary-color,#03a9f4);outline-offset:2px;}";
         const box = document.createElement("div");
         box.className = "mv-lazy-error";
         box.setAttribute("role", "alert");
         box.style.cssText =
           "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--error-color,#e53935) 10%,transparent);border:1px solid color-mix(in srgb,var(--error-color,#e53935) 40%,transparent);border-inline-start:3px solid var(--error-color,#e53935);color:var(--primary-text-color);font-size:13px;line-height:1.4;";
         const text = document.createElement("span");
-        text.textContent = `Failed to load ${spec.tagName}: ${msg}`;
+        text.style.cssText = "min-width:0;flex:1 1 160px;overflow-wrap:anywhere;";
+        text.textContent = de
+          ? `Laden von ${spec.tagName} fehlgeschlagen: ${msg}`
+          : `Failed to load ${spec.tagName}: ${msg}`;
         const retryBtn = document.createElement("button");
         retryBtn.type = "button";
         retryBtn.className = "mv-lazy-retry";
-        retryBtn.textContent = "Retry";
+        retryBtn.textContent = de ? "Erneut versuchen" : "Retry";
         retryBtn.style.cssText =
-          "padding:5px 10px;min-height:30px;border-radius:6px;border:1px solid var(--divider-color,rgba(127,127,127,0.36));background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color);font:inherit;font-size:12px;font-weight:600;cursor:pointer;";
+          "padding:5px 10px;min-height:30px;border-radius:6px;border:1px solid var(--divider-color,rgba(127,127,127,0.36));background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color);font:inherit;font-size:12px;font-weight:600;cursor:pointer;flex-shrink:0;";
         retryBtn.addEventListener("click", () => {
           this._retryAfterMs = 0;
           void this._mountInner(true);
         });
         box.append(text, retryBtn);
-        cardWrap.append(box);
+        cardWrap.append(styleEl, box);
         this.replaceChildren(cardWrap);
       } finally {
         if (gen === this._mountGen) {

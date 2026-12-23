@@ -6,15 +6,26 @@
  * here as they ship in Phases 2–5.
  */
 
+import { isGermanLang } from "../shared/format.ts";
 import type { CustomCardRegistration } from "../types.ts";
 
-function _isDocumentGerman(): boolean {
-  return (
-    typeof document !== "undefined" &&
-    String(document.documentElement?.lang || "")
-      .toLowerCase()
-      .startsWith("de")
-  );
+function _detectEditorLang(): string {
+  if (typeof document !== "undefined") {
+    const haEl = document.querySelector("home-assistant") as {
+      hass?: { locale?: { language?: string }; language?: string };
+    } | null;
+    const haLang = haEl?.hass?.locale?.language || haEl?.hass?.language;
+    if (haLang) return haLang;
+    if (document.documentElement?.lang) return document.documentElement.lang;
+  }
+  if (typeof navigator !== "undefined" && navigator.language) {
+    return navigator.language;
+  }
+  return "en";
+}
+
+function _isEditorGerman(): boolean {
+  return isGermanLang(_detectEditorLang());
 }
 
 function _localizedLabel(
@@ -22,7 +33,7 @@ function _localizedLabel(
   en: Readonly<Record<string, string>>,
   de: Readonly<Record<string, string>>,
 ): string {
-  const table = _isDocumentGerman() ? de : en;
+  const table = _isEditorGerman() ? de : en;
   return table[name] ?? name;
 }
 
@@ -50,6 +61,8 @@ export const CARD_METAS: readonly CardMeta[] = [
       type: "custom:meltem-room-card",
       layout: "full",
       show_header: true,
+      show_profile_badge: true,
+      show_kpis: true,
     }),
     configForm: () => ({
       schema: [
@@ -61,13 +74,14 @@ export const CARD_METAS: readonly CardMeta[] = [
             select: {
               mode: "dropdown",
               options: [
-                { value: "full", label: _isDocumentGerman() ? "Vollständig" : "Full" },
-                { value: "compact", label: _isDocumentGerman() ? "Kompakt" : "Compact" },
+                { value: "full", label: _isEditorGerman() ? "Vollständig" : "Full" },
+                { value: "compact", label: _isEditorGerman() ? "Kompakt" : "Compact" },
               ],
             },
           },
         },
         { name: "show_header", selector: { boolean: {} } },
+        { name: "show_profile_badge", selector: { boolean: {} } },
         { name: "show_kpis", selector: { boolean: {} } },
         { name: "navigation_path", selector: { text: {} } },
       ],
@@ -79,6 +93,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             entity: "Unit entity (optional)",
             layout: "Card layout",
             show_header: "Show card header",
+            show_profile_badge: "Show unit profile badge",
             show_kpis: "Show air-quality & thermal KPIs",
             navigation_path: "Detail view path (optional)",
           },
@@ -87,6 +102,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             entity: "Geräte-Entität (optional)",
             layout: "Karten-Layout",
             show_header: "Kartenkopf anzeigen",
+            show_profile_badge: "Geräteprofil-Badge anzeigen",
             show_kpis: "Luftqualitäts- & Temperaturwerte anzeigen",
             navigation_path: "Pfad zur Detailansicht (optional)",
           },
@@ -186,12 +202,14 @@ export const CARD_METAS: readonly CardMeta[] = [
     stubConfig: () => ({
       type: "custom:meltem-heat-recovery-card",
       show_header: true,
+      show_unit_badge: true,
     }),
     configForm: () => ({
       schema: [
         { name: "unit", selector: { text: {} } },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         { name: "show_header", selector: { boolean: {} } },
+        { name: "show_unit_badge", selector: { boolean: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
         _localizedLabel(
@@ -200,11 +218,13 @@ export const CARD_METAS: readonly CardMeta[] = [
             unit: "Unit key or name (optional)",
             entity: "Unit entity (optional)",
             show_header: "Show card header",
+            show_unit_badge: "Show unit badge",
           },
           {
             unit: "Geräte-Schlüssel oder Name (optional)",
             entity: "Geräte-Entität (optional)",
             show_header: "Kartenkopf anzeigen",
+            show_unit_badge: "Geräte-Badge anzeigen",
           },
         ),
     }),
@@ -226,6 +246,7 @@ export const CARD_METAS: readonly CardMeta[] = [
       default_metric: "airflow",
       default_range: "24h",
       show_header: true,
+      show_profile_badge: true,
     }),
     configForm: () => ({
       schema: [
@@ -235,8 +256,8 @@ export const CARD_METAS: readonly CardMeta[] = [
             select: {
               mode: "dropdown",
               options: [
-                { value: "room", label: _isDocumentGerman() ? "Einzelgerät" : "Single unit" },
-                { value: "house", label: _isDocumentGerman() ? "Gesamtes Haus" : "Whole house" },
+                { value: "room", label: _isEditorGerman() ? "Einzelgerät" : "Single unit" },
+                { value: "house", label: _isEditorGerman() ? "Gesamtes Haus" : "Whole house" },
               ],
             },
           },
@@ -249,14 +270,14 @@ export const CARD_METAS: readonly CardMeta[] = [
             select: {
               mode: "dropdown",
               options: [
-                { value: "airflow", label: _isDocumentGerman() ? "Luftstrom" : "Airflow" },
+                { value: "airflow", label: _isEditorGerman() ? "Luftstrom" : "Airflow" },
                 {
                   value: "temp",
-                  label: _isDocumentGerman() ? "WRG-Temperaturen" : "HRV Temperatures",
+                  label: _isEditorGerman() ? "WRG-Temperaturen" : "HRV Temperatures",
                 },
                 { value: "co2", label: "CO₂" },
-                { value: "humidity", label: _isDocumentGerman() ? "Feuchte" : "Humidity" },
-                { value: "hrv", label: _isDocumentGerman() ? "WRG-Effizienz" : "HRV Efficiency" },
+                { value: "humidity", label: _isEditorGerman() ? "Feuchte" : "Humidity" },
+                { value: "hrv", label: _isEditorGerman() ? "WRG-Effizienz" : "HRV Efficiency" },
               ],
             },
           },
@@ -267,14 +288,15 @@ export const CARD_METAS: readonly CardMeta[] = [
             select: {
               mode: "dropdown",
               options: [
-                { value: "6h", label: _isDocumentGerman() ? "6 Stunden" : "6 hours" },
-                { value: "24h", label: _isDocumentGerman() ? "24 Stunden" : "24 hours" },
-                { value: "7d", label: _isDocumentGerman() ? "7 Tage" : "7 days" },
+                { value: "6h", label: _isEditorGerman() ? "6 Stunden" : "6 hours" },
+                { value: "24h", label: _isEditorGerman() ? "24 Stunden" : "24 hours" },
+                { value: "7d", label: _isEditorGerman() ? "7 Tage" : "7 days" },
               ],
             },
           },
         },
         { name: "show_unit_selector", selector: { boolean: {} } },
+        { name: "show_profile_badge", selector: { boolean: {} } },
         { name: "show_header", selector: { boolean: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
@@ -287,6 +309,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             default_metric: "Default metric tab",
             default_range: "Default time range",
             show_unit_selector: "Show unit switcher in header",
+            show_profile_badge: "Show unit profile badge",
             show_header: "Show card header",
           },
           {
@@ -296,6 +319,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             default_metric: "Standard-Metrik",
             default_range: "Standard-Zeitraum",
             show_unit_selector: "Geräte-Auswahl im Kopf anzeigen",
+            show_profile_badge: "Geräteprofil-Badge anzeigen",
             show_header: "Kartenkopf anzeigen",
           },
         ),
@@ -316,12 +340,14 @@ export const CARD_METAS: readonly CardMeta[] = [
     stubConfig: () => ({
       type: "custom:meltem-unit-settings-card",
       show_header: true,
+      show_profile_badge: true,
     }),
     configForm: () => ({
       schema: [
         { name: "unit", selector: { text: {} } },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         { name: "show_header", selector: { boolean: {} } },
+        { name: "show_profile_badge", selector: { boolean: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
         _localizedLabel(
@@ -330,11 +356,13 @@ export const CARD_METAS: readonly CardMeta[] = [
             unit: "Unit key or name (optional)",
             entity: "Unit entity (optional)",
             show_header: "Show card header",
+            show_profile_badge: "Show unit profile badge",
           },
           {
             unit: "Geräte-Schlüssel oder Name (optional)",
             entity: "Geräte-Entität (optional)",
             show_header: "Kartenkopf anzeigen",
+            show_profile_badge: "Geräteprofil-Badge anzeigen",
           },
         ),
     }),
@@ -354,6 +382,7 @@ export const CARD_METAS: readonly CardMeta[] = [
     stubConfig: () => ({
       type: "custom:meltem-health-maintenance-card",
       show_header: true,
+      sections: "all",
     }),
     configForm: () => ({
       schema: [
@@ -364,14 +393,14 @@ export const CARD_METAS: readonly CardMeta[] = [
             select: {
               mode: "dropdown",
               options: [
-                { value: "all", label: _isDocumentGerman() ? "Alle Bereiche" : "All sections" },
+                { value: "all", label: _isEditorGerman() ? "Alle Bereiche" : "All sections" },
                 {
                   value: "overview",
-                  label: _isDocumentGerman() ? "Gateway & Filter" : "Gateway & Filters",
+                  label: _isEditorGerman() ? "Gateway & Filter" : "Gateway & Filters",
                 },
                 {
                   value: "diagnostics",
-                  label: _isDocumentGerman() ? "Geräte & Diagnose" : "Units & Diagnostics",
+                  label: _isEditorGerman() ? "Geräte & Diagnose" : "Units & Diagnostics",
                 },
               ],
             },
