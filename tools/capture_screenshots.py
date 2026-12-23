@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import fnmatch
 import io
 import json
 import math
@@ -14,13 +16,14 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
+from concurrent.futures import Future, ProcessPoolExecutor
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
+
+import aiohttp
 
 from custom_components.meltem_ventilation.const import (
     MODE_HUMIDITY_CONTROL_VALUE,
@@ -54,7 +57,11 @@ from tools._mock_model import word_swapped_float
 from tools.mock_gateway import RtuTcpMockGateway
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page  # pyright: ignore[reportMissingImports]
+    from playwright.async_api import (  # pyright: ignore[reportMissingImports]
+        Browser,
+        BrowserContext,
+        Page,
+    )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEMO_CONFIG_DIR = REPO_ROOT / "tools" / "demo_config"
@@ -79,42 +86,100 @@ VIEWPORT_MAINTENANCE = {"width": 1280, "height": 1400}
 VIEWPORT_DEVICE = {"width": 1200, "height": 2800}
 VIEWPORT_INTEGRATION = {"width": 1200, "height": 1800}
 VIEWPORT_DIALOG = {"width": 1000, "height": 740}
+MEASURE_HEIGHT = 2800
 BOTTOM_PADDING_PX = 24
+DEFAULT_WORKERS_PER_THEME = 3
+WEBP_LOSSLESS_QUALITY = 90
+WEBP_LOSSLESS_METHOD = 6
+
+ALL_SHOT_NAMES: tuple[str, ...] = (
+    "setup-connection",
+    "setup-profiles",
+    "dashboard-overview",
+    "dashboard-room",
+    "dashboard-cross-vent",
+    "dashboard-climate",
+    "dashboard-maintenance",
+    "integration-overview",
+    "device-unit",
+    "device-gateway",
+)
 
 
-def _http_json(
-    method: str,
-    path: str,
-    payload: dict[str, Any] | None = None,
-    *,
-    token: str | None = None,
-) -> Any:
-    url = f"{BASE_URL}{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            body = resp.read().decode("utf-8")
+@dataclass(slots=True)
+class _DemoClient:
+    """Persistent keep-alive HTTP and WebSocket client for the local demo HA instance."""
+
+    session: aiohttp.ClientSession
+    token: str | None = None
+    _ws: aiohttp.ClientWebSocketResponse | None = None
+    _ws_id: int = 0
+    _ws_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    async def close(self) -> None:
+        if self._ws is not None and not self._ws.closed:
+            await self._ws.close()
+        self._ws = None
+
+    async def http_json(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        token: str | None = None,
+    ) -> Any:
+        auth_token = token if token is not None else self.token
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if auth_token:
+            headers["Authorization"] = f"Bearer {auth_token}"
+        async with self.session.request(
+            method,
+            f"{BASE_URL}{path}",
+            json=payload,
+            headers=headers,
+        ) as resp:
+            body = await resp.text()
+            if resp.status >= 400:
+                raise RuntimeError(f"HTTP {resp.status} on {method} {path}: {body}")
             return json.loads(body) if body else {}
-    except urllib.error.HTTPError as err:
-        detail = err.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {err.code} on {method} {path}: {detail}") from err
 
+    async def post_form(self, path: str, form: dict[str, str]) -> Any:
+        async with self.session.post(f"{BASE_URL}{path}", data=form) as resp:
+            body = await resp.text()
+            if resp.status >= 400:
+                raise RuntimeError(f"HTTP {resp.status} on POST {path}: {body}")
+            return json.loads(body) if body else {}
 
-def _post_form(path: str, form: dict[str, str]) -> Any:
-    url = f"{BASE_URL}{path}"
-    data = urllib.parse.urlencode(form).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    async def ws_command(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Send an authenticated WebSocket command over a reused connection."""
+        async with self._ws_lock:
+            if self._ws is None or self._ws.closed:
+                if not self.token:
+                    raise RuntimeError("WS command requires an authenticated access token")
+                ws_url = BASE_URL.replace("http://", "ws://") + "/api/websocket"
+                ws = await self.session.ws_connect(ws_url)
+                hello = await ws.receive_json()
+                if hello.get("type") != "auth_required":
+                    await ws.close()
+                    raise RuntimeError(f"Unexpected WS hello: {hello}")
+                await ws.send_json({"type": "auth", "access_token": self.token})
+                auth_res = await ws.receive_json()
+                if auth_res.get("type") != "auth_ok":
+                    await ws.close()
+                    raise RuntimeError(f"WS auth failed: {auth_res}")
+                self._ws = ws
+                self._ws_id = 0
+
+            self._ws_id += 1
+            msg_id = self._ws_id
+            await self._ws.send_json({"id": msg_id, **payload})
+            while True:
+                msg: dict[str, Any] = await self._ws.receive_json()
+                if msg.get("id") == msg_id:
+                    if not msg.get("success"):
+                        raise RuntimeError(f"WS command failed: {msg}")
+                    return msg
 
 
 def _build_demo_register_map() -> dict[str, Any]:
@@ -277,25 +342,25 @@ def _prepare_demo_dir() -> None:
     link_path.symlink_to(REPO_ROOT / "custom_components" / "meltem_ventilation")
 
 
-def _wait_for_ha(timeout_s: float = 90.0) -> None:
+async def _wait_for_ha(client: _DemoClient, timeout_s: float = 90.0) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         try:
-            _http_json("GET", "/api/onboarding")
+            await client.http_json("GET", "/api/onboarding", token="")
             return
-        except urllib.error.URLError as err:
-            if isinstance(err.reason, PermissionError):
-                raise err.reason from err
-            time.sleep(0.5)
+        except aiohttp.ClientConnectorError as err:
+            if isinstance(err.os_error, PermissionError):
+                raise err.os_error from err
+            await asyncio.sleep(0.15)
         except PermissionError:
             raise
-        except OSError, json.JSONDecodeError, ValueError:
-            time.sleep(0.5)
+        except OSError, aiohttp.ClientError, json.JSONDecodeError, ValueError, RuntimeError:
+            await asyncio.sleep(0.15)
     raise TimeoutError("Home Assistant did not become ready in time")
 
 
-def _complete_onboarding() -> dict[str, Any]:
-    user_resp = _http_json(
+async def _complete_onboarding(client: _DemoClient) -> dict[str, Any]:
+    user_resp = await client.http_json(
         "POST",
         "/api/onboarding/users",
         {
@@ -305,8 +370,9 @@ def _complete_onboarding() -> dict[str, Any]:
             "password": "demo-password-123",
             "language": "en",
         },
+        token="",
     )
-    tokens = _post_form(
+    tokens = await client.post_form(
         "/auth/token",
         {
             "grant_type": "authorization_code",
@@ -314,37 +380,76 @@ def _complete_onboarding() -> dict[str, Any]:
             "client_id": CLIENT_ID,
         },
     )
-    access_token = tokens["access_token"]
-    _http_json("POST", "/api/onboarding/core_config", {}, token=access_token)
-    _http_json("POST", "/api/onboarding/analytics", {}, token=access_token)
-    _http_json(
+    client.token = str(tokens["access_token"])
+    await client.http_json("POST", "/api/onboarding/core_config", {})
+    await client.http_json("POST", "/api/onboarding/analytics", {})
+    await client.http_json(
         "POST",
         "/api/onboarding/integration",
         {"client_id": CLIENT_ID, "redirect_uri": CLIENT_ID},
-        token=access_token,
     )
+    # Promote migrated YAML http.server_port from pending -> stable so HA's
+    # <dialog-http-pending-config> overlay never blocks Playwright interactions.
+    try:
+        await client.ws_command({"type": "http/config/promote"})
+    except RuntimeError:
+        pass
     return dict(tokens)
 
 
-def _wait_for_populated_entities(
-    token: str, required_suffixes: tuple[str, ...], timeout_s: float = 45.0
+async def _create_meltem_entry_via_rest(client: _DemoClient) -> None:
+    """Create the demo Meltem Modbus config entry via REST when setup wizard shots are skipped."""
+    flow = await client.http_json(
+        "POST",
+        "/api/config/config_entries/flow",
+        {"handler": "meltem_ventilation"},
+    )
+    step2 = await client.http_json(
+        "POST",
+        f"/api/config/config_entries/flow/{flow['flow_id']}",
+        {
+            "connection_type": "rtu_over_tcp",
+            "host": MOCK_GATEWAY_HOST,
+            "network_port": MOCK_GATEWAY_PORT,
+        },
+    )
+    defaults: dict[str, Any] = {}
+    for field_spec in step2.get("data_schema") or []:
+        if isinstance(field_spec, dict) and "name" in field_spec and "default" in field_spec:
+            defaults[str(field_spec["name"])] = field_spec["default"]
+    await client.http_json(
+        "POST",
+        f"/api/config/config_entries/flow/{flow['flow_id']}",
+        defaults,
+    )
+
+
+async def _wait_for_populated_entities(
+    client: _DemoClient,
+    required_counts: tuple[tuple[str, int], ...],
+    timeout_s: float = 45.0,
 ) -> list[dict[str, Any]]:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        states = _http_json("GET", "/api/states", token=token)
+        states: list[dict[str, Any]] = await client.http_json("GET", "/api/states")
         populated = [
             s
             for s in states
             if s["state"] not in (None, "", "unknown", "unavailable") and "meltem" in s["entity_id"]
         ]
         eids = [s["entity_id"] for s in populated]
-        if all(any(eid.endswith(suffix) for eid in eids) for suffix in required_suffixes):
+        if all(
+            sum(1 for eid in eids if eid.endswith(suffix)) >= min_count
+            for suffix, min_count in required_counts
+        ):
             return states
-        time.sleep(0.5)
-    raise TimeoutError(f"Timed out waiting for populated Meltem entities: {required_suffixes}")
+        await asyncio.sleep(0.15)
+    raise TimeoutError(f"Timed out waiting for populated Meltem entities: {required_counts}")
 
 
-def _inject_auth(page: Page, tokens: dict[str, Any], *, dark: bool = False) -> None:
+async def _inject_auth(
+    context: BrowserContext, tokens: dict[str, Any], *, dark: bool = False
+) -> None:
     hass_tokens = json.dumps(
         {
             "hassUrl": BASE_URL,
@@ -356,7 +461,7 @@ def _inject_auth(page: Page, tokens: dict[str, Any], *, dark: bool = False) -> N
         }
     )
     selected_theme = json.dumps({"dark": dark})
-    page.add_init_script(
+    await context.add_init_script(
         f"""
         localStorage.setItem('hassTokens', {json.dumps(hass_tokens)});
         localStorage.setItem('selectedTheme', {json.dumps(selected_theme)});
@@ -365,190 +470,319 @@ def _inject_auth(page: Page, tokens: dict[str, Any], *, dark: bool = False) -> N
     )
 
 
-def _dismiss_http_confirm_if_present(page: Page) -> None:
+async def _dismiss_http_confirm_if_present(page: Page) -> None:
     confirm_btn = page.get_by_role("button", name="Confirm", exact=True)
     try:
-        confirm_btn.wait_for(timeout=3000)
-        confirm_btn.click()
-        page.wait_for_timeout(500)
+        if await confirm_btn.count() > 0 and await confirm_btn.first.is_visible():
+            await confirm_btn.first.click()
+            await page.wait_for_timeout(150)
     except Exception:
         pass
 
 
-def _settle_ui(page: Page, extra_ms: int = 1200) -> None:
-    page.wait_for_load_state("networkidle")
-    page.wait_for_timeout(extra_ms)
+_VIEW_READY_JS = """({ scopeTags, requiredTags, requiredText }) => {
+    function findFirst(root, tags) {
+        const queue = [root];
+        while (queue.length) {
+            const node = queue.shift();
+            if (!node) continue;
+            if (node.nodeType === 1) {
+                const tag = node.tagName.toLowerCase();
+                if (tags.includes(tag)) {
+                    const r = node.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0) return node;
+                }
+                if (node.shadowRoot) queue.push(node.shadowRoot);
+            }
+            const children = node.children || [];
+            for (const child of children) queue.push(child);
+        }
+        return null;
+    }
+
+    const scope = findFirst(document, scopeTags);
+    if (!scope) return false;
+
+    const foundRequired = new Set();
+    let textMatched = !requiredText;
+    let busy = false;
+    const busyTags = new Set(['ha-circular-progress', 'ha-spinner', 'mwc-circular-progress']);
+    const skelClasses = ['mv-skeleton', 'mc-skel-stage'];
+
+    function walk(node) {
+        if (!node || busy) return;
+        if (node.nodeType === 1) {
+            const style = window.getComputedStyle(node);
+            if (style.display === 'none' || style.visibility === 'hidden') return;
+            const tag = node.tagName.toLowerCase();
+            const r = node.getBoundingClientRect();
+            const visible = r.width > 0 && r.height > 0;
+
+            if (visible && tag.startsWith('meltem-') && tag.endsWith('-card')) {
+                const impl = node.querySelector(`${tag}-impl`);
+                if (!node.shadowRoot && !(impl && impl.shadowRoot)) {
+                    busy = true;
+                    return;
+                }
+            }
+            if (visible && requiredTags.includes(tag)) {
+                foundRequired.add(tag);
+            }
+            if (visible && node.getAttribute('aria-busy') === 'true') {
+                busy = true;
+                return;
+            }
+            if (visible && busyTags.has(tag)) {
+                busy = true;
+                return;
+            }
+            if (visible && skelClasses.some((cls) => node.classList.contains(cls))) {
+                busy = true;
+                return;
+            }
+            if (!textMatched && requiredText && node.textContent && node.textContent.includes(requiredText)) {
+                textMatched = true;
+            }
+            if (node.shadowRoot) walk(node.shadowRoot);
+        }
+        const children = node.children || [];
+        for (const child of children) walk(child);
+    }
+
+    walk(scope);
+    if (busy || !textMatched) return false;
+    return requiredTags.every((t) => foundRequired.has(t));
+}"""
 
 
-def _open_setup_flow_and_capture(page: Page, *, mode: str, submit_final: bool) -> None:
+async def _wait_for_paint(page: Page) -> None:
+    await page.evaluate(
+        "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+    )
+
+
+async def _wait_for_view_ready(
+    page: Page,
+    *,
+    scope_tags: tuple[str, ...] = ("hui-sections-view", "hui-view"),
+    required_tags: tuple[str, ...] = (),
+    required_text: str | None = None,
+    timeout_ms: int = 25000,
+) -> None:
+    """Wait deterministically until shadow-DOM cards, charts, logbook, and fonts finish rendering."""
+    await page.wait_for_function(
+        _VIEW_READY_JS,
+        arg={
+            "scopeTags": list(scope_tags),
+            "requiredTags": list(required_tags),
+            "requiredText": required_text,
+        },
+        timeout=timeout_ms,
+    )
+    await page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
+    await _wait_for_paint(page)
+
+
+async def _open_setup_flow_and_capture(
+    context: BrowserContext,
+    *,
+    mode: str,
+    selected: set[str],
+    submit_final: bool,
+    scan_lock: asyncio.Lock,
+    non_submit_done: asyncio.Event | None,
+    submit_png: Any,
+) -> None:
     """Open the Meltem Modbus config flow, capture Step 1 & Step 2, and optionally finish setup."""
-    page.set_viewport_size(VIEWPORT_DIALOG)
-    page.goto(f"{BASE_URL}/config/integrations/dashboard")
-    page.locator("ha-config-integrations-dashboard").first.wait_for(timeout=20000)
-    _dismiss_http_confirm_if_present(page)
-    _settle_ui(page, 1200)
-
-    # Open Add Integration dialog and select Meltem Modbus
-    page.get_by_role("button", name="Add integration").first.click()
-    page.wait_for_timeout(600)
-    search_input = page.locator("input[placeholder*='Search'], ha-textfield input").first
-    search_input.wait_for(timeout=15000)
-    search_input.fill("Meltem Modbus")
-    page.wait_for_timeout(600)
-    page.get_by_text("Meltem Modbus").first.click()
-
-    # Wait for Step 1 (connection form)
-    page.get_by_text("Connection type").first.wait_for(timeout=20000)
-    _settle_ui(page, 900)
-    page.screenshot(path=str(OUTPUT_DIR / f"setup-connection-{mode}.png"))
-
-    # Switch Connection type to RTU over TCP and enter mock gateway endpoint
-    page.locator("ha-select").first.click()
-    page.wait_for_timeout(400)
-    rtu_option = page.locator(
-        "ha-dropdown-item, ha-list-item, mwc-list-item, md-select-option, "
-        "[role='menuitem'], [role='option']"
-    ).filter(has_text="RTU over TCP")
-    rtu_option.first.click()
-    page.wait_for_timeout(500)
-
-    host_field = page.locator("input[name='host']").or_(
-        page.get_by_label("TCP endpoint hostname or IP address")
-    )
-    host_field.first.wait_for(timeout=15000)
-    host_field.first.fill(MOCK_GATEWAY_HOST)
-
-    port_field = page.locator("input[type='number']")
-    port_field.first.wait_for(timeout=15000)
-    port_field.first.fill(str(MOCK_GATEWAY_PORT))
-    page.wait_for_timeout(200)
-
-    page.get_by_role("button", name="Submit").first.click()
-
-    # Wait for Step 2 (Detected Meltem M-WRG units & profile assignment)
-    page.get_by_text("Detected Meltem M-WRG units").first.wait_for(timeout=25000)
-    _settle_ui(page, 1000)
-    page.screenshot(path=str(OUTPUT_DIR / f"setup-profiles-{mode}.png"))
-
-    if submit_final:
-        page.get_by_role("button", name="Submit").first.click()
-        page.get_by_role("button", name="Finish").first.wait_for(timeout=25000)
-        page.get_by_role("button", name="Finish").first.click()
-        _settle_ui(page, 1200)
-    else:
-        close_btn = page.get_by_role("button", name="Close").or_(
-            page.locator("ha-dialog-header ha-icon-button").first
+    page = await context.new_page()
+    await page.clock.set_fixed_time(DEMO_FIXED_NOW)
+    try:
+        await page.set_viewport_size(VIEWPORT_DIALOG)
+        await page.goto(f"{BASE_URL}/config/integrations/dashboard", wait_until="domcontentloaded")
+        await _wait_for_view_ready(
+            page,
+            scope_tags=("ha-config-integrations-dashboard",),
         )
-        close_btn.first.click()
-        page.wait_for_timeout(500)
+        await _dismiss_http_confirm_if_present(page)
+
+        # Open Add Integration dialog and select Meltem Modbus
+        await page.get_by_role("button", name="Add integration").first.click()
+        search_input = page.locator("input[placeholder*='Search'], ha-textfield input").first
+        await search_input.wait_for(timeout=15000)
+        await search_input.fill("Meltem Modbus")
+        meltem_item = page.get_by_text("Meltem Modbus").first
+        await meltem_item.wait_for(timeout=15000)
+        await meltem_item.click()
+
+        # Wait for Step 1 (connection form)
+        await page.get_by_text("Connection type").first.wait_for(timeout=20000)
+        await _wait_for_paint(page)
+        await page.wait_for_timeout(120)
+        if "setup-connection" in selected:
+            out_step1 = OUTPUT_DIR / f"setup-connection-{mode}.webp"
+            png_bytes = await page.screenshot(animations="disabled")
+            submit_png(png_bytes, out_step1)
+
+        # Switch Connection type to RTU over TCP and enter mock gateway endpoint
+        await page.locator("ha-select").first.click()
+        rtu_option = page.locator(
+            "ha-dropdown-item, ha-list-item, mwc-list-item, md-select-option, "
+            "[role='menuitem'], [role='option']"
+        ).filter(has_text="RTU over TCP")
+        await rtu_option.first.wait_for(timeout=10000)
+        await rtu_option.first.click()
+
+        host_field = page.locator("input[name='host']").or_(
+            page.get_by_label("TCP endpoint hostname or IP address")
+        )
+        await host_field.first.wait_for(timeout=15000)
+        await host_field.first.fill(MOCK_GATEWAY_HOST)
+
+        port_field = page.locator("input[type='number']")
+        await port_field.first.wait_for(timeout=15000)
+        await port_field.first.fill(str(MOCK_GATEWAY_PORT))
+
+        # Both themes load Step 1 & fill the form in parallel, then serialize Step 1 Submit ->
+        # Step 2 because HA's `async_set_unique_id(..., raise_on_progress=True)` aborts a
+        # second concurrent flow for the same gateway endpoint with `already_in_progress`.
+        if submit_final and non_submit_done is not None:
+            await non_submit_done.wait()
+
+        async with scan_lock:
+            await page.get_by_role("button", name="Submit").first.click()
+            # Wait for Step 2 (Detected Meltem M-WRG units & profile assignment)
+            await page.get_by_text("Detected Meltem M-WRG units").first.wait_for(timeout=25000)
+        await _wait_for_paint(page)
+        await page.wait_for_timeout(120)
+        if "setup-profiles" in selected:
+            out_step2 = OUTPUT_DIR / f"setup-profiles-{mode}.webp"
+            png_bytes = await page.screenshot(animations="disabled")
+            submit_png(png_bytes, out_step2)
+
+        if submit_final:
+            await page.get_by_role("button", name="Submit").first.click()
+            await page.get_by_role("button", name="Finish").first.wait_for(timeout=25000)
+            await page.get_by_role("button", name="Finish").first.click()
+        else:
+            close_btn = page.get_by_role("button", name="Close").or_(
+                page.locator("ha-dialog-header ha-icon-button").first
+            )
+            await close_btn.first.click()
+            await page.wait_for_timeout(150)
+            if non_submit_done is not None:
+                non_submit_done.set()
+    finally:
+        if not submit_final and non_submit_done is not None:
+            non_submit_done.set()
+        await page.close()
 
 
-def _configure_demo_devices_and_dashboard(page: Page, token: str) -> dict[str, Any]:
-    """Rename units, assign areas, create demo automation, and save the Lovelace dashboard."""
-    page.goto(f"{BASE_URL}/config/integrations/integration/meltem_ventilation")
-    page.locator("ha-config-integration-page").first.wait_for(timeout=20000)
-    _settle_ui(page, 1000)
+async def _configure_demo_devices_and_dashboard(client: _DemoClient) -> dict[str, Any]:
+    """Rename units, assign areas, apply balanced airflow, and create demo automations via API."""
+    areas_res = await client.ws_command({"type": "config/area_registry/list"})
+    areas: list[dict[str, Any]] = areas_res.get("result") or []
 
-    metadata: dict[str, Any] = page.evaluate(
-        """async () => {
-            const ha = document.querySelector('home-assistant');
-            const areas = await ha.hass.callWS({ type: 'config/area_registry/list' });
-            const ensureArea = async (name, icon) => {
-                let area = areas.find(a => a.name === name);
-                if (!area) {
-                    area = await ha.hass.callWS({
-                        type: 'config/area_registry/create',
-                        name,
-                        icon,
-                    });
+    async def _ensure_area(name: str, icon: str) -> str:
+        existing = next((a for a in areas if a.get("name") == name), None)
+        if existing is not None:
+            return str(existing["area_id"])
+        created = await client.ws_command(
+            {"type": "config/area_registry/create", "name": name, "icon": icon}
+        )
+        area_obj: dict[str, Any] = created["result"]
+        areas.append(area_obj)
+        return str(area_obj["area_id"])
+
+    area_ids = {
+        "living": await _ensure_area("Living Room", "mdi:sofa"),
+        "bedroom": await _ensure_area("Bedroom", "mdi:bed-king"),
+        "bathroom": await _ensure_area("Bathroom", "mdi:shower"),
+        "utility": await _ensure_area("Utility Room", "mdi:home-automation"),
+    }
+
+    devices_res = await client.ws_command({"type": "config/device_registry/list"})
+    meltem_devices = [
+        d for d in (devices_res.get("result") or []) if d.get("manufacturer") == "Meltem"
+    ]
+
+    gateway_id: str | None = None
+    unit_by_slave: dict[str, str] = {}
+    for dev in meltem_devices:
+        name = str(dev.get("name") or "")
+        dev_id = str(dev["id"])
+        if "Gateway" in name:
+            gateway_id = dev_id
+            await client.ws_command(
+                {
+                    "type": "config/device_registry/update",
+                    "device_id": dev_id,
+                    "area_id": area_ids["utility"],
                 }
-                return area.area_id;
-            };
-
-            const areaIds = {
-                living: await ensureArea('Living Room', 'mdi:sofa'),
-                bedroom: await ensureArea('Bedroom', 'mdi:bed-king'),
-                bathroom: await ensureArea('Bathroom', 'mdi:shower'),
-                utility: await ensureArea('Utility Room', 'mdi:home-automation'),
-            };
-
-            const devices = await ha.hass.callWS({ type: 'config/device_registry/list' });
-            const meltemDevices = devices.filter(d => d.manufacturer === 'Meltem');
-
-            let gatewayId = null;
-            const unitBySlave = {};
-            for (const d of meltemDevices) {
-                const name = d.name || '';
-                if (name.includes('Gateway')) {
-                    gatewayId = d.id;
-                    await ha.hass.callWS({
-                        type: 'config/device_registry/update',
-                        device_id: d.id,
-                        area_id: areaIds.utility,
-                    });
-                } else if (name.includes('R00A002')) {
-                    unitBySlave['2'] = d.id;
-                    await ha.hass.callWS({
-                        type: 'config/device_registry/update',
-                        device_id: d.id,
-                        name_by_user: 'Living Room',
-                        area_id: areaIds.living,
-                    });
-                } else if (name.includes('R00A003')) {
-                    unitBySlave['3'] = d.id;
-                    await ha.hass.callWS({
-                        type: 'config/device_registry/update',
-                        device_id: d.id,
-                        name_by_user: 'Bedroom',
-                        area_id: areaIds.bedroom,
-                    });
-                } else if (name.includes('R00A004')) {
-                    unitBySlave['4'] = d.id;
-                    await ha.hass.callWS({
-                        type: 'config/device_registry/update',
-                        device_id: d.id,
-                        name_by_user: 'Bathroom',
-                        area_id: areaIds.bathroom,
-                    });
+            )
+        elif "R00A002" in name:
+            unit_by_slave["2"] = dev_id
+            await client.ws_command(
+                {
+                    "type": "config/device_registry/update",
+                    "device_id": dev_id,
+                    "name_by_user": "Living Room",
+                    "area_id": area_ids["living"],
                 }
-            }
+            )
+        elif "R00A003" in name:
+            unit_by_slave["3"] = dev_id
+            await client.ws_command(
+                {
+                    "type": "config/device_registry/update",
+                    "device_id": dev_id,
+                    "name_by_user": "Bedroom",
+                    "area_id": area_ids["bedroom"],
+                }
+            )
+        elif "R00A004" in name:
+            unit_by_slave["4"] = dev_id
+            await client.ws_command(
+                {
+                    "type": "config/device_registry/update",
+                    "device_id": dev_id,
+                    "name_by_user": "Bathroom",
+                    "area_id": area_ids["bathroom"],
+                }
+            )
 
-            const entities = await ha.hass.callWS({ type: 'config/entity_registry/list' });
-            const byDevice = {};
-            for (const e of entities) {
-                if (!e.device_id || e.disabled_by) continue;
-                if (!byDevice[e.device_id]) byDevice[e.device_id] = {};
-                const tk = e.translation_key || e.entity_id;
-                byDevice[e.device_id][tk] = e.entity_id;
-            }
+    entities_res = await client.ws_command({"type": "config/entity_registry/list"})
+    by_device: dict[str, dict[str, str]] = {}
+    for ent in entities_res.get("result") or []:
+        ent_dev_id = ent.get("device_id")
+        if not ent_dev_id or ent.get("disabled_by"):
+            continue
+        dev_map = by_device.setdefault(str(ent_dev_id), {})
+        tk = str(ent.get("translation_key") or ent["entity_id"])
+        dev_map[tk] = str(ent["entity_id"])
 
-            const house = await ha.hass.callWS({
-                type: 'meltem_ventilation/house_overview',
-                language: 'en',
-            });
-            const livingUnit = (house.units || []).find(u => u.slave === 2) || null;
-            return {
-                gatewayId,
-                unitBySlave,
-                byDevice,
-                livingPath: livingUnit ? livingUnit.navigation_path : null,
-            };
-        }"""
+    house_res = await client.ws_command(
+        {"type": "meltem_ventilation/house_overview", "language": "en"}
     )
+    house_units: list[dict[str, Any]] = (house_res.get("result") or {}).get("units") or []
+    living_unit = next((u for u in house_units if u.get("slave") == 2), None)
+    metadata: dict[str, Any] = {
+        "gatewayId": gateway_id,
+        "unitBySlave": unit_by_slave,
+        "byDevice": by_device,
+        "livingPath": living_unit.get("navigation_path") if living_unit else None,
+    }
 
-    living_id = metadata["unitBySlave"]["2"]
-    bedroom_id = metadata["unitBySlave"]["3"]
-    bathroom_id = metadata["unitBySlave"]["4"]
-    gateway_id = metadata["gatewayId"]
-
-    living_entities = metadata["byDevice"][living_id]
+    living_id = unit_by_slave["2"]
+    bedroom_id = unit_by_slave["3"]
+    bathroom_id = unit_by_slave["4"]
+    living_entities = by_device[living_id]
 
     # Enable "Link supply and extract air" on Living Room & apply a balanced command
     # so the device Activity card and Maintenance recent-writes section show crisp events.
     link_switch = living_entities["link_airflow"]
-    _http_json("POST", "/api/services/switch/turn_on", {"entity_id": link_switch}, token=token)
-    time.sleep(0.6)
-    _http_json(
+    await client.http_json("POST", "/api/services/switch/turn_on", {"entity_id": link_switch})
+    await asyncio.sleep(0.25)
+    await client.http_json(
         "POST",
         "/api/services/meltem_ventilation/set_airflow",
         {
@@ -556,74 +790,65 @@ def _configure_demo_devices_and_dashboard(page: Page, token: str) -> dict[str, A
             "supply_airflow": 40,
             "extract_airflow": 40,
         },
-        token=token,
     )
-    # Wait for Modbus readback confirmation so overview-light captures the settled steady state.
+
+    # Create demo automations while waiting for Modbus readback confirmation.
+    await asyncio.gather(
+        client.http_json(
+            "POST",
+            "/api/config/automation/config/meltem_demo_filter_reminder",
+            {
+                "alias": "Ventilation: Filter change reminder",
+                "description": "Notify when a Meltem unit reports that a filter change is due.",
+                "triggers": [
+                    {
+                        "trigger": "meltem_ventilation.filter_change_due",
+                        "target": {"device_id": [living_id, bedroom_id, bathroom_id]},
+                    }
+                ],
+                "conditions": [],
+                "actions": [
+                    {
+                        "action": "persistent_notification.create",
+                        "data": {
+                            "title": "Meltem Ventilation · Filter Change Due",
+                            "message": "Replace the G4/F7 filters on the reported Meltem unit.",
+                        },
+                    }
+                ],
+                "mode": "single",
+            },
+        ),
+        client.http_json(
+            "POST",
+            "/api/config/automation/config/meltem_demo_night_setback",
+            {
+                "alias": "Ventilation: Quiet night airflow (25 m³/h)",
+                "description": "Reduce all Meltem units to quiet balanced airflow at 22:30.",
+                "triggers": [{"trigger": "time", "at": "22:30:00"}],
+                "conditions": [],
+                "actions": [
+                    {
+                        "action": "meltem_ventilation.set_airflow",
+                        "target": {"device_id": gateway_id},
+                        "data": {"supply_airflow": 25, "extract_airflow": 25},
+                    }
+                ],
+                "mode": "single",
+            },
+        ),
+    )
+
+    # Wait for Modbus readback confirmation so overview captures the settled steady state.
     confirm_deadline = time.monotonic() + 20.0
     while time.monotonic() < confirm_deadline:
-        pending = page.evaluate(
-            """async () => {
-                const ha = document.querySelector('home-assistant');
-                if (!ha || !ha.hass) return 1;
-                const house = await ha.hass.callWS({
-                    type: 'meltem_ventilation/house_overview',
-                    language: 'en',
-                });
-                return Number(house.pending_unit_count || 0);
-            }"""
+        res = await client.ws_command(
+            {"type": "meltem_ventilation/house_overview", "language": "en"}
         )
+        pending = int((res.get("result") or {}).get("pending_unit_count") or 0)
         if pending == 0:
             break
-        time.sleep(0.5)
-
-    # Create a demo Filter change reminder automation linked to the units
-    _http_json(
-        "POST",
-        "/api/config/automation/config/meltem_demo_filter_reminder",
-        {
-            "alias": "Ventilation: Filter change reminder",
-            "description": "Notify when a Meltem unit reports that a filter change is due.",
-            "triggers": [
-                {
-                    "trigger": "meltem_ventilation.filter_change_due",
-                    "target": {"device_id": [living_id, bedroom_id, bathroom_id]},
-                }
-            ],
-            "conditions": [],
-            "actions": [
-                {
-                    "action": "persistent_notification.create",
-                    "data": {
-                        "title": "Meltem Ventilation · Filter Change Due",
-                        "message": "Replace the G4/F7 filters on the reported Meltem unit.",
-                    },
-                }
-            ],
-            "mode": "single",
-        },
-        token=token,
-    )
-
-    # Create a demo whole-house night setback automation linked to the gateway device
-    _http_json(
-        "POST",
-        "/api/config/automation/config/meltem_demo_night_setback",
-        {
-            "alias": "Ventilation: Quiet night airflow (25 m³/h)",
-            "description": "Reduce all Meltem units to quiet balanced airflow at 22:30.",
-            "triggers": [{"trigger": "time", "at": "22:30:00"}],
-            "conditions": [],
-            "actions": [
-                {
-                    "action": "meltem_ventilation.set_airflow",
-                    "target": {"device_id": gateway_id},
-                    "data": {"supply_airflow": 25, "extract_airflow": 25},
-                }
-            ],
-            "mode": "single",
-        },
-        token=token,
-    )
+        await asyncio.sleep(0.15)
 
     return metadata
 
@@ -788,43 +1013,43 @@ def _seed_recorder_history(
                 break
         finally:
             conn.close()
-        time.sleep(0.5)
+        time.sleep(0.15)
     print(f"Seeded 24h Recorder history for {seeded}/{len(curves)} entities.")
 
 
-def _fit_viewport_to_selectors(
-    page: Page,
-    width: int,
-    selectors: tuple[str, ...],
-    *,
-    padding: int = BOTTOM_PADDING_PX,
-    min_height: int = 400,
-    max_height: int = 3600,
-    label: str = "",
-) -> int:
-    """Resize viewport height tightly to the lowest visible card matching ``selectors``."""
+async def _measure_selectors_bottom(page: Page, selectors: tuple[str, ...]) -> float:
+    """Measure the lowest visible bounding box across ``selectors``."""
     max_bottom = 0.0
     for selector in selectors:
         loc = page.locator(selector)
-        for idx in range(loc.count()):
-            box = loc.nth(idx).bounding_box()
+        count = await loc.count()
+        for idx in range(count):
+            box = await loc.nth(idx).bounding_box()
             if box is not None and box["width"] > 0 and box["height"] > 0:
-                max_bottom = max(max_bottom, box["y"] + box["height"])
-    target_h = (
-        max(min_height, min(max_height, math.ceil(max_bottom) + padding))
-        if max_bottom > 0
-        else min_height
-    )
-    page.set_viewport_size({"width": width, "height": target_h})
-    page.wait_for_timeout(200)
-    if label:
-        print(f"  {label}: {width}x{target_h} (content bottom={max_bottom:.0f}px)")
-    return target_h
+                max_bottom = max(max_bottom, float(box["y"] + box["height"]))
+    return max_bottom
 
 
-def _fit_viewport_to_shadow_content(
+async def _wait_for_stable_selectors_bottom(
     page: Page,
-    width: int,
+    selectors: tuple[str, ...],
+    *,
+    interval_ms: int = 80,
+    max_checks: int = 8,
+) -> float:
+    """Poll bottom coordinate until two consecutive measurements agree within 2 px."""
+    prev = await _measure_selectors_bottom(page, selectors)
+    for _ in range(max_checks):
+        await page.wait_for_timeout(interval_ms)
+        cur = await _measure_selectors_bottom(page, selectors)
+        if abs(cur - prev) <= 2.0 and cur > 0:
+            return cur
+        prev = cur
+    return prev
+
+
+async def _measure_shadow_content_height(
+    page: Page,
     host_tag: str,
     item_selectors: tuple[str, ...],
     *,
@@ -832,15 +1057,9 @@ def _fit_viewport_to_shadow_content(
     padding: int = BOTTOM_PADDING_PX,
     min_height: int = 400,
     max_height: int = 3600,
-    label: str = "",
-) -> int:
-    """Resize viewport height tightly to cards inside a Home Assistant shadow-DOM page.
-
-    When ``stop_before_headers`` is given, cards whose header starts with any of those
-    titles are excluded and the viewport stops cleanly in the vertical gap above them so
-    every shown card keeps its complete bottom border without peeking into the next card.
-    """
-    result: dict[str, Any] = page.evaluate(
+) -> tuple[int, float, int, int]:
+    """Measure tight content height inside a Home Assistant shadow-DOM page."""
+    result: dict[str, Any] = await page.evaluate(
         """({ hostTag, itemSelectors }) => {
             const findHost = (root, tag) => {
                 const queue = [root];
@@ -939,44 +1158,215 @@ def _fit_viewport_to_shadow_content(
         if max_bottom > 0
         else min_height
     )
-    page.set_viewport_size({"width": width, "height": target_h})
-    page.wait_for_timeout(200)
-    if label:
-        print(
-            f"  {label}: {width}x{target_h} "
-            f"(content bottom={max_bottom:.0f}px, pad={effective_pad}px, items={len(cards)})"
-        )
-    return target_h
+    return target_h, max_bottom, effective_pad, len(cards)
 
 
-def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]) -> None:
-    """Capture built-in Meltem dashboard views, integration overview, and device pages."""
-    # 1) Built-in Meltem Sidebar Dashboard — Overview (hero screenshot)
-    page.set_viewport_size(VIEWPORT_MAIN)
-    page.goto(f"{BASE_URL}/meltem-ventilation/overview")
-    _dismiss_http_confirm_if_present(page)
-    page.locator("meltem-house-control-card").first.wait_for(timeout=25000)
-    page.locator("meltem-room-card").first.wait_for(timeout=25000)
-    _settle_ui(page, 2200)
-    _fit_viewport_to_selectors(
+async def _wait_for_stable_shadow_height(
+    page: Page,
+    host_tag: str,
+    item_selectors: tuple[str, ...],
+    *,
+    stop_before_headers: tuple[str, ...] = (),
+    padding: int = BOTTOM_PADDING_PX,
+    min_height: int = 400,
+    max_height: int = 3600,
+    interval_ms: int = 80,
+    max_checks: int = 8,
+) -> tuple[int, float, int, int]:
+    prev = await _measure_shadow_content_height(
         page,
-        VIEWPORT_MAIN["width"],
-        ("meltem-house-control-card", "meltem-room-card"),
-        label=f"dashboard-overview-{mode}",
+        host_tag,
+        item_selectors,
+        stop_before_headers=stop_before_headers,
+        padding=padding,
+        min_height=min_height,
+        max_height=max_height,
     )
-    page.screenshot(path=str(OUTPUT_DIR / f"dashboard-overview-{mode}.png"))
-
-    # 2) Built-in Room Detail Subview (full room card, settings curves, HRV schematic & chart)
-    if living_path := metadata.get("livingPath"):
-        page.set_viewport_size(VIEWPORT_ROOM)
-        page.goto(f"{BASE_URL}/meltem-ventilation/{living_path}")
-        page.locator("meltem-room-card").first.wait_for(timeout=25000)
-        page.locator("meltem-unit-settings-card").first.wait_for(timeout=25000)
-        page.locator("meltem-heat-recovery-card").first.wait_for(timeout=25000)
-        page.locator("meltem-climate-chart-card").first.wait_for(timeout=25000)
-        _settle_ui(page, 2400)
-        _fit_viewport_to_selectors(
+    for _ in range(max_checks):
+        await page.wait_for_timeout(interval_ms)
+        cur = await _measure_shadow_content_height(
             page,
+            host_tag,
+            item_selectors,
+            stop_before_headers=stop_before_headers,
+            padding=padding,
+            min_height=min_height,
+            max_height=max_height,
+        )
+        if abs(cur[1] - prev[1]) <= 2.0 and cur[1] > 0:
+            return cur
+        prev = cur
+    return prev
+
+
+@dataclass(slots=True)
+class _WorkerState:
+    """Tracks SPA initialization and viewport state on one reusable Playwright page."""
+
+    page: Page
+    mode: str
+    selected: set[str]
+    submit_png: Any
+    initialized: bool = False
+    viewport_width: int = VIEWPORT_MAIN["width"]
+    viewport_height: int = MEASURE_HEIGHT
+
+    def wants(self, shot_name: str) -> bool:
+        return shot_name in self.selected
+
+    async def ensure_viewport(self, width: int, height: int = MEASURE_HEIGHT) -> None:
+        if self.viewport_width != width or self.viewport_height != height:
+            await self.page.set_viewport_size({"width": width, "height": height})
+            self.viewport_width = width
+            self.viewport_height = height
+            await _wait_for_paint(self.page)
+
+    async def navigate(
+        self,
+        path: str,
+        *,
+        width: int,
+        height: int = MEASURE_HEIGHT,
+        scope_tags: tuple[str, ...] = ("hui-sections-view", "hui-view"),
+        required_tags: tuple[str, ...] = (),
+        required_text: str | None = None,
+    ) -> None:
+        """Navigate via HA's client-side SPA router after the initial cold load."""
+        await self.ensure_viewport(width, height)
+        if not self.initialized:
+            await self.page.goto(f"{BASE_URL}{path}", wait_until="domcontentloaded")
+            self.initialized = True
+        else:
+            await self.page.evaluate(
+                """(targetPath) => {
+                    window.history.pushState(null, "", targetPath);
+                    window.dispatchEvent(
+                        new CustomEvent("location-changed", { detail: { replace: false } })
+                    );
+                }""",
+                path,
+            )
+            try:
+                await self.page.wait_for_function(
+                    "(p) => window.location.pathname === p",
+                    arg=path,
+                    timeout=3000,
+                )
+            except Exception:
+                await self.page.goto(f"{BASE_URL}{path}", wait_until="domcontentloaded")
+
+        try:
+            await _wait_for_view_ready(
+                self.page,
+                scope_tags=scope_tags,
+                required_tags=required_tags,
+                required_text=required_text,
+                timeout_ms=15000 if self.initialized else 25000,
+            )
+        except Exception:
+            await self.page.goto(f"{BASE_URL}{path}", wait_until="domcontentloaded")
+            await _wait_for_view_ready(
+                self.page,
+                scope_tags=scope_tags,
+                required_tags=required_tags,
+                required_text=required_text,
+                timeout_ms=25000,
+            )
+        await _dismiss_http_confirm_if_present(self.page)
+
+    async def capture_selectors(
+        self,
+        shot_name: str,
+        width: int,
+        selectors: tuple[str, ...],
+        *,
+        padding: int = BOTTOM_PADDING_PX,
+        min_height: int = 400,
+        max_height: int = MEASURE_HEIGHT,
+    ) -> None:
+        """Measure lowest matching selector and capture via single-pass clip."""
+        max_bottom = await _wait_for_stable_selectors_bottom(self.page, selectors)
+        target_h = (
+            max(min_height, min(max_height, math.ceil(max_bottom) + padding))
+            if max_bottom > 0
+            else min_height
+        )
+        print(f"  {shot_name}-{self.mode}: {width}x{target_h} (content bottom={max_bottom:.0f}px)")
+        out_path = OUTPUT_DIR / f"{shot_name}-{self.mode}.webp"
+        png_bytes = await self.page.screenshot(
+            clip={"x": 0.0, "y": 0.0, "width": float(width), "height": float(target_h)},
+            animations="disabled",
+        )
+        self.submit_png(png_bytes, out_path)
+
+    async def capture_shadow_page(
+        self,
+        shot_name: str,
+        width: int,
+        host_tag: str,
+        item_selectors: tuple[str, ...],
+        *,
+        stop_before_headers: tuple[str, ...] = (),
+        padding: int = BOTTOM_PADDING_PX,
+        min_height: int = 400,
+        max_height: int = MEASURE_HEIGHT,
+    ) -> None:
+        """Measure shadow-DOM cards and capture via single-pass clip."""
+        target_h, max_bottom, eff_pad, item_count = await _wait_for_stable_shadow_height(
+            self.page,
+            host_tag,
+            item_selectors,
+            stop_before_headers=stop_before_headers,
+            padding=padding,
+            min_height=min_height,
+            max_height=max_height,
+        )
+        print(
+            f"  {shot_name}-{self.mode}: {width}x{target_h} "
+            f"(content bottom={max_bottom:.0f}px, pad={eff_pad}px, items={item_count})"
+        )
+        out_path = OUTPUT_DIR / f"{shot_name}-{self.mode}.webp"
+        png_bytes = await self.page.screenshot(
+            clip={"x": 0.0, "y": 0.0, "width": float(width), "height": float(target_h)},
+            animations="disabled",
+        )
+        self.submit_png(png_bytes, out_path)
+
+
+async def _capture_group_primary(worker: _WorkerState, *, metadata: dict[str, Any]) -> None:
+    """Capture Hero Overview and Room Detail Subview."""
+    if worker.wants("dashboard-overview"):
+        await worker.navigate(
+            "/meltem-ventilation/overview",
+            width=VIEWPORT_MAIN["width"],
+            required_tags=("meltem-house-control-card", "meltem-room-card"),
+        )
+        await worker.capture_selectors(
+            "dashboard-overview",
+            VIEWPORT_MAIN["width"],
+            ("meltem-house-control-card", "meltem-room-card"),
+        )
+
+    living_path = metadata.get("livingPath")
+    if worker.wants("dashboard-room") and living_path:
+        await worker.navigate(
+            f"/meltem-ventilation/{living_path}",
+            width=VIEWPORT_ROOM["width"],
+            required_tags=(
+                "meltem-room-card",
+                "meltem-unit-settings-card",
+                "meltem-heat-recovery-card",
+                "meltem-climate-chart-card",
+            ),
+        )
+        try:
+            await worker.page.locator("hui-logbook-card .entry-container").first.wait_for(
+                timeout=5000
+            )
+        except Exception:
+            pass
+        await worker.capture_selectors(
+            "dashboard-room",
             VIEWPORT_ROOM["width"],
             (
                 "meltem-room-card",
@@ -985,225 +1375,219 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
                 "meltem-climate-chart-card",
                 "hui-logbook-card",
             ),
-            label=f"dashboard-room-{mode}",
         )
-        page.screenshot(path=str(OUTPUT_DIR / f"dashboard-room-{mode}.png"))
 
-    # 3) Built-in Cross-Ventilation Studio tab (stage an active Supply/Extract preview)
-    page.set_viewport_size(VIEWPORT_CROSS_VENT)
-    page.goto(f"{BASE_URL}/meltem-ventilation/cross-ventilation")
-    page.locator("meltem-cross-ventilation-card").first.wait_for(timeout=25000)
-    page.locator("meltem-climate-chart-card").first.wait_for(timeout=25000)
-    _settle_ui(page, 1800)
-    rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
-    if rows.count() >= 3:
-        rows.nth(0).locator(".role-supply").click()
-        rows.nth(1).locator(".role-supply").click()
-        rows.nth(2).locator(".role-extract").click()
-        page.wait_for_timeout(450)
-    _fit_viewport_to_selectors(
-        page,
-        VIEWPORT_CROSS_VENT["width"],
-        ("meltem-cross-ventilation-card", "meltem-climate-chart-card"),
-        label=f"dashboard-cross-vent-{mode}",
-    )
-    page.screenshot(path=str(OUTPUT_DIR / f"dashboard-cross-vent-{mode}.png"))
 
-    # 4) Built-in Climate & HRV tab (wide 24h HRV temperature chart + top two unit HRV schematics)
-    page.set_viewport_size(VIEWPORT_CLIMATE)
-    page.goto(f"{BASE_URL}/meltem-ventilation/climate")
-    page.locator("meltem-climate-chart-card").first.wait_for(timeout=25000)
-    page.locator("meltem-heat-recovery-card").first.wait_for(timeout=25000)
-    _settle_ui(page, 2200)
-    hrv_cards = page.locator("meltem-heat-recovery-card")
-    hrv_boxes = [
-        box
-        for idx in range(hrv_cards.count())
-        if (box := hrv_cards.nth(idx).bounding_box()) is not None
-        and box["width"] > 0
-        and box["height"] > 0
-    ]
-    if hrv_boxes:
-        first_row_y = min(box["y"] for box in hrv_boxes)
-        first_row_bottom = max(
-            box["y"] + box["height"] for box in hrv_boxes if box["y"] <= first_row_y + 12
+async def _capture_group_tabs(worker: _WorkerState) -> None:
+    """Capture Cross-Ventilation Studio, Climate & HRV, and Maintenance & System tabs."""
+    if worker.wants("dashboard-cross-vent"):
+        await worker.navigate(
+            "/meltem-ventilation/cross-ventilation",
+            width=VIEWPORT_CROSS_VENT["width"],
+            required_tags=("meltem-cross-ventilation-card", "meltem-climate-chart-card"),
         )
-        next_row_tops = [box["y"] for box in hrv_boxes if box["y"] > first_row_y + 12]
-        if next_row_tops:
-            gap = min(next_row_tops) - first_row_bottom
-            pad = max(12, min(BOTTOM_PADDING_PX, math.floor(gap) - 2))
-        else:
-            pad = BOTTOM_PADDING_PX
-        clip_h = math.ceil(first_row_bottom) + pad
-        page.set_viewport_size({"width": VIEWPORT_CLIMATE["width"], "height": max(760, clip_h)})
-        page.wait_for_timeout(200)
-        print(
-            f"  dashboard-climate-{mode}: {VIEWPORT_CLIMATE['width']}x{max(760, clip_h)} "
-            f"(row1 bottom={first_row_bottom:.0f}px, pad={pad}px)"
+        rows = worker.page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
+        if await rows.count() >= 3:
+            await rows.nth(0).locator(".role-supply").click()
+            await rows.nth(1).locator(".role-supply").click()
+            await rows.nth(2).locator(".role-extract").click()
+            await _wait_for_paint(worker.page)
+        await worker.capture_selectors(
+            "dashboard-cross-vent",
+            VIEWPORT_CROSS_VENT["width"],
+            ("meltem-cross-ventilation-card", "meltem-climate-chart-card"),
         )
-    page.screenshot(path=str(OUTPUT_DIR / f"dashboard-climate-{mode}.png"))
 
-    # 5) Built-in Maintenance & System tab (expand Living Room unit health matrix)
-    page.set_viewport_size(VIEWPORT_MAINTENANCE)
-    page.goto(f"{BASE_URL}/meltem-ventilation/maintenance")
-    page.locator("meltem-health-maintenance-card").first.wait_for(timeout=25000)
-    _settle_ui(page, 1800)
-    unit_toggle = page.locator("meltem-health-maintenance-card .hm-unit-summary").first
-    if unit_toggle.count() > 0:
-        unit_toggle.click()
-        page.mouse.move(0, 0)
-        page.wait_for_timeout(450)
-    _fit_viewport_to_selectors(
-        page,
-        VIEWPORT_MAINTENANCE["width"],
-        ("meltem-health-maintenance-card", "hui-logbook-card"),
-        label=f"dashboard-maintenance-{mode}",
-    )
-    page.screenshot(path=str(OUTPUT_DIR / f"dashboard-maintenance-{mode}.png"))
+    if worker.wants("dashboard-climate"):
+        await worker.navigate(
+            "/meltem-ventilation/climate",
+            width=VIEWPORT_CLIMATE["width"],
+            required_tags=("meltem-climate-chart-card", "meltem-heat-recovery-card"),
+        )
+        await _wait_for_stable_selectors_bottom(
+            worker.page, ("meltem-climate-chart-card", "meltem-heat-recovery-card")
+        )
+        hrv_cards = worker.page.locator("meltem-heat-recovery-card")
+        hrv_count = await hrv_cards.count()
+        hrv_boxes: list[dict[str, float]] = []
+        for idx in range(hrv_count):
+            box = await hrv_cards.nth(idx).bounding_box()
+            if box is not None and box["width"] > 0 and box["height"] > 0:
+                hrv_boxes.append(box)
+        width = VIEWPORT_CLIMATE["width"]
+        target_h = VIEWPORT_CLIMATE["height"]
+        if hrv_boxes:
+            first_row_y = min(box["y"] for box in hrv_boxes)
+            first_row_bottom = max(
+                box["y"] + box["height"] for box in hrv_boxes if box["y"] <= first_row_y + 12
+            )
+            next_row_tops = [box["y"] for box in hrv_boxes if box["y"] > first_row_y + 12]
+            if next_row_tops:
+                gap = min(next_row_tops) - first_row_bottom
+                pad = max(12, min(BOTTOM_PADDING_PX, math.floor(gap) - 2))
+            else:
+                pad = BOTTOM_PADDING_PX
+            target_h = max(760, math.ceil(first_row_bottom) + pad)
+            print(
+                f"  dashboard-climate-{worker.mode}: {width}x{target_h} "
+                f"(row1 bottom={first_row_bottom:.0f}px, pad={pad}px)"
+            )
+        out_path = OUTPUT_DIR / f"dashboard-climate-{worker.mode}.webp"
+        png_bytes = await worker.page.screenshot(
+            clip={"x": 0.0, "y": 0.0, "width": float(width), "height": float(target_h)},
+            animations="disabled",
+        )
+        worker.submit_png(png_bytes, out_path)
 
-    # 6) Integration overview page (hub + unit subentries)
-    page.set_viewport_size(VIEWPORT_INTEGRATION)
-    page.goto(f"{BASE_URL}/config/integrations/integration/meltem_ventilation")
-    page.locator("ha-config-integration-page").first.wait_for(timeout=20000)
-    _settle_ui(page, 1400)
-    _fit_viewport_to_shadow_content(
-        page,
-        VIEWPORT_INTEGRATION["width"],
-        "ha-config-integration-page",
-        ("ha-card", "ha-expansion-panel", ".container > *"),
-        label=f"integration-overview-{mode}",
-    )
-    page.screenshot(path=str(OUTPUT_DIR / f"integration-overview-{mode}.png"))
-
-    # 7) Living Room unit device page (Controls, Sensors, Related Automations, Activity;
-    # stop cleanly above Configuration/Diagnostic so the screenshot stays compact without
-    # clipping any visible card or hiding default entities)
-    living_id = metadata["unitBySlave"]["2"]
-    page.set_viewport_size(VIEWPORT_DEVICE)
-    page.goto(f"{BASE_URL}/config/devices/device/{living_id}")
-    page.locator("ha-config-device-page").first.wait_for(timeout=20000)
-    _settle_ui(page, 1400)
-    _fit_viewport_to_shadow_content(
-        page,
-        VIEWPORT_DEVICE["width"],
-        "ha-config-device-page",
-        ("ha-card",),
-        stop_before_headers=("Configuration", "Diagnostic"),
-        label=f"device-unit-{mode}",
-    )
-    page.screenshot(path=str(OUTPUT_DIR / f"device-unit-{mode}.png"))
-
-    # 8) Gateway device page (whole-house totals, connection health, diagnostics)
-    gateway_id = metadata["gatewayId"]
-    page.set_viewport_size(VIEWPORT_DEVICE)
-    page.goto(f"{BASE_URL}/config/devices/device/{gateway_id}")
-    page.locator("ha-config-device-page").first.wait_for(timeout=20000)
-    _settle_ui(page, 1400)
-    _fit_viewport_to_shadow_content(
-        page,
-        VIEWPORT_DEVICE["width"],
-        "ha-config-device-page",
-        ("ha-card",),
-        label=f"device-gateway-{mode}",
-    )
-    page.screenshot(path=str(OUTPUT_DIR / f"device-gateway-{mode}.png"))
+    if worker.wants("dashboard-maintenance"):
+        await worker.navigate(
+            "/meltem-ventilation/maintenance",
+            width=VIEWPORT_MAINTENANCE["width"],
+            required_tags=("meltem-health-maintenance-card",),
+        )
+        unit_toggle = worker.page.locator("meltem-health-maintenance-card .hm-unit-summary").first
+        if await unit_toggle.count() > 0:
+            await unit_toggle.click()
+            await worker.page.mouse.move(0, 0)
+            await _wait_for_paint(worker.page)
+        await worker.capture_selectors(
+            "dashboard-maintenance",
+            VIEWPORT_MAINTENANCE["width"],
+            ("meltem-health-maintenance-card", "hui-logbook-card"),
+        )
 
 
-def _optimize_png(path: Path, *, lossless: bool = True) -> tuple[int, int]:
-    """Optimize a PNG offline while preserving Truecolor RGB/RGBA by default."""
-    before = path.stat().st_size
+async def _capture_group_config(worker: _WorkerState, *, metadata: dict[str, Any]) -> None:
+    """Capture Integration overview, Living Room device page, and Gateway device page."""
+    if worker.wants("integration-overview"):
+        await worker.navigate(
+            "/config/integrations/integration/meltem_ventilation",
+            width=VIEWPORT_INTEGRATION["width"],
+            scope_tags=("ha-config-integration-page",),
+            required_text="Meltem",
+        )
+        await worker.capture_shadow_page(
+            "integration-overview",
+            VIEWPORT_INTEGRATION["width"],
+            "ha-config-integration-page",
+            ("ha-card", "ha-expansion-panel", ".container > *"),
+        )
 
-    if not lossless:
-        pngquant = shutil.which("pngquant")
-        if pngquant:
-            tmp_path = path.with_suffix(".quant.tmp.png")
-            try:
-                res = subprocess.run(
-                    [
-                        pngquant,
-                        "--quality=75-92",
-                        "--speed",
-                        "1",
-                        "--strip",
-                        "--force",
-                        "--output",
-                        str(tmp_path),
-                        "--",
-                        str(path),
-                    ],
-                    check=False,
-                    capture_output=True,
-                )
-                if res.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size < before:
-                    tmp_path.replace(path)
-            finally:
-                tmp_path.unlink(missing_ok=True)
-        else:
-            from PIL import Image  # pyright: ignore[reportMissingImports]
+    if worker.wants("device-unit"):
+        living_id = metadata["unitBySlave"]["2"]
+        await worker.navigate(
+            f"/config/devices/device/{living_id}",
+            width=VIEWPORT_DEVICE["width"],
+            scope_tags=("ha-config-device-page",),
+            required_text="Living Room",
+        )
+        await worker.capture_shadow_page(
+            "device-unit",
+            VIEWPORT_DEVICE["width"],
+            "ha-config-device-page",
+            ("ha-card",),
+            stop_before_headers=("Configuration", "Diagnostic"),
+        )
 
-            with Image.open(path) as img:
-                rgba = img.convert("RGBA") if img.mode not in ("RGB", "RGBA") else img
-                quantized = rgba.quantize(
-                    colors=256,
-                    method=Image.Quantize.FASTOCTREE,
-                    dither=Image.Dither.FLOYDSTEINBERG,
-                )
-                buf = io.BytesIO()
-                quantized.save(buf, format="PNG", optimize=True, compress_level=9)
-                q_data = buf.getvalue()
-            if len(q_data) < path.stat().st_size:
-                path.write_bytes(q_data)
+    if worker.wants("device-gateway"):
+        gateway_id = metadata["gatewayId"]
+        await worker.navigate(
+            f"/config/devices/device/{gateway_id}",
+            width=VIEWPORT_DEVICE["width"],
+            scope_tags=("ha-config-device-page",),
+            required_text="Gateway",
+        )
+        await worker.capture_shadow_page(
+            "device-gateway",
+            VIEWPORT_DEVICE["width"],
+            "ha-config-device-page",
+            ("ha-card",),
+        )
 
-    oxipng = shutil.which("oxipng")
-    if oxipng:
-        cmd = [oxipng, "-o", "4", "--strip", "safe", "--quiet"]
-        if lossless:
-            cmd.append("--nc")
-        cmd.append(str(path))
-        subprocess.run(cmd, check=False, capture_output=True)
-        return before, path.stat().st_size
 
-    optipng = shutil.which("optipng")
-    if optipng:
-        cmd = [optipng, "-o2", "-quiet"]
-        if lossless:
-            cmd.append("-nc")
-        cmd.append(str(path))
-        subprocess.run(cmd, check=False, capture_output=True)
-        return before, path.stat().st_size
-
+def _encode_webp_bytes(png_bytes: bytes, path: Path, *, lossless: bool = True) -> tuple[int, int]:
+    """Encode raw Playwright PNG bytes directly to RGB WebP (lossless by default)."""
     from PIL import Image  # pyright: ignore[reportMissingImports]
 
-    current_size = path.stat().st_size
-    with Image.open(path) as img:
-        out_img = img.convert("RGBA") if lossless and img.mode == "P" else img
+    with Image.open(io.BytesIO(png_bytes)) as img:
+        rgb = img.convert("RGB")
         buf = io.BytesIO()
-        out_img.save(buf, format="PNG", optimize=True, compress_level=9)
+        if lossless:
+            rgb.save(
+                buf,
+                format="WEBP",
+                lossless=True,
+                quality=WEBP_LOSSLESS_QUALITY,
+                method=WEBP_LOSSLESS_METHOD,
+            )
+        else:
+            rgb.save(buf, format="WEBP", lossless=False, quality=88, method=WEBP_LOSSLESS_METHOD)
         data = buf.getvalue()
-    if len(data) < current_size:
-        path.write_bytes(data)
+    path.write_bytes(data)
+    return len(png_bytes), len(data)
 
+
+def _encode_webp_worker(args: tuple[bytes, str, bool]) -> tuple[int, int]:
+    """Top-level picklable WebP encoding worker."""
+    png_bytes, path_str, lossless = args
+    return _encode_webp_bytes(png_bytes, Path(path_str), lossless=lossless)
+
+
+def _reoptimize_webp_worker(args: tuple[str, bool]) -> tuple[int, int]:
+    """Top-level picklable worker to re-encode an existing WebP file."""
+    from PIL import Image  # pyright: ignore[reportMissingImports]
+
+    path_str, lossless = args
+    path = Path(path_str)
+    before = path.stat().st_size
+    with Image.open(path) as img:
+        rgb = img.convert("RGB")
+        buf = io.BytesIO()
+        if lossless:
+            rgb.save(
+                buf,
+                format="WEBP",
+                lossless=True,
+                quality=WEBP_LOSSLESS_QUALITY,
+                method=WEBP_LOSSLESS_METHOD,
+            )
+        else:
+            rgb.save(buf, format="WEBP", lossless=False, quality=88, method=WEBP_LOSSLESS_METHOD)
+        data = buf.getvalue()
+    if len(data) < before:
+        path.write_bytes(data)
     return before, path.stat().st_size
 
 
+def _create_image_executor() -> ProcessPoolExecutor:
+    """Use a process pool to encode WebP across CPU cores without GIL contention."""
+    max_workers = max(1, min(os.cpu_count() or 4, 8))
+    return ProcessPoolExecutor(max_workers=max_workers)
+
+
+def _report_optimization(results: list[tuple[int, int]], *, lossless: bool = True) -> None:
+    if not results:
+        return
+    total_before = sum(b for b, _ in results)
+    total_after = sum(a for _, a in results)
+    saved_pct = (100.0 * (total_before - total_after) / total_before) if total_before else 0.0
+    mode_label = "lossless RGB" if lossless else "lossy q=88"
+    print(
+        f"Encoded {len(results)} WebPs ({mode_label}): "
+        f"{total_before / 1024:.0f} KB -> {total_after / 1024:.0f} KB (-{saved_pct:.0f}%)"
+    )
+
+
 def _optimize_screenshots(directory: Path = OUTPUT_DIR, *, lossless: bool = True) -> None:
-    """Optimize all generated light/dark PNG screenshots in ``directory``."""
+    """Re-optimize all generated light/dark WebP screenshots in ``directory`` in parallel."""
     targets = sorted(
-        p for p in directory.glob("*.png") if p.name.endswith(("-light.png", "-dark.png"))
+        p for p in directory.glob("*.webp") if p.name.endswith(("-light.webp", "-dark.webp"))
     )
     if not targets:
         return
-    total_before = 0
-    total_after = 0
-    for png in targets:
-        b, a = _optimize_png(png, lossless=lossless)
-        total_before += b
-        total_after += a
-    saved_pct = (100.0 * (total_before - total_after) / total_before) if total_before else 0.0
-    print(
-        f"Optimized {len(targets)} PNGs: "
-        f"{total_before / 1024:.0f} KB -> {total_after / 1024:.0f} KB (-{saved_pct:.0f}%)"
-    )
+    with _create_image_executor() as executor:
+        results = list(executor.map(_reoptimize_webp_worker, ((str(p), lossless) for p in targets)))
+    _report_optimization(results, lossless=lossless)
 
 
 def _find_cached_chromium() -> Path | None:
@@ -1240,11 +1624,16 @@ def _find_cached_chromium() -> Path | None:
     return None
 
 
-def _capture_responsive_views(
-    page: Page, *, mode: str, metadata: dict[str, Any], out_dir: Path
+async def _capture_responsive_views(
+    context: BrowserContext,
+    *,
+    mode: str,
+    metadata: dict[str, Any],
+    out_dir: Path,
+    submit_png: Any,
 ) -> None:
     """Capture mobile (360px, 390px) and tablet (768px) views and verify zero horizontal overflow."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(out_dir.mkdir, parents=True, exist_ok=True)
     living_path = metadata.get("livingPath")
     card_selectors = (
         "meltem-house-control-card",
@@ -1266,174 +1655,363 @@ def _capture_responsive_views(
     if living_path:
         views.insert(1, ("room", f"/meltem-ventilation/{living_path}", "meltem-unit-settings-card"))
 
-    for bp_label, width in (("mobile-360", 360), ("mobile-390", 390), ("tablet-768", 768)):
-        for view_slug, rel_url, wait_sel in views:
-            if bp_label == "mobile-390" and view_slug not in ("overview", "room"):
-                continue
-            page.set_viewport_size({"width": width, "height": 2400})
-            page.goto(f"{BASE_URL}{rel_url}")
-            _dismiss_http_confirm_if_present(page)
-            page.locator(wait_sel).first.wait_for(timeout=25000)
-            _settle_ui(page, 1600)
+    page = await context.new_page()
+    await page.clock.set_fixed_time(DEMO_FIXED_NOW)
+    worker = _WorkerState(page=page, mode=mode, selected=set(), submit_png=submit_png)
+    try:
+        for bp_label, width in (("mobile-360", 360), ("mobile-390", 390), ("tablet-768", 768)):
+            for view_slug, rel_url, wait_sel in views:
+                if bp_label == "mobile-390" and view_slug not in ("overview", "room"):
+                    continue
+                await worker.navigate(
+                    rel_url,
+                    width=width,
+                    height=3200,
+                    required_tags=(wait_sel,),
+                )
 
-            if view_slug == "cross-vent":
-                rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
-                if rows.count() >= 3:
-                    rows.nth(0).locator(".role-supply").click()
-                    rows.nth(1).locator(".role-supply").click()
-                    rows.nth(2).locator(".role-extract").click()
-                    page.wait_for_timeout(350)
-            elif view_slug == "room":
-                try:
-                    page.locator("hui-logbook-card .entry-container").first.wait_for(timeout=6000)
-                except Exception:
-                    page.wait_for_timeout(800)
-            elif view_slug == "maintenance":
-                toggle = page.locator("meltem-health-maintenance-card .hm-unit-summary").first
-                if toggle.count() > 0:
-                    toggle.click()
-                    page.mouse.move(0, 0)
-                    page.wait_for_timeout(350)
+                if view_slug == "cross-vent":
+                    rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
+                    if await rows.count() >= 3:
+                        await rows.nth(0).locator(".role-supply").click()
+                        await rows.nth(1).locator(".role-supply").click()
+                        await rows.nth(2).locator(".role-extract").click()
+                        await _wait_for_paint(page)
+                elif view_slug == "room":
+                    try:
+                        await page.locator("hui-logbook-card .entry-container").first.wait_for(
+                            timeout=5000
+                        )
+                    except Exception:
+                        pass
+                elif view_slug == "maintenance":
+                    toggle = page.locator("meltem-health-maintenance-card .hm-unit-summary").first
+                    if await toggle.count() > 0:
+                        await toggle.click()
+                        await page.mouse.move(0, 0)
+                        await _wait_for_paint(page)
 
-            max_bottom = 720
-            for sel in card_selectors:
-                loc = page.locator(sel)
-                for idx in range(loc.count()):
-                    box = loc.nth(idx).bounding_box()
-                    if box is not None:
-                        max_bottom = max(max_bottom, int(box["y"] + box["height"] + 24))
+                bottom = await _wait_for_stable_selectors_bottom(page, card_selectors)
+                target_h = min(3200, max(720, math.ceil(bottom) + 24))
 
-            page.set_viewport_size({"width": width, "height": min(3200, max_bottom)})
-            page.wait_for_timeout(200)
-
-            overflows: list[str] = page.evaluate(
-                """(selectors) => {
-                    const bad = [];
-                    if (document.documentElement.scrollWidth > window.innerWidth + 1) {
-                        bad.push(`document(${document.documentElement.scrollWidth}>${window.innerWidth})`);
-                    }
-                    for (const sel of selectors) {
-                        for (const host of document.querySelectorAll(sel)) {
-                            const card = host.shadowRoot && host.shadowRoot.querySelector('ha-card');
-                            if (card && card.scrollWidth > card.clientWidth + 1) {
-                                bad.push(`${sel}(${card.scrollWidth}>${card.clientWidth})`);
+                overflows: list[str] = await page.evaluate(
+                    """(selectors) => {
+                        const bad = [];
+                        if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+                            bad.push(`document(${document.documentElement.scrollWidth}>${window.innerWidth})`);
+                        }
+                        for (const sel of selectors) {
+                            for (const host of document.querySelectorAll(sel)) {
+                                const card = host.shadowRoot && host.shadowRoot.querySelector('ha-card');
+                                if (card && card.scrollWidth > card.clientWidth + 1) {
+                                    bad.push(`${sel}(${card.scrollWidth}>${card.clientWidth})`);
+                                }
                             }
                         }
-                    }
-                    return bad;
-                }""",
-                list(card_selectors[:-1]),
-            )
-            if overflows:
-                print(
-                    f"WARNING: horizontal overflow on {bp_label} {view_slug} ({mode}): {overflows}",
-                    file=sys.stderr,
+                        return bad;
+                    }""",
+                    list(card_selectors[:-1]),
                 )
+                if overflows:
+                    print(
+                        f"WARNING: horizontal overflow on {bp_label} {view_slug} ({mode}): {overflows}",
+                        file=sys.stderr,
+                    )
 
-            out_path = out_dir / f"{bp_label}-{view_slug}-{mode}.png"
-            page.screenshot(path=str(out_path))
+                out_path = out_dir / f"{bp_label}-{view_slug}-{mode}.webp"
+                png_bytes = await page.screenshot(
+                    clip={"x": 0.0, "y": 0.0, "width": float(width), "height": float(target_h)},
+                    animations="disabled",
+                )
+                submit_png(png_bytes, out_path)
+    finally:
+        await page.close()
 
 
-def _capture_all(
-    tokens: dict[str, Any],
+async def _create_theme_context(
+    browser: Browser, tokens: dict[str, Any], *, dark: bool
+) -> BrowserContext:
+    ctx = await browser.new_context(
+        viewport={"width": VIEWPORT_MAIN["width"], "height": MEASURE_HEIGHT},
+        device_scale_factor=1,
+        color_scheme="dark" if dark else "light",
+        reduced_motion="reduce",
+        timezone_id=DEMO_TIMEZONE,
+        locale="en-US",
+    )
+    await _inject_auth(ctx, tokens, dark=dark)
+    return ctx
+
+
+async def _launch_browser(pw: Any) -> Browser:
+    try:
+        return await pw.chromium.launch(headless=True)
+    except Exception as err:
+        if "Executable doesn't exist" not in str(err):
+            raise
+        fallback = _find_cached_chromium()
+        if fallback is None:
+            raise
+        print(f"Using cached Playwright Chromium binary: {fallback}")
+        return await pw.chromium.launch(headless=True, executable_path=str(fallback))
+
+
+async def _capture_theme_parallel(
+    context: BrowserContext,
     *,
-    lossless: bool = True,
-    responsive_dir: Path | None = None,
+    mode: str,
+    metadata: dict[str, Any],
+    selected: set[str],
+    workers_per_theme: int,
+    submit_png: Any,
+    responsive_dir: Path | None,
 ) -> None:
-    from playwright.sync_api import sync_playwright  # pyright: ignore[reportMissingImports]
+    """Capture all selected post-setup views across ``workers_per_theme`` reusable SPA pages."""
+    group_tasks: list[Any] = [
+        lambda w: _capture_group_primary(w, metadata=metadata),
+        lambda w: _capture_group_tabs(w),
+        lambda w: _capture_group_config(w, metadata=metadata),
+    ]
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    for task_fn in group_tasks:
+        queue.put_nowait(task_fn)
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    token = tokens["access_token"]
-
-    with sync_playwright() as p:
+    async def _run_worker() -> None:
+        page = await context.new_page()
+        await page.clock.set_fixed_time(DEMO_FIXED_NOW)
+        worker = _WorkerState(page=page, mode=mode, selected=selected, submit_png=submit_png)
         try:
-            browser = p.chromium.launch(headless=True)
-        except Exception as err:
-            if "Executable doesn't exist" not in str(err):
-                raise
-            fallback = _find_cached_chromium()
-            if fallback is None:
-                raise
-            print(f"Using cached Playwright Chromium binary: {fallback}")
-            browser = p.chromium.launch(headless=True, executable_path=str(fallback))
+            while not queue.empty():
+                task_fn = queue.get_nowait()
+                await task_fn(worker)
+        finally:
+            await page.close()
 
-        # Phase 1: Setup wizard screenshots in light (cancel) then dark (submit to create entry)
-        for mode, dark, submit_final in (("light", False, False), ("dark", True, True)):
-            print(f"Capturing {mode} setup wizard screenshots...")
-            ctx = browser.new_context(
-                viewport=VIEWPORT_DIALOG,
-                device_scale_factor=1,
-                color_scheme="dark" if dark else "light",
-                timezone_id=DEMO_TIMEZONE,
-                locale="en-US",
-            )
-            page = ctx.new_page()
-            page.clock.set_fixed_time(DEMO_FIXED_NOW)
-            _inject_auth(page, tokens, dark=dark)
-            _open_setup_flow_and_capture(page, mode=mode, submit_final=submit_final)
-            ctx.close()
-
-        # Phase 2: Wait for Modbus polling, rename rooms, create automation & dashboard, seed history
-        print("Waiting for Meltem entities to populate from mock gateway...")
-        _wait_for_populated_entities(
-            token,
-            (
-                "extract_air_temperature",
-                "supply_air_temperature",
-                "outdoor_air_temperature",
-                "heat_recovery_efficiency",
-                "days_until_filter_change",
-                "total_supply_air_flow",
-            ),
-        )
-
-        setup_ctx = browser.new_context(
-            viewport=VIEWPORT_MAIN,
-            device_scale_factor=1,
-            timezone_id=DEMO_TIMEZONE,
-            locale="en-US",
-        )
-        setup_page = setup_ctx.new_page()
-        setup_page.clock.set_fixed_time(DEMO_FIXED_NOW)
-        _inject_auth(setup_page, tokens, dark=False)
-        metadata = _configure_demo_devices_and_dashboard(setup_page, token)
-        setup_ctx.close()
-
-        time.sleep(2.0)
-        print("Seeding 24h Recorder history for dashboard charts...")
-        living_id = metadata["unitBySlave"]["2"]
-        gateway_id = metadata["gatewayId"]
-        _seed_recorder_history(
-            metadata["byDevice"][living_id],
-            metadata["byDevice"].get(gateway_id),
-        )
-
-        # Phase 3: Capture configured views in light and dark modes
-        for mode, dark in (("light", False), ("dark", True)):
-            print(f"Capturing {mode} dashboard & device screenshots...")
-            ctx = browser.new_context(
-                viewport=VIEWPORT_MAIN,
-                device_scale_factor=1,
-                color_scheme="dark" if dark else "light",
-                timezone_id=DEMO_TIMEZONE,
-                locale="en-US",
-            )
-            page = ctx.new_page()
-            page.clock.set_fixed_time(DEMO_FIXED_NOW)
-            _inject_auth(page, tokens, dark=dark)
-            _capture_configured_theme(page, mode=mode, metadata=metadata)
-            if responsive_dir is not None:
-                print(f"Capturing {mode} responsive mobile & tablet screenshots...")
-                _capture_responsive_views(
-                    page, mode=mode, metadata=metadata, out_dir=responsive_dir
-                )
-            ctx.close()
-
-        browser.close()
-
-    _optimize_screenshots(OUTPUT_DIR, lossless=lossless)
+    num_pages = max(1, min(workers_per_theme, len(group_tasks)))
+    await asyncio.gather(*(_run_worker() for _ in range(num_pages)))
     if responsive_dir is not None:
-        _optimize_screenshots(responsive_dir, lossless=lossless)
+        print(f"Capturing {mode} responsive mobile & tablet screenshots...")
+        await _capture_responsive_views(
+            context,
+            mode=mode,
+            metadata=metadata,
+            out_dir=responsive_dir,
+            submit_png=submit_png,
+        )
+
+
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Generate deterministic Meltem Modbus screenshots via local HA + Playwright."
+    )
+    parser.add_argument(
+        "--optimize-only",
+        action="store_true",
+        help="Re-optimize existing light/dark WebPs in parallel without starting Home Assistant.",
+    )
+    parser.add_argument(
+        "--quantize",
+        action="store_true",
+        help="Encode lossy WebP (q=88) instead of lossless RGB WebP.",
+    )
+    parser.add_argument(
+        "--responsive-dir",
+        type=Path,
+        default=None,
+        help="Optional directory for additional mobile (360/390px) and tablet (768px) screenshots.",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS_PER_THEME,
+        help=f"Parallel Playwright worker pages per theme (default: {DEFAULT_WORKERS_PER_THEME}).",
+    )
+    parser.add_argument(
+        "--theme",
+        choices=("both", "light", "dark"),
+        default="both",
+        help="Theme(s) to capture (default: both).",
+    )
+    parser.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        help=(
+            "Restrict capture to matching screenshot base names (glob or substring, repeatable "
+            "or comma-separated, e.g. --only dashboard-overview --only 'device-*')."
+        ),
+    )
+    return parser.parse_args(argv)
+
+
+def _resolve_selected_shots(only_filters: list[str]) -> set[str]:
+    if not only_filters:
+        return set(ALL_SHOT_NAMES)
+    patterns = [part.strip() for raw in only_filters for part in raw.split(",") if part.strip()]
+    if not patterns:
+        return set(ALL_SHOT_NAMES)
+    matched = {
+        name
+        for name in ALL_SHOT_NAMES
+        if any(fnmatch.fnmatch(name, pat) or pat in name for pat in patterns)
+    }
+    if not matched:
+        raise ValueError(
+            f"--only patterns {patterns!r} matched no screenshots. "
+            f"Valid names: {', '.join(ALL_SHOT_NAMES)}"
+        )
+    return matched
+
+
+async def _run_demo_session(
+    *,
+    selected: set[str],
+    themes: tuple[tuple[str, bool], ...],
+    workers_per_theme: int,
+    lossless: bool,
+    responsive_dir: Path | None,
+    t_total_start: float,
+) -> None:
+    from playwright.async_api import async_playwright  # pyright: ignore[reportMissingImports]
+
+    await asyncio.to_thread(OUTPUT_DIR.mkdir, parents=True, exist_ok=True)
+    timeout = aiohttp.ClientTimeout(total=30)
+    connector = aiohttp.TCPConnector(limit=16)
+
+    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+        client = _DemoClient(session=session)
+        try:
+            print("Starting local Home Assistant demo instance...")
+            await _wait_for_ha(client, timeout_s=90.0)
+            t_ha_ready = time.perf_counter()
+
+            print("Completing onboarding...")
+            tokens = await _complete_onboarding(client)
+
+            futures: list[Future[tuple[int, int]]] = []
+            with _create_image_executor() as image_executor:
+
+                def _submit(png_bytes: bytes, path: Path) -> None:
+                    futures.append(
+                        image_executor.submit(_encode_webp_worker, (png_bytes, str(path), lossless))
+                    )
+
+                async with async_playwright() as pw:
+                    browser = await _launch_browser(pw)
+                    contexts: dict[str, BrowserContext] = {}
+                    for mode, dark in themes:
+                        contexts[mode] = await _create_theme_context(browser, tokens, dark=dark)
+                    try:
+                        # Phase 1: Setup wizard screenshots in parallel across selected themes
+                        # (or fast REST config-entry creation when --only skips setup shots).
+                        wants_setup = bool(selected & {"setup-connection", "setup-profiles"})
+                        t_setup_start = time.perf_counter()
+                        if wants_setup:
+                            theme_list = list(contexts.keys())
+                            print(
+                                f"Capturing {', '.join(theme_list)} setup wizard screenshots in parallel..."
+                            )
+                            submit_mode = "dark" if "dark" in contexts else theme_list[-1]
+                            scan_lock = asyncio.Lock()
+                            non_submit_done = asyncio.Event() if len(theme_list) > 1 else None
+                            await asyncio.gather(
+                                *(
+                                    _open_setup_flow_and_capture(
+                                        ctx,
+                                        mode=mode,
+                                        selected=selected,
+                                        submit_final=(mode == submit_mode),
+                                        scan_lock=scan_lock,
+                                        non_submit_done=non_submit_done,
+                                        submit_png=_submit,
+                                    )
+                                    for mode, ctx in contexts.items()
+                                )
+                            )
+                        else:
+                            print("Creating Meltem Modbus demo entry via REST API...")
+                            await _create_meltem_entry_via_rest(client)
+                        t_setup_done = time.perf_counter()
+
+                        # Phase 2: Configure areas/devices/automations as soon as initial fast
+                        # entities appear, then wait until all 3 units + control settings (14/14
+                        # read groups) are fresh before seeding 24h Recorder history.
+                        print("Waiting for Meltem entities to populate from mock gateway...")
+                        await _wait_for_populated_entities(
+                            client,
+                            (
+                                ("extract_air_temperature", 3),
+                                ("supply_air_temperature", 3),
+                                ("outdoor_air_temperature", 3),
+                                ("heat_recovery_efficiency", 3),
+                                ("total_supply_air_flow", 1),
+                            ),
+                        )
+                        metadata = await _configure_demo_devices_and_dashboard(client)
+                        await _wait_for_populated_entities(
+                            client,
+                            (
+                                ("days_until_filter_change", 3),
+                                ("humidity_starting_point", 1),
+                                ("co2_starting_point", 1),
+                            ),
+                        )
+                        print("Seeding 24h Recorder history for dashboard charts...")
+                        living_id = metadata["unitBySlave"]["2"]
+                        gateway_id = metadata["gatewayId"]
+                        await asyncio.to_thread(
+                            _seed_recorder_history,
+                            metadata["byDevice"][living_id],
+                            metadata["byDevice"].get(gateway_id),
+                        )
+                        t_seed_done = time.perf_counter()
+
+                        # Phase 3: Capture configured views in parallel across themes & workers.
+                        post_setup_shots = selected - {"setup-connection", "setup-profiles"}
+                        t_cap_start = time.perf_counter()
+                        if post_setup_shots or responsive_dir is not None:
+                            print(
+                                f"Capturing {len(post_setup_shots)} configured view(s) in "
+                                f"{', '.join(contexts.keys())} mode "
+                                f"({workers_per_theme} worker page(s)/theme)..."
+                            )
+                            await asyncio.gather(
+                                *(
+                                    _capture_theme_parallel(
+                                        ctx,
+                                        mode=mode,
+                                        metadata=metadata,
+                                        selected=selected,
+                                        workers_per_theme=workers_per_theme,
+                                        submit_png=_submit,
+                                        responsive_dir=responsive_dir,
+                                    )
+                                    for mode, ctx in contexts.items()
+                                )
+                            )
+                        t_cap_done = time.perf_counter()
+                    finally:
+                        for ctx in contexts.values():
+                            await ctx.close()
+                        await browser.close()
+
+                t_opt_start = time.perf_counter()
+                results = [await asyncio.to_thread(fut.result) for fut in futures]
+                t_opt_done = time.perf_counter()
+                _report_optimization(results, lossless=lossless)
+
+            total_s = time.perf_counter() - t_total_start
+            print(
+                f"Timings: HA boot {t_ha_ready - t_total_start:.1f}s | "
+                f"setup {t_setup_done - t_setup_start:.1f}s | "
+                f"seeding {t_seed_done - t_setup_done:.1f}s | "
+                f"capture {t_cap_done - t_cap_start:.1f}s | "
+                f"WebP wait {t_opt_done - t_opt_start:.1f}s | "
+                f"total {total_s:.1f}s"
+            )
+            print(f"Done! Screenshots saved to {OUTPUT_DIR}")
+        finally:
+            await client.close()
 
 
 def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
@@ -1462,28 +2040,37 @@ def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
 
 
 def main() -> int:
-    args = sys.argv[1:]
-    if len(args) >= 3 and args[0] == "--run-demo-hass":
-        return _run_demo_hass(args[1], args[2])
+    raw_args = sys.argv[1:]
+    if len(raw_args) >= 3 and raw_args[0] == "--run-demo-hass":
+        return _run_demo_hass(raw_args[1], raw_args[2])
 
-    lossless = "--quantize" not in args
-    responsive_dir: Path | None = None
-    for idx, arg in enumerate(args):
-        if arg == "--responsive-dir" and idx + 1 < len(args):
-            responsive_dir = Path(args[idx + 1]).expanduser().resolve()
-        elif arg.startswith("--responsive-dir="):
-            responsive_dir = Path(arg.split("=", 1)[1]).expanduser().resolve()
-    if "--optimize-only" in args:
+    args = _parse_args(raw_args)
+    lossless = not args.quantize
+    responsive_dir = (
+        args.responsive_dir.expanduser().resolve() if args.responsive_dir is not None else None
+    )
+    if args.optimize_only:
+        t0 = time.perf_counter()
         _optimize_screenshots(OUTPUT_DIR, lossless=lossless)
         if responsive_dir is not None:
             _optimize_screenshots(responsive_dir, lossless=lossless)
+        print(f"Optimize-only finished in {time.perf_counter() - t0:.2f}s")
         return 0
+
+    selected = _resolve_selected_shots(args.only)
+    themes: tuple[tuple[str, bool], ...] = (
+        (("light", False), ("dark", True))
+        if args.theme == "both"
+        else ((args.theme, args.theme == "dark"),)
+    )
+    workers_per_theme = max(1, min(6, int(args.workers)))
 
     hass_bin = Path(sys.executable).parent / "hass"
     if not hass_bin.exists():
         print(f"ERROR: hass binary not found at {hass_bin}", file=sys.stderr)
         return 1
 
+    t_total_start = time.perf_counter()
     _prepare_demo_dir()
     mock_gw = _MockGatewayThread(MOCK_GATEWAY_HOST, MOCK_GATEWAY_PORT)
     print(f"Starting mock Meltem gateway on {MOCK_GATEWAY_HOST}:{MOCK_GATEWAY_PORT}...")
@@ -1508,13 +2095,16 @@ def main() -> int:
             env=env,
         )
         try:
-            print("Starting local Home Assistant demo instance...")
-            _wait_for_ha(timeout_s=90.0)
-            print("Completing onboarding...")
-            tokens = _complete_onboarding()
-            print("Capturing screenshots with Playwright...")
-            _capture_all(tokens, lossless=lossless, responsive_dir=responsive_dir)
-            print(f"Done! Screenshots saved to {OUTPUT_DIR}")
+            asyncio.run(
+                _run_demo_session(
+                    selected=selected,
+                    themes=themes,
+                    workers_per_theme=workers_per_theme,
+                    lossless=lossless,
+                    responsive_dir=responsive_dir,
+                    t_total_start=t_total_start,
+                )
+            )
             return 0
         finally:
             proc.terminate()

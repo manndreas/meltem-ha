@@ -93,6 +93,13 @@
 
 ### Changed
 
+- **Lossless WebP documentation screenshots & faster parallel capture:**
+  Migrated all 20 light/dark documentation screenshots under
+  `docs/images/screenshots/` from PNG to lossless RGB WebP (−59% total size)
+  and refactored `tools/capture_screenshots.py` to parallel `async_playwright`
+  with persistent HTTP/WebSocket API setup, client-side SPA navigation,
+  Shadow-DOM readiness checks, full read-group readiness before capture,
+  pipelined WebP encoding, and `--workers`/`--theme`/`--only` CLI flags.
 - **Home Assistant `2026.12.3`, toolchain upgrades, DIN 5008 typography & dead-code cleanup:**
   - **Breaking:** Requires Home Assistant `2026.12.3` or newer (migrated
     `homeassistant.helpers.typing.UNDEFINED` to `Undefined`, bumped pinned

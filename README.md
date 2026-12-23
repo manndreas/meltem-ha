@@ -14,9 +14,9 @@ Meltem Modbus (`meltem_ventilation`) is an unofficial integration that talks dir
 [Why Meltem Modbus](#why-meltem-modbus) · [Features](#what-it-controls) · [How It Works](#how-it-works) · [Dashboard](#inside-the-dashboard) · [Quick Start](#quick-start) · [Supported Profiles](#supported-profiles) · [Troubleshooting](#troubleshooting--diagnostics) · [Docs](#documentation)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-overview-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-overview-light.png">
-  <img alt="Meltem Modbus whole-house ventilation cockpit showing total supply/extract balance and directly operable room cards" src="./docs/images/screenshots/dashboard-overview-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-overview-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-overview-light.webp">
+  <img alt="Meltem Modbus whole-house ventilation cockpit showing total supply/extract balance and directly operable room cards" src="./docs/images/screenshots/dashboard-overview-dark.webp">
 </picture>
 
 ## Why Meltem Modbus?
@@ -66,18 +66,18 @@ Once configured, Meltem Modbus registers a live **Meltem** (`mdi:air-filter`) si
 ### Room Detail — Native `m³/h`, Sensor Curves, 4-Stream HRV & History
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-room-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-room-light.png">
-  <img alt="Meltem room detail view showing native m³/h room controls, interactive humidity and CO2 control curves, 4-airstream heat recovery schematic, and 24h history chart" src="./docs/images/screenshots/dashboard-room-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-room-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-room-light.webp">
+  <img alt="Meltem room detail view showing native m³/h room controls, interactive humidity and CO2 control curves, 4-airstream heat recovery schematic, and 24h history chart" src="./docs/images/screenshots/dashboard-room-dark.webp">
 </picture>
 
 | Cross-Ventilation Studio & Flow Preview | Climate Trends & 4-Airstream HRV |
 | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-cross-vent-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-cross-vent-light.png"><img alt="Meltem Cross-ventilation Studio showing Supply, Unchanged, and Extract room assignments, capacity guard, and balanced distribution preview" src="./docs/images/screenshots/dashboard-cross-vent-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-climate-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-climate-light.png"><img alt="Meltem Climate and HRV tab showing 24-hour temperature recovery ΔT chart and per-room counterflow heat exchanger schematics" src="./docs/images/screenshots/dashboard-climate-dark.png"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-cross-vent-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-cross-vent-light.webp"><img alt="Meltem Cross-ventilation Studio showing Supply, Unchanged, and Extract room assignments, capacity guard, and balanced distribution preview" src="./docs/images/screenshots/dashboard-cross-vent-dark.webp"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-climate-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-climate-light.webp"><img alt="Meltem Climate and HRV tab showing 24-hour temperature recovery ΔT chart and per-room counterflow heat exchanger schematics" src="./docs/images/screenshots/dashboard-climate-dark.webp"></picture> |
 
 | Gateway Link, Filter Countdown & Read Health | Native Device Pages & Unit Subentries |
 | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-maintenance-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-maintenance-light.png"><img alt="Meltem Maintenance and System tab showing gateway Modbus link KPIs, urgency-sorted filter bars, and expandable per-unit read health" src="./docs/images/screenshots/dashboard-maintenance-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-unit-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-unit-light.png"><img alt="Meltem native Home Assistant room unit device page showing directional fan controls, sensors, and linked automations" src="./docs/images/screenshots/device-unit-dark.png"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-maintenance-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-maintenance-light.webp"><img alt="Meltem Maintenance and System tab showing gateway Modbus link KPIs, urgency-sorted filter bars, and expandable per-unit read health" src="./docs/images/screenshots/dashboard-maintenance-dark.webp"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-unit-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-unit-light.webp"><img alt="Meltem native Home Assistant room unit device page showing directional fan controls, sensors, and linked automations" src="./docs/images/screenshots/device-unit-dark.webp"></picture> |
 
 ### Four Ways to Use the Frontend
 

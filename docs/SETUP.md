@@ -87,48 +87,48 @@ theme.
 
 ### Setup Wizard — Gateway Connection
 
-Full size: [Light](./images/screenshots/setup-connection-light.png) · [Dark](./images/screenshots/setup-connection-dark.png)
+Full size: [Light](./images/screenshots/setup-connection-light.webp) · [Dark](./images/screenshots/setup-connection-dark.webp)
 
-<a href="./images/screenshots/setup-connection-dark.png">
+<a href="./images/screenshots/setup-connection-dark.webp">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-connection-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-connection-light.png">
-    <img alt="Meltem Modbus setup wizard gateway connection step" src="./images/screenshots/setup-connection-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-connection-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-connection-light.webp">
+    <img alt="Meltem Modbus setup wizard gateway connection step" src="./images/screenshots/setup-connection-dark.webp">
   </picture>
 </a>
 
 ### Setup Wizard — Unit Profiles
 
-Full size: [Light](./images/screenshots/setup-profiles-light.png) · [Dark](./images/screenshots/setup-profiles-dark.png)
+Full size: [Light](./images/screenshots/setup-profiles-light.webp) · [Dark](./images/screenshots/setup-profiles-dark.webp)
 
-<a href="./images/screenshots/setup-profiles-dark.png">
+<a href="./images/screenshots/setup-profiles-dark.webp">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-profiles-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-profiles-light.png">
-    <img alt="Meltem Modbus setup wizard detected units and profile assignment" src="./images/screenshots/setup-profiles-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-profiles-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-profiles-light.webp">
+    <img alt="Meltem Modbus setup wizard detected units and profile assignment" src="./images/screenshots/setup-profiles-dark.webp">
   </picture>
 </a>
 
 ### Integration & Unit Subentries
 
-Full size: [Light](./images/screenshots/integration-overview-light.png) · [Dark](./images/screenshots/integration-overview-dark.png)
+Full size: [Light](./images/screenshots/integration-overview-light.webp) · [Dark](./images/screenshots/integration-overview-dark.webp)
 
-<a href="./images/screenshots/integration-overview-dark.png">
+<a href="./images/screenshots/integration-overview-dark.webp">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/integration-overview-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/integration-overview-light.png">
-    <img alt="Meltem Modbus integration overview with gateway hub and unit subentries" src="./images/screenshots/integration-overview-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/integration-overview-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/integration-overview-light.webp">
+    <img alt="Meltem Modbus integration overview with gateway hub and unit subentries" src="./images/screenshots/integration-overview-dark.webp">
   </picture>
 </a>
 
 ### Gateway Device Page
 
-Full size: [Light](./images/screenshots/device-gateway-light.png) · [Dark](./images/screenshots/device-gateway-dark.png)
+Full size: [Light](./images/screenshots/device-gateway-light.webp) · [Dark](./images/screenshots/device-gateway-dark.webp)
 
-<a href="./images/screenshots/device-gateway-dark.png">
+<a href="./images/screenshots/device-gateway-dark.webp">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/device-gateway-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/device-gateway-light.png">
-    <img alt="Meltem Gateway M-WRG-GW device page" src="./images/screenshots/device-gateway-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/device-gateway-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/device-gateway-light.webp">
+    <img alt="Meltem Gateway M-WRG-GW device page" src="./images/screenshots/device-gateway-dark.webp">
   </picture>
 </a>
