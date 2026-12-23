@@ -130,3 +130,26 @@ Next step:
   [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
   candidate B (block `41100..41106`, benchmarked in T-13) instead of adding a
   separate request.
+
+## TODO-9 — External sensor coupling and demand control for base units
+
+Priority: low
+Status: open, future idea
+
+Finding:
+
+- Base `M-WRG-S` and `M-WRG-II` units only carry the exhaust-air temperature
+  sensor for frost protection and have no built-in humidity, CO2, or
+  indoor/outdoor temperature sensors ([models.md](reference/models.md#sensor-equipment)).
+- Coupling external Home Assistant indoor and outdoor sensors (CO2,
+  temperature, relative humidity) could give base units demand-driven airflow
+  control with absolute-humidity gating (reusing `environment.py`), summer
+  temperature/night-cooling logic (`set_cross_ventilation`), and acoustic
+  limits, provided writes stay conservative for the 868.3 MHz `M-WRG-GW` link.
+
+Next step:
+
+- Review the architecture options, gateway constraints, and open questions in
+  [plans/external-sensor-demand-control.md](plans/external-sensor-demand-control.md).
+- Decide whether to start with Home Assistant Blueprints, read-only external
+  sensor linking, or an opt-in built-in demand controller.
