@@ -2,8 +2,9 @@
  * Styles for `custom:meltem-heat-recovery-card`.
  *
  * Responsive 3-column exchanger schematic on wide cards (`> 420px`) that
- * seamlessly reflows to a 2x2 + full-width center core at 360px with zero
- * horizontal overflow. Honors `prefers-reduced-motion`.
+ * seamlessly reflows to a 2x2 + full-width center core at narrow widths with
+ * zero horizontal overflow, full RTL mirroring, WCAG AA text contrast, and
+ * `prefers-reduced-motion` + off-screen animation pausing.
  */
 
 import { css } from "lit";
@@ -22,6 +23,14 @@ export const HRV_CARD_STYLES = css`
     overflow: hidden;
     text-overflow: ellipsis;
     flex-shrink: 1;
+  }
+
+  /* Keep the alert live region mounted so screen readers observe insertions while taking 0px when empty. */
+  .mv-alert-stack.is-empty {
+    height: 0;
+    overflow: hidden;
+    margin-block-end: calc(-1 * var(--mv-stack-gap, 12px));
+    pointer-events: none;
   }
 
   .mv-hrv-body {
@@ -100,7 +109,7 @@ export const HRV_CARD_STYLES = css`
     color: var(--primary-text-color);
     font-family: inherit;
     text-align: start;
-    transition: border-color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
   button.mv-hrv-node {
@@ -112,8 +121,15 @@ export const HRV_CARD_STYLES = css`
     background: color-mix(in srgb, var(--mv-stream-color) 16%, var(--mv-surface-subtle));
   }
 
+  /* Desaturate container chrome without reducing text opacity so idle labels keep >= 4.5:1 WCAG AA contrast. */
   .mv-hrv-node.is-idle {
-    opacity: 0.72;
+    background: var(--mv-surface-subtle);
+    border-color: var(--mv-divider);
+    border-inline-start-color: color-mix(in srgb, var(--mv-stream-color) 42%, var(--mv-divider));
+  }
+
+  .mv-hrv-node.is-idle .mv-hrv-node-head ha-icon {
+    color: var(--secondary-text-color);
   }
 
   .mv-hrv-node-head {
@@ -138,16 +154,21 @@ export const HRV_CARD_STYLES = css`
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color);
+    white-space: nowrap;
   }
 
   .mv-hrv-node-sub {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 2px 6px;
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
+  }
+
+  .mv-hrv-node-sub > span {
+    white-space: nowrap;
   }
 
   .mv-hrv-core {
@@ -166,7 +187,12 @@ export const HRV_CARD_STYLES = css`
     width: 100%;
     height: auto;
     max-height: 132px;
-    overflow: visible;
+    contain: layout paint;
+  }
+
+  /* Mirror flow paths & arrowheads horizontally in RTL so streams align with flipped CSS Grid columns. */
+  :host(:dir(rtl)) .mv-hrv-svg {
+    transform: scaleX(-1);
   }
 
   .mv-hrv-box {
@@ -208,6 +234,14 @@ export const HRV_CARD_STYLES = css`
     opacity: 0.92;
   }
 
+  .mv-hrv-arrow.is-extract {
+    stroke: color-mix(in srgb, var(--primary-text-color) 42%, var(--mv-exhaust-color, #78909c));
+  }
+
+  .mv-hrv-arrow.is-supply {
+    stroke: var(--mv-supply-color, #0288d1);
+  }
+
   .mv-hrv-arrow.is-idle {
     opacity: 0.32;
   }
@@ -218,6 +252,10 @@ export const HRV_CARD_STYLES = css`
     stroke-linecap: round;
     stroke-dasharray: 8 12;
     animation: mv-hrv-flow var(--mv-flow-dur, 2s) linear infinite;
+  }
+
+  .mv-hrv-svg.is-paused .mv-hrv-stream-flow {
+    animation-play-state: paused;
   }
 
   @keyframes mv-hrv-flow {
@@ -243,18 +281,27 @@ export const HRV_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 2px;
     min-width: 54px;
-    padding: 4px 10px;
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-card);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
     font-variant-numeric: tabular-nums;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .mv-hrv-core-badge.has-tip {
+    padding-inline-end: 6px;
   }
 
   .mv-hrv-core-badge.is-good {
     border-color: color-mix(in srgb, var(--mv-recovery-color) 55%, transparent);
+  }
+
+  .mv-hrv-core-badge:has(.mv-hrv-core-btn:hover:not(:disabled)) {
+    border-color: var(--primary-color, #03a9f4);
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, var(--mv-surface-card));
   }
 
   .mv-hrv-core-btn {
@@ -262,8 +309,12 @@ export const HRV_CARD_STYLES = css`
     display: inline-flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: 0;
-    padding: 0;
+    min-width: 52px;
+    min-height: 36px;
+    padding: 4px 10px;
+    border-radius: calc(var(--mv-radius-m) - 1px);
     border: none;
     background: transparent;
     color: var(--primary-text-color);
@@ -272,16 +323,8 @@ export const HRV_CARD_STYLES = css`
     cursor: pointer;
   }
 
-  .mv-hrv-inline-btn {
-    appearance: none;
-    display: inline-flex;
-    align-items: baseline;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: inherit;
-    font-family: inherit;
-    cursor: pointer;
+  .mv-hrv-core-badge.has-tip .mv-hrv-core-btn {
+    padding-inline-end: 4px;
   }
 
   .mv-hrv-core-btn:disabled {
@@ -311,12 +354,12 @@ export const HRV_CARD_STYLES = css`
     color: var(--mv-recovery-color);
   }
 
-  .mv-kpi-val.is-positive {
-    color: var(--mv-recovery-color);
-  }
-
   .mv-hrv-kpis {
     --mv-kpi-cols: 2;
+  }
+
+  .mv-hrv-kpis .mv-kpi-val {
+    white-space: nowrap;
   }
 
   .mv-hrv-kpi-head {
@@ -330,6 +373,10 @@ export const HRV_CARD_STYLES = css`
     font-weight: 600;
     color: var(--secondary-text-color);
     --mdc-icon-size: 15px;
+  }
+
+  .mv-hrv-kpi-tile-wrap .mv-kpi-tile.has-tip .mv-hrv-kpi-head {
+    padding-inline-end: 24px;
   }
 
   .mv-hrv-kpi-head-main {
@@ -358,19 +405,30 @@ export const HRV_CARD_STYLES = css`
 
   .mv-hrv-kpi-tile-wrap > .mv-kpi-tile {
     flex: 1 1 auto;
+    width: 100%;
+  }
+
+  .mv-hrv-kpi-tip {
+    position: absolute;
+    inset-block-start: 7px;
+    inset-inline-end: 8px;
+    z-index: 2;
   }
 
   .mv-hrv-kpi-sub {
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .mv-hrv-kpi-row {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 6px;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    width: 100%;
   }
 
   @container (min-width: 820px) {
@@ -398,20 +456,14 @@ export const HRV_CARD_STYLES = css`
     }
   }
 
-  @container (min-width: 1120px) {
+  @container (min-width: 1280px) {
     .mv-hrv-kpis:has(> :nth-child(3)) {
       --mv-kpi-cols: 2;
     }
   }
 
   @container (max-width: 420px) {
-    .mv-hrv-body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--mv-stack-gap, 12px);
-  }
-
-  .mv-hrv-schematic {
+    .mv-hrv-schematic {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       grid-template-rows: auto auto auto auto;
       grid-template-areas:
@@ -439,7 +491,8 @@ export const HRV_CARD_STYLES = css`
       animation: none;
     }
 
-    .mv-hrv-node {
+    .mv-hrv-node,
+    .mv-hrv-core-badge {
       transition: none;
     }
   }

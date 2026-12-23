@@ -130,6 +130,7 @@ shown in room detail subviews for `-F`, `-FC`, and `O/VOC-AUL` units.
 type: custom:meltem-heat-recovery-card
 unit: slave_2
 show_header: true
+show_unit_badge: true
 ```
 
 ### `custom:meltem-climate-chart-card`

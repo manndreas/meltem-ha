@@ -374,6 +374,7 @@ export const HRV_CARD_I18N = {
     "state_stopped": "Fans stopped",
     "frost_active": "Frost protection active — supply airflow reduced or paused.",
     "kpi_temp_gain": "Temp. gain (ΔT)",
+    "kpi_temp_cooling": "Cooling (ΔT)",
     "kpi_dehumidify": "Dehumidification",
     "dehumidify_yes": "Possible",
     "dehumidify_no": "Not possible",
@@ -386,6 +387,7 @@ export const HRV_CARD_I18N = {
     "status_fans_stopped": "Efficiency is unavailable while supply or extract fan is stopped.",
     "status_spread_small": "Indoor–outdoor temperature spread is below 2 °C for a reliable efficiency ratio.",
     "status_missing": "Waiting for fresh temperature and airflow readings.",
+    "status_unavailable": "Unit is currently unavailable.",
     "aria_schematic": "Heat exchanger schematic: outdoor {outdoor} to supply {supply}, extract {extract} to exhaust {exhaust}, heat recovery {hrv}."
   },
   "de": {
@@ -405,6 +407,7 @@ export const HRV_CARD_I18N = {
     "state_stopped": "Lüfter aus",
     "frost_active": "Frostschutz aktiv – Zuluftstrom reduziert oder pausiert.",
     "kpi_temp_gain": "Temp.-Gewinn (ΔT)",
+    "kpi_temp_cooling": "Kühlung (ΔT)",
     "kpi_dehumidify": "Entfeuchtung",
     "dehumidify_yes": "Möglich",
     "dehumidify_no": "Nicht möglich",
@@ -417,6 +420,7 @@ export const HRV_CARD_I18N = {
     "status_fans_stopped": "Wirkungsgrad ist nicht verfügbar, solange Zu- oder Abluftlüfter stehen.",
     "status_spread_small": "Temperaturdifferenz zwischen innen und außen unter 2 °C für eine stabile Berechnung.",
     "status_missing": "Warte auf aktuelle Temperatur- und Luftstromwerte.",
+    "status_unavailable": "Gerät ist derzeit nicht verfügbar.",
     "aria_schematic": "Wärmetauscher-Schema: Außenluft {outdoor} zu Zuluft {supply}, Abluft {extract} zu Fortluft {exhaust}, Wärmerückgewinnung {hrv}."
   }
 } as const;

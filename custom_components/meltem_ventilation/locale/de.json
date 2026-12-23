@@ -221,6 +221,7 @@
     "state_stopped": "Lüfter aus",
     "frost_active": "Frostschutz aktiv – Zuluftstrom reduziert oder pausiert.",
     "kpi_temp_gain": "Temp.-Gewinn (ΔT)",
+    "kpi_temp_cooling": "Kühlung (ΔT)",
     "kpi_dehumidify": "Entfeuchtung",
     "dehumidify_yes": "Möglich",
     "dehumidify_no": "Nicht möglich",
@@ -233,6 +234,7 @@
     "status_fans_stopped": "Wirkungsgrad ist nicht verfügbar, solange Zu- oder Abluftlüfter stehen.",
     "status_spread_small": "Temperaturdifferenz zwischen innen und außen unter 2 °C für eine stabile Berechnung.",
     "status_missing": "Warte auf aktuelle Temperatur- und Luftstromwerte.",
+    "status_unavailable": "Gerät ist derzeit nicht verfügbar.",
     "aria_schematic": "Wärmetauscher-Schema: Außenluft {outdoor} zu Zuluft {supply}, Abluft {extract} zu Fortluft {exhaust}, Wärmerückgewinnung {hrv}."
   },
   "climate_chart_card": {
