@@ -2,7 +2,10 @@
   "config": {
     "MD013": false,
     "MD033": {
-      "allowed_elements": ["a", "details", "img", "picture", "source", "strong", "summary"]
+      "allowed_elements": ["a", "details", "div", "img", "picture", "source", "strong", "sub", "summary"]
+    },
+    "MD041": {
+      "allow_preamble": true
     }
   }
 }
