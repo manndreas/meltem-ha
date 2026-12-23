@@ -130,6 +130,33 @@
 
 ### Fixed
 
+- **Maintenance card health accuracy, monotonic filter bar, drill-downs, accessibility, and 820 px layout:**
+  Included the default-enabled `error_status` flag in unit fault detection,
+  overall health classification, fallback entity watching, and expanded unit
+  diagnostics so active unit errors never display under a healthy status;
+  resolved startup and status contradictions by adding a `"waiting"` header
+  state, aligning gateway success-rate (`< 98 %`), backoff (`> 0 s`), and
+  timeout thresholds, decoupling `"fault"` from `"stale"` on unit rows,
+  keeping `0/0` unit tiles neutral, and showing `"Unavailable"`, `"Waiting"`,
+  or `"{ok}/{total} OK"` instead of `"All OK"` when filter readings are
+  missing; switched filter progress bars to a monotonic `0 % → 100 %` usage
+  scale with indeterminate ARIA attributes when unknown; aligned read-group
+  row styling with issue counts (`Retrying` vs. `Unsupported` optional groups);
+  added interactive `hass-more-info` drill-down chips for active fault flags
+  and all enabled unit diagnostic entities; kept `.hm-kpi-value` text at
+  `var(--primary-text-color)` with semantic dots and `3 px` accent borders for
+  WCAG AA contrast; removed overriding `aria-label` on `.hm-unit-summary` so
+  screen readers announce unit status and fault badges alongside
+  `aria-controls`; enforced `>= 28 px` interactive touch targets and added
+  `Escape` dismissal, focus restoration, and non-wrapping `role="status"` on
+  the counter-reset confirmation bar; added `container-type: inline-size` to
+  the 2-column split containers (`>= 820 px`) so nested KPI and read-group
+  grids never crush at `820–960 px`; degraded unbacked optional gateway chips
+  to non-interactive `<span>` elements; gated relative `room-*` links behind
+  opt-in `room_navigation_enabled: true` (set automatically on the Meltem
+  dashboard) with native `hass-more-info` fallback on standalone dashboards;
+  and added guarded `setConfig()`, full fallback `_watchKey()` + post-reset
+  refresh, and post-load WebSocket error banners.
 - **Climate chart card mobile touch scrubbing, accessibility, contrast, and layout polish:**
   Preserved touch-pinned crosshairs across `pointerleave` on mobile screens
   with second-tap and outside-tap dismissal, and dynamically clamped

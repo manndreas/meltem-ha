@@ -31,6 +31,7 @@ import {
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
+import { renderPostLoadErrorBanner } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
 import {
   callHaService,
@@ -38,11 +39,12 @@ import {
   navigateToLovelacePath,
   resolveCardLang,
   resolveCardLangKey,
+  resolveNavigationPath,
   tCard,
 } from "../shared.ts";
 import {
-  countDueFilters,
-  countSoonFilters,
+  type BadgeTone,
+  classifyReadGroup,
   filterBarPercent,
   filterUrgency,
   formatAgeSeconds,
@@ -51,9 +53,12 @@ import {
   formatShortDate,
   formatWriteKeyLabel,
   overallSystemHealth,
+  partitionReadGroups,
   readGroupLabel,
   successRateTone,
+  summarizeFilters,
   transportLabelKey,
+  unitHasFault,
   unitHealthStatus,
   writeStatusBadge,
 } from "./maintenance-logic.ts";
@@ -66,6 +71,7 @@ export interface HealthMaintenanceCardConfig {
   show_header?: boolean;
   default_expand_diagnostics?: boolean;
   sections?: MaintenanceSectionsMode;
+  room_navigation_enabled?: boolean;
   language?: string;
 }
 
@@ -148,9 +154,14 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     }, 10_000);
   }
 
-  public setConfig(config: HealthMaintenanceCardConfig): void {
-    this._config = { ...config };
-    const nextDefault = Boolean(config.default_expand_diagnostics);
+  public setConfig(config: HealthMaintenanceCardConfig | null | undefined): void {
+    const raw = (config && typeof config === "object" ? config : {}) as HealthMaintenanceCardConfig;
+    this._config = {
+      ...raw,
+      room_navigation_enabled:
+        typeof raw.room_navigation_enabled === "boolean" ? raw.room_navigation_enabled : undefined,
+    };
+    const nextDefault = Boolean(this._config.default_expand_diagnostics);
     if (!this._cumulativeUserToggled || nextDefault !== this._lastDefaultExpandDiag) {
       this._cumulativeExpanded = nextDefault;
       this._lastDefaultExpandDiag = nextDefault;
@@ -193,18 +204,19 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       if (eid) parts.push(`${eid}=${hass.states[eid]?.state ?? ""}`);
     }
     for (const flt of data.filters) {
-      if (flt.filter_entity_id) {
-        parts.push(`${flt.filter_entity_id}=${hass.states[flt.filter_entity_id]?.state ?? ""}`);
-      }
-      if (flt.days_entity_id) {
-        parts.push(`${flt.days_entity_id}=${hass.states[flt.days_entity_id]?.state ?? ""}`);
+      for (const eid of [
+        flt.filter_entity_id,
+        flt.days_entity_id,
+        flt.operating_hours_entity_id,
+        flt.fan_motor_hours_entity_id,
+      ]) {
+        if (eid) parts.push(`${eid}=${hass.states[eid]?.state ?? ""}`);
       }
     }
     for (const unit of data.units) {
-      const dh = unit.entities.data_health;
-      if (dh) parts.push(`${dh}=${hass.states[dh]?.state ?? ""}`);
-      const conn = unit.entities.connectivity;
-      if (conn) parts.push(`${conn}=${hass.states[conn]?.state ?? ""}`);
+      for (const eid of Object.values(unit.entities)) {
+        if (eid) parts.push(`${eid}=${hass.states[eid]?.state ?? ""}`);
+      }
     }
     return parts.join("|");
   }
@@ -244,6 +256,32 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     this._expandedReadGroups = next;
   }
 
+  private _canNavigateRoom(path: string | null | undefined): path is string {
+    if (!path) return false;
+    return this._config.room_navigation_enabled === true || path.startsWith("/");
+  }
+
+  private _roomHref(path: string): string {
+    const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
+    return resolveNavigationPath(pathname, path);
+  }
+
+  private _focusElement(selector: string): void {
+    void this.updateComplete.then(() => {
+      this.shadowRoot?.querySelector<HTMLElement>(selector)?.focus();
+    });
+  }
+
+  private _openResetConfirm(): void {
+    this._confirmReset = true;
+    this._focusElement(".hm-confirm-cancel");
+  }
+
+  private _cancelResetConfirm(): void {
+    this._confirmReset = false;
+    this._focusElement(".hm-reset-trigger");
+  }
+
   private _navigateLink(ev: MouseEvent, path: string | null): void {
     if (!path) return;
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
@@ -259,6 +297,11 @@ export class MeltemHealthMaintenanceCard extends LitElement {
       await callHaService(hass, "button", "press", {}, { entity_id: resetEntityId });
       this._confirmReset = false;
       showToast(this._t("reset_toast"), { kind: "success", host: this });
+      if (!this._widget.isSubscribed) {
+        this._widget.invalidateWatchKey();
+        void this._widget.refresh();
+      }
+      this._focusElement(".hm-reset-trigger");
     } catch (err) {
       showToast(extractHaErrorMessage(err), { kind: "error", host: this });
     } finally {
@@ -270,19 +313,30 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     if (this._config.show_header === false) return nothing;
     const mode = this._sectionsMode();
     const overall = overallSystemHealth(data);
-    const pillClass = overall === "offline" ? "error" : overall === "attention" ? "warn" : "ok";
+    const pillClass =
+      overall === "offline"
+        ? "error"
+        : overall === "attention"
+          ? "warn"
+          : overall === "waiting"
+            ? "info"
+            : "ok";
     const pillIcon =
       overall === "offline"
         ? "mdi:lan-disconnect"
         : overall === "attention"
           ? "mdi:alert-outline"
-          : "mdi:check-circle-outline";
+          : overall === "waiting"
+            ? "mdi:clock-outline"
+            : "mdi:check-circle-outline";
     const pillText =
       overall === "offline"
         ? this._t("status_offline")
         : overall === "attention"
           ? this._t("status_attention")
-          : this._t("status_healthy");
+          : overall === "waiting"
+            ? this._t("status_waiting")
+            : this._t("status_healthy");
     const titleKey: MaintenanceCardI18nKey =
       mode === "overview"
         ? "title_overview"
@@ -315,6 +369,33 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     `;
   }
 
+  private _renderChip(
+    icon: string,
+    text: string,
+    entityId?: string,
+    tone?: "warn" | "error",
+  ): TemplateResult {
+    const toneClass = tone ? ` ${tone}` : "";
+    if (entityId) {
+      return html`
+        <button
+          type="button"
+          class="hm-chip${toneClass}"
+          @click=${() => dispatchMoreInfo(this, entityId)}
+        >
+          <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
+          <span>${text}</span>
+        </button>
+      `;
+    }
+    return html`
+      <span class="hm-chip${toneClass}">
+        <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
+        <span>${text}</span>
+      </span>
+    `;
+  }
+
   private _renderGatewaySection(
     gw: MaintenanceGatewayPayload,
     overallHealthy: boolean,
@@ -341,6 +422,14 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           ? this._t("conn_disconnected")
           : this._t("conn_unknown");
     const rateTone = successRateTone(gw.request_success_rate);
+    const unitsTone: BadgeTone =
+      gw.configured_unit_count === 0
+        ? "muted"
+        : gw.available_unit_count === 0 && gw.connected === false
+          ? "error"
+          : gw.available_unit_count < gw.configured_unit_count
+            ? "warn"
+            : "ok";
     const unitsSub =
       gw.reported_device_count !== null && gw.reported_device_count !== gw.configured_unit_count
         ? this._t("kpi_units_reported", { reported: gw.reported_device_count })
@@ -356,65 +445,51 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     const optChips: TemplateResult[] = [];
     if (gw.rf_load_current_hour !== null) {
       const val = formatPercent(gw.rf_load_current_hour, 2, lang);
-      const eid = gw.entities.gateway_rf_load_current_hour;
-      optChips.push(html`
-        <button
-          type="button"
-          class="hm-chip"
-          @click=${() => {
-            if (eid) dispatchMoreInfo(this, eid);
-          }}
-        >
-          <ha-icon icon="mdi:radio-tower" aria-hidden="true"></ha-icon>
-          ${this._t("chip_rf_load", { value: val })}
-        </button>
-      `);
+      optChips.push(
+        this._renderChip(
+          "mdi:radio-tower",
+          this._t("chip_rf_load", { value: val }),
+          gw.entities.gateway_rf_load_current_hour,
+        ),
+      );
     }
     if (gw.rf_messages_current_hour !== null) {
-      const eid = gw.entities.gateway_rf_messages_current_hour;
-      optChips.push(html`
-        <button
-          type="button"
-          class="hm-chip"
-          @click=${() => {
-            if (eid) dispatchMoreInfo(this, eid);
-          }}
-        >
-          <ha-icon icon="mdi:message-processing-outline" aria-hidden="true"></ha-icon>
-          ${this._t("chip_rf_messages", { count: gw.rf_messages_current_hour })}
-        </button>
-      `);
+      optChips.push(
+        this._renderChip(
+          "mdi:message-processing-outline",
+          this._t("chip_rf_messages", { count: gw.rf_messages_current_hour }),
+          gw.entities.gateway_rf_messages_current_hour,
+        ),
+      );
     }
     if (gw.uptime_days !== null) {
-      const eid = gw.entities.gateway_uptime;
-      optChips.push(html`
-        <button
-          type="button"
-          class="hm-chip"
-          @click=${() => {
-            if (eid) dispatchMoreInfo(this, eid);
-          }}
-        >
-          <ha-icon icon="mdi:timer-outline" aria-hidden="true"></ha-icon>
-          ${this._t("chip_uptime", { days: formatDecimal(gw.uptime_days, 1, lang) })}
-        </button>
-      `);
+      optChips.push(
+        this._renderChip(
+          "mdi:timer-outline",
+          this._t("chip_uptime", { days: formatDecimal(gw.uptime_days, 1, lang) }),
+          gw.entities.gateway_uptime,
+        ),
+      );
     }
     if (gw.backoff_seconds !== null && gw.backoff_seconds > 0) {
-      optChips.push(html`
-        <span class="hm-chip warn">
-          <ha-icon icon="mdi:clock-alert-outline" aria-hidden="true"></ha-icon>
-          ${this._t("chip_backoff", { seconds: Math.round(gw.backoff_seconds) })}
-        </span>
-      `);
+      optChips.push(
+        this._renderChip(
+          "mdi:clock-alert-outline",
+          this._t("chip_backoff", { seconds: Math.round(gw.backoff_seconds) }),
+          undefined,
+          "warn",
+        ),
+      );
     }
     if (gw.consecutive_timeouts > 0) {
-      optChips.push(html`
-        <span class="hm-chip warn">
-          <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-          ${this._t("chip_timeouts", { count: gw.consecutive_timeouts })}
-        </span>
-      `);
+      optChips.push(
+        this._renderChip(
+          "mdi:alert-outline",
+          this._t("chip_timeouts", { count: gw.consecutive_timeouts }),
+          undefined,
+          "warn",
+        ),
+      );
     }
 
     const connEntity = gw.entities.gateway_connectivity;
@@ -453,7 +528,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
             this._t("kpi_units"),
             `${gw.available_unit_count}/${gw.configured_unit_count}`,
             unitsSub,
-            gw.available_unit_count < gw.configured_unit_count ? "warn" : "ok",
+            unitsTone,
             gw.entities.gateway_connected_devices,
           )}
           ${this._renderKpiTile(
@@ -498,42 +573,58 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     label: string,
     value: string,
     sub: string,
-    tone: string,
+    tone: BadgeTone,
     entityId?: string,
   ): TemplateResult {
-    const valClass = tone === "ok" || tone === "warn" || tone === "error" ? tone : "";
+    const tileToneClass = tone === "warn" ? " is-warn" : tone === "error" ? " is-error" : "";
+    const showDot = tone === "ok" || tone === "warn" || tone === "error";
+    const content = html`
+      <span class="hm-kpi-label">${label}</span>
+      <span class="hm-kpi-val-row">
+        ${showDot ? html`<span class="hm-kpi-dot ${tone}" aria-hidden="true"></span>` : nothing}
+        <span class="hm-kpi-value">${value}</span>
+      </span>
+      ${sub ? html`<span class="hm-kpi-sub">${sub}</span>` : nothing}
+    `;
     if (entityId) {
       return html`
         <button
           type="button"
-          class="hm-kpi"
+          class="hm-kpi${tileToneClass}"
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
-          <span class="hm-kpi-label">${label}</span>
-          <span class="hm-kpi-value ${valClass}">${value}</span>
-          ${sub ? html`<span class="hm-kpi-sub">${sub}</span>` : nothing}
+          ${content}
         </button>
       `;
     }
-    return html`
-      <div class="hm-kpi">
-        <span class="hm-kpi-label">${label}</span>
-        <span class="hm-kpi-value ${valClass}">${value}</span>
-        ${sub ? html`<span class="hm-kpi-sub">${sub}</span>` : nothing}
-      </div>
-    `;
+    return html`<div class="hm-kpi${tileToneClass}">${content}</div>`;
   }
 
   private _renderFiltersSection(filters: readonly MaintenanceFilterItemPayload[]): TemplateResult {
-    const dueCount = countDueFilters(filters);
-    const soonCount = countSoonFilters(filters);
-    const badgeTone = dueCount > 0 ? "error" : soonCount > 0 ? "warn" : "ok";
-    const badgeText =
-      dueCount > 0
-        ? this._t("filters_due_count", { count: dueCount })
-        : soonCount > 0
-          ? this._t("filters_soon_count", { count: soonCount })
-          : this._t("filters_all_ok");
+    const lang = this._lang();
+    const summary = summarizeFilters(filters);
+    const missing = summary.unavailable + summary.unknown;
+    let badgeTone = "";
+    let badgeText: string;
+    if (summary.due > 0) {
+      badgeTone = "error";
+      badgeText = this._t("filters_due_count", { count: summary.due });
+    } else if (summary.soon > 0) {
+      badgeTone = "warn";
+      badgeText = this._t("filters_soon_count", { count: summary.soon });
+    } else if (summary.total > 0 && missing === summary.total) {
+      badgeTone = "";
+      badgeText =
+        summary.unavailable === summary.total
+          ? tCard(COMMON_UI_I18N, lang, "unavailable")
+          : this._t("filters_waiting");
+    } else if (missing > 0) {
+      badgeTone = "";
+      badgeText = this._t("filters_partial_ok", { ok: summary.ok, total: summary.total });
+    } else {
+      badgeTone = "ok";
+      badgeText = this._t("filters_all_ok");
+    }
     return html`
       <section class="hm-section">
         <div class="hm-section-head">
@@ -561,29 +652,61 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     const baseStatus =
       urgency === "due"
         ? this._t("filter_due")
-        : item.days_until_filter_change !== null
-          ? this._t("filter_days_left", { days: item.days_until_filter_change })
-          : this._t("filter_unknown");
+        : urgency === "unavailable"
+          ? tCard(COMMON_UI_I18N, lang, "unavailable")
+          : item.days_until_filter_change !== null
+            ? this._t("filter_days_left", { days: item.days_until_filter_change })
+            : this._t("filter_unknown");
     const statusText = estDate
       ? `${baseStatus} · ${this._t("filter_due_date", { date: estDate })}`
       : baseStatus;
     const targetEntity = item.days_entity_id ?? item.filter_entity_id;
+    const fallbackNameEntity =
+      targetEntity ?? item.operating_hours_entity_id ?? item.fan_motor_hours_entity_id;
     const hasHours = item.operating_hours !== null || item.fan_motor_hours !== null;
     const opEntity = item.operating_hours_entity_id;
     const fanEntity = item.fan_motor_hours_entity_id;
+    const canNav = this._canNavigateRoom(item.navigation_path);
 
     return html`
       <div class="hm-filter-row">
         <div class="hm-filter-top">
-          <button
-            type="button"
-            class="hm-filter-name-btn"
-            @click=${() => navigateToLovelacePath(item.navigation_path)}
-          >
-            <span>${item.name}</span>
-            <span class="hm-profile-tag">${item.profile_label}</span>
-            <ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
-          </button>
+          ${
+            canNav
+              ? html`
+                  <a
+                    class="hm-filter-name-btn"
+                    href=${this._roomHref(item.navigation_path)}
+                    @click=${(ev: MouseEvent) => this._navigateLink(ev, item.navigation_path)}
+                  >
+                    <span>${item.name}</span>
+                    <span class="hm-profile-tag">${item.profile_label}</span>
+                    <ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
+                  </a>
+                `
+              : fallbackNameEntity
+                ? html`
+                    <button
+                      type="button"
+                      class="hm-filter-name-btn"
+                      @click=${() => dispatchMoreInfo(this, fallbackNameEntity)}
+                    >
+                      <span>${item.name}</span>
+                      <span class="hm-profile-tag">${item.profile_label}</span>
+                      <ha-icon
+                        class="mv-drill-icon"
+                        icon="mdi:information-outline"
+                        aria-hidden="true"
+                      ></ha-icon>
+                    </button>
+                  `
+                : html`
+                    <span class="hm-filter-name-static">
+                      <span>${item.name}</span>
+                      <span class="hm-profile-tag">${item.profile_label}</span>
+                    </span>
+                  `
+          }
           ${
             targetEntity
               ? html`
@@ -603,10 +726,11 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           role="progressbar"
           aria-valuemin="0"
           aria-valuemax="100"
-          aria-valuenow=${pct}
+          aria-valuenow=${pct ?? nothing}
+          aria-valuetext=${statusText}
           aria-label=${this._t("filter_bar_aria", { unit: item.name, status: statusText })}
         >
-          <div class="hm-bar-fill ${urgency}" style="width: ${pct}%"></div>
+          <div class="hm-bar-fill ${urgency}" style="width: ${pct ?? 0}%"></div>
         </div>
         ${
           hasHours
@@ -667,20 +791,27 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     const lang = this._lang();
     const health = unitHealthStatus(unit);
     const expanded = this._expandedUnits.has(unit.key);
+    const safeKey = unit.key.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const panelId = `hm-unit-panel-${safeKey}`;
+    const hasFaultFlag = unitHasFault(unit);
     const statusLabel =
       health === "offline"
         ? this._t("unit_status_offline")
-        : health === "stale"
-          ? this._t("unit_status_stale")
-          : health === "ok"
-            ? this._t("unit_status_ok")
-            : this._t("unit_status_unknown");
+        : health === "fault"
+          ? this._t("unit_fault_badge")
+          : health === "stale"
+            ? this._t("unit_status_stale")
+            : health === "ok"
+              ? this._t("unit_status_ok")
+              : this._t("unit_status_unknown");
     const badgeTone =
-      health === "offline" ? "error" : health === "stale" ? "warn" : health === "ok" ? "ok" : "";
-    const hasFaultFlag =
-      unit.device_fault === true ||
-      unit.value_error_status === true ||
-      unit.rf_comm_status === true;
+      health === "offline" || health === "fault"
+        ? "error"
+        : health === "stale"
+          ? "warn"
+          : health === "ok"
+            ? "ok"
+            : "";
 
     return html`
       <div class="hm-unit-item">
@@ -688,7 +819,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           type="button"
           class="hm-unit-summary"
           aria-expanded=${expanded ? "true" : "false"}
-          aria-label=${this._t(expanded ? "unit_collapse" : "unit_expand", { unit: unit.name })}
+          aria-controls=${expanded ? panelId : nothing}
           @click=${() => this._toggleUnit(unit.key)}
         >
           <div class="hm-unit-left">
@@ -726,8 +857,13 @@ export class MeltemHealthMaintenanceCard extends LitElement {
 
           <div class="hm-unit-right">
             ${
-              hasFaultFlag
+              health !== "fault" && hasFaultFlag
                 ? html`<span class="hm-mini-badge error">${this._t("unit_fault_badge")}</span>`
+                : nothing
+            }
+            ${
+              health === "fault" && unit.data_health_stale === true
+                ? html`<span class="hm-mini-badge warn">${this._t("unit_status_stale")}</span>`
                 : nothing
             }
             <span class="hm-mini-badge ${badgeTone}">${statusLabel}</span>
@@ -739,16 +875,257 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           </div>
         </button>
 
-        ${expanded ? this._renderUnitDetails(unit) : nothing}
+        ${expanded ? this._renderUnitDetails(unit, panelId) : nothing}
       </div>
     `;
   }
 
-  private _renderUnitDetails(unit: MaintenanceUnitHealthPayload): TemplateResult {
+  private _renderUnitTelemetryChips(
+    unit: MaintenanceUnitHealthPayload,
+    lang: CardLocale,
+    nowMs: number,
+  ): TemplateResult | typeof nothing {
+    const chips: TemplateResult[] = [];
+    if (unit.error_status === true) {
+      chips.push(
+        this._renderChip(
+          "mdi:alert-circle-outline",
+          this._t("fault_error_status"),
+          unit.entities.error_status,
+          "error",
+        ),
+      );
+    }
+    if (unit.device_fault === true) {
+      chips.push(
+        this._renderChip(
+          "mdi:alert-octagon-outline",
+          this._t("fault_device_fault"),
+          unit.entities.device_fault,
+          "error",
+        ),
+      );
+    }
+    if (unit.value_error_status === true) {
+      chips.push(
+        this._renderChip(
+          "mdi:alert-outline",
+          this._t("fault_value_error"),
+          unit.entities.value_error_status,
+          "error",
+        ),
+      );
+    }
+    if (unit.rf_comm_status === true) {
+      chips.push(
+        this._renderChip(
+          "mdi:radio-tower",
+          this._t("fault_rf_comm"),
+          unit.entities.rf_comm_status,
+          "error",
+        ),
+      );
+    }
+    if (unit.entities.connectivity) {
+      const connIcon =
+        unit.connectivity === true
+          ? "mdi:lan-connect"
+          : unit.connectivity === false
+            ? "mdi:lan-disconnect"
+            : "mdi:lan-pending";
+      const connText =
+        unit.connectivity === true
+          ? this._t("conn_connected")
+          : unit.connectivity === false
+            ? this._t("conn_disconnected")
+            : this._t("conn_unknown");
+      chips.push(
+        this._renderChip(
+          connIcon,
+          connText,
+          unit.entities.connectivity,
+          unit.connectivity === false ? "error" : undefined,
+        ),
+      );
+    }
+    if (unit.entities.data_health) {
+      const dhText =
+        unit.data_health_stale === true
+          ? this._t("unit_chip_data_stale")
+          : unit.data_health_stale === false
+            ? this._t("unit_chip_data_fresh")
+            : this._t("unit_chip_data_health");
+      chips.push(
+        this._renderChip(
+          "mdi:heart-pulse",
+          dhText,
+          unit.entities.data_health,
+          unit.data_health_stale === true ? "warn" : undefined,
+        ),
+      );
+    }
+    if (unit.last_successful_update !== null || unit.entities.last_successful_update) {
+      chips.push(
+        this._renderChip(
+          "mdi:clock-check-outline",
+          this._t("unit_chip_updated", {
+            age: formatRelativeAge(unit.last_successful_update, nowMs, lang),
+          }),
+          unit.entities.last_successful_update,
+        ),
+      );
+    }
+    if (unit.rf_signal_strength !== null) {
+      chips.push(
+        this._renderChip(
+          "mdi:signal-variant",
+          this._t("unit_rf_rssi", { rssi: unit.rf_signal_strength }),
+          unit.entities.rf_signal_strength,
+        ),
+      );
+    }
+    if (unit.rf_last_seen_age_seconds !== null) {
+      chips.push(
+        this._renderChip(
+          "mdi:radio-tower",
+          this._t("unit_rf_age", {
+            age: formatAgeSeconds(unit.rf_last_seen_age_seconds, lang),
+          }),
+          unit.entities.rf_last_seen_age_seconds,
+        ),
+      );
+    }
+    return chips.length > 0 ? html`<div class="hm-chip-row">${chips}</div>` : nothing;
+  }
+
+  private _renderReadGroupsBlock(
+    unit: MaintenanceUnitHealthPayload,
+    lang: CardLocale,
+    nowMs: number,
+  ): TemplateResult | typeof nothing {
+    if (unit.read_groups.length === 0) return nothing;
+    const { issueGroups, waitingGroups, healthyGroups } = partitionReadGroups(unit.read_groups);
+    const total = unit.read_groups.length;
+    const showAll = total <= 4 || this._expandedReadGroups.has(unit.key);
+    const visibleGroups = showAll
+      ? [...issueGroups, ...waitingGroups, ...healthyGroups]
+      : [...issueGroups, ...waitingGroups];
+    const summaryText =
+      issueGroups.length > 0
+        ? this._t("read_groups_summary_issues", {
+            issues: issueGroups.length,
+            fresh: healthyGroups.length,
+            total,
+          })
+        : this._t("read_groups_summary_ok", {
+            fresh: healthyGroups.length,
+            total,
+          });
+    const summaryTone =
+      issueGroups.length > 0 ? "warn" : healthyGroups.length === total ? "ok" : "";
+    const gridId = `hm-unit-groups-${unit.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
+    return html`
+      <div class="hm-groups-block">
+        <div class="hm-groups-head">
+          <span class="hm-subhead">${this._t("read_groups_label")}</span>
+          <span class="hm-groups-head-right">
+            <span class="hm-mini-badge ${summaryTone}">
+              ${summaryText}
+            </span>
+            ${
+              total > 4 && healthyGroups.length > 0
+                ? html`
+                    <button
+                      type="button"
+                      class="hm-groups-toggle"
+                      aria-expanded=${showAll ? "true" : "false"}
+                      aria-controls=${visibleGroups.length > 0 ? gridId : nothing}
+                      @click=${() => this._toggleReadGroups(unit.key)}
+                    >
+                      <span>
+                        ${
+                          showAll
+                            ? this._t("read_groups_hide_healthy")
+                            : this._t("read_groups_show_all", { count: total })
+                        }
+                      </span>
+                      <ha-icon
+                        icon=${showAll ? "mdi:chevron-up" : "mdi:chevron-down"}
+                        aria-hidden="true"
+                      ></ha-icon>
+                    </button>
+                  `
+                : nothing
+            }
+          </span>
+        </div>
+        ${
+          visibleGroups.length > 0
+            ? html`
+                <div id=${gridId} class="hm-group-grid">
+                  ${visibleGroups.map((grp) => {
+                    const cls = classifyReadGroup(grp);
+                    const badgeClass = cls.tone === "warn" ? "warn" : cls.tone === "ok" ? "ok" : "";
+                    const stateText =
+                      cls.state === "stale"
+                        ? this._t("group_stale")
+                        : cls.state === "retrying"
+                          ? this._t("group_retrying")
+                          : cls.state === "unsupported"
+                            ? this._t("group_unsupported")
+                            : cls.state === "fresh"
+                              ? this._t("group_fresh")
+                              : this._t("group_waiting");
+                    return html`
+                      <div class="hm-group-row ${cls.isWarnRow ? "is-warn" : ""}">
+                        <div class="hm-group-top">
+                          <span class="hm-group-name">
+                            ${readGroupLabel(grp.group, lang)}
+                          </span>
+                          <span class="hm-group-age">
+                            ${formatRelativeAge(grp.last_successful_read, nowMs, lang)}
+                          </span>
+                          <span class="hm-mini-badge ${badgeClass}">${stateText}</span>
+                        </div>
+                        ${
+                          grp.consecutive_failures > 0 || grp.last_error
+                            ? html`
+                                <div class="hm-group-meta">
+                                  ${
+                                    grp.consecutive_failures > 0
+                                      ? this._t("group_failures", {
+                                          count: grp.consecutive_failures,
+                                        })
+                                      : ""
+                                  }${
+                                    grp.consecutive_failures > 0 && grp.last_error ? " · " : ""
+                                  }${grp.last_error ?? ""}
+                                </div>
+                              `
+                            : nothing
+                        }
+                      </div>
+                    `;
+                  })}
+                </div>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  private _renderUnitDetails(unit: MaintenanceUnitHealthPayload, panelId: string): TemplateResult {
     const lang = this._lang();
     const nowMs = this._serverNow();
+    const canNav = this._canNavigateRoom(unit.navigation_path);
+    const fallbackEntity =
+      unit.entities.connectivity ?? unit.entities.data_health ?? unit.entities.error_status;
+    const hasActions = canNav || Boolean(fallbackEntity) || Boolean(unit.device_url);
+
     return html`
-      <div class="hm-unit-details">
+      <div id=${panelId} class="hm-unit-details">
         ${
           unit.last_room_error
             ? html`
@@ -760,127 +1137,8 @@ export class MeltemHealthMaintenanceCard extends LitElement {
             : nothing
         }
 
-        ${
-          unit.read_groups.length > 0
-            ? (
-                () => {
-                  const issueGroups = unit.read_groups.filter(
-                    (g) => g.stale === true || g.consecutive_failures > 0 || g.last_error !== null,
-                  );
-                  const waitingGroups = unit.read_groups.filter(
-                    (g) =>
-                      g.stale === null && g.consecutive_failures === 0 && g.last_error === null,
-                  );
-                  const healthyGroups = unit.read_groups.filter(
-                    (g) =>
-                      g.stale === false && g.consecutive_failures === 0 && g.last_error === null,
-                  );
-                  const total = unit.read_groups.length;
-                  const showAll = total <= 4 || this._expandedReadGroups.has(unit.key);
-                  const visibleGroups = showAll
-                    ? [...issueGroups, ...waitingGroups, ...healthyGroups]
-                    : [...issueGroups, ...waitingGroups];
-                  const summaryText =
-                    issueGroups.length > 0
-                      ? this._t("read_groups_summary_issues", {
-                          issues: issueGroups.length,
-                          fresh: healthyGroups.length,
-                          total,
-                        })
-                      : this._t("read_groups_summary_ok", {
-                          fresh: healthyGroups.length,
-                          total,
-                        });
-                  return html`
-                  <div class="hm-groups-block">
-                    <div class="hm-groups-head">
-                      <span class="hm-subhead">${this._t("read_groups_label")}</span>
-                      <span class="hm-groups-head-right">
-                        <span class="hm-mini-badge ${issueGroups.length > 0 ? "warn" : "ok"}">
-                          ${summaryText}
-                        </span>
-                        ${
-                          total > 4 && healthyGroups.length > 0
-                            ? html`
-                                <button
-                                  type="button"
-                                  class="hm-groups-toggle"
-                                  aria-expanded=${showAll ? "true" : "false"}
-                                  @click=${() => this._toggleReadGroups(unit.key)}
-                                >
-                                  <span>
-                                    ${
-                                      showAll
-                                        ? this._t("read_groups_hide_healthy")
-                                        : this._t("read_groups_show_all", { count: total })
-                                    }
-                                  </span>
-                                  <ha-icon
-                                    icon=${showAll ? "mdi:chevron-up" : "mdi:chevron-down"}
-                                    aria-hidden="true"
-                                  ></ha-icon>
-                                </button>
-                              `
-                            : nothing
-                        }
-                      </span>
-                    </div>
-                    ${
-                      visibleGroups.length > 0
-                        ? html`
-                            <div class="hm-group-grid">
-                              ${visibleGroups.map((grp) => {
-                                const tone =
-                                  grp.stale === true ? "warn" : grp.stale === false ? "ok" : "";
-                                const stateText =
-                                  grp.stale === true
-                                    ? this._t("group_stale")
-                                    : grp.stale === false
-                                      ? this._t("group_fresh")
-                                      : this._t("group_waiting");
-                                return html`
-                                  <div class="hm-group-row ${tone === "warn" ? "is-warn" : ""}">
-                                    <div class="hm-group-top">
-                                      <span class="hm-group-name">
-                                        ${readGroupLabel(grp.group, lang)}
-                                      </span>
-                                      <span class="hm-group-age">
-                                        ${formatRelativeAge(grp.last_successful_read, nowMs, lang)}
-                                      </span>
-                                      <span class="hm-mini-badge ${tone}">${stateText}</span>
-                                    </div>
-                                    ${
-                                      grp.consecutive_failures > 0 || grp.last_error
-                                        ? html`
-                                            <div class="hm-group-meta">
-                                              ${
-                                                grp.consecutive_failures > 0
-                                                  ? this._t("group_failures", {
-                                                      count: grp.consecutive_failures,
-                                                    })
-                                                  : ""
-                                              }${
-                                                grp.consecutive_failures > 0 && grp.last_error
-                                                  ? " · "
-                                                  : ""
-                                              }${grp.last_error ?? ""}
-                                            </div>
-                                          `
-                                        : nothing
-                                    }
-                                  </div>
-                                `;
-                              })}
-                            </div>
-                          `
-                        : nothing
-                    }
-                  </div>
-                `;
-                }
-              )()
-            : nothing
-        }
+        ${this._renderUnitTelemetryChips(unit, lang, nowMs)}
+        ${this._renderReadGroupsBlock(unit, lang, nowMs)}
 
         <div>
           <div class="hm-subhead">${this._t("writes_label")}</div>
@@ -908,30 +1166,54 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           }
         </div>
 
-        <div class="hm-detail-actions">
-          <button
-            type="button"
-            class="hm-btn"
-            @click=${() => navigateToLovelacePath(unit.navigation_path)}
-          >
-            <ha-icon icon="mdi:arrow-right" aria-hidden="true"></ha-icon>
-            ${this._t("open_room")}
-          </button>
-          ${
-            unit.device_url
-              ? html`
-                  <a
-                    class="hm-btn"
-                    href=${unit.device_url}
-                    @click=${(ev: MouseEvent) => this._navigateLink(ev, unit.device_url)}
-                  >
-                    <ha-icon icon="mdi:cog-outline" aria-hidden="true"></ha-icon>
-                    ${this._t("open_device")}
-                  </a>
-                `
-              : nothing
-          }
-        </div>
+        ${
+          hasActions
+            ? html`
+                <div class="hm-detail-actions">
+                  ${
+                    canNav
+                      ? html`
+                          <a
+                            class="hm-btn"
+                            href=${this._roomHref(unit.navigation_path)}
+                            @click=${(ev: MouseEvent) =>
+                              this._navigateLink(ev, unit.navigation_path)}
+                          >
+                            <ha-icon icon="mdi:arrow-right" aria-hidden="true"></ha-icon>
+                            ${this._t("open_room")}
+                          </a>
+                        `
+                      : fallbackEntity
+                        ? html`
+                            <button
+                              type="button"
+                              class="hm-btn"
+                              @click=${() => dispatchMoreInfo(this, fallbackEntity)}
+                            >
+                              <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
+                              ${tCard(COMMON_UI_I18N, lang, "open_details")}
+                            </button>
+                          `
+                        : nothing
+                  }
+                  ${
+                    unit.device_url
+                      ? html`
+                          <a
+                            class="hm-btn"
+                            href=${unit.device_url}
+                            @click=${(ev: MouseEvent) => this._navigateLink(ev, unit.device_url)}
+                          >
+                            <ha-icon icon="mdi:cog-outline" aria-hidden="true"></ha-icon>
+                            ${this._t("open_device")}
+                          </a>
+                        `
+                      : nothing
+                  }
+                </div>
+              `
+            : nothing
+        }
       </div>
     `;
   }
@@ -985,6 +1267,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
           type="button"
           class="hm-disclosure-btn"
           aria-expanded=${this._cumulativeExpanded ? "true" : "false"}
+          aria-controls=${this._cumulativeExpanded ? "hm-cumulative-panel" : nothing}
           @click=${() => {
             this._cumulativeUserToggled = true;
             this._cumulativeExpanded = !this._cumulativeExpanded;
@@ -1012,7 +1295,7 @@ export class MeltemHealthMaintenanceCard extends LitElement {
         ${
           this._cumulativeExpanded
             ? html`
-                <div class="hm-disclosure-body">
+                <div id="hm-cumulative-panel" class="hm-disclosure-body">
                   ${
                     cum.any_enabled
                       ? html`
@@ -1048,16 +1331,25 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                             resetEntity
                               ? this._confirmReset
                                 ? html`
-                                    <div class="hm-confirm-bar" role="status">
-                                      <span>${this._t("reset_confirm_prompt")}</span>
+                                    <div
+                                      id="hm-reset-confirm-bar"
+                                      class="hm-confirm-bar"
+                                      role="region"
+                                      aria-label=${this._t("reset_counters_btn")}
+                                      @keydown=${(ev: KeyboardEvent) => {
+                                        if (ev.key === "Escape" && !this._resetting) {
+                                          ev.preventDefault();
+                                          this._cancelResetConfirm();
+                                        }
+                                      }}
+                                    >
+                                      <span role="status">${this._t("reset_confirm_prompt")}</span>
                                       <div class="hm-confirm-actions">
                                         <button
                                           type="button"
-                                          class="hm-btn"
+                                          class="hm-btn hm-confirm-cancel"
                                           ?disabled=${this._resetting}
-                                          @click=${() => {
-                                            this._confirmReset = false;
-                                          }}
+                                          @click=${() => this._cancelResetConfirm()}
                                         >
                                           ${tCard(COMMON_UI_I18N, lang, "cancel")}
                                         </button>
@@ -1076,10 +1368,8 @@ export class MeltemHealthMaintenanceCard extends LitElement {
                                     <div>
                                       <button
                                         type="button"
-                                        class="hm-btn"
-                                        @click=${() => {
-                                          this._confirmReset = true;
-                                        }}
+                                        class="hm-btn hm-reset-trigger"
+                                        @click=${() => this._openResetConfirm()}
                                       >
                                         <ha-icon icon="mdi:restart" aria-hidden="true"></ha-icon>
                                         ${this._t("reset_counters_btn")}
@@ -1220,6 +1510,17 @@ export class MeltemHealthMaintenanceCard extends LitElement {
     return html`
       <ha-card>
         ${this._renderHeader(data)}
+        ${
+          error
+            ? html`
+                <div class="hm-post-error">
+                  ${renderPostLoadErrorBanner(error, tCard(COMMON_UI_I18N, lang, "retry"), () =>
+                    this._widget.retry(),
+                  )}
+                </div>
+              `
+            : nothing
+        }
         <div class="hm-wrap ${isAllMode ? "is-all" : ""}">
           <div class="hm-col-overview">
             ${showOverview ? this._renderGatewaySection(data.gateway, overallHealthy) : nothing}

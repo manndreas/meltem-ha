@@ -410,6 +410,7 @@ export const CARD_METAS: readonly CardMeta[] = [
           },
         },
         { name: "default_expand_diagnostics", selector: { boolean: {} } },
+        { name: "room_navigation_enabled", selector: { boolean: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
         _localizedLabel(
@@ -418,11 +419,13 @@ export const CARD_METAS: readonly CardMeta[] = [
             show_header: "Show card header",
             sections: "Visible sections",
             default_expand_diagnostics: "Expand cumulative diagnostics by default",
+            room_navigation_enabled: "Enable room subview links",
           },
           {
             show_header: "Kartenkopf anzeigen",
             sections: "Sichtbare Bereiche",
             default_expand_diagnostics: "Kumulative Diagnosezähler standardmäßig aufklappen",
+            room_navigation_enabled: "Raum-Detailansichts-Links aktivieren",
           },
         ),
     }),

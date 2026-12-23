@@ -26,6 +26,7 @@ export const MAINTENANCE_CARD_STYLES = css`
       flex-direction: column;
       gap: 12px;
       min-width: 0;
+      container-type: inline-size;
     }
 
     .hm-wrap.is-all .hm-col-diagnostics {
@@ -80,7 +81,13 @@ export const MAINTENANCE_CARD_STYLES = css`
     background: var(--mv-surface-subtle);
   }
 
+  .hm-post-error {
+    margin-bottom: 10px;
+  }
+
   button.hm-status-pill {
+    min-height: 28px;
+    padding: 4px 10px;
     cursor: pointer;
     font-family: inherit;
     transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -234,11 +241,39 @@ export const MAINTENANCE_CARD_STYLES = css`
     max-width: 100%;
   }
 
+  .hm-kpi-val-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .hm-kpi-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .hm-kpi-dot.ok {
+    background: var(--mv-recovery-color);
+  }
+
+  .hm-kpi-dot.warn {
+    background: var(--warning-color, #f59e0b);
+  }
+
+  .hm-kpi-dot.error {
+    background: var(--error-color, #e53935);
+  }
+
   .hm-kpi-value {
     font-size: var(--mv-font-m);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     line-height: 1.25;
+    color: var(--primary-text-color);
   }
 
   .hm-kpi-sub {
@@ -247,16 +282,14 @@ export const MAINTENANCE_CARD_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
-  .hm-kpi-value.ok {
-    color: var(--mv-recovery-color);
+  .hm-kpi.is-warn {
+    border-inline-start: 3px solid var(--warning-color, #f59e0b);
+    background: color-mix(in srgb, var(--warning-color, #f59e0b) 10%, var(--mv-surface-subtle));
   }
 
-  .hm-kpi-value.warn {
-    color: var(--warning-color, #d97706);
-  }
-
-  .hm-kpi-value.error {
-    color: var(--error-color, #e53935);
+  .hm-kpi.is-error {
+    border-inline-start: 3px solid var(--error-color, #e53935);
+    background: color-mix(in srgb, var(--error-color, #e53935) 10%, var(--mv-surface-subtle));
   }
 
   .hm-chip-row {
@@ -280,6 +313,8 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   button.hm-chip {
+    min-height: 28px;
+    padding: 4px 9px;
     cursor: pointer;
   }
 
@@ -297,6 +332,11 @@ export const MAINTENANCE_CARD_STYLES = css`
     border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
   }
 
+  .hm-chip.error {
+    background: color-mix(in srgb, var(--error-color, #e53935) 14%, transparent);
+    border-color: color-mix(in srgb, var(--error-color, #e53935) 45%, transparent);
+  }
+
   .hm-chip ha-icon {
     --mdc-icon-size: 13px;
     color: var(--secondary-text-color);
@@ -304,6 +344,10 @@ export const MAINTENANCE_CARD_STYLES = css`
 
   .hm-chip.warn ha-icon {
     color: var(--warning-color, #f59e0b);
+  }
+
+  .hm-chip.error ha-icon {
+    color: var(--error-color, #e53935);
   }
 
   .hm-callout {
@@ -361,8 +405,12 @@ export const MAINTENANCE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 0;
+    min-height: 28px;
+    padding: 2px 4px;
+    margin-block: -2px;
+    margin-inline-start: -4px;
     border: none;
+    border-radius: 4px;
     background: transparent;
     color: var(--primary-text-color);
     font: inherit;
@@ -370,6 +418,16 @@ export const MAINTENANCE_CARD_STYLES = css`
     font-weight: 600;
     cursor: pointer;
     text-align: start;
+    text-decoration: none;
+  }
+
+  .hm-filter-name-static {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    color: var(--primary-text-color);
   }
 
   .hm-filter-name-btn:hover {
@@ -415,6 +473,8 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   button.hm-filter-status {
+    min-height: 28px;
+    padding: 4px 9px;
     cursor: pointer;
   }
 
@@ -482,8 +542,13 @@ export const MAINTENANCE_CARD_STYLES = css`
   }
 
   .hm-meta-link {
-    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 2px 4px;
+    margin-block: -2px;
     border: none;
+    border-radius: 4px;
     background: transparent;
     color: var(--secondary-text-color);
     font: inherit;
@@ -554,6 +619,7 @@ export const MAINTENANCE_CARD_STYLES = css`
     background: var(--warning-color, #f59e0b);
   }
 
+  .hm-dot.fault,
   .hm-dot.offline {
     background: var(--error-color, #e53935);
   }
@@ -643,7 +709,8 @@ export const MAINTENANCE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    padding: 3px 9px;
+    min-height: 28px;
+    padding: 4px 10px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-card);

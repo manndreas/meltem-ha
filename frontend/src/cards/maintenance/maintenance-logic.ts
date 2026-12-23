@@ -14,6 +14,7 @@ import type {
   ConnectionKind,
   MaintenanceFilterItemPayload,
   MaintenanceOverviewPayload,
+  MaintenanceReadGroupPayload,
   MaintenanceUnitHealthPayload,
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
@@ -21,11 +22,44 @@ import { tCard } from "../shared.ts";
 
 export const FILTER_SCALE_DAYS = 180;
 export const FILTER_WARN_DAYS = 30;
+export const SUCCESS_RATE_OK_MIN = 98;
+export const SUCCESS_RATE_WARN_MIN = 90;
 
-export type OverallHealthKind = "offline" | "attention" | "healthy";
-export type FilterUrgencyKind = "due" | "soon" | "ok" | "unknown";
-export type UnitHealthKind = "offline" | "stale" | "ok" | "unknown";
+export const OPTIONAL_DIAGNOSTIC_READ_GROUPS: ReadonlySet<string> = new Set([
+  "rf_last_seen",
+  "rf_signal",
+  "device_fault",
+  "value_error",
+  "fan_hours",
+]);
+
+export type OverallHealthKind = "offline" | "attention" | "waiting" | "healthy";
+export type FilterUrgencyKind = "due" | "soon" | "ok" | "unavailable" | "unknown";
+export type UnitHealthKind = "offline" | "fault" | "stale" | "ok" | "unknown";
+export type ReadGroupStateKind = "stale" | "retrying" | "unsupported" | "waiting" | "fresh";
 export type BadgeTone = "ok" | "warn" | "error" | "info" | "muted";
+
+export interface ReadGroupClassification {
+  state: ReadGroupStateKind;
+  tone: BadgeTone;
+  isIssue: boolean;
+  isWarnRow: boolean;
+}
+
+export interface PartitionedReadGroups {
+  issueGroups: MaintenanceReadGroupPayload[];
+  waitingGroups: MaintenanceReadGroupPayload[];
+  healthyGroups: MaintenanceReadGroupPayload[];
+}
+
+export interface FilterSummaryCounts {
+  due: number;
+  soon: number;
+  ok: number;
+  unavailable: number;
+  unknown: number;
+  total: number;
+}
 
 const _GROUP_KEY_MAP: Readonly<Record<string, MaintenanceCardI18nKey>> = {
   flow: "group_flow",
@@ -56,27 +90,44 @@ const _SETTING_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
   external_input_run_on: "field_external_input_run_on",
 };
 
+export function unitHasFault(unit: MaintenanceUnitHealthPayload): boolean {
+  return (
+    unit.error_status === true ||
+    unit.device_fault === true ||
+    unit.value_error_status === true ||
+    unit.rf_comm_status === true
+  );
+}
+
 export function overallSystemHealth(data: MaintenanceOverviewPayload): OverallHealthKind {
   const gw = data.gateway;
-  if (!gw) return "healthy";
+  if (!gw) return "waiting";
   if (gw.connected === false) return "offline";
   const hasDueFilter = data.filters.some((f) => filterUrgency(f) === "due");
   const hasUnitProblem = data.units.some((u) => {
     const status = unitHealthStatus(u);
-    return status === "offline" || status === "stale";
+    return status === "offline" || status === "fault" || status === "stale";
   });
-  const hasLowSuccess = gw.request_success_rate !== null && gw.request_success_rate < 95;
+  const hasLowSuccess =
+    gw.request_success_rate !== null && gw.request_success_rate < SUCCESS_RATE_OK_MIN;
   const hasCountMismatch =
     gw.reported_device_count !== null && gw.reported_device_count !== gw.configured_unit_count;
+  const hasBackoff = gw.backoff_seconds !== null && gw.backoff_seconds > 0;
+  const hasTimeouts = gw.consecutive_timeouts > 0;
   if (
     hasDueFilter ||
     hasUnitProblem ||
-    gw.backoff_seconds !== null ||
+    hasBackoff ||
+    hasTimeouts ||
     gw.last_job_error !== null ||
     hasLowSuccess ||
     hasCountMismatch
   ) {
     return "attention";
+  }
+  const hasWaitingUnit = data.units.some((u) => unitHealthStatus(u) === "unknown");
+  if (gw.connected === null || hasWaitingUnit) {
+    return "waiting";
   }
   return "healthy";
 }
@@ -88,37 +139,67 @@ export function filterUrgency(item: MaintenanceFilterItemPayload): FilterUrgency
     if (item.days_until_filter_change <= FILTER_WARN_DAYS) return "soon";
     return "ok";
   }
+  if (!item.available) return "unavailable";
   return "unknown";
 }
 
-export function filterBarPercent(item: MaintenanceFilterItemPayload): number {
+/** Monotonic filter usage percentage (`0` new -> `100` due), or `null` when unknown/unavailable. */
+export function filterBarPercent(item: MaintenanceFilterItemPayload): number | null {
   const urgency = filterUrgency(item);
   if (urgency === "due") return 100;
-  if (urgency === "unknown" || item.days_until_filter_change === null) return 0;
-  const ratio = Math.max(0.04, Math.min(1, item.days_until_filter_change / FILTER_SCALE_DAYS));
-  return Math.round(ratio * 100);
+  if (
+    urgency === "unknown" ||
+    urgency === "unavailable" ||
+    item.days_until_filter_change === null
+  ) {
+    return null;
+  }
+  const usedRatio = Math.max(0, Math.min(1, 1 - item.days_until_filter_change / FILTER_SCALE_DAYS));
+  return Math.round(usedRatio * 100);
+}
+
+export function summarizeFilters(
+  filters: readonly MaintenanceFilterItemPayload[],
+): FilterSummaryCounts {
+  let due = 0;
+  let soon = 0;
+  let ok = 0;
+  let unavailable = 0;
+  let unknown = 0;
+  for (const item of filters) {
+    switch (filterUrgency(item)) {
+      case "due":
+        due += 1;
+        break;
+      case "soon":
+        soon += 1;
+        break;
+      case "ok":
+        ok += 1;
+        break;
+      case "unavailable":
+        unavailable += 1;
+        break;
+      case "unknown":
+        unknown += 1;
+        break;
+    }
+  }
+  return { due, soon, ok, unavailable, unknown, total: filters.length };
 }
 
 export function countDueFilters(filters: readonly MaintenanceFilterItemPayload[]): number {
-  let due = 0;
-  for (const item of filters) {
-    if (filterUrgency(item) === "due") due += 1;
-  }
-  return due;
+  return summarizeFilters(filters).due;
 }
 
 export function countSoonFilters(filters: readonly MaintenanceFilterItemPayload[]): number {
-  let soon = 0;
-  for (const item of filters) {
-    if (filterUrgency(item) === "soon") soon += 1;
-  }
-  return soon;
+  return summarizeFilters(filters).soon;
 }
 
 export function successRateTone(rate: number | null): BadgeTone {
   if (rate === null) return "muted";
-  if (rate >= 98) return "ok";
-  if (rate >= 90) return "warn";
+  if (rate >= SUCCESS_RATE_OK_MIN) return "ok";
+  if (rate >= SUCCESS_RATE_WARN_MIN) return "warn";
   return "error";
 }
 
@@ -127,15 +208,56 @@ export function unitHealthStatus(unit: MaintenanceUnitHealthPayload): UnitHealth
   if (!unit.available) {
     return unit.connectivity === null ? "unknown" : "offline";
   }
-  if (
-    unit.data_health_stale === true ||
-    unit.device_fault === true ||
-    unit.value_error_status === true ||
-    unit.rf_comm_status === true
-  ) {
+  if (unitHasFault(unit)) {
+    return "fault";
+  }
+  if (unit.data_health_stale === true) {
     return "stale";
   }
   return "ok";
+}
+
+export function classifyReadGroup(grp: MaintenanceReadGroupPayload): ReadGroupClassification {
+  if (grp.stale === true) {
+    return { state: "stale", tone: "warn", isIssue: true, isWarnRow: true };
+  }
+  const hasFailure = grp.consecutive_failures > 0 || grp.last_error !== null;
+  if (grp.stale === false) {
+    if (hasFailure) {
+      return { state: "retrying", tone: "warn", isIssue: true, isWarnRow: true };
+    }
+    return { state: "fresh", tone: "ok", isIssue: false, isWarnRow: false };
+  }
+  if (hasFailure) {
+    if (
+      OPTIONAL_DIAGNOSTIC_READ_GROUPS.has(grp.group) &&
+      grp.last_successful_read === null &&
+      grp.last_attempt !== null
+    ) {
+      return { state: "unsupported", tone: "muted", isIssue: false, isWarnRow: false };
+    }
+    return { state: "retrying", tone: "warn", isIssue: true, isWarnRow: true };
+  }
+  return { state: "waiting", tone: "muted", isIssue: false, isWarnRow: false };
+}
+
+export function partitionReadGroups(
+  groups: readonly MaintenanceReadGroupPayload[],
+): PartitionedReadGroups {
+  const issueGroups: MaintenanceReadGroupPayload[] = [];
+  const waitingGroups: MaintenanceReadGroupPayload[] = [];
+  const healthyGroups: MaintenanceReadGroupPayload[] = [];
+  for (const grp of groups) {
+    const cls = classifyReadGroup(grp);
+    if (cls.isIssue) {
+      issueGroups.push(grp);
+    } else if (cls.state === "fresh") {
+      healthyGroups.push(grp);
+    } else {
+      waitingGroups.push(grp);
+    }
+  }
+  return { issueGroups, waitingGroups, healthyGroups };
 }
 
 export function transportLabelKey(kind: ConnectionKind): MaintenanceCardI18nKey {
