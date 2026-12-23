@@ -316,34 +316,100 @@ describe("Meltem custom cards in real Chromium", () => {
     document.body.innerHTML = "";
   });
 
-  it("meltem-room-card renders without horizontal overflow at 360px & 560px in Light and Dark themes", async () => {
-    for (const [width, dark] of [
-      [360, false],
-      [360, true],
-      [560, false],
-      [1280, false],
-    ] as const) {
-      await page.viewport(width, 900);
-      applyTheme(dark);
+  it("meltem-room-card renders full, compact, split, unavailable, and drag preview cleanly across viewports", async () => {
+    const scenarios: Array<{
+      width: number;
+      dark: boolean;
+      layout: "full" | "compact";
+      payload: RoomOverviewPayload;
+    }> = [
+      { width: 360, dark: false, layout: "full", payload: SAMPLE_ROOM },
+      { width: 360, dark: true, layout: "full", payload: SAMPLE_ROOM },
+      {
+        width: 360,
+        dark: false,
+        layout: "compact",
+        payload: {
+          ...SAMPLE_ROOM,
+          name: "Schlafzimmer Obergeschoss",
+          profile_label: "M-WRG-II (O/VOC-AUL)",
+          airflow_linked: false,
+          supply_level: 97,
+          extract_level: 45,
+          max_airflow: 97,
+        },
+      },
+      {
+        width: 360,
+        dark: false,
+        layout: "full",
+        payload: {
+          ...SAMPLE_ROOM,
+          available: false,
+          operation_mode: "manual",
+          level_source: "measured",
+        },
+      },
+      {
+        width: 560,
+        dark: false,
+        layout: "full",
+        payload: {
+          ...SAMPLE_ROOM,
+          airflow_linked: false,
+          supply_level: 65,
+          extract_level: 35,
+          level_source: "measured",
+        },
+      },
+      { width: 1280, dark: false, layout: "full", payload: SAMPLE_ROOM },
+    ];
+
+    for (const sc of scenarios) {
+      await page.viewport(sc.width, 900);
+      applyTheme(sc.dark);
       const wrap = document.createElement("div");
-      wrap.style.width = `${width - 16}px`;
+      wrap.style.width = `${sc.width - 16}px`;
       wrap.style.margin = "8px";
       const card = document.createElement("mv-browser-room-card") as MeltemRoomCard;
-      card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
+      card.setConfig({ unit: "slave_2", layout: sc.layout, navigation_path: "room-slave-2" });
       card.hass = {
         language: "de",
-        callWS: vi.fn(async () => SAMPLE_ROOM) as unknown as HomeAssistant["callWS"],
+        callWS: vi.fn(async () => sc.payload) as unknown as HomeAssistant["callWS"],
         callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
       };
       wrap.appendChild(card);
       document.body.appendChild(wrap);
 
       await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Wohnzimmer");
+        expect(card.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe(sc.payload.name);
       });
       await card.updateComplete;
+
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // RM-14: Previewing a slider drag in sensor-controlled mode must NOT shift slider vertically (0 px CLS).
+      if (sc.width === 360 && !sc.dark && sc.layout === "full" && sc.payload.available) {
+        const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement | null;
+        expect(slider).not.toBeNull();
+        if (slider) {
+          const topBefore = slider.getBoundingClientRect().top;
+          slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 65 } }));
+          await card.updateComplete;
+          const topAfter = slider.getBoundingClientRect().top;
+          expect(Math.abs(topAfter - topBefore)).toBeLessThanOrEqual(1);
+          slider.dispatchEvent(new CustomEvent("airflow-cancel"));
+          await card.updateComplete;
+        }
+        // RM-13: Clickable metric items meet >= 24px WCAG 2.5.8 target height.
+        for (const btn of Array.from(
+          card.shadowRoot?.querySelectorAll<HTMLElement>("button.mv-metric-item") ?? [],
+        )) {
+          expect(btn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+        }
+      }
+
       wrap.remove();
     }
   });

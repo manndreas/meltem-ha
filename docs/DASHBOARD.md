@@ -67,6 +67,7 @@ type: custom:meltem-room-card
 unit: slave_2
 layout: full # or compact
 show_header: true
+show_profile_badge: true
 show_kpis: true # set false when paired beside meltem-heat-recovery-card
 ```
 

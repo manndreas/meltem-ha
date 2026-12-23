@@ -66,6 +66,8 @@
     "power_off": "Lüftung ausschalten",
     "link_coupled": "Gekoppelt",
     "link_split": "Getrennt",
+    "link_switch_to_split": "Gekoppelt – auf getrennte Zu- und Abluft-Regler wechseln",
+    "link_switch_to_coupled": "Getrennt – auf gemeinsamen Volumenstrom-Regler wechseln",
     "link_tooltip": "Wechselt zwischen einem gemeinsamen Volumenstrom-Regler und getrennten Zu-/Abluft-Reglern. Synchron mit dem Schalter „Zu- und Abluft koppeln“.",
     "quick_modes": "Schnellmodus",
     "preset_low": "Niedrig",
@@ -94,7 +96,7 @@
     "kpi_hrv": "WRG",
     "dehumidify_ready": "Entfeuchtung möglich",
     "dehumidify_tooltip": "Zuluft ({supply} g/m³) ist trockener als Raumluft ({extract} g/m³) – Lüften senkt die Raumfeuchte.",
-    "hrv_fans_stopped": "WRG-Wirkungsgrad ist bei stehenden Lüftern nicht verfügbar.",
+    "hrv_fans_stopped": "WRG-Wirkungsgrad ist nicht verfügbar, solange Zu- oder Abluftlüfter steht.",
     "hrv_spread_small": "Temperaturdifferenz zwischen innen und außen unter 2 °C für eine stabile Berechnung.",
     "hrv_missing": "Warte auf Temperatur- und Luftstromwerte.",
     "filter_days": "Filter: {days} T.",
@@ -104,7 +106,8 @@
     "toast_mode_sent": "Betriebsart aktualisiert",
     "toast_preset_sent": "Schnellmodus aktualisiert",
     "toast_intensive_on": "Intensivlüftung gestartet",
-    "toast_intensive_off": "Intensivlüftung beendet"
+    "toast_intensive_off": "Intensivlüftung beendet",
+    "error_no_target_entity": "Keine Ziel-Lüftungsentität verfügbar."
   },
   "house_card": {
     "title": "Gesamtlüftung",

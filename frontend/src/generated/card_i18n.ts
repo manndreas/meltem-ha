@@ -64,6 +64,8 @@ export const ROOM_CARD_I18N = {
     "power_off": "Turn ventilation off",
     "link_coupled": "Coupled",
     "link_split": "Split",
+    "link_switch_to_split": "Coupled — switch to separate supply and extract sliders",
+    "link_switch_to_coupled": "Split — switch to one coupled airflow slider",
     "link_tooltip": "Switch between one balanced airflow slider and separate supply/extract sliders. Syncs with the Link supply and extract air switch.",
     "quick_modes": "Quick mode",
     "preset_low": "Low",
@@ -92,23 +94,26 @@ export const ROOM_CARD_I18N = {
     "kpi_hrv": "HRV",
     "dehumidify_ready": "Drying possible",
     "dehumidify_tooltip": "Supply air ({supply} g/m³) is drier than room air ({extract} g/m³) — ventilating lowers indoor moisture.",
-    "hrv_fans_stopped": "Heat recovery efficiency is unavailable while fans are stopped.",
+    "hrv_fans_stopped": "Heat recovery efficiency is unavailable while supply or extract fan is stopped.",
     "hrv_spread_small": "Indoor–outdoor temperature spread is below 2 °C for a reliable efficiency ratio.",
     "hrv_missing": "Waiting for temperature and airflow readings.",
     "filter_days": "Filter: {days} d",
     "filter_due": "Filter change due",
     "balance_delta": "Balance {delta}",
-    "toast_airflow_sent": "Airflow target updated ({supply} / {extract} m³/h)",
+    "toast_airflow_sent": "Airflow target sent ({supply} / {extract} m³/h)",
     "toast_mode_sent": "Operating mode updated",
     "toast_preset_sent": "Quick mode updated",
     "toast_intensive_on": "Intensive ventilation started",
-    "toast_intensive_off": "Intensive ventilation stopped"
+    "toast_intensive_off": "Intensive ventilation stopped",
+    "error_no_target_entity": "No target ventilation entity available."
   },
   "de": {
     "power_on": "Lüftung einschalten",
     "power_off": "Lüftung ausschalten",
     "link_coupled": "Gekoppelt",
     "link_split": "Getrennt",
+    "link_switch_to_split": "Gekoppelt – auf getrennte Zu- und Abluft-Regler wechseln",
+    "link_switch_to_coupled": "Getrennt – auf gemeinsamen Volumenstrom-Regler wechseln",
     "link_tooltip": "Wechselt zwischen einem gemeinsamen Volumenstrom-Regler und getrennten Zu-/Abluft-Reglern. Synchron mit dem Schalter „Zu- und Abluft koppeln“.",
     "quick_modes": "Schnellmodus",
     "preset_low": "Niedrig",
@@ -137,7 +142,7 @@ export const ROOM_CARD_I18N = {
     "kpi_hrv": "WRG",
     "dehumidify_ready": "Entfeuchtung möglich",
     "dehumidify_tooltip": "Zuluft ({supply} g/m³) ist trockener als Raumluft ({extract} g/m³) – Lüften senkt die Raumfeuchte.",
-    "hrv_fans_stopped": "WRG-Wirkungsgrad ist bei stehenden Lüftern nicht verfügbar.",
+    "hrv_fans_stopped": "WRG-Wirkungsgrad ist nicht verfügbar, solange Zu- oder Abluftlüfter steht.",
     "hrv_spread_small": "Temperaturdifferenz zwischen innen und außen unter 2 °C für eine stabile Berechnung.",
     "hrv_missing": "Warte auf Temperatur- und Luftstromwerte.",
     "filter_days": "Filter: {days} T.",
@@ -147,7 +152,8 @@ export const ROOM_CARD_I18N = {
     "toast_mode_sent": "Betriebsart aktualisiert",
     "toast_preset_sent": "Schnellmodus aktualisiert",
     "toast_intensive_on": "Intensivlüftung gestartet",
-    "toast_intensive_off": "Intensivlüftung beendet"
+    "toast_intensive_off": "Intensivlüftung beendet",
+    "error_no_target_entity": "Keine Ziel-Lüftungsentität verfügbar."
   }
 } as const;
 export type RoomCardI18nKey = keyof typeof ROOM_CARD_I18N.en;

@@ -20,12 +20,20 @@ export interface ModeBadgeInfo {
 }
 
 export interface RoomHeadline {
-  mode: "unavailable" | "balanced" | "pending_balanced" | "split";
+  mode: "unavailable" | "unknown" | "balanced" | "pending_balanced" | "split";
   primary: string;
   secondary: string | null;
   supplyText: string | null;
   extractText: string | null;
+  supplyValue: number | null;
+  extractValue: number | null;
   balanceDelta: string | null;
+}
+
+export interface EffectiveTargetPair {
+  supply: number | null;
+  extract: number | null;
+  known: boolean;
 }
 
 export interface RoomWriteBadge {
@@ -59,6 +67,24 @@ export function clampAirflow(value: number, maxAirflow: number): number {
   return Math.min(hi, Math.max(0, Math.round(value)));
 }
 
+/**
+ * Convert native `m³/h` airflow to the HA `fan.set_percentage` integer matching
+ * Home Assistant's `ranged_value_to_percentage((1, maxAirflow), v)` so backend
+ * `math.ceil(percentage_to_ranged_value(...))` round-trips cleanly on 97 and 100 m³/h.
+ */
+export function airflowToFanPercentage(airflow: number, maxAirflow: number): number {
+  const hi = Number.isFinite(maxAirflow) && maxAirflow > 0 ? Math.round(maxAirflow) : 100;
+  const clamped = clampAirflow(airflow, hi);
+  if (clamped <= 0) return 0;
+  if (clamped >= hi) return 100;
+  return Math.min(100, Math.max(1, Math.floor((clamped * 100) / hi)));
+}
+
+/** Return true when `operation_mode` delegates airflow regulation to an on-unit sensor curve. */
+export function isSensorControlledMode(mode: string | null | undefined): boolean {
+  return mode === "humidity_control" || mode === "co2_control" || mode === "automatic";
+}
+
 /** Decide whether the card should display two split sliders or one coupled slider. */
 export function resolveSplitMode(
   data: RoomOverviewPayload,
@@ -80,14 +106,44 @@ export function resolveSplitMode(
   return false;
 }
 
-/** Return the active numeric target for supply/extract, defaulting safely to 0. */
-export function effectiveTargetPair(data: RoomOverviewPayload): {
-  supply: number;
-  extract: number;
-} {
-  const supply = clampAirflow(data.supply_level ?? data.supply_measured ?? 0, data.max_airflow);
-  const extract = clampAirflow(data.extract_level ?? data.extract_measured ?? 0, data.max_airflow);
-  return { supply, extract };
+/**
+ * Return the active numeric targets for supply and extract without fabricating `0`
+ * when the coordinator has not yet received fresh airflow readings (`null`).
+ */
+export function effectiveTargetPair(data: RoomOverviewPayload): EffectiveTargetPair {
+  const rawSupply = data.supply_level ?? data.supply_measured;
+  const rawExtract = data.extract_level ?? data.extract_measured;
+  const supply = rawSupply !== null ? clampAirflow(rawSupply, data.max_airflow) : null;
+  const extract = rawExtract !== null ? clampAirflow(rawExtract, data.max_airflow) : null;
+  return { supply, extract, known: supply !== null && extract !== null };
+}
+
+/** Compute the single average measured airflow across supply/extract when available. */
+export function averageMeasuredAirflow(data: RoomOverviewPayload): number | null {
+  if (data.supply_measured !== null && data.extract_measured !== null) {
+    return Math.round((data.supply_measured + data.extract_measured) / 2);
+  }
+  return data.supply_measured ?? data.extract_measured;
+}
+
+/** Compute the slider position for the coupled slider even during one-sided operation (e.g. 0/50 -> 25). */
+export function coupledSliderValue(target: EffectiveTargetPair): number {
+  if (target.supply !== null && target.extract !== null) {
+    return Math.round((target.supply + target.extract) / 2);
+  }
+  return target.supply ?? target.extract ?? 0;
+}
+
+/**
+ * Return true when the unit is explicitly off or idling at 0/0 in manual mode.
+ * Sensor-controlled modes idling at 0 m³/h and unknown (`null`) airflow are NOT stopped.
+ */
+export function isRoomStopped(data: RoomOverviewPayload): boolean {
+  if (data.operation_mode === "off") return true;
+  if (isSensorControlledMode(data.operation_mode) || data.intensive_active) return false;
+  const { supply, extract, known } = effectiveTargetPair(data);
+  if (!known) return false;
+  return supply === 0 && extract === 0;
 }
 
 /** Compute the outer `<ha-card>` semantic status stripe tone. */
@@ -101,8 +157,7 @@ export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
   if (data.intensive_active || data.alerts.some((a) => a.severity === "warning")) {
     return "amber";
   }
-  const { supply, extract } = effectiveTargetPair(data);
-  if (supply === 0 && extract === 0) {
+  if (isRoomStopped(data)) {
     return "grey";
   }
   return "green";
@@ -119,15 +174,10 @@ export function computeRoomHeaderIcon(data: RoomOverviewPayload): string {
   if (data.intensive_active) {
     return "mdi:fan-plus";
   }
-  if (
-    data.operation_mode === "humidity_control" ||
-    data.operation_mode === "co2_control" ||
-    data.operation_mode === "automatic"
-  ) {
+  if (isSensorControlledMode(data.operation_mode)) {
     return "mdi:fan-auto";
   }
-  const { supply, extract } = effectiveTargetPair(data);
-  if (supply === 0 && extract === 0) {
+  if (isRoomStopped(data)) {
     return "mdi:fan-off";
   }
   return "mdi:fan";
@@ -157,11 +207,14 @@ export function computeModeBadge(
     case "off":
       return { label: room.mode_off, tone: "neutral", icon: "mdi:power-off" };
     default: {
-      const { supply, extract } = effectiveTargetPair(data);
-      if (supply === 0 && extract === 0) {
+      const { supply, extract, known } = effectiveTargetPair(data);
+      if (supply === null && extract === null) {
+        return { label: common.unknown, tone: "neutral", icon: "mdi:help-circle-outline" };
+      }
+      if (known && supply === 0 && extract === 0) {
         return { label: room.mode_off, tone: "neutral", icon: "mdi:power-off" };
       }
-      if (supply !== extract) {
+      if (known && supply !== extract) {
         return { label: room.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
       }
       if (data.preset_mode === "low") {
@@ -192,30 +245,48 @@ export function computeAirflowHeadline(
       secondary: null,
       supplyText: null,
       extractText: null,
+      supplyValue: null,
+      extractValue: null,
       balanceDelta: null,
     };
   }
   const target = effectiveTargetPair(data);
   const activeSupply = preview.supply ?? target.supply;
   const activeExtract = preview.extract ?? target.extract;
-  const delta = activeSupply - activeExtract;
-  const balanceDelta = delta === 0 ? common.balanced : formatAirflow(delta, true);
+
+  if (activeSupply === null && activeExtract === null) {
+    return {
+      mode: "unknown",
+      primary: "—",
+      secondary: common.m3h_unit,
+      supplyText: null,
+      extractText: null,
+      supplyValue: null,
+      extractValue: null,
+      balanceDelta: null,
+    };
+  }
 
   if (splitMode || activeSupply !== activeExtract) {
+    const delta =
+      activeSupply !== null && activeExtract !== null ? activeSupply - activeExtract : null;
+    const balanceDelta =
+      delta === null ? null : delta === 0 ? common.balanced : formatAirflow(delta, true);
+    const sText = activeSupply !== null ? String(activeSupply) : "—";
+    const eText = activeExtract !== null ? String(activeExtract) : "—";
     return {
       mode: "split",
-      primary: `${activeSupply} / ${activeExtract}`,
+      primary: `${sText} / ${eText}`,
       secondary: common.m3h_unit,
-      supplyText: `${activeSupply} ↑`,
-      extractText: `${activeExtract} ↓`,
+      supplyText: `${sText} ↑`,
+      extractText: `${eText} ↓`,
+      supplyValue: activeSupply,
+      extractValue: activeExtract,
       balanceDelta,
     };
   }
 
-  const measuredAvg =
-    data.supply_measured !== null && data.extract_measured !== null
-      ? Math.round((data.supply_measured + data.extract_measured) / 2)
-      : (data.supply_measured ?? data.extract_measured);
+  const measuredAvg = averageMeasuredAirflow(data);
   if (
     preview.supply === null &&
     data.level_source === "pending" &&
@@ -228,6 +299,8 @@ export function computeAirflowHeadline(
       secondary: common.m3h_unit,
       supplyText: null,
       extractText: null,
+      supplyValue: activeSupply,
+      extractValue: activeExtract,
       balanceDelta: null,
     };
   }
@@ -238,6 +311,8 @@ export function computeAirflowHeadline(
     secondary: common.m3h_unit,
     supplyText: null,
     extractText: null,
+    supplyValue: activeSupply,
+    extractValue: activeExtract,
     balanceDelta: null,
   };
 }
@@ -315,6 +390,20 @@ export function sensorOptionLabel(option: string, room: RoomLabels): string {
       return room.mode_automatic;
     default:
       return option;
+  }
+}
+
+/** MDI icon corresponding to a sensor-control `operation_mode` option. */
+export function sensorOptionIcon(option: string): string {
+  switch (option) {
+    case "humidity_control":
+      return "mdi:water-percent";
+    case "co2_control":
+      return "mdi:molecule-co2";
+    case "automatic":
+      return "mdi:fan-auto";
+    default:
+      return "mdi:tune-variant";
   }
 }
 
