@@ -310,7 +310,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     const maintCtor = customElements.get("meltem-health-maintenance-card") as PickerCtor;
     expect(roomCtor.getStubConfig()).toMatchObject({
       type: "custom:meltem-room-card",
-      show_kpis: true,
+      kpi_mode: "all",
       show_profile_badge: true,
     });
     expect(houseCtor.getStubConfig().type).toBe("custom:meltem-house-control-card");

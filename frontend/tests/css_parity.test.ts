@@ -37,7 +37,6 @@ const DOM_TEST_HOOK_ALLOWLIST = new Set<string>([
   "mv-cv-start-btn",
   "mv-cv-swap-btn",
   "mv-cv-write-alert",
-  "mv-link-btn",
 ]);
 
 interface TemplateChunk {

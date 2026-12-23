@@ -155,6 +155,41 @@ test("mv-airflow-slider shows a real visible keyboard focus ring and stays withi
   expect(markerRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
   expect(markerRect.right).toBeLessThanOrEqual(trackRect.right + 1);
 
+  // Floating drag value bubble stays strictly inside track bounds at 0%, 50%, and 100% in LTR & RTL.
+  slider.autoModulated = true;
+  slider.overrideHint = "→ Manuell";
+  const input = slider.shadowRoot?.querySelector<HTMLInputElement>("input.mv-range-input");
+  expect(input).not.toBeNull();
+  for (const dir of ["ltr", "rtl"] as const) {
+    wrap.dir = dir;
+    await nextFrame(slider);
+    const bounds = track.getBoundingClientRect();
+    for (const val of ["0", "50", "100"]) {
+      input!.value = val;
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      await nextFrame(slider);
+      const dragBubble = slider.shadowRoot?.querySelector<HTMLElement>(".mv-drag-bubble");
+      expect(dragBubble).not.toBeNull();
+      const bRect = dragBubble!.getBoundingClientRect();
+      expect(bRect.left).toBeGreaterThanOrEqual(bounds.left - 1);
+      expect(bRect.right).toBeLessThanOrEqual(bounds.right + 1);
+    }
+    input!.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+    await nextFrame(slider);
+  }
+
+  // Clickable scale tick emits airflow-commit cleanly.
+  let tickCommit: number | null = null;
+  slider.addEventListener("airflow-commit", (ev) => {
+    tickCommit = (ev as CustomEvent<{ value: number }>).detail.value;
+  });
+  const tick60 = ticks.find((t) => t.textContent?.trim() === "60");
+  expect(tick60).not.toBeUndefined();
+  expect(tick60!.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+  tick60!.click();
+  await nextFrame(slider);
+  expect(tickCommit).toBe(60);
+
   wrap.remove();
 });
 

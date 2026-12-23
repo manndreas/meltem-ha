@@ -56,9 +56,9 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-nav-btn {
-    width: 30px;
-    height: 30px;
-    border-radius: var(--mv-radius-pill);
+    width: 34px;
+    height: 34px;
+    border-radius: var(--mv-radius-m, 10px);
   }
 
   :host(:dir(rtl)) .mv-nav-btn ha-icon {
@@ -71,14 +71,22 @@ export const ROOM_CARD_STYLES = css`
     justify-content: space-between;
     gap: 8px;
     flex-wrap: nowrap;
+    min-height: 36px;
   }
 
   .mv-hero-readout {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 6px;
     min-width: 0;
     flex-wrap: wrap;
+  }
+
+  .mv-hero-primary {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    white-space: nowrap;
   }
 
   .mv-hero-value {
@@ -102,15 +110,37 @@ export const ROOM_CARD_STYLES = css`
     color: var(--secondary-text-color);
   }
 
-  .mv-hero-readout > .mv-chip {
-    align-self: center;
+  .mv-hero-actual {
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .mv-hero-write-chip {
+    min-width: 0;
+    max-width: 100%;
+    white-space: nowrap;
+  }
+
+  .mv-hero-write-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mv-balance-chip,
+  .mv-balance-apply-btn {
+    white-space: nowrap;
   }
 
   .mv-split-readout {
     display: inline-flex;
     align-items: baseline;
-    gap: 6px;
-    flex-wrap: wrap;
+    gap: 5px;
+    flex-wrap: nowrap;
+    white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
 
@@ -150,12 +180,23 @@ export const ROOM_CARD_STYLES = css`
   .mv-hero-actions {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-shrink: 0;
   }
 
-  .mv-hero-actions .mv-btn-secondary {
-    min-height: 36px;
+  .mv-link-toggle {
+    flex-wrap: nowrap;
+  }
+
+  .mv-link-seg-btn {
+    min-width: 30px;
+    min-height: 30px;
+    padding-inline: 7px;
+    --mdc-icon-size: 16px;
+  }
+
+  .mv-link-seg-btn ha-icon {
+    transform: none;
   }
 
   .mv-power-btn.is-on {
@@ -168,16 +209,10 @@ export const ROOM_CARD_STYLES = css`
     color: var(--mv-primary-accent);
   }
 
-  .mv-override-hint {
-    grid-column: 1 / -1;
-    display: flex;
-    justify-content: flex-start;
-  }
-
   .mv-status-strip {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
   }
 
@@ -192,9 +227,9 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-coupled-slider {
-    --mv-slider-height: 52px;
+    --mv-slider-height: 60px;
     --mv-thumb-width: 18px;
-    --mv-thumb-height: 30px;
+    --mv-thumb-height: 32px;
     --mv-thumb-radius: 6px;
   }
 
@@ -210,11 +245,11 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-split-slider {
-    --mv-slider-height: 24px;
-    --mv-track-radius: 7px;
+    --mv-slider-height: 28px;
+    --mv-track-radius: 8px;
     --mv-thumb-width: 14px;
-    --mv-thumb-height: 16px;
-    --mv-thumb-radius: 4px;
+    --mv-thumb-height: 18px;
+    --mv-thumb-radius: 5px;
   }
 
   .mv-split-slider-label {
@@ -222,7 +257,7 @@ export const ROOM_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 24px;
+    height: 28px;
     padding-top: 2px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
@@ -256,7 +291,7 @@ export const ROOM_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: flex-end;
-    height: 24px;
+    height: 28px;
     padding-top: 2px;
     min-width: 2.3ch;
     font-size: var(--mv-font-xs);
@@ -265,6 +300,23 @@ export const ROOM_CARD_STYLES = css`
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+
+  @media (pointer: coarse) {
+    .mv-slider-group.is-split {
+      gap: 8px 8px;
+    }
+
+    .mv-split-slider {
+      --mv-slider-height: 32px;
+      --mv-thumb-width: 16px;
+      --mv-thumb-height: 20px;
+    }
+
+    .mv-split-slider-label,
+    .mv-split-slider-val {
+      height: 32px;
+    }
   }
 
   .mv-room-toolbar {
@@ -281,6 +333,10 @@ export const ROOM_CARD_STYLES = css`
     flex-wrap: wrap;
   }
 
+  .mv-preset-segmented .mv-seg-btn {
+    padding-inline: 9px;
+  }
+
   .mv-sensor-row {
     display: flex;
     align-items: center;
@@ -295,22 +351,30 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-sensor-toggle {
     min-height: 36px;
+    border-radius: var(--mv-radius-m, 10px);
   }
 
-  .mv-sensor-toggle.is-active {
+  .mv-sensor-toggle.is-active,
+  .mv-sensor-segmented .mv-seg-btn.is-active {
     border-color: color-mix(in srgb, var(--info-color, #0288d1) 55%, transparent);
     background: color-mix(in srgb, var(--info-color, #0288d1) 14%, transparent);
     color: var(--primary-text-color);
+    box-shadow: none;
   }
 
-  .mv-sensor-toggle.is-active ha-icon {
-    color: var(--info-color, #0288d1);
+  .mv-sensor-toggle.is-active ha-icon,
+  .mv-sensor-segmented .mv-seg-btn.is-active ha-icon {
+    color: var(--mv-supply-color);
+  }
+
+  .mv-sensor-segmented .mv-seg-btn {
+    padding-inline: 8px;
   }
 
   .mv-control-label {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 8px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--secondary-text-color);
@@ -339,12 +403,20 @@ export const ROOM_CARD_STYLES = css`
     border-top: 1px solid var(--mv-divider);
   }
 
+  .mv-kpi-row.is-inline-footer {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
   .mv-metrics-grid {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px 10px;
-    margin-inline: -4px;
+    gap: 6px 10px;
+    margin-inline: -6px;
     margin-block: -2px;
   }
 
@@ -354,9 +426,9 @@ export const ROOM_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 24px;
+    min-height: 28px;
     margin: 0;
-    padding: 2px 4px;
+    padding: 3px 6px;
     border-radius: var(--mv-radius-s);
     border: 1px solid transparent;
     background: transparent;
@@ -377,6 +449,10 @@ export const ROOM_CARD_STYLES = css`
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 35%, transparent);
   }
 
+  button.mv-metric-item:active:not(:disabled) {
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
+  }
+
   .mv-metric-item ha-icon {
     display: inline-flex;
     align-items: center;
@@ -393,7 +469,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-metric-item.is-warn {
-    padding: 3px 7px 1px;
+    padding: 4px 8px 2px;
     margin-inline: 4px;
     border-radius: var(--mv-radius-pill);
     background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, transparent);
@@ -406,7 +482,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-metric-item.is-error {
-    padding: 3px 7px 1px;
+    padding: 4px 8px 2px;
     margin-inline: 4px;
     border-radius: var(--mv-radius-pill);
     background: color-mix(in srgb, var(--error-color, #e53935) 13%, transparent);
@@ -422,7 +498,7 @@ export const ROOM_CARD_STYLES = css`
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
   }
 
   .mv-kpi-chip {
@@ -445,7 +521,7 @@ export const ROOM_CARD_STYLES = css`
   .mv-dehum-wrap {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: 8px;
   }
 
   .mv-alert-btn {
@@ -500,6 +576,16 @@ export const ROOM_CARD_STYLES = css`
     }
   }
 
+  @container (max-width: 420px) {
+    .mv-hero-readout.is-split .mv-hero-write-label {
+      display: none;
+    }
+
+    .mv-hero-readout.is-split .mv-hero-write-chip {
+      padding-inline: 6px;
+    }
+  }
+
   @container (max-width: 340px) {
     .mv-hero-row {
       flex-wrap: wrap;
@@ -517,8 +603,10 @@ export const ROOM_CARD_STYLES = css`
       font-size: 1.35rem;
     }
 
-    .mv-seg-btn {
-      padding-inline: 8px;
+    .mv-preset-segmented .mv-seg-btn,
+    .mv-sensor-segmented .mv-seg-btn {
+      padding-inline: 7px;
+      gap: 4px;
     }
   }
 
