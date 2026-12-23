@@ -130,6 +130,25 @@
 
 ### Fixed
 
+- **Maintenance card CSS consolidation, localization, timer gating, and style-guide polish:**
+  Migrated `custom:meltem-health-maintenance-card` buttons, confirmation bar,
+  KPI grid/tiles, callouts, pills/badges, loading skeleton, error boxes, and
+  empty states onto shared `MV_*` design-system primitives (`MV_BUTTON_STYLES`,
+  `MV_CHIP_STYLES`, `MV_CONFIRM_BAR_STYLES`, `MV_KPI_TILE_STYLES`,
+  `MV_ALERT_STYLES`, `MV_STATUS_TONE_STYLES`, and `chrome.ts`), removing ~580
+  lines of duplicated CSS and duplicate `@keyframes mv-pulse`, adding semantic
+  `tone-*` card accent stripes (`is-chrome-state` during loading/error/empty),
+  completing `prefers-reduced-motion` transition guards, omitting empty
+  overview containers in `sections: "diagnostics"` mode, and displaying an
+  explanatory hint when cumulative diagnostics are enabled with zero active
+  counter sensors; disambiguated Humidity vs. CO₂ control-setting command
+  labels, moved RF age duration units into `locale/{en,de}.json`, applied
+  locale-aware integer grouping (`formatInteger`) across cumulative counters,
+  operating/fan hours, and RF message counts, switched dates and cross-year
+  estimated filter due dates to cached `formatDateTime()`, and refined English
+  (`"{count} failed"`) and German (`"Aktuelle Gruppen ausblenden"`) copy; and
+  gated the 10-second relative-timestamp timer to views with visible relative
+  timestamps alongside a cleaned-up `visibilitychange` refresh on tab return.
 - **Maintenance card health accuracy, monotonic filter bar, drill-downs, accessibility, and 820 px layout:**
   Included the default-enabled `error_status` flag in unit fault detection,
   overall health classification, fallback entity watching, and expanded unit

@@ -383,7 +383,7 @@
     "read_groups_summary_ok": "{fresh}/{total} aktuell",
     "read_groups_summary_issues": "{issues} Problem(e) · {fresh}/{total} aktuell",
     "read_groups_show_all": "Alle {count} Gruppen anzeigen",
-    "read_groups_hide_healthy": "Gesunde Gruppen ausblenden",
+    "read_groups_hide_healthy": "Aktuelle Gruppen ausblenden",
     "group_flow": "Luftstrom",
     "group_flow_control": "Modus & Sollwerte",
     "group_status": "Gerätestatus",
@@ -412,6 +412,12 @@
     "write_intensive": "Intensiv",
     "write_control_setting": "Einstellung ({key})",
     "write_external_input": "Steuereingang ({key})",
+    "write_setting_humidity_starting_point": "Feuchte-Startpunkt",
+    "write_setting_humidity_min_level": "Feuchte-Min-Stufe",
+    "write_setting_humidity_max_level": "Feuchte-Max-Stufe",
+    "write_setting_co2_starting_point": "CO₂-Startpunkt",
+    "write_setting_co2_min_level": "CO₂-Min-Stufe",
+    "write_setting_co2_max_level": "CO₂-Max-Stufe",
     "write_status_superseded": "Ersetzt",
     "last_room_error": "Letzter Lesefehler: {error}",
     "open_room": "Raum öffnen",
@@ -426,6 +432,7 @@
     "cumulative_read_failures": "Fehlgeschl. Lesegruppen",
     "cumulative_write_issues": "Befehlsprobleme",
     "cumulative_disabled_hint": "Persistente kumulative Zähler und der Zurücksetzen-Button sind standardmäßig deaktiviert. Aktiviere sie bei Bedarf auf der Gateway-Geräteseite für Langzeit-Statistiken.",
+    "cumulative_no_counters_hint": "Es sind noch keine kumulativen Zählersensoren aktiviert. Aktiviere einzelne Zähler-Entitäten auf der Gateway-Geräteseite.",
     "reset_counters_btn": "Zähler zurücksetzen",
     "reset_confirm_prompt": "Alle gespeicherten Kommunikationszähler zurücksetzen und neuen Zeitraum starten?",
     "reset_confirm_btn": "Jetzt zurücksetzen",
@@ -437,6 +444,10 @@
     "ago_seconds": "vor {value} s",
     "ago_minutes": "vor {value} Min.",
     "ago_hours": "vor {value} Std.",
-    "ago_days": "vor {value} T."
+    "ago_days": "vor {value} T.",
+    "age_seconds": "{value} s",
+    "age_minutes": "{value} Min.",
+    "age_hours": "{value} Std.",
+    "age_days": "{value} T."
   }
 }

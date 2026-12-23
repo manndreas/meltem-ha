@@ -8,9 +8,11 @@ import {
   filterBarPercent,
   filterUrgency,
   formatAgeSeconds,
+  formatEstimatedDueDate,
   formatRelativeAge,
   formatShortDate,
   formatWriteKeyLabel,
+  maintenanceCardTone,
   overallSystemHealth,
   partitionReadGroups,
   readGroupLabel,
@@ -480,8 +482,18 @@ describe("maintenance-logic pure helpers", () => {
     expect(formatWriteKeyLabel("operation_mode", "de")).toBe("Sensorregelung");
     expect(formatWriteKeyLabel("preset_mode", "en")).toBe("Quick mode");
     expect(formatWriteKeyLabel("intensive", "de")).toBe("Intensiv");
-    expect(formatWriteKeyLabel("control_setting:humidity_starting_point", "en")).toContain(
-      "Starting point",
+    // MT-11: Humidity vs CO₂ setting labels are disambiguated in both EN and DE.
+    expect(formatWriteKeyLabel("control_setting:humidity_starting_point", "en")).toBe(
+      "Setting (Humidity starting point)",
+    );
+    expect(formatWriteKeyLabel("control_setting:co2_starting_point", "en")).toBe(
+      "Setting (CO₂ starting point)",
+    );
+    expect(formatWriteKeyLabel("control_setting:humidity_min_level", "de")).toBe(
+      "Einstellung (Feuchte-Min-Stufe)",
+    );
+    expect(formatWriteKeyLabel("control_setting:co2_max_level", "de")).toBe(
+      "Einstellung (CO₂-Max-Stufe)",
     );
     expect(formatWriteKeyLabel("control_setting:unknown_key", "en")).toContain("unknown_key");
     expect(formatWriteKeyLabel("external_input:external_input_level", "de")).toContain(
@@ -489,6 +501,27 @@ describe("maintenance-logic pure helpers", () => {
     );
     expect(formatWriteKeyLabel("external_input:custom", "de")).toContain("custom");
     expect(formatWriteKeyLabel("other_key", "en")).toBe("other_key");
+
+    // MT-17: Card tone mapping matches overall health states.
+    expect(maintenanceCardTone("offline")).toBe("red");
+    expect(maintenanceCardTone("attention")).toBe("amber");
+    expect(maintenanceCardTone("waiting")).toBe("blue");
+    expect(maintenanceCardTone("healthy")).toBe("green");
+
+    // MT-11 & MT-15: formatEstimatedDueDate handles invalid inputs, same-year, cross-year, and full locales.
+    expect(formatEstimatedDueDate(null, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(0, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(-3, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(Number.NaN, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(10, Number.NaN, "en")).toBeNull();
+    const sameYearEn = formatEstimatedDueDate(3, NOW_MS, "en-US");
+    expect(sameYearEn).not.toBeNull();
+    expect(sameYearEn).not.toContain("2026");
+    const crossYearEn = formatEstimatedDueDate(20, NOW_MS, "en-US");
+    expect(crossYearEn).toContain("2027");
+    const crossYearDe = formatEstimatedDueDate(20, NOW_MS, "de-DE");
+    expect(crossYearDe).toContain("2027");
+    expect(formatEstimatedDueDate(3, NOW_MS, "en-GB")).not.toBeNull();
 
     expect(writeStatusBadge("confirmed", "en").tone).toBe("ok");
     expect(writeStatusBadge("pending", "en").tone).toBe("info");
@@ -553,10 +586,18 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
       callWS: pendingCall as unknown as HomeAssistant["callWS"],
     };
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector("ha-card")?.getAttribute("aria-busy")).toBe("true");
+    expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state")).toBe(
+      true,
+    );
+    const skeleton = card.shadowRoot?.querySelector(".mv-skeleton");
+    expect(skeleton?.getAttribute("aria-busy")).toBe("true");
+    expect(skeleton?.getAttribute("aria-label")).toBe("Loading…");
 
     resolvePending(makePayload({ found: false, gateway: null, units: [], filters: [] }));
     await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state")).toBe(
+        true,
+      );
       expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
     card.remove();
@@ -576,15 +617,21 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
       }) as unknown as HomeAssistant["callWS"],
     };
     await vi.waitFor(() => {
+      expect(
+        retryCard.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state"),
+      ).toBe(true);
       expect(retryCard.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
         "Gateway WS down",
       );
     });
     fail = false;
-    retryCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-error-box .hm-btn")?.click();
+    retryCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-error-box .mv-retry-btn")?.click();
     await vi.waitFor(() => {
       expect(retryCard.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
-      expect(retryCard.shadowRoot?.querySelector(".hm-header")).toBeNull();
+      expect(retryCard.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
+      expect(retryCard.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-amber")).toBe(
+        true,
+      );
     });
     expect(retryCard.hass).toBeDefined();
     retryCard.remove();
@@ -635,30 +682,36 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     };
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".hm-title")?.textContent).toBe("Wartung & System");
+      expect(card.shadowRoot?.querySelector(".hm-title")?.textContent?.trim()).toBe(
+        "Wartung & System",
+      );
     });
 
     // Optional chips & callout render cleanly.
-    const chips = Array.from(card.shadowRoot?.querySelectorAll(".hm-chip") ?? []);
+    const chips = Array.from(card.shadowRoot?.querySelectorAll(".hm-chip-row .mv-chip") ?? []);
     expect(chips.length).toBe(5);
     (chips[0] as HTMLButtonElement).click();
     (chips[1] as HTMLButtonElement).click();
     (chips[2] as HTMLButtonElement).click();
     expect(moreInfos).toEqual(["sensor.gw_rf_load", "sensor.gw_rf_msgs", "sensor.gw_uptime"]);
-    expect(card.shadowRoot?.querySelector(".hm-callout")?.textContent).toContain(
+    expect(card.shadowRoot?.querySelector(".mv-alert-row.hm-callout")?.textContent).toContain(
       "Timeout on slave 3",
     );
 
     // Clicking gateway connectivity pill and KPI opens more-info.
     card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-gateway-head-badges button")?.click();
-    card.shadowRoot?.querySelector<HTMLButtonElement>("button.hm-kpi")?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-kpi-tile")?.click();
     expect(moreInfos).toContain("binary_sensor.gw_conn");
     expect(moreInfos).toContain("sensor.gw_devices");
 
-    // Filter row: due badge opens more-info, hours links open more-info, unit name navigates.
-    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-filter-status.due")?.click();
+    // Filter row: due badge opens more-info, hours links use DE integer grouping & open more-info, unit name navigates.
+    card.shadowRoot
+      ?.querySelector<HTMLButtonElement>('.hm-filter-status[data-urgency="due"]')
+      ?.click();
     const hourLinks = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-meta-link") ?? [];
     expect(hourLinks.length).toBe(2);
+    expect(hourLinks[0]?.textContent).toContain("1.240");
+    expect(hourLinks[1]?.textContent).toContain("1.180");
     hourLinks[0]?.click();
     hourLinks[1]?.click();
     expect(moreInfos).toContain("sensor.bath_op");
@@ -759,33 +812,31 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     };
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelectorAll(".hm-cum-grid .hm-kpi").length).toBe(5);
+      expect(card.shadowRoot?.querySelectorAll(".hm-cum-grid .mv-kpi-tile").length).toBe(5);
     });
+    // MT-11: Cumulative counters use locale-aware integer grouping.
+    expect(card.shadowRoot?.querySelector(".hm-cum-grid .mv-kpi-val")?.textContent?.trim()).toBe(
+      "4,520",
+    );
 
     // Open confirm bar, cancel first, then reopen and confirm.
-    const resetBtn = Array.from(
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-disclosure-body .hm-btn") ?? [],
-    ).find((b) => b.textContent?.includes("Reset counters"));
-    expect(resetBtn).toBeDefined();
+    const resetBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger");
+    expect(resetBtn).not.toBeNull();
     resetBtn?.click();
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".hm-confirm-bar")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
 
     // Cancel closes confirm bar without calling service.
-    const cancelBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
-      ".hm-confirm-actions .hm-btn:not(.danger)",
-    );
+    const cancelBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-confirm-cancel");
     cancelBtn?.click();
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".hm-confirm-bar")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
     expect(callService).not.toHaveBeenCalled();
 
     // Re-open and confirm -> calls button.press.
-    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-disclosure-body .hm-btn")?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
     await card.updateComplete;
-    card.shadowRoot
-      ?.querySelector<HTMLButtonElement>(".hm-confirm-actions .hm-btn.danger")
-      ?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-confirm-submit")?.click();
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith(
         "button",
@@ -793,16 +844,14 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
         {},
         { entity_id: "button.gw_reset" },
       );
-      expect(card.shadowRoot?.querySelector(".hm-confirm-bar")).toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
     });
 
     // Error path keeps confirm bar clean and emits toast.
     shouldFail = true;
-    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-disclosure-body .hm-btn")?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
     await card.updateComplete;
-    card.shadowRoot
-      ?.querySelector<HTMLButtonElement>(".hm-confirm-actions .hm-btn.danger")
-      ?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-confirm-submit")?.click();
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledTimes(2);
     });
@@ -865,13 +914,14 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     };
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".hm-status-pill.error")?.textContent).toContain(
-        "Gateway offline",
-      );
+      expect(
+        card.shadowRoot?.querySelector(".mv-card-header .mv-chip.is-error")?.textContent,
+      ).toContain("Gateway offline");
     });
-    expect(card.shadowRoot?.querySelector(".hm-filter-status.unknown")?.textContent).toContain(
-      "Unknown",
-    );
+    expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-red")).toBe(true);
+    expect(
+      card.shadowRoot?.querySelector('.hm-filter-status[data-urgency="unknown"]')?.textContent,
+    ).toContain("Unknown");
     expect(card.shadowRoot?.querySelector(".hm-filter-meta")?.textContent).toContain("Unit 100 h");
     expect(card.shadowRoot?.querySelector(".hm-filter-meta")?.textContent).toContain("Fan 90 h");
 
@@ -971,7 +1021,9 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
       callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
     };
     await vi.waitFor(() => {
-      expect(ovCard.shadowRoot?.querySelector(".hm-title")?.textContent).toBe("Gateway & Filters");
+      expect(ovCard.shadowRoot?.querySelector(".hm-title")?.textContent?.trim()).toBe(
+        "Gateway & Filters",
+      );
     });
     expect(ovCard.shadowRoot?.querySelector(".hm-filter-status")?.textContent).toContain("~");
     expect(ovCard.shadowRoot?.querySelector(".hm-unit-summary")).toBeNull();
@@ -989,11 +1041,13 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
       callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
     };
     await vi.waitFor(() => {
-      expect(diagCard.shadowRoot?.querySelector(".hm-title")?.textContent).toBe(
+      expect(diagCard.shadowRoot?.querySelector(".hm-title")?.textContent?.trim()).toBe(
         "Units & Diagnostics",
       );
     });
     expect(diagCard.shadowRoot?.querySelector(".hm-kpi-grid")).toBeNull();
+    // MT-17: Do not emit an empty overview wrapper in diagnostics-only mode.
+    expect(diagCard.shadowRoot?.querySelector(".hm-col-overview")).toBeNull();
     diagCard.shadowRoot?.querySelector<HTMLButtonElement>(".hm-unit-summary")?.click();
     await diagCard.updateComplete;
     // Healthy groups collapsed by default with 1-line summary + Show all 5 groups toggle
@@ -1003,6 +1057,11 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     toggleBtn?.click();
     await diagCard.updateComplete;
     expect(diagCard.shadowRoot?.querySelectorAll(".hm-group-row").length).toBe(5);
+    expect(toggleBtn?.textContent).toContain("Hide healthy groups");
+    // Collapse back hides healthy groups cleanly.
+    toggleBtn?.click();
+    await diagCard.updateComplete;
+    expect(diagCard.shadowRoot?.querySelectorAll(".hm-group-row").length).toBe(0);
     diagCard.remove();
   });
 
@@ -1110,21 +1169,23 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
 
     // MT-16: Gateway optional chips without entity IDs render as <span>, never dead <button>.
     const gwChips = Array.from(
-      card.shadowRoot?.querySelectorAll(".hm-section:first-of-type .hm-chip") ?? [],
+      card.shadowRoot?.querySelectorAll(".hm-section:first-of-type .hm-chip-row .mv-chip") ?? [],
     );
     expect(gwChips.length).toBe(3);
     expect(gwChips.every((el) => el.tagName === "SPAN")).toBe(true);
 
-    // MT-3: KPI tiles keep .hm-kpi-value primary text (no warn/error text class) and use dot + tile border class.
-    const unitsKpi = card.shadowRoot?.querySelector(".hm-kpi-grid .hm-kpi");
+    // MT-3: KPI tiles keep .mv-kpi-val primary text (no warn/error text class) and use dot + tile border class.
+    const unitsKpi = card.shadowRoot?.querySelector(".hm-kpi-grid .mv-kpi-tile");
     expect(unitsKpi?.classList.contains("is-warn")).toBe(true);
     expect(unitsKpi?.querySelector(".hm-kpi-dot.warn")).not.toBeNull();
-    expect(unitsKpi?.querySelector(".hm-kpi-value")?.className).toBe("hm-kpi-value");
+    expect(unitsKpi?.querySelector(".mv-kpi-val")?.className).toBe("mv-kpi-val");
 
     // MT-5 & MT-4: Filter section does NOT show green "All OK" when unavailable/unknown; progressbar omits aria-valuenow.
-    const filterHeaderBadge = card.shadowRoot?.querySelectorAll(".hm-section .hm-mini-badge")[0];
+    const filterHeaderBadge = card.shadowRoot?.querySelectorAll(
+      ".hm-section-head .mv-chip.is-compact",
+    )[0];
     expect(filterHeaderBadge?.textContent?.trim()).toBe("Waiting");
-    expect(filterHeaderBadge?.classList.contains("ok")).toBe(false);
+    expect(filterHeaderBadge?.classList.contains("is-ok")).toBe(false);
     const filterStatuses = Array.from(
       card.shadowRoot?.querySelectorAll(".hm-filter-status") ?? [],
     ).map((el) => el.textContent?.trim());
@@ -1146,8 +1207,8 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
 
     // MT-1 & MT-5: Faulted unit with fresh data_health shows Fault (NOT Stale) and has no duplicate Fault badge.
     const unitSummary = card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-unit-summary");
-    const unitBadges = Array.from(unitSummary?.querySelectorAll(".hm-mini-badge") ?? []).map((b) =>
-      b.textContent?.trim(),
+    const unitBadges = Array.from(unitSummary?.querySelectorAll(".mv-chip.is-compact") ?? []).map(
+      (b) => b.textContent?.trim(),
     );
     expect(unitBadges).toEqual(["Fault"]);
 
@@ -1180,14 +1241,15 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     expect(groupRows.length).toBe(2);
     expect(groupRows[0]?.classList.contains("is-warn")).toBe(true);
     expect(groupRows[0]?.textContent).toContain("Retrying");
+    expect(groupRows[0]?.textContent).toContain("2 failed");
     expect(groupRows[1]?.classList.contains("is-warn")).toBe(false);
     expect(groupRows[1]?.textContent).toContain("Unsupported");
-    const rgSummary = card.shadowRoot?.querySelector(".hm-groups-head-right .hm-mini-badge");
+    const rgSummary = card.shadowRoot?.querySelector(".hm-groups-head-right .mv-chip.is-compact");
     expect(rgSummary?.textContent).toContain("1 issue(s)");
 
     // SH-6: Standalone unit details renders "Open details" more-info fallback instead of broken relative room link.
     const openDetailsBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
-      ".hm-detail-actions button.hm-btn",
+      ".hm-detail-actions button.mv-btn-secondary",
     );
     expect(openDetailsBtn?.textContent).toContain("Open details");
     openDetailsBtn?.click();
@@ -1261,20 +1323,18 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     const resetTrigger = card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger");
     resetTrigger?.click();
     await card.updateComplete;
-    const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".hm-confirm-bar");
+    const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-confirm-bar");
     expect(confirmBar?.getAttribute("role")).toBe("region");
     expect(confirmBar?.querySelector("span")?.getAttribute("role")).toBe("status");
     confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".hm-confirm-bar")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
     expect(card.shadowRoot?.activeElement?.classList.contains("hm-reset-trigger")).toBe(true);
 
     // MT-14: Confirm reset triggers fallback refresh in callWS-only mode.
     card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
     await card.updateComplete;
-    card.shadowRoot
-      ?.querySelector<HTMLButtonElement>(".hm-confirm-actions .hm-btn.danger")
-      ?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-confirm-submit")?.click();
     await vi.waitFor(() => {
       expect(wsCalls).toBe(2);
     });
@@ -1331,12 +1391,254 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     };
     await vi.waitFor(() => {
       expect(
-        card.shadowRoot?.querySelector(".hm-header .hm-status-pill.info")?.textContent,
+        card.shadowRoot?.querySelector(".mv-card-header .mv-chip.is-info")?.textContent,
       ).toContain("Waiting for data");
     });
-    const badge = card.shadowRoot?.querySelectorAll(".hm-section .hm-mini-badge")[0];
+    expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-blue")).toBe(true);
+    const badge = card.shadowRoot?.querySelectorAll(".hm-section-head .mv-chip.is-compact")[0];
     expect(badge?.textContent?.trim()).toBe("1/2 OK");
-    expect(badge?.classList.contains("ok")).toBe(false);
+    expect(badge?.classList.contains("is-ok")).toBe(false);
+    card.remove();
+  });
+
+  it("handles subscribeMessage push updates, gated 10s timer, and visibilitychange refresh", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW_MS);
+
+    const pushCallbacks: Array<(msg: MaintenanceOverviewPayload) => void> = [];
+    const unsub = vi.fn();
+    const subscribeMessage = vi.fn(async (cb: (msg: MaintenanceOverviewPayload) => void) => {
+      pushCallbacks.push(cb);
+      cb(
+        makePayload({
+          units: [
+            makeUnit({
+              last_successful_update: "2026-12-22T19:59:55Z",
+            }),
+          ],
+          filters: [makeFilter({ days_until_filter_change: 90 })],
+        }),
+      );
+      return unsub;
+    });
+    const callWS = vi.fn(async () => makePayload());
+
+    const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
+    card.setConfig({ show_header: true, sections: "diagnostics" });
+    document.body.appendChild(card);
+
+    card.hass = {
+      language: "en",
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+      connection: {
+        subscribeMessage: subscribeMessage as unknown as NonNullable<
+          HomeAssistant["connection"]
+        >["subscribeMessage"],
+      },
+    };
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".hm-unit-summary")).not.toBeNull();
+    });
+    expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-green")).toBe(true);
+
+    // MT-13: In diagnostics mode with all units collapsed, 10s clock ticks do NOT trigger extra renders.
+    const updateSpy = vi.spyOn(card, "requestUpdate");
+    vi.advanceTimersByTime(25_000);
+    await card.updateComplete;
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    // Expanding a unit makes relative timestamps visible and immediately refreshes _nowMs.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-unit-summary")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".hm-unit-details")?.textContent).toContain("30 s ago");
+
+    // Now 10s interval ticks update relative timestamps cleanly.
+    vi.advanceTimersByTime(10_000);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".hm-unit-details")?.textContent).toContain("40 s ago");
+
+    // Returning from hidden tab triggers immediate visibilitychange timestamp refresh.
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    vi.advanceTimersByTime(25_000);
+    await card.updateComplete;
+    // Still 40 s ago while hidden.
+    expect(card.shadowRoot?.querySelector(".hm-unit-details")?.textContent).toContain("40 s ago");
+
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".hm-unit-details")?.textContent).toContain("1 min ago");
+
+    // Push update via subscribeMessage refreshes card state without callWS.
+    expect(callWS).not.toHaveBeenCalled();
+    pushCallbacks[0]?.(
+      makePayload({
+        gateway: { ...makePayload().gateway!, connected: false },
+        units: [makeUnit({ connectivity: false, available: false })],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-red")).toBe(true);
+    });
+
+    card.remove();
+    expect(unsub).toHaveBeenCalledTimes(1);
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+  });
+
+  it("guards pending reset against double-click/Escape, resets confirm on collapse, honors disclosure user toggle, and covers edge payloads", async () => {
+    let resolveService!: () => void;
+    const callService = vi.fn(
+      () =>
+        new Promise<void>((res) => {
+          resolveService = res;
+        }),
+    );
+
+    const mixedGroups = [
+      {
+        group: "flow",
+        stale: true,
+        consecutive_failures: 2,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: "Timeout",
+      },
+      {
+        group: "hours",
+        stale: null,
+        consecutive_failures: 0,
+        last_successful_read: null,
+        last_attempt: null,
+        last_error: null,
+      },
+      {
+        group: "temperature",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      },
+      {
+        group: "status",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      },
+      {
+        group: "filter",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      },
+    ];
+
+    let payload = makePayload({
+      language: "de",
+      units: [makeUnit({ read_groups: mixedGroups })],
+      cumulative: {
+        any_enabled: true,
+        period_started_at: null,
+        modbus_attempts_total: null,
+        modbus_failures_total: null,
+        link_recycles_total: null,
+        failed_read_groups_total: null,
+        write_issues_total: null,
+        reset_button_entity_id: "button.gw_reset",
+        entities: { gateway_reset_diagnostics: "button.gw_reset" },
+      },
+    });
+
+    const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
+    card.setConfig({ show_header: true, default_expand_diagnostics: true });
+    document.body.appendChild(card);
+
+    card.hass = {
+      language: "de",
+      callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
+      callService: callService as unknown as HomeAssistant["callService"],
+    };
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".hm-disclosure-body")).not.toBeNull();
+    });
+
+    // MT-17: any_enabled=true with 0 numeric tiles renders calm explanatory hint.
+    expect(card.shadowRoot?.querySelector(".hm-disclosure-body .hm-hint")?.textContent).toContain(
+      "keine kumulativen Zählersensoren",
+    );
+
+    // MT-15: Pending reset disables confirm buttons, ignores double-click & Escape until settled.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
+    await card.updateComplete;
+    const submitBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-confirm-submit");
+    const cancelBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-confirm-cancel");
+    submitBtn?.click();
+    await card.updateComplete;
+    expect(submitBtn?.disabled).toBe(true);
+    expect(cancelBtn?.disabled).toBe(true);
+    submitBtn?.click();
+    expect(callService).toHaveBeenCalledTimes(1);
+    card.shadowRoot
+      ?.querySelector<HTMLElement>(".mv-confirm-bar")
+      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+
+    resolveService();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    });
+
+    // Closing cumulative disclosure resets open confirm bar and records user toggle.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-disclosure-btn")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".hm-disclosure-body")).toBeNull();
+
+    // Unrelated setConfig keeps user-collapsed state; changing default_expand_diagnostics overrides it.
+    card.setConfig({ show_header: false, default_expand_diagnostics: true });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".hm-disclosure-body")).toBeNull();
+
+    card.setConfig({ show_header: true, default_expand_diagnostics: false });
+    await card.updateComplete;
+    card.setConfig({ show_header: true, default_expand_diagnostics: true });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".hm-disclosure-body")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+
+    // Mixed issue + waiting + healthy read groups (> 4): shows issue & waiting first, hides healthy until toggled, uses updated DE copy.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-unit-summary")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".hm-group-row").length).toBe(2);
+    const rgToggle = card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-groups-toggle");
+    rgToggle?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".hm-group-row").length).toBe(5);
+    expect(rgToggle?.textContent).toContain("Aktuelle Gruppen ausblenden");
+    rgToggle?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".hm-group-row").length).toBe(2);
+
+    // Non-admin payload (reset_button_entity_id: null) hides reset button cleanly.
+    payload = makePayload({
+      cumulative: {
+        ...payload.cumulative,
+        reset_button_entity_id: null,
+      },
+    });
+    card.setConfig({ show_header: true, default_expand_diagnostics: true, language: "en" });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".hm-reset-trigger")).toBeNull();
+    });
     card.remove();
   });
 });
