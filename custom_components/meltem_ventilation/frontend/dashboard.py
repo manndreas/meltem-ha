@@ -510,7 +510,10 @@ def _room_subview(
         )
     )
     if (logbook_card := _room_logbook_card_config(hass, coordinator, room, lang)) is not None:
-        secondary_cards.append(logbook_card)
+        if has_hrv:
+            primary_cards.append(logbook_card)
+        else:
+            secondary_cards.append(logbook_card)
 
     sections: list[dict[str, Any]] = [
         {"type": "grid", "cards": primary_cards},

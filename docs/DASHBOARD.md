@@ -182,17 +182,21 @@ Visualizes and safely edits a unit's humidity and CO₂ sensor-control curves
 (`40–80 %` / `500–1200 ppm` starting points and `10 %` min/max level steps)
 with a live measured value marker on each curve, instant `min ≤ max` range
 validation, and a batched **Save / Discard** bar that writes only modified
-settings sequentially in a safe order to avoid Modbus bus flooding. Includes a
-collapsible **230 V external input** section that stays strictly opt-in until
-you enable those entities on the Home Assistant device page. Automatically
-appears in room detail subviews for `-F`, `-FC`, `O/VOC-AUL`, and units with
-enabled external-input entities.
+settings sequentially in a safe order to avoid Modbus bus flooding. Both curves
+start collapsed by default with at-a-glance trigger/level summaries, active-mode
+badges, and live values so room views stay calm day to day (set
+`default_expand_curves: true` to keep them expanded on dedicated settings
+dashboards). Includes a collapsible **230 V external input** section that stays
+strictly opt-in until you enable those entities on the Home Assistant device
+page. Automatically appears in room detail subviews for `-F`, `-FC`,
+`O/VOC-AUL`, and units with enabled external-input entities.
 
 ```yaml
 type: custom:meltem-unit-settings-card
 unit: slave_2
 show_header: true
 show_profile_badge: true
+default_expand_curves: false
 ```
 
 ### `custom:meltem-health-maintenance-card`

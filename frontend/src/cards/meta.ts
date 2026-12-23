@@ -351,6 +351,7 @@ export const CARD_METAS: readonly CardMeta[] = [
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         { name: "show_header", selector: { boolean: {} } },
         { name: "show_profile_badge", selector: { boolean: {} } },
+        { name: "default_expand_curves", selector: { boolean: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
         _localizedLabel(
@@ -360,16 +361,18 @@ export const CARD_METAS: readonly CardMeta[] = [
             entity: "Unit entity (optional)",
             show_header: "Show card header",
             show_profile_badge: "Show unit profile badge",
+            default_expand_curves: "Expand control curves by default",
           },
           {
             unit: "Geräteschlüssel oder Name (optional)",
             entity: "Geräte-Entität (optional)",
             show_header: "Kartenkopf anzeigen",
             show_profile_badge: "Geräteprofil-Badge anzeigen",
+            default_expand_curves: "Regelkurven standardmäßig aufklappen",
           },
         ),
     }),
-    cardSize: 5,
+    cardSize: 3,
     gridOptions: { columns: "full", rows: "auto" },
   },
   {

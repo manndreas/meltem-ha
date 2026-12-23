@@ -383,10 +383,23 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(settingsCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
       "Kartenkopf anzeigen",
     );
+    expect(settingsCtor.getConfigForm().computeLabel({ name: "default_expand_curves" })).toContain(
+      "Regelkurven",
+    );
     expect(
       maintCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
     ).toContain("Diagnosezähler");
     document.documentElement.lang = "en";
+
+    // Pre-hydration getCardSize returns 3 (collapsed) or 6 (expanded) for unit settings.
+    const settingsSizeEl = document.createElement("meltem-unit-settings-card") as HTMLElement & {
+      setConfig: (c: Record<string, unknown>) => void;
+      getCardSize: () => number;
+    };
+    settingsSizeEl.setConfig({ unit: "slave_2" });
+    expect(settingsSizeEl.getCardSize()).toBe(3);
+    settingsSizeEl.setConfig({ unit: "slave_2", default_expand_curves: true });
+    expect(settingsSizeEl.getCardSize()).toBe(6);
 
     // Pre-hydration getCardSize returns 4 for split maintenance sections and 6 for all.
     const maintSizeEl = document.createElement("meltem-health-maintenance-card") as HTMLElement & {

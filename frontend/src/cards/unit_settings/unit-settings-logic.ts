@@ -5,12 +5,15 @@
 
 import type { SettingFieldPayload, UnitSettingsPayload, WriteStatusKind } from "../../types.ts";
 
+export type CurveKind = "humidity" | "co2";
+
 export interface UnitSettingsCardConfig {
   type?: string;
   unit?: string;
   entity?: string;
   show_header?: boolean;
   show_profile_badge?: boolean;
+  default_expand_curves?: boolean;
   language?: string;
 }
 
@@ -79,9 +82,24 @@ export function findField(
   return allSettingFields(payload).find((f) => f.key === key);
 }
 
+export type TerminalWriteIssue = "failed" | "mismatch" | "unconfirmed";
+
 /** Return true when a write status represents a terminal readback or transport issue. */
-export function isTerminalWriteIssue(status: WriteStatusKind | null | undefined): boolean {
+export function isTerminalWriteIssue(
+  status: WriteStatusKind | null | undefined,
+): status is TerminalWriteIssue {
   return status === "failed" || status === "mismatch" || status === "unconfirmed";
+}
+
+/** Return true when the unit's live operating mode actively evaluates the given curve. */
+export function isCurveModeActive(
+  kind: CurveKind,
+  operationMode: string | null | undefined,
+): boolean {
+  if (operationMode === "automatic") return true;
+  return kind === "humidity"
+    ? operationMode === "humidity_control"
+    : operationMode === "co2_control";
 }
 
 /**

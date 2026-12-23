@@ -1425,10 +1425,30 @@ describe("Meltem custom cards in real Chromium", () => {
       document.body.appendChild(wrap);
 
       await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelectorAll(".us-curve-svg")).toHaveLength(2);
+        expect(card.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(3);
       });
-      // Expand external input and trigger dirty save bar to verify zero overflow in worst-case state.
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".us-disclosure-btn")?.click();
+      await card.updateComplete;
+
+      // Default collapsed state: curves stay compact with zero horizontal overflow across all buttons & card.
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(card.shadowRoot?.querySelectorAll(".us-curve-svg")).toHaveLength(0);
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      for (const btn of Array.from(
+        card.shadowRoot?.querySelectorAll<HTMLElement>(".us-disclosure-btn") ?? [],
+      )) {
+        expect(btn.scrollWidth).toBeLessThanOrEqual(btn.clientWidth + 1);
+      }
+      const collapsedHeight = haCard.getBoundingClientRect().height;
+
+      // Expand both curves and external input, then trigger dirty save bar to verify zero overflow in worst-case state.
+      for (const btn of Array.from(
+        card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".us-disclosure-btn") ?? [],
+      )) {
+        btn.click();
+      }
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelectorAll(".us-curve-svg")).toHaveLength(2);
+      expect(haCard.getBoundingClientRect().height).toBeGreaterThan(collapsedHeight + 150);
       card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".us-step-btn")[1]?.click();
       await card.updateComplete;
 
@@ -1449,7 +1469,6 @@ describe("Meltem custom cards in real Chromium", () => {
       }
 
       // Verify zero horizontal overflow on ha-card AND every individual field & stepper (US-5).
-      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       for (const el of Array.from(
         card.shadowRoot?.querySelectorAll<HTMLElement>(".us-field, .us-stepper") ?? [],
@@ -2303,13 +2322,13 @@ describe("Meltem custom cards in real Chromium", () => {
       assertTooltipClearance(`climate_chart@${width}`, chartCard.shadowRoot);
       chartWrap.remove();
 
-      // 6. Unit settings card (with curve tooltips)
+      // 6. Unit settings card (with curve tooltips when expanded)
       const usWrap = document.createElement("div");
       usWrap.style.width = `${width - 16}px`;
       const usCard = document.createElement(
         "mv-browser-unit-settings-card",
       ) as MeltemUnitSettingsCard;
-      usCard.setConfig({ unit: "slave_2", show_header: true });
+      usCard.setConfig({ unit: "slave_2", show_header: true, default_expand_curves: true });
       usCard.hass = {
         language: "de",
         callWS: vi.fn(async () => sampleUnitSettings) as unknown as HomeAssistant["callWS"],

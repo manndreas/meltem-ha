@@ -107,6 +107,12 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
       ) {
         return 4;
       }
+      if (
+        spec.tagName === "meltem-unit-settings-card" &&
+        this._config?.default_expand_curves === true
+      ) {
+        return 6;
+      }
       return spec.cardSize;
     }
 

@@ -53,11 +53,13 @@
     `ΔT` gain), CO₂, humidity (with dashed configured starting-point lines), and
     HRV efficiency, plus peak-preserving downsampling, unit switching, and
     pointer/keyboard scrubbing.
-  - **`custom:meltem-unit-settings-card`** in room detail subviews: visual
-    humidity and CO₂ sensor-control curves with live measured markers, instant
-    `min ≤ max` validation, batched Modbus-safe sequential saving, and a
-    collapsible strictly opt-in **230 V external input** section, paired with a
-    native 24-hour room `logbook` card.
+  - **`custom:meltem-unit-settings-card`** in room detail subviews: collapsible
+    humidity and CO₂ sensor-control curves (collapsed by default with compact
+    trigger/level summaries, active-mode badges, and live readings; optional
+    `default_expand_curves: true`), visual curve plots with live measured
+    markers, instant `min ≤ max` validation, batched Modbus-safe sequential
+    saving, and a collapsible strictly opt-in **230 V external input** section,
+    paired with a native 24-hour room `logbook` card.
   - **`custom:meltem-health-maintenance-card`** & **Maintenance & System**
     dashboard tab (balanced 2-column layout with optional `sections` split):
     urgency-sorted filter countdown bars with estimated due dates, gateway
