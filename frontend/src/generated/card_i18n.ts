@@ -474,6 +474,7 @@ export const UNIT_SETTINGS_CARD_I18N = {
   "en": {
     "title": "Sensor control & inputs",
     "unsupported_curves": "Automatic humidity and CO₂ control curves are available on -F, -FC, and O/VOC-AUL units.",
+    "unit_offline": "Unit is currently unreachable — settings cannot be saved until the connection returns.",
     "control_unavailable": "Control settings are currently waiting for a fresh readback from the unit.",
     "manual_mode_hint": "Unit is currently in manual mode — enable sensor control above to activate these curves.",
     "off_mode_hint": "Unit is currently off — sensor curves take effect when sensor control is active.",
@@ -499,6 +500,8 @@ export const UNIT_SETTINGS_CARD_I18N = {
     "save_changes": "Save changes",
     "saving_progress": "Saving {done}/{total}…",
     "toast_saved": "Saved {count} setting(s) to unit",
+    "toast_saved_with_issues": "Sent {count} setting(s), but device readback needs attention",
+    "save_aborted_offline": "Unit went offline while saving — remaining changes were not sent.",
     "external_input_title": "230 V external input",
     "external_input_badge_enabled": "Enabled",
     "external_input_badge_optional": "Optional",
@@ -512,6 +515,7 @@ export const UNIT_SETTINGS_CARD_I18N = {
   "de": {
     "title": "Sensorregelung & Steuereingang",
     "unsupported_curves": "Automatische Feuchte- und CO₂-Regelkurven stehen auf -F-, -FC- und O/VOC-AUL-Geräten zur Verfügung.",
+    "unit_offline": "Gerät ist derzeit nicht erreichbar – Einstellungen können erst nach Wiederverbindung gespeichert werden.",
     "control_unavailable": "Regelungs-Einstellungen warten derzeit auf eine aktuelle Rückmeldung vom Gerät.",
     "manual_mode_hint": "Gerät läuft derzeit manuell – aktiviere oben die Sensorregelung, damit diese Kurven greifen.",
     "off_mode_hint": "Gerät ist derzeit aus – Regelkurven greifen bei aktiver Sensorregelung.",
@@ -537,6 +541,8 @@ export const UNIT_SETTINGS_CARD_I18N = {
     "save_changes": "Änderungen speichern",
     "saving_progress": "Speichere {done}/{total}…",
     "toast_saved": "{count} Einstellung(en) am Gerät gespeichert",
+    "toast_saved_with_issues": "{count} Einstellung(en) gesendet – Geräterückmeldung bitte prüfen",
+    "save_aborted_offline": "Gerät ist während des Speicherns offline gegangen – verbleibende Änderungen wurden nicht gesendet.",
     "external_input_title": "Externer 230-V-Steuereingang",
     "external_input_badge_enabled": "Aktiviert",
     "external_input_badge_optional": "Optional",
