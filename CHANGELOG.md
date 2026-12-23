@@ -130,6 +130,28 @@
 
 ### Fixed
 
+- **Climate chart card lifecycle, outage gaps, units, and scrubbing performance:**
+  Fixed a reconnect bug where disconnecting `custom:meltem-climate-chart-card`
+  during an in-flight history fetch left the chart permanently stuck empty;
+  kept the unit selector dropdown bound to the newly chosen target during unit
+  switches with a loading skeleton, cleared stale series errors, and surfaced
+  post-load WebSocket errors with working retry; preserved `unavailable`/
+  `unknown` history outages and `7d` hourly statistics gaps (`> 1.5 h`) as
+  disjoint SVG line, area, min–max, and temperature-gain segments instead of
+  bridging gaps with interpolated values; traced crossing outdoor/supply
+  temperature-gain polygons cleanly without over-filling rectangles; aligned
+  `7d` multi-series Y-axis scaling and toolbar ranges with rendered means
+  (excluding hidden hourly `min`/`max` extremes); disabled end-clamped
+  crosshair interpolation so partial series never render floating dots or
+  fabricated tooltips; anchored history windows and live point timestamps to
+  `WidgetDataController.serverNowMs()` with `visibilitychange` refresh on tab
+  return; normalized `setConfig()` YAML parameters, preserved user tab/range
+  selections across unrelated config updates, and clamped unsupported
+  `default_metric` changes to available metrics; honored Home Assistant display
+  units (`°F`, `ft³/min`, `L/s`, `m³/min`) across axes, tooltips, live
+  fallbacks, and `recorder/statistics_during_period` requests; and memoized
+  chart geometry, cached `Intl.DateTimeFormat` formatters, and cached watched
+  entity keys so pointer scrubbing avoids redundant SVG recomputations.
 - **Whole-house card bulk-command safety, write status, accessibility, and RTL polish:**
   Filtered bulk quick-mode, intensive, and balanced-airflow targets to online
   units, disabled whole-house controls when zero units are online, executed
