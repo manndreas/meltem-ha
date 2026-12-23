@@ -270,7 +270,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     gap: 8px;
     min-height: 32px;
-    padding-block: 4.5px 3.5px;
+    padding-block: 5px 3px;
     padding-inline: 6px 10px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-divider);

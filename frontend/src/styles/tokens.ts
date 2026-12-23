@@ -396,7 +396,7 @@ export const MV_CARD_CHROME_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 5px 10px;
+    padding: 6px 10px 4px;
     min-height: 30px;
     border-radius: var(--mv-radius-s, 6px);
     border: 1px solid var(--mv-border-strong);
@@ -405,6 +405,7 @@ export const MV_CARD_CHROME_STYLES = css`
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 1.2;
     cursor: pointer;
     flex-shrink: 0;
     transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -437,7 +438,7 @@ export const MV_BUTTON_STYLES = css`
     gap: 6px;
     min-height: 36px;
     margin: 0;
-    padding: 6.5px 15px 5.5px;
+    padding: 7px 15px 5px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--primary-color, #03a9f4);
     background: var(--primary-color, #03a9f4);
@@ -468,7 +469,7 @@ export const MV_BUTTON_STYLES = css`
   .mv-btn-primary ha-icon,
   .mv-btn-tonal ha-icon,
   .mv-btn-secondary ha-icon {
-    transform: translateY(-0.5px);
+    transform: translateY(-1px);
   }
 
   .mv-btn-primary ha-icon {
@@ -488,7 +489,7 @@ export const MV_BUTTON_STYLES = css`
     gap: 6px;
     min-height: 36px;
     margin: 0;
-    padding: 6.5px 14px 5.5px;
+    padding: 7px 14px 5px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
@@ -521,7 +522,7 @@ export const MV_BUTTON_STYLES = css`
     gap: 5px;
     min-height: 32px;
     margin: 0;
-    padding: 5.5px 12px 4.5px;
+    padding: 6px 12px 4px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-subtle);
@@ -619,7 +620,7 @@ export const MV_SEGMENTED_STYLES = css`
     gap: 5px;
     min-height: 30px;
     margin: 0;
-    padding: 4.5px 10px 3.5px;
+    padding: 5px 10px 3px;
     border-radius: calc(var(--mv-radius-m, 10px) - 2px);
     border: 1px solid transparent;
     background: transparent;
@@ -642,7 +643,7 @@ export const MV_SEGMENTED_STYLES = css`
     width: var(--mdc-icon-size, 15px);
     height: var(--mdc-icon-size, 15px);
     line-height: 1;
-    transform: translateY(-0.5px);
+    transform: translateY(-1px);
     flex-shrink: 0;
   }
 
@@ -717,8 +718,8 @@ export const MV_CHIP_STYLES = css`
     gap: 5px;
     min-height: 26px;
     margin: 0;
-    /* +0.5px top / -0.5px bottom optical offset counters Roboto's 1.12px descender bias. */
-    padding: 3.5px 9px 2.5px;
+    /* +1px top / -1px bottom optical offset counters Roboto's ~1px cap-to-baseline bias across 1x & 2x DPR. */
+    padding: 4px 9px 2px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);
     font-weight: 600;
@@ -734,7 +735,7 @@ export const MV_CHIP_STYLES = css`
 
   .mv-chip.is-compact {
     min-height: 22px;
-    padding: 2.5px 8px 1.5px;
+    padding: 3px 8px 1px;
   }
 
   .mv-chip.is-muted {
@@ -757,7 +758,7 @@ export const MV_CHIP_STYLES = css`
     height: var(--mdc-icon-size, 14px);
     line-height: 1;
     color: var(--secondary-text-color);
-    transform: translateY(-0.5px);
+    transform: translateY(-1px);
     flex-shrink: 0;
   }
 

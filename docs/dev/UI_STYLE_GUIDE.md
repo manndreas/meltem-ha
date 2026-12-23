@@ -104,17 +104,23 @@ touch devices where hover is absent.
   every template class covered by the static CSS parity guard in
   [css_parity.test.ts](../../frontend/tests/css_parity.test.ts).
 - **Optical vertical centering for Roboto pills & buttons:** `Roboto` at `12px`
-  has `+1.12px` more font-box space below the baseline than above capital
-  letters (`fontAscent = 11px`, `capHeight = 9.12px`, `fontDescent = 3px`), so
-  mathematically symmetric padding looks bottom-heavy. Counter this with a
-  `+0.5px` top / `-0.5px` bottom optical padding shift (e.g., `3.5px 9px 2.5px`
-  on `.mv-chip`, `2.5px 8px 1.5px` on `.mv-chip.is-compact`, `5.5px 12px 4.5px`
-  on `.mv-btn-secondary`, `6.5px 14px 5.5px` on `.mv-btn-primary`/`.mv-btn-tonal`,
-  `4.5px 10px 3.5px` on `.mv-seg-btn`) paired with
-  `transform: translateY(-0.5px)` on constrained `<ha-icon>` boxes
+  has ~`1px` more font-box space below the baseline than above capital letters
+  (`fontAscent = 11px`, `capHeight = 9px`, `fontDescent = 3px`), so
+  mathematically symmetric padding looks bottom-heavy (especially on `1×` DPR
+  and `2×` Retina screens). Counter this with a `+1px` top / `-1px` bottom
+  integer optical padding shift (a `2px` top-minus-bottom delta = exact `1px`
+  downward content-box shift, avoiding `0.5px` subpixel rounding loss:
+  `4px 9px 2px` on `.mv-chip`, `3px 8px 1px` on `.mv-chip.is-compact`,
+  `5px 10px 3px` on `.mv-seg-btn`, `6px 12px 4px` on `.mv-btn-secondary`,
+  `7px 14px 5px` on `.mv-btn-tonal`, `7px 15px 5px` on `.mv-btn-primary`)
+  paired with `transform: translateY(-1px)` on constrained `<ha-icon>` boxes
   (`display: inline-flex; align-items: center; justify-content: center; width: var(--mdc-icon-size); height: var(--mdc-icon-size); line-height: 1`).
-  Constrain `.mv-drill-icon` to the same exact `inline-flex` box so chevrons
-  and `mdi:open-in-new` glyphs align deterministically with neighboring text.
+  When a card needs narrower or wider horizontal padding on a shared pill or
+  button primitive, override **`padding-inline`** only — never shorthand
+  `padding:` — so the shared optical `padding-block` is never accidentally
+  reset to symmetric values. Constrain `.mv-drill-icon` to the same exact
+  `inline-flex` box so chevrons and `mdi:open-in-new` glyphs align
+  deterministically with neighboring text.
 
 ---
 
