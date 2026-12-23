@@ -1541,16 +1541,18 @@ class TestSubscriptionsAndWebSockets:
             "custom:meltem-health-maintenance-card"
         )
         assert maint_view["sections"][0]["cards"][0]["sections"] == "overview"
+        assert maint_view["sections"][0]["cards"][0]["room_navigation_enabled"] is True
         assert maint_view["sections"][1]["cards"][0]["type"] == (
             "custom:meltem-health-maintenance-card"
         )
         assert maint_view["sections"][1]["cards"][0]["sections"] == "diagnostics"
+        assert maint_view["sections"][1]["cards"][0]["room_navigation_enabled"] is True
         assert maint_view["sections"][1]["cards"][1]["type"] == "logbook"
         assert maint_view["sections"][1]["cards"][1]["title"] == "System & fault log"
         assert maint_view["sections"][1]["cards"][1]["name_detail"] == "device"
-        assert build_section_config(hass, section="maintenance")["cards"][0]["type"] == (
-            "custom:meltem-health-maintenance-card"
-        )
+        maint_section_card = build_section_config(hass, section="maintenance")["cards"][0]
+        assert maint_section_card["type"] == "custom:meltem-health-maintenance-card"
+        assert "room_navigation_enabled" not in maint_section_card
 
         # WS commands for maintenance_overview + subscribe_maintenance_overview.
         register_ws_commands(hass)

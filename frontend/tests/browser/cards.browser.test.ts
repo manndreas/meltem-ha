@@ -1305,6 +1305,7 @@ describe("Meltem custom cards in real Chromium", () => {
       [360, false],
       [360, true],
       [760, false],
+      [880, false],
       [1280, false],
     ] as const) {
       await page.viewport(width, 1100);
@@ -1315,7 +1316,11 @@ describe("Meltem custom cards in real Chromium", () => {
       const card = document.createElement(
         "mv-browser-maintenance-card",
       ) as MeltemHealthMaintenanceCard;
-      card.setConfig({ show_header: true, default_expand_diagnostics: true });
+      card.setConfig({
+        show_header: true,
+        default_expand_diagnostics: true,
+        room_navigation_enabled: true,
+      });
       card.hass = {
         language: "de",
         callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
@@ -1329,15 +1334,60 @@ describe("Meltem custom cards in real Chromium", () => {
       });
       // Expand unit diagnostics + open reset confirm bar for worst-case mobile layout verification.
       card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-disclosure-body .hm-btn")?.click();
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
       await card.updateComplete;
 
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // MT-6: At 880px (ha-card content-box ~832px >= 820px -> 2-col split), each column is < 440px so nested grids stay uncrushed.
+      if (width === 880) {
+        const hmWrap = card.shadowRoot?.querySelector(".hm-wrap") as HTMLElement;
+        expect(getComputedStyle(hmWrap).display).toBe("grid");
+        const kpiGrid = card.shadowRoot?.querySelector(".hm-kpi-grid") as HTMLElement;
+        const groupGrid = card.shadowRoot?.querySelector(".hm-group-grid") as HTMLElement;
+        const cumGrid = card.shadowRoot?.querySelector(".hm-cum-grid") as HTMLElement;
+        expect(getComputedStyle(kpiGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
+        expect(getComputedStyle(groupGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(1);
+        expect(getComputedStyle(cumGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
+        for (const tile of Array.from(
+          card.shadowRoot?.querySelectorAll<HTMLElement>(".hm-kpi") ?? [],
+        )) {
+          expect(tile.scrollWidth).toBeLessThanOrEqual(tile.clientWidth + 1);
+        }
+      }
+
+      // At 1280px, each split column exceeds 440px so nested KPI/group/cumulative grids expand to 4/2/3 cols.
+      if (width === 1280) {
+        const kpiGrid = card.shadowRoot?.querySelector(".hm-kpi-grid") as HTMLElement;
+        const groupGrid = card.shadowRoot?.querySelector(".hm-group-grid") as HTMLElement;
+        const cumGrid = card.shadowRoot?.querySelector(".hm-cum-grid") as HTMLElement;
+        expect(getComputedStyle(kpiGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(4);
+        expect(getComputedStyle(groupGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
+        expect(getComputedStyle(cumGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(3);
+      }
+
+      // MT-10 & MT-16: Interactive controls meet >= 24px WCAG 2.5.8 target floor and optional chips without entity IDs are <span>.
+      if (width === 360 && !dark) {
+        const gwOptionalChips = Array.from(
+          card.shadowRoot?.querySelectorAll(".hm-col-overview .hm-chip") ?? [],
+        );
+        expect(gwOptionalChips.length).toBeGreaterThanOrEqual(3);
+        expect(gwOptionalChips.every((el) => el.tagName === "SPAN")).toBe(true);
+
+        for (const ctrl of Array.from(
+          card.shadowRoot?.querySelectorAll<HTMLElement>(
+            "button.hm-status-pill, button.hm-filter-status, .hm-filter-name-btn, .hm-meta-link, .hm-confirm-cancel",
+          ) ?? [],
+        )) {
+          expect(ctrl.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+        }
+      }
+
       wrap.remove();
     }
 
-    // Also verify split overview/diagnostics modes at 360px mobile width.
+    // Also verify split overview/diagnostics modes (expanded unit + Escape on confirm bar) at 360px mobile width.
     await page.viewport(360, 1100);
     applyTheme(false);
     for (const sections of ["overview", "diagnostics"] as const) {
@@ -1347,7 +1397,7 @@ describe("Meltem custom cards in real Chromium", () => {
       const card = document.createElement(
         "mv-browser-maintenance-card",
       ) as MeltemHealthMaintenanceCard;
-      card.setConfig({ show_header: true, sections });
+      card.setConfig({ show_header: true, sections, default_expand_diagnostics: true });
       card.hass = {
         language: "de",
         callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
@@ -1358,6 +1408,16 @@ describe("Meltem custom cards in real Chromium", () => {
       await vi.waitFor(() => {
         expect(card.shadowRoot?.querySelector(".hm-title")).not.toBeNull();
       });
+      if (sections === "diagnostics") {
+        card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
+        card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
+        await card.updateComplete;
+        const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".hm-confirm-bar");
+        expect(confirmBar).not.toBeNull();
+        confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await card.updateComplete;
+        expect(card.shadowRoot?.querySelector(".hm-confirm-bar")).toBeNull();
+      }
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();

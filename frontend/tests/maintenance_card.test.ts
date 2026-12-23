@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MeltemHealthMaintenanceCard } from "../src/cards/maintenance/maintenance-card.ts";
 import {
+  classifyReadGroup,
   countDueFilters,
   countSoonFilters,
   filterBarPercent,
@@ -11,9 +12,12 @@ import {
   formatShortDate,
   formatWriteKeyLabel,
   overallSystemHealth,
+  partitionReadGroups,
   readGroupLabel,
   successRateTone,
+  summarizeFilters,
   transportLabelKey,
+  unitHasFault,
   unitHealthStatus,
   writeStatusBadge,
 } from "../src/cards/maintenance/maintenance-logic.ts";
@@ -221,7 +225,24 @@ describe("maintenance-logic pure helpers", () => {
       units: [makeUnit()],
     });
     expect(overallSystemHealth(healthy)).toBe("healthy");
-    expect(overallSystemHealth(makePayload({ gateway: null }))).toBe("healthy");
+    expect(overallSystemHealth(makePayload({ gateway: null }))).toBe("waiting");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          filters: [makeFilter({ days_until_filter_change: 90 })],
+          units: [makeUnit()],
+          gateway: { ...healthy.gateway!, connected: null },
+        }),
+      ),
+    ).toBe("waiting");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          filters: [makeFilter({ days_until_filter_change: 90 })],
+          units: [makeUnit({ available: false, connectivity: null })],
+        }),
+      ),
+    ).toBe("waiting");
     expect(
       overallSystemHealth(
         makePayload({
@@ -241,8 +262,34 @@ describe("maintenance-logic pure helpers", () => {
       overallSystemHealth(
         makePayload({
           filters: [makeFilter()],
+          units: [makeUnit({ error_status: true })],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          filters: [makeFilter()],
           units: [makeUnit()],
-          gateway: { ...healthy.gateway!, request_success_rate: 91 },
+          gateway: { ...healthy.gateway!, request_success_rate: 97.5 },
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          filters: [makeFilter()],
+          units: [makeUnit()],
+          gateway: { ...healthy.gateway!, backoff_seconds: 0 },
+        }),
+      ),
+    ).toBe("healthy");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          filters: [makeFilter()],
+          units: [makeUnit()],
+          gateway: { ...healthy.gateway!, consecutive_timeouts: 1 },
         }),
       ),
     ).toBe("attention");
@@ -261,29 +308,163 @@ describe("maintenance-logic pure helpers", () => {
     expect(filterUrgency(makeFilter({ days_until_filter_change: 15 }))).toBe("soon");
     expect(filterUrgency(makeFilter({ days_until_filter_change: 90 }))).toBe("ok");
     expect(
-      filterUrgency(makeFilter({ filter_change_due: null, days_until_filter_change: null })),
+      filterUrgency(
+        makeFilter({ available: false, filter_change_due: null, days_until_filter_change: null }),
+      ),
+    ).toBe("unavailable");
+    expect(
+      filterUrgency(
+        makeFilter({ available: true, filter_change_due: null, days_until_filter_change: null }),
+      ),
     ).toBe("unknown");
 
+    // Monotonic usage scale: 0% new (180d) -> 100% due (0d/due); null for unknown/unavailable.
     expect(filterBarPercent(makeFilter({ filter_change_due: true }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: null }))).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(99);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 15 }))).toBe(92);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 90 }))).toBe(50);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(4);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 142 }))).toBe(21);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 180 }))).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 240 }))).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: null }))).toBeNull();
+    expect(
+      filterBarPercent(makeFilter({ available: false, days_until_filter_change: null })),
+    ).toBeNull();
+
     expect(countDueFilters(makePayload().filters)).toBe(1);
     expect(countSoonFilters([makeFilter({ days_until_filter_change: 22 }), makeFilter()])).toBe(1);
+    expect(
+      summarizeFilters([
+        makeFilter({ filter_change_due: true }),
+        makeFilter({ days_until_filter_change: 20 }),
+        makeFilter({ days_until_filter_change: 90 }),
+        makeFilter({ available: false, days_until_filter_change: null }),
+        makeFilter({ available: true, days_until_filter_change: null }),
+      ]),
+    ).toEqual({ due: 1, soon: 1, ok: 1, unavailable: 1, unknown: 1, total: 5 });
 
     expect(successRateTone(null)).toBe("muted");
     expect(successRateTone(99)).toBe("ok");
     expect(successRateTone(94)).toBe("warn");
     expect(successRateTone(80)).toBe("error");
 
+    expect(unitHasFault(makeUnit())).toBe(false);
+    expect(unitHasFault(makeUnit({ error_status: true }))).toBe(true);
+    expect(unitHasFault(makeUnit({ device_fault: true }))).toBe(true);
+    expect(unitHasFault(makeUnit({ value_error_status: true }))).toBe(true);
+    expect(unitHasFault(makeUnit({ rf_comm_status: true }))).toBe(true);
+
     expect(unitHealthStatus(makeUnit({ connectivity: false }))).toBe("offline");
     expect(unitHealthStatus(makeUnit({ available: false, connectivity: null }))).toBe("unknown");
     expect(unitHealthStatus(makeUnit({ available: false, connectivity: true }))).toBe("offline");
     expect(unitHealthStatus(makeUnit({ data_health_stale: true }))).toBe("stale");
-    expect(unitHealthStatus(makeUnit({ device_fault: true }))).toBe("stale");
-    expect(unitHealthStatus(makeUnit({ value_error_status: true }))).toBe("stale");
-    expect(unitHealthStatus(makeUnit({ rf_comm_status: true }))).toBe("stale");
+    expect(unitHealthStatus(makeUnit({ error_status: true }))).toBe("fault");
+    expect(unitHealthStatus(makeUnit({ device_fault: true }))).toBe("fault");
+    expect(unitHealthStatus(makeUnit({ value_error_status: true }))).toBe("fault");
+    expect(unitHealthStatus(makeUnit({ rf_comm_status: true }))).toBe("fault");
     expect(unitHealthStatus(makeUnit())).toBe("ok");
+
+    // MT-7: classifyReadGroup & partitionReadGroups distinguish stale, retrying, unsupported, waiting, fresh.
+    const rgFresh = {
+      group: "flow",
+      stale: false,
+      consecutive_failures: 0,
+      last_successful_read: NOW_ISO,
+      last_attempt: NOW_ISO,
+      last_error: null,
+    };
+    const rgRetrying = {
+      group: "temperature",
+      stale: false,
+      consecutive_failures: 2,
+      last_successful_read: NOW_ISO,
+      last_attempt: NOW_ISO,
+      last_error: "Modbus timeout",
+    };
+    const rgCoreRetryNull = {
+      group: "status",
+      stale: null,
+      consecutive_failures: 1,
+      last_successful_read: null,
+      last_attempt: NOW_ISO,
+      last_error: "Timeout",
+    };
+    const rgUnsupportedOpt = {
+      group: "rf_signal",
+      stale: null,
+      consecutive_failures: 1,
+      last_successful_read: null,
+      last_attempt: NOW_ISO,
+      last_error: "Illegal data address",
+    };
+    const rgWaiting = {
+      group: "hours",
+      stale: null,
+      consecutive_failures: 0,
+      last_successful_read: null,
+      last_attempt: null,
+      last_error: null,
+    };
+    const rgStale = {
+      group: "filter",
+      stale: true,
+      consecutive_failures: 3,
+      last_successful_read: NOW_ISO,
+      last_attempt: NOW_ISO,
+      last_error: "Timeout",
+    };
+    expect(classifyReadGroup(rgFresh)).toEqual({
+      state: "fresh",
+      tone: "ok",
+      isIssue: false,
+      isWarnRow: false,
+    });
+    expect(classifyReadGroup(rgRetrying)).toEqual({
+      state: "retrying",
+      tone: "warn",
+      isIssue: true,
+      isWarnRow: true,
+    });
+    expect(classifyReadGroup(rgCoreRetryNull)).toEqual({
+      state: "retrying",
+      tone: "warn",
+      isIssue: true,
+      isWarnRow: true,
+    });
+    expect(classifyReadGroup(rgUnsupportedOpt)).toEqual({
+      state: "unsupported",
+      tone: "muted",
+      isIssue: false,
+      isWarnRow: false,
+    });
+    expect(classifyReadGroup(rgWaiting)).toEqual({
+      state: "waiting",
+      tone: "muted",
+      isIssue: false,
+      isWarnRow: false,
+    });
+    expect(classifyReadGroup(rgStale)).toEqual({
+      state: "stale",
+      tone: "warn",
+      isIssue: true,
+      isWarnRow: true,
+    });
+    const partitioned = partitionReadGroups([
+      rgFresh,
+      rgRetrying,
+      rgCoreRetryNull,
+      rgUnsupportedOpt,
+      rgWaiting,
+      rgStale,
+    ]);
+    expect(partitioned.issueGroups.map((g) => g.group)).toEqual([
+      "temperature",
+      "status",
+      "filter",
+    ]);
+    expect(partitioned.waitingGroups.map((g) => g.group)).toEqual(["rf_signal", "hours"]);
+    expect(partitioned.healthyGroups.map((g) => g.group)).toEqual(["flow"]);
   });
 
   it("formats transport types, read groups, write keys, badges, and relative timestamps in EN & DE", () => {
@@ -362,7 +543,7 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     );
 
     const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
-    card.setConfig({ show_header: true });
+    card.setConfig({ show_header: true, room_navigation_enabled: true });
     document.body.appendChild(card);
     expect(card.getCardSize()).toBe(6);
     expect(card.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
@@ -432,7 +613,7 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     });
 
     const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
-    card.setConfig({ show_header: true });
+    card.setConfig({ show_header: true, room_navigation_enabled: true });
     document.body.appendChild(card);
 
     const moreInfos: string[] = [];
@@ -483,26 +664,34 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     expect(moreInfos).toContain("sensor.bath_op");
     expect(moreInfos).toContain("sensor.bath_fan");
 
-    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-filter-name-btn")?.click();
+    card.shadowRoot?.querySelector<HTMLAnchorElement>(".hm-filter-name-btn")?.click();
     expect(navEvents.length).toBe(1);
 
     // Expand both units to verify read groups, writes, writes_none, and detail actions.
     const unitSummaries = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary");
     expect(unitSummaries?.length).toBe(2);
+    // MT-2: .hm-unit-summary must NOT override visible name/status text with aria-label.
+    expect(unitSummaries?.[0]?.hasAttribute("aria-label")).toBe(false);
+    expect(unitSummaries?.[1]?.hasAttribute("aria-label")).toBe(false);
     unitSummaries?.[0]?.click();
     unitSummaries?.[1]?.click();
     await card.updateComplete;
 
     expect(card.shadowRoot?.querySelectorAll(".hm-unit-details").length).toBe(2);
+    expect(unitSummaries?.[0]?.getAttribute("aria-controls")).toBe("hm-unit-panel-slave_2");
+    expect(card.shadowRoot?.querySelector("#hm-unit-panel-slave_2")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".hm-unit-details .hm-hint")?.textContent).toContain(
       "Keine aktuellen Befehlsrückmeldungen",
     );
     expect(card.shadowRoot?.querySelectorAll(".hm-write-row").length).toBe(2);
     expect(card.shadowRoot?.querySelector(".hm-write-err")?.textContent).toContain("Write refused");
 
-    // Click Open room & Device page + collapse first unit.
-    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-detail-actions button")?.click();
-    card.shadowRoot?.querySelector<HTMLAnchorElement>(".hm-detail-actions a")?.click();
+    // Click Open room & Device page links + collapse first unit.
+    const detailLinks =
+      card.shadowRoot?.querySelectorAll<HTMLAnchorElement>(".hm-detail-actions a");
+    expect(detailLinks?.length).toBeGreaterThanOrEqual(2);
+    detailLinks?.[0]?.click();
+    detailLinks?.[1]?.click();
     // Cmd-click should not hijack default navigation.
     const metaClick = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
     card.shadowRoot
@@ -668,7 +857,7 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     });
 
     const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
-    card.setConfig({ show_header: true });
+    card.setConfig({ show_header: true, room_navigation_enabled: true });
     document.body.appendChild(card);
     card.hass = {
       language: "en",
@@ -694,7 +883,7 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
 
   it("keeps gateway telemetry visible with 0 units and hides admin quick links when URLs are null", async () => {
     const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
-    card.setConfig({ show_header: true });
+    card.setConfig({ show_header: true, room_navigation_enabled: true });
     document.body.appendChild(card);
     card.hass = {
       language: "en",
@@ -815,5 +1004,339 @@ describe("MeltemHealthMaintenanceCard DOM & interactions", () => {
     await diagCard.updateComplete;
     expect(diagCard.shadowRoot?.querySelectorAll(".hm-group-row").length).toBe(5);
     diagCard.remove();
+  });
+
+  it("handles AP-9a error_status, waiting/unavailable health, monotonic bars, retrying/unsupported groups, and drill-downs", async () => {
+    const payload = makePayload({
+      gateway: {
+        ...makePayload().gateway!,
+        connected: null,
+        available_unit_count: 1,
+        configured_unit_count: 2,
+        request_success_rate: 99,
+        uptime_days: 5.0,
+        rf_load_current_hour: 0.25,
+        rf_messages_current_hour: 10,
+        entities: {
+          gateway_connectivity: "binary_sensor.gw_conn",
+        },
+      },
+      filters: [
+        makeFilter({
+          unit_key: "slave_2",
+          name: "Living Room",
+          available: false,
+          filter_change_due: null,
+          days_until_filter_change: null,
+          filter_entity_id: null,
+          days_entity_id: null,
+          operating_hours_entity_id: null,
+          fan_motor_hours_entity_id: null,
+        }),
+        makeFilter({
+          unit_key: "slave_3",
+          name: "Bedroom",
+          available: true,
+          filter_change_due: null,
+          days_until_filter_change: null,
+          filter_entity_id: "binary_sensor.bed_filter",
+          days_entity_id: "sensor.bed_days",
+        }),
+      ],
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living Room",
+          available: true,
+          connectivity: true,
+          data_health_stale: false,
+          error_status: true,
+          device_fault: true,
+          value_error_status: true,
+          rf_comm_status: true,
+          rf_signal_strength: -52,
+          rf_last_seen_age_seconds: 40,
+          read_groups: [
+            {
+              group: "flow",
+              stale: false,
+              consecutive_failures: 2,
+              last_successful_read: NOW_ISO,
+              last_attempt: NOW_ISO,
+              last_error: "Transient timeout",
+            },
+            {
+              group: "rf_signal",
+              stale: null,
+              consecutive_failures: 1,
+              last_successful_read: null,
+              last_attempt: NOW_ISO,
+              last_error: "Illegal data address",
+            },
+          ],
+          entities: {
+            connectivity: "binary_sensor.living_conn",
+            data_health: "binary_sensor.living_health",
+            last_successful_update: "sensor.living_last_ok",
+            error_status: "binary_sensor.living_error",
+            device_fault: "binary_sensor.living_dev_fault",
+            value_error_status: "binary_sensor.living_val_err",
+            rf_comm_status: "binary_sensor.living_rf_comm",
+            rf_signal_strength: "sensor.living_rssi",
+            rf_last_seen_age_seconds: "sensor.living_rf_age",
+          },
+        }),
+      ],
+    });
+
+    const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
+    // MT-14: setConfig tolerates undefined/null cleanly.
+    card.setConfig(undefined as unknown as Record<string, unknown>);
+    document.body.appendChild(card);
+
+    const moreInfos: string[] = [];
+    card.addEventListener("hass-more-info", (ev) => {
+      moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
+    });
+
+    card.hass = {
+      language: "en",
+      callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
+    };
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
+    });
+
+    // MT-16: Gateway optional chips without entity IDs render as <span>, never dead <button>.
+    const gwChips = Array.from(
+      card.shadowRoot?.querySelectorAll(".hm-section:first-of-type .hm-chip") ?? [],
+    );
+    expect(gwChips.length).toBe(3);
+    expect(gwChips.every((el) => el.tagName === "SPAN")).toBe(true);
+
+    // MT-3: KPI tiles keep .hm-kpi-value primary text (no warn/error text class) and use dot + tile border class.
+    const unitsKpi = card.shadowRoot?.querySelector(".hm-kpi-grid .hm-kpi");
+    expect(unitsKpi?.classList.contains("is-warn")).toBe(true);
+    expect(unitsKpi?.querySelector(".hm-kpi-dot.warn")).not.toBeNull();
+    expect(unitsKpi?.querySelector(".hm-kpi-value")?.className).toBe("hm-kpi-value");
+
+    // MT-5 & MT-4: Filter section does NOT show green "All OK" when unavailable/unknown; progressbar omits aria-valuenow.
+    const filterHeaderBadge = card.shadowRoot?.querySelectorAll(".hm-section .hm-mini-badge")[0];
+    expect(filterHeaderBadge?.textContent?.trim()).toBe("Waiting");
+    expect(filterHeaderBadge?.classList.contains("ok")).toBe(false);
+    const filterStatuses = Array.from(
+      card.shadowRoot?.querySelectorAll(".hm-filter-status") ?? [],
+    ).map((el) => el.textContent?.trim());
+    expect(filterStatuses).toEqual(["Unavailable", "Unknown"]);
+    const bars = Array.from(card.shadowRoot?.querySelectorAll(".hm-bar-track") ?? []);
+    expect(bars[0]?.hasAttribute("aria-valuenow")).toBe(false);
+    expect(bars[1]?.hasAttribute("aria-valuenow")).toBe(false);
+
+    // SH-6 / MT-16: Standalone filter row without room_navigation_enabled uses static text when no entity, or more-info button when entity exists.
+    expect(card.shadowRoot?.querySelector(".hm-filter-name-static")?.textContent).toContain(
+      "Living Room",
+    );
+    const bedroomBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+      "button.hm-filter-name-btn",
+    );
+    expect(bedroomBtn).not.toBeNull();
+    bedroomBtn?.click();
+    expect(moreInfos).toContain("sensor.bed_days");
+
+    // MT-1 & MT-5: Faulted unit with fresh data_health shows Fault (NOT Stale) and has no duplicate Fault badge.
+    const unitSummary = card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-unit-summary");
+    const unitBadges = Array.from(unitSummary?.querySelectorAll(".hm-mini-badge") ?? []).map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(unitBadges).toEqual(["Fault"]);
+
+    // Expand unit to verify MT-8 drill-downs for all 9 unit.entities + MT-7 Retrying & Unsupported read groups.
+    unitSummary?.click();
+    await card.updateComplete;
+    const unitChipBtns = Array.from(
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+        ".hm-unit-details .hm-chip-row button",
+      ) ?? [],
+    );
+    expect(unitChipBtns.length).toBe(9);
+    for (const btn of unitChipBtns) btn.click();
+    expect(moreInfos).toEqual(
+      expect.arrayContaining([
+        "binary_sensor.living_error",
+        "binary_sensor.living_dev_fault",
+        "binary_sensor.living_val_err",
+        "binary_sensor.living_rf_comm",
+        "binary_sensor.living_conn",
+        "binary_sensor.living_health",
+        "sensor.living_last_ok",
+        "sensor.living_rssi",
+        "sensor.living_rf_age",
+      ]),
+    );
+
+    // MT-7: Retrying group is highlighted (.is-warn) with "Retrying" badge; unsupported optional group is NOT an issue ("Unsupported").
+    const groupRows = Array.from(card.shadowRoot?.querySelectorAll(".hm-group-row") ?? []);
+    expect(groupRows.length).toBe(2);
+    expect(groupRows[0]?.classList.contains("is-warn")).toBe(true);
+    expect(groupRows[0]?.textContent).toContain("Retrying");
+    expect(groupRows[1]?.classList.contains("is-warn")).toBe(false);
+    expect(groupRows[1]?.textContent).toContain("Unsupported");
+    const rgSummary = card.shadowRoot?.querySelector(".hm-groups-head-right .hm-mini-badge");
+    expect(rgSummary?.textContent).toContain("1 issue(s)");
+
+    // SH-6: Standalone unit details renders "Open details" more-info fallback instead of broken relative room link.
+    const openDetailsBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".hm-detail-actions button.hm-btn",
+    );
+    expect(openDetailsBtn?.textContent).toContain("Open details");
+    openDetailsBtn?.click();
+    expect(moreInfos[moreInfos.length - 1]).toBe("binary_sensor.living_conn");
+
+    card.remove();
+  });
+
+  it("supports reset confirm Escape/focus, fallback _watchKey + post-reset refresh, and post-load WS error banner", async () => {
+    let wsCalls = 0;
+    let shouldFailWs = false;
+    const callWS = vi.fn(async () => {
+      wsCalls += 1;
+      if (shouldFailWs) throw new Error("Refresh timeout");
+      return makePayload({
+        filters: [
+          makeFilter({
+            operating_hours: 100,
+            fan_motor_hours: 90,
+            operating_hours_entity_id: "sensor.living_op",
+            fan_motor_hours_entity_id: "sensor.living_fan",
+          }),
+        ],
+        units: [
+          makeUnit({
+            entities: {
+              connectivity: "binary_sensor.living_conn",
+              data_health: "binary_sensor.living_health",
+              error_status: "binary_sensor.living_error",
+              rf_signal_strength: "sensor.living_rssi",
+            },
+          }),
+        ],
+        cumulative: {
+          any_enabled: true,
+          period_started_at: NOW_ISO,
+          modbus_attempts_total: 42,
+          modbus_failures_total: 0,
+          link_recycles_total: 0,
+          failed_read_groups_total: 0,
+          write_issues_total: 0,
+          reset_button_entity_id: "button.gw_reset",
+          entities: { gateway_modbus_attempts_total: "sensor.gw_attempts" },
+        },
+      });
+    });
+    const callService = vi.fn(async () => {});
+
+    const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
+    card.setConfig({ show_header: true, default_expand_diagnostics: true });
+    document.body.appendChild(card);
+
+    card.hass = {
+      language: "en",
+      states: {
+        "sensor.living_op": { state: "100" },
+        "sensor.living_fan": { state: "90" },
+        "binary_sensor.living_error": { state: "off" },
+        "sensor.living_rssi": { state: "-55" },
+      },
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+      callService: callService as unknown as HomeAssistant["callService"],
+    };
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".hm-reset-trigger")).not.toBeNull();
+    });
+    expect(wsCalls).toBe(1);
+
+    // MT-10: Opening confirm bar uses role="region" (role="status" on prompt only) and Escape dismisses & restores focus.
+    const resetTrigger = card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger");
+    resetTrigger?.click();
+    await card.updateComplete;
+    const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".hm-confirm-bar");
+    expect(confirmBar?.getAttribute("role")).toBe("region");
+    expect(confirmBar?.querySelector("span")?.getAttribute("role")).toBe("status");
+    confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".hm-confirm-bar")).toBeNull();
+    expect(card.shadowRoot?.activeElement?.classList.contains("hm-reset-trigger")).toBe(true);
+
+    // MT-14: Confirm reset triggers fallback refresh in callWS-only mode.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
+    await card.updateComplete;
+    card.shadowRoot
+      ?.querySelector<HTMLButtonElement>(".hm-confirm-actions .hm-btn.danger")
+      ?.click();
+    await vi.waitFor(() => {
+      expect(wsCalls).toBe(2);
+    });
+
+    // MT-14: Changing a watched unit entity (error_status) triggers fallback refresh; SH-5 renders post-load error banner.
+    shouldFailWs = true;
+    card.hass = {
+      ...card.hass,
+      states: {
+        "sensor.living_op": { state: "100" },
+        "sensor.living_fan": { state: "90" },
+        "binary_sensor.living_error": { state: "on" },
+        "sensor.living_rssi": { state: "-55" },
+      },
+    };
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".hm-post-error .mv-error-box")?.textContent).toContain(
+        "Refresh timeout",
+      );
+    });
+    // Loaded card content remains visible below the post-load error banner, and Retry recovers.
+    expect(card.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
+    shouldFailWs = false;
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-post-error .mv-retry-btn")?.click();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".hm-post-error")).toBeNull();
+    });
+
+    card.remove();
+  });
+
+  it("renders waiting header pill, partial OK filters, and unavailable filter summary accurately", async () => {
+    const card = document.createElement("mv-test-maintenance-card") as MeltemHealthMaintenanceCard;
+    card.setConfig({ show_header: true });
+    document.body.appendChild(card);
+
+    card.hass = {
+      language: "en",
+      callWS: vi.fn(async () =>
+        makePayload({
+          gateway: { ...makePayload().gateway!, connected: null },
+          filters: [
+            makeFilter({ days_until_filter_change: 120 }),
+            makeFilter({
+              unit_key: "slave_3",
+              name: "Bath",
+              available: true,
+              days_until_filter_change: null,
+            }),
+          ],
+          units: [makeUnit()],
+        }),
+      ) as unknown as HomeAssistant["callWS"],
+    };
+    await vi.waitFor(() => {
+      expect(
+        card.shadowRoot?.querySelector(".hm-header .hm-status-pill.info")?.textContent,
+      ).toContain("Waiting for data");
+    });
+    const badge = card.shadowRoot?.querySelectorAll(".hm-section .hm-mini-badge")[0];
+    expect(badge?.textContent?.trim()).toBe("1/2 OK");
+    expect(badge?.classList.contains("ok")).toBe(false);
+    card.remove();
   });
 });

@@ -177,7 +177,11 @@ def _unit_settings_section(room: RoomConfig) -> dict[str, Any]:
     }
 
 
-def _maintenance_card_config(*, sections: str | None = None) -> dict[str, Any]:
+def _maintenance_card_config(
+    *,
+    sections: str | None = None,
+    include_room_navigation: bool = False,
+) -> dict[str, Any]:
     card: dict[str, Any] = {
         "type": "custom:meltem-health-maintenance-card",
         "show_header": True,
@@ -185,6 +189,8 @@ def _maintenance_card_config(*, sections: str | None = None) -> dict[str, Any]:
     }
     if sections is not None:
         card["sections"] = sections
+    if include_room_navigation:
+        card["room_navigation_enabled"] = True
     return card
 
 
@@ -192,10 +198,16 @@ def _maintenance_section(
     *,
     column_span: int | None = None,
     sections: str | None = None,
+    include_room_navigation: bool = False,
 ) -> dict[str, Any]:
     section: dict[str, Any] = {
         "type": "grid",
-        "cards": [_maintenance_card_config(sections=sections)],
+        "cards": [
+            _maintenance_card_config(
+                sections=sections,
+                include_room_navigation=include_room_navigation,
+            )
+        ],
     }
     if column_span is not None and column_span > 1:
         section["column_span"] = column_span
@@ -447,11 +459,13 @@ def _maintenance_view(
         sections = [_empty_section(lang)]
     else:
         logbook_card = _maintenance_logbook_card_config(hass, coordinator, lang)
-        right_cards: list[dict[str, Any]] = [_maintenance_card_config(sections="diagnostics")]
+        right_cards: list[dict[str, Any]] = [
+            _maintenance_card_config(sections="diagnostics", include_room_navigation=True)
+        ]
         if logbook_card is not None:
             right_cards.append(logbook_card)
         sections = [
-            _maintenance_section(sections="overview"),
+            _maintenance_section(sections="overview", include_room_navigation=True),
             {"type": "grid", "cards": right_cards},
         ]
     return {

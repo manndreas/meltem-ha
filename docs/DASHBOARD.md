@@ -185,14 +185,17 @@ configured ventilation units:
   serial / RTU over TCP / Modbus TCP), units online vs. reported, mean response
   time (`ms`), 5-minute request success rate (`%`), last answer age, plus
   strictly opt-in RF load, RF messages/h, and uptime chips when enabled.
-- **Filter maintenance:** urgency-sorted countdown bars (`Change due`, `< 30 d`
-  warning, healthy) with one-tap `more-info` drill-down and optional operating
+- **Filter maintenance:** urgency-sorted usage bars (`0%` new → `100%` due,
+  `< 30 d` warning, healthy) with one-tap `more-info` drill-down (or room
+  subview links when `room_navigation_enabled: true`) and optional operating
   and fan motor hours.
 - **Unit communication & read health:** expandable per-unit matrix showing
+  unit error and optional fault flags, interactive `more-info` telemetry chips,
   every supported read group, consecutive failure counts, recent write
   confirmation outcomes (`confirmed`, `pending`, `mismatch`, `unconfirmed`,
   `unverifiable`, `failed`, `superseded`), redacted error details, optional RF
-  signal/age telemetry, and links to the room subview and device page.
+  signal/age telemetry, and links to the room subview (or `more-info` fallback
+  on standalone dashboards) and device page.
 - **Cumulative diagnostics & quick links:** collapsible section showing enabled
   persistent cumulative counters with an inline-confirmed **Reset counters**
   button (`gateway_reset_diagnostics`), plus shortcuts to Integration options,
@@ -203,6 +206,7 @@ type: custom:meltem-health-maintenance-card
 show_header: true
 sections: all # all | overview | diagnostics
 default_expand_diagnostics: false
+room_navigation_enabled: false # set true automatically on the Meltem sidebar dashboard
 ```
 
 ## Standard Home Assistant card examples
