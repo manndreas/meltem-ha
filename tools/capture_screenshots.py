@@ -63,14 +63,15 @@ MOCK_GATEWAY_PORT = 15020
 BASE_URL = "http://127.0.0.1:18124"
 CLIENT_ID = f"{BASE_URL}/"
 
-VIEWPORT_MAIN = {"width": 1320, "height": 990}
-VIEWPORT_ROOM = {"width": 1280, "height": 1220}
-VIEWPORT_CROSS_VENT = {"width": 1280, "height": 820}
-VIEWPORT_CLIMATE = {"width": 1280, "height": 1180}
-VIEWPORT_MAINTENANCE = {"width": 1280, "height": 1220}
-VIEWPORT_DEVICE = {"width": 1200, "height": 860}
-VIEWPORT_INTEGRATION = {"width": 1200, "height": 860}
+VIEWPORT_MAIN = {"width": 1320, "height": 1400}
+VIEWPORT_ROOM = {"width": 1280, "height": 2000}
+VIEWPORT_CROSS_VENT = {"width": 1280, "height": 1200}
+VIEWPORT_CLIMATE = {"width": 1280, "height": 1600}
+VIEWPORT_MAINTENANCE = {"width": 1280, "height": 1400}
+VIEWPORT_DEVICE = {"width": 1200, "height": 2800}
+VIEWPORT_INTEGRATION = {"width": 1200, "height": 1800}
 VIEWPORT_DIALOG = {"width": 1000, "height": 740}
+BOTTOM_PADDING_PX = 24
 
 
 def _http_json(
@@ -751,6 +752,163 @@ def _seed_recorder_history(
     print(f"Seeded 24h Recorder history for {seeded}/{len(curves)} entities.")
 
 
+def _fit_viewport_to_selectors(
+    page: Page,
+    width: int,
+    selectors: tuple[str, ...],
+    *,
+    padding: int = BOTTOM_PADDING_PX,
+    min_height: int = 400,
+    max_height: int = 3600,
+    label: str = "",
+) -> int:
+    """Resize viewport height tightly to the lowest visible card matching ``selectors``."""
+    max_bottom = 0.0
+    for selector in selectors:
+        loc = page.locator(selector)
+        for idx in range(loc.count()):
+            box = loc.nth(idx).bounding_box()
+            if box is not None and box["width"] > 0 and box["height"] > 0:
+                max_bottom = max(max_bottom, box["y"] + box["height"])
+    target_h = (
+        max(min_height, min(max_height, math.ceil(max_bottom) + padding))
+        if max_bottom > 0
+        else min_height
+    )
+    page.set_viewport_size({"width": width, "height": target_h})
+    page.wait_for_timeout(200)
+    if label:
+        print(f"  {label}: {width}x{target_h} (content bottom={max_bottom:.0f}px)")
+    return target_h
+
+
+def _fit_viewport_to_shadow_content(
+    page: Page,
+    width: int,
+    host_tag: str,
+    item_selectors: tuple[str, ...],
+    *,
+    stop_before_headers: tuple[str, ...] = (),
+    padding: int = BOTTOM_PADDING_PX,
+    min_height: int = 400,
+    max_height: int = 3600,
+    label: str = "",
+) -> int:
+    """Resize viewport height tightly to cards inside a Home Assistant shadow-DOM page.
+
+    When ``stop_before_headers`` is given, cards whose header starts with any of those
+    titles are excluded and the viewport stops cleanly in the vertical gap above them so
+    every shown card keeps its complete bottom border without peeking into the next card.
+    """
+    result: dict[str, Any] = page.evaluate(
+        """({ hostTag, itemSelectors }) => {
+            const findHost = (root, tag) => {
+                const queue = [root];
+                while (queue.length > 0) {
+                    const node = queue.shift();
+                    if (!node) continue;
+                    if (node.nodeType === 1 && node.tagName.toLowerCase() === tag) {
+                        return node;
+                    }
+                    if (node.shadowRoot) queue.push(node.shadowRoot);
+                    if (node.children) {
+                        for (const child of node.children) queue.push(child);
+                    }
+                }
+                return null;
+            };
+
+            const cardHeader = (el) => {
+                const attr = el.getAttribute && el.getAttribute('header');
+                if (attr && attr.trim()) return attr.trim();
+                const heading = el.querySelector && el.querySelector('.card-header, h1, h2, h3');
+                if (heading && heading.textContent && heading.textContent.trim()) {
+                    return heading.textContent.trim();
+                }
+                if (el.shadowRoot) {
+                    const sh = el.shadowRoot.querySelector('.card-header, h1, h2, h3');
+                    if (sh && sh.textContent && sh.textContent.trim()) {
+                        return sh.textContent.trim();
+                    }
+                }
+                const firstLine = (el.textContent || '')
+                    .split('\\n')
+                    .map((s) => s.trim())
+                    .find(Boolean);
+                return firstLine || '';
+            };
+
+            const host = findHost(document.documentElement, hostTag.toLowerCase());
+            if (!host) return { maxBottom: 0, cards: [] };
+
+            const cards = [];
+            let maxBottom = 0;
+            const walk = (root) => {
+                if (!root) return;
+                if (root.nodeType === 1) {
+                    for (const sel of itemSelectors) {
+                        if (root.matches && root.matches(sel)) {
+                            const rect = root.getBoundingClientRect();
+                            if (rect.width > 0 && rect.height > 0) {
+                                maxBottom = Math.max(maxBottom, rect.bottom);
+                                cards.push({
+                                    sel,
+                                    header: cardHeader(root),
+                                    top: rect.top,
+                                    bottom: rect.bottom,
+                                    height: rect.height,
+                                });
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (root.shadowRoot) walk(root.shadowRoot);
+                if (root.children) {
+                    for (const child of root.children) walk(child);
+                }
+            };
+            walk(host);
+            return { maxBottom, cards };
+        }""",
+        {"hostTag": host_tag, "itemSelectors": list(item_selectors)},
+    )
+    cards: list[dict[str, Any]] = result.get("cards", [])
+    stop_prefixes = tuple(h.casefold() for h in stop_before_headers)
+    if stop_prefixes and cards:
+        excluded = [
+            card
+            for card in cards
+            if any(str(card.get("header", "")).casefold().startswith(p) for p in stop_prefixes)
+        ]
+        cutoff_top = min((float(card["top"]) for card in excluded), default=None)
+        if cutoff_top is not None:
+            kept = [card for card in cards if float(card["bottom"]) <= cutoff_top + 1.0]
+            max_bottom = max((float(card["bottom"]) for card in kept), default=0.0)
+            gap = cutoff_top - max_bottom
+            effective_pad = max(10, min(padding, math.floor(gap) - 2)) if max_bottom > 0 else 0
+        else:
+            max_bottom = float(result.get("maxBottom", 0))
+            effective_pad = padding
+    else:
+        max_bottom = float(result.get("maxBottom", 0))
+        effective_pad = padding
+
+    target_h = (
+        max(min_height, min(max_height, math.ceil(max_bottom) + effective_pad))
+        if max_bottom > 0
+        else min_height
+    )
+    page.set_viewport_size({"width": width, "height": target_h})
+    page.wait_for_timeout(200)
+    if label:
+        print(
+            f"  {label}: {width}x{target_h} "
+            f"(content bottom={max_bottom:.0f}px, pad={effective_pad}px, items={len(cards)})"
+        )
+    return target_h
+
+
 def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]) -> None:
     """Capture built-in Meltem dashboard views, integration overview, and device pages."""
     # 1) Built-in Meltem Sidebar Dashboard — Overview (hero screenshot)
@@ -760,6 +918,12 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
     page.locator("meltem-house-control-card").first.wait_for(timeout=25000)
     page.locator("meltem-room-card").first.wait_for(timeout=25000)
     _settle_ui(page, 2200)
+    _fit_viewport_to_selectors(
+        page,
+        VIEWPORT_MAIN["width"],
+        ("meltem-house-control-card", "meltem-room-card"),
+        label=f"dashboard-overview-{mode}",
+    )
     page.screenshot(path=str(OUTPUT_DIR / f"dashboard-overview-{mode}.png"))
 
     # 2) Built-in Room Detail Subview (full room card, settings curves, HRV schematic & chart)
@@ -771,6 +935,18 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
         page.locator("meltem-heat-recovery-card").first.wait_for(timeout=25000)
         page.locator("meltem-climate-chart-card").first.wait_for(timeout=25000)
         _settle_ui(page, 2400)
+        _fit_viewport_to_selectors(
+            page,
+            VIEWPORT_ROOM["width"],
+            (
+                "meltem-room-card",
+                "meltem-unit-settings-card",
+                "meltem-heat-recovery-card",
+                "meltem-climate-chart-card",
+                "hui-logbook-card",
+            ),
+            label=f"dashboard-room-{mode}",
+        )
         page.screenshot(path=str(OUTPUT_DIR / f"dashboard-room-{mode}.png"))
 
     # 3) Built-in Cross-Ventilation Studio tab (stage an active Supply/Extract preview)
@@ -785,6 +961,12 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
         rows.nth(1).locator(".role-supply").click()
         rows.nth(2).locator(".role-extract").click()
         page.wait_for_timeout(450)
+    _fit_viewport_to_selectors(
+        page,
+        VIEWPORT_CROSS_VENT["width"],
+        ("meltem-cross-ventilation-card", "meltem-climate-chart-card"),
+        label=f"dashboard-cross-vent-{mode}",
+    )
     page.screenshot(path=str(OUTPUT_DIR / f"dashboard-cross-vent-{mode}.png"))
 
     # 4) Built-in Climate & HRV tab (wide 24h HRV temperature chart + top two unit HRV schematics)
@@ -793,11 +975,32 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
     page.locator("meltem-climate-chart-card").first.wait_for(timeout=25000)
     page.locator("meltem-heat-recovery-card").first.wait_for(timeout=25000)
     _settle_ui(page, 2200)
-    first_hrv_box = page.locator("meltem-heat-recovery-card").first.bounding_box()
-    if first_hrv_box is not None:
-        clip_h = int(first_hrv_box["y"] + first_hrv_box["height"] + 16)
+    hrv_cards = page.locator("meltem-heat-recovery-card")
+    hrv_boxes = [
+        box
+        for idx in range(hrv_cards.count())
+        if (box := hrv_cards.nth(idx).bounding_box()) is not None
+        and box["width"] > 0
+        and box["height"] > 0
+    ]
+    if hrv_boxes:
+        first_row_y = min(box["y"] for box in hrv_boxes)
+        first_row_bottom = max(
+            box["y"] + box["height"] for box in hrv_boxes if box["y"] <= first_row_y + 12
+        )
+        next_row_tops = [box["y"] for box in hrv_boxes if box["y"] > first_row_y + 12]
+        if next_row_tops:
+            gap = min(next_row_tops) - first_row_bottom
+            pad = max(12, min(BOTTOM_PADDING_PX, math.floor(gap) - 2))
+        else:
+            pad = BOTTOM_PADDING_PX
+        clip_h = math.ceil(first_row_bottom) + pad
         page.set_viewport_size({"width": VIEWPORT_CLIMATE["width"], "height": max(760, clip_h)})
         page.wait_for_timeout(200)
+        print(
+            f"  dashboard-climate-{mode}: {VIEWPORT_CLIMATE['width']}x{max(760, clip_h)} "
+            f"(row1 bottom={first_row_bottom:.0f}px, pad={pad}px)"
+        )
     page.screenshot(path=str(OUTPUT_DIR / f"dashboard-climate-{mode}.png"))
 
     # 5) Built-in Maintenance & System tab (expand Living Room unit health matrix)
@@ -810,15 +1013,12 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
         unit_toggle.click()
         page.mouse.move(0, 0)
         page.wait_for_timeout(450)
-    max_bottom = 860
-    for selector in ("meltem-health-maintenance-card", "hui-logbook-card"):
-        loc = page.locator(selector)
-        for idx in range(loc.count()):
-            box = loc.nth(idx).bounding_box()
-            if box is not None:
-                max_bottom = max(max_bottom, int(box["y"] + box["height"] + 24))
-    page.set_viewport_size({"width": VIEWPORT_MAINTENANCE["width"], "height": max_bottom})
-    page.wait_for_timeout(200)
+    _fit_viewport_to_selectors(
+        page,
+        VIEWPORT_MAINTENANCE["width"],
+        ("meltem-health-maintenance-card", "hui-logbook-card"),
+        label=f"dashboard-maintenance-{mode}",
+    )
     page.screenshot(path=str(OUTPUT_DIR / f"dashboard-maintenance-{mode}.png"))
 
     # 6) Integration overview page (hub + unit subentries)
@@ -826,14 +1026,31 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
     page.goto(f"{BASE_URL}/config/integrations/integration/meltem_ventilation")
     page.locator("ha-config-integration-page").first.wait_for(timeout=20000)
     _settle_ui(page, 1400)
+    _fit_viewport_to_shadow_content(
+        page,
+        VIEWPORT_INTEGRATION["width"],
+        "ha-config-integration-page",
+        ("ha-card", "ha-expansion-panel", ".container > *"),
+        label=f"integration-overview-{mode}",
+    )
     page.screenshot(path=str(OUTPUT_DIR / f"integration-overview-{mode}.png"))
 
-    # 7) Living Room unit device page (Controls, Sensors, Related Automations, Activity)
+    # 7) Living Room unit device page (Controls, Sensors, Related Automations, Activity;
+    # stop cleanly above Configuration/Diagnostic so the screenshot stays compact without
+    # clipping any visible card or hiding default entities)
     living_id = metadata["unitBySlave"]["2"]
     page.set_viewport_size(VIEWPORT_DEVICE)
     page.goto(f"{BASE_URL}/config/devices/device/{living_id}")
     page.locator("ha-config-device-page").first.wait_for(timeout=20000)
     _settle_ui(page, 1400)
+    _fit_viewport_to_shadow_content(
+        page,
+        VIEWPORT_DEVICE["width"],
+        "ha-config-device-page",
+        ("ha-card",),
+        stop_before_headers=("Configuration", "Diagnostic"),
+        label=f"device-unit-{mode}",
+    )
     page.screenshot(path=str(OUTPUT_DIR / f"device-unit-{mode}.png"))
 
     # 8) Gateway device page (whole-house totals, connection health, diagnostics)
@@ -842,6 +1059,13 @@ def _capture_configured_theme(page: Page, *, mode: str, metadata: dict[str, Any]
     page.goto(f"{BASE_URL}/config/devices/device/{gateway_id}")
     page.locator("ha-config-device-page").first.wait_for(timeout=20000)
     _settle_ui(page, 1400)
+    _fit_viewport_to_shadow_content(
+        page,
+        VIEWPORT_DEVICE["width"],
+        "ha-config-device-page",
+        ("ha-card",),
+        label=f"device-gateway-{mode}",
+    )
     page.screenshot(path=str(OUTPUT_DIR / f"device-gateway-{mode}.png"))
 
 
