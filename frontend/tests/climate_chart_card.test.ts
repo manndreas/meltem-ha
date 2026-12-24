@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   CLIMATE_CHART_SELECT_UNIT_EVENT,
@@ -50,66 +50,10 @@ import {
 } from "../src/cards/climate_chart/climate-chart-logic.ts";
 import type { ClimateHistoryMetaPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import type { HomeAssistant } from "../src/types.ts";
+import { makeClimateHistoryMeta as sampleMeta } from "./helpers/fixtures.ts";
+import { captureEvents, makeMockHass, makeSubHass, mockCallWS } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-climate-chart-card", MeltemClimateChartCard);
-
-function sampleMeta(overrides: Partial<ClimateHistoryMetaPayload> = {}): ClimateHistoryMetaPayload {
-  return {
-    found: true,
-    language: "en",
-    server_now_utc: "2026-12-22T20:00:00Z",
-    entry_id: "e1",
-    scope: "room",
-    unit_key: "slave_2",
-    name: "Living room",
-    profile_label: "M-WRG-II (-FC)",
-    available: true,
-    operation_mode: "automatic",
-    humidity_starting_point: 60,
-    co2_starting_point: 800,
-    entities: {
-      supply_air_flow: "sensor.living_supply_flow",
-      extract_air_flow: "sensor.living_extract_flow",
-      airflow_balance: "sensor.living_balance",
-      extract_air_temperature: "sensor.living_extract_temp",
-      supply_air_temperature: "sensor.living_supply_temp",
-      outdoor_air_temperature: "sensor.living_outdoor_temp",
-      exhaust_temperature: "sensor.living_exhaust_temp",
-      co2_extract_air: "sensor.living_co2",
-      humidity_extract_air: "sensor.living_rh_extract",
-      humidity_supply_air: "sensor.living_rh_supply",
-      heat_recovery_efficiency: "sensor.living_hrv",
-    },
-    live: {
-      supply_air_flow: 40,
-      extract_air_flow: 35,
-      airflow_balance: 5,
-      extract_air_temperature: 21.6,
-      supply_air_temperature: 19.4,
-      outdoor_air_temperature: 4.2,
-      exhaust_temperature: 6.5,
-      co2_extract_air: 840,
-      humidity_extract_air: 55,
-      humidity_supply_air: 40,
-      heat_recovery_efficiency: 87.3,
-    },
-    available_units: [
-      {
-        key: "slave_2",
-        name: "Living room",
-        available: true,
-      },
-      {
-        key: "slave_3",
-        name: "Bath",
-        available: true,
-      },
-    ],
-    compare_units: [],
-    ...overrides,
-  };
-}
 
 describe("climate chart pure logic", () => {
   it("parses timestamps, numeric states, history, statistics, and downsamples preserving spikes", () => {
@@ -528,20 +472,217 @@ describe("climate chart pure logic", () => {
     expect(mergeAnchorTimeline({ a: [], b: pts }, ["a", "b"])).toEqual(pts);
     expect(mergeAnchorTimeline({}, ["a"])).toEqual([]);
   });
+
+  it("handles multi-room comparison, thermal/abs-humidity helpers, fractional Y ticks, and >8 room dash patterns", () => {
+    // Single-point line path produces a drawable degenerate segment (`M x,y L x,y`).
+    const domain = { min: 0, max: 100, ticks: [0, 50, 100] };
+    expect(buildLinePath([{ t: 500, v: 40 }], 0, 1000, domain)).toMatch(
+      /^M[\d.]+,[\d.]+ L[\d.]+,[\d.]+$/,
+    );
+
+    // Merged anchor timeline unions distinct timestamps across series.
+    const merged = mergeAnchorTimeline({ a: [{ t: 100, v: 1 }], b: [{ t: 200, v: 2 }] }, [
+      "a",
+      "b",
+    ]);
+    expect(merged.map((p) => p.t)).toEqual([100, 200]);
+
+    const houseCompareMeta = sampleMeta({
+      scope: "house",
+      unit_key: null,
+      name: "Whole-house ventilation",
+      profile_label: "",
+      humidity_starting_point: null,
+      co2_starting_point: null,
+      entities: {
+        supply_air_flow: "sensor.gw_supply",
+        extract_air_flow: "sensor.gw_extract",
+        heat_recovery_power: "sensor.gw_hrv_power",
+        heat_loss_power: "sensor.gw_loss_power",
+      },
+      live: {
+        supply_air_flow: 110,
+        extract_air_flow: 110,
+        heat_recovery_power: 420,
+        heat_loss_power: 68,
+      },
+      compare_units: [
+        {
+          key: "slave_2",
+          name: "Living room",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.living_temp",
+            humidity_extract_air: "sensor.living_rh",
+            absolute_humidity_extract_air: "sensor.living_abs_hum",
+            co2_extract_air: "sensor.living_co2",
+            heat_recovery_efficiency: "sensor.living_hrv",
+          },
+          live: {
+            extract_air_temperature: 21.6,
+            humidity_extract_air: 55,
+            absolute_humidity_extract_air: 10.4,
+            co2_extract_air: 840,
+            heat_recovery_efficiency: 87.3,
+          },
+        },
+        {
+          key: "slave_3",
+          name: "Bedroom",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.bed_temp",
+            humidity_extract_air: "sensor.bed_rh",
+            absolute_humidity_extract_air: "sensor.bed_abs_hum",
+            heat_recovery_efficiency: "sensor.bed_hrv",
+          },
+          live: {
+            extract_air_temperature: 19.4,
+            humidity_extract_air: 51,
+            absolute_humidity_extract_air: 8.6,
+            heat_recovery_efficiency: 85.0,
+          },
+        },
+        {
+          key: "slave_4",
+          name: "Office",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.office_temp",
+            humidity_extract_air: "sensor.office_rh",
+            co2_extract_air: "sensor.office_co2",
+            voc_supply_air: "sensor.office_voc",
+            heat_recovery_efficiency: "sensor.office_hrv",
+          },
+          live: {
+            extract_air_temperature: 22.8,
+            humidity_extract_air: 47,
+            co2_extract_air: 1120,
+            voc_supply_air: 430,
+            heat_recovery_efficiency: 88.1,
+          },
+        },
+      ],
+    });
+
+    expect(isMultiRoomComparison("temp", houseCompareMeta)).toBe(true);
+    expect(isMultiRoomComparison("airflow", houseCompareMeta)).toBe(false);
+    expect(isMultiRoomComparison("thermal", houseCompareMeta)).toBe(false);
+    expect(supportsAbsoluteHumidity(houseCompareMeta)).toBe(true);
+    expect(availableMetricsForMeta(houseCompareMeta)).toEqual([
+      "airflow",
+      "temp",
+      "co2",
+      "voc",
+      "humidity",
+      "hrv",
+      "thermal",
+    ]);
+    const tempSeries = seriesForMetric("temp", houseCompareMeta);
+    expect(tempSeries).toHaveLength(3);
+    expect(tempSeries.map((s) => s.labelText)).toEqual(["Living room", "Bedroom", "Office"]);
+    expect(seriesEntityId(tempSeries[0], houseCompareMeta)).toBe("sensor.living_temp");
+    expect(seriesForMetric("humidity", houseCompareMeta, "abs")).toHaveLength(2);
+    expect(seriesForMetric("voc", houseCompareMeta)).toHaveLength(1);
+    expect(thresholdForMetric("co2", houseCompareMeta)).toBeNull();
+    expect(thresholdForMetric("humidity", sampleMeta(), "abs")).toBeNull();
+
+    expect(metricYAxisUnit("thermal")).toBe("W");
+    expect(metricYAxisUnit("humidity", "abs")).toBe("g/m³");
+    expect(convertNativeToDisplayUnit("thermal", 500, "kW")).toBe(0.5);
+    expect(formatChartValue("thermal", 420, "en")).toBe("420\u00a0W");
+    expect(formatChartValue("thermal", 0.42, "de", "kW")).toBe("0,42\u00a0kW");
+    expect(formatChartValue("humidity", 9.8, "de", "g/m³", "abs")).toBe("9,8\u00a0g/m³");
+    expect(formatSignedChartDelta("abs_humidity", -2.1, "en")).toBe("−2.1\u00a0g/m³");
+    expect(computeMultiSeriesYDomain("thermal", {}).max).toBe(500);
+    expect(computeMultiSeriesYDomain("thermal", {}, null, true, "kW").max).toBe(1);
+    expect(computeMultiSeriesYDomain("humidity", {}, null, true, "g/m³", "abs").max).toBe(16);
+    expect(resolveYTickDecimals([0, 4.5, 9])).toBe(1);
+    expect(
+      statisticsUnitsForMetric("thermal", houseCompareMeta, {
+        "sensor.gw_hrv_power": { state: "0.42", attributes: { unit_of_measurement: "kW" } },
+      }),
+    ).toEqual({ power: "kW" });
+    expect(
+      resolveSeriesLiveValue(tempSeries[0], undefined, houseCompareMeta, "temp", "°C"),
+    ).toEqual({ value: 21.6, unavailable: false });
+
+    // M4: Fractional Y-axis ticks for kW and m³/min stay evenly spaced and formatted with real decimals.
+    const kwDomain = computeMultiSeriesYDomain(
+      "thermal",
+      {
+        heat_recovery_power: [
+          { t: 1000, v: 0.2 },
+          { t: 2000, v: 1.1 },
+        ],
+      },
+      null,
+      true,
+      "kW",
+    );
+    expect(kwDomain.ticks).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25]);
+    expect(resolveYTickDecimals(kwDomain.ticks)).toBe(2);
+
+    const m3MinDomain = computeMultiSeriesYDomain(
+      "airflow",
+      {
+        supply_air_flow: [
+          { t: 1000, v: 0.4 },
+          { t: 2000, v: 0.9 },
+        ],
+      },
+      null,
+      true,
+      "m³/min",
+    );
+    expect(m3MinDomain.ticks).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25]);
+    expect(resolveYTickDecimals(m3MinDomain.ticks)).toBe(2);
+
+    // Minor #11: > 8 rooms assign distinct secondary dash patterns so rooms 9-16 don't collide with rooms 1-8.
+    const thirteenUnits = Array.from({ length: 13 }, (_, idx) => ({
+      key: `slave_${idx + 2}`,
+      name: `Room ${idx + 1}`,
+      available: true,
+      entities: { extract_air_temperature: `sensor.r${idx + 1}_temp` },
+      live: { extract_air_temperature: 20 + idx * 0.2 },
+    }));
+    const manySeries = seriesForMetric(
+      "temp",
+      sampleMeta({ scope: "house", unit_key: null, compare_units: thirteenUnits }),
+    );
+    expect(manySeries).toHaveLength(13);
+    expect(manySeries[0].dash).toBeUndefined();
+    expect(manySeries[8].dash).toBe("5 3");
+    expect(manySeries[4].dash).toBe("6 3");
+    expect(manySeries[12].dash).toBe("2 2 6 2");
+
+    // M2: abs-only humidity detection
+    const absOnlyMeta = sampleMeta({
+      entities: {
+        supply_air_flow: "sensor.living_supply_flow",
+        absolute_humidity_extract_air: "sensor.living_abs_ext",
+        absolute_humidity_supply_air: "sensor.living_abs_sup",
+      },
+      live: {
+        supply_air_flow: 40,
+        absolute_humidity_extract_air: 10.4,
+        absolute_humidity_supply_air: 8.1,
+      },
+    });
+    expect(supportsAbsoluteHumidity(absOnlyMeta)).toBe(true);
+    expect(supportsRelativeHumidity(absOnlyMeta)).toBe(false);
+    expect(availableMetricsForMeta(absOnlyMeta)).toEqual(["airflow", "humidity"]);
+  });
 });
 
 describe("MeltemClimateChartCard Shadow DOM", () => {
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
   it("renders multi-series airflow/temp/CO2 charts, supports 7d statistics, unit switching, and scrubbing", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const t0 = nowMs - 3_600_000;
     const t1 = nowMs - 1_800_000;
     const wsCalls: Array<Record<string, unknown>> = [];
 
-    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
+    const callWS = mockCallWS(async (msg) => {
       wsCalls.push(msg);
       if (msg.type === "meltem_ventilation/climate_history_meta") {
         if (msg.scope === "house") {
@@ -596,16 +737,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     });
 
     const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    expect(MeltemClimateChartCard.getStubConfig().type).toBe("custom:meltem-climate-chart-card");
-    expect(MeltemClimateChartCard.getConfigForm().schema).toBeDefined();
-    expect(el.getCardSize()).toBe(4);
-    expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
-
     el.setConfig({ unit: "slave_2", show_unit_selector: true });
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS });
     document.body.appendChild(el);
 
     await vi.waitFor(() => {
@@ -628,12 +761,10 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(el.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
 
     // More-info drill-down dispatches hass-more-info for primary entity.
-    let moreInfoEntity = "";
-    el.addEventListener("hass-more-info", (ev) => {
-      moreInfoEntity = (ev as CustomEvent<{ entityId: string }>).detail.entityId;
-    });
+    const moreInfo = captureEvents<{ entityId: string }>(el, "hass-more-info");
     el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-icon-btn")?.click();
-    expect(moreInfoEntity).toBe("sensor.living_supply_flow");
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.living_supply_flow"]);
+    moreInfo.stop();
 
     // Switch to HRV Temps tab -> renders shaded temperature gain polygon.
     const tabs = Array.from(
@@ -653,8 +784,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     rangeBtns[2].click();
     await vi.waitFor(() => {
       expect(wsCalls.some((c) => c.type === "recorder/statistics_during_period")).toBe(true);
+      expect(el.shadowRoot?.textContent).toContain("800 ppm");
     });
-    expect(el.shadowRoot?.textContent).toContain("800 ppm");
 
     // Switch unit dropdown to whole house -> falls back to airflow tab.
     const sel = el.shadowRoot?.querySelector(".mc-unit-select") as HTMLSelectElement;
@@ -719,11 +850,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mc-tt-meta")?.textContent).toContain("ppm");
 
-    const nextHass: HomeAssistant = {
-      language: "en",
-      states: { "sensor.living_co2": { state: "910" } },
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    const nextHass = makeMockHass({ states: { "sensor.living_co2": { state: "910" } }, callWS });
     el.hass = nextHass;
     expect(el.hass).toBe(nextHass);
   });
@@ -731,7 +858,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
   it("renders loading skeleton, initial meta error with retry, no-metrics state, and default config options", async () => {
     let resolveMeta!: (val: ClimateHistoryMetaPayload) => void;
     let mode: "pending" | "meta_err" | "no_metrics" = "pending";
-    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
+    const callWS = mockCallWS(async (msg) => {
       if (msg.type === "meltem_ventilation/climate_history_meta") {
         if (mode === "pending") {
           return await new Promise<ClimateHistoryMetaPayload>((r) => {
@@ -754,10 +881,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       default_range: "6h",
       show_header: false,
     });
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS });
     document.body.appendChild(el);
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mv-skeleton")).not.toBeNull();
@@ -774,10 +898,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     mode = "meta_err";
     const el2 = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     el2.setConfig({ unit: "slave_2" });
-    el2.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el2.hass = makeMockHass({ callWS });
     document.body.appendChild(el2);
     await vi.waitFor(() => {
       expect(el2.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
@@ -791,27 +912,25 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
   it("handles recorder_unavailable, generic series errors with retry, and not-found states", async () => {
     let mode: "recorder_missing" | "ws_error" | "not_found" | "ok" = "recorder_missing";
-    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
-      if (msg.type === "meltem_ventilation/climate_history_meta") {
-        return mode === "not_found"
-          ? sampleMeta({ found: false })
-          : sampleMeta({ available: false });
-      }
-      if (mode === "recorder_missing") {
-        throw { code: "unknown_command", message: "Unknown command" };
-      }
-      if (mode === "ws_error") {
-        throw new Error("Database busy");
-      }
-      return {};
-    });
-
     const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     el.setConfig({ unit: "slave_2", language: "de" });
-    el.hass = {
+    el.hass = makeMockHass({
       language: "de",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async (msg) => {
+        if (msg.type === "meltem_ventilation/climate_history_meta") {
+          return mode === "not_found"
+            ? sampleMeta({ found: false })
+            : sampleMeta({ available: false });
+        }
+        if (mode === "recorder_missing") {
+          throw { code: "unknown_command", message: "Unknown command" };
+        }
+        if (mode === "ws_error") {
+          throw new Error("Database busy");
+        }
+        return {};
+      },
+    });
     document.body.appendChild(el);
 
     await vi.waitFor(() => {
@@ -845,23 +964,15 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
   it("does not storm Recorder WS on repeated meta pushes when series is empty and renders single-point paths", async () => {
     let historyCalls = 0;
-    const sub: { push: ((payload: ClimateHistoryMetaPayload) => void) | null } = { push: null };
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({ unit: "slave_2", language: "en" });
-    el.hass = {
-      language: "en",
-      connection: {
-        subscribeMessage: vi.fn(async (cb) => {
-          sub.push = cb as (payload: ClimateHistoryMetaPayload) => void;
-          sub.push(sampleMeta());
-          return () => {};
-        }),
-      },
-      callWS: vi.fn(async () => {
+    const { hass, push } = makeSubHass(sampleMeta(), {
+      callWS: async () => {
         historyCalls += 1;
         return {};
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
+    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    el.setConfig({ unit: "slave_2", language: "en" });
+    el.hass = hass;
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-empty-plot")).not.toBeNull();
@@ -869,21 +980,9 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(historyCalls).toBe(1);
 
     // Subsequent coordinator WS pushes with unchanged entities must not re-fetch empty history.
-    sub.push?.(sampleMeta({ server_now_utc: "2026-12-22T20:01:00Z" }));
+    push(sampleMeta({ server_now_utc: "2026-12-22T20:01:00Z" }));
     await el.updateComplete;
     expect(historyCalls).toBe(1);
-
-    // Single-point line path produces a drawable degenerate segment (`M x,y L x,y`).
-    const domain = { min: 0, max: 100, ticks: [0, 50, 100] };
-    const singlePath = buildLinePath([{ t: 500, v: 40 }], 0, 1000, domain);
-    expect(singlePath).toMatch(/^M[\d.]+,[\d.]+ L[\d.]+,[\d.]+$/);
-
-    // Merged anchor timeline unions distinct timestamps across series.
-    const merged = mergeAnchorTimeline({ a: [{ t: 100, v: 1 }], b: [{ t: 200, v: 2 }] }, [
-      "a",
-      "b",
-    ]);
-    expect(merged.map((p) => p.t)).toEqual([100, 200]);
 
     // Changing default_metric/default_range on an already loaded card triggers a new fetch.
     el.setConfig({ unit: "slave_2", language: "en", default_metric: "temp", default_range: "6h" });
@@ -897,16 +996,15 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       compact_title: true,
       show_profile_badge: false,
     });
-    singleEl.hass = {
-      language: "en",
-      callWS: vi.fn(async (msg: Record<string, unknown>) => {
+    singleEl.hass = makeMockHass({
+      callWS: async (msg) => {
         if (msg.type === "meltem_ventilation/climate_history_meta") return sampleMeta();
         return {
           "sensor.living_supply_flow": [{ s: "40", lu: 1_766_430_000 }],
           "sensor.living_extract_flow": [{ s: "40", lu: 1_766_430_000 }],
         };
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     document.body.appendChild(singleEl);
     await vi.waitFor(() => {
       expect(singleEl.shadowRoot?.querySelector(".mc-plot-wrap")).not.toBeNull();
@@ -947,10 +1045,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
     const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     el.setConfig({ unit: "slave_2" });
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS });
     document.body.appendChild(el);
     await vi.waitFor(() => expect(deferredHistory).toHaveLength(1));
 
@@ -1051,10 +1146,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
     const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     el.setConfig({ unit: "slave_2", show_unit_selector: true });
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS });
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
@@ -1119,10 +1211,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       default_range: "24h",
       show_unit_selector: true,
     });
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS });
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
@@ -1207,8 +1296,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
       const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
       el.setConfig({ unit: "slave_2", default_metric: "temp" });
-      el.hass = {
-        language: "en",
+      el.hass = makeMockHass({
         states: {
           "sensor.living_extract_temp": {
             state: "72.5",
@@ -1231,8 +1319,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
             attributes: { unit_of_measurement: "ft³/min" },
           },
         },
-        callWS: callWS as unknown as HomeAssistant["callWS"],
-      };
+        callWS,
+      });
       document.body.appendChild(el);
       await vi.waitFor(() => {
         expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
@@ -1315,10 +1403,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
     const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     el.setConfig({ unit: "slave_2", language: "en" });
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS });
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-wrap")).not.toBeNull();
@@ -1468,10 +1553,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
     const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     el.setConfig({ unit: "slave_2", language: "en" });
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS });
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
@@ -1632,10 +1714,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
     const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     el.setConfig({ unit: "deleted_unit", show_unit_selector: true, language: "en" });
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS });
     document.body.appendChild(el);
 
     // CC-17: not_found with show_unit_selector still renders the dropdown so the user can recover.
@@ -1705,9 +1784,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       show_unit_selector: true,
       language: "en",
     });
-    el.hass = {
-      language: "en",
-      callWS: vi.fn(async (msg: Record<string, unknown>) => {
+    el.hass = makeMockHass({
+      callWS: async (msg) => {
         wsCalls.push(msg);
         if (msg.type === "meltem_ventilation/climate_history_meta") {
           return msg.unit === "slave_3"
@@ -1748,8 +1826,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
             { s: "380", lu: nowMs / 1000 },
           ],
         };
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     document.body.appendChild(el);
 
     await vi.waitFor(() => {
@@ -1835,12 +1913,12 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(narrowEl.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
   });
 
-  it("supports AP 6 house multi-room comparison, humidity % RH <-> g/m³ toggle, and opt-in thermal power curves", async () => {
+  it("supports AP 6 house multi-room comparison and opt-in thermal power curves", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const t0 = nowMs - 7_200_000;
     const t1 = nowMs - 3_600_000;
 
-    const houseCompareMeta: ClimateHistoryMetaPayload = sampleMeta({
+    const houseCompareMeta = sampleMeta({
       scope: "house",
       unit_key: null,
       name: "Whole-house ventilation",
@@ -1918,88 +1996,41 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       ],
     });
 
-    // Pure logic verification for multi-room, thermal, and abs humidity
-    expect(isMultiRoomComparison("temp", houseCompareMeta)).toBe(true);
-    expect(isMultiRoomComparison("airflow", houseCompareMeta)).toBe(false);
-    expect(isMultiRoomComparison("thermal", houseCompareMeta)).toBe(false);
-    expect(supportsAbsoluteHumidity(houseCompareMeta)).toBe(true);
-    expect(availableMetricsForMeta(houseCompareMeta)).toEqual([
-      "airflow",
-      "temp",
-      "co2",
-      "voc",
-      "humidity",
-      "hrv",
-      "thermal",
-    ]);
-    const tempSeries = seriesForMetric("temp", houseCompareMeta);
-    expect(tempSeries).toHaveLength(3);
-    expect(tempSeries.map((s) => s.labelText)).toEqual(["Living room", "Bedroom", "Office"]);
-    expect(seriesEntityId(tempSeries[0], houseCompareMeta)).toBe("sensor.living_temp");
-    expect(seriesForMetric("humidity", houseCompareMeta, "abs")).toHaveLength(2);
-    expect(seriesForMetric("voc", houseCompareMeta)).toHaveLength(1);
-    expect(thresholdForMetric("co2", houseCompareMeta)).toBeNull();
-    expect(thresholdForMetric("humidity", sampleMeta(), "abs")).toBeNull();
-
-    expect(metricYAxisUnit("thermal")).toBe("W");
-    expect(metricYAxisUnit("humidity", "abs")).toBe("g/m³");
-    expect(convertNativeToDisplayUnit("thermal", 500, "kW")).toBe(0.5);
-    expect(formatChartValue("thermal", 420, "en")).toBe("420\u00a0W");
-    expect(formatChartValue("thermal", 0.42, "de", "kW")).toBe("0,42\u00a0kW");
-    expect(formatChartValue("humidity", 9.8, "de", "g/m³", "abs")).toBe("9,8\u00a0g/m³");
-    expect(formatSignedChartDelta("abs_humidity", -2.1, "en")).toBe("−2.1\u00a0g/m³");
-    expect(computeMultiSeriesYDomain("thermal", {}).max).toBe(500);
-    expect(computeMultiSeriesYDomain("thermal", {}, null, true, "kW").max).toBe(1);
-    expect(computeMultiSeriesYDomain("humidity", {}, null, true, "g/m³", "abs").max).toBe(16);
-    expect(resolveYTickDecimals([0, 4.5, 9])).toBe(1);
-    expect(
-      statisticsUnitsForMetric("thermal", houseCompareMeta, {
-        "sensor.gw_hrv_power": { state: "0.42", attributes: { unit_of_measurement: "kW" } },
-      }),
-    ).toEqual({ power: "kW" });
-    expect(
-      resolveSeriesLiveValue(tempSeries[0], undefined, houseCompareMeta, "temp", "°C"),
-    ).toEqual({ value: 21.6, unavailable: false });
-
-    // Rendered house multi-room comparison card: single batched Recorder call + sorted tooltip + thermal tab
     const wsCalls: Array<Record<string, unknown>> = [];
-    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
-      wsCalls.push(msg);
-      if (msg.type === "meltem_ventilation/climate_history_meta") {
-        return houseCompareMeta;
-      }
-      if (msg.type === "history/history_during_period") {
-        const ids = (msg.entity_ids as string[]) ?? [];
-        const res: Record<string, unknown[]> = {};
-        for (const id of ids) {
-          const val = id.includes("office_temp")
-            ? 22.8
-            : id.includes("living_temp")
-              ? 21.6
-              : id.includes("bed_temp")
-                ? 19.4
-                : id.includes("hrv_power")
-                  ? 420
-                  : id.includes("loss_power")
-                    ? 68
-                    : 50;
-          res[id] = [
-            { s: String(val - 0.4), lu: t0 / 1000 },
-            { s: String(val), lu: t1 / 1000 },
-          ];
-        }
-        return res;
-      }
-      return {};
-    });
-
     const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     Object.defineProperty(el, "clientWidth", { value: 760, configurable: true });
     el.setConfig({ scope: "house", default_metric: "temp", show_unit_selector: true });
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({
+      callWS: async (msg) => {
+        wsCalls.push(msg);
+        if (msg.type === "meltem_ventilation/climate_history_meta") {
+          return houseCompareMeta;
+        }
+        if (msg.type === "history/history_during_period") {
+          const ids = (msg.entity_ids as string[]) ?? [];
+          const res: Record<string, unknown[]> = {};
+          for (const id of ids) {
+            const val = id.includes("office_temp")
+              ? 22.8
+              : id.includes("living_temp")
+                ? 21.6
+                : id.includes("bed_temp")
+                  ? 19.4
+                  : id.includes("hrv_power")
+                    ? 420
+                    : id.includes("loss_power")
+                      ? 68
+                      : 50;
+            res[id] = [
+              { s: String(val - 0.4), lu: t0 / 1000 },
+              { s: String(val), lu: t1 / 1000 },
+            ];
+          }
+          return res;
+        }
+        return {};
+      },
+    });
     document.body.appendChild(el);
 
     await vi.waitFor(() => {
@@ -2055,7 +2086,12 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       expect(el.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("W");
     });
     expect(el.shadowRoot?.getElementById("mc-tab-thermal")?.textContent).toContain("420\u00a0W");
-    el.remove();
+  });
+
+  it("supports room humidity % RH <-> g/m³ toggle and abs-only humidity auto-selection", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const t0 = nowMs - 7_200_000;
+    const t1 = nowMs - 3_600_000;
 
     // Room scope humidity % RH <-> g/m³ switch + thermal tab hidden when disabled
     const roomWithAbsMeta = sampleMeta({
@@ -2070,14 +2106,11 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         absolute_humidity_supply_air: 7.9,
       },
     });
-    const roomWsCalls: Array<Record<string, unknown>> = [];
     const roomEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     Object.defineProperty(roomEl, "clientWidth", { value: 760, configurable: true });
     roomEl.setConfig({ unit: "slave_2", default_metric: "humidity" });
-    roomEl.hass = {
-      language: "en",
-      callWS: vi.fn(async (msg: Record<string, unknown>) => {
-        roomWsCalls.push(msg);
+    roomEl.hass = makeMockHass({
+      callWS: async (msg) => {
         if (msg.type === "meltem_ventilation/climate_history_meta") return roomWithAbsMeta;
         if (msg.type === "history/history_during_period") {
           const res: Record<string, unknown[]> = {};
@@ -2097,15 +2130,13 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
           return res;
         }
         return {};
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     document.body.appendChild(roomEl);
     await vi.waitFor(() => {
       expect(roomEl.shadowRoot?.querySelector(".mc-hum-mode")).not.toBeNull();
     });
-    // Thermal tab is NOT rendered when thermal entities are disabled.
     expect(roomEl.shadowRoot?.getElementById("mc-tab-thermal")).toBeNull();
-    // RH mode shows humidity starting-point threshold badge.
     expect(roomEl.shadowRoot?.querySelector(".mc-threshold-badge")).not.toBeNull();
 
     // Toggle to g/m³ -> fetches absolute_humidity entities, hides RH threshold, shows supply-vs-room delta on scrub.
@@ -2125,61 +2156,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       "Supply vs. room: −2.3\u00a0g/m³",
     );
     roomEl.remove();
-  });
 
-  it("handles A->B->A fetch races, abs-only humidity, hidden-series crosshair deltas, fractional Y ticks, duplicate tab bounds, and >8 rooms", async () => {
-    // M4: Fractional Y-axis ticks for kW and m³/min stay evenly spaced and formatted with real decimals.
-    const kwDomain = computeMultiSeriesYDomain(
-      "thermal",
-      {
-        heat_recovery_power: [
-          { t: 1000, v: 0.2 },
-          { t: 2000, v: 1.1 },
-        ],
-      },
-      null,
-      true,
-      "kW",
-    );
-    expect(kwDomain.ticks).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25]);
-    expect(resolveYTickDecimals(kwDomain.ticks)).toBe(2);
-
-    const m3MinDomain = computeMultiSeriesYDomain(
-      "airflow",
-      {
-        supply_air_flow: [
-          { t: 1000, v: 0.4 },
-          { t: 2000, v: 0.9 },
-        ],
-      },
-      null,
-      true,
-      "m³/min",
-    );
-    expect(m3MinDomain.ticks).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25]);
-    expect(resolveYTickDecimals(m3MinDomain.ticks)).toBe(2);
-
-    // Minor #11: > 8 rooms assign distinct secondary dash patterns so rooms 9-16 don't collide with rooms 1-8.
-    const thirteenUnits = Array.from({ length: 13 }, (_, idx) => ({
-      key: `slave_${idx + 2}`,
-      name: `Room ${idx + 1}`,
-      available: true,
-      entities: { extract_air_temperature: `sensor.r${idx + 1}_temp` },
-      live: { extract_air_temperature: 20 + idx * 0.2 },
-    }));
-    const manyMeta = sampleMeta({
-      scope: "house",
-      unit_key: null,
-      compare_units: thirteenUnits,
-    });
-    const manySeries = seriesForMetric("temp", manyMeta);
-    expect(manySeries).toHaveLength(13);
-    expect(manySeries[0].dash).toBeUndefined();
-    expect(manySeries[8].dash).toBe("5 3");
-    expect(manySeries[4].dash).toBe("6 3");
-    expect(manySeries[12].dash).toBe("2 2 6 2");
-
-    // M2: abs-only humidity tab (RH disabled) auto-selects g/m³ and hides % RH / g/m³ switch.
+    // M2 & M3: abs-only humidity auto-selects g/m³, hides switch, and suppresses delta when supply hidden.
     const absOnlyMeta = sampleMeta({
       entities: {
         supply_air_flow: "sensor.living_supply_flow",
@@ -2192,20 +2170,12 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         absolute_humidity_supply_air: 8.1,
       },
     });
-    expect(supportsAbsoluteHumidity(absOnlyMeta)).toBe(true);
-    expect(supportsRelativeHumidity(absOnlyMeta)).toBe(false);
-    expect(availableMetricsForMeta(absOnlyMeta)).toEqual(["airflow", "humidity"]);
-
-    const nowMs = Date.parse("2026-12-22T20:00:00Z");
-    const t0 = nowMs - 3_600_000;
-    const t1 = nowMs - 1_800_000;
     const absFetchedIds: string[][] = [];
     const absEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     Object.defineProperty(absEl, "clientWidth", { value: 760, configurable: true });
     absEl.setConfig({ unit: "slave_2", default_metric: "humidity" });
-    absEl.hass = {
-      language: "en",
-      callWS: vi.fn(async (msg: Record<string, unknown>) => {
+    absEl.hass = makeMockHass({
+      callWS: async (msg) => {
         if (msg.type === "meltem_ventilation/climate_history_meta") return absOnlyMeta;
         if (msg.type === "history/history_during_period") {
           const ids = (msg.entity_ids as string[]) ?? [];
@@ -2221,8 +2191,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
           return res;
         }
         return {};
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     document.body.appendChild(absEl);
     await vi.waitFor(() => {
       expect(absEl.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("g/m³");
@@ -2230,7 +2200,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(absEl.shadowRoot?.querySelector(".mc-hum-mode")).toBeNull();
     expect(absFetchedIds[0]).toEqual(["sensor.living_abs_ext", "sensor.living_abs_sup"]);
 
-    // M3: Hiding supply abs humidity suppresses Supply vs. room delta in hover tooltip.
     const absLegBtns = Array.from(
       absEl.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.mc-leg-btn") ?? [],
     );
@@ -2242,17 +2211,19 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       ?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
     await absEl.updateComplete;
     expect(absEl.shadowRoot?.querySelector(".mc-tt-meta")).toBeNull();
-    absEl.remove();
+  });
 
-    // M1: Rapid A -> B -> A metric bounce & 24h -> 7d -> 24h range bounce cancel in-flight stale requests.
+  it("cancels stale A->B->A metric/range fetch races and updates hidden-series crosshair deltas", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const t0 = nowMs - 3_600_000;
+    const t1 = nowMs - 1_800_000;
     let resolveTempFetch!: (val: Record<string, unknown>) => void;
     let resolveStatsFetch!: (val: Record<string, unknown>) => void;
     const raceEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     Object.defineProperty(raceEl, "clientWidth", { value: 760, configurable: true });
     raceEl.setConfig({ unit: "slave_2", default_metric: "airflow" });
-    raceEl.hass = {
-      language: "en",
-      callWS: vi.fn((msg: Record<string, unknown>) => {
+    raceEl.hass = makeMockHass({
+      callWS: (msg) => {
         if (msg.type === "meltem_ventilation/climate_history_meta") {
           return Promise.resolve(sampleMeta());
         }
@@ -2280,8 +2251,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
           });
         }
         return Promise.resolve({});
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     document.body.appendChild(raceEl);
     await vi.waitFor(() => {
       expect(raceEl.shadowRoot?.querySelectorAll('svg.mc-plot-svg path[fill="none"]').length).toBe(
@@ -2333,7 +2304,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     await raceEl.updateComplete;
     expect(raceEl.shadowRoot?.querySelector(".mc-tt-meta")).toBeNull();
 
-    // Now switch to 7d statistics and resolve with min/max envelope while only 1 series is visible.
     rangeBtns[2]?.click();
     await raceEl.updateComplete;
     resolveStatsFetch({
@@ -2355,7 +2325,12 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     await raceEl.updateComplete;
     expect(raceEl.shadowRoot?.querySelector(".mc-tt-meta")?.textContent).toContain("28");
     expect(raceEl.shadowRoot?.querySelector(".mc-tt-meta")?.textContent).toContain("54");
-    raceEl.remove();
+  });
+
+  it("collapses equal rounded multi-room bounds and renders distinct SVG legend dash patterns for 8 rooms", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const t0 = nowMs - 3_600_000;
+    const t1 = nowMs - 1_800_000;
 
     // Minor #10: Multi-room tab live summary collapses equal rounded bounds (87.1 & 87.4 -> "87%", never "87–87%").
     const dupBoundsMeta = sampleMeta({
@@ -2383,12 +2358,10 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     const dupEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     Object.defineProperty(dupEl, "clientWidth", { value: 760, configurable: true });
     dupEl.setConfig({ scope: "house", default_metric: "hrv" });
-    dupEl.hass = {
-      language: "en",
-      callWS: vi.fn(async (msg: Record<string, unknown>) =>
+    dupEl.hass = makeMockHass({
+      callWS: async (msg) =>
         msg.type === "meltem_ventilation/climate_history_meta" ? dupBoundsMeta : {},
-      ) as unknown as HomeAssistant["callWS"],
-    };
+    });
     document.body.appendChild(dupEl);
     await vi.waitFor(() => {
       expect(dupEl.shadowRoot?.querySelector(".mc-single-live")?.textContent).toContain("87%");
@@ -2413,9 +2386,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     const legEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     Object.defineProperty(legEl, "clientWidth", { value: 760, configurable: true });
     legEl.setConfig({ scope: "house", default_metric: "temp" });
-    legEl.hass = {
-      language: "en",
-      callWS: vi.fn(async (msg: Record<string, unknown>) => {
+    legEl.hass = makeMockHass({
+      callWS: async (msg) => {
         if (msg.type === "meltem_ventilation/climate_history_meta") return eightRoomsMeta;
         const ids = (msg.entity_ids as string[]) ?? [];
         const out: Record<string, unknown[]> = {};
@@ -2426,8 +2398,8 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
           ];
         });
         return out;
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     document.body.appendChild(legEl);
     await vi.waitFor(() => {
       expect(legEl.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(8);
@@ -2442,6 +2414,5 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(dashes.slice(4, 8)).toEqual(["6 3", "3 3", "8 3 2 3", "2 3"]);
     expect(legBtns[0].getAttribute("aria-label")).toContain("Room 1");
     expect(legBtns[0].getAttribute("aria-label")).toContain("20.0");
-    legEl.remove();
   });
 });

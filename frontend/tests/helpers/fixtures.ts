@@ -1,0 +1,768 @@
+/**
+ * Typed WebSocket payload fixture builders shared across unit and browser tests.
+ *
+ * Every builder produces a fresh, schema-valid object matching
+ * `frontend/src/generated/ws_types.ts` so WS schema drift is caught at
+ * `tsc --noEmit` time rather than silently masked by untyped literals.
+ */
+
+import type {
+  ClimateHistoryMetaPayload,
+  ClimateMatrixPayload,
+  ClimateMatrixUnitPayload,
+  CrossVentilationPayload,
+  CrossVentilationUnitPayload,
+  FilterMaintenanceItemPayload,
+  FilterMaintenancePayload,
+  HouseOverviewPayload,
+  HouseUnitSummaryPayload,
+  RoomOverviewPayload,
+  SettingFieldPayload,
+  SystemHealthCumulativeCountersPayload,
+  SystemHealthGatewayPayload,
+  SystemHealthPayload,
+  SystemHealthUnitPayload,
+  UnitSettingsPayload,
+} from "../../src/generated/ws_types.ts";
+
+export const TEST_NOW_ISO = "2026-12-22T20:00:00Z";
+export const TEST_NOW_MS = Date.parse(TEST_NOW_ISO);
+
+export function makeRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): RoomOverviewPayload {
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "entry_1",
+    unit_key: "slave_2",
+    device_id: "dev_living",
+    name: "Living Room",
+    profile_label: "M-WRG-II (-FC)",
+    max_airflow: 100,
+    navigation_path: "room-slave-2",
+    available: true,
+    supply_level: 40,
+    extract_level: 40,
+    supply_measured: 40,
+    extract_measured: 40,
+    level_source: "target",
+    airflow_linked: true,
+    operation_mode: "manual",
+    preset_mode: "medium",
+    intensive_active: false,
+    frost_protection_active: false,
+    write_status: null,
+    write_status_detail: null,
+    write_status_at: null,
+    sensor_control_options: ["humidity_control", "co2_control", "automatic"],
+    preset_options: ["low", "medium", "high"],
+    supports_intensive: true,
+    supports_humidity: true,
+    supports_co2: true,
+    supports_voc: false,
+    supports_hrv: true,
+    extract_air_temperature: 21.5,
+    supply_air_temperature: 19.8,
+    outdoor_air_temperature: 6.2,
+    exhaust_temperature: 8.4,
+    humidity_extract_air: 52,
+    humidity_supply_air: 38,
+    absolute_humidity_extract_air: 9.8,
+    absolute_humidity_supply_air: 6.4,
+    dehumidification_possible: true,
+    co2_extract_air: 720,
+    voc_supply_air: null,
+    voc_extract_air: null,
+    heat_recovery_efficiency: 86.2,
+    heat_recovery_status: "ok",
+    heat_recovery_power_w: null,
+    heat_recovery_energy_kwh: null,
+    heat_loss_power_w: null,
+    heat_loss_energy_kwh: null,
+    days_until_filter_change: 95,
+    filter_change_due: false,
+    entities: {
+      supply_level: "fan.living_supply",
+      extract_level: "fan.living_extract",
+      link_airflow: "switch.living_link",
+      intensive: "switch.living_intensive",
+      preset_mode: "select.living_preset",
+      operation_mode: "select.living_mode",
+      extract_air_temperature: "sensor.living_room_temp",
+      supply_air_temperature: "sensor.living_supply_temp",
+      outdoor_air_temperature: "sensor.living_outdoor_temp",
+      humidity_extract_air: "sensor.living_rh",
+      dehumidification_possible: "binary_sensor.living_dehum",
+      co2_extract_air: "sensor.living_co2",
+      heat_recovery_efficiency: "sensor.living_hrv",
+      days_until_filter_change: "sensor.living_filter_days",
+    },
+    alerts: [],
+    ...overrides,
+  };
+}
+
+export function makeHrvRoomPayload(
+  overrides: Partial<RoomOverviewPayload> = {},
+): RoomOverviewPayload {
+  return makeRoomPayload({
+    extract_air_temperature: 21.8,
+    supply_air_temperature: 19.6,
+    outdoor_air_temperature: 4.5,
+    exhaust_temperature: 6.8,
+    humidity_extract_air: 54,
+    humidity_supply_air: 39,
+    absolute_humidity_extract_air: 10.3,
+    absolute_humidity_supply_air: 6.8,
+    co2_extract_air: 810,
+    heat_recovery_efficiency: 87.3,
+    days_until_filter_change: 90,
+    entities: {
+      connectivity: "binary_sensor.living_conn",
+      outdoor_air_temperature: "sensor.living_outdoor",
+      supply_air_temperature: "sensor.living_supply_temp",
+      extract_air_temperature: "sensor.living_extract_temp",
+      exhaust_temperature: "sensor.living_exhaust_temp",
+      supply_air_flow: "sensor.living_supply_flow",
+      extract_air_flow: "sensor.living_extract_flow",
+      supply_level: "fan.living_supply",
+      extract_level: "fan.living_extract",
+      heat_recovery_efficiency: "sensor.living_hrv",
+      dehumidification_possible: "binary_sensor.living_dehum",
+    },
+    ...overrides,
+  });
+}
+
+export function makeHouseUnit(
+  overrides: Partial<HouseUnitSummaryPayload> & { key: string; name: string },
+): HouseUnitSummaryPayload {
+  return {
+    device_id: `dev_${overrides.key}`,
+    max_airflow: 100,
+    available: true,
+    supply_air_flow: 35,
+    extract_air_flow: 35,
+    operation_mode: "manual",
+    operation_mode_entity_id: `select.${overrides.key}_operation_mode`,
+    default_sensor_mode: "automatic",
+    preset_mode: "medium",
+    preset_mode_entity_id: `select.${overrides.key}_preset_mode`,
+    intensive_active: false,
+    intensive_entity_id: `switch.${overrides.key}_intensive`,
+    filter_change_due: false,
+    days_until_filter_change: 90,
+    write_status: null,
+    write_status_detail: null,
+    navigation_path: `room-${overrides.key}`,
+    ...overrides,
+  };
+}
+
+export function makeHousePayload(
+  overrides: Partial<HouseOverviewPayload> = {},
+): HouseOverviewPayload {
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "entry_1",
+    gateway_device_id: "dev_gateway",
+    gateway_connected: true,
+    configured_unit_count: 3,
+    available_unit_count: 3,
+    pending_unit_count: 0,
+    write_issue_unit_count: 0,
+    max_common_airflow: 97,
+    total_supply_air_flow: 105,
+    total_extract_air_flow: 105,
+    total_airflow_balance: 0,
+    totals_complete: true,
+    unknown_units: [],
+    outdoor_air_temperature: 7.4,
+    outdoor_temperature_entity_id: "sensor.living_outdoor_temp",
+    heat_recovery_power_w: null,
+    heat_recovery_energy_kwh: null,
+    heat_loss_power_w: null,
+    heat_loss_energy_kwh: null,
+    active_cross_ventilation: {
+      active: false,
+      supply_units: [],
+      extract_units: [],
+      supply_flow: 0,
+      extract_flow: 0,
+    },
+    gateway_entities: {
+      gateway_connectivity: "binary_sensor.meltem_gw_conn",
+      gateway_supply_air_flow: "sensor.meltem_total_supply",
+      gateway_extract_air_flow: "sensor.meltem_total_extract",
+      gateway_airflow_delta: "sensor.meltem_total_delta",
+      gateway_heat_recovery_power: "sensor.meltem_hrv_w",
+      gateway_heat_recovery_energy: "sensor.meltem_hrv_kwh",
+      gateway_heat_loss_power: "sensor.meltem_loss_w",
+      gateway_heat_loss_energy: "sensor.meltem_loss_kwh",
+    },
+    alerts: [],
+    units: [
+      makeHouseUnit({ key: "slave_2", name: "Living" }),
+      makeHouseUnit({ key: "slave_3", name: "Bedroom" }),
+      makeHouseUnit({ key: "slave_4", name: "Bath" }),
+    ],
+    ...overrides,
+  };
+}
+
+export function makeCrossVentUnit(
+  overrides: Partial<CrossVentilationUnitPayload> & {
+    key: string;
+    name: string;
+    profile?: string;
+  },
+): CrossVentilationUnitPayload {
+  const { profile = "ii_fc", ...unitOverrides } = overrides;
+  const isPlain = profile.endsWith("_plain");
+  const isCo2 = profile.includes("_fc");
+  return {
+    device_id: `dev_${unitOverrides.key}`,
+    max_airflow: 100,
+    available: true,
+    frost_protection_active: false,
+    supply_air_flow: 35,
+    extract_air_flow: 35,
+    level_source: "measured",
+    operation_mode: "manual",
+    operation_mode_entity_id: isPlain ? null : `select.${unitOverrides.key}_operation_mode`,
+    default_sensor_mode: isPlain ? null : isCo2 ? "automatic" : "humidity_control",
+    write_status: null,
+    write_status_detail: null,
+    extract_air_temperature: 21.6,
+    humidity_extract_air: 52,
+    co2_extract_air: 780,
+    entities: {
+      supply_level: `number.${unitOverrides.key}_supply`,
+      extract_level: `number.${unitOverrides.key}_extract`,
+      frost_protection_active: `binary_sensor.${unitOverrides.key}_frost`,
+      connectivity: `binary_sensor.${unitOverrides.key}_conn`,
+    },
+    ...unitOverrides,
+  };
+}
+
+export function makeCrossVentPayload(
+  overrides: Partial<CrossVentilationPayload> = {},
+): CrossVentilationPayload {
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "entry_1",
+    gateway_device_id: "dev_gateway",
+    gateway_connected: true,
+    max_common_airflow: 97,
+    outdoor_air_temperature: 6.2,
+    active_cross_ventilation: {
+      active: false,
+      supply_units: [],
+      extract_units: [],
+      supply_flow: 0,
+      extract_flow: 0,
+    },
+    gateway_entities: {
+      gateway_connectivity: "binary_sensor.meltem_gateway_conn",
+    },
+    units: [
+      makeCrossVentUnit({ key: "slave_2", name: "Living Room", max_airflow: 100 }),
+      makeCrossVentUnit({ key: "slave_3", name: "Bedroom", max_airflow: 97, profile: "s_f" }),
+      makeCrossVentUnit({
+        key: "slave_4",
+        name: "Bath",
+        max_airflow: 97,
+        profile: "s_plain",
+        extract_air_temperature: null,
+        humidity_extract_air: null,
+        co2_extract_air: null,
+      }),
+    ],
+    ...overrides,
+  };
+}
+
+export function makeClimateHistoryMeta(
+  overrides: Partial<ClimateHistoryMetaPayload> = {},
+): ClimateHistoryMetaPayload {
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "e1",
+    scope: "room",
+    unit_key: "slave_2",
+    name: "Living room",
+    profile_label: "M-WRG-II (-FC)",
+    available: true,
+    operation_mode: "automatic",
+    humidity_starting_point: 60,
+    co2_starting_point: 800,
+    entities: {
+      supply_air_flow: "sensor.living_supply_flow",
+      extract_air_flow: "sensor.living_extract_flow",
+      airflow_balance: "sensor.living_balance",
+      extract_air_temperature: "sensor.living_extract_temp",
+      supply_air_temperature: "sensor.living_supply_temp",
+      outdoor_air_temperature: "sensor.living_outdoor_temp",
+      exhaust_temperature: "sensor.living_exhaust_temp",
+      co2_extract_air: "sensor.living_co2",
+      humidity_extract_air: "sensor.living_rh_extract",
+      humidity_supply_air: "sensor.living_rh_supply",
+      heat_recovery_efficiency: "sensor.living_hrv",
+    },
+    live: {
+      supply_air_flow: 40,
+      extract_air_flow: 35,
+      airflow_balance: 5,
+      extract_air_temperature: 21.6,
+      supply_air_temperature: 19.4,
+      outdoor_air_temperature: 4.2,
+      exhaust_temperature: 6.5,
+      co2_extract_air: 840,
+      humidity_extract_air: 55,
+      humidity_supply_air: 40,
+      heat_recovery_efficiency: 87.3,
+    },
+    available_units: [
+      { key: "slave_2", name: "Living room", available: true },
+      { key: "slave_3", name: "Bath", available: true },
+    ],
+    compare_units: [],
+    ...overrides,
+  };
+}
+
+export function makeClimateMatrixUnit(
+  overrides: Partial<ClimateMatrixUnitPayload> = {},
+): ClimateMatrixUnitPayload {
+  return {
+    key: "slave_2",
+    name: "Living room",
+    available: true,
+    operation_mode: "automatic",
+    intensive_active: false,
+    frost_protection_active: false,
+    supply_air_flow: 40,
+    extract_air_flow: 40,
+    extract_air_temperature: 21.6,
+    humidity_extract_air: 54,
+    absolute_humidity_extract_air: 10.2,
+    absolute_humidity_supply_air: 7.4,
+    dehumidification_possible: true,
+    co2_extract_air: 840,
+    voc_supply_air: null,
+    voc_extract_air: null,
+    heat_recovery_efficiency: 87.3,
+    heat_recovery_power_w: 204,
+    navigation_path: "room-slave-2",
+    entities: {
+      supply_air_flow: "sensor.living_supply_flow",
+      extract_air_flow: "sensor.living_extract_flow",
+      extract_air_temperature: "sensor.living_temp",
+      humidity_extract_air: "sensor.living_rh",
+      dehumidification_possible: "binary_sensor.living_dehum",
+      co2_extract_air: "sensor.living_co2",
+      heat_recovery_efficiency: "sensor.living_hrv",
+      heat_recovery_power: "sensor.living_hrv_power",
+      connectivity: "binary_sensor.living_conn",
+    },
+    ...overrides,
+  };
+}
+
+export function makeClimateMatrixPayload(
+  overrides: Partial<ClimateMatrixPayload> = {},
+): ClimateMatrixPayload {
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "e1",
+    outdoor_air_temperature: 4.5,
+    outdoor_temperature_entity_id: "sensor.living_outdoor_temp",
+    units: [
+      makeClimateMatrixUnit(),
+      makeClimateMatrixUnit({
+        key: "slave_3",
+        name: "Office",
+        operation_mode: "co2_control",
+        intensive_active: true,
+        supply_air_flow: 60,
+        extract_air_flow: 40,
+        extract_air_temperature: 22.8,
+        humidity_extract_air: 67,
+        absolute_humidity_extract_air: 13.5,
+        absolute_humidity_supply_air: 13.9,
+        dehumidification_possible: false,
+        co2_extract_air: 1340,
+        voc_supply_air: 560,
+        heat_recovery_efficiency: 86.0,
+        heat_recovery_power_w: null,
+        navigation_path: "room-slave-3",
+        entities: {
+          supply_air_flow: "sensor.office_supply_flow",
+          extract_air_temperature: "sensor.office_temp",
+          humidity_extract_air: "sensor.office_rh",
+          co2_extract_air: "sensor.office_co2",
+          voc_supply_air: "sensor.office_voc",
+          heat_recovery_efficiency: "sensor.office_hrv",
+        },
+      }),
+      makeClimateMatrixUnit({
+        key: "slave_4",
+        name: "Bath",
+        operation_mode: "manual",
+        supply_air_flow: 30,
+        extract_air_flow: 30,
+        extract_air_temperature: null,
+        humidity_extract_air: null,
+        absolute_humidity_extract_air: null,
+        absolute_humidity_supply_air: null,
+        dehumidification_possible: null,
+        co2_extract_air: null,
+        voc_supply_air: null,
+        heat_recovery_efficiency: null,
+        heat_recovery_power_w: null,
+        navigation_path: "room-slave-4",
+        entities: {
+          supply_air_flow: "sensor.bath_supply_flow",
+        },
+      }),
+    ],
+    ...overrides,
+  };
+}
+
+export function makeSettingField(
+  overrides: Partial<SettingFieldPayload> & { key: string },
+): SettingFieldPayload {
+  return {
+    entity_id: null,
+    enabled: true,
+    value: 50,
+    min_value: 0,
+    max_value: 100,
+    step: 10,
+    unit: "%",
+    write_status: null,
+    write_status_detail: null,
+    ...overrides,
+  };
+}
+
+export function makeUnitSettingsPayload(
+  overrides: Partial<UnitSettingsPayload> = {},
+): UnitSettingsPayload {
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "e1",
+    unit_key: "slave_2",
+    device_url: "/config/devices/device/dev_living",
+    name: "Living room",
+    profile_label: "M-WRG-II (-FC)",
+    max_airflow: 100,
+    available: true,
+    operation_mode: "automatic",
+    control_settings_available: true,
+    supports_humidity_control: true,
+    supports_co2_control: true,
+    humidity_extract_air: 65,
+    co2_extract_air: 920,
+    humidity_settings: [
+      makeSettingField({
+        key: "humidity_starting_point",
+        entity_id: "number.living_humidity_start",
+        value: 60,
+        min_value: 40,
+        max_value: 80,
+        step: 1,
+        write_status: "confirmed",
+      }),
+      makeSettingField({
+        key: "humidity_min_level",
+        entity_id: "number.living_humidity_min",
+        value: 20,
+        min_value: 0,
+        max_value: 100,
+        step: 10,
+      }),
+      makeSettingField({
+        key: "humidity_max_level",
+        entity_id: "number.living_humidity_max",
+        value: 50,
+        min_value: 10,
+        max_value: 100,
+        step: 10,
+        write_status: "pending",
+      }),
+    ],
+    co2_settings: [
+      makeSettingField({
+        key: "co2_starting_point",
+        entity_id: "number.living_co2_start",
+        value: 800,
+        min_value: 500,
+        max_value: 1200,
+        step: 1,
+        unit: "ppm",
+        write_status: "mismatch",
+        write_status_detail: "Readback 790",
+      }),
+      makeSettingField({
+        key: "co2_min_level",
+        entity_id: "number.living_co2_min",
+        value: 30,
+        min_value: 0,
+        max_value: 100,
+        step: 10,
+        write_status: "failed",
+        write_status_detail: "Timeout",
+      }),
+      makeSettingField({
+        key: "co2_max_level",
+        entity_id: "number.living_co2_max",
+        value: 80,
+        min_value: 10,
+        max_value: 100,
+        step: 10,
+      }),
+    ],
+    external_input_enabled: false,
+    external_input_settings: [
+      makeSettingField({
+        key: "external_input_level",
+        enabled: false,
+        value: null,
+        min_value: 10,
+        max_value: 100,
+        step: 10,
+      }),
+      makeSettingField({
+        key: "external_input_on_delay",
+        enabled: false,
+        value: null,
+        min_value: 0,
+        max_value: 240,
+        step: 1,
+        unit: "min",
+      }),
+      makeSettingField({
+        key: "external_input_run_on",
+        enabled: false,
+        value: null,
+        min_value: 0,
+        max_value: 240,
+        step: 1,
+        unit: "min",
+      }),
+    ],
+    entities: {},
+    ...overrides,
+  };
+}
+
+export function makeFilterMaintenanceItem(
+  overrides: Partial<FilterMaintenanceItemPayload> = {},
+): FilterMaintenanceItemPayload {
+  return {
+    name: "Living Room",
+    profile_label: "M-WRG-II (-FC)",
+    available: true,
+    filter_change_due: false,
+    days_until_filter_change: 142,
+    operating_hours: null,
+    fan_motor_hours: null,
+    filter_entity_id: "binary_sensor.living_filter_due",
+    days_entity_id: "sensor.living_filter_days",
+    operating_hours_entity_id: null,
+    fan_motor_hours_entity_id: null,
+    navigation_path: "room-slave-2",
+    ...overrides,
+  };
+}
+
+export function makeFilterMaintenancePayload(
+  overrides: Partial<FilterMaintenancePayload> = {},
+): FilterMaintenancePayload {
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "e1",
+    filters: [
+      makeFilterMaintenanceItem({
+        name: "Bathroom",
+        filter_change_due: true,
+        days_until_filter_change: 0,
+        operating_hours: 1240,
+        fan_motor_hours: 1180,
+        operating_hours_entity_id: "sensor.bath_op",
+        fan_motor_hours_entity_id: "sensor.bath_fan",
+        navigation_path: "room-slave-3",
+      }),
+      makeFilterMaintenanceItem({
+        name: "Living Room",
+        filter_change_due: false,
+        days_until_filter_change: 142,
+      }),
+    ],
+    ...overrides,
+  };
+}
+
+export function makeSystemHealthUnit(
+  overrides: Partial<SystemHealthUnitPayload> = {},
+): SystemHealthUnitPayload {
+  return {
+    key: "slave_2",
+    name: "Living Room",
+    profile_label: "M-WRG-II (-FC)",
+    slave: 2,
+    device_url: "/config/devices/device/dev_2",
+    navigation_path: "room-slave-2",
+    available: true,
+    connectivity: true,
+    data_health_stale: false,
+    last_successful_update: "2026-12-22T19:59:50Z",
+    last_room_error: null,
+    rf_signal_strength: null,
+    rf_last_seen_age_seconds: null,
+    rf_comm_status: null,
+    error_status: false,
+    device_fault: null,
+    value_error_status: null,
+    read_groups: [
+      {
+        group: "flow",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: "2026-12-22T19:59:50Z",
+        last_attempt: "2026-12-22T19:59:50Z",
+        last_error: null,
+      },
+    ],
+    recent_writes: [],
+    entities: {
+      connectivity: "binary_sensor.living_conn",
+      data_health: "binary_sensor.living_health",
+    },
+    ...overrides,
+  };
+}
+
+export function makeSystemHealthGateway(
+  overrides: Partial<SystemHealthGatewayPayload> = {},
+): SystemHealthGatewayPayload {
+  return {
+    connected: true,
+    connection_type: "serial",
+    configured_unit_count: 2,
+    available_unit_count: 2,
+    reported_device_count: 2,
+    mean_response_time_ms: 42.3,
+    request_success_rate: 99.4,
+    last_answer_iso: "2026-12-22T19:59:48Z",
+    consecutive_timeouts: 0,
+    backoff_seconds: null,
+    last_job_error: null,
+    uptime_days: null,
+    rf_load_current_hour: null,
+    rf_messages_current_hour: null,
+    device_url: "/config/devices/device/dev_gw",
+    entities: {
+      gateway_connectivity: "binary_sensor.gw_conn",
+      gateway_connected_devices: "sensor.gw_devices",
+      gateway_response_time: "sensor.gw_resp",
+      gateway_success_rate: "sensor.gw_rate",
+      gateway_last_answer: "sensor.gw_last",
+    },
+    ...overrides,
+  };
+}
+
+export function makeSystemHealthCumulative(
+  overrides: Partial<SystemHealthCumulativeCountersPayload> = {},
+): SystemHealthCumulativeCountersPayload {
+  return {
+    any_enabled: false,
+    period_started_at: null,
+    modbus_attempts_total: null,
+    modbus_failures_total: null,
+    link_recycles_total: null,
+    failed_read_groups_total: null,
+    write_issues_total: null,
+    reset_button_entity_id: null,
+    entities: {},
+    ...overrides,
+  };
+}
+
+export function makeSystemHealthPayload(
+  overrides: Partial<SystemHealthPayload> = {},
+): SystemHealthPayload {
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "e1",
+    gateway: makeSystemHealthGateway(),
+    units: [
+      makeSystemHealthUnit(),
+      makeSystemHealthUnit({
+        key: "slave_3",
+        name: "Bathroom",
+        profile_label: "M-WRG-S (-F)",
+        slave: 3,
+        device_url: "/config/devices/device/dev_3",
+        navigation_path: "room-slave-3",
+        data_health_stale: true,
+        last_room_error: "Read timeout on flow",
+        rf_signal_strength: -54,
+        rf_last_seen_age_seconds: 125,
+        device_fault: true,
+        read_groups: [
+          {
+            group: "flow",
+            stale: true,
+            consecutive_failures: 3,
+            last_successful_read: "2026-12-22T19:55:00Z",
+            last_attempt: "2026-12-22T19:59:55Z",
+            last_error: "Modbus timeout",
+          },
+          {
+            group: "hours",
+            stale: null,
+            consecutive_failures: 0,
+            last_successful_read: null,
+            last_attempt: null,
+            last_error: null,
+          },
+        ],
+        recent_writes: [
+          {
+            write_key: "airflow_levels",
+            status: "confirmed",
+            last_error: null,
+          },
+          {
+            write_key: "control_setting:humidity_starting_point",
+            status: "failed",
+            last_error: "Write refused",
+          },
+        ],
+      }),
+    ],
+    cumulative: makeSystemHealthCumulative(),
+    integration_url: "/config/integrations/integration/meltem_ventilation",
+    repairs_url: "/config/repairs",
+    ...overrides,
+  };
+}

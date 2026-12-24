@@ -17,145 +17,19 @@ import {
   unitHealthStatus,
   writeStatusBadge,
 } from "../src/cards/system_health/system-health-logic.ts";
-import type { SystemHealthPayload, SystemHealthUnitPayload } from "../src/generated/ws_types.ts";
+import type { SystemHealthPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import type { HomeAssistant } from "../src/types.ts";
+import {
+  makeSystemHealthPayload as makePayload,
+  makeSystemHealthCumulative,
+  makeSystemHealthGateway,
+  makeSystemHealthUnit as makeUnit,
+  TEST_NOW_ISO as NOW_ISO,
+  TEST_NOW_MS as NOW_MS,
+} from "./helpers/fixtures.ts";
+import { captureEvents, makeMockHass, makeSubHass, mockCallWS } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-system-health-card", MeltemSystemHealthCard);
-
-const NOW_ISO = "2026-12-22T20:00:00Z";
-const NOW_MS = Date.parse(NOW_ISO);
-
-function makeUnit(overrides: Partial<SystemHealthUnitPayload> = {}): SystemHealthUnitPayload {
-  return {
-    key: "slave_2",
-    name: "Living Room",
-    profile_label: "M-WRG-II (-FC)",
-    slave: 2,
-    device_url: "/config/devices/device/dev_2",
-    navigation_path: "room-slave-2",
-    available: true,
-    connectivity: true,
-    data_health_stale: false,
-    last_successful_update: "2026-12-22T19:59:50Z",
-    last_room_error: null,
-    rf_signal_strength: null,
-    rf_last_seen_age_seconds: null,
-    rf_comm_status: null,
-    error_status: false,
-    device_fault: null,
-    value_error_status: null,
-    read_groups: [
-      {
-        group: "flow",
-        stale: false,
-        consecutive_failures: 0,
-        last_successful_read: "2026-12-22T19:59:50Z",
-        last_attempt: "2026-12-22T19:59:50Z",
-        last_error: null,
-      },
-    ],
-    recent_writes: [],
-    entities: {
-      connectivity: "binary_sensor.living_conn",
-      data_health: "binary_sensor.living_health",
-    },
-    ...overrides,
-  };
-}
-
-function makePayload(overrides: Partial<SystemHealthPayload> = {}): SystemHealthPayload {
-  return {
-    found: true,
-    language: "en",
-    server_now_utc: NOW_ISO,
-    entry_id: "e1",
-    gateway: {
-      connected: true,
-      connection_type: "serial",
-      configured_unit_count: 2,
-      available_unit_count: 2,
-      reported_device_count: 2,
-      mean_response_time_ms: 42.3,
-      request_success_rate: 99.4,
-      last_answer_iso: "2026-12-22T19:59:48Z",
-      consecutive_timeouts: 0,
-      backoff_seconds: null,
-      last_job_error: null,
-      uptime_days: null,
-      rf_load_current_hour: null,
-      rf_messages_current_hour: null,
-      device_url: "/config/devices/device/dev_gw",
-      entities: {
-        gateway_connectivity: "binary_sensor.gw_conn",
-        gateway_connected_devices: "sensor.gw_devices",
-        gateway_response_time: "sensor.gw_resp",
-        gateway_success_rate: "sensor.gw_rate",
-        gateway_last_answer: "sensor.gw_last",
-      },
-    },
-    units: [
-      makeUnit(),
-      makeUnit({
-        key: "slave_3",
-        name: "Bathroom",
-        profile_label: "M-WRG-S (-F)",
-        slave: 3,
-        device_url: "/config/devices/device/dev_3",
-        navigation_path: "room-slave-3",
-        data_health_stale: true,
-        last_room_error: "Read timeout on flow",
-        rf_signal_strength: -54,
-        rf_last_seen_age_seconds: 125,
-        device_fault: true,
-        read_groups: [
-          {
-            group: "flow",
-            stale: true,
-            consecutive_failures: 3,
-            last_successful_read: "2026-12-22T19:55:00Z",
-            last_attempt: "2026-12-22T19:59:55Z",
-            last_error: "Modbus timeout",
-          },
-          {
-            group: "hours",
-            stale: null,
-            consecutive_failures: 0,
-            last_successful_read: null,
-            last_attempt: null,
-            last_error: null,
-          },
-        ],
-        recent_writes: [
-          {
-            write_key: "airflow_levels",
-            status: "confirmed",
-            last_error: null,
-          },
-          {
-            write_key: "control_setting:humidity_starting_point",
-            status: "failed",
-            last_error: "Write refused",
-          },
-        ],
-      }),
-    ],
-    cumulative: {
-      any_enabled: false,
-      period_started_at: null,
-      modbus_attempts_total: null,
-      modbus_failures_total: null,
-      link_recycles_total: null,
-      failed_read_groups_total: null,
-      write_issues_total: null,
-      reset_button_entity_id: null,
-      entities: {},
-    },
-    integration_url: "/config/integrations/integration/meltem_ventilation",
-    repairs_url: "/config/repairs",
-    ...overrides,
-  };
-}
 
 describe("system-health-logic pure helpers", () => {
   it("classifies overall health, success rates, unit health, and read-group partitions", () => {
@@ -417,16 +291,12 @@ describe("system-health-logic pure helpers", () => {
 
 describe("MeltemSystemHealthCard DOM & interactions", () => {
   afterEach(() => {
-    document.body.innerHTML = "";
     vi.useRealTimers();
   });
 
   it("renders skeleton, error + retry, and calm empty states", async () => {
-    expect(MeltemSystemHealthCard.getStubConfig().type).toBe("custom:meltem-system-health-card");
-    expect(MeltemSystemHealthCard.getConfigForm()).toBeDefined();
-
     let resolvePending!: (p: SystemHealthPayload) => void;
-    const pendingCall = vi.fn(
+    const pendingCall = mockCallWS(
       () =>
         new Promise<SystemHealthPayload>((res) => {
           resolvePending = res;
@@ -436,13 +306,8 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
     card.setConfig({ show_header: true, room_navigation_enabled: true });
     document.body.appendChild(card);
-    expect(card.getCardSize()).toBe(5);
-    expect(card.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
 
-    card.hass = {
-      language: "en",
-      callWS: pendingCall as unknown as HomeAssistant["callWS"],
-    };
+    card.hass = makeMockHass({ callWS: pendingCall });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state")).toBe(
       true,
@@ -467,13 +332,12 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     ) as MeltemSystemHealthCard;
     retryCard.setConfig({ show_header: false });
     document.body.appendChild(retryCard);
-    retryCard.hass = {
-      language: "en",
-      callWS: vi.fn(async () => {
+    retryCard.hass = makeMockHass({
+      callWS: async () => {
         if (fail) throw new Error("Gateway WS down");
         return makePayload();
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     await vi.waitFor(() => {
       expect(
         retryCard.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state"),
@@ -492,14 +356,12 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       );
     });
     expect(retryCard.hass).toBeDefined();
-    retryCard.remove();
   });
 
   it("renders gateway diagnostics, opt-in chips, expandable unit health, cumulative disclosure, and admin links", async () => {
     const payload = makePayload({
       language: "de",
-      gateway: {
-        ...makePayload().gateway!,
+      gateway: makeSystemHealthGateway({
         connection_type: "rtu_over_tcp",
         reported_device_count: 3,
         uptime_days: 12.4,
@@ -509,35 +371,30 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
         consecutive_timeouts: 2,
         last_job_error: "Timeout on slave 3",
         entities: {
-          ...makePayload().gateway!.entities,
+          ...makeSystemHealthGateway().entities,
           gateway_uptime: "sensor.gw_uptime",
           gateway_rf_load_current_hour: "sensor.gw_rf_load",
           gateway_rf_messages_current_hour: "sensor.gw_rf_msgs",
         },
-      },
+      }),
     });
 
     const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
     card.setConfig({ show_header: true, room_navigation_enabled: true });
     document.body.appendChild(card);
 
-    const moreInfos: string[] = [];
-    card.addEventListener("hass-more-info", (ev) => {
-      moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
-    });
-    const navEvents: number[] = [];
-    const onLoc = () => navEvents.push(1);
-    window.addEventListener("location-changed", onLoc);
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+    const nav = captureEvents(window, "location-changed");
 
-    card.hass = {
+    card.hass = makeMockHass({
       language: "de",
       states: {
         "binary_sensor.gw_conn": { state: "on" },
         "binary_sensor.living_conn": { state: "on" },
         "binary_sensor.living_health": { state: "off" },
       },
-      callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => payload,
+    });
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".sh-title")?.textContent?.trim()).toBe(
@@ -551,7 +408,11 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     (chips[0] as HTMLButtonElement).click();
     (chips[1] as HTMLButtonElement).click();
     (chips[2] as HTMLButtonElement).click();
-    expect(moreInfos).toEqual(["sensor.gw_rf_load", "sensor.gw_rf_msgs", "sensor.gw_uptime"]);
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual([
+      "sensor.gw_rf_load",
+      "sensor.gw_rf_msgs",
+      "sensor.gw_uptime",
+    ]);
     expect(card.shadowRoot?.querySelector(".mv-alert-row.sh-callout")?.textContent).toContain(
       "Timeout on slave 3",
     );
@@ -559,8 +420,8 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     // Clicking gateway connectivity pill and KPI opens more-info.
     card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-gateway-head-badges button")?.click();
     card.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-kpi-tile")?.click();
-    expect(moreInfos).toContain("binary_sensor.gw_conn");
-    expect(moreInfos).toContain("sensor.gw_devices");
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("binary_sensor.gw_conn");
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("sensor.gw_devices");
 
     // Expand both units to verify read groups, writes, writes_none, and detail actions.
     const unitSummaries = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary");
@@ -597,7 +458,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     footerLinks?.[0]?.click();
     footerLinks?.[1]?.click();
     footerLinks?.[2]?.click();
-    expect(navEvents.length).toBeGreaterThanOrEqual(5);
+    expect(nav.events.length).toBeGreaterThanOrEqual(5);
 
     unitSummaries?.[0]?.click();
     await card.updateComplete;
@@ -611,8 +472,8 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     );
     card.shadowRoot?.querySelector<HTMLAnchorElement>(".mv-disclosure-body a")?.click();
 
-    window.removeEventListener("location-changed", onLoc);
-    card.remove();
+    moreInfo.stop();
+    nav.stop();
   });
 
   it("displays enabled cumulative counters and confirms counter reset via button.press", async () => {
@@ -622,7 +483,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     });
 
     const payload = makePayload({
-      cumulative: {
+      cumulative: makeSystemHealthCumulative({
         any_enabled: true,
         period_started_at: "2026-12-20T10:00:00Z",
         modbus_attempts_total: 4520,
@@ -639,18 +500,14 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
           gateway_write_issues_total: "sensor.gw_write_issues",
           gateway_reset_diagnostics: "button.gw_reset",
         },
-      },
+      }),
     });
 
     const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
     card.setConfig({ show_header: true, default_expand_diagnostics: true });
     document.body.appendChild(card);
 
-    card.hass = {
-      language: "en",
-      callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
-      callService: callService as unknown as HomeAssistant["callService"],
-    };
+    card.hass = makeMockHass({ callWS: async () => payload, callService });
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelectorAll(".sh-cum-grid .mv-kpi-tile").length).toBe(5);
@@ -690,7 +547,6 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledTimes(2);
     });
-    card.remove();
   });
 
   it("handles offline gateway, 0 units, hidden admin links, and collapsible healthy read groups", async () => {
@@ -709,17 +565,15 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     card.setConfig({ show_header: true });
     document.body.appendChild(card);
 
-    card.hass = {
-      language: "en",
-      callWS: vi.fn(async () =>
+    card.hass = makeMockHass({
+      callWS: async () =>
         makePayload({
           units: [makeUnit({ read_groups: manyGroups })],
           integration_url: null,
           repairs_url: null,
-          gateway: { ...makePayload().gateway!, device_url: null },
+          gateway: makeSystemHealthGateway({ device_url: null }),
         }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
+    });
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".sh-unit-summary")).not.toBeNull();
@@ -747,15 +601,13 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     ) as MeltemSystemHealthCard;
     zeroUnitsCard.setConfig({ show_header: true });
     document.body.appendChild(zeroUnitsCard);
-    zeroUnitsCard.hass = {
-      language: "en",
-      callWS: vi.fn(async () =>
+    zeroUnitsCard.hass = makeMockHass({
+      callWS: async () =>
         makePayload({
           units: [],
           integration_url: null,
           repairs_url: null,
-          gateway: {
-            ...makePayload().gateway!,
+          gateway: makeSystemHealthGateway({
             connected: false,
             configured_unit_count: 0,
             available_unit_count: 0,
@@ -764,10 +616,9 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
             last_answer_iso: null,
             device_url: null,
             entities: {},
-          },
+          }),
         }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
+    });
     await vi.waitFor(() => {
       expect(zeroUnitsCard.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
     });
@@ -778,13 +629,11 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       true,
     );
     expect(zeroUnitsCard.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
-    zeroUnitsCard.remove();
   });
 
   it("handles fault drill-downs, retrying/unsupported groups, standalone more-info fallback, and reset guards", async () => {
     const payload = makePayload({
-      gateway: {
-        ...makePayload().gateway!,
+      gateway: makeSystemHealthGateway({
         connected: null,
         available_unit_count: 1,
         configured_unit_count: 2,
@@ -793,7 +642,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
         rf_load_current_hour: 0.25,
         rf_messages_current_hour: 10,
         entities: { gateway_connectivity: "binary_sensor.gw_conn" },
-      },
+      }),
       units: [
         makeUnit({
           key: "slave_2",
@@ -844,15 +693,8 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     card.setConfig(undefined as unknown as Record<string, unknown>);
     document.body.appendChild(card);
 
-    const moreInfos: string[] = [];
-    card.addEventListener("hass-more-info", (ev) => {
-      moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
-    });
-
-    card.hass = {
-      language: "en",
-      callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
-    };
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+    card.hass = makeMockHass({ callWS: async () => payload });
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
@@ -883,7 +725,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     );
     expect(unitChipBtns.length).toBe(9);
     for (const btn of unitChipBtns) btn.click();
-    expect(moreInfos).toEqual(
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual(
       expect.arrayContaining([
         "binary_sensor.living_error",
         "binary_sensor.living_dev_fault",
@@ -909,8 +751,8 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     );
     expect(openDetailsBtn?.textContent).toContain("Open details");
     openDetailsBtn?.click();
-    expect(moreInfos[moreInfos.length - 1]).toBe("binary_sensor.living_conn");
-    card.remove();
+    expect(moreInfo.events.at(-1)?.entityId).toBe("binary_sensor.living_conn");
+    moreInfo.stop();
   });
 
   it("supports Escape/focus on reset confirm, double-click guard, _watchKey + post-load error, and 10s timer + visibilitychange", async () => {
@@ -926,7 +768,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
           resolveReset = res;
         }),
     );
-    const callWS = vi.fn(async () => {
+    const callWS = mockCallWS(async () => {
       wsCalls += 1;
       if (shouldFailWs) throw new Error("Refresh timeout");
       return makePayload({
@@ -940,17 +782,11 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
             },
           }),
         ],
-        cumulative: {
+        cumulative: makeSystemHealthCumulative({
           any_enabled: true,
-          period_started_at: null,
-          modbus_attempts_total: null,
-          modbus_failures_total: null,
-          link_recycles_total: null,
-          failed_read_groups_total: null,
-          write_issues_total: null,
           reset_button_entity_id: "button.gw_reset",
           entities: { gateway_reset_diagnostics: "button.gw_reset" },
-        },
+        }),
       });
     });
 
@@ -958,12 +794,11 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     card.setConfig({ show_header: true, default_expand_diagnostics: true });
     document.body.appendChild(card);
 
-    card.hass = {
-      language: "en",
+    card.hass = makeMockHass({
       states: { "binary_sensor.living_error": { state: "off" } },
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-      callService: callService as unknown as HomeAssistant["callService"],
-    };
+      callWS,
+      callService,
+    });
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".sh-reset-trigger")).not.toBeNull();
@@ -1050,32 +885,17 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
   });
 
   it("handles subscribeMessage push updates and waiting status pill", async () => {
-    const pushCallbacks: Array<(msg: SystemHealthPayload) => void> = [];
-    const unsub = vi.fn();
-    const subscribeMessage = vi.fn(async (cb: (msg: SystemHealthPayload) => void) => {
-      pushCallbacks.push(cb);
-      cb(
-        makePayload({
-          gateway: { ...makePayload().gateway!, connected: null },
-          units: [makeUnit()],
-        }),
-      );
-      return unsub;
-    });
+    const { hass, push, unsubscribe } = makeSubHass(
+      makePayload({
+        gateway: makeSystemHealthGateway({ connected: null }),
+        units: [makeUnit()],
+      }),
+    );
 
     const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
     card.setConfig({ show_header: true });
     document.body.appendChild(card);
-
-    card.hass = {
-      language: "en",
-      callWS: vi.fn(async () => makePayload()) as unknown as HomeAssistant["callWS"],
-      connection: {
-        subscribeMessage: subscribeMessage as unknown as NonNullable<
-          HomeAssistant["connection"]
-        >["subscribeMessage"],
-      },
-    };
+    card.hass = hass;
 
     await vi.waitFor(() => {
       expect(
@@ -1084,9 +904,9 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     });
     expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-blue")).toBe(true);
 
-    pushCallbacks[0]?.(
+    push(
       makePayload({
-        gateway: { ...makePayload().gateway!, connected: false },
+        gateway: makeSystemHealthGateway({ connected: false }),
         units: [makeUnit({ connectivity: false, available: false })],
       }),
     );
@@ -1095,7 +915,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     });
 
     card.remove();
-    expect(unsub).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
   it("hides disabled cumulative disclosure for non-admins, keeps read-only counters, preserves setConfig toggle, handles >4 mixed groups & dual badges, and guards reset lifecycle", async () => {
@@ -1105,27 +925,15 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     ) as MeltemSystemHealthCard;
     nonAdminHidden.setConfig({ show_header: true });
     document.body.appendChild(nonAdminHidden);
-    nonAdminHidden.hass = {
-      language: "en",
-      callWS: vi.fn(async () =>
+    nonAdminHidden.hass = makeMockHass({
+      callWS: async () =>
         makePayload({
           integration_url: null,
           repairs_url: null,
-          gateway: { ...makePayload().gateway!, device_url: null },
-          cumulative: {
-            any_enabled: false,
-            period_started_at: null,
-            modbus_attempts_total: null,
-            modbus_failures_total: null,
-            link_recycles_total: null,
-            failed_read_groups_total: null,
-            write_issues_total: null,
-            reset_button_entity_id: null,
-            entities: {},
-          },
+          gateway: makeSystemHealthGateway({ device_url: null }),
+          cumulative: makeSystemHealthCumulative(),
         }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
+    });
     await vi.waitFor(() => {
       expect(nonAdminHidden.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
     });
@@ -1166,13 +974,12 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     ) as MeltemSystemHealthCard;
     nonAdminCounters.setConfig({ show_header: true, default_expand_diagnostics: false });
     document.body.appendChild(nonAdminCounters);
-    nonAdminCounters.hass = {
-      language: "en",
-      callWS: vi.fn(async () =>
+    nonAdminCounters.hass = makeMockHass({
+      callWS: async () =>
         makePayload({
           integration_url: null,
           repairs_url: null,
-          gateway: { ...makePayload().gateway!, device_url: null },
+          gateway: makeSystemHealthGateway({ device_url: null }),
           units: [
             makeUnit({
               key: "slave_2",
@@ -1194,7 +1001,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
               connectivity: null,
             }),
           ],
-          cumulative: {
+          cumulative: makeSystemHealthCumulative({
             any_enabled: true,
             period_started_at: "2026-12-01T00:00:00Z",
             modbus_attempts_total: 1200,
@@ -1202,12 +1009,9 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
             link_recycles_total: 1,
             failed_read_groups_total: 2,
             write_issues_total: 0,
-            reset_button_entity_id: null,
-            entities: {},
-          },
+          }),
         }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
+    });
     await vi.waitFor(() => {
       expect(nonAdminCounters.shadowRoot?.querySelectorAll(".sh-unit-summary")).toHaveLength(3);
     });
@@ -1248,13 +1052,8 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     nonAdminCounters.remove();
 
     // Minor #7: _confirmReset clears when reset_button_entity_id disappears, German error fallback, and disconnect guard.
-    const toasts: string[] = [];
-    const onToast = (ev: Event) => {
-      toasts.push((ev as CustomEvent<{ message: string }>).detail.message);
-    };
-    window.addEventListener("hass-notification", onToast);
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
 
-    let pushHealth!: (p: SystemHealthPayload) => void;
     let rejectPendingReset!: (err: unknown) => void;
     let resetAttempt = 0;
     const callService = vi.fn(() => {
@@ -1275,9 +1074,8 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
 
     const withResetPayload = makePayload({
       language: "de",
-      cumulative: {
+      cumulative: makeSystemHealthCumulative({
         any_enabled: true,
-        period_started_at: null,
         modbus_attempts_total: 10,
         modbus_failures_total: 0,
         link_recycles_total: 0,
@@ -1285,20 +1083,10 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
         write_issues_total: 0,
         reset_button_entity_id: "button.gw_reset",
         entities: { gateway_reset_diagnostics: "button.gw_reset" },
-      },
+      }),
     });
-    resetCard.hass = {
-      language: "de",
-      callWS: vi.fn(async () => withResetPayload) as unknown as HomeAssistant["callWS"],
-      callService: callService as unknown as HomeAssistant["callService"],
-      connection: {
-        subscribeMessage: vi.fn(async (cb: (p: SystemHealthPayload) => void) => {
-          pushHealth = cb;
-          cb(withResetPayload);
-          return () => {};
-        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
-      },
-    };
+    const { hass: resetHass, push: pushHealth } = makeSubHass(withResetPayload, { callService });
+    resetCard.hass = resetHass;
 
     try {
       await vi.waitFor(() => {
@@ -1323,20 +1111,19 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       await resetCard.updateComplete;
       resetCard.shadowRoot?.querySelector<HTMLButtonElement>(".sh-confirm-submit")?.click();
       await vi.waitFor(() => {
-        expect(toasts).toContain("Unbekannter Fehler");
+        expect(toasts.events.map((e) => e.message)).toContain("Unbekannter Fehler");
       });
 
       // Disconnect mid-flight reset -> late rejection suppressed and _resetting cleared.
-      toasts.length = 0;
+      toasts.events.length = 0;
       resetCard.shadowRoot?.querySelector<HTMLButtonElement>(".sh-confirm-submit")?.click();
       await resetCard.updateComplete;
       resetCard.remove();
       rejectPendingReset(new Error("late failure"));
       await Promise.resolve();
-      expect(toasts).toEqual([]);
+      expect(toasts.events).toEqual([]);
     } finally {
-      window.removeEventListener("hass-notification", onToast);
-      resetCard.remove();
+      toasts.stop();
     }
   });
 
@@ -1345,22 +1132,12 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     card.setConfig({ show_header: true });
     document.body.appendChild(card);
 
-    let push!: (p: SystemHealthPayload) => void;
     const healthyPayload = makePayload({
-      gateway: { ...makePayload().gateway!, last_job_error: null },
+      gateway: makeSystemHealthGateway({ last_job_error: null }),
       units: [makeUnit({ key: "slave_2", name: "Living", last_room_error: null })],
     });
-    card.hass = {
-      language: "en",
-      callWS: vi.fn(async () => healthyPayload) as unknown as HomeAssistant["callWS"],
-      connection: {
-        subscribeMessage: vi.fn(async (cb: (p: SystemHealthPayload) => void) => {
-          push = cb;
-          cb(healthyPayload);
-          return () => {};
-        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
-      },
-    };
+    const { hass, push } = makeSubHass(healthyPayload);
+    card.hass = hass;
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".sh-unit-summary")).not.toBeNull();
@@ -1392,7 +1169,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
 
     push(
       makePayload({
-        gateway: { ...makePayload().gateway!, last_job_error: "Modbus timeout" },
+        gateway: makeSystemHealthGateway({ last_job_error: "Modbus timeout" }),
         units: [makeUnit({ key: "slave_2", name: "Living", last_room_error: "CRC error" })],
       }),
     );
@@ -1401,7 +1178,5 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     expect(gwCalloutLive?.querySelector(".sh-callout")?.textContent).toContain("Modbus timeout");
     expect(unitCalloutLive?.classList.contains("is-empty")).toBe(false);
     expect(unitCalloutLive?.querySelector(".sh-callout")?.textContent).toContain("CRC error");
-
-    card.remove();
   });
 });

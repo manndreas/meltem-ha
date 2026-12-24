@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemHeatRecoveryCard } from "../src/cards/hrv/hrv-card.ts";
@@ -19,109 +19,11 @@ import {
 } from "../src/cards/hrv/hrv-logic.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../src/generated/i18n/hrv.ts";
-import type { RoomOverviewPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import type { HomeAssistant } from "../src/types.ts";
+import { makeHrvRoomPayload } from "./helpers/fixtures.ts";
+import { captureEvents, makeMockHass, makeSubHass, mockCallWS } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-hrv-card", MeltemHeatRecoveryCard);
-
-function makeHrvRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): RoomOverviewPayload {
-  return {
-    found: true,
-    language: "en",
-    server_now_utc: "2026-12-22T20:00:00Z",
-    entry_id: "entry_1",
-    unit_key: "slave_2",
-    device_id: "dev_living",
-    name: "Living Room",
-    profile_label: "M-WRG-II (-FC)",
-    max_airflow: 100,
-    navigation_path: "room-slave-2",
-    available: true,
-    supply_level: 40,
-    extract_level: 40,
-    supply_measured: 40,
-    extract_measured: 40,
-    level_source: "target",
-    airflow_linked: true,
-    operation_mode: "manual",
-    preset_mode: "medium",
-    intensive_active: false,
-    frost_protection_active: false,
-    write_status: null,
-    write_status_detail: null,
-    write_status_at: null,
-    sensor_control_options: ["humidity_control", "co2_control", "automatic"],
-    preset_options: ["low", "medium", "high"],
-    supports_intensive: true,
-    supports_humidity: true,
-    supports_co2: true,
-    supports_voc: false,
-    supports_hrv: true,
-    extract_air_temperature: 21.8,
-    supply_air_temperature: 19.6,
-    outdoor_air_temperature: 4.5,
-    exhaust_temperature: 6.8,
-    humidity_extract_air: 54,
-    humidity_supply_air: 39,
-    absolute_humidity_extract_air: 10.3,
-    absolute_humidity_supply_air: 6.8,
-    dehumidification_possible: true,
-    co2_extract_air: 810,
-    voc_supply_air: null,
-    voc_extract_air: null,
-    heat_recovery_efficiency: 87.3,
-    heat_recovery_status: "ok",
-    heat_recovery_power_w: null,
-    heat_recovery_energy_kwh: null,
-    heat_loss_power_w: null,
-    heat_loss_energy_kwh: null,
-    days_until_filter_change: 90,
-    filter_change_due: false,
-    entities: {
-      connectivity: "binary_sensor.living_conn",
-      outdoor_air_temperature: "sensor.living_outdoor",
-      supply_air_temperature: "sensor.living_supply_temp",
-      extract_air_temperature: "sensor.living_extract_temp",
-      exhaust_temperature: "sensor.living_exhaust_temp",
-      supply_air_flow: "sensor.living_supply_flow",
-      extract_air_flow: "sensor.living_extract_flow",
-      supply_level: "fan.living_supply",
-      extract_level: "fan.living_extract",
-      heat_recovery_efficiency: "sensor.living_hrv",
-      dehumidification_possible: "binary_sensor.living_dehum",
-    },
-    alerts: [],
-    ...overrides,
-  };
-}
-
-function makeSubHass(payload: RoomOverviewPayload): {
-  hass: HomeAssistant;
-  push: (next: RoomOverviewPayload) => void;
-} {
-  let latest = payload;
-  let pushCb: ((p: unknown) => void) | null = null;
-  const hass: HomeAssistant = {
-    language: payload.language,
-    states: {},
-    connection: {
-      subscribeMessage: vi.fn(async (cb) => {
-        pushCb = cb as (p: unknown) => void;
-        pushCb(latest);
-        return () => {};
-      }),
-    },
-    callWS: vi.fn(async () => latest) as unknown as HomeAssistant["callWS"],
-  };
-  return {
-    hass,
-    push: (next) => {
-      latest = next;
-      pushCb?.(next);
-    },
-  };
-}
 
 describe("hrv-logic pure helpers", () => {
   it("classifies flow modes, target-pending fallback, quantized animation durations, and style-guide card tones", () => {
@@ -322,16 +224,8 @@ describe("hrv-logic pure helpers", () => {
 });
 
 describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
   it("handles error/retry, unit not found, plain-profile unsupported, and setConfig normalization", async () => {
     const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
-    expect(MeltemHeatRecoveryCard.getStubConfig().type).toBe("custom:meltem-heat-recovery-card");
-    expect(MeltemHeatRecoveryCard.getConfigForm()).toBeDefined();
-    expect(card.getCardSize()).toBe(4);
-    expect(card.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
 
     // HRV-13: Guard nullish config and normalize numeric unit refs to strings.
     card.setConfig(undefined);
@@ -339,19 +233,17 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     document.body.appendChild(card);
 
     let step = 0;
-    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
-      step += 1;
-      if (step === 1) {
-        expect(msg.unit).toBe("2");
-        throw new Error("timeout");
-      }
-      if (step === 2) return makeHrvRoomPayload({ found: false });
-      return makeHrvRoomPayload({ supports_hrv: false });
+    card.hass = makeMockHass({
+      callWS: async (msg) => {
+        step += 1;
+        if (step === 1) {
+          expect(msg.unit).toBe("2");
+          throw new Error("timeout");
+        }
+        if (step === 2) return makeHrvRoomPayload({ found: false });
+        return makeHrvRoomPayload({ supports_hrv: false });
+      },
     });
-    card.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
@@ -435,10 +327,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     ).not.toBeNull();
 
     // Click Outdoor node, Core HRV badge, ΔT tile, and full Dehumidification tile -> hass-more-info
-    const seen: string[] = [];
-    card.addEventListener("hass-more-info", (ev) => {
-      seen.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
-    });
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     (card.shadowRoot?.querySelector(".mv-hrv-node-outdoor") as HTMLButtonElement | null)?.click();
     (card.shadowRoot?.querySelector(".mv-hrv-core-btn") as HTMLButtonElement | null)?.click();
     (
@@ -447,7 +336,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       ) as HTMLButtonElement | null
     )?.click();
     dehumBtn?.click();
-    expect(seen).toEqual([
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.living_outdoor",
       "sensor.living_hrv",
       "sensor.living_supply_temp",
@@ -508,14 +397,18 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.textContent).toContain("Nicht möglich");
 
     // Clicking loss KPI opens sensor.living_loss_kwh (NOT unknown sensor.living_loss_w).
-    seen.length = 0;
+    moreInfo.events.length = 0;
     const kpiButtons = Array.from(
       card.shadowRoot?.querySelectorAll(".mv-hrv-kpis button.mv-kpi-tile") ?? [],
     ) as HTMLButtonElement[];
     for (const btn of kpiButtons) {
       btn.click();
     }
-    expect(seen).toEqual(["sensor.living_hrv_w", "sensor.living_loss_kwh"]);
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual([
+      "sensor.living_hrv_w",
+      "sensor.living_loss_kwh",
+    ]);
+    moreInfo.stop();
 
     // Power-only recovery + power+energy loss + unknown dehumidification + unbalanced mode
     push(
@@ -573,20 +466,19 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     card.setConfig({ unit: "slave_2", show_header: true });
 
     let callCount = 0;
-    const callWS = vi.fn(async () => {
+    const callWS = mockCallWS(async () => {
       callCount += 1;
       if (callCount === 1) return makeHrvRoomPayload({ heat_recovery_efficiency: 82 });
       if (callCount === 2) throw new Error("temporary ws failure");
       return makeHrvRoomPayload({ heat_recovery_efficiency: 91 });
     });
 
-    card.hass = {
-      language: "en",
+    card.hass = makeMockHass({
       states: {
         "sensor.living_hrv": { state: "82", last_updated: "2026-12-22T20:00:00Z" },
       },
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+      callWS,
+    });
     document.body.appendChild(card);
 
     await vi.waitFor(() => {
@@ -594,13 +486,12 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     });
 
     // Trigger _watchKey change -> fallback refresh fails -> inline post-load error banner appears while keeping telemetry.
-    card.hass = {
-      language: "en",
+    card.hass = makeMockHass({
       states: {
         "sensor.living_hrv": { state: "88", last_updated: "2026-12-22T20:01:00Z" },
       },
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+      callWS,
+    });
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
@@ -743,27 +634,19 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-hrv-sub-sep")).not.toBeNull();
 
     // Room pill navigates via location-changed when room_navigation_enabled=true.
-    let navigated = false;
-    const onLoc = () => {
-      navigated = true;
-    };
-    window.addEventListener("location-changed", onLoc);
+    const nav = captureEvents(window, "location-changed");
     const navBtn = card.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-hrv-unit-pill");
     expect(navBtn).not.toBeNull();
     navBtn?.click();
-    window.removeEventListener("location-changed", onLoc);
-    expect(navigated).toBe(true);
+    nav.stop();
+    expect(nav.events).toHaveLength(1);
 
     // Chart-sync icon button dispatches CLIMATE_CHART_SELECT_UNIT_EVENT with unitKey.
-    let syncedUnit = "";
-    const onSync = (ev: Event) => {
-      syncedUnit = (ev as CustomEvent<{ unitKey: string }>).detail.unitKey;
-    };
-    window.addEventListener(CLIMATE_CHART_SELECT_UNIT_EVENT, onSync);
+    const chartSync = captureEvents<{ unitKey: string }>(window, CLIMATE_CHART_SELECT_UNIT_EVENT);
     const chartBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-hrv-chart-btn");
     expect(chartBtn).not.toBeNull();
     chartBtn?.click();
-    window.removeEventListener(CLIMATE_CHART_SELECT_UNIT_EVENT, onSync);
-    expect(syncedUnit).toBe("slave_2");
+    chartSync.stop();
+    expect(chartSync.events).toEqual([{ unitKey: "slave_2", scroll: true }]);
   });
 });

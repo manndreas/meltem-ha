@@ -5,6 +5,7 @@ import { CardWidthController, type CardWidthHost } from "../src/controllers/card
 import { IntervalController } from "../src/controllers/interval.ts";
 import { WidgetDataController } from "../src/controllers/widget_data.ts";
 import type { HomeAssistant } from "../src/types.ts";
+import { makeMockHass, mockCallWS } from "./helpers/hass.ts";
 
 class TestHost implements ReactiveControllerHost {
   controllers: ReactiveController[] = [];
@@ -172,15 +173,15 @@ describe("WidgetDataController", () => {
       onData: (d) => received.push(d),
     });
 
-    const hass: HomeAssistant = {
+    const hass = makeMockHass({
       connection: {
         subscribeMessage: vi.fn(async (cb) => {
           pushHold.cb = cb as (payload: unknown) => void;
           return unsub;
         }),
       },
-      callWS: vi.fn(async () => ({ supply: 80 })) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => ({ supply: 80 }),
+    });
 
     ctrl.setHass(hass);
     await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
@@ -203,7 +204,7 @@ describe("WidgetDataController", () => {
     // Late-resolving subscribe after disconnect tears down stale subscription immediately.
     let resolveLate!: (fn: () => void) => void;
     const lateUnsub = vi.fn();
-    const slowHass: HomeAssistant = {
+    const slowHass = makeMockHass({
       connection: {
         subscribeMessage: vi.fn(
           () =>
@@ -212,8 +213,7 @@ describe("WidgetDataController", () => {
             }),
         ),
       },
-      callWS: vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"],
-    };
+    });
     params = { language: "en" };
     ctrl.setHass(slowHass);
     host.disconnect();
@@ -235,14 +235,12 @@ describe("WidgetDataController", () => {
 
     // Sync while fallback callWS is in-flight is deduplicated.
     let resolveInflight!: (v: unknown) => void;
-    const inflightHass: HomeAssistant = {
-      callWS: vi.fn(
-        () =>
-          new Promise((resolve) => {
-            resolveInflight = resolve;
-          }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
+    const inflightHass = makeMockHass({
+      callWS: () =>
+        new Promise((resolve) => {
+          resolveInflight = resolve;
+        }),
+    });
     params = { k: 5 };
     ctrl.setHass(inflightHass);
     expect(ctrl.sync(false)).toBe(false);
@@ -254,21 +252,22 @@ describe("WidgetDataController", () => {
     const host = new TestHost();
     let failNext = true;
     let lang = "en";
-    const hass: HomeAssistant = {
+    const hassCallWS = mockCallWS(async () => {
+      if (failNext) throw { message: "Gateway busy" };
+      return {
+        found: true,
+        server_now_utc: "2026-12-22T20:00:00Z",
+        supply: 35,
+      };
+    });
+    const hass = makeMockHass({
       connection: {
         subscribeMessage: vi.fn(async () => {
           throw new Error("no sub");
         }),
       },
-      callWS: vi.fn(async () => {
-        if (failNext) throw { message: "Gateway busy" };
-        return {
-          found: true,
-          server_now_utc: "2026-12-22T20:00:00Z",
-          supply: 35,
-        };
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: hassCallWS,
+    });
 
     let watch = "a";
     const onData = vi.fn();
@@ -338,7 +337,7 @@ describe("WidgetDataController", () => {
     host.connect();
 
     // Live subscribed hass ignores watch-key fallback polling and surfaces manual refresh errors.
-    const liveHass: HomeAssistant = {
+    const liveHass = makeMockHass({
       connection: {
         subscribeMessage: vi.fn(async (cb) => {
           (cb as (p: unknown) => void)({ found: true, server_now_utc: "bad-date", supply: 42 });
@@ -346,10 +345,10 @@ describe("WidgetDataController", () => {
           return () => {};
         }),
       },
-      callWS: vi.fn(async () => {
+      callWS: async () => {
         throw new Error("live refresh fail");
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     ctrl.setHass(liveHass);
     await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
     ctrl.setHass(liveHass);
@@ -365,9 +364,7 @@ describe("WidgetDataController", () => {
       getParams: () => ({}),
       getWatchKey: () => watch,
     });
-    const simpleHass: HomeAssistant = {
-      callWS: vi.fn(async () => "ok") as unknown as HomeAssistant["callWS"],
-    };
+    const simpleHass = makeMockHass({ callWS: async () => "ok" });
     simpleCtrl.setHass(simpleHass);
     await vi.waitFor(() => expect(simpleCtrl.data).toBe("ok"));
     simpleCtrl.setHass(simpleHass);
@@ -442,7 +439,8 @@ describe("WidgetDataController", () => {
   it("avoids JSON.stringify churn on unchanged primitive params, triggers single update per push, and localizes fallback errors", async () => {
     const host = new TestHost();
     const pushHold: { cb: ((payload: unknown) => void) | null } = { cb: null };
-    const hass: HomeAssistant = {
+    const hass = makeMockHass({
+      language: undefined,
       locale: { language: "de-DE" },
       connection: {
         subscribeMessage: vi.fn(async (cb) => {
@@ -450,8 +448,8 @@ describe("WidgetDataController", () => {
           return () => {};
         }),
       },
-      callWS: vi.fn(async () => ({ ok: true })) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => ({ ok: true }),
+    });
 
     let params: Record<string, unknown> = { unit: "slave_2", language: "de" };
     const ctrl = new WidgetDataController<{ ok: boolean }>(host, {
@@ -490,12 +488,13 @@ describe("WidgetDataController", () => {
 
     // Localized German fallback error when error payload is empty.
     const errHost = new TestHost();
-    const errHass: HomeAssistant = {
+    const errHass = makeMockHass({
+      language: undefined,
       locale: { language: "de" },
-      callWS: vi.fn(async () => {
+      callWS: async () => {
         throw null;
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     const errCtrl = new WidgetDataController<{ ok: boolean }>(errHost, {
       subscribeType: "meltem_ventilation/subscribe_room_overview",
       fallbackType: "meltem_ventilation/room_overview",

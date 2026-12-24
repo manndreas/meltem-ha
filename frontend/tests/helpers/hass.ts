@@ -1,0 +1,189 @@
+/**
+ * Typed Home Assistant mocks, WebSocket subscription helpers, event capture,
+ * and Lit update settling utilities shared across frontend unit & browser tests.
+ */
+
+import { type Mock, vi } from "vitest";
+
+import type { HassConnection, HomeAssistant } from "../../src/types.ts";
+
+export type MockCallWS = HomeAssistant["callWS"] & Mock;
+export type MockCallService = NonNullable<HomeAssistant["callService"]> & Mock;
+
+/** Create a Vitest mock assignable to `HomeAssistant["callWS"]` without unsafe casts. */
+export function mockCallWS(
+  impl: (msg: Record<string, unknown>) => unknown = async () => ({}),
+): MockCallWS {
+  const fn = vi.fn((msg: Record<string, unknown>) => {
+    try {
+      const res = impl(msg);
+      return res instanceof Promise ? res : Promise.resolve(res);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  });
+  return fn as unknown as MockCallWS;
+}
+
+/** Create a Vitest mock assignable to `HomeAssistant["callService"]`. */
+export function mockCallService(
+  impl: (
+    domain: string,
+    service: string,
+    serviceData?: Record<string, unknown>,
+    target?: Record<string, unknown>,
+  ) => unknown = async () => ({}),
+): MockCallService {
+  const fn = vi.fn(
+    (
+      domain: string,
+      service: string,
+      serviceData?: Record<string, unknown>,
+      target?: Record<string, unknown>,
+    ) => {
+      try {
+        const res = impl(domain, service, serviceData, target);
+        return res instanceof Promise ? res : Promise.resolve(res);
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    },
+  );
+  return fn as unknown as MockCallService;
+}
+
+export interface MockHassOptions extends Omit<Partial<HomeAssistant>, "callWS" | "callService"> {
+  callWS?: ((msg: Record<string, unknown>) => unknown) | MockCallWS;
+  callService?:
+    | ((
+        domain: string,
+        service: string,
+        serviceData?: Record<string, unknown>,
+        target?: Record<string, unknown>,
+      ) => unknown)
+    | MockCallService;
+}
+
+/** Build a strongly typed `HomeAssistant` stub with optional WS/service overrides. */
+export function makeMockHass(options: MockHassOptions = {}): HomeAssistant {
+  const { callWS: wsOpt, callService: svcOpt, ...rest } = options;
+  const callWS = wsOpt && "mock" in wsOpt ? wsOpt : mockCallWS(wsOpt ?? (async () => ({})));
+  const callService =
+    svcOpt === undefined ? undefined : "mock" in svcOpt ? svcOpt : mockCallService(svcOpt);
+  return {
+    language: "en",
+    states: {},
+    ...rest,
+    callWS,
+    ...(callService ? { callService } : {}),
+  };
+}
+
+export interface SubHassOptions extends Omit<MockHassOptions, "connection"> {
+  /** Extra fields to merge onto `hass.connection` (e.g. `addEventListener`). */
+  connectionExtra?: Partial<HassConnection>;
+  /** Custom `unsubscribe` mock returned by `subscribeMessage`. */
+  unsubscribe?: Mock;
+}
+
+export interface SubHassHandle<T> {
+  hass: HomeAssistant;
+  push: (next: T) => void;
+  callWS: MockCallWS;
+  callService: MockCallService;
+  unsubscribe: Mock;
+  subscribeMessage: Mock;
+}
+
+/**
+ * Build a `HomeAssistant` mock wired with `connection.subscribeMessage` that
+ * immediately emits `initialPayload` and returns a `push(next)` helper.
+ */
+export function makeSubHass<T>(initialPayload: T, options: SubHassOptions = {}): SubHassHandle<T> {
+  const {
+    callWS: wsOpt,
+    callService: svcOpt,
+    connectionExtra,
+    unsubscribe: unsubOpt,
+    ...rest
+  } = options;
+  let latest = initialPayload;
+  let pushCb: ((payload: T) => void) | null = null;
+  const unsubscribe = unsubOpt ?? vi.fn();
+  const subscribeMessage = vi.fn(async (cb: (event: unknown) => void) => {
+    pushCb = cb as (payload: T) => void;
+    pushCb(latest);
+    return unsubscribe;
+  });
+  const callWS = wsOpt && "mock" in wsOpt ? wsOpt : mockCallWS(wsOpt ?? (async () => latest));
+  const callService =
+    svcOpt && "mock" in svcOpt ? svcOpt : mockCallService(svcOpt ?? (async () => ({})));
+  const initialLang =
+    typeof initialPayload === "object" &&
+    initialPayload !== null &&
+    "language" in initialPayload &&
+    typeof (initialPayload as { language?: unknown }).language === "string"
+      ? (initialPayload as { language: string }).language
+      : "en";
+  const hass: HomeAssistant = {
+    language: initialLang,
+    states: {},
+    ...rest,
+    connection: {
+      subscribeMessage: subscribeMessage as unknown as HassConnection["subscribeMessage"],
+      ...connectionExtra,
+    },
+    callWS,
+    callService,
+  };
+  return {
+    hass,
+    push: (next: T) => {
+      latest = next;
+      pushCb?.(next);
+    },
+    callWS,
+    callService,
+    unsubscribe,
+    subscribeMessage,
+  };
+}
+
+export interface EventCapture<T = unknown> {
+  events: T[];
+  rawEvents: CustomEvent<T>[];
+  stop: () => void;
+}
+
+/** Capture CustomEvent details (e.g. `hass-more-info`, `location-changed`, `hass-notification`). */
+export function captureEvents<T = unknown>(
+  target: EventTarget,
+  eventType: string,
+): EventCapture<T> {
+  const events: T[] = [];
+  const rawEvents: CustomEvent<T>[] = [];
+  const listener = (ev: Event) => {
+    const custom = ev as CustomEvent<T>;
+    rawEvents.push(custom);
+    events.push(custom.detail);
+  };
+  target.addEventListener(eventType, listener);
+  return {
+    events,
+    rawEvents,
+    stop: () => target.removeEventListener(eventType, listener),
+  };
+}
+
+/** Wait for pending microtasks and Lit `updateComplete` cycles to flush. */
+export async function settle(
+  el?: { updateComplete?: Promise<unknown> } | null,
+  ticks = 2,
+): Promise<void> {
+  for (let i = 0; i < ticks; i++) {
+    await Promise.resolve();
+    if (el?.updateComplete) {
+      await el.updateComplete;
+    }
+  }
+}

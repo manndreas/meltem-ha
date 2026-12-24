@@ -25,7 +25,6 @@ async function flush(el: { updateComplete: Promise<boolean> }): Promise<void> {
 
 describe("<mv-tooltip>", () => {
   afterEach(() => {
-    document.body.innerHTML = "";
     vi.restoreAllMocks();
   });
 
@@ -189,10 +188,6 @@ describe("<mv-tooltip>", () => {
 });
 
 describe("<mv-airflow-slider>", () => {
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
   it("emits preview on drag without committing until change, and handles tones/flags/clamping", async () => {
     const slider = document.createElement("mv-airflow-slider") as MeltemAirflowSlider;
     slider.value = 30;
@@ -395,10 +390,6 @@ describe("<mv-airflow-slider>", () => {
 });
 
 describe("shared card chrome templates", () => {
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
   it("renders error box, post-load banner, empty state, and loading skeleton cleanly", () => {
     const host = document.createElement("div");
     const onRetry = vi.fn();

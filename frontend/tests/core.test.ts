@@ -1,11 +1,18 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { MeltemClimateChartCard } from "../src/cards/climate_chart/climate-chart-card.ts";
+import { MeltemClimateMatrixCard } from "../src/cards/climate_matrix/climate-matrix-card.ts";
+import { MeltemCrossVentilationCard } from "../src/cards/cross_vent/cross-vent-card.ts";
+import { MeltemFilterMaintenanceCard } from "../src/cards/filters/filter-maintenance-card.ts";
+import { MeltemHouseControlCard } from "../src/cards/house/house-card.ts";
+import { MeltemHeatRecoveryCard } from "../src/cards/hrv/hrv-card.ts";
 import {
   createLazyCardClass,
   registerAllLazyCards,
   registerLazyCard,
 } from "../src/cards/lazy_wrappers.ts";
 import { cardMeta, findCardMeta } from "../src/cards/meta.ts";
+import { MeltemRoomCard } from "../src/cards/room/room-card.ts";
 import {
   buildEntityWatchKey,
   callHaService,
@@ -27,6 +34,8 @@ import {
   tCard,
   unrefTimer,
 } from "../src/cards/shared.ts";
+import { MeltemSystemHealthCard } from "../src/cards/system_health/system-health-card.ts";
+import { MeltemUnitSettingsCard } from "../src/cards/unit_settings/unit-settings-card.ts";
 import { defaultErrorFallback, extractHaErrorMessage } from "../src/errors.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { defineElementOnce, registerCustomCard } from "../src/registry.ts";
@@ -53,6 +62,7 @@ import {
 } from "../src/strategy.ts";
 import { dismissFallbackToast, showToast } from "../src/toast.ts";
 import type { HomeAssistant } from "../src/types.ts";
+import { captureEvents, makeMockHass, mockCallWS } from "./helpers/hass.ts";
 
 describe("errors", () => {
   it("extracts messages from Error, strings, HA objects, nested errors, codes, and fallback", () => {
@@ -113,11 +123,10 @@ describe("format & shared utilities", () => {
     expect(formatSignedTemperatureDelta(10, 1, "en", "°F")).toBe("+18.0\u00a0°F");
     expect(formatSignedTemperatureDelta(-2.5, 1, "de", "°C")).toBe("−2,5\u00a0°C");
     expect(formatSignedTemperatureDelta(Number.NaN, 1, "en", "°C")).toBe("—");
-    const imperialHass: HomeAssistant = {
+    const imperialHass = makeMockHass({
       config: { unit_system: { temperature: "°F" } },
       states: { "sensor.kelvin": { state: "295", attributes: { unit_of_measurement: "K" } } },
-      callWS: vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"],
-    };
+    });
     expect(resolveTemperatureUnit(imperialHass, "sensor.missing")).toBe("°F");
     expect(resolveTemperatureUnit(imperialHass, "sensor.kelvin")).toBe("K");
     expect(resolveTemperatureUnit(undefined)).toBe("°C");
@@ -133,12 +142,12 @@ describe("format & shared utilities", () => {
   });
 
   it("resolves card languages, i18n labels, navigation paths, and HA services", async () => {
-    const callWS = vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"];
-    const hass: HomeAssistant = {
+    const callService = vi.fn(async () => ({}));
+    const hass = makeMockHass({
+      language: undefined,
       locale: { language: "de-DE" },
-      callWS,
-      callService: vi.fn(async () => ({})),
-    };
+      callService,
+    });
     expect(resolveCardLang(hass)).toBe("de-DE");
     expect(resolveCardLang(hass, "en")).toBe("en");
     expect(tCard(COMMON_UI_I18N, "de", "retry")).toBe("Erneut versuchen");
@@ -151,14 +160,12 @@ describe("format & shared utilities", () => {
     expect(unrefSpy).toHaveBeenCalledOnce();
 
     const target = new EventTarget();
-    let seenEntity = "";
-    target.addEventListener("hass-more-info", (ev) => {
-      seenEntity = (ev as CustomEvent<{ entityId: string }>).detail.entityId;
-    });
+    const moreInfo = captureEvents<{ entityId: string }>(target, "hass-more-info");
     dispatchMoreInfo(target, "");
-    expect(seenEntity).toBe("");
+    expect(moreInfo.events).toEqual([]);
     dispatchMoreInfo(target, "fan.meltem_living_supply");
-    expect(seenEntity).toBe("fan.meltem_living_supply");
+    expect(moreInfo.events).toEqual([{ entityId: "fan.meltem_living_supply" }]);
+    moreInfo.stop();
 
     expect(resolveNavigationPath("/meltem-ventilation/overview", "room-slave-2")).toBe(
       "/meltem-ventilation/room-slave-2",
@@ -170,12 +177,11 @@ describe("format & shared utilities", () => {
     expect(resolveNavigationPath("/a/b", "///abs/path")).toBe("/abs/path");
     expect(resolveNavigationPath("/a/b", "  ")).toBe("/a/b");
 
-    const locSpy = vi.fn();
-    window.addEventListener("location-changed", locSpy);
+    const nav = captureEvents(window, "location-changed");
     navigateToLovelacePath("room-slave-2");
     navigateToLovelacePath(undefined);
-    expect(locSpy).toHaveBeenCalledOnce();
-    window.removeEventListener("location-changed", locSpy);
+    expect(nav.events).toHaveLength(1);
+    nav.stop();
 
     await callHaService(hass, "meltem_ventilation", "set_airflow", { supply_airflow: 40 });
     await callHaService(
@@ -185,11 +191,9 @@ describe("format & shared utilities", () => {
       { supply_airflow: 30 },
       { device_id: "d1" },
     );
-    expect(hass.callService).toHaveBeenCalledTimes(2);
+    expect(callService).toHaveBeenCalledTimes(2);
 
-    const wsOnly: HomeAssistant = {
-      callWS: vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"],
-    };
+    const wsOnly = makeMockHass();
     await callHaService(wsOnly, "switch", "turn_on", {}, { entity_id: "switch.x" });
     await callHaService(wsOnly, "switch", "turn_off");
     expect(wsOnly.callWS).toHaveBeenCalledWith({
@@ -199,7 +203,7 @@ describe("format & shared utilities", () => {
       service_data: {},
       target: { entity_id: "switch.x" },
     });
-    expect(resolveCardLang({ language: "de", callWS })).toBe("de");
+    expect(resolveCardLang(makeMockHass({ language: "de" }))).toBe("de");
     expect(resolveCardLang(null)).toBe("en");
     expect(convertTemperature(20, "°C")).toBe(20);
     expect(convertTemperature(20, "°F")).toBe(68);
@@ -212,7 +216,6 @@ describe("format & shared utilities", () => {
   });
 
   it("covers shared domain, navigation, focus, and sequential Modbus write helpers", async () => {
-    // normalizeTargetRef & isTerminalWriteIssue & co2ChipTone
     expect(normalizeTargetRef("  slave_2  ")).toBe("slave_2");
     expect(normalizeTargetRef("   ")).toBeUndefined();
     expect(normalizeTargetRef(4)).toBe("4");
@@ -228,7 +231,6 @@ describe("format & shared utilities", () => {
     expect(co2ChipTone(800)).toBe("warn");
     expect(co2ChipTone(1250)).toBe("error");
 
-    // computeWriteStatusBadge across all statuses + levelSource pending fallback
     const common = COMMON_UI_I18N.en;
     expect(computeWriteStatusBadge("confirmed", null, common)).toBeNull();
     expect(
@@ -262,7 +264,6 @@ describe("format & shared utilities", () => {
     });
     expect(computeWriteStatusBadge("superseded", null, common)).toBeNull();
 
-    // formatDehumTooltip & buildEntityWatchKey
     expect(formatDehumTooltip(true, 6.2, 9.4, "en")).toContain("6.2 g/m³");
     expect(formatDehumTooltip(false, null, 8.1, "de")).toContain("8,1");
     expect(formatDehumTooltip(true, 5.0, 8.0, "en", "S={supply} E={extract}")).toBe("S=5.0 E=8.0");
@@ -277,24 +278,21 @@ describe("format & shared utilities", () => {
       ),
     ).toBe("sensor.a:10:|sensor.b:20:t1|sensor.missing::");
 
-    // canNavigateRoom, resolveRoomHref, handleSpaLinkClick
     expect(canNavigateRoom(null, true)).toBe(false);
     expect(canNavigateRoom("room-2", false)).toBe(false);
     expect(canNavigateRoom("room-2", true)).toBe(true);
     expect(canNavigateRoom("/lovelace/room-2", false)).toBe(true);
     expect(resolveRoomHref("/abs/view")).toBe("/abs/view");
 
-    const locSpy = vi.fn();
-    window.addEventListener("location-changed", locSpy);
+    const nav = captureEvents(window, "location-changed");
     handleSpaLinkClick(new MouseEvent("click", { button: 0 }), null);
     handleSpaLinkClick(new MouseEvent("click", { button: 0, ctrlKey: true }), "/x");
     const primaryClick = new MouseEvent("click", { button: 0, cancelable: true });
     handleSpaLinkClick(primaryClick, "/x");
     expect(primaryClick.defaultPrevented).toBe(true);
-    expect(locSpy).toHaveBeenCalledOnce();
-    window.removeEventListener("location-changed", locSpy);
+    expect(nav.events).toHaveLength(1);
+    nav.stop();
 
-    // focusShadowElement (connected + disconnected + array fallback)
     const hostEl = Object.assign(document.createElement("div"), {
       updateComplete: Promise.resolve(true),
     });
@@ -312,7 +310,6 @@ describe("format & shared utilities", () => {
     await Promise.resolve();
     expect(focusSpy).toHaveBeenCalledOnce();
 
-    // runSequentialUnitWrites: sequential success, first-unit error, partial error, and abort
     const order: string[] = [];
     const okRes = await runSequentialUnitWrites(
       [
@@ -401,11 +398,6 @@ describe("format & shared utilities", () => {
 });
 
 describe("registry, toast, strategies & lazy wrappers", () => {
-  afterEach(() => {
-    dismissFallbackToast();
-    document.body.innerHTML = "";
-  });
-
   it("registers custom cards without duplicates and resolves cardMeta", () => {
     delete window.customCards;
     const card = { type: "meltem-test-card", name: "Test", description: "Desc" };
@@ -431,50 +423,43 @@ describe("registry, toast, strategies & lazy wrappers", () => {
 
   it("shows fallback toast, auto-dismisses, and respects home-assistant shell", () => {
     vi.useFakeTimers();
-    const events: string[] = [];
-    const listener = (ev: Event) => {
-      events.push((ev as CustomEvent<{ message: string }>).detail.message);
-    };
-    window.addEventListener("hass-notification", listener);
-    showToast("  ", { kind: "info" });
-    expect(events).toHaveLength(0);
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    try {
+      showToast("  ", { kind: "info" });
+      expect(toasts.events).toHaveLength(0);
 
-    showToast("Saved airflow", { kind: "success", durationMs: 50 });
-    expect(events).toEqual(["Saved airflow"]);
-    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Saved airflow");
-    vi.advanceTimersByTime(60);
-    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+      showToast("Saved airflow", { kind: "success", durationMs: 50 });
+      expect(toasts.events.map((e) => e.message)).toEqual(["Saved airflow"]);
+      expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Saved airflow");
+      vi.advanceTimersByTime(60);
+      expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
-    // Pending timer dismissed cleanly by a subsequent toast and explicit dismiss.
-    showToast("First", { kind: "info", durationMs: Number.NaN });
-    showToast("Second", { kind: "error", durationMs: 100 });
-    dismissFallbackToast();
-    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+      showToast("First", { kind: "info", durationMs: Number.NaN });
+      showToast("Second", { kind: "error", durationMs: 100 });
+      dismissFallbackToast();
+      expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
-    // Disconnected host still forwards to window; connected host avoids duplicate window dispatch.
-    const disconnectedHost = document.createElement("div");
-    showToast("Disconnected", { host: disconnectedHost, kind: "warning", durationMs: 0 });
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    showToast("Warning", { host, kind: "warning", durationMs: 0 });
-    showToast("Err", { kind: "error", disableFallback: true });
+      const disconnectedHost = document.createElement("div");
+      showToast("Disconnected", { host: disconnectedHost, kind: "warning", durationMs: 0 });
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      showToast("Warning", { host, kind: "warning", durationMs: 0 });
+      showToast("Err", { kind: "error", disableFallback: true });
 
-    const haShell = document.createElement("home-assistant");
-    document.body.appendChild(haShell);
-    dismissFallbackToast();
-    showToast("Inside HA", { kind: "info" });
-    expect(document.getElementById("mv-fallback-toast")).toBeNull();
-
-    window.removeEventListener("hass-notification", listener);
-    vi.useRealTimers();
+      const haShell = document.createElement("home-assistant");
+      document.body.appendChild(haShell);
+      dismissFallbackToast();
+      showToast("Inside HA", { kind: "info" });
+      expect(document.getElementById("mv-fallback-toast")).toBeNull();
+    } finally {
+      toasts.stop();
+      vi.useRealTimers();
+    }
   });
 
   it("generates dashboard, view, and section strategies over WebSocket", async () => {
-    const callWS = vi.fn(async (msg: Record<string, unknown>) => ({ echo: msg, views: [] }));
-    const hass: HomeAssistant = {
-      language: "de",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+    const callWS = mockCallWS(async (msg) => ({ echo: msg, views: [] }));
+    const hass = makeMockHass({ language: "de", callWS });
 
     const dashPlain = await MeltemDashboardStrategy.generate(undefined, hass);
     expect(dashPlain.title).toBeUndefined();
@@ -485,9 +470,10 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       language: "de",
     });
 
-    const viewDefault = await MeltemViewStrategy.generate(undefined, {
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    });
+    const viewDefault = await MeltemViewStrategy.generate(
+      undefined,
+      makeMockHass({ language: undefined, callWS }),
+    );
     expect(viewDefault.title).toBeUndefined();
     const view = await MeltemViewStrategy.generate(
       { view: "room", unit: "slave_2", title: "Wohnzimmer", icon: "mdi:fan", path: "living" },
@@ -506,280 +492,238 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(secDefault.column_span).toBeUndefined();
   });
 
-  it("mounts lazy card implementations, handles hass/config updates, and recovers from chunk errors", async () => {
+  it("verifies static metadata, config forms (EN/DE), and default sizes across all 9 cards", () => {
     registerAllLazyCards();
-    expect(customElements.get("meltem-room-card")).toBeDefined();
-    expect(customElements.get("meltem-house-control-card")).toBeDefined();
-    expect(customElements.get("meltem-cross-ventilation-card")).toBeDefined();
-    expect(customElements.get("meltem-heat-recovery-card")).toBeDefined();
-    expect(customElements.get("meltem-climate-chart-card")).toBeDefined();
-    expect(customElements.get("meltem-climate-matrix-card")).toBeDefined();
-    expect(customElements.get("meltem-unit-settings-card")).toBeDefined();
-    expect(customElements.get("meltem-filter-maintenance-card")).toBeDefined();
-    expect(customElements.get("meltem-system-health-card")).toBeDefined();
     expect(customElements.get("meltem-health-maintenance-card")).toBeUndefined();
 
-    // Exercise localized getConfigForm labels in EN and DE.
-    type PickerCtor = CustomElementConstructor & {
+    type CardCtor = {
       getStubConfig: () => Record<string, unknown>;
       getConfigForm: () => {
         schema: Array<{ name: string; selector?: Record<string, unknown> }>;
         computeLabel: (s: { name: string }) => string;
       };
     };
-    const roomCtor = customElements.get("meltem-room-card") as PickerCtor;
-    const houseCtor = customElements.get("meltem-house-control-card") as PickerCtor;
-    const cvCtor = customElements.get("meltem-cross-ventilation-card") as PickerCtor;
-    const hrvCtor = customElements.get("meltem-heat-recovery-card") as PickerCtor;
-    const chartCtor = customElements.get("meltem-climate-chart-card") as PickerCtor;
-    const matrixCtor = customElements.get("meltem-climate-matrix-card") as PickerCtor;
-    const settingsCtor = customElements.get("meltem-unit-settings-card") as PickerCtor;
-    const filterCtor = customElements.get("meltem-filter-maintenance-card") as PickerCtor;
-    const healthCtor = customElements.get("meltem-system-health-card") as PickerCtor;
-    expect(roomCtor.getStubConfig()).toMatchObject({
-      type: "custom:meltem-room-card",
-      kpi_mode: "all",
-      show_profile_badge: true,
-    });
-    expect(houseCtor.getStubConfig().type).toBe("custom:meltem-house-control-card");
-    expect(cvCtor.getStubConfig().type).toBe("custom:meltem-cross-ventilation-card");
-    expect(hrvCtor.getStubConfig()).toMatchObject({
-      type: "custom:meltem-heat-recovery-card",
-      show_unit_badge: true,
-    });
-    expect(chartCtor.getStubConfig()).toMatchObject({
-      type: "custom:meltem-climate-chart-card",
-      show_profile_badge: true,
-    });
-    expect(matrixCtor.getStubConfig()).toMatchObject({
-      type: "custom:meltem-climate-matrix-card",
-      show_header: true,
-    });
-    expect(settingsCtor.getStubConfig()).toMatchObject({
-      type: "custom:meltem-unit-settings-card",
-      show_unit_badge: true,
-      show_profile_badge: true,
-    });
-    expect(filterCtor.getStubConfig()).toMatchObject({
-      type: "custom:meltem-filter-maintenance-card",
-      show_header: true,
-    });
-    expect(healthCtor.getStubConfig()).toMatchObject({
-      type: "custom:meltem-system-health-card",
-      show_header: true,
-    });
-    // All unit-scoped cards use the native HA device selector scoped to fan-bearing Meltem units.
-    for (const ctor of [roomCtor, hrvCtor, chartCtor, settingsCtor]) {
-      const unitField = ctor.getConfigForm().schema.find((f) => f.name === "unit");
-      expect(unitField?.selector).toEqual({
-        device: {
-          filter: { integration: "meltem_ventilation" },
-          entity: { integration: "meltem_ventilation", domain: "fan" },
+    type CardInstance = HTMLElement & {
+      setConfig: (c: Record<string, unknown>) => void;
+      getCardSize: () => number;
+      getGridOptions: () => Record<string, unknown>;
+    };
+
+    const specs: Array<{
+      tag: string;
+      directClass: CardCtor & (new () => CardInstance);
+      unitScoped?: boolean;
+      stubMatch: Record<string, unknown>;
+      defaultSize: number;
+      enLabel: [string, string];
+      deLabel: [string, string];
+    }> = [
+      {
+        tag: "meltem-room-card",
+        directClass: MeltemRoomCard as unknown as CardCtor & (new () => CardInstance),
+        unitScoped: true,
+        stubMatch: { type: "custom:meltem-room-card", kpi_mode: "all", show_profile_badge: true },
+        defaultSize: 4,
+        enLabel: ["layout", "Card layout"],
+        deLabel: ["layout", "Karten-Layout"],
+      },
+      {
+        tag: "meltem-house-control-card",
+        directClass: MeltemHouseControlCard as unknown as CardCtor & (new () => CardInstance),
+        stubMatch: { type: "custom:meltem-house-control-card" },
+        defaultSize: 3,
+        enLabel: ["show_header", "Show card header"],
+        deLabel: ["show_header", "Kartenkopf anzeigen"],
+      },
+      {
+        tag: "meltem-cross-ventilation-card",
+        directClass: MeltemCrossVentilationCard as unknown as CardCtor & (new () => CardInstance),
+        stubMatch: { type: "custom:meltem-cross-ventilation-card" },
+        defaultSize: 5,
+        enLabel: ["default_airflow", "m³/h"],
+        deLabel: ["default_balance_airflow", "ausgleichen"],
+      },
+      {
+        tag: "meltem-heat-recovery-card",
+        directClass: MeltemHeatRecoveryCard as unknown as CardCtor & (new () => CardInstance),
+        unitScoped: true,
+        stubMatch: { type: "custom:meltem-heat-recovery-card", show_unit_badge: true },
+        defaultSize: 4,
+        enLabel: ["show_unit_badge", "unit badge"],
+        deLabel: ["show_unit_badge", "Geräte-Badge"],
+      },
+      {
+        tag: "meltem-climate-chart-card",
+        directClass: MeltemClimateChartCard as unknown as CardCtor & (new () => CardInstance),
+        unitScoped: true,
+        stubMatch: { type: "custom:meltem-climate-chart-card", show_profile_badge: true },
+        defaultSize: 4,
+        enLabel: ["scope", "Chart scope"],
+        deLabel: ["scope", "Diagramm-Bereich"],
+      },
+      {
+        tag: "meltem-climate-matrix-card",
+        directClass: MeltemClimateMatrixCard as unknown as CardCtor & (new () => CardInstance),
+        stubMatch: { type: "custom:meltem-climate-matrix-card", show_header: true },
+        defaultSize: 3,
+        enLabel: ["room_navigation_enabled", "room subview"],
+        deLabel: ["room_navigation_enabled", "Raum-Detailansichts-Links"],
+      },
+      {
+        tag: "meltem-unit-settings-card",
+        directClass: MeltemUnitSettingsCard as unknown as CardCtor & (new () => CardInstance),
+        unitScoped: true,
+        stubMatch: {
+          type: "custom:meltem-unit-settings-card",
+          show_unit_badge: true,
+          show_profile_badge: true,
         },
-      });
-    }
-    document.documentElement.lang = "en";
-    expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Card layout");
-    const layoutFieldEn = roomCtor.getConfigForm().schema.find((f) => f.name === "layout");
-    expect(
-      (
-        layoutFieldEn?.selector as {
-          select?: { options?: Array<{ value: string; label: string }> };
+        defaultSize: 3,
+        enLabel: ["unit", "Ventilation unit"],
+        deLabel: ["default_expand_curves", "Regelkurven"],
+      },
+      {
+        tag: "meltem-filter-maintenance-card",
+        directClass: MeltemFilterMaintenanceCard as unknown as CardCtor & (new () => CardInstance),
+        stubMatch: { type: "custom:meltem-filter-maintenance-card", show_header: true },
+        defaultSize: 3,
+        enLabel: ["room_navigation_enabled", "room subview"],
+        deLabel: ["room_navigation_enabled", "Raum-Detailansichts-Links"],
+      },
+      {
+        tag: "meltem-system-health-card",
+        directClass: MeltemSystemHealthCard as unknown as CardCtor & (new () => CardInstance),
+        stubMatch: { type: "custom:meltem-system-health-card", show_header: true },
+        defaultSize: 5,
+        enLabel: ["default_expand_diagnostics", "cumulative"],
+        deLabel: ["default_expand_diagnostics", "Diagnosezähler"],
+      },
+    ];
+
+    const expectedDeviceSelector = {
+      device: {
+        filter: { integration: "meltem_ventilation" },
+        entity: { integration: "meltem_ventilation", domain: "fan" },
+      },
+    };
+
+    for (const spec of specs) {
+      const lazyCtor = customElements.get(spec.tag) as unknown as CardCtor | undefined;
+      expect(lazyCtor, `missing lazy registration for ${spec.tag}`).toBeDefined();
+
+      // Verify both lazy wrapper and direct class expose matching static metadata.
+      for (const ctor of [lazyCtor!, spec.directClass]) {
+        expect(ctor.getStubConfig()).toMatchObject(spec.stubMatch);
+        document.documentElement.lang = "en";
+        const enForm = ctor.getConfigForm();
+        expect(enForm.schema).toBeDefined();
+        if (spec.unitScoped) {
+          expect(enForm.schema.find((f) => f.name === "unit")?.selector).toEqual(
+            expectedDeviceSelector,
+          );
         }
-      )?.select?.options,
-    ).toEqual([
+        expect(enForm.computeLabel({ name: spec.enLabel[0] })).toContain(spec.enLabel[1]);
+        document.documentElement.lang = "de";
+        expect(ctor.getConfigForm().computeLabel({ name: spec.deLabel[0] })).toContain(
+          spec.deLabel[1],
+        );
+      }
+
+      // Verify default getCardSize & getGridOptions on both lazy shell and direct class instance.
+      const lazyEl = document.createElement(spec.tag) as CardInstance;
+      lazyEl.setConfig({ show_header: true });
+      expect(lazyEl.getCardSize()).toBe(spec.defaultSize);
+      expect(lazyEl.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+
+      const directTag = `mv-meta-${spec.tag}`;
+      defineElementOnce(directTag, spec.directClass as unknown as CustomElementConstructor);
+      const directEl = document.createElement(directTag) as CardInstance;
+      expect(directEl.getCardSize()).toBe(spec.defaultSize);
+      expect(directEl.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+    }
+
+    // Card-specific config form details (select options, unknown key fallback, HA shell locale override).
+    const roomCtor = customElements.get("meltem-room-card") as unknown as CardCtor;
+    const chartCtor = customElements.get("meltem-climate-chart-card") as unknown as CardCtor;
+    document.documentElement.lang = "en";
+    const layoutOptsEn = (
+      roomCtor.getConfigForm().schema.find((f) => f.name === "layout")?.selector as {
+        select?: { options?: Array<{ value: string; label: string }> };
+      }
+    )?.select?.options;
+    expect(layoutOptsEn).toEqual([
       { value: "full", label: "Full" },
       { value: "compact", label: "Compact" },
       { value: "tile", label: "Tile" },
     ]);
-    expect(roomCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Ventilation unit");
-    expect(roomCtor.getConfigForm().computeLabel({ name: "show_profile_badge" })).toContain(
-      "profile badge",
-    );
-    expect(houseCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
-      "Show card header",
-    );
-    expect(houseCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
-      "room subview",
-    );
-    expect(cvCtor.getConfigForm().computeLabel({ name: "default_airflow" })).toContain("m³/h");
-    expect(hrvCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Ventilation unit");
-    expect(hrvCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
-      "unit badge",
-    );
-    expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Chart scope");
-    const metricFieldEn = chartCtor.getConfigForm().schema.find((f) => f.name === "default_metric");
-    expect(
-      (
-        metricFieldEn?.selector as {
-          select?: { options?: Array<{ value: string; label: string }> };
-        }
-      )?.select?.options?.some((o) => o.value === "thermal"),
-    ).toBe(true);
-    expect(matrixCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
-      "room subview",
-    );
-    expect(settingsCtor.getConfigForm().computeLabel({ name: "unit" })).toContain(
-      "Ventilation unit",
-    );
-    expect(settingsCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
-      "unit badge",
-    );
-    expect(filterCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
-      "room subview",
-    );
-    expect(
-      healthCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
-    ).toContain("cumulative");
-    // Home Assistant shell locale overrides document.documentElement.lang.
+    const metricOptsEn = (
+      chartCtor.getConfigForm().schema.find((f) => f.name === "default_metric")?.selector as {
+        select?: { options?: Array<{ value: string; label: string }> };
+      }
+    )?.select?.options;
+    expect(metricOptsEn?.some((o) => o.value === "thermal")).toBe(true);
+    expect(roomCtor.getConfigForm().computeLabel({ name: "unknown_key" })).toBe("unknown_key");
+
     const haShell = document.createElement("home-assistant") as HTMLElement & {
       hass?: { locale?: { language?: string } };
     };
     haShell.hass = { locale: { language: "de-DE" } };
     document.body.appendChild(haShell);
     expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Karten-Layout");
-    haShell.remove();
-
-    document.documentElement.lang = "de";
-    expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Karten-Layout");
-    const layoutFieldDe = roomCtor.getConfigForm().schema.find((f) => f.name === "layout");
-    expect(
-      (
-        layoutFieldDe?.selector as {
-          select?: { options?: Array<{ value: string; label: string }> };
-        }
-      )?.select?.options,
-    ).toEqual([
+    const layoutOptsDe = (
+      roomCtor.getConfigForm().schema.find((f) => f.name === "layout")?.selector as {
+        select?: { options?: Array<{ value: string; label: string }> };
+      }
+    )?.select?.options;
+    expect(layoutOptsDe).toEqual([
       { value: "full", label: "Vollständig" },
       { value: "compact", label: "Kompakt" },
       { value: "tile", label: "Kachel" },
     ]);
-    expect(roomCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Lüftungsgerät");
-    expect(roomCtor.getConfigForm().computeLabel({ name: "show_profile_badge" })).toContain(
-      "Geräteprofil-Badge",
-    );
-    expect(roomCtor.getConfigForm().computeLabel({ name: "unknown_key" })).toBe("unknown_key");
-    expect(houseCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
-      "Kartenkopf anzeigen",
-    );
-    expect(cvCtor.getConfigForm().computeLabel({ name: "default_balance_airflow" })).toContain(
-      "ausgleichen",
-    );
-    expect(hrvCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
-      "Kartenkopf anzeigen",
-    );
-    expect(hrvCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
-      "Geräte-Badge",
-    );
-    expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Diagramm-Bereich");
-    expect(matrixCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
-      "Raum-Detailansichts-Links",
-    );
-    expect(settingsCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
-      "Kartenkopf anzeigen",
-    );
-    expect(settingsCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
-      "Geräte-Badge",
-    );
-    expect(settingsCtor.getConfigForm().computeLabel({ name: "default_expand_curves" })).toContain(
-      "Regelkurven",
-    );
-    expect(filterCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
-      "Raum-Detailansichts-Links",
-    );
-    expect(
-      healthCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
-    ).toContain("Diagnosezähler");
+    haShell.remove();
     document.documentElement.lang = "en";
 
-    // Pre-hydration getCardSize & getGridOptions parity for meltem-room-card layouts.
-    const roomSizeEl = document.createElement("meltem-room-card") as HTMLElement & {
-      setConfig: (c: Record<string, unknown>) => void;
-      getCardSize: () => number;
-      getGridOptions: () => Record<string, unknown>;
-    };
-    roomSizeEl.setConfig({ unit: "slave_2", layout: "full" });
-    expect(roomSizeEl.getCardSize()).toBe(4);
-    expect(roomSizeEl.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
-    roomSizeEl.setConfig({ unit: "slave_2", layout: "compact" });
-    expect(roomSizeEl.getCardSize()).toBe(3);
-    expect(roomSizeEl.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
-    roomSizeEl.setConfig({ unit: "slave_2", layout: "tile" });
-    expect(roomSizeEl.getCardSize()).toBe(2);
-    expect(roomSizeEl.getGridOptions()).toEqual({ columns: 6, min_columns: 6, rows: "auto" });
+    // Pre-hydration dynamic getCardSize & getGridOptions parity on lazy wrappers.
+    const roomLazy = document.createElement("meltem-room-card") as CardInstance;
+    roomLazy.setConfig({ unit: "slave_2", layout: "full" });
+    expect(roomLazy.getCardSize()).toBe(4);
+    expect(roomLazy.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+    roomLazy.setConfig({ unit: "slave_2", layout: "compact" });
+    expect(roomLazy.getCardSize()).toBe(3);
+    roomLazy.setConfig({ unit: "slave_2", layout: "tile" });
+    expect(roomLazy.getCardSize()).toBe(2);
+    expect(roomLazy.getGridOptions()).toEqual({ columns: 6, min_columns: 6, rows: "auto" });
 
-    // Pre-hydration getCardSize returns 3 (collapsed) or 6 (expanded) for unit settings.
-    const settingsSizeEl = document.createElement("meltem-unit-settings-card") as HTMLElement & {
-      setConfig: (c: Record<string, unknown>) => void;
-      getCardSize: () => number;
-    };
-    settingsSizeEl.setConfig({ unit: "slave_2" });
-    expect(settingsSizeEl.getCardSize()).toBe(3);
-    settingsSizeEl.setConfig({ unit: "slave_2", default_expand_curves: true });
-    expect(settingsSizeEl.getCardSize()).toBe(6);
+    const settingsLazy = document.createElement("meltem-unit-settings-card") as CardInstance;
+    settingsLazy.setConfig({ unit: "slave_2" });
+    expect(settingsLazy.getCardSize()).toBe(3);
+    settingsLazy.setConfig({ unit: "slave_2", default_expand_curves: true });
+    expect(settingsLazy.getCardSize()).toBe(6);
+  });
 
-    // Pre-hydration getCardSize returns 3 for Filter Maintenance and 5 for System Health.
-    const filterSizeEl = document.createElement("meltem-filter-maintenance-card") as HTMLElement & {
-      setConfig: (c: Record<string, unknown>) => void;
-      getCardSize: () => number;
-    };
-    filterSizeEl.setConfig({ show_header: true });
-    expect(filterSizeEl.getCardSize()).toBe(3);
-    const matrixSizeEl = document.createElement("meltem-climate-matrix-card") as HTMLElement & {
-      setConfig: (c: Record<string, unknown>) => void;
-      getCardSize: () => number;
-    };
-    matrixSizeEl.setConfig({ show_header: true });
-    expect(matrixSizeEl.getCardSize()).toBe(3);
-    const healthSizeEl = document.createElement("meltem-system-health-card") as HTMLElement & {
-      setConfig: (c: Record<string, unknown>) => void;
-      getCardSize: () => number;
-    };
-    healthSizeEl.setConfig({ show_header: true });
-    expect(healthSizeEl.getCardSize()).toBe(5);
-
-    // Mount all real lazy card shells to verify dynamic chunk loaders register their -impl tags.
-    const lazyRoom = document.createElement("meltem-room-card");
-    const lazyHouse = document.createElement("meltem-house-control-card");
-    const lazyCv = document.createElement("meltem-cross-ventilation-card");
-    const lazyHrv = document.createElement("meltem-heat-recovery-card");
-    const lazyChart = document.createElement("meltem-climate-chart-card");
-    const lazyMatrix = document.createElement("meltem-climate-matrix-card");
-    const lazySettings = document.createElement("meltem-unit-settings-card");
-    const lazyFilter = document.createElement("meltem-filter-maintenance-card");
-    const lazyHealth = document.createElement("meltem-system-health-card");
-    document.body.append(
-      lazyRoom,
-      lazyHouse,
-      lazyCv,
-      lazyHrv,
-      lazyChart,
-      lazyMatrix,
-      lazySettings,
-      lazyFilter,
-      lazyHealth,
-    );
+  it("hydrates all 9 lazy card shells into their -impl elements on mount", async () => {
+    registerAllLazyCards();
+    const tags = [
+      "meltem-room-card",
+      "meltem-house-control-card",
+      "meltem-cross-ventilation-card",
+      "meltem-heat-recovery-card",
+      "meltem-climate-chart-card",
+      "meltem-climate-matrix-card",
+      "meltem-unit-settings-card",
+      "meltem-filter-maintenance-card",
+      "meltem-system-health-card",
+    ];
+    const elements = tags.map((tag) => document.createElement(tag));
+    document.body.append(...elements);
     await vi.waitFor(() => {
-      expect(lazyRoom.querySelector("meltem-room-card-impl")).not.toBeNull();
-      expect(lazyHouse.querySelector("meltem-house-control-card-impl")).not.toBeNull();
-      expect(lazyCv.querySelector("meltem-cross-ventilation-card-impl")).not.toBeNull();
-      expect(lazyHrv.querySelector("meltem-heat-recovery-card-impl")).not.toBeNull();
-      expect(lazyChart.querySelector("meltem-climate-chart-card-impl")).not.toBeNull();
-      expect(lazyMatrix.querySelector("meltem-climate-matrix-card-impl")).not.toBeNull();
-      expect(lazySettings.querySelector("meltem-unit-settings-card-impl")).not.toBeNull();
-      expect(lazyFilter.querySelector("meltem-filter-maintenance-card-impl")).not.toBeNull();
-      expect(lazyHealth.querySelector("meltem-system-health-card-impl")).not.toBeNull();
+      for (let i = 0; i < tags.length; i++) {
+        expect(elements[i].querySelector(`${tags[i]}-impl`)).not.toBeNull();
+      }
     });
-    lazyRoom.remove();
-    lazyHouse.remove();
-    lazyCv.remove();
-    lazyHrv.remove();
-    lazyChart.remove();
-    lazyMatrix.remove();
-    lazySettings.remove();
-    lazyFilter.remove();
-    lazyHealth.remove();
+  });
 
+  it("recovers from chunk load errors with retry button and handles unmount mid-load", async () => {
     let shouldFail = true;
     class LoadedCard extends HTMLElement {
       public lastConfig: Record<string, unknown> | null = null;
@@ -825,9 +769,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(el.getCardSize()).toBe(2);
     expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
 
-    const hass: HomeAssistant = {
-      callWS: vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"],
-    };
+    const hass = makeMockHass();
     document.body.appendChild(el);
     el.setConfig({ unit: "slave_2", language: "de" });
     await vi.waitFor(() => {
@@ -852,9 +794,8 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(el.hass).toBe(hass);
     expect(el.getCardSize()).toBe(4);
     expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
-    el.remove();
 
-    // Direct createLazyCardClass without configForm and disconnecting mid-load
+    // Direct createLazyCardClass without configForm and disconnecting mid-load.
     let resolveDelayed!: (c: CustomElementConstructor) => void;
     const delayedTag = "mv-test-lazy-delayed";
     const Plain = createLazyCardClass({
