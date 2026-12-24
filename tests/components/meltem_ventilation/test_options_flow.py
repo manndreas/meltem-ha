@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigSubentry,
     ConfigSubentryData,
 )
@@ -72,6 +73,7 @@ class TestOptionsFlow:
         self, hass: HomeAssistant, entry: MockConfigEntry, action: str
     ) -> None:
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[3]),
             async_probe_slave_details=AsyncMock(
@@ -116,6 +118,7 @@ class TestOptionsFlow:
         }
         hass.config_entries.async_update_entry(entry, data=data)
         coordinator = _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2]),
             async_probe_slave_details=AsyncMock(
@@ -152,6 +155,7 @@ class TestOptionsFlow:
         assert rescan.get("errors") == {"base": "cannot_connect"}
 
         coordinator = _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2]),
             async_probe_slave_details=AsyncMock(
@@ -199,6 +203,7 @@ class TestOptionsFlow:
             return result
 
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=AsyncMock(side_effect=_probe),
@@ -249,6 +254,7 @@ class TestOptionsFlow:
             return result
 
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=AsyncMock(side_effect=_probe),
@@ -298,6 +304,7 @@ class TestOptionsFlow:
             8: UnitProbeResult("fc", "R-Code R0000AA | CO2", app_setup_code="R0000AA"),
         }
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 8]),
             async_probe_slave_details=AsyncMock(side_effect=probes.__getitem__),
@@ -358,6 +365,7 @@ class TestOptionsFlow:
             fan.entity_id, name="Bathroom supply", disabled_by=er.RegistryEntryDisabler.USER
         )
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[3]),
             async_probe_slave_details=AsyncMock(
@@ -410,6 +418,7 @@ class TestOptionsFlow:
         )
         registry.async_update_device(device.id, name_by_user="Bathroom")
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[3]),
             async_probe_slave_details=AsyncMock(
@@ -445,6 +454,7 @@ class TestOptionsFlow:
             3: UnitProbeResult("plain", "R-Code R0000AA | basic", app_setup_code="R0000AA"),
         }
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=AsyncMock(side_effect=probes.__getitem__),
@@ -481,6 +491,7 @@ class TestOptionsFlow:
             name_by_user="Bathroom",
         )
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[3]),
             async_probe_slave_details=AsyncMock(
@@ -520,6 +531,7 @@ class TestOptionsFlow:
         self, hass: HomeAssistant, entry: MockConfigEntry
     ) -> None:
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=AsyncMock(
@@ -552,6 +564,7 @@ class TestOptionsFlow:
         expected: str,
     ) -> None:
         coordinator = _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(side_effect=error, return_value=slaves),
             async_probe_slave_details=AsyncMock(
@@ -586,6 +599,20 @@ class TestOptionsFlow:
         assert entry.options[CONF_MAX_REQUESTS_PER_SECOND] == 5.0
         mock_reload.assert_awaited_once_with(entry.entry_id)
 
+    async def test_options_ignores_runtime_data_when_entry_is_not_loaded(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        coordinator = types.SimpleNamespace(update_request_rate=MagicMock())
+        entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
+        entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+
+        with patch.object(hass.config_entries, "async_reload", new=AsyncMock()) as mock_reload:
+            result = await _async_submit_request_rate(hass, entry)
+
+        assert result.get("type") == FlowResultType.CREATE_ENTRY
+        coordinator.update_request_rate.assert_not_called()
+        mock_reload.assert_awaited_once_with(entry.entry_id)
+
     async def test_options_init_routes_to_edit_request_rate(
         self, hass: HomeAssistant, entry: MockConfigEntry
     ) -> None:
@@ -608,7 +635,7 @@ class TestOptionsFlow:
     async def test_options_request_rate_updates_without_reload(
         self, hass: HomeAssistant, entry: MockConfigEntry
     ) -> None:
-        coordinator = _attach_coordinator(entry, update_request_rate=MagicMock())
+        coordinator = _attach_coordinator(hass, entry, update_request_rate=MagicMock())
 
         with patch.object(hass.config_entries, "async_reload", new=AsyncMock()) as mock_reload:
             result = await _async_submit_request_rate(hass, entry)
@@ -648,6 +675,7 @@ class TestOptionsFlow:
             3: UnitProbeResult("f", None, app_setup_code="R0000CC"),
         }
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=AsyncMock(side_effect=probes.__getitem__),
@@ -719,6 +747,7 @@ class TestOptionsFlow:
             4: UnitProbeResult("plain", "R-Code R0000CC | basic", app_setup_code="R0000CC"),
         }
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[3, 4]),
             async_probe_slave_details=AsyncMock(side_effect=probes.__getitem__),
@@ -759,6 +788,7 @@ class TestOptionsFlow:
 
         entry.add_update_listener(_listener)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=AsyncMock(
@@ -800,6 +830,7 @@ class TestOptionsFlow:
             version=2,
         ).add_to_hass(hass)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2]),
             async_probe_slave_details=AsyncMock(
@@ -833,6 +864,7 @@ class TestOptionsFlow:
             rooms=[_UNIT_1],
             max_requests_per_second=2.0,
         )
+        entry.mock_state(hass, ConfigEntryState.LOADED)
         entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
 
         result = await _async_open_option(hass, entry, "rescan_units")
@@ -843,6 +875,7 @@ class TestOptionsFlow:
         assert result.get("errors") == {"base": "cannot_connect"}
 
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(
                 side_effect=MeltemReadQuarantinedError("reads paused")
@@ -878,6 +911,7 @@ class TestOptionsFlowDirect:
             source="user",
         )
         config_entry.add_to_hass(hass)
+        config_entry.mock_state(hass, ConfigEntryState.LOADED)
         config_entry.runtime_data = types.SimpleNamespace(
             coordinator=MeltemDataUpdateCoordinator(
                 hass,
@@ -986,7 +1020,10 @@ class TestOptionsFlowDirect:
     ) -> None:
         flow = self._build_flow(hass)
         flow._discovered_slaves = [2, 3]
-        flow._detected_profile_by_slave = {2: "plain", 3: "f"}
+        flow._probe_results_by_slave = {
+            2: UnitProbeResult("plain", None),
+            3: UnitProbeResult("f", None),
+        }
         entry = flow.config_entry
         (unit_1,) = entry.subentries.values()
         with patch.object(

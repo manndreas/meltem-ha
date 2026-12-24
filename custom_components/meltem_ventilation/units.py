@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry, ConfigSubentryData
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigSubentry,
+    ConfigSubentryData,
+)
 
 from .const import (
     CONF_NAME_IS_DEVICE_NAME,
@@ -15,7 +21,10 @@ from .const import (
     SUBENTRY_TYPE_UNIT,
 )
 from .modbus_helpers import supported_entity_keys_for_profile
-from .models import RoomConfig
+from .models import MeltemRuntimeData, RoomConfig
+
+if TYPE_CHECKING:
+    from .coordinator import MeltemDataUpdateCoordinator
 
 # Unit facts kept in a subentry's data; the name is the subentry title.
 UNIT_DATA_KEYS = (
@@ -48,6 +57,27 @@ def unit_subentry_data(room: Mapping[str, Any]) -> ConfigSubentryData:
         title=str(room["name"]),
         unique_id=str(room[CONF_SLAVE]),
     )
+
+
+def unit_subentry(room: Mapping[str, Any], *, clear_unique_id: bool = False) -> ConfigSubentry:
+    """Build a ``ConfigSubentry`` for one unit."""
+
+    subentry = unit_subentry_data(room)
+    return ConfigSubentry(
+        data=MappingProxyType(subentry["data"]),
+        subentry_type=subentry["subentry_type"],
+        title=subentry["title"],
+        unique_id=None if clear_unique_id else subentry["unique_id"],
+    )
+
+
+def loaded_coordinator(entry: ConfigEntry[Any] | None) -> MeltemDataUpdateCoordinator | None:
+    """Return the running coordinator of a loaded config entry, else ``None``."""
+
+    if entry is None or entry.state is not ConfigEntryState.LOADED:
+        return None
+    runtime_data: MeltemRuntimeData | None = getattr(entry, "runtime_data", None)
+    return runtime_data.coordinator if runtime_data is not None else None
 
 
 def unit_subentries(entry: ConfigEntry[Any]) -> list[ConfigSubentry]:

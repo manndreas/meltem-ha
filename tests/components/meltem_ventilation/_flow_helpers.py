@@ -12,6 +12,7 @@ import pytest
 from homeassistant import config_entries, data_entry_flow
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlowResult,
     ConfigSubentry,
     SubentryFlowResult,
@@ -235,9 +236,12 @@ async def _async_retry_usb_flow(hass: HomeAssistant, flow_id: str) -> ConfigFlow
     return await _async_submit_profiles(hass, result, {"slave_2": "ii_plain"})
 
 
-def _attach_coordinator(entry: MockConfigEntry, **methods: Any) -> SimpleNamespace:
-    """Give the entry a running coordinator that offers only ``methods``."""
+def _attach_coordinator(
+    hass: HomeAssistant, entry: MockConfigEntry, **methods: Any
+) -> SimpleNamespace:
+    """Mark ``entry`` loaded and give it a coordinator that offers only ``methods``."""
 
+    entry.mock_state(hass, ConfigEntryState.LOADED)
     coordinator = SimpleNamespace(**methods)
     entry.runtime_data = SimpleNamespace(coordinator=coordinator)
     return coordinator

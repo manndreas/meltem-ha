@@ -14,8 +14,8 @@ from .models import ReadJobOutcome, RoomConfig
 # Consecutive reads with a "no sensor" placeholder before an issue is raised;
 # the environment values are read once a minute, so this is about three minutes.
 MISSING_SENSOR_ISSUE_AFTER_READS = 3
-_GROUPED_PREFIX = "missing_sensors_"
-_LEGACY_PREFIX = "missing_sensor_"
+MISSING_SENSORS_ISSUE_PREFIX = "missing_sensors_"
+LEGACY_MISSING_SENSOR_ISSUE_PREFIX = "missing_sensor_"
 
 
 def _issue_sensors(issue: ir.IssueEntry) -> set[str]:
@@ -148,15 +148,19 @@ class MissingSensorIssues:
 
         rooms_by_key = {room.key: room for room in rooms}
         expected_by_room = {room.key: placeholder_sensors(room) for room in rooms_by_key.values()}
-        grouped_prefix = f"{_GROUPED_PREFIX}{self._entry_id}_"
-        legacy_prefix = f"{_LEGACY_PREFIX}{self._entry_id}_"
+        grouped_prefix = f"{MISSING_SENSORS_ISSUE_PREFIX}{self._entry_id}_"
+        legacy_prefix = f"{LEGACY_MISSING_SENSOR_ISSUE_PREFIX}{self._entry_id}_"
         other_entry_ids = [
             other.entry_id
             for other in self._hass.config_entries.async_entries(DOMAIN)
             if other.entry_id != self._entry_id and other.entry_id.startswith(f"{self._entry_id}_")
         ]
-        other_grouped_prefixes = tuple(f"{_GROUPED_PREFIX}{eid}_" for eid in other_entry_ids)
-        other_legacy_prefixes = tuple(f"{_LEGACY_PREFIX}{eid}_" for eid in other_entry_ids)
+        other_grouped_prefixes = tuple(
+            f"{MISSING_SENSORS_ISSUE_PREFIX}{eid}_" for eid in other_entry_ids
+        )
+        other_legacy_prefixes = tuple(
+            f"{LEGACY_MISSING_SENSOR_ISSUE_PREFIX}{eid}_" for eid in other_entry_ids
+        )
 
         registry = ir.async_get(self._hass)
         rooms_to_sync: set[str] = set()
@@ -185,24 +189,25 @@ class MissingSensorIssues:
             if room_key in legacy_dismissed_by_room and room_key not in legacy_undismissed_rooms:
                 ir.async_ignore_issue(self._hass, DOMAIN, self._issue_id(room_key), True)
 
-    def record(self, room: RoomConfig, outcome: ReadJobOutcome) -> None:
-        """Count placeholder readings and raise, update, or clear the room's issue."""
+    def _clear_deleted_room_issue(self, room_key: str) -> None:
+        """Reset raised state when an active issue was removed outside this tracker."""
 
-        registry = ir.async_get(self._hass)
-        issue_id = self._issue_id(room.key)
-        existing_issue = registry.async_get_issue(DOMAIN, issue_id)
+        for sensor in [sensor for rk, sensor in self._raised if rk == room_key]:
+            self._raised.discard((room_key, sensor))
+            self._missing_reads[(room_key, sensor)] = 0
 
-        room_raised = [sensor for rk, sensor in self._raised if rk == room.key]
-        if room_raised and existing_issue is None:
-            # Cleared externally (e.g. removed from registry while sensor still missing).
-            for sensor in room_raised:
-                self._raised.discard((room.key, sensor))
-                self._missing_reads[(room.key, sensor)] = 0
+    def _clear_recovered_sensors(
+        self,
+        room_key: str,
+        recovered: set[str],
+        existing_issue: ir.IssueEntry | None,
+        issue_id: str,
+    ) -> bool:
+        """Drop recovered sensors from raised or inactive issues; return whether raised changed."""
 
         changed = False
-        recovered = outcome.sensor_values & PROFILE_SENSORS
         for sensor in recovered:
-            key = (room.key, sensor)
+            key = (room_key, sensor)
             self._missing_reads.pop(key, None)
             if key in self._raised:
                 self._raised.discard(key)
@@ -213,26 +218,50 @@ class MissingSensorIssues:
             and recovered
             and existing_issue is not None
             and not existing_issue.active
-            and not any(rk == room.key for rk, _ in self._raised)
+            and not any(rk == room_key for rk, _ in self._raised)
         ):
-            inactive = self._inactive_sensors.get(room.key)
+            inactive = self._inactive_sensors.get(room_key)
             if inactive is None:
                 inactive = _issue_sensors(existing_issue)
-                self._inactive_sensors[room.key] = inactive
+                self._inactive_sensors[room_key] = inactive
             inactive.difference_update(recovered)
             if not inactive:
-                self._inactive_sensors.pop(room.key, None)
+                self._inactive_sensors.pop(room_key, None)
                 ir.async_delete_issue(self._hass, DOMAIN, issue_id)
+        return changed
 
-        for sensor in outcome.missing_sensor_values & PROFILE_SENSORS:
-            key = (room.key, sensor)
+    def _record_missing_sensors(self, room_key: str, missing: set[str]) -> bool:
+        """Increment consecutive placeholder counts; return whether any sensor crossed threshold."""
+
+        changed = False
+        for sensor in missing:
+            key = (room_key, sensor)
             if key in self._raised:
                 continue
             count = self._missing_reads[key] = self._missing_reads.get(key, 0) + 1
             if count >= MISSING_SENSOR_ISSUE_AFTER_READS:
                 self._raised.add(key)
                 changed = True
+        return changed
 
+    def record(self, room: RoomConfig, outcome: ReadJobOutcome) -> None:
+        """Count placeholder readings and raise, update, or clear the room's issue."""
+
+        issue_id = self._issue_id(room.key)
+        existing_issue = ir.async_get(self._hass).async_get_issue(DOMAIN, issue_id)
+        if existing_issue is None:
+            self._clear_deleted_room_issue(room.key)
+
+        changed = self._clear_recovered_sensors(
+            room.key,
+            set(outcome.sensor_values & PROFILE_SENSORS),
+            existing_issue,
+            issue_id,
+        )
+        changed |= self._record_missing_sensors(
+            room.key,
+            set(outcome.missing_sensor_values & PROFILE_SENSORS),
+        )
         if changed:
             self._inactive_sensors.pop(room.key, None)
             self._sync_room_issue(room)
@@ -276,4 +305,4 @@ class MissingSensorIssues:
         )
 
     def _issue_id(self, room_key: str) -> str:
-        return f"{_GROUPED_PREFIX}{self._entry_id}_{room_key}"
+        return f"{MISSING_SENSORS_ISSUE_PREFIX}{self._entry_id}_{room_key}"

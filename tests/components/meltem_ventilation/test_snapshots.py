@@ -156,7 +156,10 @@ def setup_entry_fixture(
         entry.add_to_hass(hass)
         with (
             patch(f"{_INIT}.PLATFORMS", platforms),
-            patch(f"{_INIT}.resolve_preferred_port_path", side_effect=lambda port: port),
+            patch(
+                "custom_components.meltem_ventilation.flow_helpers.resolve_preferred_port_path",
+                side_effect=lambda port: port,
+            ),
         ):
             assert await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()

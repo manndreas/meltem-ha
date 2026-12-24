@@ -32,13 +32,13 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_MAX_REQUESTS_PER_SECOND,
-    CONF_PORT,
     DEFAULT_MAX_REQUESTS_PER_SECOND,
     DOMAIN,
 )
 from .coordinator import MeltemDataUpdateCoordinator
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .entity import gateway_device_info, gateway_entity_platforms, room_entity_platforms
+from .flow_helpers import async_normalize_serial_port
 from .frontend import (
     async_notify_frontend_update,
     async_setup_frontend,
@@ -57,10 +57,7 @@ from .identifiers import (
 )
 from .migration import async_migrate_entry
 from .modbus_client import MeltemModbusClient
-from .modbus_helpers import (
-    MeltemModbusError,
-    resolve_preferred_port_path,
-)
+from .modbus_helpers import MeltemModbusError
 from .models import MeltemIntegrationConfigEntry, MeltemRuntimeData, RoomConfig
 from .platforms import PLATFORMS
 from .services import async_register_services
@@ -100,28 +97,6 @@ def _room_configs(entry: MeltemIntegrationConfigEntry) -> list[RoomConfig]:
 
 def _max_requests_per_second(entry: MeltemIntegrationConfigEntry) -> float:
     return float(entry.options.get(CONF_MAX_REQUESTS_PER_SECOND, DEFAULT_MAX_REQUESTS_PER_SECOND))
-
-
-async def _async_normalize_port(
-    hass: HomeAssistant, entry: MeltemIntegrationConfigEntry, raw_port: str
-) -> str:
-    """Store and return the stable ``/dev/serial/by-id`` path of the gateway port.
-
-    A by-id link can appear after setup, so this is a runtime fix-up, not a migration.
-    """
-
-    # Resolution walks /dev/serial/by-id, so it must not run in the event loop.
-    port = await hass.async_add_executor_job(resolve_preferred_port_path, raw_port)
-    unique_id_taken = any(
-        other.entry_id != entry.entry_id and other.unique_id == port
-        for other in hass.config_entries.async_entries(DOMAIN)
-    )
-    target_unique_id = entry.unique_id if unique_id_taken else port
-    if port != entry.data.get(CONF_PORT) or entry.unique_id != target_unique_id:
-        hass.config_entries.async_update_entry(
-            entry, data={**entry.data, CONF_PORT: port}, unique_id=target_unique_id
-        )
-    return port
 
 
 def _async_remove_unsupported_entities(
@@ -229,10 +204,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
         connection = gateway_connection_from_data(entry.data)
     except ValueError as err:
         raise ConfigEntryError(f"Invalid Meltem gateway connection configuration: {err}") from err
-    if isinstance(connection, SerialGatewayConnection):
-        connection = SerialGatewayConnection(
-            await _async_normalize_port(hass, entry, connection.port)
-        )
+    if (normalized_port := await async_normalize_serial_port(hass, entry)) is not None:
+        connection = SerialGatewayConnection(normalized_port)
     port = connection.unique_id
     rooms = _room_configs(entry)
     max_requests_per_second = _max_requests_per_second(entry)

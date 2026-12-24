@@ -13,6 +13,7 @@ from .const import DOMAIN
 # so an hourly check is enough; the first one waits until startup reads settle.
 NEW_UNIT_CHECK_SECONDS = 3600.0
 NEW_UNIT_CHECK_FIRST_DELAY_SECONDS = 300.0
+NEW_UNITS_ISSUE_PREFIX = "new_units_"
 
 
 class NewUnitIssue:
@@ -28,7 +29,7 @@ class NewUnitIssue:
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         self._hass = hass
         self._entry_id = entry_id
-        self._issue_id = f"new_units_{entry_id}"
+        self._issue_id = f"{NEW_UNITS_ISSUE_PREFIX}{entry_id}"
         # ``None`` until the first check, which settles an issue of an earlier run.
         self._reported: tuple[int, ...] | None = None
 

@@ -10,10 +10,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Any
 
-from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -27,7 +25,7 @@ from .const import (
 )
 from .identifiers import legacy_room_entity_unique_id, room_entity_unique_id
 from .models import MeltemIntegrationConfigEntry
-from .units import unit_subentry_data
+from .units import unit_subentry
 
 # Unit entity keys renamed in 2.2, mapped to their new key.
 RENAMED_ENTITY_KEYS: dict[str, str] = {"rf_fault_status": "device_fault"}
@@ -93,16 +91,8 @@ def _async_migrate_units_to_subentries(
     used_unique_ids: set[str | None] = set()
     for room in entry.data.get(CONF_ROOMS, []):
         room_key = str(room[CONF_UNIT_KEY])
-        subentry_data = unit_subentry_data(room)
-        if subentry_data["unique_id"] in used_unique_ids:
-            subentry_data["unique_id"] = None
-        used_unique_ids.add(subentry_data["unique_id"])
-        subentry = ConfigSubentry(
-            data=MappingProxyType(subentry_data["data"]),
-            subentry_type=subentry_data["subentry_type"],
-            title=subentry_data["title"],
-            unique_id=subentry_data["unique_id"],
-        )
+        subentry = unit_subentry(room, clear_unique_id=str(room["slave"]) in used_unique_ids)
+        used_unique_ids.add(subentry.unique_id)
         hass.config_entries.async_add_subentry(entry, subentry)
         # Renamed keys keep their old name here; the 2.2 step renames them.
         for entity_key in (*ENTITY_DOMAIN_BY_KEY, *RENAMED_ENTITY_KEYS):

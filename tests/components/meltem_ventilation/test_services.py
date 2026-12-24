@@ -52,7 +52,7 @@ def setup_units_fixture(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) ->
     """Set up an entry with multiple configurable room profiles and mock writes."""
 
     monkeypatch.setattr(
-        "custom_components.meltem_ventilation.resolve_preferred_port_path",
+        "custom_components.meltem_ventilation.flow_helpers.resolve_preferred_port_path",
         lambda port: port,
     )
     monkeypatch.setattr(

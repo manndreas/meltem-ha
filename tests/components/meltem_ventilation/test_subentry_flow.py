@@ -84,7 +84,7 @@ class TestUnitSubentryFlow:
         entry.mock_state(hass, ConfigEntryState.LOADED)
         probe = AsyncMock()
         _attach_coordinator(
-            entry, async_discover_gateway_units=discover, async_probe_slave_details=probe
+            hass, entry, async_discover_gateway_units=discover, async_probe_slave_details=probe
         )
 
         result = await _async_start_add_unit(hass, entry)
@@ -124,6 +124,7 @@ class TestUnitSubentryFlow:
             )
         )
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=probe,
@@ -159,6 +160,7 @@ class TestUnitSubentryFlow:
     ) -> None:
         entry.mock_state(hass, ConfigEntryState.LOADED)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=AsyncMock(
@@ -183,6 +185,7 @@ class TestUnitSubentryFlow:
     ) -> None:
         entry.mock_state(hass, ConfigEntryState.LOADED)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=AsyncMock(
@@ -209,6 +212,7 @@ class TestUnitSubentryFlow:
     ) -> None:
         entry.mock_state(hass, ConfigEntryState.LOADED)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3, 4]),
             async_probe_slave_details=AsyncMock(
@@ -249,6 +253,7 @@ class TestUnitSubentryFlow:
     ) -> None:
         entry.mock_state(hass, ConfigEntryState.LOADED)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3, 4]),
             async_probe_slave_details=AsyncMock(
@@ -304,6 +309,7 @@ class TestUnitSubentryFlow:
     ) -> None:
         entry.mock_state(hass, ConfigEntryState.LOADED)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3, 4]),
             async_probe_slave_details=AsyncMock(return_value=UnitProbeResult("plain", "basic")),
@@ -324,6 +330,7 @@ class TestUnitSubentryFlow:
     ) -> None:
         entry.mock_state(hass, ConfigEntryState.LOADED)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3, 4]),
             async_probe_slave_details=AsyncMock(side_effect=MeltemConnectionError("no answer")),
@@ -340,6 +347,7 @@ class TestUnitSubentryFlow:
     ) -> None:
         entry.mock_state(hass, ConfigEntryState.LOADED)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
             async_probe_slave_details=AsyncMock(return_value=UnitProbeResult("plain", "basic")),
@@ -381,6 +389,7 @@ class TestUnitSubentryFlow:
         )
         entry.mock_state(hass, ConfigEntryState.LOADED)
         _attach_coordinator(
+            hass,
             entry,
             async_discover_gateway_units=AsyncMock(return_value=[2, 3, 5]),
             async_probe_slave_details=AsyncMock(side_effect=MeltemConnectionError("no answer")),

@@ -11,6 +11,7 @@ from typing import Any, cast
 import probatio as vol
 from homeassistant import data_entry_flow
 from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -50,6 +51,8 @@ from .gateway_connection import (
     GatewayConnection,
     ModbusTcpGatewayConnection,
     RtuTcpGatewayConnection,
+    SerialGatewayConnection,
+    gateway_connection_from_data,
 )
 from .modbus_helpers import (
     MeltemConnectionError,
@@ -129,10 +132,6 @@ MAX_REQUEST_RATE_SELECTOR = selector.NumberSelector(
 )
 
 type _Probe = Callable[[int], Awaitable[UnitProbeResult]]
-
-
-def port_schema(default: str) -> vol.Schema:
-    return vol.Schema({vol.Required(CONF_PORT, default=default): str})
 
 
 def connection_schema(
@@ -224,14 +223,30 @@ def connection_schema(
     )
 
 
+def selected_profiles_by_slave(
+    slaves: Iterable[int], user_input: Mapping[str, Any]
+) -> dict[int, str]:
+    """Extract ``{slave: profile}`` from a submitted multi-unit profiles form."""
+
+    return {slave: str(user_input[profile_field_key(slave)]) for slave in slaves}
+
+
 def profiles_form(
     slaves: list[int],
-    defaults_by_slave: Mapping[int, str],
     probes_by_slave: Mapping[int, UnitProbeResult],
+    *,
+    existing_rooms_by_slave: Mapping[int, Mapping[str, Any]] | None = None,
+    selected_profiles: Mapping[str, Any] | None = None,
     names_by_slave: Mapping[int, str] | None = None,
 ) -> tuple[vol.Schema, dict[str, str]]:
     """Build the schema and description placeholders for one profile step."""
 
+    defaults_by_slave = profile_defaults(
+        slaves,
+        probes_by_slave,
+        existing_rooms_by_slave=existing_rooms_by_slave,
+        selected_profiles=selected_profiles,
+    )
     data_schema = vol.Schema(
         {
             vol.Required(profile_field_key(slave), default=defaults_by_slave[slave]): (
@@ -382,37 +397,39 @@ def device_names_by_slave(
     return names
 
 
-def detected_profile_default(
-    slave: int,
-    detected_profiles_by_slave: Mapping[int, str],
-    probes_by_slave: Mapping[int, UnitProbeResult] | None = None,
-) -> str:
-    """Return the default profile selection for a detected unit."""
+def detected_profile_default(probe: UnitProbeResult | None) -> str:
+    """Return the default profile selection for a probed unit."""
 
-    detected_profile = detected_profiles_by_slave.get(slave) or ""
-    probe = (probes_by_slave or {}).get(slave)
-    if probe is not None and probe.product_id == PRODUCT_ID_M_WRG:
-        return _M_WRG_SUFFIX_DEFAULT_PROFILES.get(detected_profile, "s_plain")
-    return _SUFFIX_DEFAULT_PROFILES.get(detected_profile, "ii_plain")
+    if probe is None:
+        return "ii_plain"
+    if probe.product_id == PRODUCT_ID_M_WRG:
+        return _M_WRG_SUFFIX_DEFAULT_PROFILES.get(probe.profile, "s_plain")
+    return _SUFFIX_DEFAULT_PROFILES.get(probe.profile, "ii_plain")
 
 
 def profile_defaults(
     slaves: list[int],
-    detected_profiles_by_slave: Mapping[int, str] | None = None,
-    existing_rooms_by_slave: Mapping[int, Mapping[str, Any]] | None = None,
     probes_by_slave: Mapping[int, UnitProbeResult] | None = None,
+    *,
+    existing_rooms_by_slave: Mapping[int, Mapping[str, Any]] | None = None,
+    selected_profiles: Mapping[str, Any] | None = None,
 ) -> dict[int, str]:
-    """Return the default profile per unit, preferring an already stored selection."""
+    """Return the default profile per unit: current submission, stored, then probed."""
 
-    detected = detected_profiles_by_slave or {}
+    probes = probes_by_slave or {}
     existing = existing_rooms_by_slave or {}
-    return {
-        slave: str(
-            existing.get(slave, {}).get("profile")
-            or detected_profile_default(slave, detected, probes_by_slave)
-        )
-        for slave in slaves
-    }
+    selected = selected_profiles or {}
+    defaults: dict[int, str] = {}
+    for slave in slaves:
+        field = profile_field_key(slave)
+        if field in selected:
+            defaults[slave] = str(selected[field])
+        else:
+            defaults[slave] = str(
+                existing.get(slave, {}).get("profile")
+                or detected_profile_default(probes.get(slave))
+            )
+    return defaults
 
 
 def match_existing_rooms(
@@ -457,6 +474,93 @@ def match_existing_rooms(
     return matched
 
 
+def _unique_room_key(preferred_key: str, taken_keys: set[str]) -> str:
+    """Return ``preferred_key`` or a numbered suffix not in ``taken_keys``."""
+
+    room_key = preferred_key
+    suffix = 2
+    while room_key in taken_keys:
+        room_key = f"{preferred_key}_{suffix}"
+        suffix += 1
+    return room_key
+
+
+def _build_room_dict(
+    *,
+    room_key: str,
+    name: str,
+    slave: int,
+    profile: str,
+    preview: str | None,
+    product_id: int | None,
+    app_setup_code: str | None,
+    name_is_device_name: bool,
+) -> dict[str, Any]:
+    """Build a room config dictionary, omitting unset optional identity fields."""
+
+    room: dict[str, Any] = {
+        CONF_UNIT_KEY: room_key,
+        # Only the initial device name; renaming happens in the device registry.
+        "name": name,
+        CONF_SLAVE: slave,
+        CONF_PROFILE: profile,
+        "preview": preview,
+    }
+    if name_is_device_name:
+        room[CONF_NAME_IS_DEVICE_NAME] = True
+    if product_id is not None:
+        room["product_id"] = product_id
+    if app_setup_code is not None:
+        room["app_setup_code"] = app_setup_code
+    return room
+
+
+def _build_room_for_slave(
+    slave: int,
+    selected_profile: str,
+    probe_result: UnitProbeResult | None,
+    existing_room: Mapping[str, Any],
+    *,
+    probed_codes: set[str],
+    used_room_keys: set[str],
+    reserved_room_keys: set[str],
+    used_names: set[str],
+) -> dict[str, Any]:
+    """Build one room config dict during setup or rescan and update tracking sets."""
+
+    existing_key = existing_room.get("key")
+    taken = used_room_keys if existing_key is not None else used_room_keys | reserved_room_keys
+    room_key = _unique_room_key(str(existing_key or f"slave_{slave}"), taken)
+    used_room_keys.add(room_key)
+
+    product_id = (
+        probe_result.product_id
+        if probe_result and probe_result.product_id is not None
+        else existing_room.get("product_id")
+    )
+    app_setup_code = (
+        probe_result.app_setup_code
+        if probe_result and probe_result.app_setup_code is not None
+        else _retained_app_setup_code(existing_room, probed_codes)
+    )
+    name = str(
+        existing_room.get("name") or default_room_name(selected_profile, app_setup_code, used_names)
+    )
+    used_names.add(name)
+    return _build_room_dict(
+        room_key=room_key,
+        name=name,
+        slave=slave,
+        profile=selected_profile,
+        preview=(probe_result.preview if probe_result else None) or existing_room.get("preview"),
+        product_id=product_id,
+        app_setup_code=app_setup_code,
+        name_is_device_name=(
+            not existing_room.get("name") or existing_room.get(CONF_NAME_IS_DEVICE_NAME) is True
+        ),
+    )
+
+
 def build_rooms_from_profiles(
     slaves: list[int],
     selected_profiles: Mapping[str, Any],
@@ -468,14 +572,13 @@ def build_rooms_from_profiles(
     The entities of a room follow from its profile on load, so they are not stored.
     """
 
-    rooms: list[dict[str, Any]] = []
-    probe_results_by_slave = probe_results_by_slave or {}
-    matched_rooms = match_existing_rooms(slaves, probe_results_by_slave, existing_rooms_by_slave)
+    probe_results = probe_results_by_slave or {}
+    matched_rooms = match_existing_rooms(slaves, probe_results, existing_rooms_by_slave)
     # A code a fresh probe reports belongs to that unit, so a code still stored
     # for another address is stale, for example after units changed addresses.
     probed_codes = {
         result.app_setup_code
-        for result in probe_results_by_slave.values()
+        for result in probe_results.values()
         if result.app_setup_code is not None
     }
     used_room_keys: set[str] = set()
@@ -484,62 +587,28 @@ def build_rooms_from_profiles(
     # including unmatched subentries awaiting removal confirmation.
     reserved_room_keys = {
         str(room["key"])
-        for room in (existing_rooms_by_slave or {}).values()
+        for room in (*(existing_rooms_by_slave or {}).values(), *matched_rooms.values())
         if room.get("key") is not None
-    } | {str(room["key"]) for room in matched_rooms.values() if room.get("key") is not None}
+    }
     # Kept units keep their names, so a new unit must not reuse one.
     used_names = {
         str(matched_rooms[slave]["name"])
         for slave in slaves
         if "name" in matched_rooms.get(slave, {})
     }
-
-    for slave in slaves:
-        existing_room = matched_rooms.get(slave, {})
-        probe_result = probe_results_by_slave.get(slave)
-        selected_profile = str(selected_profiles[profile_field_key(slave)])
-        existing_key = existing_room.get("key")
-        preferred_room_key = str(existing_key or f"slave_{slave}")
-        taken = used_room_keys if existing_key is not None else used_room_keys | reserved_room_keys
-        room_key = preferred_room_key
-        suffix = 2
-        while room_key in taken:
-            room_key = f"{preferred_room_key}_{suffix}"
-            suffix += 1
-        used_room_keys.add(room_key)
-        product_id = (
-            probe_result.product_id
-            if probe_result and probe_result.product_id is not None
-            else existing_room.get("product_id")
+    return [
+        _build_room_for_slave(
+            slave,
+            str(selected_profiles[profile_field_key(slave)]),
+            probe_results.get(slave),
+            matched_rooms.get(slave, {}),
+            probed_codes=probed_codes,
+            used_room_keys=used_room_keys,
+            reserved_room_keys=reserved_room_keys,
+            used_names=used_names,
         )
-        app_setup_code = (
-            probe_result.app_setup_code
-            if probe_result and probe_result.app_setup_code is not None
-            else _retained_app_setup_code(existing_room, probed_codes)
-        )
-        name = str(
-            existing_room.get("name")
-            or default_room_name(selected_profile, app_setup_code, used_names)
-        )
-        used_names.add(name)
-        room: dict[str, Any] = {
-            "key": room_key,
-            # Only the initial device name; renaming happens in the device registry.
-            "name": name,
-            "slave": slave,
-            "profile": selected_profile,
-            "preview": (probe_result.preview if probe_result else None)
-            or existing_room.get("preview"),
-        }
-        if not existing_room.get("name") or existing_room.get(CONF_NAME_IS_DEVICE_NAME) is True:
-            room[CONF_NAME_IS_DEVICE_NAME] = True
-        if product_id is not None:
-            room["product_id"] = product_id
-        if app_setup_code is not None:
-            room["app_setup_code"] = app_setup_code
-        rooms.append(room)
-
-    return rooms
+        for slave in slaves
+    ]
 
 
 def _retained_app_setup_code(
@@ -610,10 +679,6 @@ async def async_probe_units(slaves: list[int], probe: _Probe) -> dict[int, UnitP
     return results
 
 
-def probe_profiles(results: Mapping[int, UnitProbeResult]) -> dict[int, str]:
-    return {slave: result.profile for slave, result in results.items()}
-
-
 async def async_discover_units(
     hass: HomeAssistant, connection: GatewayConnection
 ) -> tuple[list[int], dict[int, UnitProbeResult]]:
@@ -659,6 +724,29 @@ async def async_resolve_port(hass: HomeAssistant, port: str) -> str:
     )
 
 
+async def async_normalize_serial_port(hass: HomeAssistant, entry: ConfigEntry[Any]) -> str | None:
+    """Store and return the stable ``/dev/serial/by-id`` path of a serial gateway entry.
+
+    Returns ``None`` for network gateways. A by-id link can appear after setup,
+    so this is a runtime fix-up, not a migration.
+    """
+
+    connection = gateway_connection_from_data(entry.data)
+    if not isinstance(connection, SerialGatewayConnection):
+        return None
+    port = await async_resolve_port(hass, connection.port)
+    existing_for_port = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, port)
+    unique_id_taken = existing_for_port is not None and existing_for_port.entry_id != entry.entry_id
+    target_unique_id = entry.unique_id if unique_id_taken else port
+    if port != entry.data.get(CONF_PORT) or entry.unique_id != target_unique_id:
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, CONF_PORT: port},
+            unique_id=target_unique_id,
+        )
+    return port
+
+
 async def async_serial_port_options(hass: HomeAssistant) -> list[str]:
     """Discover local serial device paths off the event loop."""
 
@@ -673,29 +761,24 @@ def new_unit(
     profile: str,
     probe_result: UnitProbeResult | None,
     existing_rooms: Iterable[Mapping[str, Any]],
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Build a unit added to an existing gateway, with a key and name no unit uses yet."""
 
     existing = list(existing_rooms)
-    used_keys = {str(room[CONF_UNIT_KEY]) for room in existing}
-    preferred_key = room_key = f"slave_{slave}"
-    suffix = 2
-    while room_key in used_keys:
-        room_key = f"{preferred_key}_{suffix}"
-        suffix += 1
-    room: dict[str, object] = {
-        CONF_UNIT_KEY: room_key,
-        "name": default_room_name(
-            profile,
-            probe_result.app_setup_code if probe_result is not None else None,
-            {str(room["name"]) for room in existing},
-        ),
-        CONF_NAME_IS_DEVICE_NAME: True,
-        CONF_SLAVE: slave,
-        CONF_PROFILE: profile,
-    }
-    if probe_result is not None:
-        room["preview"] = probe_result.preview
-        room["product_id"] = probe_result.product_id
-        room["app_setup_code"] = probe_result.app_setup_code
-    return room
+    room_key = _unique_room_key(f"slave_{slave}", {str(room[CONF_UNIT_KEY]) for room in existing})
+    app_setup_code = probe_result.app_setup_code if probe_result is not None else None
+    name = default_room_name(
+        profile,
+        app_setup_code,
+        {str(room["name"]) for room in existing},
+    )
+    return _build_room_dict(
+        room_key=room_key,
+        name=name,
+        slave=slave,
+        profile=profile,
+        preview=probe_result.preview if probe_result is not None else None,
+        product_id=probe_result.product_id if probe_result is not None else None,
+        app_setup_code=app_setup_code,
+        name_is_device_name=True,
+    )

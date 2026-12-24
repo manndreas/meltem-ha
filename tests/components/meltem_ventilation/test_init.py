@@ -190,7 +190,10 @@ class _SetupMocks:
 def setup_mocks(hass: HomeAssistant) -> Iterator[_SetupMocks]:
     """Run async_setup_entry without a gateway and without platforms."""
     with (
-        patch(f"{_INIT}.resolve_preferred_port_path", side_effect=lambda port: port) as resolve,
+        patch(
+            "custom_components.meltem_ventilation.flow_helpers.resolve_preferred_port_path",
+            side_effect=lambda port: port,
+        ) as resolve,
         patch(f"{_INIT}.MeltemModbusClient", autospec=True) as client_cls,
         patch(f"{_INIT}.MeltemDataUpdateCoordinator", autospec=True) as coordinator_cls,
         patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()) as forward,

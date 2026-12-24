@@ -876,6 +876,7 @@ class TestReconfigureFlow:
             await validate()
 
         coordinator = _attach_coordinator(
+            hass,
             entry,
             async_validate_replacement=AsyncMock(side_effect=_validate_replacement),
         )
