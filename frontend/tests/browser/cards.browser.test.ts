@@ -599,6 +599,246 @@ describe("Meltem custom cards in real Chromium", () => {
     clsWrap.remove();
   });
 
+  it("meltem-room-card tile layout renders compactly across 360px, 2-up section widths, Light/Dark, and RTL with 0 px overflow and 0 px write CLS", async () => {
+    const scenarios: Array<{
+      viewportWidth: number;
+      containerWidth: number;
+      dark: boolean;
+      rtl?: boolean;
+      kpiMode?: "overview" | "none";
+      payload: RoomOverviewPayload;
+    }> = [
+      { viewportWidth: 360, containerWidth: 344, dark: false, payload: SAMPLE_ROOM },
+      { viewportWidth: 360, containerWidth: 344, dark: true, payload: SAMPLE_ROOM },
+      { viewportWidth: 360, containerWidth: 344, dark: false, rtl: true, payload: SAMPLE_ROOM },
+      {
+        viewportWidth: 360,
+        containerWidth: 344,
+        dark: false,
+        kpiMode: "none",
+        payload: SAMPLE_ROOM,
+      },
+      // 2-up narrow mobile tile width (~168px)
+      {
+        viewportWidth: 360,
+        containerWidth: 168,
+        dark: false,
+        payload: {
+          ...SAMPLE_ROOM,
+          name: "Schlafzimmer Obergeschoss",
+          write_status: null,
+        },
+      },
+      // 2-up desktop tile width (~248px) with unbalanced split readout & filter warning
+      {
+        viewportWidth: 1280,
+        containerWidth: 248,
+        dark: false,
+        payload: {
+          ...SAMPLE_ROOM,
+          name: "Schlafzimmer Obergeschoss",
+          airflow_linked: false,
+          supply_level: 65,
+          extract_level: 35,
+          write_status: null,
+          days_until_filter_change: 18,
+        },
+      },
+      // Offline tile
+      {
+        viewportWidth: 1280,
+        containerWidth: 280,
+        dark: true,
+        payload: {
+          ...SAMPLE_ROOM,
+          available: false,
+          write_status: null,
+        },
+      },
+    ];
+
+    // Measure baseline compact height at 360px to verify tile is substantially shorter.
+    await page.viewport(360, 900);
+    applyTheme(false);
+    const cmpWrap = document.createElement("div");
+    cmpWrap.style.width = "344px";
+    cmpWrap.style.margin = "8px";
+    const cmpCard = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+    cmpCard.setConfig({
+      unit: "slave_2",
+      layout: "compact",
+      kpi_mode: "overview",
+      navigation_path: "room-slave-2",
+    });
+    cmpCard.hass = {
+      language: "de",
+      callWS: vi.fn(async () => ({
+        ...SAMPLE_ROOM,
+        write_status: null,
+        alerts: [],
+      })) as unknown as HomeAssistant["callWS"],
+      callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+    };
+    cmpWrap.appendChild(cmpCard);
+    document.body.appendChild(cmpWrap);
+    await vi.waitFor(() => {
+      expect(cmpCard.shadowRoot?.querySelector(".mv-room-toolbar")).not.toBeNull();
+    });
+    await cmpCard.updateComplete;
+    const compactHeight = cmpCard
+      .shadowRoot!.querySelector("ha-card")!
+      .getBoundingClientRect().height;
+    cmpWrap.remove();
+
+    for (const sc of scenarios) {
+      await page.viewport(sc.viewportWidth, 900);
+      applyTheme(sc.dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${sc.containerWidth}px`;
+      wrap.style.margin = "8px";
+      if (sc.rtl) wrap.dir = "rtl";
+      const card = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+      card.setConfig({
+        unit: "slave_2",
+        layout: "tile",
+        kpi_mode: sc.kpiMode ?? "overview",
+        navigation_path: "room-slave-2",
+      });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sc.payload) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-room-card.is-tile")).not.toBeNull();
+      });
+      await card.updateComplete;
+
+      const haCard = card.shadowRoot!.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      const tileHeight = haCard.getBoundingClientRect().height;
+      if (sc.containerWidth >= 248) {
+        expect(tileHeight).toBeLessThan(compactHeight - 130);
+        if (sc.kpiMode === "none") {
+          expect(tileHeight).toBeLessThanOrEqual(118);
+        } else {
+          expect(tileHeight).toBeLessThanOrEqual(162);
+        }
+      }
+
+      // WCAG 2.5.8 >= 24px target floor on interactive tile controls
+      const powerBtn = card.shadowRoot!.querySelector<HTMLElement>(".mv-tile-power")!;
+      expect(powerBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      const alertBtn = card.shadowRoot?.querySelector<HTMLElement>(".mv-tile-alert");
+      if (alertBtn) {
+        expect(alertBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      }
+      for (const kpiBtn of Array.from(
+        card.shadowRoot?.querySelectorAll<HTMLElement>("button.mv-tile-kpi-item") ?? [],
+      )) {
+        expect(kpiBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      }
+
+      // RTL mirroring: actions sit on the left side of the main header block
+      if (sc.rtl) {
+        const mainRect = card
+          .shadowRoot!.querySelector<HTMLElement>(".mv-tile-main")!
+          .getBoundingClientRect();
+        const actionsRect = card
+          .shadowRoot!.querySelector<HTMLElement>(".mv-tile-actions")!
+          .getBoundingClientRect();
+        expect(actionsRect.right).toBeLessThanOrEqual(mainRect.left + 1);
+      }
+
+      wrap.remove();
+    }
+
+    // 2-up side-by-side grid check (simulating 2x columns: 6 tiles inside a 520px desktop section)
+    await page.viewport(1280, 900);
+    applyTheme(false);
+    const grid = document.createElement("div");
+    grid.style.display = "grid";
+    grid.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
+    grid.style.gap = "8px";
+    grid.style.width = "520px";
+    grid.style.margin = "8px";
+    const cards: MeltemRoomCard[] = [];
+    for (const name of ["Wohnzimmer", "Schlafzimmer"]) {
+      const c = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+      c.setConfig({ unit: "slave_2", layout: "tile", kpi_mode: "overview" });
+      c.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          ...SAMPLE_ROOM,
+          name,
+          write_status: null,
+          alerts: [],
+        })) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+      };
+      grid.appendChild(c);
+      cards.push(c);
+    }
+    document.body.appendChild(grid);
+    for (const c of cards) {
+      await vi.waitFor(() => {
+        expect(c.shadowRoot?.querySelector(".mv-room-card.is-tile")).not.toBeNull();
+      });
+      await c.updateComplete;
+      const hc = c.shadowRoot!.querySelector("ha-card") as HTMLElement;
+      expect(hc.scrollWidth).toBeLessThanOrEqual(hc.clientWidth + 1);
+    }
+    const r0 = cards[0].shadowRoot!.querySelector("ha-card")!.getBoundingClientRect();
+    const r1 = cards[1].shadowRoot!.querySelector("ha-card")!.getBoundingClientRect();
+    expect(Math.abs(r0.top - r1.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(r0.height - r1.height)).toBeLessThanOrEqual(1);
+    grid.remove();
+
+    // Transient write status (idle -> pending -> idle) causes 0 px vertical CLS on tile slider.
+    await page.viewport(360, 900);
+    let pushTile!: (p: RoomOverviewPayload) => void;
+    const clsTileWrap = document.createElement("div");
+    clsTileWrap.style.width = "344px";
+    clsTileWrap.style.margin = "8px";
+    const clsTile = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+    clsTile.setConfig({ unit: "slave_2", layout: "tile", kpi_mode: "overview" });
+    clsTile.hass = {
+      language: "de",
+      connection: {
+        subscribeMessage: vi.fn(async (cb) => {
+          pushTile = cb as (p: RoomOverviewPayload) => void;
+          pushTile({ ...SAMPLE_ROOM, write_status: null, operation_mode: "manual", alerts: [] });
+          return () => {};
+        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
+      },
+      callWS: vi.fn(async () => SAMPLE_ROOM) as unknown as HomeAssistant["callWS"],
+      callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+    };
+    clsTileWrap.appendChild(clsTile);
+    document.body.appendChild(clsTileWrap);
+    await vi.waitFor(() => {
+      expect(clsTile.shadowRoot?.querySelector(".mv-tile-slider")).not.toBeNull();
+    });
+    await clsTile.updateComplete;
+    const tileSliderEl = clsTile.shadowRoot!.querySelector<HTMLElement>(".mv-tile-slider")!;
+    const sliderBaseTop = tileSliderEl.getBoundingClientRect().top;
+    pushTile({ ...SAMPLE_ROOM, write_status: "pending", operation_mode: "manual", alerts: [] });
+    await clsTile.updateComplete;
+    expect(Math.abs(tileSliderEl.getBoundingClientRect().top - sliderBaseTop)).toBeLessThanOrEqual(
+      1,
+    );
+    pushTile({ ...SAMPLE_ROOM, write_status: null, operation_mode: "manual", alerts: [] });
+    await clsTile.updateComplete;
+    expect(Math.abs(tileSliderEl.getBoundingClientRect().top - sliderBaseTop)).toBeLessThanOrEqual(
+      1,
+    );
+    clsTileWrap.remove();
+  });
+
   it("meltem-house-control-card renders without overflow at 360px, 412px, 680px, 860px & 1280px (incl. desktop 2-zone split, outdoor chip, full-width drawers, incomplete tooltip, Escape, and RTL)", async () => {
     const callService = vi.fn(async () => {});
     for (const [width, dark, rtl] of [

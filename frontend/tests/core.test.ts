@@ -351,6 +351,18 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     }
     document.documentElement.lang = "en";
     expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Card layout");
+    const layoutFieldEn = roomCtor.getConfigForm().schema.find((f) => f.name === "layout");
+    expect(
+      (
+        layoutFieldEn?.selector as {
+          select?: { options?: Array<{ value: string; label: string }> };
+        }
+      )?.select?.options,
+    ).toEqual([
+      { value: "full", label: "Full" },
+      { value: "compact", label: "Compact" },
+      { value: "tile", label: "Tile" },
+    ]);
     expect(roomCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Ventilation unit");
     expect(roomCtor.getConfigForm().computeLabel({ name: "show_profile_badge" })).toContain(
       "profile badge",
@@ -390,6 +402,18 @@ describe("registry, toast, strategies & lazy wrappers", () => {
 
     document.documentElement.lang = "de";
     expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Karten-Layout");
+    const layoutFieldDe = roomCtor.getConfigForm().schema.find((f) => f.name === "layout");
+    expect(
+      (
+        layoutFieldDe?.selector as {
+          select?: { options?: Array<{ value: string; label: string }> };
+        }
+      )?.select?.options,
+    ).toEqual([
+      { value: "full", label: "Vollständig" },
+      { value: "compact", label: "Kompakt" },
+      { value: "tile", label: "Kachel" },
+    ]);
     expect(roomCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Lüftungsgerät");
     expect(roomCtor.getConfigForm().computeLabel({ name: "show_profile_badge" })).toContain(
       "Geräteprofil-Badge",
@@ -424,6 +448,22 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       healthCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
     ).toContain("Diagnosezähler");
     document.documentElement.lang = "en";
+
+    // Pre-hydration getCardSize & getGridOptions parity for meltem-room-card layouts.
+    const roomSizeEl = document.createElement("meltem-room-card") as HTMLElement & {
+      setConfig: (c: Record<string, unknown>) => void;
+      getCardSize: () => number;
+      getGridOptions: () => Record<string, unknown>;
+    };
+    roomSizeEl.setConfig({ unit: "slave_2", layout: "full" });
+    expect(roomSizeEl.getCardSize()).toBe(4);
+    expect(roomSizeEl.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+    roomSizeEl.setConfig({ unit: "slave_2", layout: "compact" });
+    expect(roomSizeEl.getCardSize()).toBe(3);
+    expect(roomSizeEl.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+    roomSizeEl.setConfig({ unit: "slave_2", layout: "tile" });
+    expect(roomSizeEl.getCardSize()).toBe(2);
+    expect(roomSizeEl.getGridOptions()).toEqual({ columns: 6, min_columns: 6, rows: "auto" });
 
     // Pre-hydration getCardSize returns 3 (collapsed) or 6 (expanded) for unit settings.
     const settingsSizeEl = document.createElement("meltem-unit-settings-card") as HTMLElement & {

@@ -1,9 +1,10 @@
 /**
  * `custom:meltem-room-card` — Native `m³/h` Meltem room ventilation & air-quality card.
  *
- * Supports `full` and `compact` layouts, atomic `meltem_ventilation.set_airflow`
- * writes (coupled or split), keypad quick modes, intensive override, capability-
- * gated sensor control, honest write/readback status, and clickable air-quality KPIs.
+ * Supports `full`, `compact`, and flat native-HA `tile` layouts, atomic
+ * `meltem_ventilation.set_airflow` writes (coupled or split), keypad quick modes,
+ * intensive override, capability-gated sensor control, honest write/readback
+ * status, and clickable air-quality KPIs.
  */
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
@@ -45,6 +46,7 @@ import {
 import {
   airflowToFanPercentage,
   averageMeasuredAirflow,
+  buildTileKpis,
   type CommonLabels,
   clampAirflow,
   co2ChipTone,
@@ -53,6 +55,7 @@ import {
   computeModeBadge,
   computeRoomCardTone,
   computeRoomHeaderIcon,
+  computeTileAlert,
   computeWriteBadge,
   coupledSliderValue,
   DEFAULT_RESTORE_AIRFLOW,
@@ -74,6 +77,7 @@ import {
   type RoomLabels,
   type RoomWriteBadge,
   resolveRoomKpiMode,
+  resolveRoomLayout,
   resolveSplitMode,
   saveRememberedAirflow,
   sensorOptionIcon,
@@ -195,10 +199,16 @@ export class MeltemRoomCard extends LitElement {
   }
 
   getCardSize(): number {
-    return this._config.layout === "compact" ? 3 : cardMeta("meltem-room-card").cardSize;
+    const layout = resolveRoomLayout(this._config);
+    if (layout === "tile") return 2;
+    if (layout === "compact") return 3;
+    return cardMeta("meltem-room-card").cardSize;
   }
 
   getGridOptions(): Record<string, unknown> {
+    if (resolveRoomLayout(this._config) === "tile") {
+      return { columns: 6, min_columns: 6, rows: "auto" };
+    }
     return { ...cardMeta("meltem-room-card").gridOptions };
   }
 
@@ -1397,6 +1407,318 @@ export class MeltemRoomCard extends LitElement {
     return html`${kpiSection}${footerSection}`;
   }
 
+  private _renderTileLayout(
+    data: RoomOverviewPayload,
+    room: RoomLabels,
+    common: CommonLabels,
+    lang: string,
+    tone: string,
+    headerIcon: string,
+    modeBadge: ModeBadgeInfo,
+    headline: RoomHeadline,
+    target: EffectiveTargetPair,
+    writeBadge: RoomWriteBadge | null,
+    isStopped: boolean,
+    isPreviewing: boolean,
+    isPending: boolean,
+    isAutoModulated: boolean,
+    isSensorControlled: boolean,
+    canControlAirflow: boolean,
+    canTogglePower: boolean,
+    controlsDisabled: boolean,
+    sliderTone: "balanced" | "intensive",
+    showHeader: boolean,
+    navPath: string | undefined,
+    kpiMode: RoomKpiMode,
+    err: string | null,
+    writeAnnouncement: string,
+  ): TemplateResult {
+    const isRunning = !isStopped && headline.mode !== "unknown";
+    const restoreValue = clampAirflow(this._lastNonZero, data.max_airflow);
+    const powerAriaLabel = isRunning
+      ? room.power_off
+      : room.power_on_restore.replaceAll("{value}", String(restoreValue));
+    const inlineWriteBadge =
+      writeBadge && isTransientWriteStatus(data.write_status) ? writeBadge : null;
+    const actualMismatch = inlineWriteBadge
+      ? null
+      : computeActualMismatchText(data, target, false, headline.mode, isPreviewing);
+    const tileAlert = computeTileAlert(data, room, writeBadge);
+    const tileKpis = buildTileKpis(data, room, kpiMode, lang);
+    const splitAriaLabel =
+      headline.mode === "split"
+        ? `${common.supply} ${headline.supplyValue ?? "—"} ${common.m3h_unit}, ${common.extract} ${headline.extractValue ?? "—"} ${common.m3h_unit}`
+        : undefined;
+    const moreInfoEntity =
+      data.entities.supply_level ??
+      data.entities.extract_level ??
+      data.entities.operation_mode ??
+      data.entities.connectivity;
+    const canOpenMain = Boolean(navPath || moreInfoEntity);
+    const onMainClick = () => {
+      if (navPath) {
+        navigateToLovelacePath(navPath);
+      } else if (moreInfoEntity) {
+        dispatchMoreInfo(this, moreInfoEntity);
+      }
+    };
+    const showModeChip = inlineWriteBadge === null && data.available;
+    const sliderDisabled = controlsDisabled || !canControlAirflow;
+    const singleMeasured = averageMeasuredAirflow(data);
+    const overrideHint = isSensorControlled ? room.manual_override_preview : "";
+
+    const subRow = html`
+      <span class="mv-tile-sub">
+        ${
+          headline.mode === "split"
+            ? html`
+                <span class="mv-tile-flow is-split">
+                  <span class="mv-sr-only">${splitAriaLabel}</span>
+                  <span class="mv-tile-split-num" aria-hidden="true">
+                    <span>${headline.supplyValue ?? "—"}</span>
+                    <span class="mv-supply-arrow">↑</span>
+                  </span>
+                  <span class="mv-tile-split-sep" aria-hidden="true">/</span>
+                  <span class="mv-tile-split-num" aria-hidden="true">
+                    <span>${headline.extractValue ?? "—"}</span>
+                    <span class="mv-extract-arrow">↓</span>
+                  </span>
+                  ${
+                    headline.secondary
+                      ? html`<span class="mv-tile-unit" aria-hidden="true">${headline.secondary}</span>`
+                      : nothing
+                  }
+                </span>
+              `
+            : html`
+                <span
+                  class="mv-tile-flow ${
+                    headline.mode === "unavailable" || headline.mode === "unknown" ? "is-muted" : ""
+                  } ${headline.mode === "pending_balanced" ? "mv-pending-pulse" : ""}"
+                >
+                  <span>${headline.primary}</span>
+                  ${
+                    headline.secondary
+                      ? html`<span class="mv-tile-unit">${headline.secondary}</span>`
+                      : nothing
+                  }
+                </span>
+              `
+        }
+        ${
+          inlineWriteBadge
+            ? html`
+                <span
+                  class="mv-chip is-compact mv-tile-mode-chip is-write ${
+                    inlineWriteBadge.tone === "neutral" ? "" : `is-${inlineWriteBadge.tone}`
+                  } ${data.write_status === "pending" ? "mv-pending-pulse" : ""}"
+                >
+                  <ha-icon icon=${inlineWriteBadge.icon} aria-hidden="true"></ha-icon>
+                  <span class="mv-tile-mode-label">${inlineWriteBadge.label}</span>
+                </span>
+              `
+            : showModeChip
+              ? html`
+                  <span
+                    class="mv-chip is-compact mv-tile-mode-chip ${
+                      modeBadge.tone === "neutral" ? "" : `is-${modeBadge.tone}`
+                    }"
+                  >
+                    <ha-icon icon=${modeBadge.icon} aria-hidden="true"></ha-icon>
+                    <span class="mv-tile-mode-label">${modeBadge.label}</span>
+                  </span>
+                `
+              : nothing
+        }
+        ${
+          actualMismatch
+            ? html`
+                <span class="mv-tile-actual">
+                  · ${room.measured_actual.replaceAll("{value}", actualMismatch)}
+                </span>
+              `
+            : nothing
+        }
+      </span>
+    `;
+
+    const tileMainContent = html`
+      ${
+        showHeader
+          ? html`
+              <span class="mv-tile-icon" aria-hidden="true">
+                <ha-icon icon=${headerIcon}></ha-icon>
+              </span>
+              <span class="mv-tile-info">
+                <span class="mv-tile-name">${data.name}</span>
+                ${subRow}
+              </span>
+            `
+          : html`<span class="mv-tile-info">${subRow}</span>`
+      }
+    `;
+
+    const alertAriaLabel = tileAlert
+      ? tileAlert.count > 1
+        ? `${tileAlert.count}: ${tileAlert.label}`
+        : tileAlert.label
+      : "";
+    const alertCanClick = Boolean(tileAlert && (tileAlert.entityId || navPath));
+    const onAlertClick = () => {
+      if (!tileAlert) return;
+      if (tileAlert.entityId) {
+        dispatchMoreInfo(this, tileAlert.entityId);
+      } else if (navPath) {
+        navigateToLovelacePath(navPath);
+      }
+    };
+
+    return html`
+      <ha-card class="mv-room-card is-tile tone-${tone}">
+        <div class="mv-stack">
+          ${renderPostLoadErrorBanner(err, common.retry, this._widget.retry)}
+          <span class="mv-sr-only" role="status" aria-live="polite">${writeAnnouncement}</span>
+
+          <div class="mv-tile-row">
+            ${
+              showHeader && canOpenMain
+                ? html`
+                    <button
+                      type="button"
+                      class="mv-tile-main mv-tile-main-btn"
+                      title=${navPath ? common.open_details : nothing}
+                      @click=${onMainClick}
+                    >
+                      ${tileMainContent}
+                    </button>
+                  `
+                : html`<div class="mv-tile-main">${tileMainContent}</div>`
+            }
+
+            <div class="mv-tile-actions">
+              ${
+                tileAlert
+                  ? alertCanClick
+                    ? html`
+                        <button
+                          type="button"
+                          class="mv-tile-alert is-${tileAlert.severity}"
+                          aria-label=${alertAriaLabel}
+                          title=${tileAlert.label}
+                          @click=${onAlertClick}
+                        >
+                          <ha-icon icon=${tileAlert.icon} aria-hidden="true"></ha-icon>
+                          ${
+                            tileAlert.count > 1
+                              ? html`<span class="mv-tile-alert-count">${tileAlert.count}</span>`
+                              : nothing
+                          }
+                        </button>
+                      `
+                    : html`
+                        <span
+                          class="mv-tile-alert is-${tileAlert.severity}"
+                          role="img"
+                          aria-label=${alertAriaLabel}
+                          title=${tileAlert.label}
+                        >
+                          <ha-icon icon=${tileAlert.icon} aria-hidden="true"></ha-icon>
+                          ${
+                            tileAlert.count > 1
+                              ? html`<span class="mv-tile-alert-count">${tileAlert.count}</span>`
+                              : nothing
+                          }
+                        </span>
+                      `
+                  : nothing
+              }
+
+              <button
+                type="button"
+                class="mv-icon-btn mv-power-btn mv-tile-power ${isRunning ? "is-on" : ""}"
+                aria-label=${powerAriaLabel}
+                ?disabled=${controlsDisabled || !canTogglePower}
+                @click=${() => void this._onTogglePower(data)}
+              >
+                <ha-icon icon="mdi:power" aria-hidden="true"></ha-icon>
+              </button>
+            </div>
+          </div>
+
+          <mv-airflow-slider
+            class="mv-tile-slider"
+            .value=${live(this._previewSupply ?? coupledSliderValue(target))}
+            .measured=${singleMeasured}
+            .max=${data.max_airflow}
+            .tone=${sliderTone}
+            .disabled=${sliderDisabled}
+            .pending=${isPending}
+            .autoModulated=${isAutoModulated}
+            .overrideHint=${overrideHint}
+            .showTicks=${false}
+            .label=${`${data.name} ${common.balanced}`}
+            .unitLabel=${common.m3h_unit}
+            @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
+              this._previewSupply = ev.detail.value;
+              this._previewExtract = ev.detail.value;
+            }}
+            @airflow-cancel=${() => {
+              this._previewSupply = null;
+              this._previewExtract = null;
+            }}
+            @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+              if (this._busy) {
+                ev.preventDefault();
+                this._previewSupply = null;
+                this._previewExtract = null;
+                return;
+              }
+              void this._sendAirflow(data, ev.detail.value, ev.detail.value);
+            }}
+          ></mv-airflow-slider>
+
+          ${
+            tileKpis.length > 0
+              ? html`
+                  <div class="mv-tile-kpis">
+                    ${tileKpis.map((item) => {
+                      const toneClass = item.tone === "neutral" ? "" : `is-${item.tone}`;
+                      const ariaText = `${item.label}: ${item.value}`;
+                      if (item.entityId) {
+                        const entityId = item.entityId;
+                        return html`
+                          <button
+                            type="button"
+                            class="mv-metric-item mv-kpi-chip mv-tile-kpi-item ${toneClass}"
+                            aria-label=${ariaText}
+                            title=${ariaText}
+                            @click=${() => dispatchMoreInfo(this, entityId)}
+                          >
+                            <ha-icon icon=${item.icon} aria-hidden="true"></ha-icon>
+                            <span class="mv-kpi-chip-val">${item.value}</span>
+                          </button>
+                        `;
+                      }
+                      return html`
+                        <span
+                          class="mv-metric-item mv-kpi-chip mv-tile-kpi-item ${toneClass}"
+                          aria-label=${ariaText}
+                          title=${ariaText}
+                        >
+                          <ha-icon icon=${item.icon} aria-hidden="true"></ha-icon>
+                          <span class="mv-kpi-chip-val">${item.value}</span>
+                        </span>
+                      `;
+                    })}
+                  </div>
+                `
+              : nothing
+          }
+        </div>
+      </ha-card>
+    `;
+  }
+
   protected override render(): TemplateResult {
     const lang = this._lang();
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
@@ -1415,7 +1737,10 @@ export class MeltemRoomCard extends LitElement {
     if (!data) {
       return html`
         <ha-card class="is-chrome-state" aria-busy="true" aria-label=${common.loading}>
-          ${renderCardSkeleton([20, 40, 28], common.loading)}
+          ${renderCardSkeleton(
+            resolveRoomLayout(this._config) === "tile" ? [24, 30] : [20, 40, 28],
+            common.loading,
+          )}
         </ha-card>
       `;
     }
@@ -1428,13 +1753,15 @@ export class MeltemRoomCard extends LitElement {
       `;
     }
 
-    const compact = this._config.layout === "compact";
+    const layout = resolveRoomLayout(this._config);
+    const isTile = layout === "tile";
+    const compact = layout === "compact";
     const showHeader = this._config.show_header !== false;
     const showProfileBadge = !compact && this._config.show_profile_badge !== false;
     const tone = computeRoomCardTone(data);
     const headerIcon = computeRoomHeaderIcon(data);
     const modeBadge = computeModeBadge(data, room, common);
-    const splitMode = resolveSplitMode(data, this._splitOverride);
+    const splitMode = isTile ? false : resolveSplitMode(data, this._splitOverride);
     const target = effectiveTargetPair(data);
     const headline = computeAirflowHeadline(
       data,
@@ -1469,6 +1796,35 @@ export class MeltemRoomCard extends LitElement {
         ? `${writeBadge.label}: ${writeBadge.detail}`
         : writeBadge.label
       : "";
+
+    if (isTile) {
+      return this._renderTileLayout(
+        data,
+        room,
+        common,
+        lang,
+        tone,
+        headerIcon,
+        modeBadge,
+        headline,
+        target,
+        writeBadge,
+        isStopped,
+        isPreviewing,
+        isPending,
+        isAutoModulated,
+        isSensorControlled,
+        canControlAirflow,
+        canTogglePower,
+        controlsDisabled,
+        sliderTone,
+        showHeader,
+        navPath,
+        kpiMode,
+        err,
+        writeAnnouncement,
+      );
+    }
 
     return html`
       <ha-card class="mv-room-card tone-${tone} ${compact ? "is-compact" : ""}">

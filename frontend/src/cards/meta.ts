@@ -83,6 +83,7 @@ export const CARD_METAS: readonly CardMeta[] = [
               options: [
                 { value: "full", label: _isEditorGerman() ? "Vollständig" : "Full" },
                 { value: "compact", label: _isEditorGerman() ? "Kompakt" : "Compact" },
+                { value: "tile", label: _isEditorGerman() ? "Kachel" : "Tile" },
               ],
             },
           },

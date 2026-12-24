@@ -2419,6 +2419,35 @@ class TestSubscriptionsAndWebSockets:
         )
         coord._optimistic_levels.clear("slave_2")
 
+    async def test_ap5_dashboard_overview_tile_threshold(self, hass: HomeAssistant) -> None:
+        rooms = [
+            RoomConfig(key=f"slave_{idx}", name=f"Room {idx}", profile="ii_fc", slave=idx)
+            for idx in range(2, 9)
+        ]
+        _entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=rooms[:6],
+            states={r.key: RoomState() for r in rooms[:6]},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+
+        ov_six = build_view_config(hass, view="overview", language="en")
+        six_cards = [sec["cards"][0] for sec in ov_six["sections"][1:]]
+        assert len(six_cards) == 6
+        assert all(c["layout"] == "compact" for c in six_cards)
+        assert all(c["kpi_mode"] == "overview" for c in six_cards)
+
+        coord.rooms = rooms
+        coord._rooms_by_key = {r.key: r for r in rooms}
+        coord.data = {r.key: RoomState() for r in rooms}
+        ov_seven = build_view_config(hass, view="overview", language="en")
+        assert ov_seven["max_columns"] == 3
+        seven_cards = [sec["cards"][0] for sec in ov_seven["sections"][1:]]
+        assert len(seven_cards) == 7
+        assert all(c["layout"] == "tile" for c in seven_cards)
+        assert all(c["kpi_mode"] == "overview" for c in seven_cards)
+        assert all("navigation_path" in c for c in seven_cards)
+
 
 class TestFrontendCodegenTools:
     def test_ws_types_and_translations_scripts_are_in_sync(self) -> None:

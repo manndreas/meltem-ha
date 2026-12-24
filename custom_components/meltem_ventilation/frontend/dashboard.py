@@ -257,6 +257,8 @@ def _system_health_section(
     }
 
 
+_OVERVIEW_TILE_THRESHOLD = 7
+
 _MAINTENANCE_LOGBOOK_ROOM_KEYS: tuple[str, ...] = (
     "connectivity",
     "error_status",
@@ -402,6 +404,7 @@ def _overview_view(
         }
 
     max_columns = 3 if len(coordinator.rooms) >= 3 else 2
+    room_layout = "tile" if len(coordinator.rooms) >= _OVERVIEW_TILE_THRESHOLD else "compact"
     sections: list[dict[str, Any]] = [
         _house_section(
             column_span=max_columns,
@@ -413,7 +416,7 @@ def _overview_view(
         _room_section(
             room,
             rooms=coordinator.rooms,
-            layout="compact",
+            layout=room_layout,
             include_navigation=True,
             kpi_mode="overview",
         )
