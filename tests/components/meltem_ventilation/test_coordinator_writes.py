@@ -190,7 +190,7 @@ class TestEffectiveLevels:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(operation_mode="manual", target_level=40)}
 
-        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        coordinator._writes.levels_overlay.set("unit_1", (80, 20))
 
         assert coordinator.effective_levels("unit_1") == (80, 20)
 
@@ -212,7 +212,7 @@ class TestEffectiveLevels:
 
         assert coordinator.effective_levels("unit_1") == (60, 60)
         assert coordinator.level_source("unit_1") == "pending"
-        assert "unit_1" in coordinator._optimistic_levels._pending
+        assert "unit_1" in coordinator._writes.levels_overlay
 
     def test_diverging_airflows_in_manual_mode_preserve_both_directions(
         self,
@@ -279,7 +279,7 @@ class TestEffectiveLevels:
         hass: HomeAssistant,
     ) -> None:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
-        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        coordinator._writes.levels_overlay.set("unit_1", (80, 20))
         coordinator.data = {
             "unit_1": _with_fresh_read_groups(
                 RoomState(
@@ -293,7 +293,7 @@ class TestEffectiveLevels:
 
         assert coordinator.effective_levels("unit_1") == (80, 20)
         coordinator._confirm_pending_writes(coordinator.data)
-        assert coordinator._optimistic_levels.get("unit_1", None) is None
+        assert coordinator._writes.levels_overlay.get("unit_1", None) is None
         assert coordinator.level_source("unit_1") == "target"
 
     def test_overlay_tolerates_rounding_between_percent_and_raw(
@@ -301,7 +301,7 @@ class TestEffectiveLevels:
         hass: HomeAssistant,
     ) -> None:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
-        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        coordinator._writes.levels_overlay.set("unit_1", (80, 20))
         coordinator.data = {
             "unit_1": _with_fresh_read_groups(
                 RoomState(
@@ -314,14 +314,14 @@ class TestEffectiveLevels:
         }
 
         coordinator._confirm_pending_writes(coordinator.data)
-        assert coordinator._optimistic_levels.get("unit_1", None) is None
+        assert coordinator._writes.levels_overlay.get("unit_1", None) is None
 
     def test_reading_the_levels_leaves_the_overlay_in_place(
         self,
         hass: HomeAssistant,
     ) -> None:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
-        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        coordinator._writes.levels_overlay.set("unit_1", (80, 20))
         coordinator.data = {
             "unit_1": _with_fresh_read_groups(
                 RoomState(operation_mode="unbalanced", target_level=80, extract_target_level=20),
@@ -331,7 +331,24 @@ class TestEffectiveLevels:
 
         coordinator.effective_levels("unit_1")
 
-        assert "unit_1" in coordinator._optimistic_levels._pending
+        assert "unit_1" in coordinator._writes.levels_overlay
+
+    async def test_direction_write_prefers_confirmed_readback_over_settled_overlay(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator._writes.levels_overlay.set("unit_1", (80, 20))
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(operation_mode="unbalanced", target_level=79, extract_target_level=21),
+                "flow_control",
+            )
+        }
+
+        await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 50)
+
+        assert client.write_unbalanced_calls == [("unit_1", 50, 21)]
 
     async def test_an_expired_overlay_updates_the_entities(
         self,
@@ -340,7 +357,7 @@ class TestEffectiveLevels:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         updates: list[None] = []
         coordinator.async_add_listener(lambda: updates.append(None))
-        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        coordinator._writes.levels_overlay.set("unit_1", (80, 20))
         updates.clear()
 
         async_fire_time_changed(
@@ -348,7 +365,7 @@ class TestEffectiveLevels:
         )
         await hass.async_block_till_done()
 
-        assert "unit_1" not in coordinator._optimistic_levels._pending
+        assert "unit_1" not in coordinator._writes.levels_overlay
         assert updates
 
     async def test_shutdown_drops_pending_values_and_their_timers(
@@ -356,12 +373,12 @@ class TestEffectiveLevels:
         hass: HomeAssistant,
     ) -> None:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
-        coordinator._optimistic_presets.set("unit_1", "high")
+        coordinator._writes.presets_overlay.set("unit_1", "high")
 
         await coordinator.async_shutdown()
 
         assert coordinator.optimistic_preset_mode("unit_1") is None
-        assert not coordinator._optimistic_presets._cancel_expiry
+        assert not coordinator._writes.presets_overlay._entries
 
     def test_overlay_expires(self, hass: HomeAssistant) -> None:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
@@ -370,7 +387,8 @@ class TestEffectiveLevels:
                 RoomState(operation_mode="manual", target_level=40), "flow_control"
             )
         }
-        coordinator._optimistic_levels._pending["unit_1"] = ((80, 20), 0.0)
+        coordinator._writes.levels_overlay.set("unit_1", (80, 20))
+        coordinator._writes.levels_overlay._entries["unit_1"].expires_at = 0.0
 
         assert coordinator.effective_levels("unit_1") == (40, 40)
 
@@ -447,11 +465,11 @@ class TestEffectiveLevels:
     ) -> None:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(operation_mode="manual", target_level=40)}
-        coordinator._optimistic_levels.set("unit_1", (80, 20))
+        coordinator._writes.levels_overlay.set("unit_1", (80, 20))
 
         await coordinator.async_set_operation_mode("unit_1", "co2_control")
 
-        assert coordinator._optimistic_levels.get("unit_1", None) is None
+        assert coordinator._writes.levels_overlay.get("unit_1", None) is None
 
     async def test_manual_mode_without_any_known_airflow_is_refused(
         self,
@@ -750,7 +768,9 @@ class TestDirectionalWrites:
 
         with (
             patch.object(client, "write_level", new=AsyncMock(side_effect=MeltemModbusError("x"))),
-            patch("custom_components.meltem_ventilation.coordinator._LOGGER.warning") as warning,
+            patch(
+                "custom_components.meltem_ventilation.write_controller._LOGGER.warning"
+            ) as warning,
             pytest.raises(HomeAssistantError),
         ):
             await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
@@ -1516,7 +1536,7 @@ class TestOptimisticPresetOverlay:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(preset_mode="low")}
 
-        coordinator._optimistic_presets.set("unit_1", "high")
+        coordinator._writes.presets_overlay.set("unit_1", "high")
         assert coordinator.optimistic_preset_mode("unit_1") == "high"
 
         coordinator.data = _fresh(RoomState(preset_mode="high"))
@@ -1529,17 +1549,18 @@ class TestOptimisticPresetOverlay:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         state = RoomState(preset_mode="high")
         coordinator.data = {"unit_1": state}
-        coordinator._optimistic_presets.set("unit_1", "high")
+        coordinator._writes.presets_overlay.set("unit_1", "high")
 
         coordinator._confirm_pending_writes(coordinator.safe_data)
 
         assert coordinator.optimistic_preset_mode("unit_1") == "high"
-        assert "unit_1" in coordinator._optimistic_presets._pending
+        assert "unit_1" in coordinator._writes.presets_overlay
 
     def test_overlay_expires(self, hass: HomeAssistant) -> None:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(preset_mode="low")}
-        coordinator._optimistic_presets._pending["unit_1"] = ("high", 0.0)
+        coordinator._writes.presets_overlay.set("unit_1", "high")
+        coordinator._writes.presets_overlay._entries["unit_1"].expires_at = 0.0
 
         assert coordinator.optimistic_preset_mode("unit_1") is None
 
@@ -1576,7 +1597,7 @@ class TestOptimisticPresetOverlay:
         coordinator.data = {
             "unit_1": RoomState(operation_mode="manual", preset_mode=None, target_level=30)
         }
-        coordinator._optimistic_presets.set("unit_1", "low")
+        coordinator._writes.presets_overlay.set("unit_1", "low")
 
         await coordinator.async_clear_preset_mode("unit_1")
 
@@ -1604,7 +1625,7 @@ class TestOptimisticIntensiveOverlay:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(intensive_active=False)}
 
-        coordinator._optimistic_intensive.set("unit_1", True)
+        coordinator._writes.intensive_overlay.set("unit_1", True)
         assert coordinator.optimistic_intensive("unit_1") is True
 
         coordinator.data = {
@@ -1620,17 +1641,18 @@ class TestOptimisticIntensiveOverlay:
     ) -> None:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(intensive_active=pending)}
-        coordinator._optimistic_intensive.set("unit_1", pending)
+        coordinator._writes.intensive_overlay.set("unit_1", pending)
 
         coordinator._confirm_pending_writes(coordinator.safe_data)
 
         assert coordinator.optimistic_intensive("unit_1") is pending
-        assert "unit_1" in coordinator._optimistic_intensive._pending
+        assert "unit_1" in coordinator._writes.intensive_overlay
 
     def test_overlay_expires(self, hass: HomeAssistant) -> None:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(intensive_active=False)}
-        coordinator._optimistic_intensive._pending["unit_1"] = (True, 0.0)
+        coordinator._writes.intensive_overlay.set("unit_1", True)
+        coordinator._writes.intensive_overlay._entries["unit_1"].expires_at = 0.0
 
         assert coordinator.optimistic_intensive("unit_1") is None
 
@@ -1670,7 +1692,7 @@ class TestPhase04WriteEdgeCases:
             RoomState(operation_mode="manual", target_level=40, intensive_active=True)
         )
         coordinator.write_confirmations.record_pending("unit_1", "intensive", True)
-        coordinator._optimistic_intensive.set("unit_1", True)
+        coordinator._writes.intensive_overlay.set("unit_1", True)
         client.next_read_state = RoomState(
             operation_mode="off" if command == "mode_off" else "manual",
             preset_mode="low" if command == "preset" else None,
@@ -1807,7 +1829,7 @@ class TestPhase04WriteEdgeCases:
         # Measured 0 vs 2 m³/h must not be averaged into 1 when turning off the active direction.
         client.write_level_calls.clear()
         client.write_unbalanced_calls.clear()
-        coordinator._optimistic_levels.clear("unit_1")
+        coordinator._writes.levels_overlay.clear("unit_1")
         coordinator.data = {
             "unit_1": _with_fresh_read_groups(
                 RoomState(supply_air_flow=0, extract_air_flow=2), "flow"

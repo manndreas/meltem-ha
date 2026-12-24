@@ -168,14 +168,10 @@ async def async_get_config_entry_diagnostics(
     confirmations = getattr(coordinator, "write_confirmations", None)
     write_confirmations = (
         {
-            room.key: {
-                write_key: {
-                    **details,
-                    "last_error": redact_port(cast(str | None, details.get("last_error")), port),
-                }
-                for write_key, details in confirmations.attributes(room.key).items()
-                if isinstance(details, dict)
-            }
+            room.key: confirmations.attributes(
+                room.key,
+                redact_error=lambda message: redact_port(message, port),
+            )
             for room in rooms
         }
         if isinstance(confirmations, WriteConfirmations)

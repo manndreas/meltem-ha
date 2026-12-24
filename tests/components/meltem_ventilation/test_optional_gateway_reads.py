@@ -410,14 +410,14 @@ class TestExternalInputDiagnostics:
         coordinator.optional_gateway_reads["unit_list"].set_enabled("new_unit_issue", False)
         coordinator.set_optional_gateway_read_enabled("uptime", "gateway_uptime", True)
         client.uptime_error = MeltemReadQuarantinedError("paused")
-        coordinator._last_read_started = clock.now - 10.0
+        coordinator._scheduler.last_read_started = clock.now - 10.0
 
         await coordinator.async_refresh()
 
         uptime = coordinator.optional_gateway_reads["uptime"]
         assert uptime.seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
         # Skipped quarantined read does not pollute rate spacing.
-        assert coordinator._last_read_started == clock.now - 10.0
+        assert coordinator._scheduler.last_read_started == clock.now - 10.0
 
         # Sibling external-input read on unit_2 still runs when unit_1 is quarantined.
         coordinator.set_optional_gateway_read_enabled("uptime", "gateway_uptime", False)
@@ -907,7 +907,7 @@ class TestGatewayUtcClock:
             assert coordinator.safe_data["unit_1"].supply_air_flow == 75
             assert coordinator.safe_data["unit_1"].target_level == 75
             assert coordinator.optional_gateway_value("utc_clock") is None
-            assert coordinator._consecutive_transport_failures == 0
+            assert coordinator._scheduler.consecutive_transport_failures == 0
             assert coordinator.backoff_seconds is None
 
             gateway.holding[41015] = [0x5678, 0x1234]

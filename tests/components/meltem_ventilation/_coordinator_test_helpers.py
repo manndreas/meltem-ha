@@ -15,18 +15,18 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.const import DOMAIN
-from custom_components.meltem_ventilation.coordinator import (
-    TRANSPORT_BACKOFF_AFTER_FAILURES,
-    MeltemDataUpdateCoordinator,
-    PollJob,
-)
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
     ReadHealth,
     RoomConfig,
     RoomState,
 )
-from custom_components.meltem_ventilation.polling import JOB_GROUPS
+from custom_components.meltem_ventilation.polling import (
+    JOB_GROUPS,
+    TRANSPORT_BACKOFF_AFTER_FAILURES,
+    PollJob,
+)
 
 from .common import (
     TEST_GATEWAY_MAC,
@@ -56,7 +56,7 @@ def _skip_settle_delays() -> Iterator[None]:
 @pytest.fixture(name="clock")
 def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     clock = SimpleNamespace(now=time.monotonic())
-    for module in ("coordinator", "gateway_reads"):
+    for module in ("coordinator", "gateway_reads", "overlay"):
         monkeypatch.setattr(
             f"custom_components.meltem_ventilation.{module}.time",
             SimpleNamespace(monotonic=lambda: clock.now),
@@ -140,7 +140,7 @@ def _update_interval_seconds(coordinator: MeltemDataUpdateCoordinator) -> float:
 
 
 def _startup_job_count(coordinator: MeltemDataUpdateCoordinator) -> int:
-    startup_jobs = coordinator._startup_jobs
+    startup_jobs = coordinator._scheduler.startup_jobs
     assert startup_jobs is not None
     return len(startup_jobs)
 

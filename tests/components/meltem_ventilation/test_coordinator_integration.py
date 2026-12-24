@@ -44,10 +44,7 @@ from custom_components.meltem_ventilation.const import (
     TRANSPORT_READ_RECOVERY_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
 )
-from custom_components.meltem_ventilation.coordinator import (
-    TRANSPORT_BACKOFF_START_SECONDS,
-    MeltemDataUpdateCoordinator,
-)
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.missing_sensors import MISSING_SENSOR_ISSUE_AFTER_READS
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
@@ -63,6 +60,7 @@ from custom_components.meltem_ventilation.models import (
 )
 from custom_components.meltem_ventilation.polling import (
     JOB_GROUPS,
+    TRANSPORT_BACKOFF_START_SECONDS,
     JobGroup,
 )
 
@@ -274,7 +272,7 @@ class TestReadOneJob:
 
             assert not coordinator.room_available("unit_1")
             assert coordinator.backoff_seconds is None
-            assert coordinator._consecutive_transport_failures == 0
+            assert coordinator._scheduler.consecutive_transport_failures == 0
         finally:
             await coordinator.async_shutdown()
             client.shutdown()
@@ -366,7 +364,7 @@ class TestReadOneJob:
             ]
             assert coordinator.safe_data["unit_1"].read_health_for("temperature") == health
             assert coordinator.backoff_seconds is None
-            assert coordinator._consecutive_transport_failures == 0
+            assert coordinator._scheduler.consecutive_transport_failures == 0
             assert coordinator.room_runtime("unit_1").read_failures == 0
         finally:
             await coordinator.async_shutdown()
@@ -418,7 +416,7 @@ class TestReadOneJob:
             assert state.exhaust_temperature == 0.0
             assert state.read_health_for("temperature").last_error_timed_out
             assert state.read_health_for("temperature").consecutive_failures == 1
-            assert coordinator._consecutive_transport_failures == 0
+            assert coordinator._scheduler.consecutive_transport_failures == 0
             assert coordinator.backoff_seconds is None
             # The answered blocks keep the unit reachable despite the paused reads.
             assert client.read_quarantined(_ROOM_1.slave)
@@ -499,7 +497,7 @@ class TestReadOneJob:
         assert unit.read_events[len(first_reads) :] == []
         assert coordinator.room_runtime("unit_1").read_failures == 2
         assert coordinator.room_available("unit_1")
-        assert coordinator._consecutive_transport_failures == 0
+        assert coordinator._scheduler.consecutive_transport_failures == 0
 
         for _ in range(2):
             await _poll_rf()
@@ -614,7 +612,7 @@ class TestReadOneJob:
         coordinator.data = await run_tick(coordinator)
 
         assert len(unit.read_events) == reads_before
-        assert coordinator._consecutive_transport_failures == 3
+        assert coordinator._scheduler.consecutive_transport_failures == 3
         assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
         client.shutdown()
 
@@ -658,7 +656,9 @@ class TestReadOneJob:
             if event.register_type == "holding"
         ] == [REGISTER_MODE_STATUS]
         assert coordinator.room_runtime("unit_1").read_failures == 1
-        assert coordinator._consecutive_transport_failures == (3 if secondary_timeout else 0)
+        assert coordinator._scheduler.consecutive_transport_failures == (
+            3 if secondary_timeout else 0
+        )
         assert coordinator.backoff_seconds == (
             TRANSPORT_BACKOFF_START_SECONDS if secondary_timeout else None
         )

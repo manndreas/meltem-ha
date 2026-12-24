@@ -103,9 +103,13 @@ def reported_levels(state: RoomState) -> tuple[LevelPair | None, LevelSource | N
         levels: LevelPair = (state.supply_air_flow, state.extract_air_flow)
         source = LEVEL_SOURCE_MEASURED
     else:
-        levels = target_levels(state, airflow_is_fresh=airflow_is_fresh)
         targets = target_levels(state, airflow_is_fresh=False)
-        source = LEVEL_SOURCE_TARGET if levels == targets else LEVEL_SOURCE_MEASURED
+        if None not in targets or not airflow_is_fresh:
+            levels = targets
+            source = LEVEL_SOURCE_TARGET
+        else:
+            levels = target_levels(state, airflow_is_fresh=True)
+            source = LEVEL_SOURCE_TARGET if levels == targets else LEVEL_SOURCE_MEASURED
     if levels == (None, None):
         return None, None
     return levels, source

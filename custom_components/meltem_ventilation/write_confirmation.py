@@ -36,8 +36,8 @@ from .read_health import group_fresh
 CONTROL_SETTING_WRITE_PREFIX = "control_setting:"
 EXTERNAL_INPUT_WRITE_PREFIX = "external_input:"
 
-_BASE_MODE_WRITES = frozenset({"airflow_levels", "operation_mode", "preset_mode"})
-_FLOW_CONTROL_WRITES = _BASE_MODE_WRITES | {"intensive"}
+BASE_MODE_WRITES = frozenset({"airflow_levels", "operation_mode", "preset_mode"})
+_FLOW_CONTROL_WRITES = BASE_MODE_WRITES | {"intensive"}
 # Base writes that leave a running intensive override in place (HW-1).
 _WRITES_HIDDEN_BY_INTENSIVE = frozenset({"airflow_levels", "operation_mode"})
 # Outcomes a later readback can no longer change.
@@ -128,7 +128,7 @@ class WriteConfirmations:
         """Finish earlier writes replaced by an accepted command."""
 
         replaceable = (
-            _BASE_MODE_WRITES if write_key in _BASE_MODE_WRITES else frozenset[str]()
+            BASE_MODE_WRITES if write_key in BASE_MODE_WRITES else frozenset[str]()
         ) | frozenset(extra_keys)
         if not replaceable:
             return ()
@@ -241,6 +241,19 @@ class WriteConfirmations:
         confirmation = self.by_room.get(room_key, {}).get(write_key)
         return confirmation is not None and _recent(confirmation)
 
+    def _mark_issue_counted(
+        self,
+        room_key: str,
+        write_key: str,
+        confirmation: WriteConfirmation,
+        status: WriteStatus,
+    ) -> None:
+        if confirmation.issue_counted:
+            return
+        self.by_room[room_key][write_key] = replace(confirmation, issue_counted=True)
+        if self._on_issue is not None:
+            self._on_issue(room_key, write_key, status)
+
     def set_status(
         self,
         room_key: str,
@@ -255,16 +268,10 @@ class WriteConfirmations:
         previous = self.by_room.get(room_key, {}).get(write_key)
         if previous is None:
             return False
-        issue_counted = previous.issue_counted or status in _UNHEALTHY_STATUSES
-        self.by_room[room_key][write_key] = replace(
-            previous,
-            status=status,
-            actual_value=actual_value,
-            last_error=error,
-            issue_counted=issue_counted,
-        )
-        if status in _UNHEALTHY_STATUSES and not previous.issue_counted and self._on_issue:
-            self._on_issue(room_key, write_key, status)
+        updated = replace(previous, status=status, actual_value=actual_value, last_error=error)
+        self.by_room[room_key][write_key] = updated
+        if status in _UNHEALTHY_STATUSES:
+            self._mark_issue_counted(room_key, write_key, updated, status)
         return True
 
     def mark_unconfirmed(self, room_key: str, write_key: str, error: str) -> bool:
@@ -300,15 +307,11 @@ class WriteConfirmations:
             for write_key, confirmation in tuple(confirmations.items()):
                 checked = _checked_confirmation(state, write_key, confirmation)
                 if checked is not None:
-                    if (
-                        checked.status in _UNHEALTHY_STATUSES
-                        and not confirmation.issue_counted
-                        and _recent(confirmation, now=now, now_monotonic=now_monotonic)
-                    ):
-                        checked = replace(checked, issue_counted=True)
-                        if self._on_issue:
-                            self._on_issue(room_key, write_key, checked.status)
                     confirmations[write_key] = checked
+                    if checked.status in _UNHEALTHY_STATUSES and _recent(
+                        confirmation, now=now, now_monotonic=now_monotonic
+                    ):
+                        self._mark_issue_counted(room_key, write_key, checked, checked.status)
                     changed = True
                     continue
                 if (
@@ -317,10 +320,7 @@ class WriteConfirmations:
                     and _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
                     > WRITE_CONFIRMATION_TIMEOUT_SECONDS
                 ):
-                    confirmation = replace(confirmation, issue_counted=True)
-                    confirmations[write_key] = confirmation
-                    if self._on_issue:
-                        self._on_issue(room_key, write_key, "unconfirmed")
+                    self._mark_issue_counted(room_key, write_key, confirmation, "unconfirmed")
                     changed = True
         return changed
 
@@ -349,7 +349,12 @@ class WriteConfirmations:
             for confirmation in self.by_room.get(room_key, {}).values()
         )
 
-    def attributes(self, room_key: str) -> dict[str, object]:
+    def attributes(
+        self,
+        room_key: str,
+        *,
+        redact_error: Callable[[str | None], str | None] | None = None,
+    ) -> dict[str, dict[str, object]]:
         """Return the outcomes of one unit as plain state attributes."""
 
         return {
@@ -358,7 +363,11 @@ class WriteConfirmations:
                 "expected_value": confirmation.expected_value,
                 "actual_value": confirmation.actual_value,
                 "started_at": confirmation.started_at.isoformat(),
-                "last_error": confirmation.last_error,
+                "last_error": (
+                    confirmation.last_error
+                    if redact_error is None
+                    else redact_error(confirmation.last_error)
+                ),
             }
             for write_key, confirmation in self.by_room.get(room_key, {}).items()
         }

@@ -969,14 +969,14 @@ class TestSubscriptionsAndWebSockets:
         assert room_balanced["heat_recovery_efficiency"] is not None
         assert build_house_overview_response(hass)["active_cross_ventilation"]["active"] is False
         # Pending cross-ventilation levels also trigger the active banner immediately.
-        coord._optimistic_levels.set("slave_2", (45, 0))
-        coord._optimistic_levels.set("slave_3", (0, 45))
+        coord._writes.levels_overlay.set("slave_2", (45, 0))
+        coord._writes.levels_overlay.set("slave_3", (0, 45))
         pending_cv = build_house_overview_response(hass)["active_cross_ventilation"]
         assert pending_cv["active"] is True
         assert pending_cv["supply_flow"] == 45
         assert pending_cv["extract_flow"] == 45
-        coord._optimistic_levels.clear("slave_2")
-        coord._optimistic_levels.clear("slave_3")
+        coord._writes.levels_overlay.clear("slave_2")
+        coord._writes.levels_overlay.clear("slave_3")
 
         # Missing temperature group reports missing_readings HRV status when unit is available.
         coord.data["slave_2"] = RoomState(supply_air_flow=40, extract_air_flow=40).with_read_health(
@@ -1536,7 +1536,7 @@ class TestSubscriptionsAndWebSockets:
             },
         )
         coord._last_job_error = MeltemModbusError(f"Lost {port_path} R00A002")
-        coord._backoff_seconds = 15.0
+        coord._scheduler.backoff_seconds = 15.0
         coord.room_runtime("slave_3").last_read_error = RoomReadError(
             f"Error on {port_path} R00A003", ts
         )
@@ -2213,9 +2213,9 @@ class TestSubscriptionsAndWebSockets:
         coord.write_confirmations.record_pending(
             "slave_2", "airflow_levels", (0, 0), baseline=fresh
         )
-        coord._optimistic_levels.set("slave_2", (0, 0))
-        coord._optimistic_presets.clear("slave_2")
-        coord._optimistic_intensive.clear("slave_2")
+        coord._writes.levels_overlay.set("slave_2", (0, 0))
+        coord._writes.presets_overlay.clear("slave_2")
+        coord._writes.intensive_overlay.clear("slave_2")
         house_off = build_house_overview_response(hass, language="en")
         assert house_off["pending_unit_count"] == 1
         assert house_off["write_issue_unit_count"] == 0
@@ -2234,7 +2234,7 @@ class TestSubscriptionsAndWebSockets:
         assert room_off["intensive_active"] is False
 
         # Pending balanced non-zero write derives "manual" and preserves intensive_active.
-        coord._optimistic_levels.set("slave_2", (55, 55))
+        coord._writes.levels_overlay.set("slave_2", (55, 55))
         house_man = build_house_overview_response(hass, language="en")
         living_man = next(u for u in house_man["units"] if u["key"] == "slave_2")
         assert living_man["operation_mode"] == "manual"
@@ -2242,7 +2242,7 @@ class TestSubscriptionsAndWebSockets:
         assert living_man["intensive_active"] is True
 
         # Pending unbalanced write derives "unbalanced" and propagates to cross_ventilation.
-        coord._optimistic_levels.set("slave_2", (50, 0))
+        coord._writes.levels_overlay.set("slave_2", (50, 0))
         coord.write_confirmations.set_status(
             "slave_2", "airflow_levels", "mismatch", actual_value=(40, 40)
         )
@@ -2263,7 +2263,7 @@ class TestSubscriptionsAndWebSockets:
         assert {"supply_level", "extract_level", "frost_protection_active", "connectivity"} <= set(
             cv_living["entities"]
         )
-        coord._optimistic_levels.clear("slave_2")
+        coord._writes.levels_overlay.clear("slave_2")
 
         # 4. Climate chart subscription ignores diagnostics-only topic updates (CC-12).
         chart_conn = _FakeWsConnection(is_admin=True)
@@ -2463,12 +2463,12 @@ class TestSubscriptionsAndWebSockets:
         assert cv_by_key["slave_5"]["operation_mode_entity_id"] is None
 
         # Pending optimistic unbalanced write derives operation_mode="unbalanced" in cross-vent too.
-        coord._optimistic_levels.set("slave_2", (40, 0))
+        coord._writes.levels_overlay.set("slave_2", (40, 0))
         cv_pending = build_cross_ventilation_response(hass, language="en")
         assert next(u for u in cv_pending["units"] if u["key"] == "slave_2")["operation_mode"] == (
             "unbalanced"
         )
-        coord._optimistic_levels.clear("slave_2")
+        coord._writes.levels_overlay.clear("slave_2")
 
     async def test_ap5_dashboard_overview_tile_threshold(self, hass: HomeAssistant) -> None:
         rooms = [
@@ -3361,7 +3361,7 @@ class TestSubscriptionsAndWebSockets:
         # 6. Climate matrix edge cases: offline unit, pending optimistic airflow, stale temperature/aq.
         #    Note: zulu/alpha/bravo only have "flow" & "filter" fresh (temperature/air_quality stale).
         coord._runtimes["slave_4"].read_failures = 3
-        coord._optimistic_levels.set("slave_2", (60, 0))
+        coord._writes.levels_overlay.set("slave_2", (60, 0))
         matrix_edge = build_climate_matrix_response(hass)
         m_zulu = next(u for u in matrix_edge["units"] if u["key"] == "slave_2")
         m_bravo = next(u for u in matrix_edge["units"] if u["key"] == "slave_4")
@@ -3377,7 +3377,7 @@ class TestSubscriptionsAndWebSockets:
         assert m_bravo["supply_air_flow"] is None
         assert m_bravo["extract_air_temperature"] is None
         assert m_bravo["heat_recovery_efficiency"] is None
-        coord._optimistic_levels.clear("slave_2")
+        coord._writes.levels_overlay.clear("slave_2")
         coord._runtimes["slave_4"].read_failures = 0
 
         # 7. AP 4 WS removal & Voluptuous WS schema validation.

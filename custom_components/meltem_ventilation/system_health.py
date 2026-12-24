@@ -39,37 +39,21 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
     if not loaded:
         return {"loaded_entries": 0}
 
-    if len(loaded) == 1:
-        _entry, coordinator, port = loaded[0]
-        last_job_error = coordinator.last_job_error
-        return {
-            "loaded_entries": 1,
-            "configured_units": len(coordinator.rooms),
-            "state_units": coordinator.state_room_count,
-            "last_update_success": coordinator.last_update_success,
-            # The page is often pasted into issues, and by-id paths carry serial numbers.
-            "last_job_error": (
-                redact_error(str(last_job_error), port) if last_job_error is not None else "none"
-            ),
-            "last_unit_errors": _last_unit_errors(coordinator, port) or "none",
-            "unavailable_units": _unavailable_units(coordinator, port) or "none",
-            "stale_read_groups": _stale_read_groups(coordinator, port) or "none",
-        }
-
     job_errors: list[str] = []
     unit_errors: list[str] = []
     unavailable: list[str] = []
     stale_groups: list[str] = []
+    multi_entry = len(loaded) > 1
     for entry, coordinator, port in loaded:
-        label = redact_error(entry.title, port) or entry.entry_id
+        prefix = f"{redact_error(entry.title, port) or entry.entry_id}: " if multi_entry else ""
         if coordinator.last_job_error is not None:
-            job_errors.append(f"{label}: {redact_error(str(coordinator.last_job_error), port)}")
+            job_errors.append(f"{prefix}{redact_error(str(coordinator.last_job_error), port)}")
         if errors := _last_unit_errors(coordinator, port):
-            unit_errors.append(f"{label}: {errors}")
+            unit_errors.append(f"{prefix}{errors}")
         if unavailable_rooms := _unavailable_units(coordinator, port):
-            unavailable.append(f"{label}: {unavailable_rooms}")
+            unavailable.append(f"{prefix}{unavailable_rooms}")
         if stale := _stale_read_groups(coordinator, port):
-            stale_groups.append(f"{label}: {stale}")
+            stale_groups.append(f"{prefix}{stale}")
 
     return {
         "loaded_entries": len(loaded),

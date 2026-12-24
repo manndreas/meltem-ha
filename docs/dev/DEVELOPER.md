@@ -112,12 +112,14 @@ external-input retry) is moved to the end of the pause instead of recording a
 false unconfirmed write.
 
 Everything else the coordinator tracks for one unit between reads and writes
-is a `RoomRuntime` (`room_runtime.py`, `coordinator.room_runtime(key)`): the
+is a `RoomRuntime` (`models.py`, `coordinator.room_runtime(key)`): the
 run of failed read jobs, the last read error, whether its unavailability was
 logged, the target-read failure streak, the mode-group health of an interrupted
-flow write, and the fallback of the last fan write. Pending display values stay
-in the `OptimisticOverlay` instances and write outcomes in
-`WriteConfirmations`.
+flow write, the fallback of the last fan write, and whether directional airflow
+is linked. Pending display values stay in the `OptimisticOverlay` instances and
+write outcomes in `WriteConfirmations` (coordinated by `WriteController` in
+`write_controller.py`, while `PollScheduler` in `polling.py` owns poll jobs and
+gateway backoff).
 
 Gateway measured flow totals use room and read-group
 availability. Missing contributors make the native total unknown, with

@@ -320,13 +320,13 @@ def mock_coordinator() -> MagicMock:
 def skip_startup(coordinator: MeltemDataUpdateCoordinator) -> None:
     """Treat the first pass over all read groups as done."""
 
-    coordinator._startup_jobs = []
+    coordinator._scheduler.startup_jobs = []
 
 
 def allow_next_read(coordinator: MeltemDataUpdateCoordinator) -> None:
     """Let the next read start now, regardless of the request-rate cap."""
 
-    coordinator._last_read_started = None
+    coordinator._scheduler.last_read_started = None
 
 
 async def run_tick(coordinator: MeltemDataUpdateCoordinator) -> dict[str, RoomState]:

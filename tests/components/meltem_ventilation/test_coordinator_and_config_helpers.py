@@ -20,11 +20,6 @@ from custom_components.meltem_ventilation.const import (
 from custom_components.meltem_ventilation.coordinator import (
     ROOM_SILENT_AFTER_SECONDS,
     ROOM_UNAVAILABLE_AFTER_FAILURES,
-    SILENT_ROOM_POLL_SECONDS,
-    TRANSPORT_BACKOFF_AFTER_FAILURES,
-    TRANSPORT_BACKOFF_MAX_SECONDS,
-    TRANSPORT_BACKOFF_START_SECONDS,
-    PollJob,
 )
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.models import (
@@ -36,7 +31,14 @@ from custom_components.meltem_ventilation.models import (
     UnitProbeResult,
     WriteConfirmation,
 )
-from custom_components.meltem_ventilation.polling import select_due_job
+from custom_components.meltem_ventilation.polling import (
+    SILENT_ROOM_POLL_SECONDS,
+    TRANSPORT_BACKOFF_AFTER_FAILURES,
+    TRANSPORT_BACKOFF_MAX_SECONDS,
+    TRANSPORT_BACKOFF_START_SECONDS,
+    PollJob,
+    select_due_job,
+)
 
 from ._coordinator_test_helpers import (
     _HUMIDITY_START_WRITE,
@@ -67,8 +69,8 @@ class TestCoordinatorResilience:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
 
         with (
-            patch("custom_components.meltem_ventilation.coordinator._LOGGER.info") as info,
-            patch("custom_components.meltem_ventilation.coordinator._LOGGER.debug") as debug,
+            patch("custom_components.meltem_ventilation.polling._LOGGER.info") as info,
+            patch("custom_components.meltem_ventilation.polling._LOGGER.debug") as debug,
         ):
             for _ in range(TRANSPORT_BACKOFF_AFTER_FAILURES - 1):
                 coordinator._on_transport_failure()
@@ -230,7 +232,7 @@ class TestCoordinatorResilience:
         coordinator.update_request_rate(4.0)
 
         assert client.max_requests_per_second == 4.0
-        assert coordinator._tick_seconds == 0.25
+        assert coordinator._scheduler.tick_seconds == 0.25
         assert 0.25 <= _update_interval_seconds(coordinator) < 1.25
 
     def test_idle_tick_when_no_jobs_are_configured(
@@ -400,7 +402,7 @@ class TestSilentUnitScheduling:
         coordinator, _ = _build_coordinator(hass, [_UNIT_1])
         assert not coordinator._room_silent("unit_1")
 
-        coordinator._started_at -= ROOM_SILENT_AFTER_SECONDS + 1
+        coordinator._scheduler._started_at -= ROOM_SILENT_AFTER_SECONDS + 1
 
         assert coordinator._room_silent("unit_1")
 

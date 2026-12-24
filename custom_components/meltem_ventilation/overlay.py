@@ -5,6 +5,7 @@ from __future__ import annotations
 import operator
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 
@@ -13,6 +14,18 @@ from homeassistant.helpers.event import async_call_later
 
 from .models import EMPTY_ROOM_STATE, ReadHealth, RoomState
 from .read_health import read_since
+
+
+@dataclass(slots=True)
+class _OverlayEntry[T]:
+    """One pending optimistic value with its expiry and read-health baseline."""
+
+    value: T
+    expires_at: float
+    # Read health of each read group when the value was set. Reads and
+    # writes share the gateway lock, so only a later read changes it.
+    baseline: tuple[ReadHealth, ...]
+    cancel_expiry: CALLBACK_TYPE
 
 
 class OptimisticOverlay[T, C]:
@@ -41,21 +54,17 @@ class OptimisticOverlay[T, C]:
         self._read_groups = read_groups
         self._state_fn = state_fn
         self._read_since_fn = read_since_fn
-        self._pending: dict[str, tuple[T, float]] = {}
-        # Read health of each read group when the value was set. Reads and
-        # writes share the gateway lock, so only a later read changes it.
-        self._baseline: dict[str, tuple[ReadHealth, ...]] = {}
-        self._cancel_expiry: dict[str, CALLBACK_TYPE] = {}
+        self._entries: dict[str, _OverlayEntry[T]] = {}
+
+    def __contains__(self, room_key: str) -> bool:
+        return room_key in self._entries
 
     def set(self, room_key: str, value: T) -> None:
-        self._stop_expiry(room_key)
-        self._pending[room_key] = (value, time.monotonic() + self._ttl_seconds)
+        self._drop_entry(room_key)
         state = self._state_fn(room_key) or EMPTY_ROOM_STATE
-        self._baseline[room_key] = tuple(
-            state.read_health_for(group_key) for group_key in self._read_groups
-        )
+        baseline = tuple(state.read_health_for(group_key) for group_key in self._read_groups)
         # The UI has to drop the pending value even if no poll follows.
-        self._cancel_expiry[room_key] = async_call_later(
+        cancel_expiry = async_call_later(
             self._hass,
             self._ttl_seconds,
             HassJob(
@@ -64,25 +73,29 @@ class OptimisticOverlay[T, C]:
                 cancel_on_shutdown=True,
             ),
         )
+        self._entries[room_key] = _OverlayEntry(
+            value=value,
+            expires_at=time.monotonic() + self._ttl_seconds,
+            baseline=baseline,
+            cancel_expiry=cancel_expiry,
+        )
         self._on_change(room_key)
 
     def clear(self, room_key: str, *, notify: bool = True) -> None:
-        self._stop_expiry(room_key)
-        self._baseline.pop(room_key, None)
-        if self._pending.pop(room_key, None) is not None and notify:
+        if self._drop_entry(room_key) and notify:
             self._on_change(room_key)
 
     def read_since_set(self, room_key: str, state: RoomState | None) -> bool:
         """Return whether a fresh read of ``read_groups`` arrived after ``set``."""
 
-        baseline = self._baseline.get(room_key)
-        if state is None or baseline is None:
+        entry = self._entries.get(room_key)
+        if state is None or entry is None:
             return False
         if self._read_since_fn is not None:
-            return self._read_since_fn(state, baseline)
+            return self._read_since_fn(state, entry.baseline)
         return any(
             read_since(state, group_key, group_baseline)
-            for group_key, group_baseline in zip(self._read_groups, baseline, strict=True)
+            for group_key, group_baseline in zip(self._read_groups, entry.baseline, strict=True)
         )
 
     def active(self, room_key: str, state: RoomState | None, confirmed: C | None) -> T | None:
@@ -101,41 +114,37 @@ class OptimisticOverlay[T, C]:
     def settle(self, room_key: str, confirmed: C | None) -> bool:
         """Drop the pending value once a readback confirms it; return whether it was dropped."""
 
-        pending = self._pending.get(room_key)
-        if pending is None or confirmed is None or not self._matches(confirmed, pending[0]):
+        entry = self._entries.get(room_key)
+        if entry is None or confirmed is None or not self._matches(confirmed, entry.value):
             return False
-        self._stop_expiry(room_key)
-        del self._pending[room_key]
-        self._baseline.pop(room_key, None)
+        self._drop_entry(room_key)
         return True
 
     def get(self, room_key: str, confirmed: C | None) -> T | None:
         """Return the pending value, or ``None`` once it is confirmed or stale."""
 
-        pending = self._pending.get(room_key)
-        if pending is None:
+        entry = self._entries.get(room_key)
+        if entry is None:
             return None
-        value, expires_at = pending
-        if time.monotonic() >= expires_at or (
-            confirmed is not None and self._matches(confirmed, value)
+        if time.monotonic() >= entry.expires_at or (
+            confirmed is not None and self._matches(confirmed, entry.value)
         ):
             return None
-        return value
+        return entry.value
 
     def shutdown(self) -> None:
-        for cancel in self._cancel_expiry.values():
-            cancel()
-        self._cancel_expiry.clear()
-        self._pending.clear()
-        self._baseline.clear()
+        for entry in self._entries.values():
+            entry.cancel_expiry()
+        self._entries.clear()
 
-    def _stop_expiry(self, room_key: str) -> None:
-        if (cancel := self._cancel_expiry.pop(room_key, None)) is not None:
-            cancel()
+    def _drop_entry(self, room_key: str) -> bool:
+        entry = self._entries.pop(room_key, None)
+        if entry is None:
+            return False
+        entry.cancel_expiry()
+        return True
 
     @callback
     def _expire(self, room_key: str, _now: datetime) -> None:
-        self._cancel_expiry.pop(room_key, None)
-        self._baseline.pop(room_key, None)
-        if self._pending.pop(room_key, None) is not None:
+        if self._entries.pop(room_key, None) is not None:
             self._on_change(room_key)

@@ -43,9 +43,6 @@ from custom_components.meltem_ventilation.const import (
 )
 from custom_components.meltem_ventilation.coordinator import (
     LOCAL_DIAGNOSTIC_REFRESH_INTERVAL,
-    TRANSPORT_BACKOFF_MAX_SECONDS,
-    TRANSPORT_BACKOFF_START_SECONDS,
-    UNREAD_GROUP_RETRY_SECONDS,
     MeltemDataUpdateCoordinator,
 )
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
@@ -66,6 +63,9 @@ from custom_components.meltem_ventilation.models import (
 from custom_components.meltem_ventilation.polling import (
     AIRFLOW_REFRESH_PLAN,
     JOB_GROUPS,
+    TRANSPORT_BACKOFF_MAX_SECONDS,
+    TRANSPORT_BACKOFF_START_SECONDS,
+    UNREAD_GROUP_RETRY_SECONDS,
     room_needs_job,
 )
 
@@ -124,7 +124,7 @@ class TestFirstRefresh:
         expected = {(job.room_key, job.refresh_plan) for job in coordinator.poll_jobs}
         await coordinator.async_refresh()
         attempts = 1
-        while coordinator._startup_jobs:
+        while coordinator._scheduler.startup_jobs:
             clock.now += _update_interval_seconds(coordinator)
             await coordinator.async_refresh()
             attempts += 1
@@ -225,7 +225,7 @@ class TestFirstRefresh:
         try:
             with pytest.raises(UpdateFailed):
                 await poll()
-            assert coordinator._consecutive_transport_failures == 0
+            assert coordinator._scheduler.consecutive_transport_failures == 0
             reads_before = len(unit.read_events)
 
             for _ in range(3):
@@ -233,7 +233,7 @@ class TestFirstRefresh:
             with pytest.raises(UpdateFailed):
                 await poll()
             assert len(unit.read_events) == reads_before
-            assert coordinator._consecutive_transport_failures == 3
+            assert coordinator._scheduler.consecutive_transport_failures == 3
             assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
 
             client._component_backoff.until[(_ROOM_1.slave, "airflow")] = time.monotonic() - 1
@@ -243,7 +243,7 @@ class TestFirstRefresh:
             unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [30, 30]
             unit.holding[REGISTER_MODE_STATUS] = [3, 60, 0]
             await poll()
-            assert coordinator._consecutive_transport_failures == 0
+            assert coordinator._scheduler.consecutive_transport_failures == 0
             assert coordinator.backoff_seconds is None
         finally:
             await coordinator.async_shutdown()
@@ -319,7 +319,7 @@ class TestFirstRefresh:
             assert not coordinator.last_update_success
             assert _update_interval_seconds(coordinator) >= TRANSPORT_BACKOFF_START_SECONDS
             clock.now += _update_interval_seconds(coordinator)
-        assert not coordinator._startup_jobs
+        assert not coordinator._scheduler.startup_jobs
         assert (
             coordinator._startup_states["unit_1"].read_health_for("flow").consecutive_failures >= 3
         )
@@ -372,7 +372,7 @@ class TestFirstRefresh:
         await coordinator.async_refresh()
 
         assert client.read_calls == [("unit_1", RefreshPlan.only(refresh_status=True))]
-        assert not coordinator._startup_jobs
+        assert not coordinator._scheduler.startup_jobs
 
     async def test_rate_limited_tick_during_failed_startup_stays_unsuccessful(
         self,
@@ -387,7 +387,7 @@ class TestFirstRefresh:
         # A local keeps the type checker from narrowing the coordinator itself.
         data = coordinator.data
         assert data is None
-        assert coordinator._consecutive_transport_failures == 1
+        assert coordinator._scheduler.consecutive_transport_failures == 1
         assert client.uptime_calls == 0
 
         # A refresh inside the request-rate spacing skips room jobs, runs the
@@ -399,7 +399,7 @@ class TestFirstRefresh:
         assert not coordinator.last_update_success
         data = coordinator.data
         assert data is None
-        assert coordinator._consecutive_transport_failures == 1
+        assert coordinator._scheduler.consecutive_transport_failures == 1
         assert client.uptime_calls == 1
         assert coordinator.optional_gateway_value("uptime") == 123
         assert coordinator.next_poll_delay >= TRANSPORT_BACKOFF_START_SECONDS
@@ -419,7 +419,7 @@ class TestFirstRefresh:
         await coordinator.async_refresh()
 
         assert client.uptime_calls == 1
-        assert coordinator._last_read_started == clock.now
+        assert coordinator._scheduler.last_read_started == clock.now
 
         # A room job that becomes due before the read spacing expires waits for
         # the next slot.
@@ -519,7 +519,7 @@ class TestStartupWithRealClient:
             assert status_attributes["stale"] is None
 
             steps = 0
-            while coordinator._startup_jobs:
+            while coordinator._scheduler.startup_jobs:
                 clock.now += _update_interval_seconds(coordinator)
                 await coordinator.async_refresh()
                 steps += 1
@@ -830,7 +830,7 @@ class TestSchedulerWakeups:
 
         await run_tick(coordinator)
 
-        assert _update_interval_seconds(coordinator) == coordinator._tick_seconds
+        assert _update_interval_seconds(coordinator) == coordinator._scheduler.tick_seconds
 
     def test_next_tick_waits_exactly_until_the_next_due_job(self, hass: HomeAssistant) -> None:
         coordinator, _ = _build(hass)
@@ -870,7 +870,7 @@ class TestSchedulerWakeups:
 
     def test_backoff_interval_survives_rescheduling(self, hass: HomeAssistant) -> None:
         coordinator, _ = _build(hass)
-        coordinator._backoff_seconds = TRANSPORT_BACKOFF_MAX_SECONDS
+        coordinator._scheduler.backoff_seconds = TRANSPORT_BACKOFF_MAX_SECONDS
         coordinator._next_poll_delay = TRANSPORT_BACKOFF_MAX_SECONDS
 
         coordinator._schedule_next_tick()
@@ -967,13 +967,13 @@ class TestSchedulerWakeups:
             hours_1.next_due = clock.now
             flow_2.next_due = clock.now + 0.1
             allow_next_read(coordinator)
-            coordinator._last_read_started = clock.now - 10.0
+            coordinator._scheduler.last_read_started = clock.now - 10.0
 
             await run_tick(coordinator)
 
             # Slow job retries after quarantine instead of 3600 s, and did not consume a rate slot.
             assert hours_1.next_due == pytest.approx(clock.now + TRANSPORT_READ_RECOVERY_SECONDS)
-            assert coordinator._last_read_started == clock.now - 10.0
+            assert coordinator._scheduler.last_read_started == clock.now - 10.0
 
             clock.now += 0.1
             updated = await run_tick(coordinator)
@@ -1065,7 +1065,7 @@ class TestPostWriteRefresh:
     ) -> None:
         coordinator, client = _build(hass, max_requests_per_second=0.5)
         coordinator.data = {"unit_1": RoomState(target_level=10)}
-        coordinator._last_read_started = time.monotonic()
+        coordinator._scheduler.last_read_started = time.monotonic()
 
         waiting = asyncio.Event()
         resume = asyncio.Event()
