@@ -65,7 +65,7 @@ which fails below the coverage threshold configured in `pyproject.toml`. CI
 also runs Ruff, repository hygiene, `mypy --strict` across `custom_components`,
 `tests` and `tools`, `Frontend JS` (ws_types, i18n sync, Biome, TypeScript,
 non-mutating `build:check`, Vitest coverage, and Markdownlint), `Frontend Browser (Chromium)`,
-Hassfest, and HACS validation, gathered in `CI Gate`.
+Hassfest, and Marketplace validation, gathered in `CI Gate`.
 
 Useful focused test runs:
 
@@ -147,7 +147,7 @@ python -m tools.raw_requests --help
   the latest `main`, open a pull request, wait for `CI Gate` to turn green, and
   squash-merge (deleting the branch afterward). CI (repository hygiene, Ruff,
   strict `mypy`, pytest with coverage gate, Frontend JS & Markdownlint,
-  Frontend Browser (Chromium), **Hassfest**, and **HACS validation**) runs on
+  Frontend Browser (Chromium), **Hassfest**, and **Marketplace validation**) runs on
   every pull request and every push to `main`.
 - **One topic per pull request**, based on the latest `main`.
 - **Conventional Commits** for commit messages, for example

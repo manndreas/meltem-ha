@@ -65,7 +65,7 @@
   - `make check-changed` (or `QUIET=1 make check-changed`): run only checks affected by branch and working-tree changes
   - `make check-ai`: parallel full local CI mirror with compact, low-noise output (`QUIET=1`) ideal for AI agents (`make check` for full interactive output; `make check-full` to include real-Chromium browser tests)
   - `make pre-push`: 2–3 s sanity gate (Ruff, hygiene, i18n, `ws-types`, Biome, bundle check); run `make install-hooks` once to wire it into `.git/hooks/pre-push`
-- CI runs `ruff format --check`, `ruff check`, repository hygiene, `mypy --strict` across `custom_components/meltem_ventilation`, `tests`, and `tools`, `pytest -n auto --dist worksteal --cov`, Frontend JS (`ws-types`, `i18n-check`, Biome, `tsc`, `build:check`, parallel `node --check`, Vitest coverage, Markdownlint), Frontend Browser (Chromium), Hassfest, and HACS validation (with PR path filtering and `.mypy_cache` / Playwright caching), gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
+- CI runs `ruff format --check`, `ruff check`, repository hygiene, `mypy --strict` across `custom_components/meltem_ventilation`, `tests`, and `tools`, `pytest -n auto --dist worksteal --cov`, Frontend JS (`ws-types`, `i18n-check`, Biome, `tsc`, `build:check`, parallel `node --check`, Vitest coverage, Markdownlint), Frontend Browser (Chromium), Hassfest, and Marketplace Validation (with PR path filtering and `.mypy_cache` / Playwright caching), gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
 - Focused runs are usually enough while iterating, for example:
   - `pytest tests/components/meltem_ventilation/test_modbus_client.py`
   - `pytest tests/components/meltem_ventilation/test_transport.py`

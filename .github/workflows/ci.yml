@@ -103,8 +103,8 @@ jobs:
       - name: Run hassfest
         uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master
 
-  hacs:
-    name: HACS Validation
+  marketplace:
+    name: Marketplace Validation
     needs: changes
     if: ${{ needs.changes.outputs.ha_meta == 'true' && !github.event.repository.private }}
     runs-on: ubuntu-26.04
@@ -115,7 +115,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run HACS validation
+      - name: Run Marketplace validation
         uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
         with:
           category: integration
@@ -326,7 +326,7 @@ jobs:
     needs:
       - changes
       - hassfest
-      - hacs
+      - marketplace
       - ruff
       - frontend-js
       - frontend-browser
