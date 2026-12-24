@@ -1296,7 +1296,62 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       expect(
         plainEl.shadowRoot?.querySelector(".mv-card-header .mv-chip:not(.us-unit-name)"),
       ).toBeNull();
+      // show_unit_badge=false suppresses redundant unit name chip in room subviews.
+      plainEl.setConfig({
+        unit: "slave_3",
+        show_unit_badge: false,
+        show_profile_badge: false,
+        language: "en",
+      });
+      await plainEl.updateComplete;
+      expect(plainEl.shadowRoot?.querySelector(".us-unit-name")).toBeNull();
+      expect(plainEl.shadowRoot?.querySelector(".us-header-meta")).toBeNull();
+
+      // show_unit_badge=false with show_profile_badge=true keeps profile badge and mode chip visible.
+      plainEl.setConfig({
+        unit: "slave_3",
+        show_unit_badge: false,
+        show_profile_badge: true,
+        language: "en",
+      });
+      await plainEl.updateComplete;
+      expect(plainEl.shadowRoot?.querySelector(".us-unit-name")).toBeNull();
+      expect(plainEl.shadowRoot?.querySelector(".us-header-meta")).not.toBeNull();
+      expect(plainEl.shadowRoot?.querySelector(".us-header-meta")?.textContent).toContain(
+        "M-WRG-II (-FC)",
+      );
       plainEl.remove();
+
+      // Switching unit via device_id resets dirty draft cleanly.
+      const switchEl = document.createElement(
+        "mv-test-unit-settings-card",
+      ) as MeltemUnitSettingsCard;
+      switchEl.setConfig({ unit: "dev_living", default_expand_curves: true, language: "en" });
+      switchEl.hass = {
+        language: "en",
+        callWS: vi.fn(async (msg: Record<string, unknown>) =>
+          msg.unit === "dev_bedroom"
+            ? sampleSettings({ unit_key: "slave_3", name: "Bedroom", device_id: "dev_bedroom" })
+            : sampleSettings({ unit_key: "slave_2", name: "Living", device_id: "dev_living" }),
+        ) as unknown as HomeAssistant["callWS"],
+      };
+      document.body.appendChild(switchEl);
+      await vi.waitFor(() => {
+        expect(switchEl.shadowRoot?.querySelector("input.us-num-input")).not.toBeNull();
+      });
+      const firstInput = switchEl.shadowRoot?.querySelector<HTMLInputElement>("input.us-num-input");
+      if (firstInput) {
+        firstInput.value = "68";
+        firstInput.dispatchEvent(new Event("change"));
+        await switchEl.updateComplete;
+      }
+      expect(switchEl.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+      switchEl.setConfig({ unit: "dev_bedroom", default_expand_curves: true, language: "en" });
+      await vi.waitFor(() => {
+        expect(switchEl.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Bedroom");
+      });
+      expect(switchEl.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+      switchEl.remove();
     } finally {
       window.removeEventListener("hass-more-info", onMoreInfo);
     }

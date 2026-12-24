@@ -62,6 +62,8 @@ class HouseUnitSummaryPayload(TypedDict):
     airflow_balance: int | None
     level_source: LevelSourceKind | None
     operation_mode: str | None
+    operation_mode_entity_id: str | None
+    default_sensor_mode: str | None
     preset_mode: str | None
     preset_mode_entity_id: str | None
     intensive_active: bool | None
@@ -182,6 +184,9 @@ class CrossVentilationUnitPayload(TypedDict):
     supply_air_flow: int | None
     extract_air_flow: int | None
     level_source: LevelSourceKind | None
+    operation_mode: str | None
+    operation_mode_entity_id: str | None
+    default_sensor_mode: str | None
     write_status: WriteStatusKind | None
     write_status_detail: str | None
     extract_air_temperature: float | None
@@ -221,6 +226,17 @@ class ClimateHistoryUnitOptionPayload(TypedDict):
     available: bool
 
 
+class ClimateCompareUnitPayload(TypedDict):
+    """Per-room enabled entities and live readings for whole-house multi-room comparison curves."""
+
+    key: str
+    name: str
+    profile: str
+    available: bool
+    entities: dict[str, str]
+    live: dict[str, float | None]
+
+
 class ClimateHistoryMetaPayload(TypedDict):
     """In-memory entity IDs, thresholds, and live readings for the climate history chart."""
 
@@ -244,6 +260,46 @@ class ClimateHistoryMetaPayload(TypedDict):
     entities: dict[str, str]
     live: dict[str, float | None]
     available_units: list[ClimateHistoryUnitOptionPayload]
+    compare_units: list[ClimateCompareUnitPayload]
+
+
+class ClimateMatrixUnitPayload(TypedDict):
+    """Compact live climate, air quality, and airflow row for one configured unit."""
+
+    key: str
+    name: str
+    profile: str
+    profile_label: str
+    available: bool
+    operation_mode: str | None
+    intensive_active: bool | None
+    frost_protection_active: bool | None
+    supply_air_flow: int | None
+    extract_air_flow: int | None
+    extract_air_temperature: float | None
+    humidity_extract_air: int | None
+    absolute_humidity_extract_air: float | None
+    absolute_humidity_supply_air: float | None
+    dehumidification_possible: bool | None
+    co2_extract_air: int | None
+    voc_supply_air: int | None
+    voc_extract_air: int | None
+    heat_recovery_efficiency: float | None
+    heat_recovery_power_w: float | None
+    navigation_path: str
+    entities: dict[str, str]
+
+
+class ClimateMatrixPayload(TypedDict):
+    """Whole-house multi-room climate comparison table payload."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    outdoor_air_temperature: float | None
+    outdoor_temperature_entity_id: str | None
+    units: list[ClimateMatrixUnitPayload]
 
 
 class SettingFieldPayload(TypedDict):
@@ -289,7 +345,7 @@ class UnitSettingsPayload(TypedDict):
     entities: dict[str, str]
 
 
-class MaintenanceFilterItemPayload(TypedDict):
+class FilterMaintenanceItemPayload(TypedDict):
     """Filter maintenance status for one unit, sorted by urgency."""
 
     unit_key: str
@@ -307,7 +363,17 @@ class MaintenanceFilterItemPayload(TypedDict):
     navigation_path: str
 
 
-class MaintenanceReadGroupPayload(TypedDict):
+class FilterMaintenancePayload(TypedDict):
+    """Dedicated filter maintenance status payload across all configured units."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    filters: list[FilterMaintenanceItemPayload]
+
+
+class SystemHealthReadGroupPayload(TypedDict):
     """Per-group read health summary with redacted error details."""
 
     group: str
@@ -318,7 +384,7 @@ class MaintenanceReadGroupPayload(TypedDict):
     last_error: str | None
 
 
-class MaintenanceWriteItemPayload(TypedDict):
+class SystemHealthWriteItemPayload(TypedDict):
     """Recent write confirmation outcome for one room write key."""
 
     write_key: str
@@ -327,7 +393,7 @@ class MaintenanceWriteItemPayload(TypedDict):
     completed_at: str | None
 
 
-class MaintenanceUnitHealthPayload(TypedDict):
+class SystemHealthUnitPayload(TypedDict):
     """Reachability, read-group health, write outcomes, and opt-in RF details for one unit."""
 
     key: str
@@ -350,12 +416,12 @@ class MaintenanceUnitHealthPayload(TypedDict):
     error_status: bool | None
     device_fault: bool | None
     value_error_status: bool | None
-    read_groups: list[MaintenanceReadGroupPayload]
-    recent_writes: list[MaintenanceWriteItemPayload]
+    read_groups: list[SystemHealthReadGroupPayload]
+    recent_writes: list[SystemHealthWriteItemPayload]
     entities: dict[str, str]
 
 
-class MaintenanceGatewayPayload(TypedDict):
+class SystemHealthGatewayPayload(TypedDict):
     """In-memory gateway transport, link, and strictly opt-in diagnostic metrics."""
 
     connected: bool | None
@@ -378,7 +444,7 @@ class MaintenanceGatewayPayload(TypedDict):
     entities: dict[str, str]
 
 
-class MaintenanceCumulativeCountersPayload(TypedDict):
+class SystemHealthCumulativeCountersPayload(TypedDict):
     """Strictly opt-in persisted cumulative communication counters and reset handle."""
 
     any_enabled: bool
@@ -392,16 +458,15 @@ class MaintenanceCumulativeCountersPayload(TypedDict):
     entities: dict[str, str]
 
 
-class MaintenanceOverviewPayload(TypedDict):
-    """Filter maintenance, gateway diagnostics, and unit health cockpit payload."""
+class SystemHealthPayload(TypedDict):
+    """Gateway diagnostics, per-unit communication health, and admin quick links payload."""
 
     found: bool
     language: str
     server_now_utc: str
     entry_id: str | None
-    gateway: MaintenanceGatewayPayload | None
-    filters: list[MaintenanceFilterItemPayload]
-    units: list[MaintenanceUnitHealthPayload]
-    cumulative: MaintenanceCumulativeCountersPayload
+    gateway: SystemHealthGatewayPayload | None
+    units: list[SystemHealthUnitPayload]
+    cumulative: SystemHealthCumulativeCountersPayload
     integration_url: str | None
     repairs_url: str | None

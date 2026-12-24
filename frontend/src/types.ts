@@ -31,6 +31,11 @@ export interface HomeAssistant {
   locale?: {
     language?: string;
   };
+  config?: {
+    unit_system?: {
+      temperature?: string;
+    };
+  };
   user?: HassUser;
   states?: Record<string, HassEntityState | undefined>;
   connection?: HassConnection;
@@ -62,23 +67,27 @@ export type {
   AlertItemPayload,
   AlertSeverity,
   ClimateChartScope,
+  ClimateCompareUnitPayload,
   ClimateHistoryMetaPayload,
   ClimateHistoryUnitOptionPayload,
+  ClimateMatrixPayload,
+  ClimateMatrixUnitPayload,
   ConnectionKind,
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
+  FilterMaintenanceItemPayload,
+  FilterMaintenancePayload,
   HouseOverviewPayload,
   HouseUnitSummaryPayload,
   LevelSourceKind,
-  MaintenanceCumulativeCountersPayload,
-  MaintenanceFilterItemPayload,
-  MaintenanceGatewayPayload,
-  MaintenanceOverviewPayload,
-  MaintenanceReadGroupPayload,
-  MaintenanceUnitHealthPayload,
-  MaintenanceWriteItemPayload,
   RoomOverviewPayload,
   SettingFieldPayload,
+  SystemHealthCumulativeCountersPayload,
+  SystemHealthGatewayPayload,
+  SystemHealthPayload,
+  SystemHealthReadGroupPayload,
+  SystemHealthUnitPayload,
+  SystemHealthWriteItemPayload,
   UnitSettingsPayload,
   WriteStatusKind,
 } from "./generated/ws_types.ts";

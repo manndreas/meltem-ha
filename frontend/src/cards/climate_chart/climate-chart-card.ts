@@ -37,7 +37,13 @@ import {
 import type { ClimateHistoryMetaPayload, HomeAssistant } from "../../types.ts";
 import { renderEmptyState, renderErrorBox, renderPostLoadErrorBanner } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
-import { dispatchMoreInfo, isGermanLang, resolveCardLang, tCard } from "../shared.ts";
+import {
+  CLIMATE_CHART_SELECT_UNIT_EVENT,
+  dispatchMoreInfo,
+  isGermanLang,
+  resolveCardLang,
+  tCard,
+} from "../shared.ts";
 import {
   availableMetricsForMeta,
   buildAreaPath,
@@ -60,7 +66,9 @@ import {
   formatSignedChartDelta,
   formatTooltipTime,
   HISTORY_REFRESH_MS,
+  type HumidityChartMode,
   interpolateSeriesAtTimestamp,
+  isMultiRoomComparison,
   isRecorderUnavailableError,
   isStatisticsRange,
   isThresholdControlActive,
@@ -77,13 +85,17 @@ import {
   RANGE_HOURS,
   resolveLiveEntityValue,
   resolveMetricDisplayUnit,
+  resolveSeriesLiveValue,
   resolveYTickDecimals,
   type SeriesBounds,
   STATS_GAP_MS,
   STATS_GAP_MS_DAY,
+  seriesEntityId,
   seriesForMetric,
   seriesStepMode,
   statisticsUnitsForMetric,
+  supportsAbsoluteHumidity,
+  supportsRelativeHumidity,
   type TempDeltaPolygons,
   thresholdForMetric,
   type XAxisTick,
@@ -93,10 +105,15 @@ import {
 } from "./climate-chart-logic.ts";
 import { CLIMATE_CHART_STYLES } from "./climate-chart-styles.ts";
 
-export type { ChartPoint, ClimateChartCardConfig, MeltemChartMetric, MeltemChartRange };
+export type {
+  ChartPoint,
+  ClimateChartCardConfig,
+  HumidityChartMode,
+  MeltemChartMetric,
+  MeltemChartRange,
+};
 
-/** Window CustomEvent dispatched by HRV cards to focus the top climate chart on a specific unit. */
-export const CLIMATE_CHART_SELECT_UNIT_EVENT = "meltem-climate-chart-select-unit";
+export { CLIMATE_CHART_SELECT_UNIT_EVENT };
 
 const _RANGES: readonly MeltemChartRange[] = ["6h", "24h", "7d", "30d"];
 const _HOUSE_SELECTOR_VALUE = "__house__";
@@ -143,7 +160,8 @@ function _isValidMetric(val: unknown): val is MeltemChartMetric {
     val === "co2" ||
     val === "voc" ||
     val === "humidity" ||
-    val === "hrv"
+    val === "hrv" ||
+    val === "thermal"
   );
 }
 
@@ -199,6 +217,7 @@ export class MeltemClimateChartCard extends LitElement {
   static override properties = {
     _config: { state: true },
     _metric: { state: true },
+    _humidityMode: { state: true },
     _range: { state: true },
     _selectedTarget: { state: true },
     _switchingTarget: { state: true },
@@ -235,11 +254,12 @@ export class MeltemClimateChartCard extends LitElement {
   private _hasConfig = false;
   private _metricChosenByUser = false;
   private _seriesMetric: MeltemChartMetric = "airflow";
+  private _seriesHumidityMode: HumidityChartMode = "rh";
   private _seriesRange: MeltemChartRange = "24h";
   private _seriesTargetKey = "";
   private _seriesWindowStartMs: number;
   private _seriesWindowEndMs: number;
-  private _cachedMetaEntities: Readonly<Record<string, string>> | null = null;
+  private _cachedMetaRef: ClimateHistoryMetaPayload | null = null;
   private _cachedWatchEntityIds: string[] = [];
   private _plotCache: _PlotGeometry | null = null;
   private _lastDisplayUnit = "";
@@ -290,6 +310,7 @@ export class MeltemClimateChartCard extends LitElement {
 
   declare private _config: ClimateChartCardConfig;
   declare private _metric: MeltemChartMetric;
+  declare private _humidityMode: HumidityChartMode;
   declare private _range: MeltemChartRange;
   declare private _selectedTarget: string | null;
   declare private _switchingTarget: boolean;
@@ -310,6 +331,7 @@ export class MeltemClimateChartCard extends LitElement {
     this._svgUid = ++_chartSvgSeq;
     this._config = {};
     this._metric = "airflow";
+    this._humidityMode = "rh";
     this._range = "24h";
     this._selectedTarget = null;
     this._switchingTarget = false;
@@ -540,7 +562,14 @@ export class MeltemClimateChartCard extends LitElement {
         this._lastLiveKey = nextLive;
         this._liveTick += 1;
         if (this._ctrl.data?.found) {
-          const nextUnit = resolveMetricDisplayUnit(this._metric, this._ctrl.data, hass.states);
+          const effHum = this._effectiveHumidityMode(this._ctrl.data);
+          const nextUnit = resolveMetricDisplayUnit(
+            this._metric,
+            this._ctrl.data,
+            hass.states,
+            effHum,
+            hass.config?.unit_system?.temperature,
+          );
           if (this._lastDisplayUnit && nextUnit !== this._lastDisplayUnit) {
             this._lastDisplayUnit = nextUnit;
             void this._fetchSeries(false);
@@ -596,17 +625,44 @@ export class MeltemClimateChartCard extends LitElement {
     return params;
   }
 
+  private _effectiveHumidityMode(meta: ClimateHistoryMetaPayload | null): HumidityChartMode {
+    if (
+      supportsAbsoluteHumidity(meta) &&
+      (this._humidityMode === "abs" || !supportsRelativeHumidity(meta))
+    ) {
+      return "abs";
+    }
+    return "rh";
+  }
+
+  private _seriesLabel(s: ChartSeriesDescriptor): string {
+    if (s.labelText) return s.labelText;
+    if (s.labelKey) return this._t(s.labelKey);
+    return s.key;
+  }
+
   private _watchEntityIds(): readonly string[] {
-    const entities = this._ctrl.data?.entities ?? null;
-    if (entities !== this._cachedMetaEntities) {
-      this._cachedMetaEntities = entities;
-      this._cachedWatchEntityIds = entities
-        ? Object.keys(entities)
-            .filter((k) => k !== "airflow_balance")
-            .sort()
-            .map((k) => entities[k])
-            .filter((eid): eid is string => Boolean(eid))
-        : [];
+    const meta = this._ctrl.data ?? null;
+    if (meta !== this._cachedMetaRef) {
+      this._cachedMetaRef = meta;
+      const seen = new Set<string>();
+      const out: string[] = [];
+      const addFrom = (entities: Readonly<Record<string, string>> | undefined): void => {
+        if (!entities) return;
+        for (const k of Object.keys(entities).sort()) {
+          if (k === "airflow_balance") continue;
+          const eid = entities[k];
+          if (eid && !seen.has(eid)) {
+            seen.add(eid);
+            out.push(eid);
+          }
+        }
+      };
+      addFrom(meta?.entities);
+      for (const unit of meta?.compare_units ?? []) {
+        addFrom(unit.entities);
+      }
+      this._cachedWatchEntityIds = out;
     }
     return this._cachedWatchEntityIds;
   }
@@ -654,6 +710,10 @@ export class MeltemClimateChartCard extends LitElement {
     ) {
       this._metric = this._config.default_metric;
     }
+    if (this._humidityMode === "abs" && !supportsAbsoluteHumidity(payload)) {
+      this._humidityMode = "rh";
+      this._hiddenSeries = [];
+    }
     void this._fetchSeries(false);
   }
 
@@ -664,21 +724,29 @@ export class MeltemClimateChartCard extends LitElement {
 
     const reqMetric = this._metric;
     const reqRange = this._range;
-    const activeSeries = seriesForMetric(reqMetric, meta);
+    const reqHumidityMode = this._effectiveHumidityMode(meta);
+    const activeSeries = seriesForMetric(reqMetric, meta, reqHumidityMode);
     const entityIds = activeSeries
-      .map((s) => meta.entities[s.key])
+      .map((s) => seriesEntityId(s, meta))
       .filter((eid): eid is string => Boolean(eid));
 
     const reqTargetKey = `${meta.scope}|${meta.unit_key ?? ""}`;
-    const displayUnit = resolveMetricDisplayUnit(reqMetric, meta, hass.states);
+    const displayUnit = resolveMetricDisplayUnit(
+      reqMetric,
+      meta,
+      hass.states,
+      reqHumidityMode,
+      hass.config?.unit_system?.temperature,
+    );
     this._lastDisplayUnit = displayUnit;
     if (entityIds.length === 0) {
       this._seriesSeq += 1;
       this._seriesMap = {};
       this._seriesMetric = reqMetric;
+      this._seriesHumidityMode = reqHumidityMode;
       this._seriesRange = reqRange;
       this._seriesTargetKey = reqTargetKey;
-      this._fetchedSeriesKey = `${reqTargetKey}|${reqMetric}|${reqRange}||${displayUnit}`;
+      this._fetchedSeriesKey = `${reqTargetKey}|${reqMetric}|${reqHumidityMode}|${reqRange}||${displayUnit}`;
       this._inFlightSeriesKey = "";
       this._loadingSeries = false;
       this._recorderUnavailable = false;
@@ -687,9 +755,22 @@ export class MeltemClimateChartCard extends LitElement {
       return;
     }
 
-    const seriesKey = `${reqTargetKey}|${reqMetric}|${reqRange}|${entityIds.join(",")}|${displayUnit}`;
-    if (!force && (seriesKey === this._fetchedSeriesKey || seriesKey === this._inFlightSeriesKey)) {
+    const seriesKey = `${reqTargetKey}|${reqMetric}|${reqHumidityMode}|${reqRange}|${entityIds.join(",")}|${displayUnit}`;
+    if (!force && seriesKey === this._fetchedSeriesKey) {
+      if (this._inFlightSeriesKey !== "" || this._loadingSeries) {
+        this._seriesSeq += 1;
+        this._inFlightSeriesKey = "";
+        this._loadingSeries = false;
+        this._windowStartMs = this._seriesWindowStartMs;
+        this._windowEndMs = this._seriesWindowEndMs;
+      }
       return;
+    }
+    if (!force && seriesKey === this._inFlightSeriesKey) {
+      return;
+    }
+    if (this._seriesError !== null || this._recorderUnavailable) {
+      this._fetchedSeriesKey = "";
     }
     this._inFlightSeriesKey = seriesKey;
 
@@ -717,14 +798,14 @@ export class MeltemClimateChartCard extends LitElement {
           period,
           types: ["mean", "min", "max", "state"],
         };
-        const statUnits = statisticsUnitsForMetric(reqMetric, meta, hass.states);
+        const statUnits = statisticsUnitsForMetric(reqMetric, meta, hass.states, reqHumidityMode);
         if (statUnits) {
           wsMsg.units = statUnits;
         }
         const res = await hass.callWS<Record<string, unknown>>(wsMsg);
         if (seq !== this._seriesSeq) return;
         for (const s of activeSeries) {
-          const eid = meta.entities[s.key];
+          const eid = seriesEntityId(s, meta);
           if (eid) nextMap[s.key] = parseStatisticsSeries(res, eid, gapMs);
         }
       } else {
@@ -740,7 +821,7 @@ export class MeltemClimateChartCard extends LitElement {
         });
         if (seq !== this._seriesSeq) return;
         for (const s of activeSeries) {
-          const eid = meta.entities[s.key];
+          const eid = seriesEntityId(s, meta);
           if (eid) {
             nextMap[s.key] = downsampleSeries(
               parseHistorySeries(res, eid, startMs),
@@ -751,6 +832,7 @@ export class MeltemClimateChartCard extends LitElement {
       }
       this._fetchedSeriesKey = seriesKey;
       this._seriesMetric = reqMetric;
+      this._seriesHumidityMode = reqHumidityMode;
       this._seriesRange = reqRange;
       this._seriesTargetKey = reqTargetKey;
       this._seriesWindowStartMs = startMs;
@@ -761,6 +843,7 @@ export class MeltemClimateChartCard extends LitElement {
       if (seq !== this._seriesSeq) return;
       this._fetchedSeriesKey = seriesKey;
       this._seriesMetric = reqMetric;
+      this._seriesHumidityMode = reqHumidityMode;
       this._seriesRange = reqRange;
       this._seriesTargetKey = reqTargetKey;
       this._seriesWindowStartMs = startMs;
@@ -785,6 +868,15 @@ export class MeltemClimateChartCard extends LitElement {
     this._metric = metric;
     this._metricChosenByUser = true;
     this._hiddenSeries = [];
+    this._clearHover();
+    void this._fetchSeries(false);
+  }
+
+  private _selectHumidityMode(mode: HumidityChartMode): void {
+    if (this._humidityMode === mode) return;
+    this._humidityMode = mode;
+    this._hiddenSeries = [];
+    this._plotCache = null;
     this._clearHover();
     void this._fetchSeries(false);
   }
@@ -895,6 +987,7 @@ export class MeltemClimateChartCard extends LitElement {
 
   private _effectiveSeriesMap(
     renderMetric: MeltemChartMetric,
+    renderHumidityMode: HumidityChartMode,
     activeSeries: readonly ChartSeriesDescriptor[],
     displayUnit: string,
   ): Record<string, ChartPoint[]> {
@@ -903,13 +996,15 @@ export class MeltemClimateChartCard extends LitElement {
     const states = this._ctrl.hass?.states;
     const currentTargetKey = meta ? `${meta.scope}|${meta.unit_key ?? ""}` : "";
     const canAppendLive =
-      this._seriesMetric === renderMetric && this._seriesTargetKey === currentTargetKey;
+      this._seriesMetric === renderMetric &&
+      this._seriesHumidityMode === renderHumidityMode &&
+      this._seriesTargetKey === currentTargetKey;
     const nowMs = Math.max(this._ctrl.serverNowMs(), this._seriesWindowEndMs);
     const statsGapMs = this._seriesRange === "30d" ? STATS_GAP_MS_DAY : STATS_GAP_MS;
     for (const s of activeSeries) {
       const pts = [...(this._seriesMap[s.key] ?? [])];
       if (canAppendLive && pts.length > 0) {
-        const liveVal = resolveLiveEntityValue(s.key, states, meta, displayUnit);
+        const liveVal = resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit);
         if (!liveVal.unavailable && liveVal.value !== null) {
           const lastPt = pts[pts.length - 1];
           const liveTs = Math.max(nowMs, lastPt.t);
@@ -953,6 +1048,7 @@ export class MeltemClimateChartCard extends LitElement {
   private _getPlotGeometry(
     meta: ClimateHistoryMetaPayload,
     renderMetric: MeltemChartMetric,
+    renderHumidityMode: HumidityChartMode,
     activeSeries: readonly ChartSeriesDescriptor[],
     lang: string,
     displayUnit: string,
@@ -961,9 +1057,12 @@ export class MeltemClimateChartCard extends LitElement {
     const hiddenKey = this._hiddenSeries.join(",");
     const cacheKey = [
       renderMetric,
+      renderHumidityMode,
       this._metric,
+      this._humidityMode,
       this._range,
       this._seriesMetric,
+      this._seriesHumidityMode,
       this._seriesRange,
       this._seriesTargetKey,
       this._seriesWindowStartMs,
@@ -985,7 +1084,12 @@ export class MeltemClimateChartCard extends LitElement {
       return cached;
     }
 
-    const effectiveMap = this._effectiveSeriesMap(renderMetric, activeSeries, displayUnit);
+    const effectiveMap = this._effectiveSeriesMap(
+      renderMetric,
+      renderHumidityMode,
+      activeSeries,
+      displayUnit,
+    );
     const visibleMap: Record<string, ChartPoint[]> = {};
     for (const s of visibleSeries) {
       visibleMap[s.key] = effectiveMap[s.key] ?? [];
@@ -994,7 +1098,7 @@ export class MeltemClimateChartCard extends LitElement {
     const startMs = this._seriesWindowStartMs;
     const endMs = this._effectiveEndMs(effectiveMap);
     const stepMode = seriesStepMode(renderMetric, this._seriesRange);
-    const threshold = thresholdForMetric(renderMetric, meta);
+    const threshold = thresholdForMetric(renderMetric, meta, renderHumidityMode);
     const thresholdActive = isThresholdControlActive(renderMetric, meta);
     const primaryKey = visibleSeries[0]?.key ?? "";
     const showMinMaxEnv =
@@ -1009,8 +1113,9 @@ export class MeltemClimateChartCard extends LitElement {
       threshold,
       showMinMaxEnv,
       displayUnit,
+      renderHumidityMode,
     );
-    const yDecimals = resolveYTickDecimals(renderMetric, yDomain.ticks);
+    const yDecimals = resolveYTickDecimals(renderMetric, yDomain.ticks, renderHumidityMode);
     const widestTick = yDomain.ticks.reduce((best, tick) => {
       const txt = formatDecimal(tick, yDecimals, lang);
       return txt.length > best.length ? txt : best;
@@ -1195,7 +1300,45 @@ export class MeltemClimateChartCard extends LitElement {
   ): { text: string; srText?: string } {
     const lang = this._lang();
     const states = this._ctrl.hass?.states;
-    const unit = resolveMetricDisplayUnit(metric, meta, states);
+    const humMode: HumidityChartMode =
+      metric === "humidity" ? this._effectiveHumidityMode(meta) : "rh";
+    const unit = resolveMetricDisplayUnit(
+      metric,
+      meta,
+      states,
+      humMode,
+      this._ctrl.hass?.config?.unit_system?.temperature,
+    );
+
+    if (isMultiRoomComparison(metric, meta)) {
+      const defs = seriesForMetric(metric, meta, humMode);
+      const vals: number[] = [];
+      for (const s of defs) {
+        const res = resolveSeriesLiveValue(s, states, meta, metric, unit);
+        if (!res.unavailable && res.value !== null && Number.isFinite(res.value)) {
+          vals.push(res.value);
+        }
+      }
+      if (vals.length === 0) return { text: "—" };
+      const lo = Math.min(...vals);
+      const hi = Math.max(...vals);
+      const loFmt = formatChartValue(metric, lo, lang, unit, humMode);
+      const hiFmt = formatChartValue(metric, hi, lang, unit, humMode);
+      if (vals.length === 1 || Math.abs(hi - lo) < 0.05 || loFmt === hiFmt) {
+        return { text: hiFmt };
+      }
+      const loDecimals =
+        metric === "temp" ||
+        (metric === "humidity" && humMode === "abs") ||
+        (metric === "airflow" && (unit === "L/s" || unit === "l/s" || unit === "m³/min"))
+          ? 1
+          : metric === "thermal" && unit === "kW"
+            ? 2
+            : 0;
+      const loStr = formatDecimal(lo, loDecimals, lang);
+      return { text: `${loStr}–${hiFmt}` };
+    }
+
     if (metric === "airflow") {
       const sup = resolveLiveEntityValue("supply_air_flow", states, meta, unit).value;
       const ext = resolveLiveEntityValue("extract_air_flow", states, meta, unit).value;
@@ -1239,10 +1382,22 @@ export class MeltemClimateChartCard extends LitElement {
       return { text: formatChartValue("voc", primary, lang, unit) };
     }
     if (metric === "humidity") {
+      if (humMode === "abs") {
+        const absVal =
+          resolveLiveEntityValue("absolute_humidity_extract_air", states, meta, unit).value ??
+          resolveLiveEntityValue("absolute_humidity_supply_air", states, meta, unit).value;
+        return { text: formatChartValue("humidity", absVal, lang, unit, "abs") };
+      }
       const rh =
         resolveLiveEntityValue("humidity_extract_air", states, meta, unit).value ??
         resolveLiveEntityValue("humidity_supply_air", states, meta, unit).value;
       return { text: formatChartValue("humidity", rh, lang, unit) };
+    }
+    if (metric === "thermal") {
+      const pwr =
+        resolveLiveEntityValue("heat_recovery_power", states, meta, unit).value ??
+        resolveLiveEntityValue("heat_loss_power", states, meta, unit).value;
+      return { text: formatChartValue("thermal", pwr, lang, unit) };
     }
     return {
       text: formatChartValue(
@@ -1258,12 +1413,7 @@ export class MeltemClimateChartCard extends LitElement {
     const currentVal =
       this._selectedTarget ??
       (meta.scope === "house" ? _HOUSE_SELECTOR_VALUE : (meta.unit_key ?? ""));
-    const hasClimateUnit = meta.available_units.some(
-      (u) => u.supports_humidity || u.supports_co2 || u.supports_hrv || u.supports_voc,
-    );
-    const houseLabel = hasClimateUnit
-      ? this._t("scope_house_airflow_only")
-      : this._t("scope_house");
+    const houseLabel = this._t("scope_house");
 
     if (this._isWideHeader && meta.available_units.length <= 4 && meta.found) {
       return html`
@@ -1276,10 +1426,9 @@ export class MeltemClimateChartCard extends LitElement {
             type="button"
             class="mv-seg-btn ${currentVal === _HOUSE_SELECTOR_VALUE ? "is-active" : ""}"
             aria-pressed=${currentVal === _HOUSE_SELECTOR_VALUE ? "true" : "false"}
-            title=${hasClimateUnit ? houseLabel : nothing}
             @click=${() => this._selectTarget(_HOUSE_SELECTOR_VALUE)}
           >
-            <span class="mc-unit-pill-text">${this._t("scope_house")}</span>
+            <span class="mc-unit-pill-text">${houseLabel}</span>
           </button>
           ${meta.available_units.map(
             (u) => html`
@@ -1338,11 +1487,15 @@ export class MeltemClimateChartCard extends LitElement {
     const showSelector =
       this._config.show_unit_selector === true && meta.available_units.length >= 2;
     const showProfileBadge = this._config.show_profile_badge !== false;
+    const houseTitle =
+      (meta.compare_units?.length ?? 0) > 0
+        ? this._t("title_house_compare")
+        : this._t("title_house");
     // Keep the title stable when the unit switcher is visible so selecting Whole house never causes a redundant header jump.
     const title = showSelector
       ? this._t("title")
       : meta.scope === "house"
-        ? this._t("title_house")
+        ? houseTitle
         : this._config.compact_title
           ? this._t("title_room_short")
           : `${meta.name}`;
@@ -1366,8 +1519,33 @@ export class MeltemClimateChartCard extends LitElement {
     `;
   }
 
-  private _computeCrosshairExtraLine(
+  private _orderedCrosshairRows(
+    meta: ClimateHistoryMetaPayload,
     renderMetric: MeltemChartMetric,
+    visibleSeries: readonly ChartSeriesDescriptor[],
+    effectiveMap: Readonly<Record<string, readonly ChartPoint[]>>,
+    hoverTimeMs: number,
+    stepMode: ChartStepMode,
+  ): Array<{ descriptor: ChartSeriesDescriptor; val: number | null }> {
+    const rows = visibleSeries.map((s) => ({
+      descriptor: s,
+      val: interpolateSeriesAtTimestamp(effectiveMap[s.key] ?? [], hoverTimeMs, false, stepMode),
+    }));
+    if (isMultiRoomComparison(renderMetric, meta)) {
+      rows.sort((a, b) => {
+        if (a.val === null && b.val === null) return 0;
+        if (a.val === null) return 1;
+        if (b.val === null) return -1;
+        return b.val - a.val;
+      });
+    }
+    return rows;
+  }
+
+  private _computeCrosshairExtraLine(
+    meta: ClimateHistoryMetaPayload,
+    renderMetric: MeltemChartMetric,
+    renderHumidityMode: HumidityChartMode,
     visibleSeries: readonly ChartSeriesDescriptor[],
     effectiveMap: Readonly<Record<string, readonly ChartPoint[]>>,
     hoverTimeMs: number,
@@ -1376,48 +1554,89 @@ export class MeltemClimateChartCard extends LitElement {
     displayUnit: string,
     lang: string,
   ): string {
-    if (renderMetric === "airflow") {
-      const sup = interpolateSeriesAtTimestamp(
-        effectiveMap.supply_air_flow ?? [],
-        hoverTimeMs,
-        false,
-        stepMode,
-      );
-      const ext = interpolateSeriesAtTimestamp(
-        effectiveMap.extract_air_flow ?? [],
-        hoverTimeMs,
-        false,
-        stepMode,
-      );
-      if (sup !== null && ext !== null) {
-        return `${this._t("series_balance")}: ${formatSignedChartDelta("airflow", sup - ext, lang, displayUnit)}`;
+    const multiRoom = isMultiRoomComparison(renderMetric, meta);
+    if (multiRoom && visibleSeries.length >= 2) {
+      const vals: number[] = [];
+      for (const s of visibleSeries) {
+        const v = interpolateSeriesAtTimestamp(effectiveMap[s.key] ?? [], hoverTimeMs, false);
+        if (v !== null && Number.isFinite(v)) vals.push(v);
       }
-    } else if (renderMetric === "temp") {
-      const sup = interpolateSeriesAtTimestamp(
-        effectiveMap.supply_air_temperature ?? [],
-        hoverTimeMs,
-        false,
-      );
-      const out = interpolateSeriesAtTimestamp(
-        effectiveMap.outdoor_air_temperature ?? [],
-        hoverTimeMs,
-        false,
-      );
-      if (sup !== null && out !== null) {
-        const delta = sup - out;
-        const label = delta < -0.2 ? this._t("series_temp_cooling") : this._t("series_temp_gain");
-        return `${label}: ${formatSignedChartDelta("temp", delta, lang, displayUnit)}`;
+      if (vals.length >= 2) {
+        const spread = Math.max(...vals) - Math.min(...vals);
+        return this._t("tooltip_spread", {
+          delta: formatChartValue(renderMetric, spread, lang, displayUnit, renderHumidityMode),
+        });
       }
-    } else if (
-      isStatisticsRange(this._seriesRange) &&
-      visibleSeries.length === 1 &&
-      hoverIdx !== null
-    ) {
+      return "";
+    }
+
+    const visibleKeys = new Set(visibleSeries.map((s) => s.key));
+
+    if (!multiRoom && renderMetric === "airflow") {
+      if (visibleKeys.has("supply_air_flow") && visibleKeys.has("extract_air_flow")) {
+        const sup = interpolateSeriesAtTimestamp(
+          effectiveMap.supply_air_flow ?? [],
+          hoverTimeMs,
+          false,
+          stepMode,
+        );
+        const ext = interpolateSeriesAtTimestamp(
+          effectiveMap.extract_air_flow ?? [],
+          hoverTimeMs,
+          false,
+          stepMode,
+        );
+        if (sup !== null && ext !== null) {
+          return `${this._t("series_balance")}: ${formatSignedChartDelta("airflow", sup - ext, lang, displayUnit)}`;
+        }
+      }
+    } else if (!multiRoom && renderMetric === "temp") {
+      if (visibleKeys.has("supply_air_temperature") && visibleKeys.has("outdoor_air_temperature")) {
+        const sup = interpolateSeriesAtTimestamp(
+          effectiveMap.supply_air_temperature ?? [],
+          hoverTimeMs,
+          false,
+        );
+        const out = interpolateSeriesAtTimestamp(
+          effectiveMap.outdoor_air_temperature ?? [],
+          hoverTimeMs,
+          false,
+        );
+        if (sup !== null && out !== null) {
+          const delta = sup - out;
+          const label = delta < -0.2 ? this._t("series_temp_cooling") : this._t("series_temp_gain");
+          return `${label}: ${formatSignedChartDelta("temp", delta, lang, displayUnit)}`;
+        }
+      }
+    } else if (!multiRoom && renderMetric === "humidity" && renderHumidityMode === "abs") {
+      if (
+        visibleKeys.has("absolute_humidity_supply_air") &&
+        visibleKeys.has("absolute_humidity_extract_air")
+      ) {
+        const sup = interpolateSeriesAtTimestamp(
+          effectiveMap.absolute_humidity_supply_air ?? [],
+          hoverTimeMs,
+          false,
+        );
+        const ext = interpolateSeriesAtTimestamp(
+          effectiveMap.absolute_humidity_extract_air ?? [],
+          hoverTimeMs,
+          false,
+        );
+        if (sup !== null && ext !== null) {
+          return this._t("tooltip_dehum_delta", {
+            delta: formatSignedChartDelta("abs_humidity", sup - ext, lang, displayUnit),
+          });
+        }
+      }
+    }
+
+    if (isStatisticsRange(this._seriesRange) && visibleSeries.length === 1 && hoverIdx !== null) {
       const pt = effectiveMap[visibleSeries[0].key]?.[hoverIdx];
       if (pt && pt.min !== undefined && pt.max !== undefined) {
         return this._t("tooltip_minmax", {
-          min: formatChartValue(renderMetric, pt.min, lang, displayUnit),
-          max: formatChartValue(renderMetric, pt.max, lang, displayUnit),
+          min: formatChartValue(renderMetric, pt.min, lang, displayUnit, renderHumidityMode),
+          max: formatChartValue(renderMetric, pt.max, lang, displayUnit, renderHumidityMode),
         });
       }
     }
@@ -1458,6 +1677,7 @@ export class MeltemClimateChartCard extends LitElement {
     meta: ClimateHistoryMetaPayload,
     geom: _PlotGeometry,
     seriesMatches: boolean,
+    renderHumidityMode: HumidityChartMode,
     displayUnit: string,
     lang: string,
   ): TemplateResult {
@@ -1470,6 +1690,27 @@ export class MeltemClimateChartCard extends LitElement {
         : this._seriesRange === "7d"
           ? ` · ${this._t("tooltip_avg_hourly")}`
           : "";
+
+    if (isMultiRoomComparison(this._metric, meta)) {
+      const spanText = this._t("window_span", {
+        range: this._t(`range_${this._seriesRange}`),
+        min: formatChartValue(this._metric, geom.bounds.min, lang, displayUnit, renderHumidityMode),
+        max: formatChartValue(this._metric, geom.bounds.max, lang, displayUnit, renderHumidityMode),
+      });
+      return html`
+        <div class="mc-summary-row">
+          <span class="mc-span-text mc-span-strong">
+            ${
+              geom.visibleSeries.length === 1
+                ? this._t("compare_rooms_count_one")
+                : this._t("compare_rooms_count", { count: geom.visibleSeries.length })
+            }
+          </span>
+          <span class="mc-span-text" aria-hidden="true">·</span>
+          <span class="mc-span-text">${spanText}${avgSuffix}</span>
+        </div>
+      `;
+    }
 
     if (this._metric === "temp") {
       const parts: TemplateResult[] = [];
@@ -1543,8 +1784,8 @@ export class MeltemClimateChartCard extends LitElement {
 
     const baseSpan = this._t("window_span", {
       range: this._t(`range_${this._seriesRange}`),
-      min: formatChartValue(this._metric, geom.bounds.min, lang, displayUnit),
-      max: formatChartValue(this._metric, geom.bounds.max, lang, displayUnit),
+      min: formatChartValue(this._metric, geom.bounds.min, lang, displayUnit, renderHumidityMode),
+      max: formatChartValue(this._metric, geom.bounds.max, lang, displayUnit, renderHumidityMode),
     });
 
     let peakStr = "";
@@ -1557,7 +1798,7 @@ export class MeltemClimateChartCard extends LitElement {
       const peak = findSeriesPeak(primaryPts);
       if (peak && peak.v > geom.bounds.min) {
         peakStr = this._t("summary_peak", {
-          value: formatChartValue(this._metric, peak.v, lang, displayUnit),
+          value: formatChartValue(this._metric, peak.v, lang, displayUnit, renderHumidityMode),
           time: formatTooltipTime(peak.t, this._seriesRange, lang, geom.endMs),
         });
       }
@@ -1572,7 +1813,9 @@ export class MeltemClimateChartCard extends LitElement {
   }
 
   private _renderScrubDock(
+    meta: ClimateHistoryMetaPayload,
     renderMetric: MeltemChartMetric,
+    renderHumidityMode: HumidityChartMode,
     visibleSeries: readonly ChartSeriesDescriptor[],
     effectiveMap: Readonly<Record<string, readonly ChartPoint[]>>,
     hoverTimeMs: number,
@@ -1588,6 +1831,14 @@ export class MeltemClimateChartCard extends LitElement {
         : this._seriesRange === "7d"
           ? this._t("tooltip_avg_hourly")
           : "";
+    const rows = this._orderedCrosshairRows(
+      meta,
+      renderMetric,
+      visibleSeries,
+      effectiveMap,
+      hoverTimeMs,
+      stepMode,
+    );
     return html`
       <div class="mc-scrub-dock">
         <div class="mc-scrub-dock-head">
@@ -1611,21 +1862,17 @@ export class MeltemClimateChartCard extends LitElement {
           }
         </div>
         <div class="mc-scrub-dock-items">
-          ${visibleSeries.map((s) => {
-            const val = interpolateSeriesAtTimestamp(
-              effectiveMap[s.key] ?? [],
-              hoverTimeMs,
-              false,
-              stepMode,
-            );
-            return html`
+          ${rows.map(
+            ({ descriptor: s, val }) => html`
               <span class="mc-scrub-dock-item">
                 <span class="mc-tt-dot" style="background:${s.color}"></span>
-                <span>${this._t(s.labelKey)}</span>
-                <span class="mc-tt-val">${formatChartValue(renderMetric, val, lang, displayUnit)}</span>
+                <span>${this._seriesLabel(s)}</span>
+                <span class="mc-tt-val">
+                  ${formatChartValue(renderMetric, val, lang, displayUnit, renderHumidityMode)}
+                </span>
               </span>
-            `;
-          })}
+            `,
+          )}
           ${extraLine ? html`<span class="mc-scrub-avg-tag">· ${extraLine}</span>` : nothing}
         </div>
       </div>
@@ -1635,6 +1882,7 @@ export class MeltemClimateChartCard extends LitElement {
   private _renderPlot(
     meta: ClimateHistoryMetaPayload,
     renderMetric: MeltemChartMetric,
+    renderHumidityMode: HumidityChartMode,
     activeSeries: readonly ChartSeriesDescriptor[],
     geom: _PlotGeometry,
     displayUnit: string,
@@ -1643,10 +1891,12 @@ export class MeltemClimateChartCard extends LitElement {
     const accent = METRIC_COLORS[renderMetric];
     const minMaxColor = geom.visibleSeries[0]?.color ?? accent;
     const currentTargetKey = `${meta.scope}|${meta.unit_key ?? ""}`;
+    const effHumMode = this._effectiveHumidityMode(meta);
     const isSwitching = this._switchingTarget && !this._ctrl.error;
     const isStale =
       (this._loadingSeries || isSwitching) &&
       (this._seriesMetric !== this._metric ||
+        this._seriesHumidityMode !== effHumMode ||
         this._seriesRange !== this._range ||
         this._seriesTargetKey !== currentTargetKey);
 
@@ -1718,7 +1968,9 @@ export class MeltemClimateChartCard extends LitElement {
     const extraLine =
       hoverTimeMs !== null
         ? this._computeCrosshairExtraLine(
+            meta,
             renderMetric,
+            renderHumidityMode,
             visibleSeries,
             effectiveMap,
             hoverTimeMs,
@@ -1736,8 +1988,8 @@ export class MeltemClimateChartCard extends LitElement {
           target: targetName,
           metric: this._t(`tab_${renderMetric}`),
           range: this._t(`range_${this._seriesRange}`),
-          min: formatChartValue(renderMetric, bounds.min, lang, displayUnit),
-          max: formatChartValue(renderMetric, bounds.max, lang, displayUnit),
+          min: formatChartValue(renderMetric, bounds.min, lang, displayUnit, renderHumidityMode),
+          max: formatChartValue(renderMetric, bounds.max, lang, displayUnit, renderHumidityMode),
         })
       : this._t("aria_plot", {
           target: targetName,
@@ -1748,16 +2000,18 @@ export class MeltemClimateChartCard extends LitElement {
     const srLiveText =
       this._hoverAnnounceLive && hoverTimeMs !== null
         ? [
-            `${formatTooltipTime(hoverTimeMs, this._seriesRange, lang, endMs)}: ${visibleSeries
-              .map((s) => {
-                const val = interpolateSeriesAtTimestamp(
-                  effectiveMap[s.key] ?? [],
-                  hoverTimeMs,
-                  false,
-                  stepMode,
-                );
-                return `${this._t(s.labelKey)} ${formatChartValue(renderMetric, val, lang, displayUnit)}`;
-              })
+            `${formatTooltipTime(hoverTimeMs, this._seriesRange, lang, endMs)}: ${this._orderedCrosshairRows(
+              meta,
+              renderMetric,
+              visibleSeries,
+              effectiveMap,
+              hoverTimeMs,
+              stepMode,
+            )
+              .map(
+                ({ descriptor: s, val }) =>
+                  `${this._seriesLabel(s)} ${formatChartValue(renderMetric, val, lang, displayUnit, renderHumidityMode)}`,
+              )
               .join(", ")}`,
             extraLine,
           ]
@@ -1783,7 +2037,9 @@ export class MeltemClimateChartCard extends LitElement {
         ${
           this._isNarrowPlot && hoverTimeMs !== null
             ? this._renderScrubDock(
+                meta,
                 renderMetric,
+                renderHumidityMode,
                 visibleSeries,
                 effectiveMap,
                 hoverTimeMs,
@@ -2063,7 +2319,9 @@ export class MeltemClimateChartCard extends LitElement {
               ${
                 !this._isNarrowPlot && hoverTimeMs !== null && hoverXPct !== null
                   ? this._renderCrosshairTooltip(
+                      meta,
                       renderMetric,
+                      renderHumidityMode,
                       visibleSeries,
                       effectiveMap,
                       hoverTimeMs,
@@ -2108,6 +2366,7 @@ export class MeltemClimateChartCard extends LitElement {
         ${this._renderLegend(
           meta,
           renderMetric,
+          renderHumidityMode,
           activeSeries,
           displayUnit,
           threshold,
@@ -2120,7 +2379,9 @@ export class MeltemClimateChartCard extends LitElement {
   }
 
   private _renderCrosshairTooltip(
+    meta: ClimateHistoryMetaPayload,
     renderMetric: MeltemChartMetric,
+    renderHumidityMode: HumidityChartMode,
     visibleSeries: readonly ChartSeriesDescriptor[],
     effectiveMap: Readonly<Record<string, readonly ChartPoint[]>>,
     hoverTimeMs: number,
@@ -2133,14 +2394,22 @@ export class MeltemClimateChartCard extends LitElement {
     const lang = this._lang();
     const placeLeft = hoverXPct > 55;
     const posStyle = placeLeft
-      ? `right:clamp(4px, ${Math.max(4, 100 - hoverXPct + 2).toFixed(1)}%, max(4px, calc(100% - 224px)));left:auto`
-      : `left:clamp(4px, ${Math.max(4, hoverXPct + 2).toFixed(1)}%, max(4px, calc(100% - 224px)));right:auto`;
+      ? `right:clamp(4px, ${Math.max(4, 100 - hoverXPct + 2).toFixed(1)}%, max(4px, calc(100% - 244px)));left:auto`
+      : `left:clamp(4px, ${Math.max(4, hoverXPct + 2).toFixed(1)}%, max(4px, calc(100% - 244px)));right:auto`;
     const avgLabel =
       this._seriesRange === "30d"
         ? this._t("tooltip_avg_daily")
         : this._seriesRange === "7d"
           ? this._t("tooltip_avg_hourly")
           : "";
+    const rows = this._orderedCrosshairRows(
+      meta,
+      renderMetric,
+      visibleSeries,
+      effectiveMap,
+      hoverTimeMs,
+      stepMode,
+    );
 
     return html`
       <div class="mc-tooltip" data-hover-x=${hoverXPct.toFixed(2)} style=${posStyle}>
@@ -2148,31 +2417,52 @@ export class MeltemClimateChartCard extends LitElement {
           <span>${formatTooltipTime(hoverTimeMs, this._seriesRange, lang, endMs)}</span>
           ${avgLabel ? html`<span class="mc-tt-avg">${avgLabel}</span>` : nothing}
         </span>
-        ${visibleSeries.map((s) => {
-          const val = interpolateSeriesAtTimestamp(
-            effectiveMap[s.key] ?? [],
-            hoverTimeMs,
-            false,
-            stepMode,
-          );
-          return html`
+        ${rows.map(
+          ({ descriptor: s, val }) => html`
             <span class="mc-tt-row">
               <span class="mc-tt-series">
                 <span class="mc-tt-dot" style="background:${s.color}"></span>
-                <span>${this._t(s.labelKey)}</span>
+                <span class="mc-tt-name">${this._seriesLabel(s)}</span>
               </span>
-              <span class="mc-tt-val">${formatChartValue(renderMetric, val, lang, displayUnit)}</span>
+              <span class="mc-tt-val">
+                ${formatChartValue(renderMetric, val, lang, displayUnit, renderHumidityMode)}
+              </span>
             </span>
-          `;
-        })}
+          `,
+        )}
         ${extraLine ? html`<span class="mc-tt-meta">${extraLine}</span>` : nothing}
       </div>
+    `;
+  }
+
+  private _renderLegendSwatch(color: string, dash?: string): TemplateResult {
+    return html`
+      <svg
+        class="mc-swatch-line ${dash ? "is-dashed" : ""}"
+        viewBox="0 0 22 6"
+        width="22"
+        height="6"
+        aria-hidden="true"
+        style="color:${color}"
+      >
+        <line
+          x1="0"
+          y1="3"
+          x2="22"
+          y2="3"
+          stroke="currentColor"
+          stroke-width="2.5"
+          stroke-linecap=${dash ? "butt" : "round"}
+          stroke-dasharray=${dash ?? ""}
+        />
+      </svg>
     `;
   }
 
   private _renderLegend(
     meta: ClimateHistoryMetaPayload,
     renderMetric: MeltemChartMetric,
+    renderHumidityMode: HumidityChartMode,
     activeSeries: readonly ChartSeriesDescriptor[],
     displayUnit: string,
     threshold: number | null,
@@ -2191,26 +2481,27 @@ export class MeltemClimateChartCard extends LitElement {
       <div class="mc-legend">
         ${activeSeries.map((s) => {
           const isHidden = this._hiddenSeries.includes(s.key);
-          const liveVal = resolveLiveEntityValue(s.key, states, meta, displayUnit).value;
+          const liveVal = resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit).value;
           const liveStr =
-            liveVal !== null ? formatChartValue(renderMetric, liveVal, lang, displayUnit) : "";
-          const label = this._t(s.labelKey);
+            liveVal !== null
+              ? formatChartValue(renderMetric, liveVal, lang, displayUnit, renderHumidityMode)
+              : "";
+          const label = this._seriesLabel(s);
 
           if (interactive) {
             const isLastVisible = !isHidden && visibleCount <= 1;
+            const toggleAria = this._t("series_toggle_aria", { series: label });
+            const ariaLabel = liveStr ? `${toggleAria}: ${liveStr}` : toggleAria;
             return html`
               <button
                 type="button"
                 class="mc-leg-btn ${isHidden ? "is-hidden" : ""}"
                 aria-pressed=${isHidden ? "false" : "true"}
-                aria-label=${this._t("series_toggle_aria", { series: label })}
+                aria-label=${ariaLabel}
                 ?disabled=${isLastVisible}
                 @click=${() => this._toggleSeriesVisibility(s.key, activeSeries)}
               >
-                <span
-                  class="mc-swatch-line ${s.dash ? "is-dashed" : ""}"
-                  style="color:${s.color}"
-                ></span>
+                ${this._renderLegendSwatch(s.color, s.dash)}
                 <span>${label}</span>
                 ${liveStr ? html`<span class="mc-leg-val">${liveStr}</span>` : nothing}
               </button>
@@ -2218,10 +2509,7 @@ export class MeltemClimateChartCard extends LitElement {
           }
           return html`
             <span class="mc-leg-item">
-              <span
-                class="mc-swatch-line ${s.dash ? "is-dashed" : ""}"
-                style="color:${s.color}"
-              ></span>
+              ${this._renderLegendSwatch(s.color, s.dash)}
               <span>${label}</span>
               ${liveStr ? html`<span class="mc-leg-val">${liveStr}</span>` : nothing}
             </span>
@@ -2271,10 +2559,7 @@ export class MeltemClimateChartCard extends LitElement {
           threshold !== null
             ? html`
                 <span class="mc-leg-item">
-                  <span
-                    class="mc-swatch-line is-dashed"
-                    style="color:var(--mc-color-threshold)"
-                  ></span>
+                  ${this._renderLegendSwatch("var(--mc-color-threshold)", "5 4")}
                   <span>
                     ${this._t(renderMetric === "co2" ? "threshold_co2" : "threshold_humidity", {
                       value: threshold,
@@ -2368,6 +2653,7 @@ export class MeltemClimateChartCard extends LitElement {
 
     const lang = this._lang();
     const currentTargetKey = `${meta.scope}|${meta.unit_key ?? ""}`;
+    const effHumMode = this._effectiveHumidityMode(meta);
     const hasStaleSeriesData =
       this._seriesTargetKey === currentTargetKey &&
       Object.values(this._seriesMap).some((pts) => pts.length > 0);
@@ -2375,22 +2661,44 @@ export class MeltemClimateChartCard extends LitElement {
       this._loadingSeries && hasStaleSeriesData && availMetrics.includes(this._seriesMetric)
         ? this._seriesMetric
         : this._metric;
-    const selectedSeries = seriesForMetric(this._metric, meta);
+    const renderHumidityMode: HumidityChartMode =
+      this._loadingSeries && hasStaleSeriesData ? this._seriesHumidityMode : effHumMode;
+    const selectedSeries = seriesForMetric(this._metric, meta, effHumMode);
     const activeSeries =
-      renderMetric === this._metric ? selectedSeries : seriesForMetric(renderMetric, meta);
-    const displayUnit = resolveMetricDisplayUnit(renderMetric, meta, this._ctrl.hass?.states);
-    const geom = this._getPlotGeometry(meta, renderMetric, activeSeries, lang, displayUnit);
+      renderMetric === this._metric && renderHumidityMode === effHumMode
+        ? selectedSeries
+        : seriesForMetric(renderMetric, meta, renderHumidityMode);
+    const displayUnit = resolveMetricDisplayUnit(
+      renderMetric,
+      meta,
+      this._ctrl.hass?.states,
+      renderHumidityMode,
+      this._ctrl.hass?.config?.unit_system?.temperature,
+    );
+    const geom = this._getPlotGeometry(
+      meta,
+      renderMetric,
+      renderHumidityMode,
+      activeSeries,
+      lang,
+      displayUnit,
+    );
     const seriesMatches =
       this._seriesMetric === this._metric &&
+      this._seriesHumidityMode === effHumMode &&
       this._seriesRange === this._range &&
       this._seriesTargetKey === currentTargetKey;
     const visibleSelected = this._visibleSeriesFor(selectedSeries);
     const primaryDescriptor = visibleSelected[0] ?? selectedSeries[0];
-    const primaryEntityId = primaryDescriptor ? meta.entities[primaryDescriptor.key] : undefined;
+    const primaryEntityId = primaryDescriptor ? seriesEntityId(primaryDescriptor, meta) : undefined;
     const openHistoryLabel = primaryDescriptor
-      ? this._t("open_history_series", { series: this._t(primaryDescriptor.labelKey) })
+      ? this._t("open_history_series", { series: this._seriesLabel(primaryDescriptor) })
       : this._t("open_history");
-    const selectedThreshold = thresholdForMetric(this._metric, meta);
+    const selectedThreshold = thresholdForMetric(this._metric, meta, effHumMode);
+    const showHumiditySwitch =
+      this._metric === "humidity" &&
+      supportsAbsoluteHumidity(meta) &&
+      supportsRelativeHumidity(meta);
     const hasTabs = availMetrics.length > 1;
     const showToolbarSelector =
       this._config.show_header === false &&
@@ -2436,11 +2744,39 @@ export class MeltemClimateChartCard extends LitElement {
                 `
               : nothing
           }
-          ${this._renderSummaryText(meta, geom, seriesMatches, displayUnit, lang)}
+          ${this._renderSummaryText(meta, geom, seriesMatches, renderHumidityMode, displayUnit, lang)}
         </div>
 
         <div class="mc-controls">
           ${showToolbarSelector ? this._renderUnitSwitcher(meta) : nothing}
+          ${
+            showHumiditySwitch
+              ? html`
+                  <div
+                    class="mv-segmented mc-hum-mode"
+                    role="group"
+                    aria-label=${this._t("humidity_mode_aria")}
+                  >
+                    <button
+                      type="button"
+                      class="mv-seg-btn ${effHumMode === "rh" ? "is-active" : ""}"
+                      aria-pressed=${effHumMode === "rh" ? "true" : "false"}
+                      @click=${() => this._selectHumidityMode("rh")}
+                    >
+                      ${this._t("humidity_mode_rh")}
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-seg-btn ${effHumMode === "abs" ? "is-active" : ""}"
+                      aria-pressed=${effHumMode === "abs" ? "true" : "false"}
+                      @click=${() => this._selectHumidityMode("abs")}
+                    >
+                      ${this._t("humidity_mode_abs")}
+                    </button>
+                  </div>
+                `
+              : nothing
+          }
           <div
             class="mv-segmented mc-ranges"
             role="group"
@@ -2477,7 +2813,7 @@ export class MeltemClimateChartCard extends LitElement {
         </div>
       </div>
 
-      ${this._renderPlot(meta, renderMetric, activeSeries, geom, displayUnit)}
+      ${this._renderPlot(meta, renderMetric, renderHumidityMode, activeSeries, geom, displayUnit)}
     `;
 
     return html`

@@ -2,7 +2,7 @@
  * Static CSS-class parity guard across all Meltem Lit cards and shared components.
  *
  * Verifies that every `mv-*` design-system class and every card-prefixed
- * (`hm-*`, `mc-*`, `us-*`) class referenced in `html` / `svg` templates is
+ * (`fm-*`, `sh-*`, `mc-*`, `us-*`) class referenced in `html` / `svg` templates is
  * either defined in the component's loaded stylesheets (`static override styles`
  * + imported style modules), used as a DOM selector hook in that component's
  * TypeScript code, or explicitly listed in `DOM_TEST_HOOK_ALLOWLIST`.
@@ -18,7 +18,7 @@ const CARDS_DIR = path.join(SRC_ROOT, "cards");
 const COMPONENTS_DIR = path.join(SRC_ROOT, "components");
 
 /** Prefixes that must always map to a loaded CSS selector (or explicit JS/test hook). */
-const CHECKED_CLASS_PREFIX_RE = /^(?:mv|hm|mc|us)-/;
+const CHECKED_CLASS_PREFIX_RE = /^(?:mv|cm|fm|sh|mc|us)-/;
 
 /**
  * Minimal allowlist of semantic classes intentionally attached purely as stable
@@ -27,16 +27,15 @@ const CHECKED_CLASS_PREFIX_RE = /^(?:mv|hm|mc|us)-/;
  * `frontend/src/` and `frontend/tests/`.
  */
 const DOM_TEST_HOOK_ALLOWLIST = new Set<string>([
-  "hm-confirm-cancel",
-  "hm-confirm-submit",
-  "hm-filter-status",
-  "hm-reset-trigger",
+  "fm-filter-status",
   "mv-cv-banner-pending",
   "mv-cv-gateway-offline",
   "mv-cv-resume-btn",
+  "mv-cv-sensor-btn",
   "mv-cv-start-btn",
   "mv-cv-swap-btn",
   "mv-cv-write-alert",
+  "sh-confirm-submit",
 ]);
 
 interface TemplateChunk {
@@ -223,7 +222,61 @@ function extractCssClasses(cssText: string): Set<string> {
   return out;
 }
 
-function extractClassTokensFromExpr(rawExpr: string): string[] {
+function extractLocalBindings(src: string): Map<string, string[]> {
+  const bindings = new Map<string, string[]>();
+  const declRe = /\bconst\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s*:[^=]+)?\s*=\s*/g;
+  for (const m of src.matchAll(declRe)) {
+    const name = m[1];
+    const start = (m.index ?? 0) + m[0].length;
+    let i = start;
+    let depthParen = 0;
+    let depthBracket = 0;
+    let depthBrace = 0;
+    while (i < src.length) {
+      const ch = src[i];
+      if (ch === "/" && src[i + 1] === "/") {
+        const nl = src.indexOf("\n", i + 2);
+        i = nl === -1 ? src.length : nl + 1;
+        continue;
+      }
+      if (ch === "/" && src[i + 1] === "*") {
+        const end = src.indexOf("*/", i + 2);
+        i = end === -1 ? src.length : end + 2;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        i = skipQuoted(src, i);
+        continue;
+      }
+      if (ch === "`") {
+        i = skipTemplateLiteral(src, i);
+        continue;
+      }
+      if (ch === "(") depthParen++;
+      else if (ch === ")") depthParen--;
+      else if (ch === "[") depthBracket++;
+      else if (ch === "]") depthBracket--;
+      else if (ch === "{") depthBrace++;
+      else if (ch === "}") depthBrace--;
+      else if (ch === ";" && depthParen === 0 && depthBracket === 0 && depthBrace === 0) {
+        break;
+      }
+      i++;
+    }
+    const rhs = src.slice(start, i).trim();
+    if (!rhs) continue;
+    const list = bindings.get(name) ?? [];
+    list.push(rhs);
+    bindings.set(name, list);
+  }
+  return bindings;
+}
+
+function extractClassTokensFromExpr(
+  rawExpr: string,
+  localBindings?: ReadonlyMap<string, readonly string[]>,
+  visitedBindings = new Set<string>(),
+): string[] {
   const expr = rawExpr.trim();
   if (!expr) return [];
 
@@ -236,6 +289,10 @@ function extractClassTokensFromExpr(rawExpr: string): string[] {
         i = skipQuoted(expr, i) - 1;
         continue;
       }
+      if (ch === "`") {
+        i = skipTemplateLiteral(expr, i) - 1;
+        continue;
+      }
       if (ch === "(") depth++;
       else if (ch === ")") {
         depth--;
@@ -245,7 +302,9 @@ function extractClassTokensFromExpr(rawExpr: string): string[] {
         }
       }
     }
-    if (wrapsAll) return extractClassTokensFromExpr(expr.slice(1, -1));
+    if (wrapsAll) {
+      return extractClassTokensFromExpr(expr.slice(1, -1), localBindings, visitedBindings);
+    }
   }
 
   if (
@@ -256,6 +315,43 @@ function extractClassTokensFromExpr(rawExpr: string): string[] {
       .slice(1, -1)
       .split(/\s+/)
       .filter((tok) => tok.length > 0);
+  }
+
+  if (expr.startsWith("`") && expr.endsWith("`") && skipTemplateLiteral(expr, 0) === expr.length) {
+    const out: string[] = [];
+    let i = 1;
+    let staticSeg = "";
+    const flushStatic = (followedByExpr: boolean): void => {
+      const parts = staticSeg.split(/\s+/).filter((tok) => tok.length > 0);
+      parts.forEach((tok, idx) => {
+        const isPartial = followedByExpr && idx === parts.length - 1 && tok.endsWith("-");
+        if (!isPartial && /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(tok)) {
+          out.push(tok);
+        }
+      });
+      staticSeg = "";
+    };
+    while (i < expr.length - 1) {
+      const ch = expr[i];
+      if (ch === "\\") {
+        staticSeg += expr.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === "$" && expr[i + 1] === "{") {
+        flushStatic(true);
+        const exprStart = i + 2;
+        const afterBrace = skipBalancedBraces(expr, exprStart);
+        const subExpr = expr.slice(exprStart, afterBrace - 1);
+        out.push(...extractClassTokensFromExpr(subExpr, localBindings, visitedBindings));
+        i = afterBrace;
+        continue;
+      }
+      staticSeg += ch;
+      i++;
+    }
+    flushStatic(false);
+    return out;
   }
 
   let depthParen = 0;
@@ -296,7 +392,10 @@ function extractClassTokensFromExpr(rawExpr: string): string[] {
   if (questionIdx !== -1 && colonIdx !== -1) {
     const consequent = expr.slice(questionIdx + 1, colonIdx);
     const alternate = expr.slice(colonIdx + 1);
-    return [...extractClassTokensFromExpr(consequent), ...extractClassTokensFromExpr(alternate)];
+    return [
+      ...extractClassTokensFromExpr(consequent, localBindings, visitedBindings),
+      ...extractClassTokensFromExpr(alternate, localBindings, visitedBindings),
+    ];
   }
 
   depthParen = 0;
@@ -321,45 +420,80 @@ function extractClassTokensFromExpr(rawExpr: string): string[] {
     else if (depthParen === 0 && depthBracket === 0 && depthBrace === 0) {
       const two = expr.slice(i, i + 2);
       if (two === "&&") {
-        return extractClassTokensFromExpr(expr.slice(i + 2));
+        return extractClassTokensFromExpr(expr.slice(i + 2), localBindings, visitedBindings);
       }
       if (two === "||" || two === "??") {
         return [
-          ...extractClassTokensFromExpr(expr.slice(0, i)),
-          ...extractClassTokensFromExpr(expr.slice(i + 2)),
+          ...extractClassTokensFromExpr(expr.slice(0, i), localBindings, visitedBindings),
+          ...extractClassTokensFromExpr(expr.slice(i + 2), localBindings, visitedBindings),
         ];
       }
+    }
+  }
+
+  if (localBindings && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(expr) && !visitedBindings.has(expr)) {
+    const rhsList = localBindings.get(expr);
+    if (rhsList) {
+      const nextVisited = new Set(visitedBindings);
+      nextVisited.add(expr);
+      const out: string[] = [];
+      for (const rhs of rhsList) {
+        out.push(...extractClassTokensFromExpr(rhs, localBindings, nextVisited));
+      }
+      return out;
     }
   }
 
   return [];
 }
 
-function extractTemplateClassRefs(filePath: string): ParsedClassRef[] {
-  const src = fs.readFileSync(filePath, "utf8");
+function extractTemplateClassRefsFromSource(src: string, filePath: string): ParsedClassRef[] {
   const templates = extractTaggedTemplates(src, new Set(["html", "svg"]));
+  const localBindings = extractLocalBindings(src);
   const refs: ParsedClassRef[] = [];
-  const classAttrRe = /(?<![a-zA-Z0-9_-])class\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  const classAttrRe = /(?<![a-zA-Z0-9_-])class\s*=\s*(?:"([^"]*)"|'([^']*)'|(\0EXPR_\d+\0))/g;
 
   for (const tpl of templates) {
     for (const match of tpl.pattern.matchAll(classAttrRe)) {
-      const attrVal = match[1] ?? match[2] ?? "";
+      const attrVal = match[1] ?? match[2] ?? match[3] ?? "";
       for (const rawTok of attrVal.split(/\s+/)) {
         if (!rawTok) continue;
         const singleExprMatch = /^\0EXPR_(\d+)\0$/.exec(rawTok);
         if (singleExprMatch) {
           const expr = tpl.expressions[Number(singleExprMatch[1])] ?? "";
-          for (const cls of extractClassTokensFromExpr(expr)) {
+          for (const cls of extractClassTokensFromExpr(expr, localBindings)) {
             refs.push({ className: cls, file: filePath });
           }
           continue;
         }
-        if (rawTok.includes("\0EXPR_")) continue;
+        if (rawTok.includes("\0EXPR_")) {
+          // Extract static class prefix glued before a leading-space expression (e.g. `cm-val-main${toneCls}`),
+          // while skipping partial dynamic prefixes ending in `-` (e.g. `tone-${tone}`).
+          const parts = rawTok.split(/\0EXPR_(\d+)\0/);
+          for (let idx = 0; idx < parts.length; idx++) {
+            const part = parts[idx];
+            if (!part) continue;
+            if (idx % 2 === 1) {
+              const expr = tpl.expressions[Number(part)] ?? "";
+              for (const cls of extractClassTokensFromExpr(expr, localBindings)) {
+                refs.push({ className: cls, file: filePath });
+              }
+            } else if (!part.endsWith("-") && /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(part)) {
+              refs.push({ className: part, file: filePath });
+            }
+          }
+          continue;
+        }
         refs.push({ className: rawTok, file: filePath });
       }
     }
   }
   return refs;
+}
+
+function extractTemplateClassRefs(filePath: string): ParsedClassRef[] {
+  const src = fs.readFileSync(filePath, "utf8");
+  return extractTemplateClassRefsFromSource(src, filePath);
 }
 
 function extractJsClassHooks(filePath: string): Set<string> {
@@ -536,14 +670,16 @@ function discoverCardTargets(): {
 describe("Static CSS-class parity across Meltem cards and components", () => {
   const cardTargets = discoverCardTargets();
 
-  it("discovers all 7 Meltem card directories", () => {
+  it("discovers all 9 Meltem card directories", () => {
     expect(cardTargets.map((t) => t.name)).toEqual([
       "climate_chart",
+      "climate_matrix",
       "cross_vent",
+      "filters",
       "house",
       "hrv",
-      "maintenance",
       "room",
+      "system_health",
       "unit_settings",
     ]);
   });
@@ -616,6 +752,25 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     }
 
     expect(missing).toEqual([]);
+  });
+
+  it("extracts class tokens from unquoted Lit bindings, template literals, and local const bindings", () => {
+    const sample = `
+      const statusChipClass = \`mv-chip fm-filter-status\${toneCls}\`;
+      const tpl = html\`
+        <button class=\${cond ? "mv-btn-secondary" : "mv-btn-tonal"}></button>
+        <span class=\${statusChipClass}></span>
+        <span class="cm-val-main\${toneCls}"></span>
+      \`;
+    `;
+    const classes = extractTemplateClassRefsFromSource(sample, "virtual.ts").map(
+      (r) => r.className,
+    );
+    expect(classes).toContain("mv-btn-secondary");
+    expect(classes).toContain("mv-btn-tonal");
+    expect(classes).toContain("mv-chip");
+    expect(classes).toContain("fm-filter-status");
+    expect(classes).toContain("cm-val-main");
   });
 
   it("keeps DOM_TEST_HOOK_ALLOWLIST minimal and free of stale entries", () => {

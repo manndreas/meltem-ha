@@ -81,7 +81,7 @@ DEMO_FIXED_NOW_UTC = DEMO_FIXED_NOW.astimezone(UTC)
 VIEWPORT_MAIN = {"width": 1320, "height": 1400}
 VIEWPORT_ROOM = {"width": 1280, "height": 2000}
 VIEWPORT_CROSS_VENT = {"width": 1280, "height": 1200}
-VIEWPORT_CLIMATE = {"width": 1280, "height": 1600}
+VIEWPORT_CLIMATE = {"width": 1320, "height": 1600}
 VIEWPORT_MAINTENANCE = {"width": 1280, "height": 1400}
 VIEWPORT_DEVICE = {"width": 1200, "height": 2800}
 VIEWPORT_INTEGRATION = {"width": 1200, "height": 1800}
@@ -239,7 +239,7 @@ def _build_demo_register_map() -> dict[str, Any]:
     # Unit 4: Bathroom — M-WRG-S (-F), humidity sensor control, 30/35 m³/h
     bathroom_regs: dict[str, int] = {
         **_unit_temps(extract_c=22.6, outdoor_c=7.4, supply_c=19.8, exhaust_c=10.9),
-        str(REGISTER_HUMIDITY_EXTRACT_AIR): 62,
+        str(REGISTER_HUMIDITY_EXTRACT_AIR): 66,
         str(REGISTER_HUMIDITY_SUPPLY_AIR): 44,
         str(REGISTER_SUPPLY_AIR_FLOW): 30,
         str(REGISTER_EXTRACT_AIR_FLOW): 35,
@@ -605,13 +605,18 @@ async def _open_setup_flow_and_capture(
         )
         await _dismiss_http_confirm_if_present(page)
 
-        # Open Add Integration dialog and select Meltem Modbus
+        # Open Add Integration dialog and select Meltem Modbus. Scope strictly to
+        # `dialog-add-integration` because `ha-config-integrations-dashboard` already
+        # renders a background `<ha-input-search placeholder="Search integrations">`.
         await page.get_by_role("button", name="Add integration").first.click()
-        search_input = page.locator("input[placeholder*='Search'], ha-textfield input").first
-        await search_input.wait_for(timeout=15000)
+        add_dialog = page.locator("dialog-add-integration")
+        search_input = add_dialog.locator(
+            "input[placeholder*='Search'], ha-input-search input, ha-textfield input"
+        ).first
+        await search_input.wait_for(state="visible", timeout=15000)
         await search_input.fill("Meltem Modbus")
-        meltem_item = page.get_by_text("Meltem Modbus").first
-        await meltem_item.wait_for(timeout=15000)
+        meltem_item = add_dialog.get_by_text("Meltem Modbus", exact=False).first
+        await meltem_item.wait_for(state="visible", timeout=15000)
         await meltem_item.click()
 
         # Wait for Step 1 (connection form)
@@ -907,12 +912,103 @@ def _demo_living_rh(i: int, steps: int) -> int:
     return round(47 + 6 * math.sin(frac * math.pi))
 
 
+def _demo_bedroom_indoor_temp(i: int, steps: int) -> float:
+    frac = i / (steps - 1)
+    val = 18.9 + 0.5 * math.cos((1.0 - frac) * 2.0 * math.pi)
+    return round(19.4 if i == steps - 1 else val, 1)
+
+
+def _demo_bedroom_supply_temp(i: int, steps: int) -> float:
+    indoor = _demo_bedroom_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    val = outdoor + 0.858 * (indoor - outdoor)
+    return round(17.7 if i == steps - 1 else val, 1)
+
+
+def _demo_bedroom_exhaust_temp(i: int, steps: int) -> float:
+    indoor = _demo_bedroom_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    val = outdoor + 0.175 * (indoor - outdoor)
+    return round(9.5 if i == steps - 1 else val, 1)
+
+
+def _demo_bedroom_hrv(i: int, steps: int) -> float:
+    if i == steps - 1:
+        return 85.8
+    frac = i / (steps - 1)
+    return round(85.3 + 0.8 * math.sin(frac * 2.0 * math.pi), 1)
+
+
+def _demo_bedroom_rh(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 51
+    frac = i / (steps - 1)
+    return round(50 + 5 * math.sin((frac + 0.2) * math.pi))
+
+
+def _demo_bedroom_flow(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 25
+    return 20 if i < 18 else 25
+
+
+def _demo_bathroom_indoor_temp(i: int, steps: int) -> float:
+    frac = i / (steps - 1)
+    shower_bump = 0.6 * math.exp(-(((frac - 0.84) / 0.08) ** 2))
+    val = 22.1 + 0.5 * math.cos((1.0 - frac) * 2.0 * math.pi) + shower_bump
+    return round(22.6 if i == steps - 1 else val, 1)
+
+
+def _demo_bathroom_supply_temp(i: int, steps: int) -> float:
+    indoor = _demo_bathroom_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    val = outdoor + 0.816 * (indoor - outdoor)
+    return round(19.8 if i == steps - 1 else val, 1)
+
+
+def _demo_bathroom_exhaust_temp(i: int, steps: int) -> float:
+    indoor = _demo_bathroom_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    val = outdoor + 0.23 * (indoor - outdoor)
+    return round(10.9 if i == steps - 1 else val, 1)
+
+
+def _demo_bathroom_hrv(i: int, steps: int) -> float:
+    if i == steps - 1:
+        return 81.6
+    frac = i / (steps - 1)
+    return round(81.1 + 0.9 * math.sin((frac + 0.15) * 2.0 * math.pi), 1)
+
+
+def _demo_bathroom_rh(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 66
+    frac = i / (steps - 1)
+    shower_peak = 18.0 * math.exp(-(((frac - 0.88) / 0.12) ** 2))
+    return round(54 + shower_peak)
+
+
+def _demo_bathroom_supply_flow(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 30
+    return 25 if i < 38 else 30
+
+
+def _demo_bathroom_extract_flow(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 35
+    return 25 if i < 38 else 35
+
+
 def _build_demo_history_curves(
     living_entities: dict[str, str],
     gateway_entities: dict[str, str] | None,
     steps: int,
+    *,
+    bedroom_entities: dict[str, str] | None = None,
+    bathroom_entities: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Build deterministic 24h demo telemetry curves keyed by entity_id."""
+    """Build deterministic 24h demo telemetry curves keyed by entity_id across all rooms."""
 
     curves: dict[str, Any] = {
         living_entities["extract_air_temperature"]: lambda i: _demo_indoor_temp(i, steps),
@@ -931,11 +1027,61 @@ def _build_demo_history_curves(
     for key, fn in optional_living:
         if entity_id := living_entities.get(key):
             curves[entity_id] = fn
+
+    if bedroom_entities:
+        optional_bedroom: tuple[tuple[str, Any], ...] = (
+            ("extract_air_temperature", lambda i: _demo_bedroom_indoor_temp(i, steps)),
+            ("supply_air_temperature", lambda i: _demo_bedroom_supply_temp(i, steps)),
+            ("outdoor_air_temperature", lambda i: _demo_outdoor_temp(i, steps)),
+            ("exhaust_temperature", lambda i: _demo_bedroom_exhaust_temp(i, steps)),
+            ("heat_recovery_efficiency", lambda i: _demo_bedroom_hrv(i, steps)),
+            ("humidity_extract_air", lambda i: _demo_bedroom_rh(i, steps)),
+            ("supply_air_flow", lambda i: _demo_bedroom_flow(i, steps)),
+            ("extract_air_flow", lambda i: _demo_bedroom_flow(i, steps)),
+        )
+        for key, fn in optional_bedroom:
+            if entity_id := bedroom_entities.get(key):
+                curves[entity_id] = fn
+
+    if bathroom_entities:
+        optional_bathroom: tuple[tuple[str, Any], ...] = (
+            ("extract_air_temperature", lambda i: _demo_bathroom_indoor_temp(i, steps)),
+            ("supply_air_temperature", lambda i: _demo_bathroom_supply_temp(i, steps)),
+            ("outdoor_air_temperature", lambda i: _demo_outdoor_temp(i, steps)),
+            ("exhaust_temperature", lambda i: _demo_bathroom_exhaust_temp(i, steps)),
+            ("heat_recovery_efficiency", lambda i: _demo_bathroom_hrv(i, steps)),
+            ("humidity_extract_air", lambda i: _demo_bathroom_rh(i, steps)),
+            ("supply_air_flow", lambda i: _demo_bathroom_supply_flow(i, steps)),
+            ("extract_air_flow", lambda i: _demo_bathroom_extract_flow(i, steps)),
+        )
+        for key, fn in optional_bathroom:
+            if entity_id := bathroom_entities.get(key):
+                curves[entity_id] = fn
+
     if gateway_entities:
         optional_gateway: tuple[tuple[str, Any], ...] = (
-            ("gateway_supply_air_flow", lambda i: _demo_living_flow(i, steps) + 55),
-            ("gateway_extract_air_flow", lambda i: _demo_living_flow(i, steps) + 60),
-            ("gateway_airflow_delta", lambda _i: -5),
+            (
+                "gateway_supply_air_flow",
+                lambda i: (
+                    _demo_living_flow(i, steps)
+                    + _demo_bedroom_flow(i, steps)
+                    + _demo_bathroom_supply_flow(i, steps)
+                ),
+            ),
+            (
+                "gateway_extract_air_flow",
+                lambda i: (
+                    _demo_living_flow(i, steps)
+                    + _demo_bedroom_flow(i, steps)
+                    + _demo_bathroom_extract_flow(i, steps)
+                ),
+            ),
+            (
+                "gateway_airflow_delta",
+                lambda i: (
+                    _demo_bathroom_supply_flow(i, steps) - _demo_bathroom_extract_flow(i, steps)
+                ),
+            ),
         )
         for key, fn in optional_gateway:
             if entity_id := gateway_entities.get(key):
@@ -946,6 +1092,9 @@ def _build_demo_history_curves(
 def _seed_recorder_history(
     living_entities: dict[str, str],
     gateway_entities: dict[str, str] | None = None,
+    *,
+    bedroom_entities: dict[str, str] | None = None,
+    bathroom_entities: dict[str, str] | None = None,
 ) -> None:
     """Insert 24h of realistic temperature, airflow, and CO2 telemetry into Recorder SQLite."""
     db_path = DEMO_CONFIG_DIR / "home-assistant_v2.db"
@@ -955,7 +1104,13 @@ def _seed_recorder_history(
     now_ts = DEMO_FIXED_NOW_UTC.timestamp()
     steps = 49
     step_s = 1800  # 30 minutes across 48 intervals -> full 24h window
-    curves = _build_demo_history_curves(living_entities, gateway_entities, steps)
+    curves = _build_demo_history_curves(
+        living_entities,
+        gateway_entities,
+        steps,
+        bedroom_entities=bedroom_entities,
+        bathroom_entities=bathroom_entities,
+    )
 
     # Wait up to 12s for Recorder to flush initial states_meta rows
     deadline = time.monotonic() + 12.0
@@ -1368,12 +1523,6 @@ async def _capture_group_primary(worker: _WorkerState, *, metadata: dict[str, An
                 "meltem-climate-chart-card",
             ),
         )
-        try:
-            await worker.page.locator("hui-logbook-card .entry-container").first.wait_for(
-                timeout=5000
-            )
-        except Exception:  # noqa: BLE001 - logbook entries are optional during demo capture
-            pass
         await worker.capture_selectors(
             "dashboard-room",
             VIEWPORT_ROOM["width"],
@@ -1382,25 +1531,33 @@ async def _capture_group_primary(worker: _WorkerState, *, metadata: dict[str, An
                 "meltem-unit-settings-card",
                 "meltem-heat-recovery-card",
                 "meltem-climate-chart-card",
-                "hui-logbook-card",
             ),
         )
 
 
 async def _capture_group_tabs(worker: _WorkerState) -> None:
-    """Capture Cross-Ventilation Studio, Climate & HRV, and Maintenance & System tabs."""
+    """Capture Cross-Ventilation Studio subview, Climate & HRV, and Maintenance & System tabs."""
     if worker.wants("dashboard-cross-vent"):
         await worker.navigate(
             "/meltem-ventilation/cross-ventilation",
             width=VIEWPORT_CROSS_VENT["width"],
             required_tags=("meltem-cross-ventilation-card", "meltem-climate-chart-card"),
         )
-        rows = worker.page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
-        if await rows.count() >= 3:
-            await rows.nth(0).locator(".role-supply").click()
-            await rows.nth(1).locator(".role-supply").click()
-            await rows.nth(2).locator(".role-extract").click()
+        suggestion_btn = worker.page.locator(
+            "meltem-cross-ventilation-card .mv-cv-suggestion-btn"
+        ).first
+        if await suggestion_btn.count() > 0:
+            await suggestion_btn.click()
+            await worker.page.evaluate("() => document.activeElement?.blur?.()")
+            await worker.page.mouse.move(0, 0)
             await _wait_for_paint(worker.page)
+        else:
+            rows = worker.page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
+            if await rows.count() >= 3:
+                await rows.nth(0).locator(".role-supply").click()
+                await rows.nth(1).locator(".role-supply").click()
+                await rows.nth(2).locator(".role-extract").click()
+                await _wait_for_paint(worker.page)
         await worker.capture_selectors(
             "dashboard-cross-vent",
             VIEWPORT_CROSS_VENT["width"],
@@ -1452,17 +1609,24 @@ async def _capture_group_tabs(worker: _WorkerState) -> None:
         await worker.navigate(
             "/meltem-ventilation/maintenance",
             width=VIEWPORT_MAINTENANCE["width"],
-            required_tags=("meltem-health-maintenance-card",),
+            required_tags=("meltem-filter-maintenance-card", "meltem-system-health-card"),
         )
-        unit_toggle = worker.page.locator("meltem-health-maintenance-card .hm-unit-summary").first
+        try:
+            await worker.page.locator("hui-logbook-card .entry-container").first.wait_for(
+                timeout=4000
+            )
+        except Exception:  # noqa: BLE001 - logbook entries are optional during demo capture
+            pass
+        unit_toggle = worker.page.locator("meltem-system-health-card .sh-unit-summary").first
         if await unit_toggle.count() > 0:
             await unit_toggle.click()
+            await worker.page.evaluate("() => document.activeElement?.blur?.()")
             await worker.page.mouse.move(0, 0)
             await _wait_for_paint(worker.page)
         await worker.capture_selectors(
             "dashboard-maintenance",
             VIEWPORT_MAINTENANCE["width"],
-            ("meltem-health-maintenance-card", "hui-logbook-card"),
+            ("meltem-filter-maintenance-card", "meltem-system-health-card", "hui-logbook-card"),
         )
 
 
@@ -1650,8 +1814,10 @@ async def _capture_responsive_views(
         "meltem-cross-ventilation-card",
         "meltem-heat-recovery-card",
         "meltem-climate-chart-card",
+        "meltem-climate-matrix-card",
         "meltem-unit-settings-card",
-        "meltem-health-maintenance-card",
+        "meltem-filter-maintenance-card",
+        "meltem-system-health-card",
         "hui-logbook-card",
     )
 
@@ -1659,7 +1825,7 @@ async def _capture_responsive_views(
         ("overview", "/meltem-ventilation/overview", "meltem-room-card"),
         ("cross-vent", "/meltem-ventilation/cross-ventilation", "meltem-cross-ventilation-card"),
         ("climate", "/meltem-ventilation/climate", "meltem-heat-recovery-card"),
-        ("maintenance", "/meltem-ventilation/maintenance", "meltem-health-maintenance-card"),
+        ("maintenance", "/meltem-ventilation/maintenance", "meltem-system-health-card"),
     ]
     if living_path:
         views.insert(1, ("room", f"/meltem-ventilation/{living_path}", "meltem-unit-settings-card"))
@@ -1667,11 +1833,15 @@ async def _capture_responsive_views(
     page = await context.new_page()
     await page.clock.set_fixed_time(DEMO_FIXED_NOW)
     worker = _WorkerState(page=page, mode=mode, selected=set(), submit_png=submit_png)
+    total_checked_cards = 0
+    total_views = 0
+    total_overflows = 0
     try:
         for bp_label, width in (("mobile-360", 360), ("mobile-390", 390), ("tablet-768", 768)):
             for view_slug, rel_url, wait_sel in views:
                 if bp_label == "mobile-390" and view_slug not in ("overview", "room"):
                     continue
+                total_views += 1
                 await worker.navigate(
                     rel_url,
                     width=width,
@@ -1680,47 +1850,104 @@ async def _capture_responsive_views(
                 )
 
                 if view_slug == "cross-vent":
-                    rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
-                    if await rows.count() >= 3:
-                        await rows.nth(0).locator(".role-supply").click()
-                        await rows.nth(1).locator(".role-supply").click()
-                        await rows.nth(2).locator(".role-extract").click()
+                    suggestion_btn = page.locator(
+                        "meltem-cross-ventilation-card .mv-cv-suggestion-btn"
+                    ).first
+                    if await suggestion_btn.count() > 0:
+                        await suggestion_btn.click()
+                        await page.evaluate("() => document.activeElement?.blur?.()")
+                        await page.mouse.move(0, 0)
                         await _wait_for_paint(page)
-                elif view_slug == "room":
+                    else:
+                        rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
+                        if await rows.count() >= 3:
+                            await rows.nth(0).locator(".role-supply").click()
+                            await rows.nth(1).locator(".role-supply").click()
+                            await rows.nth(2).locator(".role-extract").click()
+                            await _wait_for_paint(page)
+                elif view_slug == "maintenance":
                     try:
                         await page.locator("hui-logbook-card .entry-container").first.wait_for(
-                            timeout=5000
+                            timeout=3000
                         )
                     except Exception:  # noqa: BLE001 - logbook entries are optional during mobile audit
                         pass
-                elif view_slug == "maintenance":
-                    toggle = page.locator("meltem-health-maintenance-card .hm-unit-summary").first
+                    toggle = page.locator("meltem-system-health-card .sh-unit-summary").first
                     if await toggle.count() > 0:
                         await toggle.click()
+                        await page.evaluate("() => document.activeElement?.blur?.()")
                         await page.mouse.move(0, 0)
                         await _wait_for_paint(page)
 
                 bottom = await _wait_for_stable_selectors_bottom(page, card_selectors)
                 target_h = min(3200, max(720, math.ceil(bottom) + 24))
 
-                overflows: list[str] = await page.evaluate(
+                overflow_result: dict[str, Any] = await page.evaluate(
                     """(selectors) => {
+                        const targetTags = new Set(selectors.map((s) => s.toLowerCase()));
                         const bad = [];
+                        let checkedCards = 0;
+
                         if (document.documentElement.scrollWidth > window.innerWidth + 1) {
-                            bad.push(`document(${document.documentElement.scrollWidth}>${window.innerWidth})`);
+                            bad.push(
+                                `document(${document.documentElement.scrollWidth}>${window.innerWidth})`
+                            );
                         }
-                        for (const sel of selectors) {
-                            for (const host of document.querySelectorAll(sel)) {
-                                const card = host.shadowRoot && host.shadowRoot.querySelector('ha-card');
-                                if (card && card.scrollWidth > card.clientWidth + 1) {
-                                    bad.push(`${sel}(${card.scrollWidth}>${card.clientWidth})`);
+
+                        function checkCard(tag, host) {
+                            checkedCards += 1;
+                            const impl = host.querySelector(`${tag}-impl`);
+                            const root = (impl && impl.shadowRoot) || host.shadowRoot;
+                            if (!root) {
+                                bad.push(`${tag}(no-shadow-root)`);
+                                return;
+                            }
+                            const card = root.querySelector('ha-card');
+                            if (!card) {
+                                bad.push(`${tag}(no-ha-card)`);
+                                return;
+                            }
+                            if (card.scrollWidth > card.clientWidth + 1) {
+                                bad.push(`${tag}(${card.scrollWidth}>${card.clientWidth})`);
+                            }
+                            for (const table of root.querySelectorAll('.cm-table')) {
+                                if (table.scrollWidth > table.clientWidth + 1) {
+                                    bad.push(`${tag}.cm-table(${table.scrollWidth}>${table.clientWidth})`);
                                 }
                             }
                         }
-                        return bad;
+
+                        function walk(node) {
+                            if (!node) return;
+                            if (node.nodeType === 1) {
+                                const style = window.getComputedStyle(node);
+                                if (style.display === 'none' || style.visibility === 'hidden') return;
+                                const tag = node.tagName.toLowerCase();
+                                const r = node.getBoundingClientRect();
+                                if (r.width > 0 && r.height > 0 && targetTags.has(tag)) {
+                                    checkCard(tag, node);
+                                }
+                                if (node.shadowRoot) walk(node.shadowRoot);
+                            }
+                            const children = node.children || [];
+                            for (const child of children) walk(child);
+                        }
+
+                        walk(document);
+                        return { checkedCards, bad };
                     }""",
                     list(card_selectors[:-1]),
                 )
+                checked_cards = int(overflow_result.get("checkedCards", 0))
+                overflows: list[str] = list(overflow_result.get("bad") or [])
+                total_checked_cards += checked_cards
+                total_overflows += len(overflows)
+                if checked_cards == 0:
+                    print(
+                        f"WARNING: responsive overflow check found 0 Meltem cards on "
+                        f"{bp_label} {view_slug} ({mode})",
+                        file=sys.stderr,
+                    )
                 if overflows:
                     print(
                         f"WARNING: horizontal overflow on {bp_label} {view_slug} ({mode}): {overflows}",
@@ -1733,6 +1960,10 @@ async def _capture_responsive_views(
                     animations="disabled",
                 )
                 submit_png(png_bytes, out_path)
+        print(
+            f"Responsive overflow audit ({mode}): checked {total_checked_cards} Meltem card(s) "
+            f"across {total_views} view(s), {total_overflows} overflow(s)"
+        )
     finally:
         await page.close()
 
@@ -1967,11 +2198,15 @@ async def _run_demo_session(
                         )
                         print("Seeding 24h Recorder history for dashboard charts...")
                         living_id = metadata["unitBySlave"]["2"]
+                        bedroom_id = metadata["unitBySlave"]["3"]
+                        bathroom_id = metadata["unitBySlave"]["4"]
                         gateway_id = metadata["gatewayId"]
                         await asyncio.to_thread(
                             _seed_recorder_history,
                             metadata["byDevice"][living_id],
                             metadata["byDevice"].get(gateway_id),
+                            bedroom_entities=metadata["byDevice"].get(bedroom_id),
+                            bathroom_entities=metadata["byDevice"].get(bathroom_id),
                         )
                         t_seed_done = time.perf_counter()
 

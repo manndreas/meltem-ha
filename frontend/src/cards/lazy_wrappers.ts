@@ -98,14 +98,9 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
       if (this._inner?.getCardSize) {
         return this._inner.getCardSize();
       }
-      if (spec.tagName === "meltem-room-card" && this._config?.layout === "compact") {
-        return 3;
-      }
-      if (
-        spec.tagName === "meltem-health-maintenance-card" &&
-        (this._config?.sections === "overview" || this._config?.sections === "diagnostics")
-      ) {
-        return 4;
+      if (spec.tagName === "meltem-room-card") {
+        if (this._config?.layout === "tile") return 2;
+        if (this._config?.layout === "compact") return 3;
       }
       if (
         spec.tagName === "meltem-unit-settings-card" &&
@@ -117,7 +112,13 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
     }
 
     getGridOptions(): Record<string, unknown> {
-      return this._inner?.getGridOptions ? this._inner.getGridOptions() : { ...spec.gridOptions };
+      if (this._inner?.getGridOptions) {
+        return this._inner.getGridOptions();
+      }
+      if (spec.tagName === "meltem-room-card" && this._config?.layout === "tile") {
+        return { columns: 6, min_columns: 6, rows: "auto" };
+      }
+      return { ...spec.gridOptions };
     }
 
     connectedCallback(): void {
@@ -220,10 +221,14 @@ const _LOADERS: Readonly<Record<string, () => Promise<CustomElementConstructor>>
     (await import("./hrv/hrv-card.ts")).MeltemHeatRecoveryCard,
   "meltem-climate-chart-card": async () =>
     (await import("./climate_chart/climate-chart-card.ts")).MeltemClimateChartCard,
+  "meltem-climate-matrix-card": async () =>
+    (await import("./climate_matrix/climate-matrix-card.ts")).MeltemClimateMatrixCard,
   "meltem-unit-settings-card": async () =>
     (await import("./unit_settings/unit-settings-card.ts")).MeltemUnitSettingsCard,
-  "meltem-health-maintenance-card": async () =>
-    (await import("./maintenance/maintenance-card.ts")).MeltemHealthMaintenanceCard,
+  "meltem-filter-maintenance-card": async () =>
+    (await import("./filters/filter-maintenance-card.ts")).MeltemFilterMaintenanceCard,
+  "meltem-system-health-card": async () =>
+    (await import("./system_health/system-health-card.ts")).MeltemSystemHealthCard,
 };
 
 export function registerAllLazyCards(): void {

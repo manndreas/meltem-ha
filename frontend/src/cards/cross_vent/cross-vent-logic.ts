@@ -11,7 +11,14 @@ import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
-import { type CardTone, type ChipTone, DEFAULT_BALANCED_RETURN_AIRFLOW } from "../shared.ts";
+import {
+  type CardTone,
+  type ChipTone,
+  DEFAULT_BALANCED_RETURN_AIRFLOW,
+  isSensorCapableUnit,
+  planSensorReturn,
+  type SensorReturnPlan,
+} from "../shared.ts";
 
 export type CrossVentRole = "supply" | "neutral" | "extract";
 
@@ -65,6 +72,32 @@ export interface CrossVentActiveDraft {
   balanceAirflow: boolean;
 }
 
+export type CrossVentSuggestionKind = "summer_cooling" | "air_quality";
+
+export interface CrossVentSuggestion {
+  kind: CrossVentSuggestionKind;
+  supplyKeys: string[];
+  extractKeys: string[];
+  warmestTemp?: number;
+  outdoorTemp?: number;
+  peakCo2?: number;
+  peakHumidity?: number;
+}
+
+export interface CrossVentLocalFavorite {
+  id: string;
+  name: string;
+  supply_units: string[];
+  extract_units: string[];
+  airflow: number;
+  balance_airflow: boolean;
+}
+
+export interface CrossVentStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
 export type CrossVentWriteBadgeKind =
   "pending" | "mismatch" | "unconfirmed" | "unverifiable" | "failed";
 
@@ -89,6 +122,34 @@ export type CrossVentCommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export const DEFAULT_CROSS_VENT_AIRFLOW = 30;
 export const DEFAULT_RESUME_BALANCED_AIRFLOW = DEFAULT_BALANCED_RETURN_AIRFLOW;
+
+export const SUMMER_COOLING_MIN_ROOM_TEMP = 22.5;
+export const SUMMER_COOLING_MIN_OUTDOOR_TEMP = 8;
+export const SUMMER_COOLING_MIN_OUTDOOR_DELTA = 1.5;
+export const SUMMER_COOLING_MIN_ROOM_SPREAD = 0.5;
+export const AIR_QUALITY_CO2_THRESHOLD = 900;
+export const AIR_QUALITY_HUMIDITY_THRESHOLD = 65;
+
+export const MAX_LOCAL_FAVORITES = 5;
+export const MAX_FAVORITE_NAME_LENGTH = 40;
+export const LOCAL_FAVORITES_STORAGE_PREFIX = "meltem_cross_vent_favorites_v1:";
+
+export { planSensorReturn, type SensorReturnPlan };
+
+/** Return true when at least one configured unit supports automatic sensor control. */
+export function hasCrossVentSensorUnits(data: CrossVentilationPayload): boolean {
+  return data.units.some((u) => isSensorCapableUnit(u));
+}
+
+/** Return true when every configured unit supports automatic sensor control. */
+export function allCrossVentUnitsSensorCapable(data: CrossVentilationPayload): boolean {
+  return data.units.length > 0 && data.units.every((u) => isSensorCapableUnit(u));
+}
+
+/** Return true when at least one online unit supports automatic sensor control. */
+export function hasOnlineCrossVentSensorUnits(data: CrossVentilationPayload): boolean {
+  return data.units.some((u) => u.available && isSensorCapableUnit(u));
+}
 
 function _normalizeStringRefList(raw: unknown): string[] | undefined {
   if (typeof raw === "string") {
@@ -303,6 +364,24 @@ export function rolesFromPreset(
   return roles;
 }
 
+/** Count preset/favorite unit references that do not match any configured unit. */
+export function countMissingUnitRefs(
+  units: readonly CrossVentilationUnitPayload[],
+  preset: Pick<CrossVentPresetConfig, "supply_units" | "extract_units">,
+): number {
+  const refs = [
+    ...(_normalizeStringRefList(preset.supply_units) ?? []),
+    ...(_normalizeStringRefList(preset.extract_units) ?? []),
+  ];
+  let missing = 0;
+  for (const ref of refs) {
+    if (!units.some((u) => matchUnitReference(u, ref))) {
+      missing += 1;
+    }
+  }
+  return missing;
+}
+
 /** Swap every assigned supply unit to extract and vice versa. */
 export function swapRoles(
   roles: Readonly<Record<string, CrossVentRole>>,
@@ -312,6 +391,322 @@ export function swapRoles(
     swapped[key] = role === "supply" ? "extract" : role === "extract" ? "supply" : "neutral";
   }
   return swapped;
+}
+
+function _isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function _isSuggestionEligible(unit: CrossVentilationUnitPayload): boolean {
+  return unit.available && unit.frost_protection_active !== true && Boolean(unit.device_id);
+}
+
+function _isAirQualityBurdened(unit: CrossVentilationUnitPayload): boolean {
+  return (
+    (_isFiniteNumber(unit.co2_extract_air) && unit.co2_extract_air >= AIR_QUALITY_CO2_THRESHOLD) ||
+    (_isFiniteNumber(unit.humidity_extract_air) &&
+      unit.humidity_extract_air >= AIR_QUALITY_HUMIDITY_THRESHOLD)
+  );
+}
+
+function _suggestionSignature(
+  supplyKeys: readonly string[],
+  extractKeys: readonly string[],
+): string {
+  return `${[...supplyKeys].sort().join(",")}->${[...extractKeys].sort().join(",")}`;
+}
+
+/**
+ * Compute up to 2 actionable cross-ventilation draft suggestions from live telemetry.
+ *
+ * Strictly read-only: populates draft roles only and never triggers service calls.
+ * Offline, frost-locked, or device-missing units are always left neutral.
+ */
+export function computeSmartCrossVentSuggestions(
+  data: CrossVentilationPayload,
+): CrossVentSuggestion[] {
+  if (data.gateway_connected === false) return [];
+  const eligible = data.units.filter(_isSuggestionEligible);
+  if (eligible.length < 2) return [];
+
+  const suggestions: CrossVentSuggestion[] = [];
+  const seenSignatures = new Set<string>();
+
+  // 1. Summer cooling / flush warmest rooms when outdoor air is meaningfully cooler.
+  const outdoor = data.outdoor_air_temperature;
+  if (_isFiniteNumber(outdoor) && outdoor >= SUMMER_COOLING_MIN_OUTDOOR_TEMP) {
+    // Only consider rooms warmer than outdoor air so one-sided supply never warms a cooler room.
+    const tempUnits = eligible.filter(
+      (u): u is CrossVentilationUnitPayload & { extract_air_temperature: number } =>
+        _isFiniteNumber(u.extract_air_temperature) && u.extract_air_temperature > outdoor,
+    );
+    if (tempUnits.length >= 2) {
+      const sorted = [...tempUnits].sort(
+        (a, b) => a.extract_air_temperature - b.extract_air_temperature,
+      );
+      const coolest = sorted[0].extract_air_temperature;
+      const warmest = sorted[sorted.length - 1].extract_air_temperature;
+      if (
+        warmest >= SUMMER_COOLING_MIN_ROOM_TEMP &&
+        warmest - outdoor >= SUMMER_COOLING_MIN_OUTDOOR_DELTA &&
+        warmest - coolest >= SUMMER_COOLING_MIN_ROOM_SPREAD
+      ) {
+        const midpoint = (coolest + warmest) / 2;
+        const supplyKeys = sorted
+          .filter((u) => u.extract_air_temperature <= midpoint)
+          .map((u) => u.key);
+        const extractKeys = sorted
+          .filter((u) => u.extract_air_temperature > midpoint)
+          .map((u) => u.key);
+        if (supplyKeys.length > 0 && extractKeys.length > 0) {
+          seenSignatures.add(_suggestionSignature(supplyKeys, extractKeys));
+          suggestions.push({
+            kind: "summer_cooling",
+            supplyKeys,
+            extractKeys,
+            warmestTemp: warmest,
+            outdoorTemp: outdoor,
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Air quality purge when at least one eligible room has elevated CO₂ or humidity.
+  const burdened = eligible.filter(_isAirQualityBurdened);
+  const unburdened = eligible.filter((u) => !_isAirQualityBurdened(u));
+  if (burdened.length > 0 && unburdened.length > 0) {
+    const unburdenedWithSensors = unburdened.filter(
+      (u) => _isFiniteNumber(u.co2_extract_air) || _isFiniteNumber(u.humidity_extract_air),
+    );
+    const supplyUnits = unburdenedWithSensors.length > 0 ? unburdenedWithSensors : unburdened;
+    const supplyKeys = supplyUnits.map((u) => u.key);
+    const extractKeys = burdened.map((u) => u.key);
+    const sig = _suggestionSignature(supplyKeys, extractKeys);
+    if (!seenSignatures.has(sig)) {
+      const co2Values = burdened
+        .map((u) => u.co2_extract_air)
+        .filter((v): v is number => _isFiniteNumber(v) && v >= AIR_QUALITY_CO2_THRESHOLD);
+      const humValues = burdened
+        .map((u) => u.humidity_extract_air)
+        .filter((v): v is number => _isFiniteNumber(v) && v >= AIR_QUALITY_HUMIDITY_THRESHOLD);
+      suggestions.push({
+        kind: "air_quality",
+        supplyKeys,
+        extractKeys,
+        peakCo2: co2Values.length > 0 ? Math.max(...co2Values) : undefined,
+        peakHumidity: humValues.length > 0 ? Math.max(...humValues) : undefined,
+      });
+    }
+  }
+
+  return suggestions;
+}
+
+/** Build a role map from a smart suggestion, keeping ineligible units strictly neutral. */
+export function rolesFromSuggestion(
+  units: readonly CrossVentilationUnitPayload[],
+  suggestion: CrossVentSuggestion,
+): Record<string, CrossVentRole> {
+  const supplySet = new Set(suggestion.supplyKeys);
+  const extractSet = new Set(suggestion.extractKeys);
+  const roles: Record<string, CrossVentRole> = {};
+  for (const unit of units) {
+    if (!_isSuggestionEligible(unit)) {
+      roles[unit.key] = "neutral";
+    } else if (supplySet.has(unit.key)) {
+      roles[unit.key] = "supply";
+    } else if (extractSet.has(unit.key)) {
+      roles[unit.key] = "extract";
+    } else {
+      roles[unit.key] = "neutral";
+    }
+  }
+  return roles;
+}
+
+/** Return true when `roles` exactly matches the role map derived from `suggestion`. */
+export function rolesMatchSuggestion(
+  units: readonly CrossVentilationUnitPayload[],
+  roles: Readonly<Record<string, CrossVentRole>>,
+  suggestion: CrossVentSuggestion,
+): boolean {
+  const expected = rolesFromSuggestion(units, suggestion);
+  return units.every((u) => (roles[u.key] ?? "neutral") === expected[u.key]);
+}
+
+/** Per-config-entry localStorage key for studio favorites. */
+export function localFavoritesStorageKey(entryId: string | null | undefined): string {
+  const scope = entryId?.trim() || "default";
+  return `${LOCAL_FAVORITES_STORAGE_PREFIX}${scope}`;
+}
+
+function _safeBrowserStorage(): CrossVentStorageLike | null {
+  try {
+    if (typeof globalThis !== "undefined" && "localStorage" in globalThis) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    // Blocked storage in restricted iframes / private browsing.
+  }
+  return null;
+}
+
+/** Validate and normalize parsed local favorite entries without throwing. */
+export function sanitizeLocalFavorites(raw: unknown): CrossVentLocalFavorite[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CrossVentLocalFavorite[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const name =
+      typeof rec.name === "string" ? rec.name.trim().slice(0, MAX_FAVORITE_NAME_LENGTH) : "";
+    const supplyUnits = _normalizeStringRefList(rec.supply_units) ?? [];
+    const extractUnits = _normalizeStringRefList(rec.extract_units) ?? [];
+    if (!id || seenIds.has(id) || !name || supplyUnits.length === 0 || extractUnits.length === 0) {
+      continue;
+    }
+    const rawAirflow =
+      typeof rec.airflow === "number" && Number.isFinite(rec.airflow)
+        ? rec.airflow
+        : DEFAULT_CROSS_VENT_AIRFLOW;
+    const airflow = Math.min(100, Math.max(1, Math.round(rawAirflow)));
+    const balanceAirflow = typeof rec.balance_airflow === "boolean" ? rec.balance_airflow : true;
+    seenIds.add(id);
+    out.push({
+      id,
+      name,
+      supply_units: supplyUnits,
+      extract_units: extractUnits,
+      airflow,
+      balance_airflow: balanceAirflow,
+    });
+    if (out.length >= MAX_LOCAL_FAVORITES) break;
+  }
+  return out;
+}
+
+/** Load saved local favorites for `entryId`, tolerating missing or corrupt storage. */
+export function loadLocalFavorites(
+  entryId: string | null | undefined,
+  storage?: CrossVentStorageLike | null,
+): CrossVentLocalFavorite[] {
+  const store = storage === undefined ? _safeBrowserStorage() : storage;
+  if (!store) return [];
+  try {
+    const raw = store.getItem(localFavoritesStorageKey(entryId));
+    if (!raw) return [];
+    return sanitizeLocalFavorites(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+/** Persist local favorites for `entryId`, returning false if storage rejects the write. */
+export function saveLocalFavorites(
+  entryId: string | null | undefined,
+  favorites: readonly CrossVentLocalFavorite[],
+  storage?: CrossVentStorageLike | null,
+): boolean {
+  const store = storage === undefined ? _safeBrowserStorage() : storage;
+  if (!store) return false;
+  try {
+    store.setItem(
+      localFavoritesStorageKey(entryId),
+      JSON.stringify(favorites.slice(0, MAX_LOCAL_FAVORITES)),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function _disambiguateFavoriteName(
+  baseName: string,
+  existing: readonly CrossVentLocalFavorite[],
+): string {
+  const cleaned = baseName.trim().slice(0, MAX_FAVORITE_NAME_LENGTH);
+  if (!cleaned) return "";
+  const usedLower = new Set(existing.map((f) => f.name.trim().toLowerCase()));
+  if (!usedLower.has(cleaned.toLowerCase())) return cleaned;
+  for (let n = 2; n <= MAX_LOCAL_FAVORITES + 2; n += 1) {
+    const suffix = ` (${n})`;
+    const maxBase = Math.max(1, MAX_FAVORITE_NAME_LENGTH - suffix.length);
+    const candidate = `${cleaned.slice(0, maxBase).trimEnd()}${suffix}`;
+    if (!usedLower.has(candidate.toLowerCase())) return candidate;
+  }
+  return cleaned;
+}
+
+/** Create a new local favorite from the current studio draft, enforcing max cap and non-empty sides. */
+export function createLocalFavorite(
+  name: string,
+  units: readonly CrossVentilationUnitPayload[],
+  roles: Readonly<Record<string, CrossVentRole>>,
+  airflow: number,
+  balanceAirflow: boolean,
+  existing: readonly CrossVentLocalFavorite[],
+): { favorite: CrossVentLocalFavorite; next: CrossVentLocalFavorite[] } | null {
+  if (existing.length >= MAX_LOCAL_FAVORITES) return null;
+  const cleanedName = _disambiguateFavoriteName(name, existing);
+  if (!cleanedName) return null;
+
+  const supplyUnits = units.filter((u) => roles[u.key] === "supply").map((u) => u.key);
+  const extractUnits = units.filter((u) => roles[u.key] === "extract").map((u) => u.key);
+  if (supplyUnits.length === 0 || extractUnits.length === 0) return null;
+
+  const existingIds = new Set(existing.map((f) => f.id));
+  const baseId = `fav_${Date.now().toString(36)}`;
+  let id = baseId;
+  let suffix = 1;
+  while (existingIds.has(id)) {
+    id = `${baseId}_${suffix}`;
+    suffix += 1;
+  }
+
+  const safeAirflow = Number.isFinite(airflow)
+    ? Math.min(100, Math.max(1, Math.round(airflow)))
+    : DEFAULT_CROSS_VENT_AIRFLOW;
+
+  const favorite: CrossVentLocalFavorite = {
+    id,
+    name: cleanedName,
+    supply_units: supplyUnits,
+    extract_units: extractUnits,
+    airflow: safeAirflow,
+    balance_airflow: balanceAirflow,
+  };
+  return { favorite, next: [...existing, favorite] };
+}
+
+/** Return a copy of `favorites` without the entry matching `id`. */
+export function removeLocalFavorite(
+  favorites: readonly CrossVentLocalFavorite[],
+  id: string,
+): CrossVentLocalFavorite[] {
+  return favorites.filter((f) => f.id !== id);
+}
+
+/** Generate a short human-readable default name for a valid draft (e.g. "Living → Bath"). */
+export function buildDefaultFavoriteName(
+  units: readonly CrossVentilationUnitPayload[],
+  roles: Readonly<Record<string, CrossVentRole>>,
+  existing: readonly CrossVentLocalFavorite[] = [],
+): string {
+  const supplyNames = units.filter((u) => roles[u.key] === "supply").map((u) => u.name);
+  const extractNames = units.filter((u) => roles[u.key] === "extract").map((u) => u.name);
+  if (supplyNames.length === 0 || extractNames.length === 0) return "";
+
+  const formatSide = (names: readonly string[]): string =>
+    names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`;
+  const full = `${formatSide(supplyNames)} → ${formatSide(extractNames)}`;
+  const truncated =
+    full.length <= MAX_FAVORITE_NAME_LENGTH
+      ? full
+      : `${full.slice(0, MAX_FAVORITE_NAME_LENGTH - 1).trimEnd()}…`;
+  return _disambiguateFavoriteName(truncated, existing);
 }
 
 function _appendAssignedUnitIssues(

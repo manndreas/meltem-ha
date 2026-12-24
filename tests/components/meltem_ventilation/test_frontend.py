@@ -9,6 +9,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
+import probatio as vol
 import pytest
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_YAML
@@ -31,12 +32,14 @@ from custom_components.meltem_ventilation.frontend import (
     async_setup_frontend,
     async_sync_sidebar_dashboard,
     build_climate_history_meta_response,
+    build_climate_matrix_response,
     build_cross_ventilation_response,
     build_dashboard_config,
+    build_filter_maintenance_response,
     build_house_overview_response,
-    build_maintenance_overview_response,
     build_room_overview_response,
     build_section_config,
+    build_system_health_response,
     build_unit_settings_response,
     build_view_config,
     register_entity_registry_sync,
@@ -48,17 +51,21 @@ from custom_components.meltem_ventilation.frontend.const import (
     FRONTEND_STATIC_URL,
     MAINTENANCE_VIEW_PATH,
     WS_TYPE_CLIMATE_HISTORY_META,
+    WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
-    WS_TYPE_MAINTENANCE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+    WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+    WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
-    WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_SYSTEM_HEALTH,
     WS_TYPE_UNIT_SETTINGS,
 )
 from custom_components.meltem_ventilation.frontend.panel import (
@@ -632,13 +639,21 @@ class TestSubscriptionsAndWebSockets:
         assert build_section_config(hass, section="room", unit="slave_5")["cards"][0]["type"] == (
             "custom:meltem-room-card"
         )
-        # Single-unit overview skips multi-unit house card overhead.
+        # Single-unit overview renders the 2-column room layout directly with no redundant subview.
         single_dash = build_dashboard_config(hass, language="en")
-        assert len(single_dash["views"][0]["sections"]) == 1
-        assert single_dash["views"][0]["sections"][0]["cards"][0]["type"] == (
+        assert [v["path"] for v in single_dash["views"]] == ["overview", MAINTENANCE_VIEW_PATH]
+        assert single_dash["views"][0]["max_columns"] == 2
+        assert len(single_dash["views"][0]["sections"]) == 2
+        assert [c["type"] for c in single_dash["views"][0]["sections"][0]["cards"]] == [
             "custom:meltem-room-card"
-        )
+        ]
         assert single_dash["views"][0]["sections"][0]["cards"][0]["layout"] == "full"
+        assert "navigation_path" not in single_dash["views"][0]["sections"][0]["cards"][0]
+        assert [c["type"] for c in single_dash["views"][0]["sections"][1]["cards"]] == [
+            "custom:meltem-climate-chart-card"
+        ]
+        assert single_dash["views"][0]["sections"][1]["cards"][0]["compact_title"] is True
+        assert "room_navigation_enabled" not in single_dash["views"][1]["sections"][0]["cards"][0]
         # Restore multi-room coordinator for subsequent assertions
         coord.rooms = rooms
         coord._rooms_by_key = {r.key: r for r in rooms}
@@ -651,7 +666,6 @@ class TestSubscriptionsAndWebSockets:
         assert full_dash["views"][0]["show_icon_and_title"] is True
         assert full_dash["views"][1]["show_icon_and_title"] is True
         assert full_dash["views"][2]["show_icon_and_title"] is True
-        assert full_dash["views"][3]["show_icon_and_title"] is True
         assert full_dash["views"][0]["sections"][0]["column_span"] == 3
         assert full_dash["views"][0]["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-house-control-card"
@@ -665,21 +679,29 @@ class TestSubscriptionsAndWebSockets:
             "custom:meltem-room-card"
         )
         assert full_dash["views"][0]["sections"][1]["cards"][0]["layout"] == "compact"
-        assert full_dash["views"][1]["path"] == CROSS_VENTILATION_VIEW_PATH
+        assert full_dash["views"][0]["sections"][1]["cards"][0]["kpi_mode"] == "overview"
+        assert full_dash["views"][1]["path"] == CLIMATE_VIEW_PATH
+        assert full_dash["views"][1]["title"] == "Klima & WRG"
+        assert full_dash["views"][1]["max_columns"] == 2
         assert full_dash["views"][1]["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-climate-chart-card"
+        )
+        assert full_dash["views"][2]["path"] == MAINTENANCE_VIEW_PATH
+        assert full_dash["views"][3]["path"] == CROSS_VENTILATION_VIEW_PATH
+        assert full_dash["views"][3]["subview"] is True
+        assert "show_icon_and_title" not in full_dash["views"][3]
+        assert full_dash["views"][3]["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-cross-ventilation-card"
         )
-        assert full_dash["views"][1]["sections"][1]["cards"][0]["type"] == (
-            "custom:meltem-climate-chart-card"
-        )
-        assert full_dash["views"][2]["path"] == CLIMATE_VIEW_PATH
-        assert full_dash["views"][2]["sections"][0]["cards"][0]["type"] == (
-            "custom:meltem-climate-chart-card"
-        )
-        assert full_dash["views"][3]["path"] == MAINTENANCE_VIEW_PATH
+        cv_chart = full_dash["views"][3]["sections"][1]["cards"][0]
+        assert cv_chart["type"] == "custom:meltem-climate-chart-card"
+        assert cv_chart["scope"] == "house"
+        assert "unit" not in cv_chart
+        assert cv_chart["default_metric"] == "temp"
+        assert cv_chart["show_unit_selector"] is True
         assert (
             len(full_dash["views"]) == 7
-        )  # overview + cross-vent + climate + maintenance + 3 rooms
+        )  # overview + climate + maintenance + cross-vent subview + 3 room subviews
         room_view = build_view_config(hass, view="room", unit="slave_2")
         assert room_view["subview"] is True
         assert room_view["path"] == "room-slave-2"
@@ -689,9 +711,8 @@ class TestSubscriptionsAndWebSockets:
         assert "show_kpis" not in room_view["sections"][0]["cards"][0]
         assert room_view["sections"][0]["cards"][1]["type"] == "custom:meltem-unit-settings-card"
         assert room_view["sections"][0]["cards"][1]["show_profile_badge"] is False
-        assert room_view["sections"][0]["cards"][2]["type"] == "logbook"
-        assert room_view["sections"][0]["cards"][2]["title"] == "Recent activity"
-        assert room_view["sections"][0]["cards"][2]["name_detail"] == "entity"
+        assert room_view["sections"][0]["cards"][1]["show_unit_badge"] is False
+        assert len(room_view["sections"][0]["cards"]) == 2
         assert room_view["sections"][1]["cards"][0]["type"] == "custom:meltem-heat-recovery-card"
         assert room_view["sections"][1]["cards"][0]["show_unit_badge"] is False
         assert room_view["sections"][1]["cards"][1]["type"] == "custom:meltem-climate-chart-card"
@@ -704,10 +725,9 @@ class TestSubscriptionsAndWebSockets:
         ]
         assert "show_kpis" not in plain_room_view["sections"][0]["cards"][0]
         assert "kpi_mode" not in plain_room_view["sections"][0]["cards"][0]
-        assert plain_room_view["sections"][1]["cards"][0]["type"] == (
+        assert [c["type"] for c in plain_room_view["sections"][1]["cards"]] == [
             "custom:meltem-climate-chart-card"
-        )
-        assert plain_room_view["sections"][1]["cards"][1]["type"] == "logbook"
+        ]
         assert build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH)["path"] == (
             CROSS_VENTILATION_VIEW_PATH
         )
@@ -729,21 +749,25 @@ class TestSubscriptionsAndWebSockets:
         assert build_section_config(hass, section="climate_chart", unit="nope")["cards"][0][
             "type"
         ] == ("markdown")
+        assert build_section_config(hass, section="climate_matrix")["cards"][0]["type"] == (
+            "custom:meltem-climate-matrix-card"
+        )
         assert build_section_config(hass, section="unit_settings", unit="slave_2")["cards"][0][
             "type"
         ] == ("custom:meltem-unit-settings-card")
         assert build_section_config(hass, section="unit_settings", unit="nope")["cards"][0][
             "type"
         ] == ("markdown")
-        assert build_section_config(hass, section="room", unit="slave_2")["cards"][0]["type"] == (
-            "custom:meltem-room-card"
-        )
+        room_section_card = build_section_config(hass, section="room", unit="slave_2")["cards"][0]
+        assert room_section_card["type"] == "custom:meltem-room-card"
+        assert "navigation_path" not in room_section_card
         assert build_section_config(hass, section="room", unit="nope")["cards"][0]["type"] == (
             "markdown"
         )
         house_section_card = build_section_config(hass, section="house")["cards"][0]
         assert house_section_card["type"] == "custom:meltem-house-control-card"
         assert "room_navigation_enabled" not in house_section_card
+        assert "cross_ventilation_path" not in house_section_card
 
         # Register and invoke WebSocket handlers
         register_ws_commands(hass)
@@ -1245,20 +1269,30 @@ class TestSubscriptionsAndWebSockets:
             "custom:meltem-unit-settings-card",
         ]
 
-        # Single climate-capable unit builds 2-column HRV + Climate Chart view with opt-in navigation & chart sync.
+        # Single climate-capable unit builds 2-column HRV + Climate Chart view:
+        # full dashboard enables room_navigation_enabled & chart_sync_enabled; standalone view keeps chart_sync only.
+        full_dash_one_climate = build_dashboard_config(hass, language="en")
+        dash_one_climate = next(
+            v for v in full_dash_one_climate["views"] if v["path"] == CLIMATE_VIEW_PATH
+        )
+        dash_hrv_card = dash_one_climate["sections"][0]["cards"][0]
+        assert dash_hrv_card["type"] == "custom:meltem-heat-recovery-card"
+        assert dash_hrv_card["room_navigation_enabled"] is True
+        assert dash_hrv_card["chart_sync_enabled"] is True
         one_climate_view = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
         hrv_card = one_climate_view["sections"][0]["cards"][0]
         assert hrv_card["type"] == "custom:meltem-heat-recovery-card"
-        assert hrv_card["room_navigation_enabled"] is True
+        assert "room_navigation_enabled" not in hrv_card
         assert hrv_card["chart_sync_enabled"] is True
         assert one_climate_view["sections"][1]["cards"][0]["type"] == (
             "custom:meltem-climate-chart-card"
         )
 
-        # Plain-only coordinator still builds a clean Climate view with house/room airflow chart.
+        # Plain-only coordinator builds a History view with house/room airflow chart.
         coord.rooms = [bath]
         coord._rooms_by_key = {bath.key: bath}
         plain_climate = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert plain_climate["title"] == "History"
         assert plain_climate["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-climate-chart-card"
         )
@@ -1370,7 +1404,21 @@ class TestSubscriptionsAndWebSockets:
         )
         assert voc_meta_both["live"]["voc_extract_air"] == 390.0
 
-        # Multi-climate view sets room_navigation_enabled & chart_sync_enabled on HRV cards.
+        # Multi-climate view sets room_navigation_enabled & chart_sync_enabled on HRV cards in full dashboard,
+        # while standalone view strategy omits dead relative room navigation.
+        full_dash_climate = build_dashboard_config(hass, language="en")
+        dash_climate_view = next(
+            v for v in full_dash_climate["views"] if v["path"] == CLIMATE_VIEW_PATH
+        )
+        dash_hrv_cards = [
+            sec["cards"][0]
+            for sec in dash_climate_view["sections"][1:]
+            if sec["cards"][0]["type"] == "custom:meltem-heat-recovery-card"
+        ]
+        assert len(dash_hrv_cards) == 2
+        assert all(c["room_navigation_enabled"] is True for c in dash_hrv_cards)
+        assert all(c["chart_sync_enabled"] is True for c in dash_hrv_cards)
+
         climate_view = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
         hrv_cards = [
             sec["cards"][0]
@@ -1378,10 +1426,12 @@ class TestSubscriptionsAndWebSockets:
             if sec["cards"][0]["type"] == "custom:meltem-heat-recovery-card"
         ]
         assert len(hrv_cards) == 2
-        assert all(c["room_navigation_enabled"] is True for c in hrv_cards)
+        assert all("room_navigation_enabled" not in c for c in hrv_cards)
         assert all(c["chart_sync_enabled"] is True for c in hrv_cards)
 
-    async def test_phase5_maintenance_overview_and_dashboard(self, hass: HomeAssistant) -> None:
+    async def test_filter_maintenance_system_health_and_dashboard(
+        self, hass: HomeAssistant
+    ) -> None:
         from homeassistant.helpers.dispatcher import async_dispatcher_connect
         from homeassistant.util import dt as dt_util
 
@@ -1403,10 +1453,13 @@ class TestSubscriptionsAndWebSockets:
         )
 
         # Unloaded integration returns found=False and empty maintenance view cleanly.
-        unloaded = build_maintenance_overview_response(hass, language="de")
-        assert unloaded["found"] is False
-        assert unloaded["gateway"] is None
-        assert unloaded["cumulative"]["any_enabled"] is False
+        unloaded_filters = build_filter_maintenance_response(hass, language="de")
+        assert unloaded_filters["found"] is False
+        assert unloaded_filters["filters"] == []
+        unloaded_health = build_system_health_response(hass, language="de")
+        assert unloaded_health["found"] is False
+        assert unloaded_health["gateway"] is None
+        assert unloaded_health["cumulative"]["any_enabled"] is False
         assert (
             build_view_config(hass, view=MAINTENANCE_VIEW_PATH)["sections"][0]["cards"][0]["type"]
             == "markdown"
@@ -1509,11 +1562,23 @@ class TestSubscriptionsAndWebSockets:
         cum.record_request("no_answer")
         coord.cumulative_diagnostics = cum
 
-        # Before enabling optional entities: opt-in gateway, unit, and cumulative metrics stay None.
-        maint_default = build_maintenance_overview_response(hass, language="en")
-        assert maint_default["found"] is True
-        assert maint_default["gateway"] is not None
-        gw_default = maint_default["gateway"]
+        # Before enabling optional entities: opt-in gateway, unit, filter hours, and cumulative metrics stay None.
+        filters_default = build_filter_maintenance_response(hass, language="en")
+        assert filters_default["found"] is True
+        assert "gateway" not in filters_default
+        assert [f["unit_key"] for f in filters_default["filters"]] == [
+            "slave_3",
+            "slave_2",
+            "slave_4",
+        ]
+        assert filters_default["filters"][1]["operating_hours"] is None
+        assert filters_default["filters"][1]["fan_motor_hours"] is None
+
+        health_default = build_system_health_response(hass, language="en")
+        assert health_default["found"] is True
+        assert "filters" not in health_default
+        assert health_default["gateway"] is not None
+        gw_default = health_default["gateway"]
         assert gw_default["connected"] is True
         assert gw_default["connection_type"] == "serial"
         assert gw_default["mean_response_time_ms"] == 44.6
@@ -1526,19 +1591,11 @@ class TestSubscriptionsAndWebSockets:
         assert gw_default["rf_load_current_hour"] is None
         assert gw_default["rf_messages_current_hour"] is None
         assert gw_default["reported_device_count"] is None
-        assert maint_default["cumulative"]["any_enabled"] is False
-        assert maint_default["cumulative"]["modbus_attempts_total"] is None
-
-        # Filters are sorted by urgency: due (Bath) -> days (Living 140) -> unknown (Hall).
-        assert [f["unit_key"] for f in maint_default["filters"]] == [
-            "slave_3",
-            "slave_2",
-            "slave_4",
-        ]
-        assert maint_default["filters"][1]["operating_hours"] is None
-        assert maint_default["units"][0]["rf_signal_strength"] is None
+        assert health_default["cumulative"]["any_enabled"] is False
+        assert health_default["cumulative"]["modbus_attempts_total"] is None
+        assert health_default["units"][0]["rf_signal_strength"] is None
         # Redaction applies to room errors, read-group errors, and write errors.
-        bath_unit = next(u for u in maint_default["units"] if u["key"] == "slave_3")
+        bath_unit = next(u for u in health_default["units"] if u["key"] == "slave_3")
         assert bath_unit["last_room_error"] is not None
         assert port_path not in bath_unit["last_room_error"]
         assert "R00A003" not in bath_unit["last_room_error"]
@@ -1559,8 +1616,15 @@ class TestSubscriptionsAndWebSockets:
         ):
             no_logbook_view = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
             assert len(no_logbook_view["sections"]) == 2
-            assert no_logbook_view["sections"][0]["cards"][0]["sections"] == "overview"
-            assert no_logbook_view["sections"][1]["cards"][0]["sections"] == "diagnostics"
+            assert (
+                no_logbook_view["sections"][0]["cards"][0]["type"]
+                == "custom:meltem-filter-maintenance-card"
+            )
+            assert len(no_logbook_view["sections"][0]["cards"]) == 1
+            assert (
+                no_logbook_view["sections"][1]["cards"][0]["type"]
+                == "custom:meltem-system-health-card"
+            )
             assert len(no_logbook_view["sections"][1]["cards"]) == 1
 
         # Enable optional gateway, unit, and cumulative entities in registry -> now surfaced.
@@ -1613,20 +1677,22 @@ class TestSubscriptionsAndWebSockets:
                 device_id=living_dev.id,
             )
 
-        maint_opt = build_maintenance_overview_response(hass, language="de")
-        assert maint_opt["gateway"] is not None
-        assert maint_opt["gateway"]["reported_device_count"] == 3
-        assert maint_opt["gateway"]["uptime_days"] == 10.0
-        assert maint_opt["gateway"]["rf_load_current_hour"] == 0.35
-        assert maint_opt["gateway"]["rf_messages_current_hour"] == 25
-        assert maint_opt["cumulative"]["any_enabled"] is True
-        assert maint_opt["cumulative"]["modbus_attempts_total"] == 2
-        assert maint_opt["cumulative"]["modbus_failures_total"] == 1
-        assert maint_opt["cumulative"]["reset_button_entity_id"] is not None
-        living_filter = next(f for f in maint_opt["filters"] if f["unit_key"] == "slave_2")
+        filters_opt = build_filter_maintenance_response(hass, language="de")
+        living_filter = next(f for f in filters_opt["filters"] if f["unit_key"] == "slave_2")
         assert living_filter["operating_hours"] == 1200
         assert living_filter["fan_motor_hours"] == 1100
-        living_unit = next(u for u in maint_opt["units"] if u["key"] == "slave_2")
+
+        health_opt = build_system_health_response(hass, language="de")
+        assert health_opt["gateway"] is not None
+        assert health_opt["gateway"]["reported_device_count"] == 3
+        assert health_opt["gateway"]["uptime_days"] == 10.0
+        assert health_opt["gateway"]["rf_load_current_hour"] == 0.35
+        assert health_opt["gateway"]["rf_messages_current_hour"] == 25
+        assert health_opt["cumulative"]["any_enabled"] is True
+        assert health_opt["cumulative"]["modbus_attempts_total"] == 2
+        assert health_opt["cumulative"]["modbus_failures_total"] == 1
+        assert health_opt["cumulative"]["reset_button_entity_id"] is not None
+        living_unit = next(u for u in health_opt["units"] if u["key"] == "slave_2")
         assert living_unit["rf_signal_strength"] == -43
         assert living_unit["rf_last_seen_age_seconds"] == 12
         assert living_unit["rf_comm_status"] is False
@@ -1644,7 +1710,7 @@ class TestSubscriptionsAndWebSockets:
         await hass.async_block_till_done()
         unsub()
         assert "diagnostics" in topics
-        assert build_maintenance_overview_response(hass)["cumulative"]["modbus_attempts_total"] == 0
+        assert build_system_health_response(hass)["cumulative"]["modbus_attempts_total"] == 0
 
         # Connection type mapping covers RTU-over-TCP and Modbus TCP.
         hass.config_entries.async_update_entry(
@@ -1655,7 +1721,7 @@ class TestSubscriptionsAndWebSockets:
                 CONF_NETWORK_PORT: 5020,
             },
         )
-        gw_rtu = build_maintenance_overview_response(hass)["gateway"]
+        gw_rtu = build_system_health_response(hass)["gateway"]
         assert gw_rtu is not None and gw_rtu["connection_type"] == "rtu_over_tcp"
         hass.config_entries.async_update_entry(
             entry,
@@ -1665,51 +1731,91 @@ class TestSubscriptionsAndWebSockets:
                 CONF_NETWORK_PORT: 502,
             },
         )
-        gw_tcp = build_maintenance_overview_response(hass)["gateway"]
+        gw_tcp = build_system_health_response(hass)["gateway"]
         assert gw_tcp is not None and gw_tcp["connection_type"] == "modbus_tcp"
 
-        # Dashboard config, view, and section builders include Maintenance & System.
+        # Dashboard config, view, and section builders split filters + logbook (left) and system health (right).
         full_dash = build_dashboard_config(hass, language="en")
         view_paths = [v["path"] for v in full_dash["views"]]
         assert MAINTENANCE_VIEW_PATH in view_paths
+        dash_maint_view = next(v for v in full_dash["views"] if v["path"] == MAINTENANCE_VIEW_PATH)
+        assert dash_maint_view["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-filter-maintenance-card"
+        )
+        assert dash_maint_view["sections"][0]["cards"][0]["room_navigation_enabled"] is True
+        assert dash_maint_view["sections"][0]["cards"][1]["type"] == "logbook"
+        assert dash_maint_view["sections"][0]["cards"][1]["title"] == "System & fault log"
+        assert dash_maint_view["sections"][0]["cards"][1]["name_detail"] == "device"
+        assert dash_maint_view["sections"][1]["cards"][0]["type"] == (
+            "custom:meltem-system-health-card"
+        )
+        assert dash_maint_view["sections"][1]["cards"][0]["room_navigation_enabled"] is True
+
+        # Standalone maintenance view & sections omit relative room subview links.
         maint_view = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
         assert maint_view["path"] == MAINTENANCE_VIEW_PATH
         assert maint_view["sections"][0]["cards"][0]["type"] == (
-            "custom:meltem-health-maintenance-card"
+            "custom:meltem-filter-maintenance-card"
         )
-        assert maint_view["sections"][0]["cards"][0]["sections"] == "overview"
-        assert maint_view["sections"][0]["cards"][0]["room_navigation_enabled"] is True
-        assert maint_view["sections"][1]["cards"][0]["type"] == (
-            "custom:meltem-health-maintenance-card"
-        )
-        assert maint_view["sections"][1]["cards"][0]["sections"] == "diagnostics"
-        assert maint_view["sections"][1]["cards"][0]["room_navigation_enabled"] is True
-        assert maint_view["sections"][1]["cards"][1]["type"] == "logbook"
-        assert maint_view["sections"][1]["cards"][1]["title"] == "System & fault log"
-        assert maint_view["sections"][1]["cards"][1]["name_detail"] == "device"
-        maint_section_card = build_section_config(hass, section="maintenance")["cards"][0]
-        assert maint_section_card["type"] == "custom:meltem-health-maintenance-card"
-        assert "room_navigation_enabled" not in maint_section_card
+        assert "room_navigation_enabled" not in maint_view["sections"][0]["cards"][0]
+        assert maint_view["sections"][1]["cards"][0]["type"] == "custom:meltem-system-health-card"
+        assert "room_navigation_enabled" not in maint_view["sections"][1]["cards"][0]
+        filter_section_card = build_section_config(hass, section="filters")["cards"][0]
+        assert filter_section_card["type"] == "custom:meltem-filter-maintenance-card"
+        assert "room_navigation_enabled" not in filter_section_card
+        health_section_card = build_section_config(hass, section="system_health")["cards"][0]
+        assert health_section_card["type"] == "custom:meltem-system-health-card"
+        assert "room_navigation_enabled" not in health_section_card
 
-        # WS commands for maintenance_overview + subscribe_maintenance_overview.
+        # Single-unit maintenance view omits room_navigation_enabled on both cards.
+        orig_rooms = coord.rooms
+        coord.rooms = (living,)
+        single_maint = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
+        assert "room_navigation_enabled" not in single_maint["sections"][0]["cards"][0]
+        assert "room_navigation_enabled" not in single_maint["sections"][1]["cards"][0]
+        coord.rooms = orig_rooms
+
+        # WS commands for filter_maintenance & system_health (one-shot + subscribe + topic isolation).
         register_ws_commands(hass)
         ws_handlers = hass.data["websocket_api"]
         conn = _FakeWsConnection()
-        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_FILTER_MAINTENANCE][0](
             hass,
             conn,
-            {"id": 15, "type": WS_TYPE_MAINTENANCE_OVERVIEW},
+            {"id": 14, "type": WS_TYPE_FILTER_MAINTENANCE},
         )
         assert conn.results[-1][1]["found"] is True
-        ws_handlers[WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE][0](
             hass,
             conn,
-            {"id": 16, "type": WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW},
+            {"id": 15, "type": WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE},
         )
-        assert 16 in conn.subscriptions
-        conn.subscriptions[16]()
+        assert 15 in conn.subscriptions
+        # Filter subscription ignores diagnostics-only signals (no unnecessary rebuilds).
+        events_before = len(conn.events)
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, topic=FRONTEND_TOPIC_DIAGNOSTICS
+        )
+        await asyncio.sleep(0.08)
+        assert len(conn.events) == events_before
+        conn.subscriptions[15]()
+        conn.subscriptions[15]()
+
+        ws_handlers[WS_TYPE_SYSTEM_HEALTH][0](
+            hass,
+            conn,
+            {"id": 16, "type": WS_TYPE_SYSTEM_HEALTH},
+        )
+        assert conn.results[-1][1]["found"] is True
+        ws_handlers[WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH][0](
+            hass,
+            conn,
+            {"id": 17, "type": WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH},
+        )
+        assert 17 in conn.subscriptions
+        conn.subscriptions[17]()
         # Unsubscribe is idempotent.
-        conn.subscriptions[16]()
+        conn.subscriptions[17]()
 
     async def test_hardening_redaction_prefix_collision_units_slugs_and_non_admin(
         self, hass: HomeAssistant
@@ -1829,22 +1935,22 @@ class TestSubscriptionsAndWebSockets:
         assert room_view_path("living_room", rooms=colliding_rooms, slave=2) == "room-living-room-2"
         assert room_view_path("living-room", rooms=colliding_rooms, slave=3) == "room-living-room-3"
 
-        # 7. Non-admin WS user receives redacted maintenance overview without admin URLs/errors.
+        # 7. Non-admin WS user receives redacted system health without admin URLs/errors.
         coord._last_job_error = secret_err
         register_ws_commands(hass)
         ws_handlers = hass.data["websocket_api"]
         non_admin_conn = _FakeWsConnection(is_admin=False)
-        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_SYSTEM_HEALTH][0](
             hass,
             non_admin_conn,
-            {"id": 21, "type": WS_TYPE_MAINTENANCE_OVERVIEW},
+            {"id": 21, "type": WS_TYPE_SYSTEM_HEALTH},
         )
-        maint_non_admin = non_admin_conn.results[-1][1]
-        assert maint_non_admin["integration_url"] is None
-        assert maint_non_admin["repairs_url"] is None
-        assert maint_non_admin["gateway"]["device_url"] is None
-        assert maint_non_admin["gateway"]["last_job_error"] is None
-        assert all(u["device_url"] is None for u in maint_non_admin["units"])
+        health_non_admin = non_admin_conn.results[-1][1]
+        assert health_non_admin["integration_url"] is None
+        assert health_non_admin["repairs_url"] is None
+        assert health_non_admin["gateway"]["device_url"] is None
+        assert health_non_admin["gateway"]["last_job_error"] is None
+        assert all(u["device_url"] is None for u in health_non_admin["units"])
 
     async def test_ap1_ws_admin_fail_closed_error_status_write_details_pending_and_topics(
         self, hass: HomeAssistant
@@ -1974,16 +2080,16 @@ class TestSubscriptionsAndWebSockets:
         # Connection with user missing is_admin attribute also fails closed.
         no_attr_conn = _FakeWsConnection()
         no_attr_conn.user = SimpleNamespace()
-        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_SYSTEM_HEALTH][0](
             hass,
             no_attr_conn,
-            {"id": 32, "type": WS_TYPE_MAINTENANCE_OVERVIEW, "language": "de"},
+            {"id": 32, "type": WS_TYPE_SYSTEM_HEALTH, "language": "de"},
         )
-        maint_anon = no_attr_conn.results[-1][1]
-        assert maint_anon["integration_url"] is None
-        assert maint_anon["cumulative"]["reset_button_entity_id"] is None
-        assert "gateway_reset_diagnostics" not in maint_anon["cumulative"]["entities"]
-        assert maint_anon["cumulative"]["any_enabled"] is False
+        health_anon = no_attr_conn.results[-1][1]
+        assert health_anon["integration_url"] is None
+        assert health_anon["cumulative"]["reset_button_entity_id"] is None
+        assert "gateway_reset_diagnostics" not in health_anon["cumulative"]["entities"]
+        assert health_anon["cumulative"]["any_enabled"] is False
 
         # Admin connection receives device_url, reset button, and error_status (MT-1).
         admin_conn = _FakeWsConnection(is_admin=True)
@@ -2001,22 +2107,22 @@ class TestSubscriptionsAndWebSockets:
         assert hum_de["write_status_detail"] == "Erwartet: 60\u00a0%, Gerät meldet: 55\u00a0%."
         assert co2_de["write_status_detail"] is not None
 
-        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_SYSTEM_HEALTH][0](
             hass,
             admin_conn,
-            {"id": 34, "type": WS_TYPE_MAINTENANCE_OVERVIEW, "language": "en"},
+            {"id": 34, "type": WS_TYPE_SYSTEM_HEALTH, "language": "en"},
         )
-        maint_admin = admin_conn.results[-1][1]
-        assert maint_admin["cumulative"]["reset_button_entity_id"] is not None
-        assert maint_admin["cumulative"]["any_enabled"] is True
-        living_maint = next(u for u in maint_admin["units"] if u["key"] == "slave_2")
-        bath_maint = next(u for u in maint_admin["units"] if u["key"] == "slave_3")
-        assert living_maint["error_status"] is True
-        assert "error_status" in living_maint["entities"]
-        assert bath_maint["error_status"] is None
+        health_admin = admin_conn.results[-1][1]
+        assert health_admin["cumulative"]["reset_button_entity_id"] is not None
+        assert health_admin["cumulative"]["any_enabled"] is True
+        living_health = next(u for u in health_admin["units"] if u["key"] == "slave_2")
+        bath_health = next(u for u in health_admin["units"] if u["key"] == "slave_3")
+        assert living_health["error_status"] is True
+        assert "error_status" in living_health["entities"]
+        assert bath_health["error_status"] is None
         hum_write = next(
             w
-            for w in living_maint["recent_writes"]
+            for w in living_health["recent_writes"]
             if w["write_key"] == "control_setting:humidity_starting_point"
         )
         assert hum_write["last_error"] == "Expected 60%, unit reported 55%."
@@ -2179,6 +2285,1128 @@ class TestSubscriptionsAndWebSockets:
         await asyncio.sleep(0.08)
         assert len(chart_conn.events) == 2
         chart_conn.subscriptions[40]()
+
+    async def test_ap2_dashboard_single_hrv_plain_multi_and_three_climate_views(
+        self, hass: HomeAssistant
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bedroom = RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3)
+        office = RoomConfig(key="slave_4", name="Office", profile="ii_fc_voc", slave=4)
+        plain_a = RoomConfig(key="slave_5", name="Hall", profile="ii_plain", slave=5)
+        plain_b = RoomConfig(key="slave_6", name="Bath", profile="s_plain", slave=6)
+
+        _entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState()},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+
+        # 1. Single HRV unit: 2-column room layout directly on Overview, no redundant subview or Climate tab.
+        single_hrv_dash = build_dashboard_config(hass, language="de")
+        assert [v["path"] for v in single_hrv_dash["views"]] == ["overview", MAINTENANCE_VIEW_PATH]
+        ov_sections = single_hrv_dash["views"][0]["sections"]
+        assert len(ov_sections) == 2
+        assert [c["type"] for c in ov_sections[0]["cards"]] == [
+            "custom:meltem-room-card",
+            "custom:meltem-unit-settings-card",
+        ]
+        assert ov_sections[0]["cards"][0]["layout"] == "full"
+        assert ov_sections[0]["cards"][0]["kpi_mode"] == "air_quality"
+        assert "navigation_path" not in ov_sections[0]["cards"][0]
+        assert ov_sections[0]["cards"][1]["show_profile_badge"] is False
+        assert ov_sections[0]["cards"][1]["show_unit_badge"] is False
+        assert [c["type"] for c in ov_sections[1]["cards"]] == [
+            "custom:meltem-heat-recovery-card",
+            "custom:meltem-climate-chart-card",
+        ]
+        assert ov_sections[1]["cards"][0]["show_unit_badge"] is False
+        assert ov_sections[1]["cards"][1]["compact_title"] is True
+        assert ov_sections[1]["cards"][1]["show_profile_badge"] is False
+        # Maintenance omits room_navigation_enabled when there are no room subviews.
+        maint_single = single_hrv_dash["views"][1]
+        assert "room_navigation_enabled" not in maint_single["sections"][0]["cards"][0]
+        assert "room_navigation_enabled" not in maint_single["sections"][1]["cards"][0]
+        # Direct view strategies still work for single-unit setups without emitting dead room links.
+        single_room_strategy = build_view_config(hass, view="room", unit="slave_2")
+        assert single_room_strategy["subview"] is True
+        single_climate_strategy = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert "room_navigation_enabled" not in single_climate_strategy["sections"][0]["cards"][0]
+        assert "chart_sync_enabled" not in single_climate_strategy["sections"][0]["cards"][0]
+
+        # 2. Multi-unit plain-only setup: History tab ("Verlauf"/"History") + airflow cross-vent chart.
+        coord.rooms = [plain_a, plain_b]
+        coord._rooms_by_key = {r.key: r for r in coord.rooms}
+        coord.data = {r.key: RoomState() for r in coord.rooms}
+        plain_multi_de = build_dashboard_config(hass, language="de")
+        assert [v["path"] for v in plain_multi_de["views"]] == [
+            "overview",
+            CLIMATE_VIEW_PATH,
+            MAINTENANCE_VIEW_PATH,
+            CROSS_VENTILATION_VIEW_PATH,
+            "room-slave-5",
+            "room-slave-6",
+        ]
+        history_view = plain_multi_de["views"][1]
+        assert history_view["title"] == "Verlauf"
+        assert history_view["max_columns"] == 2
+        assert history_view["sections"][0]["column_span"] == 2
+        history_chart = history_view["sections"][0]["cards"][0]
+        assert history_chart["scope"] == "house"
+        assert history_chart["default_metric"] == "airflow"
+        assert history_chart["show_unit_selector"] is True
+        plain_cv = plain_multi_de["views"][3]
+        assert plain_cv["subview"] is True
+        plain_cv_chart = plain_cv["sections"][1]["cards"][0]
+        assert plain_cv_chart["scope"] == "room"
+        assert plain_cv_chart["unit"] == "slave_5"
+        assert plain_cv_chart["default_metric"] == "airflow"
+        assert plain_cv_chart["show_unit_selector"] is True
+
+        # 3. Three+ climate-capable units: 3-column Climate & HRV view with full-span chart.
+        coord.rooms = [living, bedroom, office]
+        coord._rooms_by_key = {r.key: r for r in coord.rooms}
+        coord.data = {r.key: RoomState() for r in coord.rooms}
+        dash_3 = build_dashboard_config(hass, language="en")
+        dash_climate_3 = next(v for v in dash_3["views"] if v["path"] == CLIMATE_VIEW_PATH)
+        assert dash_climate_3["title"] == "Climate & HRV"
+        assert dash_climate_3["max_columns"] == 3
+        assert dash_climate_3["sections"][0]["column_span"] == 3
+        dash_hrv_cards = [sec["cards"][0] for sec in dash_climate_3["sections"][1:]]
+        assert len(dash_hrv_cards) == 3
+        assert all(c["type"] == "custom:meltem-heat-recovery-card" for c in dash_hrv_cards)
+        assert all(c["room_navigation_enabled"] is True for c in dash_hrv_cards)
+        assert all(c["chart_sync_enabled"] is True for c in dash_hrv_cards)
+
+        climate_3 = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert climate_3["max_columns"] == 3
+        hrv_cards = [sec["cards"][0] for sec in climate_3["sections"][1:]]
+        assert all("room_navigation_enabled" not in c for c in hrv_cards)
+        assert all(c["chart_sync_enabled"] is True for c in hrv_cards)
+
+    async def test_ap3_house_and_cross_vent_sensor_mode_targets(self, hass: HomeAssistant) -> None:
+        from homeassistant.util import dt as dt_util
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        office = RoomConfig(key="slave_3", name="Office", profile="ii_fc_voc", slave=3)
+        bedroom = RoomConfig(key="slave_4", name="Bedroom", profile="ii_f", slave=4)
+        bath = RoomConfig(key="slave_5", name="Bath", profile="s_plain", slave=5)
+
+        living_state = (
+            RoomState(supply_air_flow=35, extract_air_flow=35, operation_mode="automatic")
+            .with_read_health("flow", fresh)
+            .with_read_health("flow_control", fresh)
+        )
+        office_state = (
+            RoomState(supply_air_flow=35, extract_air_flow=35, operation_mode="manual")
+            .with_read_health("flow", fresh)
+            .with_read_health("flow_control", fresh)
+        )
+        bedroom_state = (
+            RoomState(supply_air_flow=30, extract_air_flow=0, operation_mode="unbalanced")
+            .with_read_health("flow", fresh)
+            .with_read_health("flow_control", fresh)
+        )
+        bath_state = (
+            RoomState(supply_air_flow=0, extract_air_flow=30, operation_mode="unbalanced")
+            .with_read_health("flow", fresh)
+            .with_read_health("flow_control", fresh)
+        )
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, office, bedroom, bath],
+            states={
+                "slave_2": living_state,
+                "slave_3": office_state,
+                "slave_4": bedroom_state,
+                "slave_5": bath_state,
+            },
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        # Disable operation_mode on office to confirm disabled entities are excluded cleanly.
+        ent_reg = er.async_get(hass)
+        office_mode_eid = ent_reg.async_get_entity_id(
+            "select", DOMAIN, f"{DOMAIN}_{entry.entry_id}_slave_3_operation_mode"
+        )
+        assert office_mode_eid is not None
+        ent_reg.async_update_entity(office_mode_eid, disabled_by=er.RegistryEntryDisabler.USER)
+
+        house = build_house_overview_response(hass, language="en")
+        house_by_key = {u["key"]: u for u in house["units"]}
+        assert house_by_key["slave_2"]["default_sensor_mode"] == "automatic"
+        assert house_by_key["slave_2"]["operation_mode_entity_id"] is not None
+        assert house_by_key["slave_3"]["default_sensor_mode"] is None
+        assert house_by_key["slave_3"]["operation_mode_entity_id"] is None
+        assert house_by_key["slave_4"]["default_sensor_mode"] == "humidity_control"
+        assert house_by_key["slave_4"]["operation_mode_entity_id"] is not None
+        # Plain unit exposes neither operation_mode_entity_id nor default_sensor_mode.
+        assert house_by_key["slave_5"]["default_sensor_mode"] is None
+        assert house_by_key["slave_5"]["operation_mode_entity_id"] is None
+
+        # Re-enable office operation_mode -> ii_fc_voc maps to automatic.
+        ent_reg.async_update_entity(office_mode_eid, disabled_by=None)
+        cv = build_cross_ventilation_response(hass, language="en")
+        cv_by_key = {u["key"]: u for u in cv["units"]}
+        assert cv_by_key["slave_2"]["operation_mode"] == "automatic"
+        assert cv_by_key["slave_2"]["default_sensor_mode"] == "automatic"
+        assert cv_by_key["slave_2"]["operation_mode_entity_id"] is not None
+        assert cv_by_key["slave_3"]["operation_mode"] == "manual"
+        assert cv_by_key["slave_3"]["default_sensor_mode"] == "automatic"
+        assert cv_by_key["slave_3"]["operation_mode_entity_id"] == office_mode_eid
+        assert cv_by_key["slave_4"]["operation_mode"] == "unbalanced"
+        assert cv_by_key["slave_4"]["default_sensor_mode"] == "humidity_control"
+        assert cv_by_key["slave_5"]["operation_mode"] == "unbalanced"
+        assert cv_by_key["slave_5"]["default_sensor_mode"] is None
+        assert cv_by_key["slave_5"]["operation_mode_entity_id"] is None
+
+        # Pending optimistic unbalanced write derives operation_mode="unbalanced" in cross-vent too.
+        coord._optimistic_levels.set("slave_2", (40, 0))
+        cv_pending = build_cross_ventilation_response(hass, language="en")
+        assert next(u for u in cv_pending["units"] if u["key"] == "slave_2")["operation_mode"] == (
+            "unbalanced"
+        )
+        coord._optimistic_levels.clear("slave_2")
+
+    async def test_ap5_dashboard_overview_tile_threshold(self, hass: HomeAssistant) -> None:
+        rooms = [
+            RoomConfig(key=f"slave_{idx}", name=f"Room {idx}", profile="ii_fc", slave=idx)
+            for idx in range(2, 9)
+        ]
+        _entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=rooms[:6],
+            states={r.key: RoomState() for r in rooms[:6]},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+
+        ov_six = build_dashboard_config(hass, language="en")["views"][0]
+        six_cards = [sec["cards"][0] for sec in ov_six["sections"][1:]]
+        assert len(six_cards) == 6
+        assert all(c["layout"] == "compact" for c in six_cards)
+        assert all(c["kpi_mode"] == "overview" for c in six_cards)
+
+        coord.rooms = rooms
+        coord._rooms_by_key = {r.key: r for r in rooms}
+        coord.data = {r.key: RoomState() for r in rooms}
+        ov_seven = build_dashboard_config(hass, language="en")["views"][0]
+        assert ov_seven["max_columns"] == 3
+        seven_cards = [sec["cards"][0] for sec in ov_seven["sections"][1:]]
+        assert len(seven_cards) == 7
+        assert all(c["layout"] == "tile" for c in seven_cards)
+        assert all(c["kpi_mode"] == "overview" for c in seven_cards)
+        assert all("navigation_path" in c for c in seven_cards)
+
+        # Standalone overview view strategy uses tile layout too, but omits dead relative links.
+        standalone_ov = build_view_config(hass, view="overview", language="en")
+        assert "cross_ventilation_path" not in standalone_ov["sections"][0]["cards"][0]
+        assert "room_navigation_enabled" not in standalone_ov["sections"][0]["cards"][0]
+        assert all(
+            "navigation_path" not in sec["cards"][0] for sec in standalone_ov["sections"][1:]
+        )
+
+    async def test_ap6_multi_room_chart_thermal_abs_humidity_and_climate_matrix(
+        self, hass: HomeAssistant
+    ) -> None:
+        from dataclasses import replace
+
+        from homeassistant.util import dt as dt_util
+
+        # Unloaded integration returns clean found=False for climate_matrix and empty compare_units.
+        empty_matrix = build_climate_matrix_response(hass, language="de")
+        assert empty_matrix["found"] is False
+        assert empty_matrix["units"] == []
+        assert build_climate_history_meta_response(hass, scope="house")["compare_units"] == []
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bedroom = RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3)
+        office = RoomConfig(key="slave_4", name="Office", profile="ii_fc_voc", slave=4)
+        kids = RoomConfig(key="slave_5", name="Kids", profile="ii_f", slave=5)
+        bath = RoomConfig(key="slave_6", name="Bath", profile="s_plain", slave=6)
+
+        living_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            operation_mode="automatic",
+            outdoor_air_temperature=4.0,
+            extract_air_temperature=21.6,
+            supply_air_temperature=19.4,
+            exhaust_temperature=6.5,
+            humidity_extract_air=55,
+            humidity_supply_air=38,
+            absolute_humidity_extract_air=10.4,
+            absolute_humidity_supply_air=6.4,
+            co2_extract_air=840,
+            frost_protection_active=False,
+        )
+        bedroom_state = RoomState(
+            supply_air_flow=35,
+            extract_air_flow=25,
+            operation_mode="unbalanced",
+            outdoor_air_temperature=4.4,
+            extract_air_temperature=19.8,
+            supply_air_temperature=17.9,
+            humidity_extract_air=50,
+            humidity_supply_air=39,
+            absolute_humidity_extract_air=8.5,
+            absolute_humidity_supply_air=6.0,
+            frost_protection_active=True,
+        )
+        office_state = RoomState(
+            supply_air_flow=50,
+            extract_air_flow=50,
+            operation_mode="co2_control",
+            intensive_active=True,
+            outdoor_air_temperature=4.0,
+            extract_air_temperature=22.4,
+            supply_air_temperature=20.1,
+            humidity_extract_air=48,
+            humidity_supply_air=37,
+            co2_extract_air=1280,
+            voc_supply_air=420,
+            voc_extract_air=390,
+        )
+        kids_state = RoomState(
+            supply_air_flow=30,
+            extract_air_flow=30,
+            operation_mode="humidity_control",
+            outdoor_air_temperature=4.0,
+            extract_air_temperature=20.5,
+            supply_air_temperature=18.6,
+            humidity_extract_air=52,
+            humidity_supply_air=40,
+        )
+        bath_state = RoomState(supply_air_flow=30, extract_air_flow=30, operation_mode="manual")
+
+        for grp in ("flow", "flow_control", "status", "temperature", "air_quality", "intensive"):
+            living_state = living_state.with_read_health(grp, fresh)
+            bedroom_state = bedroom_state.with_read_health(grp, fresh)
+            office_state = office_state.with_read_health(grp, fresh)
+            kids_state = kids_state.with_read_health(grp, fresh)
+        bath_state = bath_state.with_read_health("flow", fresh).with_read_health(
+            "flow_control", fresh
+        )
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, bedroom, office, kids, bath],
+            states={
+                "slave_2": living_state,
+                "slave_3": bedroom_state,
+                "slave_4": office_state,
+                "slave_5": kids_state,
+                "slave_6": bath_state,
+            },
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        gw_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        assert gw_dev is not None
+
+        for room_key, extra_keys in (
+            (
+                "slave_2",
+                (
+                    "supply_air_flow",
+                    "extract_air_flow",
+                    "outdoor_air_temperature",
+                    "humidity_extract_air",
+                    "absolute_humidity_extract_air",
+                    "absolute_humidity_supply_air",
+                    "dehumidification_possible",
+                    "co2_extract_air",
+                    "heat_recovery_efficiency",
+                ),
+            ),
+            (
+                "slave_3",
+                (
+                    "humidity_extract_air",
+                    "absolute_humidity_extract_air",
+                    "heat_recovery_efficiency",
+                ),
+            ),
+            (
+                "slave_4",
+                (
+                    "humidity_extract_air",
+                    "co2_extract_air",
+                    "voc_supply_air",
+                    "voc_extract_air",
+                    "heat_recovery_efficiency",
+                ),
+            ),
+            (
+                "slave_5",
+                ("humidity_extract_air",),
+            ),
+        ):
+            dev = dev_reg.async_get_device_by_identifier((DOMAIN, room_key), entry.entry_id)
+            assert dev is not None
+            for key in extra_keys:
+                domain_name = "binary_sensor" if key == "dehumidification_possible" else "sensor"
+                ent_reg.async_get_or_create(
+                    domain_name,
+                    DOMAIN,
+                    f"{DOMAIN}_{entry.entry_id}_{room_key}_{key}",
+                    config_entry=entry,
+                    device_id=dev.id,
+                )
+
+        # 1. House chart metadata exposes compare_units (only climate rooms, skipping s_plain)
+        #    and keeps opt-in gateway thermal power strictly hidden until enabled.
+        house_meta = build_climate_history_meta_response(hass, scope="house", language="en")
+        assert house_meta["found"] is True
+        assert house_meta["scope"] == "house"
+        assert [u["key"] for u in house_meta["compare_units"]] == [
+            "slave_2",
+            "slave_3",
+            "slave_4",
+            "slave_5",
+        ]
+        assert house_meta["supports_humidity"] is True
+        assert house_meta["supports_co2"] is True
+        assert house_meta["supports_voc"] is True
+        assert house_meta["supports_hrv"] is True
+        assert "heat_recovery_power" not in house_meta["entities"]
+        assert "heat_loss_power" not in house_meta["entities"]
+
+        living_cmp = house_meta["compare_units"][0]
+        assert living_cmp["live"]["extract_air_temperature"] == 21.6
+        assert living_cmp["live"]["humidity_extract_air"] == 55.0
+        assert living_cmp["live"]["absolute_humidity_extract_air"] is not None
+        assert living_cmp["live"]["co2_extract_air"] == 840.0
+        assert living_cmp["live"]["heat_recovery_efficiency"] is not None
+        office_cmp = house_meta["compare_units"][2]
+        assert office_cmp["live"]["voc_supply_air"] == 420.0
+        assert office_cmp["live"]["voc_extract_air"] == 390.0
+
+        # Disable all compare entities on kids -> kids omitted from compare_units cleanly.
+        for key in ("extract_air_temperature", "humidity_extract_air"):
+            eid = ent_reg.async_get_entity_id(
+                "sensor", DOMAIN, f"{DOMAIN}_{entry.entry_id}_slave_5_{key}"
+            )
+            assert eid is not None
+            ent_reg.async_update_entity(eid, disabled_by=er.RegistryEntryDisabler.USER)
+        house_after_disable = build_climate_history_meta_response(hass, scope="house")
+        assert [u["key"] for u in house_after_disable["compare_units"]] == [
+            "slave_2",
+            "slave_3",
+            "slave_4",
+        ]
+        for key in ("extract_air_temperature", "humidity_extract_air"):
+            eid = ent_reg.async_get_entity_id(
+                "sensor", DOMAIN, f"{DOMAIN}_{entry.entry_id}_slave_5_{key}"
+            )
+            assert eid is not None
+            ent_reg.async_update_entity(eid, disabled_by=None)
+
+        # 2. Room scope exposes absolute_humidity_* when enabled and keeps thermal power opt-in.
+        room_meta = build_climate_history_meta_response(
+            hass, scope="room", unit="slave_2", language="en"
+        )
+        assert room_meta["compare_units"] == []
+        assert "absolute_humidity_extract_air" in room_meta["entities"]
+        assert "absolute_humidity_supply_air" in room_meta["entities"]
+        assert room_meta["live"]["absolute_humidity_extract_air"] is not None
+        assert room_meta["live"]["absolute_humidity_supply_air"] is not None
+        assert "heat_recovery_power" not in room_meta["entities"]
+        assert "heat_loss_power" not in room_meta["entities"]
+
+        # Enable opt-in room & gateway thermal power entities -> automatically surfaced!
+        living_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        assert living_dev is not None
+        for key in ("heat_recovery_power", "heat_loss_power"):
+            ent_reg.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=living_dev.id,
+            )
+        for gw_key in ("gateway_heat_recovery_power", "gateway_heat_loss_power"):
+            ent = ent_reg.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_{gw_key}",
+                config_entry=entry,
+                device_id=gw_dev.id,
+            )
+            hass.states.async_set(ent.entity_id, "480.0" if "recovery" in gw_key else "62.0")
+
+        room_thermal = build_climate_history_meta_response(hass, scope="room", unit="slave_2")
+        assert "heat_recovery_power" in room_thermal["entities"]
+        assert "heat_loss_power" in room_thermal["entities"]
+        assert room_thermal["live"]["heat_recovery_power"] is not None
+        assert room_thermal["live"]["heat_loss_power"] is not None
+
+        house_thermal = build_climate_history_meta_response(hass, scope="house")
+        assert "heat_recovery_power" in house_thermal["entities"]
+        assert "heat_loss_power" in house_thermal["entities"]
+        assert house_thermal["live"]["heat_recovery_power"] == 480.0
+        assert house_thermal["live"]["heat_loss_power"] == 62.0
+
+        # 3. Climate matrix payload & WS commands (one-shot + room-topic push subscription).
+        matrix = build_climate_matrix_response(hass, language="de")
+        assert matrix["found"] is True
+        assert matrix["outdoor_air_temperature"] == 4.1
+        assert matrix["outdoor_temperature_entity_id"] is not None
+        assert [u["key"] for u in matrix["units"]] == [
+            "slave_2",
+            "slave_3",
+            "slave_4",
+            "slave_5",
+            "slave_6",
+        ]
+        m_living = matrix["units"][0]
+        assert m_living["extract_air_temperature"] == 21.6
+        assert m_living["humidity_extract_air"] == 55
+        assert m_living["dehumidification_possible"] is True
+        assert m_living["co2_extract_air"] == 840
+        assert m_living["heat_recovery_efficiency"] is not None
+        assert m_living["heat_recovery_power_w"] is not None
+        m_office = matrix["units"][2]
+        assert m_office["intensive_active"] is True
+        assert m_office["voc_supply_air"] == 420
+        assert m_office["voc_extract_air"] == 390
+        assert m_office["heat_recovery_power_w"] is None
+        m_bath = matrix["units"][4]
+        assert m_bath["extract_air_temperature"] is None
+        assert m_bath["dehumidification_possible"] is None
+
+        register_ws_commands(hass)
+        ws_handlers = hass.data["websocket_api"]
+        conn = _FakeWsConnection(is_admin=True)
+        ws_handlers[WS_TYPE_CLIMATE_MATRIX][0](
+            hass, conn, {"id": 60, "type": WS_TYPE_CLIMATE_MATRIX, "language": "en"}
+        )
+        assert conn.results[-1][1]["found"] is True
+        assert len(conn.results[-1][1]["units"]) == 5
+
+        ws_handlers[WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX][0](
+            hass, conn, {"id": 61, "type": WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX}
+        )
+        assert len(conn.events) == 1
+        coord.data["slave_2"] = replace(living_state, co2_extract_air=920)
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_DIAGNOSTICS
+        )
+        await asyncio.sleep(0.08)
+        assert len(conn.events) == 1
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_ROOM
+        )
+        await asyncio.sleep(0.08)
+        assert len(conn.events) == 2
+        conn.subscriptions[61]()
+
+        # 4. Dashboard: 4+ climate rooms include climate-matrix-card below house multi-room chart;
+        #    cross-vent with 1 climate + 1 plain uses single-room temp chart.
+        dash_4 = build_dashboard_config(hass, language="en")
+        dash_climate_4 = next(v for v in dash_4["views"] if v["path"] == CLIMATE_VIEW_PATH)
+        assert dash_climate_4["max_columns"] == 3
+        assert dash_climate_4["sections"][0]["column_span"] == 3
+        top_chart = dash_climate_4["sections"][0]["cards"][0]
+        assert top_chart["type"] == "custom:meltem-climate-chart-card"
+        assert top_chart["scope"] == "house"
+        assert top_chart["default_metric"] == "temp"
+        assert top_chart["show_unit_selector"] is True
+        matrix_sec = dash_climate_4["sections"][1]
+        assert matrix_sec["column_span"] == 3
+        assert matrix_sec["cards"][0]["type"] == "custom:meltem-climate-matrix-card"
+        assert matrix_sec["cards"][0]["room_navigation_enabled"] is True
+        hrv_secs = dash_climate_4["sections"][2:]
+        assert len(hrv_secs) == 4
+        assert all(s["cards"][0]["type"] == "custom:meltem-heat-recovery-card" for s in hrv_secs)
+
+        standalone_climate_4 = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert "room_navigation_enabled" not in standalone_climate_4["sections"][1]["cards"][0]
+        assert all(
+            "room_navigation_enabled" not in s["cards"][0]
+            for s in standalone_climate_4["sections"][2:]
+        )
+
+        # With 1 climate + 1 plain room, cross-vent uses single-room temp chart (not house compare).
+        coord.rooms = [living, bath]
+        coord._rooms_by_key = {r.key: r for r in coord.rooms}
+        cv_one_climate = build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH, language="en")
+        assert "subview" not in cv_one_climate
+        assert cv_one_climate["show_icon_and_title"] is True
+        cv_one_chart = cv_one_climate["sections"][1]["cards"][0]
+        assert cv_one_chart["scope"] == "room"
+        assert cv_one_chart["unit"] == "slave_2"
+        assert cv_one_chart["default_metric"] == "temp"
+
+    async def test_fix_a_non_admin_ws_gating_allowlists_and_zero_modbus(
+        self, hass: HomeAssistant
+    ) -> None:
+        from homeassistant.util import dt as dt_util
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="ii_f", slave=3)
+        living_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            extract_air_temperature=21.5,
+            supply_air_temperature=19.8,
+            outdoor_air_temperature=7.0,
+            humidity_extract_air=52,
+            humidity_supply_air=42,
+            co2_extract_air=760,
+            operation_mode="manual",
+            intensive_active=False,
+            frost_protection_active=False,
+        )
+        for grp in ("flow", "flow_control", "intensive", "status", "temperature", "air_quality"):
+            living_state = living_state.with_read_health(grp, fresh)
+        bath_state = RoomState(supply_air_flow=30, extract_air_flow=30).with_read_health(
+            "flow", fresh
+        )
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": living_state, "slave_3": bath_state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        gw_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        living_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        assert gw_dev is not None and living_dev is not None
+
+        # Register both allowed and admin-only/diagnostic gateway & unit entities (all enabled).
+        ent_reg.async_get_or_create(
+            "binary_sensor",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_gateway_connectivity",
+            config_entry=entry,
+            device_id=gw_dev.id,
+        )
+        ent_reg.async_get_or_create(
+            "button",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_gateway_reset_diagnostics",
+            config_entry=entry,
+            device_id=gw_dev.id,
+        )
+        ent_reg.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_modbus_device_path",
+            config_entry=entry,
+            device_id=gw_dev.id,
+        )
+        for domain, key in (
+            ("number", "supply_level"),
+            ("number", "extract_level"),
+            ("select", "operation_mode"),
+            ("switch", "intensive"),
+            ("binary_sensor", "frost_protection_active"),
+            ("binary_sensor", "connectivity"),
+            ("sensor", "supply_air_flow"),
+            ("sensor", "extract_air_flow"),
+            ("sensor", "extract_air_temperature"),
+            ("sensor", "supply_air_temperature"),
+            ("sensor", "outdoor_air_temperature"),
+            ("sensor", "humidity_extract_air"),
+            ("sensor", "humidity_supply_air"),
+            ("sensor", "co2_extract_air"),
+            ("sensor", "app_setup_code"),
+            ("sensor", "modbus_slave_id"),
+        ):
+            ent_reg.async_get_or_create(
+                domain,
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=living_dev.id,
+            )
+
+        # Record a failed write confirmation with a raw bus error on living.
+        coord.write_confirmations.record_pending(
+            "slave_2", "airflow_levels", (45, 45), baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2",
+            "airflow_levels",
+            "failed",
+            error="Modbus timeout on /dev/serial/by-id/usb-meltem slave 2",
+        )
+
+        # Allowlist checks: sensitive diagnostic entity IDs never leak into house/room payloads.
+        house_payload = build_house_overview_response(hass, is_admin=False)
+        assert "gateway_connectivity" in house_payload["gateway_entities"]
+        assert "gateway_reset_diagnostics" not in house_payload["gateway_entities"]
+        assert "modbus_device_path" not in house_payload["gateway_entities"]
+
+        room_payload = build_room_overview_response(hass, unit="slave_2", is_admin=False)
+        assert "supply_level" in room_payload["entities"]
+        assert "app_setup_code" not in room_payload["entities"]
+        assert "modbus_slave_id" not in room_payload["entities"]
+
+        # Fallback _watchKey entity coverage for climate_matrix & cross_ventilation.
+        matrix_payload = build_climate_matrix_response(hass, language="en")
+        matrix_living = next(u for u in matrix_payload["units"] if u["key"] == "slave_2")
+        for expected_key in (
+            "operation_mode",
+            "intensive",
+            "frost_protection_active",
+            "supply_level",
+            "extract_level",
+            "supply_air_temperature",
+            "humidity_supply_air",
+            "outdoor_air_temperature",
+        ):
+            assert expected_key in matrix_living["entities"]
+
+        cv_payload = build_cross_ventilation_response(hass, language="en", is_admin=False)
+        cv_living = next(u for u in cv_payload["units"] if u["key"] == "slave_2")
+        for expected_key in (
+            "supply_level",
+            "extract_level",
+            "supply_air_flow",
+            "extract_air_flow",
+            "frost_protection_active",
+            "connectivity",
+            "extract_air_temperature",
+            "outdoor_air_temperature",
+            "humidity_extract_air",
+            "co2_extract_air",
+        ):
+            assert expected_key in cv_living["entities"]
+
+        # WS one-shot & subscribe admin gating for house_overview, room_overview, cross_ventilation.
+        register_ws_commands(hass)
+        ws_handlers = hass.data["websocket_api"]
+        non_admin_conn = _FakeWsConnection(is_admin=False)
+        no_user_conn = _FakeWsConnection(is_admin=False)
+        no_user_conn.user = None
+        admin_conn = _FakeWsConnection(is_admin=True)
+
+        for idx, (ws_cmd, sub_cmd, extra) in enumerate(
+            (
+                (WS_TYPE_HOUSE_OVERVIEW, WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW, {}),
+                (WS_TYPE_ROOM_OVERVIEW, WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW, {"unit": "slave_2"}),
+                (WS_TYPE_CROSS_VENTILATION, WS_TYPE_SUBSCRIBE_CROSS_VENTILATION, {}),
+            ),
+            start=1,
+        ):
+            ws_handlers[ws_cmd][0](hass, non_admin_conn, {"id": idx, "type": ws_cmd, **extra})
+            ws_handlers[ws_cmd][0](hass, no_user_conn, {"id": idx, "type": ws_cmd, **extra})
+            ws_handlers[ws_cmd][0](hass, admin_conn, {"id": idx, "type": ws_cmd, **extra})
+            non_admin_res = non_admin_conn.results[-1][1]
+            no_user_res = no_user_conn.results[-1][1]
+            admin_res = admin_conn.results[-1][1]
+
+            if ws_cmd == WS_TYPE_ROOM_OVERVIEW:
+                assert non_admin_res["write_status"] == "failed"
+                assert non_admin_res["write_status_detail"] is None
+                assert no_user_res["write_status_detail"] is None
+                assert admin_res["write_status_detail"] is not None
+                assert "/dev/serial/by-id/usb-meltem" not in admin_res["write_status_detail"]
+            else:
+                na_u = next(u for u in non_admin_res["units"] if u["key"] == "slave_2")
+                nu_u = next(u for u in no_user_res["units"] if u["key"] == "slave_2")
+                ad_u = next(u for u in admin_res["units"] if u["key"] == "slave_2")
+                assert na_u["write_status"] == "failed"
+                assert na_u["write_status_detail"] is None
+                assert nu_u["write_status_detail"] is None
+                assert ad_u["write_status_detail"] is not None
+                assert "/dev/serial/by-id/usb-meltem" not in ad_u["write_status_detail"]
+
+            # Push subscriptions also preserve per-connection is_admin gating.
+            sub_id = 100 + idx
+            ws_handlers[sub_cmd][0](hass, non_admin_conn, {"id": sub_id, "type": sub_cmd, **extra})
+            sub_event = non_admin_conn.events[-1][1]
+            if ws_cmd == WS_TYPE_ROOM_OVERVIEW:
+                assert sub_event["write_status_detail"] is None
+            else:
+                sub_u = next(u for u in sub_event["units"] if u["key"] == "slave_2")
+                assert sub_u["write_status_detail"] is None
+            non_admin_conn.subscriptions[sub_id]()
+
+        # Zero Modbus client calls across all 8 WS payload builders.
+        build_climate_history_meta_response(hass, scope="house")
+        build_unit_settings_response(hass, unit="slave_2")
+        build_filter_maintenance_response(hass)
+        build_system_health_response(hass)
+        client = coord.client
+        assert client.read_calls == []
+        assert client.uptime_calls == 0
+        assert client.node_count_calls == 0
+        assert client.rf_statistics_calls == 0
+        assert client.external_input_calls == []
+        assert client.write_level_calls == []
+        assert client.write_unbalanced_calls == []
+        assert client.write_operating_mode_calls == []
+
+    async def test_fix_a_opt_in_disabled_by_integration_and_house_humidity_meta(
+        self, hass: HomeAssistant
+    ) -> None:
+        from homeassistant.util import dt as dt_util
+
+        from custom_components.meltem_ventilation.cumulative_diagnostics import (
+            CumulativeDiagnostics,
+        )
+        from custom_components.meltem_ventilation.models import GatewayRfStatistics
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bedroom = RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3)
+        living_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            outdoor_air_temperature=5.0,
+            extract_air_temperature=22.0,
+            supply_air_temperature=20.0,
+            humidity_extract_air=50,
+            humidity_supply_air=40,
+            operating_hours=1234,
+            fan_motor_hours=456,
+            days_until_filter_change=120,
+            filter_change_due=False,
+        )
+        for grp in ("flow", "temperature", "air_quality", "filter", "hours", "fan_hours"):
+            living_state = living_state.with_read_health(grp, fresh)
+        bedroom_state = RoomState(
+            supply_air_flow=30,
+            extract_air_flow=30,
+            outdoor_air_temperature=5.0,
+            extract_air_temperature=20.0,
+            supply_air_temperature=18.5,
+        )
+        for grp in ("flow", "temperature"):
+            bedroom_state = bedroom_state.with_read_health(grp, fresh)
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, bedroom],
+            states={"slave_2": living_state, "slave_3": bedroom_state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        coord.optional_gateway_reads["uptime"].store_value(86_400 * 12)
+        coord.optional_gateway_reads["rf_statistics"].store_value(
+            GatewayRfStatistics(120, 90, 1.5, 1.1)
+        )
+        cum = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
+        cum.record_request("success")
+        coord.cumulative_diagnostics = cum
+        coord._optional_reads.store_external_input_value("slave_2", "external_input_level", 55)
+
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        gw_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        living_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        assert gw_dev is not None and living_dev is not None
+
+        # Enabled baseline temperature entity (without humidity entities enabled).
+        ent_reg.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_slave_2_extract_air_temperature",
+            config_entry=entry,
+            device_id=living_dev.id,
+        )
+
+        # Register opt-in gateway & unit entities with disabled_by=INTEGRATION (HA runtime state).
+        opt_gw_entries: dict[str, er.RegistryEntry] = {}
+        for domain, key in (
+            ("sensor", "gateway_heat_recovery_power"),
+            ("sensor", "gateway_heat_loss_power"),
+            ("sensor", "gateway_uptime"),
+            ("sensor", "gateway_rf_load_current_hour"),
+            ("sensor", "gateway_modbus_attempts_total"),
+            ("button", "gateway_reset_diagnostics"),
+        ):
+            opt_gw_entries[key] = ent_reg.async_get_or_create(
+                domain,
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_{key}",
+                config_entry=entry,
+                device_id=gw_dev.id,
+                disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+            )
+
+        opt_unit_entries: dict[str, er.RegistryEntry] = {}
+        for domain, key in (
+            ("sensor", "heat_recovery_power"),
+            ("sensor", "operating_hours"),
+            ("sensor", "fan_motor_hours"),
+            ("sensor", "absolute_humidity_extract_air"),
+            ("sensor", "absolute_humidity_supply_air"),
+            ("number", "external_input_level"),
+        ):
+            opt_unit_entries[key] = ent_reg.async_get_or_create(
+                domain,
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=living_dev.id,
+                disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+            )
+
+        # While disabled_by=INTEGRATION, every opt-in gateway & unit field stays None/hidden.
+        house_disabled = build_house_overview_response(hass)
+        assert house_disabled["heat_recovery_power_w"] is None
+        assert house_disabled["heat_loss_power_w"] is None
+        assert "gateway_heat_recovery_power" not in house_disabled["gateway_entities"]
+
+        health_disabled = build_system_health_response(hass, is_admin=True)
+        assert health_disabled["gateway"] is not None
+        assert health_disabled["gateway"]["uptime_days"] is None
+        assert health_disabled["gateway"]["rf_load_current_hour"] is None
+        assert health_disabled["cumulative"]["any_enabled"] is False
+        assert health_disabled["cumulative"]["reset_button_entity_id"] is None
+
+        filters_disabled = build_filter_maintenance_response(hass)
+        living_filter_dis = next(
+            f for f in filters_disabled["filters"] if f["unit_key"] == "slave_2"
+        )
+        assert living_filter_dis["operating_hours"] is None
+        assert living_filter_dis["fan_motor_hours"] is None
+
+        room_disabled = build_room_overview_response(hass, unit="slave_2")
+        assert room_disabled["heat_recovery_power_w"] is None
+        assert "heat_recovery_power" not in room_disabled["entities"]
+
+        settings_disabled = build_unit_settings_response(hass, unit="slave_2")
+        assert settings_disabled["external_input_enabled"] is False
+
+        # Minor #9: house climate meta must NOT claim supports_humidity when only extract_air_temperature is enabled.
+        house_meta_temp_only = build_climate_history_meta_response(hass, scope="house")
+        assert house_meta_temp_only["supports_humidity"] is False
+
+        # Re-enable every opt-in entity and verify live visibility.
+        for reg_entry in (*opt_gw_entries.values(), *opt_unit_entries.values()):
+            ent_reg.async_update_entity(reg_entry.entity_id, disabled_by=None)
+
+        gw_hr_eid = opt_gw_entries["gateway_heat_recovery_power"].entity_id
+        hass.states.async_set(gw_hr_eid, "245.6", {"unit_of_measurement": "W"})
+
+        house_enabled = build_house_overview_response(hass)
+        assert house_enabled["heat_recovery_power_w"] == 245.6
+        assert "gateway_heat_recovery_power" in house_enabled["gateway_entities"]
+
+        # Nit #7: _optional_house_thermal_power returns None when coordinator.last_update_success is False
+        # even if HA state still retains the old reading.
+        coord.last_update_success = False
+        assert build_house_overview_response(hass)["heat_recovery_power_w"] is None
+        coord.last_update_success = True
+
+        health_enabled = build_system_health_response(hass, is_admin=True)
+        assert health_enabled["gateway"] is not None
+        assert health_enabled["gateway"]["uptime_days"] == 12.0
+        assert health_enabled["gateway"]["rf_load_current_hour"] == 1.5
+        assert health_enabled["cumulative"]["any_enabled"] is True
+        assert health_enabled["cumulative"]["reset_button_entity_id"] is not None
+
+        filters_enabled = build_filter_maintenance_response(hass)
+        living_filter_en = next(f for f in filters_enabled["filters"] if f["unit_key"] == "slave_2")
+        assert living_filter_en["operating_hours"] == 1234
+        assert living_filter_en["fan_motor_hours"] == 456
+
+        room_enabled = build_room_overview_response(hass, unit="slave_2")
+        assert room_enabled["heat_recovery_power_w"] is not None
+
+        settings_enabled = build_unit_settings_response(hass, unit="slave_2")
+        assert settings_enabled["external_input_enabled"] is True
+
+        # Minor #9: enabling absolute_humidity_extract_air sets supports_humidity=True in house meta.
+        house_meta_abs = build_climate_history_meta_response(hass, scope="house")
+        assert house_meta_abs["supports_humidity"] is True
+
+    async def test_fix_a_strategies_boundaries_ws_schemas_and_edge_cases(
+        self, hass: HomeAssistant
+    ) -> None:
+        from homeassistant.util import dt as dt_util
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        zulu = RoomConfig(key="slave_2", name="Zulu", profile="ii_fc", slave=2)
+        alpha = RoomConfig(key="slave_3", name="Alpha", profile="ii_f", slave=3)
+        bravo = RoomConfig(key="slave_4", name="Bravo", profile="ii_fc_voc", slave=4)
+        plain = RoomConfig(key="slave_5", name="Plain", profile="s_plain", slave=5)
+
+        # 1. Loaded coordinator with 0 configured rooms: system_health section stays visible;
+        #    filters/house sections and dashboard overview return clean empty fallbacks.
+        _entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[zulu, alpha, bravo, plain],
+            states={},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        coord.rooms = []
+        coord._rooms_by_key = {}
+        empty_dash = build_dashboard_config(hass, language="en")
+        assert [v["path"] for v in empty_dash["views"]] == ["overview", MAINTENANCE_VIEW_PATH]
+        assert empty_dash["views"][0]["sections"][0]["cards"][0]["type"] == "markdown"
+        assert (
+            build_section_config(hass, section="system_health")["cards"][0]["type"]
+            == "custom:meltem-system-health-card"
+        )
+        assert build_section_config(hass, section="filters")["cards"][0]["type"] == "markdown"
+        assert build_section_config(hass, section="house")["cards"][0]["type"] == "markdown"
+        assert build_climate_matrix_response(hass)["units"] == []
+        assert build_filter_maintenance_response(hass)["filters"] == []
+        assert build_system_health_response(hass)["units"] == []
+
+        # 2. 1-unit cross-vent view strategy returns empty markdown with show_icon_and_title (not subview).
+        coord.rooms = [zulu]
+        coord._rooms_by_key = {zulu.key: zulu}
+        coord.data = {zulu.key: RoomState()}
+        cv_single = build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH, language="en")
+        assert "subview" not in cv_single
+        assert cv_single["show_icon_and_title"] is True
+        assert cv_single["sections"][0]["cards"][0]["type"] == "markdown"
+
+        # 3. 2-unit overview layout (max_columns=2, compact, overview KPIs) + cross-vent subview vs standalone.
+        coord.rooms = [zulu, alpha]
+        coord._rooms_by_key = {r.key: r for r in coord.rooms}
+        coord.data = {r.key: RoomState() for r in coord.rooms}
+        dash_two = build_dashboard_config(hass, language="en")
+        ov_two = dash_two["views"][0]
+        assert ov_two["max_columns"] == 2
+        assert ov_two["sections"][0]["cards"][0]["cross_ventilation_path"] == (
+            CROSS_VENTILATION_VIEW_PATH
+        )
+        assert ov_two["sections"][0]["cards"][0]["room_navigation_enabled"] is True
+        two_room_cards = [s["cards"][0] for s in ov_two["sections"][1:]]
+        assert all(c["layout"] == "compact" and c["kpi_mode"] == "overview" for c in two_room_cards)
+        assert all("navigation_path" in c for c in two_room_cards)
+        cv_dash = next(v for v in dash_two["views"] if v["path"] == CROSS_VENTILATION_VIEW_PATH)
+        assert cv_dash["subview"] is True
+        assert "show_icon_and_title" not in cv_dash
+        cv_standalone = build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH, language="en")
+        assert "subview" not in cv_standalone
+        assert cv_standalone["show_icon_and_title"] is True
+
+        # 4. 3 climate + 1 plain (4 total rooms, 3 climate): NO climate_matrix (threshold counts climate_rooms).
+        zulu_state = (
+            RoomState(
+                supply_air_flow=35,
+                extract_air_flow=35,
+                extract_air_temperature=22.0,
+                humidity_extract_air=55,
+                co2_extract_air=820,
+                filter_change_due=True,
+                days_until_filter_change=5,
+            )
+            .with_read_health("flow", fresh)
+            .with_read_health("filter", fresh)
+        )
+        alpha_state = (
+            RoomState(
+                supply_air_flow=30,
+                extract_air_flow=30,
+                extract_air_temperature=21.0,
+                humidity_extract_air=50,
+                filter_change_due=False,
+                days_until_filter_change=0,
+            )
+            .with_read_health("flow", fresh)
+            .with_read_health("filter", fresh)
+        )
+        bravo_state = (
+            RoomState(
+                supply_air_flow=25,
+                extract_air_flow=25,
+                extract_air_temperature=20.0,
+                humidity_extract_air=48,
+                filter_change_due=False,
+                days_until_filter_change=25,
+            )
+            .with_read_health("flow", fresh)
+            .with_read_health("filter", fresh)
+        )
+        plain_state = (
+            RoomState(
+                supply_air_flow=20,
+                extract_air_flow=20,
+                filter_change_due=False,
+                days_until_filter_change=None,
+            )
+            .with_read_health("flow", fresh)
+            .with_read_health("filter", fresh)
+        )
+
+        coord.rooms = [zulu, alpha, bravo, plain]
+        coord._rooms_by_key = {r.key: r for r in coord.rooms}
+        coord.data = {
+            "slave_2": zulu_state,
+            "slave_3": alpha_state,
+            "slave_4": bravo_state,
+            "slave_5": plain_state,
+        }
+        dash_3c1p = build_dashboard_config(hass, language="en")
+        climate_3c1p = next(v for v in dash_3c1p["views"] if v["path"] == CLIMATE_VIEW_PATH)
+        assert climate_3c1p["max_columns"] == 3
+        climate_card_types = [s["cards"][0]["type"] for s in climate_3c1p["sections"]]
+        assert "custom:meltem-climate-matrix-card" not in climate_card_types
+        assert climate_card_types.count("custom:meltem-heat-recovery-card") == 3
+
+        # 5. Filter sort bucket: both filter_change_due=True ("Zulu") and days<=0 ("Alpha") sort
+        #    alphabetically together in the due bucket ahead of days=25 ("Bravo") and None ("Plain").
+        filt = build_filter_maintenance_response(hass)
+        assert [f["name"] for f in filt["filters"]] == ["Alpha", "Zulu", "Bravo", "Plain"]
+
+        # 6. Climate matrix edge cases: offline unit, pending optimistic airflow, stale temperature/aq.
+        #    Note: zulu/alpha/bravo only have "flow" & "filter" fresh (temperature/air_quality stale).
+        coord._runtimes["slave_4"].read_failures = 3
+        coord._optimistic_levels.set("slave_2", (60, 0))
+        matrix_edge = build_climate_matrix_response(hass)
+        m_zulu = next(u for u in matrix_edge["units"] if u["key"] == "slave_2")
+        m_bravo = next(u for u in matrix_edge["units"] if u["key"] == "slave_4")
+        # Pending optimistic unbalanced airflow derives operation_mode="unbalanced" while stale temp/aq stay None.
+        assert m_zulu["supply_air_flow"] == 60
+        assert m_zulu["extract_air_flow"] == 0
+        assert m_zulu["operation_mode"] == "unbalanced"
+        assert m_zulu["extract_air_temperature"] is None
+        assert m_zulu["humidity_extract_air"] is None
+        assert m_zulu["co2_extract_air"] is None
+        # Offline unit exposes all live metrics as None.
+        assert m_bravo["available"] is False
+        assert m_bravo["supply_air_flow"] is None
+        assert m_bravo["extract_air_temperature"] is None
+        assert m_bravo["heat_recovery_efficiency"] is None
+        coord._optimistic_levels.clear("slave_2")
+        coord._runtimes["slave_4"].read_failures = 0
+
+        # 7. AP 4 WS removal & Voluptuous WS schema validation.
+        register_ws_commands(hass)
+        ws_handlers = hass.data["websocket_api"]
+        assert "meltem_ventilation/maintenance_overview" not in ws_handlers
+        assert "meltem_ventilation/subscribe_maintenance_overview" not in ws_handlers
+        assert (
+            build_section_config(hass, section="maintenance")["cards"][0]["type"]
+            == "custom:meltem-house-control-card"
+        )
+        for cmd in (
+            WS_TYPE_HOUSE_OVERVIEW,
+            WS_TYPE_ROOM_OVERVIEW,
+            WS_TYPE_CROSS_VENTILATION,
+            WS_TYPE_CLIMATE_MATRIX,
+            WS_TYPE_FILTER_MAINTENANCE,
+            WS_TYPE_SYSTEM_HEALTH,
+        ):
+            schema = ws_handlers[cmd][1]
+            validated = schema({"id": 1, "type": cmd, "language": "de"})
+            assert validated["type"] == cmd
+        meta_schema = ws_handlers[WS_TYPE_CLIMATE_HISTORY_META][1]
+        assert (
+            meta_schema({"id": 2, "type": WS_TYPE_CLIMATE_HISTORY_META, "scope": "house"})["scope"]
+            == "house"
+        )
+        with pytest.raises(vol.Invalid):
+            meta_schema({"id": 3, "type": WS_TYPE_CLIMATE_HISTORY_META, "scope": "invalid"})
 
 
 class TestFrontendCodegenTools:

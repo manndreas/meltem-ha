@@ -16,7 +16,12 @@ import "../../components/tooltip.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { COMMON_UI_I18N, HRV_CARD_I18N } from "../../generated/card_i18n.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
-import { formatDecimal, formatPercent } from "../../shared/format.ts";
+import {
+  formatDecimal,
+  formatPercent,
+  formatTemperature,
+  resolveTemperatureUnit,
+} from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -33,9 +38,9 @@ import {
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../climate_chart/climate-chart-card.ts";
 import { cardMeta } from "../meta.ts";
 import {
+  CLIMATE_CHART_SELECT_UNIT_EVENT,
   dispatchMoreInfo,
   navigateToLovelacePath,
   resolveCardLabels,
@@ -377,11 +382,9 @@ export class MeltemHeatRecoveryCard extends LitElement {
     entityId?: string;
     lang: string;
     m3hUnit: string;
+    tempUnit: string;
   }): TemplateResult {
-    const tempText =
-      typeof opts.temp === "number" && Number.isFinite(opts.temp)
-        ? `${formatDecimal(opts.temp, 1, opts.lang)} °C`
-        : "—";
+    const tempText = formatTemperature(opts.temp, 1, opts.lang, opts.tempUnit);
     const subParts: string[] = [];
     if (typeof opts.humidity === "number" && Number.isFinite(opts.humidity)) {
       subParts.push(formatPercent(opts.humidity, 0, opts.lang));
@@ -508,14 +511,14 @@ export class MeltemHeatRecoveryCard extends LitElement {
     });
   }
 
-  private _renderKpis(data: RoomOverviewPayload): TemplateResult {
+  private _renderKpis(data: RoomOverviewPayload, tempUnit: string): TemplateResult {
     const lang = this._lang();
     const labels = resolveCardLabels(HRV_CARD_I18N, lang);
     const tempGain = computeTempGain(data);
     const supplyRoomDelta = computeSupplyRoomDelta(data);
     const isCooling = tempGain !== null && tempGain < 0;
     const tempGainLabel = isCooling ? labels.kpi_temp_cooling : labels.kpi_temp_gain;
-    const tempGainText = tempGain !== null ? formatSignedTemp(tempGain, lang) : "—";
+    const tempGainText = tempGain !== null ? formatSignedTemp(tempGain, lang, tempUnit) : "—";
     const dehumDelta = computeDehumidifyDelta(data);
     const dehumStatus = data.dehumidification_possible;
     const dehumTooltip =
@@ -584,7 +587,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                       <span class="mv-hrv-kpi-sub">
                         ${labels.kpi_vs_room.replaceAll(
                           "{delta}",
-                          formatSignedTemp(supplyRoomDelta, lang),
+                          formatSignedTemp(supplyRoomDelta, lang, tempUnit),
                         )}
                       </span>
                     `
@@ -822,7 +825,13 @@ export class MeltemHeatRecoveryCard extends LitElement {
     const isGoodHrv = eff !== null && Math.round(eff) >= 70;
     const hrvTip = hrvExplanationText(data.heat_recovery_status, labels, data.available);
     const hrvEntity = data.entities.heat_recovery_efficiency;
-    const ariaSchematic = buildSchematicAriaLabel(data, labels, lang);
+    const tempUnit = resolveTemperatureUnit(
+      this._widget.hass,
+      data.entities.extract_air_temperature ??
+        data.entities.supply_air_temperature ??
+        data.entities.outdoor_air_temperature,
+    );
+    const ariaSchematic = buildSchematicAriaLabel(data, labels, lang, tempUnit);
 
     const showOfflineAlert = !data.available && !showHeader;
     const showFrostAlert = data.frost_protection_active === true;
@@ -957,6 +966,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 entityId: data.entities.outdoor_air_temperature,
                 lang,
                 m3hUnit: common.m3h_unit,
+                tempUnit,
               })}
 
               ${this._renderStreamNode({
@@ -971,6 +981,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 entityId: data.entities.extract_air_temperature,
                 lang,
                 m3hUnit: common.m3h_unit,
+                tempUnit,
               })}
 
               <div class="mv-hrv-core">
@@ -1020,6 +1031,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 entityId: data.entities.exhaust_temperature,
                 lang,
                 m3hUnit: common.m3h_unit,
+                tempUnit,
               })}
 
               ${this._renderStreamNode({
@@ -1034,10 +1046,11 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 entityId: data.entities.supply_air_temperature,
                 lang,
                 m3hUnit: common.m3h_unit,
+                tempUnit,
               })}
             </div>
 
-            ${this._renderKpis(data)}
+            ${this._renderKpis(data, tempUnit)}
           </div>
         </div>
       </ha-card>

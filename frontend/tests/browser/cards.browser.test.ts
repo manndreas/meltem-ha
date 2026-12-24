@@ -2,18 +2,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 
 import { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
+import { MeltemClimateMatrixCard } from "../../src/cards/climate_matrix/climate-matrix-card.ts";
 import { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
+import { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
-import { MeltemHealthMaintenanceCard } from "../../src/cards/maintenance/maintenance-card.ts";
 import { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
+import { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type {
   ClimateHistoryMetaPayload,
+  ClimateMatrixPayload,
   CrossVentilationPayload,
+  FilterMaintenancePayload,
   HouseOverviewPayload,
-  MaintenanceOverviewPayload,
   RoomOverviewPayload,
+  SystemHealthPayload,
   UnitSettingsPayload,
 } from "../../src/generated/ws_types.ts";
 import { defineElementOnce } from "../../src/registry.ts";
@@ -24,8 +28,10 @@ defineElementOnce("mv-browser-house-card", MeltemHouseControlCard);
 defineElementOnce("mv-browser-cross-vent-card", MeltemCrossVentilationCard);
 defineElementOnce("mv-browser-hrv-card", MeltemHeatRecoveryCard);
 defineElementOnce("mv-browser-climate-chart-card", MeltemClimateChartCard);
+defineElementOnce("mv-browser-climate-matrix-card", MeltemClimateMatrixCard);
 defineElementOnce("mv-browser-unit-settings-card", MeltemUnitSettingsCard);
-defineElementOnce("mv-browser-maintenance-card", MeltemHealthMaintenanceCard);
+defineElementOnce("mv-browser-filter-maintenance-card", MeltemFilterMaintenanceCard);
+defineElementOnce("mv-browser-system-health-card", MeltemSystemHealthCard);
 
 function applyTheme(dark: boolean): void {
   const root = document.documentElement;
@@ -188,6 +194,8 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
       airflow_balance: 0,
       level_source: "measured",
       operation_mode: "manual",
+      operation_mode_entity_id: "select.living_operation_mode",
+      default_sensor_mode: "automatic",
       preset_mode: "medium",
       preset_mode_entity_id: "select.living_preset",
       intensive_active: false,
@@ -214,6 +222,8 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
       airflow_balance: 30,
       level_source: "measured",
       operation_mode: "manual",
+      operation_mode_entity_id: "select.bedroom_operation_mode",
+      default_sensor_mode: "humidity_control",
       preset_mode: "medium",
       preset_mode_entity_id: "select.bedroom_preset",
       intensive_active: false,
@@ -240,6 +250,8 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
       airflow_balance: -5,
       level_source: "measured",
       operation_mode: "humidity_control",
+      operation_mode_entity_id: "select.bath_operation_mode",
+      default_sensor_mode: "humidity_control",
       preset_mode: "medium",
       preset_mode_entity_id: "select.bath_preset",
       intensive_active: false,
@@ -286,6 +298,9 @@ const SAMPLE_CROSS_VENT: CrossVentilationPayload = {
       supply_air_flow: 30,
       extract_air_flow: 0,
       level_source: "measured",
+      operation_mode: "unbalanced",
+      operation_mode_entity_id: "select.living_operation_mode",
+      default_sensor_mode: "automatic",
       write_status: null,
       write_status_detail: null,
       extract_air_temperature: 21.8,
@@ -307,6 +322,9 @@ const SAMPLE_CROSS_VENT: CrossVentilationPayload = {
       supply_air_flow: 30,
       extract_air_flow: 0,
       level_source: "measured",
+      operation_mode: "unbalanced",
+      operation_mode_entity_id: "select.bedroom_operation_mode",
+      default_sensor_mode: "humidity_control",
       write_status: null,
       write_status_detail: null,
       extract_air_temperature: 19.4,
@@ -328,6 +346,9 @@ const SAMPLE_CROSS_VENT: CrossVentilationPayload = {
       supply_air_flow: 0,
       extract_air_flow: 60,
       level_source: "measured",
+      operation_mode: "unbalanced",
+      operation_mode_entity_id: null,
+      default_sensor_mode: null,
       write_status: null,
       write_status_detail: null,
       extract_air_temperature: null,
@@ -581,6 +602,246 @@ describe("Meltem custom cards in real Chromium", () => {
     clsWrap.remove();
   });
 
+  it("meltem-room-card tile layout renders compactly across 360px, 2-up section widths, Light/Dark, and RTL with 0 px overflow and 0 px write CLS", async () => {
+    const scenarios: Array<{
+      viewportWidth: number;
+      containerWidth: number;
+      dark: boolean;
+      rtl?: boolean;
+      kpiMode?: "overview" | "none";
+      payload: RoomOverviewPayload;
+    }> = [
+      { viewportWidth: 360, containerWidth: 344, dark: false, payload: SAMPLE_ROOM },
+      { viewportWidth: 360, containerWidth: 344, dark: true, payload: SAMPLE_ROOM },
+      { viewportWidth: 360, containerWidth: 344, dark: false, rtl: true, payload: SAMPLE_ROOM },
+      {
+        viewportWidth: 360,
+        containerWidth: 344,
+        dark: false,
+        kpiMode: "none",
+        payload: SAMPLE_ROOM,
+      },
+      // 2-up narrow mobile tile width (~168px)
+      {
+        viewportWidth: 360,
+        containerWidth: 168,
+        dark: false,
+        payload: {
+          ...SAMPLE_ROOM,
+          name: "Schlafzimmer Obergeschoss",
+          write_status: null,
+        },
+      },
+      // 2-up desktop tile width (~248px) with unbalanced split readout & filter warning
+      {
+        viewportWidth: 1280,
+        containerWidth: 248,
+        dark: false,
+        payload: {
+          ...SAMPLE_ROOM,
+          name: "Schlafzimmer Obergeschoss",
+          airflow_linked: false,
+          supply_level: 65,
+          extract_level: 35,
+          write_status: null,
+          days_until_filter_change: 18,
+        },
+      },
+      // Offline tile
+      {
+        viewportWidth: 1280,
+        containerWidth: 280,
+        dark: true,
+        payload: {
+          ...SAMPLE_ROOM,
+          available: false,
+          write_status: null,
+        },
+      },
+    ];
+
+    // Measure baseline compact height at 360px to verify tile is substantially shorter.
+    await page.viewport(360, 900);
+    applyTheme(false);
+    const cmpWrap = document.createElement("div");
+    cmpWrap.style.width = "344px";
+    cmpWrap.style.margin = "8px";
+    const cmpCard = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+    cmpCard.setConfig({
+      unit: "slave_2",
+      layout: "compact",
+      kpi_mode: "overview",
+      navigation_path: "room-slave-2",
+    });
+    cmpCard.hass = {
+      language: "de",
+      callWS: vi.fn(async () => ({
+        ...SAMPLE_ROOM,
+        write_status: null,
+        alerts: [],
+      })) as unknown as HomeAssistant["callWS"],
+      callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+    };
+    cmpWrap.appendChild(cmpCard);
+    document.body.appendChild(cmpWrap);
+    await vi.waitFor(() => {
+      expect(cmpCard.shadowRoot?.querySelector(".mv-room-toolbar")).not.toBeNull();
+    });
+    await cmpCard.updateComplete;
+    const compactHeight = cmpCard
+      .shadowRoot!.querySelector("ha-card")!
+      .getBoundingClientRect().height;
+    cmpWrap.remove();
+
+    for (const sc of scenarios) {
+      await page.viewport(sc.viewportWidth, 900);
+      applyTheme(sc.dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${sc.containerWidth}px`;
+      wrap.style.margin = "8px";
+      if (sc.rtl) wrap.dir = "rtl";
+      const card = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+      card.setConfig({
+        unit: "slave_2",
+        layout: "tile",
+        kpi_mode: sc.kpiMode ?? "overview",
+        navigation_path: "room-slave-2",
+      });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sc.payload) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-room-card.is-tile")).not.toBeNull();
+      });
+      await card.updateComplete;
+
+      const haCard = card.shadowRoot!.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      const tileHeight = haCard.getBoundingClientRect().height;
+      if (sc.containerWidth >= 248) {
+        expect(tileHeight).toBeLessThan(compactHeight - 130);
+        if (sc.kpiMode === "none") {
+          expect(tileHeight).toBeLessThanOrEqual(118);
+        } else {
+          expect(tileHeight).toBeLessThanOrEqual(162);
+        }
+      }
+
+      // WCAG 2.5.8 >= 24px target floor on interactive tile controls
+      const powerBtn = card.shadowRoot!.querySelector<HTMLElement>(".mv-tile-power")!;
+      expect(powerBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      const alertBtn = card.shadowRoot?.querySelector<HTMLElement>(".mv-tile-alert");
+      if (alertBtn) {
+        expect(alertBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      }
+      for (const kpiBtn of Array.from(
+        card.shadowRoot?.querySelectorAll<HTMLElement>("button.mv-tile-kpi-item") ?? [],
+      )) {
+        expect(kpiBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      }
+
+      // RTL mirroring: actions sit on the left side of the main header block
+      if (sc.rtl) {
+        const mainRect = card
+          .shadowRoot!.querySelector<HTMLElement>(".mv-tile-main")!
+          .getBoundingClientRect();
+        const actionsRect = card
+          .shadowRoot!.querySelector<HTMLElement>(".mv-tile-actions")!
+          .getBoundingClientRect();
+        expect(actionsRect.right).toBeLessThanOrEqual(mainRect.left + 1);
+      }
+
+      wrap.remove();
+    }
+
+    // 2-up side-by-side grid check (simulating 2x columns: 6 tiles inside a 520px desktop section)
+    await page.viewport(1280, 900);
+    applyTheme(false);
+    const grid = document.createElement("div");
+    grid.style.display = "grid";
+    grid.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
+    grid.style.gap = "8px";
+    grid.style.width = "520px";
+    grid.style.margin = "8px";
+    const cards: MeltemRoomCard[] = [];
+    for (const name of ["Wohnzimmer", "Schlafzimmer"]) {
+      const c = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+      c.setConfig({ unit: "slave_2", layout: "tile", kpi_mode: "overview" });
+      c.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          ...SAMPLE_ROOM,
+          name,
+          write_status: null,
+          alerts: [],
+        })) as unknown as HomeAssistant["callWS"],
+        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+      };
+      grid.appendChild(c);
+      cards.push(c);
+    }
+    document.body.appendChild(grid);
+    for (const c of cards) {
+      await vi.waitFor(() => {
+        expect(c.shadowRoot?.querySelector(".mv-room-card.is-tile")).not.toBeNull();
+      });
+      await c.updateComplete;
+      const hc = c.shadowRoot!.querySelector("ha-card") as HTMLElement;
+      expect(hc.scrollWidth).toBeLessThanOrEqual(hc.clientWidth + 1);
+    }
+    const r0 = cards[0].shadowRoot!.querySelector("ha-card")!.getBoundingClientRect();
+    const r1 = cards[1].shadowRoot!.querySelector("ha-card")!.getBoundingClientRect();
+    expect(Math.abs(r0.top - r1.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(r0.height - r1.height)).toBeLessThanOrEqual(1);
+    grid.remove();
+
+    // Transient write status (idle -> pending -> idle) causes 0 px vertical CLS on tile slider.
+    await page.viewport(360, 900);
+    let pushTile!: (p: RoomOverviewPayload) => void;
+    const clsTileWrap = document.createElement("div");
+    clsTileWrap.style.width = "344px";
+    clsTileWrap.style.margin = "8px";
+    const clsTile = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+    clsTile.setConfig({ unit: "slave_2", layout: "tile", kpi_mode: "overview" });
+    clsTile.hass = {
+      language: "de",
+      connection: {
+        subscribeMessage: vi.fn(async (cb) => {
+          pushTile = cb as (p: RoomOverviewPayload) => void;
+          pushTile({ ...SAMPLE_ROOM, write_status: null, operation_mode: "manual", alerts: [] });
+          return () => {};
+        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
+      },
+      callWS: vi.fn(async () => SAMPLE_ROOM) as unknown as HomeAssistant["callWS"],
+      callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
+    };
+    clsTileWrap.appendChild(clsTile);
+    document.body.appendChild(clsTileWrap);
+    await vi.waitFor(() => {
+      expect(clsTile.shadowRoot?.querySelector(".mv-tile-slider")).not.toBeNull();
+    });
+    await clsTile.updateComplete;
+    const tileSliderEl = clsTile.shadowRoot!.querySelector<HTMLElement>(".mv-tile-slider")!;
+    const sliderBaseTop = tileSliderEl.getBoundingClientRect().top;
+    pushTile({ ...SAMPLE_ROOM, write_status: "pending", operation_mode: "manual", alerts: [] });
+    await clsTile.updateComplete;
+    expect(Math.abs(tileSliderEl.getBoundingClientRect().top - sliderBaseTop)).toBeLessThanOrEqual(
+      1,
+    );
+    pushTile({ ...SAMPLE_ROOM, write_status: null, operation_mode: "manual", alerts: [] });
+    await clsTile.updateComplete;
+    expect(Math.abs(tileSliderEl.getBoundingClientRect().top - sliderBaseTop)).toBeLessThanOrEqual(
+      1,
+    );
+    clsTileWrap.remove();
+  });
+
   it("meltem-house-control-card renders without overflow at 360px, 412px, 680px, 860px & 1280px (incl. desktop 2-zone split, outdoor chip, full-width drawers, incomplete tooltip, Escape, and RTL)", async () => {
     const callService = vi.fn(async () => {});
     for (const [width, dark, rtl] of [
@@ -622,6 +883,14 @@ describe("Meltem custom cards in real Chromium", () => {
 
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // AP 3: Auto / Sensor quick-action button (partial state on 1/3 sensor units) & banner Sensor auto button
+      const autoBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-preset-sensor");
+      expect(autoBtn).not.toBeNull();
+      expect(autoBtn?.getAttribute("aria-pressed")).toBe("mixed");
+      expect(
+        card.shadowRoot?.querySelector('.mv-cross-banner [data-action="return-sensor"]'),
+      ).not.toBeNull();
 
       // Outdoor temperature chip renders in header beside online status pill
       expect(card.shadowRoot?.querySelector(".mv-house-header-end")?.textContent).toContain(
@@ -855,9 +1124,145 @@ describe("Meltem custom cards in real Chromium", () => {
       }
 
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).not.toBeNull();
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();
     }
+  });
+
+  it("meltem-cross-ventilation-card suggestions and saved favorites fit cleanly across 360px & 1280px in Light, Dark, and RTL", async () => {
+    const summerAqPayload: CrossVentilationPayload = {
+      ...SAMPLE_CROSS_VENT,
+      entry_id: "browser_ap7",
+      outdoor_air_temperature: 17.4,
+      active_cross_ventilation: {
+        active: false,
+        supply_units: [],
+        extract_units: [],
+        supply_flow: 0,
+        extract_flow: 0,
+      },
+      units: [
+        {
+          ...SAMPLE_CROSS_VENT.units[0],
+          key: "slave_2",
+          name: "Wohnzimmer",
+          extract_air_temperature: 25.6,
+          humidity_extract_air: 49,
+          co2_extract_air: 680,
+          supply_air_flow: 35,
+          extract_air_flow: 35,
+        },
+        {
+          ...SAMPLE_CROSS_VENT.units[1],
+          key: "slave_3",
+          name: "Schlafzimmer",
+          extract_air_temperature: 22.4,
+          humidity_extract_air: 51,
+          co2_extract_air: 1180,
+          supply_air_flow: 35,
+          extract_air_flow: 35,
+        },
+        {
+          ...SAMPLE_CROSS_VENT.units[2],
+          key: "slave_4",
+          name: "Bad",
+          extract_air_temperature: 22.9,
+          humidity_extract_air: 72,
+          co2_extract_air: null,
+          supply_air_flow: 35,
+          extract_air_flow: 35,
+        },
+      ],
+    };
+
+    for (const [width, dark, rtl] of [
+      [360, false, false],
+      [360, true, false],
+      [360, false, true],
+      [1280, false, false],
+    ] as const) {
+      window.localStorage.clear();
+      await page.viewport(width, 960);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      if (rtl) wrap.dir = "rtl";
+      const callService = vi.fn(async () => {});
+      const card = document.createElement(
+        "mv-browser-cross-vent-card",
+      ) as MeltemCrossVentilationCard;
+      card.setConfig({
+        show_header: true,
+        presets: [
+          {
+            name: "Standard-Preset",
+            supply_units: ["slave_3"],
+            extract_units: ["slave_2"],
+            airflow: 35,
+            balance_airflow: true,
+          },
+        ],
+      });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => summerAqPayload) as unknown as HomeAssistant["callWS"],
+        callService: callService as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelectorAll(".mv-cv-suggestion-btn")).toHaveLength(2);
+      });
+      await card.updateComplete;
+
+      // Apply smart suggestion -> populates draft only without calling any HA service
+      card.shadowRoot
+        ?.querySelector<HTMLButtonElement>('[data-suggestion-kind="summer_cooling"]')
+        ?.click();
+      await card.updateComplete;
+      expect(callService).not.toHaveBeenCalled();
+
+      // Open inline save bar and verify 0px overflow while open
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
+      await card.updateComplete;
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // Save favorite and verify WCAG >= 24px touch targets + RTL mirroring + 0px overflow
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
+      await card.updateComplete;
+
+      const favApply = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-apply");
+      const favDelete = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete");
+      expect(favApply).not.toBeNull();
+      expect(favDelete).not.toBeNull();
+      if (favApply && favDelete) {
+        const applyR = favApply.getBoundingClientRect();
+        const delR = favDelete.getBoundingClientRect();
+        expect(applyR.height).toBeGreaterThanOrEqual(24);
+        expect(delR.height).toBeGreaterThanOrEqual(24);
+        expect(delR.width).toBeGreaterThanOrEqual(24);
+        if (rtl) {
+          expect(delR.right).toBeLessThanOrEqual(applyR.left + 1);
+        } else {
+          expect(applyR.right).toBeLessThanOrEqual(delR.left + 1);
+        }
+      }
+
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // Delete favorite and verify cleanup
+      favDelete?.click();
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-cv-fav-pill")).toBeNull();
+
+      wrap.remove();
+    }
+    window.localStorage.clear();
   });
 
   it("meltem-heat-recovery-card SVG schematic fits cleanly at 360px, 440px, 460px, 760px & 1280px in Light, Dark, and RTL", async () => {
@@ -1034,6 +1439,53 @@ describe("Meltem custom cards in real Chromium", () => {
 
       wrap.remove();
     }
+
+    // 3-column Climate & HRV desktop card widths (340–420px) with room nav + chart sync buttons & long room name
+    for (const [hostWidth, dark] of [
+      [340, false],
+      [380, false],
+      [400, true],
+      [420, false],
+    ] as const) {
+      await page.viewport(1280, 960);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${hostWidth}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement("mv-browser-hrv-card") as MeltemHeatRecoveryCard;
+      card.setConfig({
+        unit: "slave_2",
+        show_header: true,
+        room_navigation_enabled: true,
+        chart_sync_enabled: true,
+      });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          ...sampleHrvRoom,
+          name: "Schlafzimmer Obergeschoss",
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        const svgEl = card.shadowRoot?.querySelector(".mv-hrv-svg");
+        expect(svgEl?.classList.contains("is-narrow")).toBe(true);
+      });
+      await card.updateComplete;
+
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      const navPill = card.shadowRoot?.querySelector<HTMLElement>("button.mv-hrv-unit-pill");
+      const chartBtn = card.shadowRoot?.querySelector<HTMLElement>("button.mv-hrv-chart-btn");
+      expect(navPill).not.toBeNull();
+      expect(chartBtn).not.toBeNull();
+      expect(navPill!.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      expect(chartBtn!.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+
+      wrap.remove();
+    }
   });
 
   it("meltem-climate-chart-card renders SVG trends without overflow at 360px, 760px & 1280px (incl. RTL select chevron, scrubbing tooltip bounds, touch pin, 7d German X-axis, zero-CLS tab switch, legend tooltip, and house scope)", async () => {
@@ -1100,6 +1552,7 @@ describe("Meltem custom cards in real Chromium", () => {
           available: true,
         },
       ],
+      compare_units: [],
     };
 
     for (const [width, dark, rtl] of [
@@ -1595,35 +2048,12 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-health-maintenance-card renders without overflow at 360px, 760px & 1280px in Light and Dark", async () => {
-    const sampleMaintenance: MaintenanceOverviewPayload = {
+  it("meltem-filter-maintenance-card renders without overflow at 360px, 760px & 1280px in Light, Dark, and RTL", async () => {
+    const sampleFilters: FilterMaintenancePayload = {
       found: true,
       language: "de",
       server_now_utc: "2026-12-22T20:00:00Z",
       entry_id: "e1",
-      gateway: {
-        connected: true,
-        connection_type: "rtu_over_tcp",
-        configured_unit_count: 3,
-        available_unit_count: 2,
-        reported_device_count: 3,
-        mean_response_time_ms: 48.0,
-        request_success_rate: 96.5,
-        request_sample_count: 85,
-        last_answer_iso: "2026-12-22T19:59:45Z",
-        consecutive_timeouts: 1,
-        link_recycles: 0,
-        backoff_seconds: null,
-        last_job_error: "Timeout reading slave 4",
-        uptime_days: 14.2,
-        rf_load_current_hour: 0.42,
-        rf_messages_current_hour: 38,
-        device_url: "/config/devices/device/dev_gw",
-        entities: {
-          gateway_connectivity: "binary_sensor.gw_conn",
-          gateway_connected_devices: "sensor.gw_devices",
-        },
-      },
       filters: [
         {
           unit_key: "slave_4",
@@ -1656,6 +2086,150 @@ describe("Meltem custom cards in real Chromium", () => {
           navigation_path: "room-slave-2",
         },
       ],
+    };
+
+    for (const [width, dark] of [
+      [360, false],
+      [360, true],
+      [760, false],
+      [1280, false],
+    ] as const) {
+      await page.viewport(width, 900);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-filter-maintenance-card",
+      ) as MeltemFilterMaintenanceCard;
+      card.setConfig({ show_header: true, room_navigation_enabled: true });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleFilters) as unknown as HomeAssistant["callWS"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      });
+
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      expect(haCard.classList.contains("tone-red")).toBe(true);
+      expect(getComputedStyle(haCard, "::before").display).toBe("block");
+
+      if (width === 1280) {
+        // Optical vertical padding on pills (+1px top / -1px bottom => 2px delta counters Roboto's bias).
+        const firstFilterChip = card.shadowRoot?.querySelector<HTMLElement>(".fm-filter-status");
+        expect(firstFilterChip).not.toBeNull();
+        if (firstFilterChip) {
+          const chipStyle = getComputedStyle(firstFilterChip);
+          expect(
+            Number.parseFloat(chipStyle.paddingTop) - Number.parseFloat(chipStyle.paddingBottom),
+          ).toBeCloseTo(2, 1);
+        }
+
+        // Filter row: room name + profile sit on one baseline inside a vertically centered button aligned with chevron & right chip.
+        const filterTop = card.shadowRoot?.querySelector<HTMLElement>(".fm-filter-top");
+        const nameBtn = filterTop?.querySelector<HTMLElement>(".fm-filter-name-btn");
+        const nameText = nameBtn?.querySelector<HTMLElement>(".fm-filter-name-text");
+        const drillIcon = nameBtn?.querySelector<HTMLElement>(".mv-drill-icon");
+        const statusChip = filterTop?.querySelector<HTMLElement>(".fm-filter-status");
+        expect(nameBtn).not.toBeNull();
+        expect(nameText).not.toBeNull();
+        expect(drillIcon).not.toBeNull();
+        expect(statusChip).not.toBeNull();
+        if (nameBtn && nameText && drillIcon && statusChip) {
+          expect(getComputedStyle(nameBtn).alignItems).toBe("center");
+          expect(getComputedStyle(nameText).alignItems).toBe("baseline");
+          const textRect = nameText.getBoundingClientRect();
+          const iconRect = drillIcon.getBoundingClientRect();
+          const chipRect = statusChip.getBoundingClientRect();
+          const textMid = textRect.top + textRect.height / 2;
+          const iconMid = iconRect.top + iconRect.height / 2;
+          const chipMid = chipRect.top + chipRect.height / 2;
+          expect(Math.abs(textMid - iconMid)).toBeLessThanOrEqual(1.5);
+          expect(Math.abs(textMid - chipMid)).toBeLessThanOrEqual(1.5);
+        }
+      }
+
+      if (width === 360 && !dark) {
+        for (const ctrl of Array.from(
+          card.shadowRoot?.querySelectorAll<HTMLElement>(
+            "button.mv-chip, .fm-filter-name-btn, .fm-meta-link",
+          ) ?? [],
+        )) {
+          expect(ctrl.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+        }
+      }
+
+      wrap.remove();
+    }
+
+    // Verify RTL layout at 360px and 760px mirrors chevron and has zero horizontal overflow.
+    for (const rtlWidth of [360, 760] as const) {
+      await page.viewport(rtlWidth, 900);
+      applyTheme(false);
+      const wrap = document.createElement("div");
+      wrap.dir = "rtl";
+      wrap.style.width = `${rtlWidth - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-filter-maintenance-card",
+      ) as MeltemFilterMaintenanceCard;
+      card.setConfig({ show_header: true, room_navigation_enabled: true });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleFilters) as unknown as HomeAssistant["callWS"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      });
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      const rtlDrillIcon = card.shadowRoot?.querySelector<HTMLElement>(
+        '.fm-filter-name-btn .mv-drill-icon[icon="mdi:chevron-right"]',
+      );
+      expect(rtlDrillIcon).not.toBeNull();
+      if (rtlDrillIcon) {
+        expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+      }
+      wrap.remove();
+    }
+  });
+
+  it("meltem-system-health-card renders without overflow at 360px, 760px, 880px & 1280px in Light, Dark, and RTL", async () => {
+    const sampleHealth: SystemHealthPayload = {
+      found: true,
+      language: "de",
+      server_now_utc: "2026-12-22T20:00:00Z",
+      entry_id: "e1",
+      gateway: {
+        connected: true,
+        connection_type: "rtu_over_tcp",
+        configured_unit_count: 3,
+        available_unit_count: 2,
+        reported_device_count: 3,
+        mean_response_time_ms: 48.0,
+        request_success_rate: 96.5,
+        request_sample_count: 85,
+        last_answer_iso: "2026-12-22T19:59:45Z",
+        consecutive_timeouts: 1,
+        link_recycles: 0,
+        backoff_seconds: null,
+        last_job_error: "Timeout reading slave 4",
+        uptime_days: 14.2,
+        rf_load_current_hour: 0.42,
+        rf_messages_current_hour: 38,
+        device_url: "/config/devices/device/dev_gw",
+        entities: {
+          gateway_connectivity: "binary_sensor.gw_conn",
+          gateway_connected_devices: "sensor.gw_devices",
+        },
+      },
       units: [
         {
           key: "slave_2",
@@ -1777,8 +2351,8 @@ describe("Meltem custom cards in real Chromium", () => {
       wrap.style.width = `${width - 16}px`;
       wrap.style.margin = "8px";
       const card = document.createElement(
-        "mv-browser-maintenance-card",
-      ) as MeltemHealthMaintenanceCard;
+        "mv-browser-system-health-card",
+      ) as MeltemSystemHealthCard;
       card.setConfig({
         show_header: true,
         default_expand_diagnostics: true,
@@ -1786,33 +2360,30 @@ describe("Meltem custom cards in real Chromium", () => {
       });
       card.hass = {
         language: "de",
-        callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
+        callWS: vi.fn(async () => sampleHealth) as unknown as HomeAssistant["callWS"],
         callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
       };
       wrap.appendChild(card);
       document.body.appendChild(wrap);
 
       await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
+        expect(card.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
       });
-      // Expand unit diagnostics + open reset confirm bar for worst-case mobile layout verification.
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary")[1]?.click();
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
       await card.updateComplete;
 
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
-      // MT-17: Attention status renders visible 3px amber card accent stripe via MV_STATUS_TONE_STYLES.
       expect(haCard.classList.contains("tone-amber")).toBe(true);
       expect(getComputedStyle(haCard, "::before").display).toBe("block");
 
-      // MT-6: Right above the 820px content-box threshold (872px -> ~824px & 880px -> ~832px -> 2-col split), each column is < 440px so nested grids stay uncrushed.
       if (width === 872 || width === 880) {
-        const hmWrap = card.shadowRoot?.querySelector(".hm-wrap") as HTMLElement;
-        expect(getComputedStyle(hmWrap).display).toBe("grid");
-        const kpiGrid = card.shadowRoot?.querySelector(".hm-kpi-grid") as HTMLElement;
-        const groupGrid = card.shadowRoot?.querySelector(".hm-group-grid") as HTMLElement;
-        const cumGrid = card.shadowRoot?.querySelector(".hm-cum-grid") as HTMLElement;
+        const shWrap = card.shadowRoot?.querySelector(".sh-wrap") as HTMLElement;
+        expect(getComputedStyle(shWrap).display).toBe("grid");
+        const kpiGrid = card.shadowRoot?.querySelector(".sh-kpi-grid") as HTMLElement;
+        const groupGrid = card.shadowRoot?.querySelector(".sh-group-grid") as HTMLElement;
+        const cumGrid = card.shadowRoot?.querySelector(".sh-cum-grid") as HTMLElement;
         expect(getComputedStyle(kpiGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
         expect(getComputedStyle(groupGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(1);
         expect(getComputedStyle(cumGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
@@ -1823,12 +2394,10 @@ describe("Meltem custom cards in real Chromium", () => {
         }
       }
 
-      // At 1280px, each split column exceeds 440px so nested KPI/group/cumulative grids expand to 4/2/3 cols,
-      // all 4 Gateway KPI values (<button> + <div>) share the exact same horizontal baseline, and sibling chips match height.
       if (width === 1280) {
-        const kpiGrid = card.shadowRoot?.querySelector(".hm-kpi-grid") as HTMLElement;
-        const groupGrid = card.shadowRoot?.querySelector(".hm-group-grid") as HTMLElement;
-        const cumGrid = card.shadowRoot?.querySelector(".hm-cum-grid") as HTMLElement;
+        const kpiGrid = card.shadowRoot?.querySelector(".sh-kpi-grid") as HTMLElement;
+        const groupGrid = card.shadowRoot?.querySelector(".sh-group-grid") as HTMLElement;
+        const cumGrid = card.shadowRoot?.querySelector(".sh-cum-grid") as HTMLElement;
         expect(getComputedStyle(kpiGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(4);
         expect(getComputedStyle(groupGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
         expect(getComputedStyle(cumGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(3);
@@ -1843,7 +2412,7 @@ describe("Meltem custom cards in real Chromium", () => {
         }
 
         const gwHeadChips = Array.from(
-          card.shadowRoot?.querySelectorAll<HTMLElement>(".hm-gateway-head-badges .mv-chip") ?? [],
+          card.shadowRoot?.querySelectorAll<HTMLElement>(".sh-gateway-head-badges .mv-chip") ?? [],
         );
         expect(gwHeadChips).toHaveLength(2);
         expect(
@@ -1852,57 +2421,29 @@ describe("Meltem custom cards in real Chromium", () => {
               gwHeadChips[1].getBoundingClientRect().height,
           ),
         ).toBeLessThanOrEqual(0.75);
-
-        // Optical vertical padding on pills (+1px top / -1px bottom => 2px delta counters Roboto's bias).
-        const firstFilterChip = card.shadowRoot?.querySelector<HTMLElement>(".hm-filter-status");
-        expect(firstFilterChip).not.toBeNull();
-        if (firstFilterChip) {
-          const chipStyle = getComputedStyle(firstFilterChip);
-          expect(
-            Number.parseFloat(chipStyle.paddingTop) - Number.parseFloat(chipStyle.paddingBottom),
-          ).toBeCloseTo(2, 1);
-        }
-
-        // Filter row: room name + profile sit on one baseline inside a vertically centered button aligned with chevron & right chip.
-        const filterTop = card.shadowRoot?.querySelector<HTMLElement>(".hm-filter-top");
-        const nameBtn = filterTop?.querySelector<HTMLElement>(".hm-filter-name-btn");
-        const nameText = nameBtn?.querySelector<HTMLElement>(".hm-filter-name-text");
-        const drillIcon = nameBtn?.querySelector<HTMLElement>(".mv-drill-icon");
-        const statusChip = filterTop?.querySelector<HTMLElement>(".hm-filter-status");
-        expect(nameBtn).not.toBeNull();
-        expect(nameText).not.toBeNull();
-        expect(drillIcon).not.toBeNull();
-        expect(statusChip).not.toBeNull();
-        if (nameBtn && nameText && drillIcon && statusChip) {
-          expect(getComputedStyle(nameBtn).alignItems).toBe("center");
-          expect(getComputedStyle(nameText).alignItems).toBe("baseline");
-          const textRect = nameText.getBoundingClientRect();
-          const iconRect = drillIcon.getBoundingClientRect();
-          const chipRect = statusChip.getBoundingClientRect();
-          const textMid = textRect.top + textRect.height / 2;
-          const iconMid = iconRect.top + iconRect.height / 2;
-          const chipMid = chipRect.top + chipRect.height / 2;
-          expect(Math.abs(textMid - iconMid)).toBeLessThanOrEqual(1.5);
-          expect(Math.abs(textMid - chipMid)).toBeLessThanOrEqual(1.5);
-        }
       }
 
-      // MT-10, MT-11 & MT-16: Interactive controls meet >= 24px WCAG 2.5.8 target floor, German grouping renders, and unbacked chips are <span>.
       if (width === 360 && !dark) {
         const gwOptionalChips = Array.from(
-          card.shadowRoot?.querySelectorAll(".hm-col-overview .hm-chip-row .mv-chip") ?? [],
+          card.shadowRoot?.querySelectorAll(".sh-col-gateway .sh-chip-row .mv-chip") ?? [],
         );
         expect(gwOptionalChips.length).toBeGreaterThanOrEqual(3);
         expect(gwOptionalChips.every((el) => el.tagName === "SPAN")).toBe(true);
-        expect(card.shadowRoot?.querySelector(".hm-cum-grid")?.textContent).toContain("12.480");
+        expect(card.shadowRoot?.querySelector(".sh-cum-grid")?.textContent).toContain("12.480");
 
         for (const ctrl of Array.from(
-          card.shadowRoot?.querySelectorAll<HTMLElement>(
-            "button.mv-chip, .hm-filter-name-btn, .hm-meta-link, .hm-confirm-cancel",
-          ) ?? [],
+          card.shadowRoot?.querySelectorAll<HTMLElement>("button.mv-chip, .sh-confirm-cancel") ??
+            [],
         )) {
           expect(ctrl.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
         }
+
+        // Escape dismisses confirm bar cleanly at mobile width.
+        const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-confirm-bar");
+        expect(confirmBar).not.toBeNull();
+        confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await card.updateComplete;
+        expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
       }
 
       wrap.remove();
@@ -1917,8 +2458,8 @@ describe("Meltem custom cards in real Chromium", () => {
       wrap.style.width = `${rtlWidth - 16}px`;
       wrap.style.margin = "8px";
       const card = document.createElement(
-        "mv-browser-maintenance-card",
-      ) as MeltemHealthMaintenanceCard;
+        "mv-browser-system-health-card",
+      ) as MeltemSystemHealthCard;
       card.setConfig({
         show_header: true,
         default_expand_diagnostics: true,
@@ -1926,61 +2467,17 @@ describe("Meltem custom cards in real Chromium", () => {
       });
       card.hass = {
         language: "de",
-        callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
+        callWS: vi.fn(async () => sampleHealth) as unknown as HomeAssistant["callWS"],
         callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
       };
       wrap.appendChild(card);
       document.body.appendChild(wrap);
       await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
+        expect(card.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
       });
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary")[1]?.click();
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
       await card.updateComplete;
-      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
-      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
-      const rtlDrillIcon = card.shadowRoot?.querySelector<HTMLElement>(
-        '.hm-filter-name-btn .mv-drill-icon[icon="mdi:chevron-right"]',
-      );
-      expect(rtlDrillIcon).not.toBeNull();
-      if (rtlDrillIcon) {
-        expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
-      }
-      wrap.remove();
-    }
-
-    // Also verify split overview/diagnostics modes (expanded unit + Escape on confirm bar) at 360px mobile width.
-    await page.viewport(360, 1100);
-    applyTheme(false);
-    for (const sections of ["overview", "diagnostics"] as const) {
-      const wrap = document.createElement("div");
-      wrap.style.width = "344px";
-      wrap.style.margin = "8px";
-      const card = document.createElement(
-        "mv-browser-maintenance-card",
-      ) as MeltemHealthMaintenanceCard;
-      card.setConfig({ show_header: true, sections, default_expand_diagnostics: true });
-      card.hass = {
-        language: "de",
-        callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
-        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
-      };
-      wrap.appendChild(card);
-      document.body.appendChild(wrap);
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".hm-title")).not.toBeNull();
-      });
-      if (sections === "diagnostics") {
-        expect(card.shadowRoot?.querySelector(".hm-col-overview")).toBeNull();
-        card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
-        card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
-        await card.updateComplete;
-        const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-confirm-bar");
-        expect(confirmBar).not.toBeNull();
-        confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-        await card.updateComplete;
-        expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
-      }
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();
@@ -2170,6 +2667,7 @@ describe("Meltem custom cards in real Chromium", () => {
         co2_extract_air: "sensor.living_co2",
         heat_recovery_efficiency: "sensor.living_hrv",
       },
+      compare_units: [],
     };
     const sampleUnitSettings: UnitSettingsPayload = {
       found: true,
@@ -2428,6 +2926,1355 @@ describe("Meltem custom cards in real Chromium", () => {
       await usCard.updateComplete;
       assertTooltipClearance(`unit_settings@${width}`, usCard.shadowRoot);
       usWrap.remove();
+
+      // 7. Climate matrix card (dehumidification tooltips next to compact mobile metric cells)
+      const matWrap = document.createElement("div");
+      matWrap.style.width = `${width - 16}px`;
+      const matCard = document.createElement(
+        "mv-browser-climate-matrix-card",
+      ) as MeltemClimateMatrixCard;
+      matCard.setConfig({ show_header: true, room_navigation_enabled: true });
+      matCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          found: true,
+          language: "de",
+          server_now_utc: "2026-12-22T20:00:00Z",
+          entry_id: "e1",
+          outdoor_air_temperature: 4.5,
+          outdoor_temperature_entity_id: "sensor.outdoor_t",
+          units: [
+            {
+              key: "slave_2",
+              name: "Wohnzimmer",
+              profile: "ii_fc",
+              profile_label: "M-WRG-II (-FC)",
+              available: true,
+              operation_mode: "automatic",
+              intensive_active: false,
+              frost_protection_active: false,
+              supply_air_flow: 40,
+              extract_air_flow: 40,
+              extract_air_temperature: 21.8,
+              humidity_extract_air: 54,
+              absolute_humidity_extract_air: 10.3,
+              absolute_humidity_supply_air: 7.5,
+              dehumidification_possible: true,
+              co2_extract_air: 840,
+              voc_supply_air: 420,
+              voc_extract_air: null,
+              heat_recovery_efficiency: 87.3,
+              heat_recovery_power_w: 204,
+              navigation_path: "room-slave-2",
+              entities: {
+                supply_air_flow: "sensor.living_flow",
+                extract_air_temperature: "sensor.living_t",
+                humidity_extract_air: "sensor.living_rh",
+                co2_extract_air: "sensor.living_co2",
+                voc_supply_air: "sensor.living_voc",
+                heat_recovery_efficiency: "sensor.living_hrv",
+              },
+            },
+            {
+              key: "slave_3",
+              name: "Schlafzimmer",
+              profile: "ii_f",
+              profile_label: "M-WRG-II (-F)",
+              available: true,
+              operation_mode: "humidity_control",
+              intensive_active: false,
+              frost_protection_active: false,
+              supply_air_flow: 30,
+              extract_air_flow: 30,
+              extract_air_temperature: 19.4,
+              humidity_extract_air: 66,
+              absolute_humidity_extract_air: 11.2,
+              absolute_humidity_supply_air: 11.6,
+              dehumidification_possible: false,
+              co2_extract_air: null,
+              voc_supply_air: null,
+              voc_extract_air: null,
+              heat_recovery_efficiency: 85.0,
+              heat_recovery_power_w: null,
+              navigation_path: "room-slave-3",
+              entities: {
+                supply_air_flow: "sensor.bed_flow",
+                extract_air_temperature: "sensor.bed_t",
+                humidity_extract_air: "sensor.bed_rh",
+                heat_recovery_efficiency: "sensor.bed_hrv",
+              },
+            },
+          ],
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      matWrap.appendChild(matCard);
+      document.body.appendChild(matWrap);
+      await vi.waitFor(() =>
+        expect(matCard.shadowRoot?.querySelectorAll(".cm-row").length).toBe(2),
+      );
+      await matCard.updateComplete;
+      assertTooltipClearance(`climate_matrix@${width}`, matCard.shadowRoot);
+      matWrap.remove();
+    }
+  });
+
+  it("renders AP 1 compact overview KPIs, house filter-soon chip, and hidden unit-settings badge cleanly across 360px and 1280px", async () => {
+    applyTheme(false);
+    for (const width of [360, 1280]) {
+      await page.viewport(width, 900);
+
+      // 1. Room card with layout="compact" + kpi_mode="overview"
+      const roomWrap = document.createElement("div");
+      roomWrap.style.width = `${width - 16}px`;
+      const roomCard = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+      roomCard.setConfig({ unit: "slave_2", layout: "compact", kpi_mode: "overview" });
+      roomCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          ...SAMPLE_ROOM,
+          days_until_filter_change: 22,
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      roomWrap.appendChild(roomCard);
+      document.body.appendChild(roomWrap);
+      await vi.waitFor(() =>
+        expect(roomCard.shadowRoot?.querySelector(".mv-metrics-grid")).not.toBeNull(),
+      );
+      await roomCard.updateComplete;
+      const roomHaCard = roomCard.shadowRoot?.querySelector<HTMLElement>("ha-card");
+      expect(roomHaCard).not.toBeNull();
+      expect((roomHaCard?.scrollWidth ?? 0) <= (roomHaCard?.clientWidth ?? 0) + 1).toBe(true);
+      const roomKpiText = roomCard.shadowRoot?.querySelector(".mv-metrics-grid")?.textContent ?? "";
+      expect(roomKpiText).toContain("21,8");
+      expect(roomKpiText).toContain("840");
+      expect(roomKpiText).toContain("Filter: 22");
+      expect(roomKpiText).not.toContain("19,6");
+      expect(roomKpiText).not.toContain("Entfeuchtung");
+      roomWrap.remove();
+
+      // 2. House card with subtle filter-soon chip in header
+      const houseWrap = document.createElement("div");
+      houseWrap.style.width = `${width - 16}px`;
+      const houseCard = document.createElement("mv-browser-house-card") as MeltemHouseControlCard;
+      houseCard.setConfig({ show_header: true, room_navigation_enabled: true });
+      houseCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          ...SAMPLE_HOUSE,
+          alerts: [],
+          units: SAMPLE_HOUSE.units.map((u) =>
+            u.key === "slave_4"
+              ? { ...u, filter_change_due: false, days_until_filter_change: 22 }
+              : u,
+          ),
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      houseWrap.appendChild(houseCard);
+      document.body.appendChild(houseWrap);
+      await vi.waitFor(() =>
+        expect(
+          houseCard.shadowRoot?.querySelector(".mv-house-header-end button.mv-chip.is-warn"),
+        ).not.toBeNull(),
+      );
+      await houseCard.updateComplete;
+      const houseHaCard = houseCard.shadowRoot?.querySelector<HTMLElement>("ha-card");
+      expect((houseHaCard?.scrollWidth ?? 0) <= (houseHaCard?.clientWidth ?? 0) + 1).toBe(true);
+      const filterSoonBtn = houseCard.shadowRoot?.querySelector<HTMLButtonElement>(
+        ".mv-house-header-end button.mv-chip.is-warn",
+      );
+      expect(filterSoonBtn?.getBoundingClientRect().height ?? 0).toBeGreaterThanOrEqual(24);
+      houseWrap.remove();
+
+      // 3. Unit settings card with show_unit_badge=false and show_profile_badge=false
+      const usWrap = document.createElement("div");
+      usWrap.style.width = `${width - 16}px`;
+      const usCard = document.createElement(
+        "mv-browser-unit-settings-card",
+      ) as MeltemUnitSettingsCard;
+      usCard.setConfig({
+        unit: "slave_2",
+        show_header: true,
+        show_unit_badge: false,
+        show_profile_badge: false,
+      });
+      usCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          found: true,
+          language: "de",
+          server_now_utc: "2026-12-22T20:00:00Z",
+          entry_id: "e1",
+          unit_key: "slave_2",
+          device_id: "dev_2",
+          device_url: "/config/devices/device/dev_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          profile_label: "M-WRG-II (-FC)",
+          max_airflow: 100,
+          available: true,
+          operation_mode: "manual",
+          control_settings_available: true,
+          supports_humidity_control: true,
+          supports_co2_control: false,
+          humidity_extract_air: 52,
+          co2_extract_air: null,
+          humidity_settings: [
+            {
+              key: "humidity_starting_point",
+              entity_id: "number.living_h_start",
+              enabled: true,
+              value: 60,
+              min_value: 40,
+              max_value: 80,
+              step: 1,
+              unit: "%",
+              write_status: null,
+              write_status_detail: null,
+            },
+          ],
+          co2_settings: [],
+          external_input_enabled: false,
+          external_input_settings: [],
+          entities: {},
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      usWrap.appendChild(usCard);
+      document.body.appendChild(usWrap);
+      await vi.waitFor(() =>
+        expect(usCard.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull(),
+      );
+      await usCard.updateComplete;
+      expect(usCard.shadowRoot?.querySelector(".us-unit-name")).toBeNull();
+      const usHaCard = usCard.shadowRoot?.querySelector<HTMLElement>("ha-card");
+      expect((usHaCard?.scrollWidth ?? 0) <= (usHaCard?.clientWidth ?? 0) + 1).toBe(true);
+      usWrap.remove();
+    }
+  });
+
+  it("AP 6: multi-room meltem-climate-chart-card (compare, abs humidity toggle, thermal) & meltem-climate-matrix-card render cleanly across 360px, 680px & 1280px (Light/Dark/RTL)", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const t0 = nowMs - 4 * 3_600_000;
+    const t1 = nowMs - 2 * 3_600_000;
+    const t2 = nowMs - 1_800_000;
+
+    const multiRoomMeta: ClimateHistoryMetaPayload = {
+      found: true,
+      language: "de",
+      server_now_utc: "2026-12-22T20:00:00Z",
+      entry_id: "e1",
+      scope: "house",
+      unit_key: null,
+      name: "Gesamte Lüftung",
+      profile: "",
+      profile_label: "",
+      available: true,
+      operation_mode: null,
+      supports_humidity: true,
+      supports_co2: true,
+      supports_voc: true,
+      supports_hrv: true,
+      humidity_starting_point: null,
+      co2_starting_point: null,
+      entities: {
+        supply_air_flow: "sensor.gw_supply",
+        extract_air_flow: "sensor.gw_extract",
+        heat_recovery_power: "sensor.gw_hrv_power",
+        heat_loss_power: "sensor.gw_loss_power",
+      },
+      live: {
+        supply_air_flow: 155,
+        extract_air_flow: 155,
+        heat_recovery_power: 610,
+        heat_loss_power: 82,
+      },
+      available_units: [
+        {
+          key: "slave_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          profile_label: "M-WRG-II (-FC)",
+          supports_humidity: true,
+          supports_co2: true,
+          supports_voc: false,
+          supports_hrv: true,
+          available: true,
+        },
+        {
+          key: "slave_3",
+          name: "Schlafzimmer",
+          profile: "ii_f",
+          profile_label: "M-WRG-II (-F)",
+          supports_humidity: true,
+          supports_co2: false,
+          supports_voc: false,
+          supports_hrv: true,
+          available: true,
+        },
+        {
+          key: "slave_4",
+          name: "Arbeitszimmer",
+          profile: "ii_fc_voc",
+          profile_label: "M-WRG-II (O/VOC-AUL)",
+          supports_humidity: true,
+          supports_co2: true,
+          supports_voc: true,
+          supports_hrv: true,
+          available: true,
+        },
+        {
+          key: "slave_5",
+          name: "Kinderzimmer",
+          profile: "ii_f",
+          profile_label: "M-WRG-II (-F)",
+          supports_humidity: true,
+          supports_co2: false,
+          supports_voc: false,
+          supports_hrv: true,
+          available: true,
+        },
+        {
+          key: "slave_6",
+          name: "Gästezimmer",
+          profile: "ii_f",
+          profile_label: "M-WRG-II (-F)",
+          supports_humidity: true,
+          supports_co2: false,
+          supports_voc: false,
+          supports_hrv: true,
+          available: true,
+        },
+      ],
+      compare_units: [
+        {
+          key: "slave_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.living_t",
+            humidity_extract_air: "sensor.living_rh",
+            absolute_humidity_extract_air: "sensor.living_ah",
+            co2_extract_air: "sensor.living_co2",
+            heat_recovery_efficiency: "sensor.living_hrv",
+          },
+          live: {
+            extract_air_temperature: 21.8,
+            humidity_extract_air: 54,
+            absolute_humidity_extract_air: 10.3,
+            co2_extract_air: 840,
+            heat_recovery_efficiency: 87.3,
+          },
+        },
+        {
+          key: "slave_3",
+          name: "Schlafzimmer",
+          profile: "ii_f",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.bed_t",
+            humidity_extract_air: "sensor.bed_rh",
+            absolute_humidity_extract_air: "sensor.bed_ah",
+            heat_recovery_efficiency: "sensor.bed_hrv",
+          },
+          live: {
+            extract_air_temperature: 19.2,
+            humidity_extract_air: 50,
+            absolute_humidity_extract_air: 8.3,
+            heat_recovery_efficiency: 85.1,
+          },
+        },
+        {
+          key: "slave_4",
+          name: "Arbeitszimmer",
+          profile: "ii_fc_voc",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.office_t",
+            humidity_extract_air: "sensor.office_rh",
+            absolute_humidity_extract_air: "sensor.office_ah",
+            co2_extract_air: "sensor.office_co2",
+            voc_supply_air: "sensor.office_voc",
+            heat_recovery_efficiency: "sensor.office_hrv",
+          },
+          live: {
+            extract_air_temperature: 22.9,
+            humidity_extract_air: 47,
+            absolute_humidity_extract_air: 9.6,
+            co2_extract_air: 1240,
+            voc_supply_air: 490,
+            heat_recovery_efficiency: 88.2,
+          },
+        },
+        {
+          key: "slave_5",
+          name: "Kinderzimmer",
+          profile: "ii_f",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.kids_t",
+            humidity_extract_air: "sensor.kids_rh",
+            absolute_humidity_extract_air: "sensor.kids_ah",
+            heat_recovery_efficiency: "sensor.kids_hrv",
+          },
+          live: {
+            extract_air_temperature: 20.6,
+            humidity_extract_air: 52,
+            absolute_humidity_extract_air: 9.2,
+            heat_recovery_efficiency: 86.0,
+          },
+        },
+        {
+          key: "slave_6",
+          name: "Gästezimmer",
+          profile: "ii_f",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.guest_t",
+            humidity_extract_air: "sensor.guest_rh",
+            absolute_humidity_extract_air: "sensor.guest_ah",
+            heat_recovery_efficiency: "sensor.guest_hrv",
+          },
+          live: {
+            extract_air_temperature: 18.7,
+            humidity_extract_air: 48,
+            absolute_humidity_extract_air: 7.7,
+            heat_recovery_efficiency: 84.5,
+          },
+        },
+      ],
+    };
+
+    const sampleMatrixPayload: ClimateMatrixPayload = {
+      found: true,
+      language: "de",
+      server_now_utc: "2026-12-22T20:00:00Z",
+      entry_id: "e1",
+      outdoor_air_temperature: 4.5,
+      outdoor_temperature_entity_id: "sensor.outdoor_t",
+      units: [
+        {
+          key: "slave_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          profile_label: "M-WRG-II (-FC)",
+          available: true,
+          operation_mode: "automatic",
+          intensive_active: false,
+          frost_protection_active: false,
+          supply_air_flow: 40,
+          extract_air_flow: 40,
+          extract_air_temperature: 21.8,
+          humidity_extract_air: 54,
+          absolute_humidity_extract_air: 10.3,
+          absolute_humidity_supply_air: 7.5,
+          dehumidification_possible: true,
+          co2_extract_air: 840,
+          voc_supply_air: null,
+          voc_extract_air: null,
+          heat_recovery_efficiency: 87.3,
+          heat_recovery_power_w: 204,
+          navigation_path: "room-slave-2",
+          entities: {
+            supply_air_flow: "sensor.living_flow",
+            extract_air_temperature: "sensor.living_t",
+            humidity_extract_air: "sensor.living_rh",
+            co2_extract_air: "sensor.living_co2",
+            heat_recovery_efficiency: "sensor.living_hrv",
+          },
+        },
+        {
+          key: "slave_4",
+          name: "Arbeitszimmer",
+          profile: "ii_fc_voc",
+          profile_label: "M-WRG-II (O/VOC-AUL)",
+          available: true,
+          operation_mode: "co2_control",
+          intensive_active: true,
+          frost_protection_active: false,
+          supply_air_flow: 60,
+          extract_air_flow: 40,
+          extract_air_temperature: 22.9,
+          humidity_extract_air: 67,
+          absolute_humidity_extract_air: 13.4,
+          absolute_humidity_supply_air: 13.8,
+          dehumidification_possible: false,
+          co2_extract_air: 1290,
+          voc_supply_air: 560,
+          voc_extract_air: null,
+          heat_recovery_efficiency: 88.1,
+          heat_recovery_power_w: null,
+          navigation_path: "room-slave-4",
+          entities: {
+            supply_air_flow: "sensor.office_flow",
+            extract_air_temperature: "sensor.office_t",
+            humidity_extract_air: "sensor.office_rh",
+            co2_extract_air: "sensor.office_co2",
+            voc_supply_air: "sensor.office_voc",
+            heat_recovery_efficiency: "sensor.office_hrv",
+          },
+        },
+        {
+          key: "slave_3",
+          name: "Schlafzimmer",
+          profile: "ii_f",
+          profile_label: "M-WRG-II (-F)",
+          available: true,
+          operation_mode: "humidity_control",
+          intensive_active: false,
+          frost_protection_active: true,
+          supply_air_flow: 25,
+          extract_air_flow: 35,
+          extract_air_temperature: 19.2,
+          humidity_extract_air: 50,
+          absolute_humidity_extract_air: 8.3,
+          absolute_humidity_supply_air: 6.9,
+          dehumidification_possible: true,
+          co2_extract_air: null,
+          voc_supply_air: null,
+          voc_extract_air: null,
+          heat_recovery_efficiency: 85.1,
+          heat_recovery_power_w: null,
+          navigation_path: "room-slave-3",
+          entities: {
+            supply_air_flow: "sensor.bed_flow",
+            extract_air_temperature: "sensor.bed_t",
+            humidity_extract_air: "sensor.bed_rh",
+            heat_recovery_efficiency: "sensor.bed_hrv",
+          },
+        },
+        {
+          key: "slave_6",
+          name: "Badezimmer",
+          profile: "s_plain",
+          profile_label: "M-WRG-S",
+          available: false,
+          operation_mode: null,
+          intensive_active: null,
+          frost_protection_active: null,
+          supply_air_flow: null,
+          extract_air_flow: null,
+          extract_air_temperature: null,
+          humidity_extract_air: null,
+          absolute_humidity_extract_air: null,
+          absolute_humidity_supply_air: null,
+          dehumidification_possible: null,
+          co2_extract_air: null,
+          voc_supply_air: null,
+          voc_extract_air: null,
+          heat_recovery_efficiency: null,
+          heat_recovery_power_w: null,
+          navigation_path: "room-slave-6",
+          entities: { connectivity: "binary_sensor.bath_conn" },
+        },
+      ],
+    };
+
+    for (const [width, dark, rtl] of [
+      [360, false, false],
+      [360, true, false],
+      [360, false, true],
+      [680, false, false],
+      [1280, false, false],
+      [1280, true, false],
+      [1280, false, true],
+    ] as const) {
+      await page.viewport(width, 960);
+      applyTheme(dark);
+
+      // 1. Multi-room Climate Chart Card (7 tabs: airflow + temp + co2 + voc + humidity + hrv + thermal)
+      const chartWrap = document.createElement("div");
+      chartWrap.style.width = `${width - 16}px`;
+      chartWrap.style.margin = "8px";
+      if (rtl) chartWrap.dir = "rtl";
+      const chartCard = document.createElement(
+        "mv-browser-climate-chart-card",
+      ) as MeltemClimateChartCard;
+      chartCard.setConfig({
+        scope: "house",
+        default_metric: "temp",
+        show_unit_selector: true,
+        show_header: true,
+      });
+      chartCard.hass = {
+        language: "de",
+        callWS: vi.fn(async (msg: Record<string, unknown>) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return multiRoomMeta;
+          if (msg.type === "history/history_during_period") {
+            const res: Record<string, unknown[]> = {};
+            const ids = (msg.entity_ids as string[]) ?? [];
+            ids.forEach((id, idx) => {
+              const base = id.endsWith("_t")
+                ? 18.5 + idx * 1.1
+                : id.endsWith("_ah")
+                  ? 7.5 + idx * 0.7
+                  : id.includes("power")
+                    ? 400 - idx * 250
+                    : 50 + idx * 3;
+              res[id] = [
+                { s: String(base - 0.5), lu: t0 / 1000 },
+                { s: String(base), lu: t1 / 1000 },
+                { s: String(base + 0.3), lu: t2 / 1000 },
+              ];
+            });
+            return res;
+          }
+          return {};
+        }) as unknown as HomeAssistant["callWS"],
+      };
+      chartWrap.appendChild(chartCard);
+      document.body.appendChild(chartWrap);
+      await vi.waitFor(() => {
+        expect(chartCard.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(5);
+      });
+      await chartCard.updateComplete;
+      const chartHa = chartCard.shadowRoot!.querySelector<HTMLElement>("ha-card")!;
+      expect(chartHa.scrollWidth).toBeLessThanOrEqual(chartHa.clientWidth + 1);
+      expect(chartCard.shadowRoot?.querySelector(".mc-tabs")?.getAttribute("data-count")).toBe("7");
+
+      // Switch to Humidity and toggle g/m³
+      chartCard.shadowRoot?.getElementById("mc-tab-humidity")?.click();
+      await vi.waitFor(() => {
+        expect(chartCard.shadowRoot?.querySelector(".mc-hum-mode")).not.toBeNull();
+      });
+      const humBtns = Array.from(
+        chartCard.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mc-hum-mode .mv-seg-btn") ?? [],
+      );
+      humBtns[1].click();
+      await vi.waitFor(() => {
+        expect(chartCard.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("g/m³");
+      });
+      expect(chartHa.scrollWidth).toBeLessThanOrEqual(chartHa.clientWidth + 1);
+
+      // Switch to opt-in Thermal tab (W)
+      chartCard.shadowRoot?.getElementById("mc-tab-thermal")?.click();
+      await vi.waitFor(() => {
+        expect(chartCard.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("W");
+      });
+      expect(chartHa.scrollWidth).toBeLessThanOrEqual(chartHa.clientWidth + 1);
+      chartWrap.remove();
+
+      // 2. Climate Matrix Card (360px 2-line mobile, 680px & 1280px aligned table)
+      const matWrap = document.createElement("div");
+      matWrap.style.width = `${width - 16}px`;
+      matWrap.style.margin = "8px";
+      if (rtl) matWrap.dir = "rtl";
+      const matCard = document.createElement(
+        "mv-browser-climate-matrix-card",
+      ) as MeltemClimateMatrixCard;
+      matCard.setConfig({ show_header: true, room_navigation_enabled: true });
+      matCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleMatrixPayload) as unknown as HomeAssistant["callWS"],
+      };
+      matWrap.appendChild(matCard);
+      document.body.appendChild(matWrap);
+      await vi.waitFor(() => {
+        expect(matCard.shadowRoot?.querySelectorAll(".cm-row").length).toBe(4);
+      });
+      await matCard.updateComplete;
+
+      const matHa = matCard.shadowRoot!.querySelector<HTMLElement>("ha-card")!;
+      expect(matHa.scrollWidth).toBeLessThanOrEqual(matHa.clientWidth + 1);
+
+      // Desktop/tablet (>= 680px) shows aligned header; mobile (360px) hides desktop header
+      const headStyle = getComputedStyle(matCard.shadowRoot!.querySelector(".cm-head")!);
+      if (width >= 680) {
+        expect(headStyle.display).toBe("grid");
+      } else {
+        expect(headStyle.display).toBe("none");
+      }
+
+      // WCAG 2.5.8 >= 24px target floor on all interactive buttons & links
+      for (const btn of Array.from(
+        matCard.shadowRoot?.querySelectorAll<HTMLElement>("a.cm-room-link, button.cm-val-btn") ??
+          [],
+      )) {
+        expect(btn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      }
+
+      // RTL mirroring: on desktop RTL, room column sits on the right of airflow column
+      if (rtl && width >= 680) {
+        const firstRow = matCard.shadowRoot!.querySelector(".cm-row")!;
+        const roomRect = firstRow.querySelector(".cm-room-cell")!.getBoundingClientRect();
+        const flowRect = firstRow.querySelector(".cm-cell-airflow")!.getBoundingClientRect();
+        expect(roomRect.left).toBeGreaterThan(flowRect.right - 2);
+      }
+
+      matWrap.remove();
+    }
+  });
+
+  it("Fix-Paket C: enforces M11 matrix zero-overflow across 360–1280px, M14 WCAG 2.1 AA contrasts (Light & Dark), M15 single 3px stripe & RTL arrow flip, and M16 layout geometry", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx2d = canvas.getContext("2d", { willReadFrequently: true })!;
+    const parseRgba = (cssColor: string): [number, number, number, number] => {
+      ctx2d.clearRect(0, 0, 1, 1);
+      ctx2d.fillStyle = "rgba(0,0,0,0)";
+      ctx2d.fillStyle = cssColor;
+      ctx2d.fillRect(0, 0, 1, 1);
+      const d = ctx2d.getImageData(0, 0, 1, 1).data;
+      return [d[0], d[1], d[2], d[3] / 255];
+    };
+    const compositeOver = (
+      fg: [number, number, number, number],
+      bg: [number, number, number],
+    ): [number, number, number] => {
+      const a = fg[3];
+      return [
+        Math.round(fg[0] * a + bg[0] * (1 - a)),
+        Math.round(fg[1] * a + bg[1] * (1 - a)),
+        Math.round(fg[2] * a + bg[2] * (1 - a)),
+      ];
+    };
+    const relLum = ([r, g, b]: [number, number, number]): number => {
+      const lin = [r, g, b].map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    };
+    const contrastRatio = (a: [number, number, number], b: [number, number, number]): number => {
+      const l1 = relLum(a);
+      const l2 = relLum(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const applyHaTheme = (dark: boolean): [number, number, number] => {
+      const root = document.documentElement;
+      if (dark) {
+        root.style.setProperty("--ha-card-background", "#1c1c1c");
+        root.style.setProperty("--card-background-color", "#1c1c1c");
+        root.style.setProperty("--primary-text-color", "#e1e1e1");
+        root.style.setProperty("--secondary-text-color", "#9b9b9b");
+        root.style.setProperty("--divider-color", "rgba(225,225,225,0.14)");
+        root.style.setProperty("--secondary-background-color", "#282828");
+        root.style.setProperty("--primary-color", "#03a9f4");
+        root.style.setProperty("--info-color", "#039be5");
+        root.style.setProperty("--warning-color", "#ffa600");
+        root.style.setProperty("--error-color", "#db4437");
+        root.style.setProperty("--success-color", "#43a047");
+        return [28, 28, 28];
+      }
+      root.style.setProperty("--ha-card-background", "#ffffff");
+      root.style.setProperty("--card-background-color", "#ffffff");
+      root.style.setProperty("--primary-text-color", "#212121");
+      root.style.setProperty("--secondary-text-color", "#727272");
+      root.style.setProperty("--divider-color", "rgba(0,0,0,0.12)");
+      root.style.setProperty("--secondary-background-color", "#f0f0f0");
+      root.style.setProperty("--primary-color", "#03a9f4");
+      root.style.setProperty("--info-color", "#039be5");
+      root.style.setProperty("--warning-color", "#ffa600");
+      root.style.setProperty("--error-color", "#db4437");
+      root.style.setProperty("--success-color", "#43a047");
+      return [255, 255, 255];
+    };
+
+    try {
+      // 1. M11: Climate matrix zero overflow across 360..1280px (incl. 560–655px edge widths) for 8-col and 7-col payloads.
+      applyHaTheme(false);
+      const matrix8Col: ClimateMatrixPayload = {
+        found: true,
+        language: "de",
+        server_now_utc: "2026-12-22T20:00:00Z",
+        entry_id: "e1",
+        outdoor_air_temperature: 4.5,
+        outdoor_temperature_entity_id: "sensor.outdoor_t",
+        units: [
+          {
+            key: "slave_2",
+            name: "Wohnzimmer",
+            profile: "ii_fc_voc",
+            profile_label: "M-WRG-II (O/VOC-AUL)",
+            available: true,
+            operation_mode: "co2_control",
+            intensive_active: true,
+            frost_protection_active: false,
+            supply_air_flow: 60,
+            extract_air_flow: 40,
+            extract_air_temperature: 22.9,
+            humidity_extract_air: 67,
+            absolute_humidity_extract_air: 13.4,
+            absolute_humidity_supply_air: 10.2,
+            dehumidification_possible: true,
+            co2_extract_air: 1290,
+            voc_supply_air: 560,
+            voc_extract_air: null,
+            heat_recovery_efficiency: 88.1,
+            heat_recovery_power_w: 204,
+            navigation_path: "room-slave-2",
+            entities: {
+              supply_air_flow: "sensor.living_flow",
+              extract_air_temperature: "sensor.living_t",
+              humidity_extract_air: "sensor.living_rh",
+              co2_extract_air: "sensor.living_co2",
+              voc_supply_air: "sensor.living_voc",
+              heat_recovery_efficiency: "sensor.living_hrv",
+            },
+          },
+        ],
+      };
+      const matrix7Col: ClimateMatrixPayload = {
+        ...matrix8Col,
+        units: [
+          {
+            ...matrix8Col.units[0],
+            voc_supply_air: null,
+            entities: {
+              supply_air_flow: "sensor.living_flow",
+              extract_air_temperature: "sensor.living_t",
+              humidity_extract_air: "sensor.living_rh",
+              co2_extract_air: "sensor.living_co2",
+              heat_recovery_efficiency: "sensor.living_hrv",
+            },
+          },
+        ],
+      };
+
+      for (const [colsLabel, payload] of [
+        ["8col", matrix8Col],
+        ["7col", matrix7Col],
+      ] as const) {
+        for (const width of [360, 560, 580, 600, 615, 620, 650, 680, 768, 1280] as const) {
+          await page.viewport(width, 900);
+          const wrap = document.createElement("div");
+          wrap.style.width = `${width - 16}px`;
+          const card = document.createElement(
+            "mv-browser-climate-matrix-card",
+          ) as MeltemClimateMatrixCard;
+          card.setConfig({ show_header: true });
+          card.hass = {
+            language: "de",
+            callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
+          };
+          wrap.appendChild(card);
+          document.body.appendChild(wrap);
+          await vi.waitFor(() =>
+            expect(card.shadowRoot?.querySelector(".cm-table")).not.toBeNull(),
+          );
+          await card.updateComplete;
+
+          const haCard = card.shadowRoot!.querySelector<HTMLElement>("ha-card")!;
+          const cmTable = card.shadowRoot!.querySelector<HTMLElement>(".cm-table")!;
+          const cmRow = card.shadowRoot!.querySelector<HTMLElement>(".cm-row")!;
+          expect(
+            haCard.scrollWidth,
+            `matrix ${colsLabel}@${width} ha-card overflow`,
+          ).toBeLessThanOrEqual(haCard.clientWidth + 1);
+          expect(
+            cmTable.scrollWidth,
+            `matrix ${colsLabel}@${width} .cm-table overflow`,
+          ).toBeLessThanOrEqual(cmTable.clientWidth + 1);
+          expect(
+            cmRow.scrollWidth,
+            `matrix ${colsLabel}@${width} .cm-row overflow`,
+          ).toBeLessThanOrEqual(cmRow.clientWidth + 1);
+          wrap.remove();
+        }
+      }
+
+      // 2. M14 (WCAG 2.1 AA contrasts in Light & Dark) + M15 (single 3px stripe & RTL arrow flip).
+      await page.viewport(1280, 960);
+      for (const dark of [false, true] as const) {
+        const cardBg = applyHaTheme(dark);
+        const mode = dark ? "Dark" : "Light";
+
+        // 2a. Cross-vent card: primary CTA, switch ON track, tinted secondary text, single 3px stripe.
+        const cvWrap = document.createElement("div");
+        cvWrap.style.width = "1080px";
+        const cvCard = document.createElement(
+          "mv-browser-cross-vent-card",
+        ) as MeltemCrossVentilationCard;
+        cvCard.setConfig({ show_header: true });
+        cvCard.hass = {
+          language: "en",
+          callWS: vi.fn(async () => ({
+            ...SAMPLE_CROSS_VENT,
+            outdoor_air_temperature: 17.0,
+            active_cross_ventilation: {
+              active: true,
+              supply_units: ["Wohnzimmer"],
+              extract_units: ["Bad"],
+              supply_flow: 40,
+              extract_flow: 40,
+            },
+            units: SAMPLE_CROSS_VENT.units.map((u, idx) => ({
+              ...u,
+              extract_air_temperature: idx === 0 ? 25.5 : 21.5,
+            })),
+          })) as unknown as HomeAssistant["callWS"],
+        };
+        cvWrap.appendChild(cvCard);
+        document.body.appendChild(cvWrap);
+        await vi.waitFor(() =>
+          expect(cvCard.shadowRoot?.querySelector(".mv-cv-banner")).not.toBeNull(),
+        );
+        await cvCard.updateComplete;
+
+        // Single 3px accent stripe on active banner inside tone-blue card.
+        const cvBanner = cvCard.shadowRoot!.querySelector<HTMLElement>(".mv-cv-banner")!;
+        expect(getComputedStyle(cvBanner).borderInlineStartWidth).toBe("1px");
+
+        // Primary CTA button contrast (>= 4.5:1 text/bg, >= 3.0:1 bg/card).
+        const primaryBtn = cvCard.shadowRoot!.querySelector<HTMLElement>(".mv-btn-primary")!;
+        const pBg = compositeOver(parseRgba(getComputedStyle(primaryBtn).backgroundColor), cardBg);
+        const pFg = compositeOver(parseRgba(getComputedStyle(primaryBtn).color), pBg);
+        expect(contrastRatio(pFg, pBg), `${mode} .mv-btn-primary text`).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(pBg, cardBg),
+          `${mode} .mv-btn-primary vs card`,
+        ).toBeGreaterThanOrEqual(3.0);
+
+        // Switch ON track contrast (>= 3.0:1 vs button bg & vs white thumb).
+        const swBtn = cvCard.shadowRoot!.querySelector<HTMLElement>(
+          ".mv-cv-balance-btn.is-active",
+        )!;
+        const swTrack = swBtn.querySelector<HTMLElement>(".mv-cv-switch-track")!;
+        const swThumb = swBtn.querySelector<HTMLElement>(".mv-cv-switch-thumb")!;
+        const swBtnBg = compositeOver(parseRgba(getComputedStyle(swBtn).backgroundColor), cardBg);
+        const swTrackBg = compositeOver(
+          parseRgba(getComputedStyle(swTrack).backgroundColor),
+          swBtnBg,
+        );
+        const swThumbBg = compositeOver(
+          parseRgba(getComputedStyle(swThumb).backgroundColor),
+          swTrackBg,
+        );
+        expect(
+          contrastRatio(swTrackBg, swBtnBg),
+          `${mode} switch ON track vs btn`,
+        ).toBeGreaterThanOrEqual(3.0);
+        expect(
+          contrastRatio(swThumbBg, swTrackBg),
+          `${mode} switch ON thumb vs track`,
+        ).toBeGreaterThanOrEqual(3.0);
+
+        // Tinted suggestion detail text >= 4.5:1.
+        const sugBtn = cvCard.shadowRoot?.querySelector<HTMLElement>(".mv-cv-suggestion-btn");
+        const sugDetail = sugBtn?.querySelector<HTMLElement>(".mv-cv-suggestion-detail");
+        if (sugBtn && sugDetail) {
+          const sugBg = compositeOver(parseRgba(getComputedStyle(sugBtn).backgroundColor), cardBg);
+          const sugFg = compositeOver(parseRgba(getComputedStyle(sugDetail).color), sugBg);
+          expect(
+            contrastRatio(sugFg, sugBg),
+            `${mode} .mv-cv-suggestion-detail`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+
+        // M16: Desktop 2-col footer stacks cleanly with start-edge alignment (no diagonal Z-break).
+        const startRect = cvCard
+          .shadowRoot!.querySelector<HTMLElement>(".mv-cv-start-btn")!
+          .getBoundingClientRect();
+        const returnsRect = cvCard
+          .shadowRoot!.querySelector<HTMLElement>(".mv-cv-footer-returns")!
+          .getBoundingClientRect();
+        expect(Math.abs(startRect.left - returnsRect.left)).toBeLessThanOrEqual(2);
+        cvWrap.remove();
+
+        // 2b. Filter maintenance bars: .soon and .ok >= 3.0:1 against .fm-bar-track.
+        const fmWrap = document.createElement("div");
+        fmWrap.style.width = "480px";
+        const fmCard = document.createElement(
+          "mv-browser-filter-maintenance-card",
+        ) as MeltemFilterMaintenanceCard;
+        fmCard.setConfig({ show_header: true });
+        fmCard.hass = {
+          language: "en",
+          callWS: vi.fn(async () => ({
+            found: true,
+            language: "en",
+            server_now_utc: "2026-12-22T20:00:00Z",
+            entry_id: "e1",
+            filters: [
+              {
+                key: "slave_2",
+                name: "Living",
+                profile: "ii_fc",
+                profile_label: "M-WRG-II (-FC)",
+                available: true,
+                days_until_filter_change: 18,
+                filter_change_due: false,
+                operating_hours: 1200,
+                fan_motor_hours: 1100,
+                navigation_path: "room-slave-2",
+                filter_entity_id: "binary_sensor.f1",
+                days_entity_id: "sensor.d1",
+                operating_hours_entity_id: "sensor.h1",
+                fan_motor_hours_entity_id: null,
+              },
+              {
+                key: "slave_3",
+                name: "Bedroom",
+                profile: "ii_f",
+                profile_label: "M-WRG-II (-F)",
+                available: true,
+                days_until_filter_change: 140,
+                filter_change_due: false,
+                operating_hours: null,
+                fan_motor_hours: null,
+                navigation_path: "room-slave-3",
+                filter_entity_id: "binary_sensor.f2",
+                days_entity_id: "sensor.d2",
+                operating_hours_entity_id: null,
+                fan_motor_hours_entity_id: null,
+              },
+            ],
+          })) as unknown as HomeAssistant["callWS"],
+        };
+        fmWrap.appendChild(fmCard);
+        document.body.appendChild(fmWrap);
+        await vi.waitFor(() =>
+          expect(fmCard.shadowRoot?.querySelector(".fm-bar-fill.soon")).not.toBeNull(),
+        );
+        await fmCard.updateComplete;
+        const track = fmCard.shadowRoot!.querySelector<HTMLElement>(".fm-bar-track")!;
+        const trackBg = compositeOver(parseRgba(getComputedStyle(track).backgroundColor), cardBg);
+        const soonFill = fmCard.shadowRoot!.querySelector<HTMLElement>(".fm-bar-fill.soon")!;
+        const okFill = fmCard.shadowRoot!.querySelector<HTMLElement>(".fm-bar-fill.ok")!;
+        const soonRgb = compositeOver(
+          parseRgba(getComputedStyle(soonFill).backgroundColor),
+          trackBg,
+        );
+        const okRgb = compositeOver(parseRgba(getComputedStyle(okFill).backgroundColor), trackBg);
+        expect(contrastRatio(soonRgb, trackBg), `${mode} .fm-bar-fill.soon`).toBeGreaterThanOrEqual(
+          3.0,
+        );
+        expect(contrastRatio(okRgb, trackBg), `${mode} .fm-bar-fill.ok`).toBeGreaterThanOrEqual(
+          3.0,
+        );
+        fmWrap.remove();
+
+        // 2c. System health: warn KPI tile text/dot, stale dot, single 3px stripe, RTL arrow flip.
+        const shWrap = document.createElement("div");
+        shWrap.style.width = "900px";
+        if (dark) shWrap.dir = "rtl";
+        const shCard = document.createElement(
+          "mv-browser-system-health-card",
+        ) as MeltemSystemHealthCard;
+        shCard.setConfig({ show_header: true, room_navigation_enabled: true });
+        shCard.hass = {
+          language: "en",
+          callWS: vi.fn(async () => ({
+            found: true,
+            language: "en",
+            server_now_utc: "2026-12-22T20:00:00Z",
+            entry_id: "e1",
+            integration_url: "/config/integrations/integration/meltem_ventilation",
+            repairs_url: "/config/repairs",
+            gateway: {
+              connected: true,
+              connection_type: "serial",
+              device_id: "gw1",
+              device_url: "/config/devices/device/gw1",
+              configured_unit_count: 2,
+              available_unit_count: 1,
+              reported_device_count: 3,
+              mean_response_time_ms: 42,
+              request_success_rate: 92,
+              last_answer_iso: "2026-12-22T19:59:50Z",
+              uptime_days: 5,
+              rf_load_current_hour: null,
+              rf_messages_current_hour: null,
+              backoff_seconds: null,
+              consecutive_timeouts: 0,
+              last_job_error: "Timeout on slave 3",
+              entities: {},
+            },
+            units: [
+              {
+                key: "slave_2",
+                slave: 2,
+                name: "Living",
+                profile: "ii_fc",
+                profile_label: "M-WRG-II (-FC)",
+                available: true,
+                connectivity: true,
+                data_health_stale: true,
+                error_status: false,
+                device_fault: false,
+                value_error_status: false,
+                rf_comm_status: false,
+                rf_signal_strength: null,
+                rf_last_seen_age_seconds: null,
+                last_successful_update: "2026-12-22T19:59:00Z",
+                last_room_error: null,
+                read_groups: [],
+                recent_writes: [],
+                navigation_path: "room-slave-2",
+                device_url: "/config/devices/device/dev2",
+                entities: {},
+              },
+            ],
+            cumulative: {
+              any_enabled: false,
+              period_started_at: null,
+              modbus_attempts_total: null,
+              modbus_failures_total: null,
+              link_recycles_total: null,
+              failed_read_groups_total: null,
+              write_issues_total: null,
+              reset_button_entity_id: null,
+              entities: {},
+            },
+          })) as unknown as HomeAssistant["callWS"],
+        };
+        shWrap.appendChild(shCard);
+        document.body.appendChild(shWrap);
+        await vi.waitFor(() =>
+          expect(shCard.shadowRoot?.querySelector(".mv-kpi-tile.is-warn")).not.toBeNull(),
+        );
+        shCard.shadowRoot?.querySelector<HTMLButtonElement>(".sh-unit-summary")?.click();
+        await shCard.updateComplete;
+
+        const warnTile = shCard.shadowRoot!.querySelector<HTMLElement>(".mv-kpi-tile.is-warn")!;
+        expect(getComputedStyle(warnTile).borderInlineStartWidth).toBe("1px");
+        const calloutRow = shCard.shadowRoot!.querySelector<HTMLElement>(
+          ".mv-alert-row.sh-callout",
+        )!;
+        expect(getComputedStyle(calloutRow).borderInlineStartWidth).toBe("1px");
+
+        const warnTileBg = compositeOver(
+          parseRgba(getComputedStyle(warnTile).backgroundColor),
+          cardBg,
+        );
+        const warnSub = warnTile.querySelector<HTMLElement>(".sh-kpi-sub")!;
+        const warnSubFg = compositeOver(parseRgba(getComputedStyle(warnSub).color), warnTileBg);
+        expect(
+          contrastRatio(warnSubFg, warnTileBg),
+          `${mode} .mv-kpi-tile.is-warn .sh-kpi-sub`,
+        ).toBeGreaterThanOrEqual(4.5);
+
+        const warnDot = warnTile.querySelector<HTMLElement>(".sh-kpi-dot.warn")!;
+        const warnDotRgb = compositeOver(
+          parseRgba(getComputedStyle(warnDot).backgroundColor),
+          warnTileBg,
+        );
+        expect(
+          contrastRatio(warnDotRgb, warnTileBg),
+          `${mode} .sh-kpi-dot.warn`,
+        ).toBeGreaterThanOrEqual(3.0);
+
+        const staleDot = shCard.shadowRoot!.querySelector<HTMLElement>(".sh-dot.stale")!;
+        const staleDotRgb = compositeOver(
+          parseRgba(getComputedStyle(staleDot).backgroundColor),
+          cardBg,
+        );
+        expect(contrastRatio(staleDotRgb, cardBg), `${mode} .sh-dot.stale`).toBeGreaterThanOrEqual(
+          3.0,
+        );
+
+        // M15 RTL arrow mirroring check (dark pass uses dir="rtl").
+        if (dark) {
+          const arrowIcon = shCard.shadowRoot!.querySelector<HTMLElement>(
+            '.sh-detail-actions ha-icon[icon="mdi:arrow-right"]',
+          )!;
+          expect(getComputedStyle(arrowIcon).transform).toContain("-1");
+        }
+        shWrap.remove();
+
+        // 2d. Climate chart multi-room palette: all 8 room colors + threshold >= 3.0:1 vs plot bg, room-6 != room-1.
+        const ccWrap = document.createElement("div");
+        ccWrap.style.width = "760px";
+        const ccCard = document.createElement(
+          "mv-browser-climate-chart-card",
+        ) as MeltemClimateChartCard;
+        ccCard.setConfig({ scope: "room", unit: "slave_2", default_metric: "temp" });
+        ccCard.hass = {
+          language: "en",
+          callWS: vi.fn(async (msg: Record<string, unknown>) =>
+            msg.type === "meltem_ventilation/climate_history_meta"
+              ? {
+                  found: true,
+                  language: "en",
+                  server_now_utc: "2026-12-22T20:00:00Z",
+                  entry_id: "e1",
+                  scope: "room",
+                  unit_key: "slave_2",
+                  name: "Living",
+                  profile: "ii_fc",
+                  profile_label: "M-WRG-II (-FC)",
+                  available: true,
+                  operation_mode: "automatic",
+                  supports_humidity: true,
+                  supports_co2: true,
+                  supports_voc: false,
+                  supports_hrv: true,
+                  humidity_starting_point: 55,
+                  co2_starting_point: 900,
+                  live: { extract_air_temperature: 21.8 },
+                  available_units: [],
+                  entities: { extract_air_temperature: "sensor.living_t" },
+                  compare_units: [],
+                }
+              : {},
+          ) as unknown as HomeAssistant["callWS"],
+        };
+        ccWrap.appendChild(ccCard);
+        document.body.appendChild(ccWrap);
+        await vi.waitFor(() => expect(ccCard.shadowRoot?.querySelector("ha-card")).not.toBeNull());
+        await ccCard.updateComplete;
+        const ccStyle = getComputedStyle(ccCard);
+        const probeBg = compositeOver(
+          parseRgba(ccStyle.getPropertyValue("--mv-surface-subtle").trim()),
+          cardBg,
+        );
+        const roomColors: string[] = [];
+        for (let i = 0; i < 8; i += 1) {
+          const val = ccStyle.getPropertyValue(`--mc-room-${i}`).trim();
+          roomColors.push(val);
+          const rgb = compositeOver(parseRgba(val), probeBg);
+          expect(contrastRatio(rgb, probeBg), `${mode} --mc-room-${i}`).toBeGreaterThanOrEqual(3.0);
+        }
+        expect(roomColors[6]).not.toBe(roomColors[1]);
+        const threshRgb = compositeOver(
+          parseRgba(ccStyle.getPropertyValue("--mc-color-threshold").trim()),
+          probeBg,
+        );
+        expect(
+          contrastRatio(threshRgb, probeBg),
+          `${mode} --mc-color-threshold`,
+        ).toBeGreaterThanOrEqual(3.0);
+        ccWrap.remove();
+      }
+
+      // 3. M16 & Minor #14 mobile/tablet geometry checks (360px & 768px).
+      applyHaTheme(false);
+      await page.viewport(360, 960);
+
+      // 3a. Odd chart tabs (7 tabs) at 360px: last tab spans full grid width (no orphan hole).
+      const oddChartWrap = document.createElement("div");
+      oddChartWrap.style.width = "344px";
+      const oddChartCard = document.createElement(
+        "mv-browser-climate-chart-card",
+      ) as MeltemClimateChartCard;
+      oddChartCard.setConfig({ scope: "house", default_metric: "temp" });
+      oddChartCard.hass = {
+        language: "de",
+        callWS: vi.fn(async (msg: Record<string, unknown>) =>
+          msg.type === "meltem_ventilation/climate_history_meta"
+            ? {
+                found: true,
+                language: "de",
+                server_now_utc: "2026-12-22T20:00:00Z",
+                entry_id: "e1",
+                scope: "house",
+                unit_key: null,
+                name: "Haus",
+                profile: "",
+                profile_label: "",
+                available: true,
+                operation_mode: null,
+                supports_humidity: true,
+                supports_co2: true,
+                supports_voc: true,
+                supports_hrv: true,
+                humidity_starting_point: null,
+                co2_starting_point: null,
+                entities: {
+                  supply_air_flow: "sensor.gw_s",
+                  extract_air_flow: "sensor.gw_e",
+                  heat_recovery_power: "sensor.gw_p",
+                },
+                live: { supply_air_flow: 120, extract_air_flow: 120, heat_recovery_power: 420 },
+                available_units: [],
+                compare_units: [
+                  {
+                    key: "slave_2",
+                    name: "Wohnzimmer",
+                    profile: "ii_fc_voc",
+                    available: true,
+                    entities: {
+                      extract_air_temperature: "sensor.t",
+                      humidity_extract_air: "sensor.h",
+                      co2_extract_air: "sensor.c",
+                      voc_supply_air: "sensor.v",
+                      heat_recovery_efficiency: "sensor.r",
+                    },
+                    live: {
+                      extract_air_temperature: 21.5,
+                      humidity_extract_air: 50,
+                      co2_extract_air: 700,
+                      voc_supply_air: 300,
+                      heat_recovery_efficiency: 86,
+                    },
+                  },
+                ],
+              }
+            : {},
+        ) as unknown as HomeAssistant["callWS"],
+      };
+      oddChartWrap.appendChild(oddChartCard);
+      document.body.appendChild(oddChartWrap);
+      await vi.waitFor(() =>
+        expect(oddChartCard.shadowRoot?.querySelectorAll(".mc-tab").length).toBe(7),
+      );
+      await oddChartCard.updateComplete;
+      const tabs = Array.from(oddChartCard.shadowRoot!.querySelectorAll<HTMLElement>(".mc-tab"));
+      expect(tabs[6].getBoundingClientRect().width).toBeGreaterThan(
+        tabs[0].getBoundingClientRect().width * 1.8,
+      );
+      oddChartWrap.remove();
+
+      // 3b. Cross-vent preview arrow stays coupled on the same line as the first extract pill at 360px.
+      const cvMobWrap = document.createElement("div");
+      cvMobWrap.style.width = "344px";
+      const cvMobCard = document.createElement(
+        "mv-browser-cross-vent-card",
+      ) as MeltemCrossVentilationCard;
+      cvMobCard.setConfig({ show_header: true });
+      cvMobCard.hass = {
+        language: "en",
+        callWS: vi.fn(async () => SAMPLE_CROSS_VENT) as unknown as HomeAssistant["callWS"],
+      };
+      cvMobWrap.appendChild(cvMobCard);
+      document.body.appendChild(cvMobWrap);
+      await vi.waitFor(() =>
+        expect(cvMobCard.shadowRoot?.querySelector(".mv-cv-preview-arrow")).not.toBeNull(),
+      );
+      await cvMobCard.updateComplete;
+      const arrowRect = cvMobCard
+        .shadowRoot!.querySelector<HTMLElement>(".mv-cv-preview-arrow")!
+        .getBoundingClientRect();
+      const firstExtractRect = cvMobCard
+        .shadowRoot!.querySelector<HTMLElement>(".mv-cv-flow-pill.is-extract")!
+        .getBoundingClientRect();
+      expect(Math.abs(arrowRect.top - firstExtractRect.top)).toBeLessThan(16);
+      cvMobWrap.remove();
+
+      // 3c. Room card wrapped .mv-hero-actions stays right-aligned at 360px + single 3px stripe on alert row.
+      const roomMobWrap = document.createElement("div");
+      roomMobWrap.style.width = "344px";
+      const roomMobCard = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+      roomMobCard.setConfig({ unit: "slave_2", layout: "full", show_header: true });
+      roomMobCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          ...SAMPLE_ROOM,
+          airflow_linked: false,
+          supply_level: 70,
+          extract_level: 30,
+          supply_measured: 70,
+          extract_measured: 30,
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      roomMobWrap.appendChild(roomMobCard);
+      document.body.appendChild(roomMobWrap);
+      await vi.waitFor(() =>
+        expect(roomMobCard.shadowRoot?.querySelector(".mv-hero-actions")).not.toBeNull(),
+      );
+      await roomMobCard.updateComplete;
+      const heroRowRect = roomMobCard
+        .shadowRoot!.querySelector<HTMLElement>(".mv-hero-row")!
+        .getBoundingClientRect();
+      const heroActRect = roomMobCard
+        .shadowRoot!.querySelector<HTMLElement>(".mv-hero-actions")!
+        .getBoundingClientRect();
+      expect(Math.abs(heroActRect.right - heroRowRect.right)).toBeLessThanOrEqual(2);
+      const roomAlertRow = roomMobCard.shadowRoot!.querySelector<HTMLElement>(".mv-alert-row")!;
+      expect(getComputedStyle(roomAlertRow).borderInlineStartWidth).toBe("1px");
+      roomMobWrap.remove();
+    } finally {
+      applyTheme(false);
     }
   });
 });

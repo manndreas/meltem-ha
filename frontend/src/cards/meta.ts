@@ -2,8 +2,7 @@
  * Lit-free static metadata for Meltem Modbus Lovelace cards.
  *
  * Single source of truth shared by the eager lazy shells (`lazy_wrappers.ts`)
- * and each card class's `getStubConfig()` / `getConfigForm()`. Cards are added
- * here as they ship in Phases 2–5.
+ * and each card class's `getStubConfig()` / `getConfigForm()`.
  */
 
 import { isGermanLang } from "../shared/format.ts";
@@ -37,6 +36,13 @@ function _localizedLabel(
   return table[name] ?? name;
 }
 
+const _UNIT_DEVICE_SELECTOR = {
+  device: {
+    filter: { integration: "meltem_ventilation" },
+    entity: { integration: "meltem_ventilation", domain: "fan" },
+  },
+};
+
 export interface CardMeta {
   tagName: string;
   card: CustomCardRegistration;
@@ -66,7 +72,7 @@ export const CARD_METAS: readonly CardMeta[] = [
     }),
     configForm: () => ({
       schema: [
-        { name: "unit", selector: { text: {} } },
+        { name: "unit", selector: _UNIT_DEVICE_SELECTOR },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         {
           name: "layout",
@@ -76,6 +82,7 @@ export const CARD_METAS: readonly CardMeta[] = [
               options: [
                 { value: "full", label: _isEditorGerman() ? "Vollständig" : "Full" },
                 { value: "compact", label: _isEditorGerman() ? "Kompakt" : "Compact" },
+                { value: "tile", label: _isEditorGerman() ? "Kachel" : "Tile" },
               ],
             },
           },
@@ -89,6 +96,12 @@ export const CARD_METAS: readonly CardMeta[] = [
               mode: "dropdown",
               options: [
                 { value: "all", label: _isEditorGerman() ? "Alle Werte" : "All KPIs" },
+                {
+                  value: "overview",
+                  label: _isEditorGerman()
+                    ? "Übersicht (Raum, Feuchte, CO₂/VOC)"
+                    : "Overview (Room, humidity, CO₂/VOC)",
+                },
                 {
                   value: "air_quality",
                   label: _isEditorGerman()
@@ -106,7 +119,7 @@ export const CARD_METAS: readonly CardMeta[] = [
         _localizedLabel(
           schema.name,
           {
-            unit: "Unit key or name (optional)",
+            unit: "Ventilation unit (optional)",
             entity: "Unit entity (optional)",
             layout: "Card layout",
             show_header: "Show card header",
@@ -115,7 +128,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             navigation_path: "Detail view path (optional)",
           },
           {
-            unit: "Geräteschlüssel oder Name (optional)",
+            unit: "Lüftungsgerät (optional)",
             entity: "Geräte-Entität (optional)",
             layout: "Karten-Layout",
             show_header: "Kartenkopf anzeigen",
@@ -226,7 +239,7 @@ export const CARD_METAS: readonly CardMeta[] = [
     }),
     configForm: () => ({
       schema: [
-        { name: "unit", selector: { text: {} } },
+        { name: "unit", selector: _UNIT_DEVICE_SELECTOR },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         { name: "show_header", selector: { boolean: {} } },
         { name: "show_unit_badge", selector: { boolean: {} } },
@@ -237,7 +250,7 @@ export const CARD_METAS: readonly CardMeta[] = [
         _localizedLabel(
           schema.name,
           {
-            unit: "Unit key or name (optional)",
+            unit: "Ventilation unit (optional)",
             entity: "Unit entity (optional)",
             show_header: "Show card header",
             show_unit_badge: "Show unit badge",
@@ -245,7 +258,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             chart_sync_enabled: "Show shortcut to focus climate history chart",
           },
           {
-            unit: "Geräteschlüssel oder Name (optional)",
+            unit: "Lüftungsgerät (optional)",
             entity: "Geräte-Entität (optional)",
             show_header: "Kartenkopf anzeigen",
             show_unit_badge: "Geräte-Badge anzeigen",
@@ -263,7 +276,7 @@ export const CARD_METAS: readonly CardMeta[] = [
       type: "meltem-climate-chart-card",
       name: "Meltem Climate & Ventilation History",
       description:
-        "Interactive 6h, 24h, 7d, and 30d Recorder trend charts for airflow, HRV temperatures (with shaded ΔT gain/cooling), CO₂, VOC, humidity, and HRV efficiency with threshold lines, series toggles, and keyboard scrubbing.",
+        "Interactive 6h, 24h, 7d, and 30d Recorder trend charts for airflow, HRV temperatures, multi-room climate comparison, CO₂, VOC, humidity (% RH & g/m³), HRV efficiency, and opt-in thermal power.",
       preview: true,
       documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
     },
@@ -288,7 +301,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             },
           },
         },
-        { name: "unit", selector: { text: {} } },
+        { name: "unit", selector: _UNIT_DEVICE_SELECTOR },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         {
           name: "default_metric",
@@ -305,6 +318,10 @@ export const CARD_METAS: readonly CardMeta[] = [
                 { value: "voc", label: "VOC" },
                 { value: "humidity", label: _isEditorGerman() ? "Feuchte" : "Humidity" },
                 { value: "hrv", label: _isEditorGerman() ? "WRG-Effizienz" : "HRV Efficiency" },
+                {
+                  value: "thermal",
+                  label: _isEditorGerman() ? "Wärmeleistung (opt-in)" : "Thermal power (opt-in)",
+                },
               ],
             },
           },
@@ -315,10 +332,10 @@ export const CARD_METAS: readonly CardMeta[] = [
             select: {
               mode: "dropdown",
               options: [
-                { value: "6h", label: _isEditorGerman() ? "6 Stunden" : "6 hours" },
-                { value: "24h", label: _isEditorGerman() ? "24 Stunden" : "24 hours" },
-                { value: "7d", label: _isEditorGerman() ? "7 Tage" : "7 days" },
-                { value: "30d", label: _isEditorGerman() ? "30 Tage" : "30 days" },
+                { value: "6h", label: _isEditorGerman() ? "6\u00a0Stunden" : "6 hours" },
+                { value: "24h", label: _isEditorGerman() ? "24\u00a0Stunden" : "24 hours" },
+                { value: "7d", label: _isEditorGerman() ? "7\u00a0Tage" : "7 days" },
+                { value: "30d", label: _isEditorGerman() ? "30\u00a0Tage" : "30 days" },
               ],
             },
           },
@@ -332,7 +349,7 @@ export const CARD_METAS: readonly CardMeta[] = [
           schema.name,
           {
             scope: "Chart scope",
-            unit: "Unit key or name (optional)",
+            unit: "Ventilation unit (optional)",
             entity: "Unit entity (optional)",
             default_metric: "Default metric tab",
             default_range: "Default time range",
@@ -342,7 +359,7 @@ export const CARD_METAS: readonly CardMeta[] = [
           },
           {
             scope: "Diagramm-Bereich",
-            unit: "Geräteschlüssel oder Name (optional)",
+            unit: "Lüftungsgerät (optional)",
             entity: "Geräte-Entität (optional)",
             default_metric: "Standard-Metrik",
             default_range: "Standard-Zeitraum",
@@ -353,6 +370,41 @@ export const CARD_METAS: readonly CardMeta[] = [
         ),
     }),
     cardSize: 4,
+    gridOptions: { columns: "full", rows: "auto" },
+  },
+  {
+    tagName: "meltem-climate-matrix-card",
+    card: {
+      type: "meltem-climate-matrix-card",
+      name: "Meltem Room Climate Matrix",
+      description:
+        "Compact live room-by-room comparison table showing airflow, temperature, relative humidity, CO₂/VOC, HRV efficiency, and dehumidification status across all configured Meltem M-WRG units.",
+      preview: true,
+      documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
+    },
+    stubConfig: () => ({
+      type: "custom:meltem-climate-matrix-card",
+      show_header: true,
+    }),
+    configForm: () => ({
+      schema: [
+        { name: "show_header", selector: { boolean: {} } },
+        { name: "room_navigation_enabled", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        _localizedLabel(
+          schema.name,
+          {
+            show_header: "Show card header",
+            room_navigation_enabled: "Enable room subview links",
+          },
+          {
+            show_header: "Kartenkopf anzeigen",
+            room_navigation_enabled: "Raum-Detailansichts-Links aktivieren",
+          },
+        ),
+    }),
+    cardSize: 3,
     gridOptions: { columns: "full", rows: "auto" },
   },
   {
@@ -368,13 +420,15 @@ export const CARD_METAS: readonly CardMeta[] = [
     stubConfig: () => ({
       type: "custom:meltem-unit-settings-card",
       show_header: true,
+      show_unit_badge: true,
       show_profile_badge: true,
     }),
     configForm: () => ({
       schema: [
-        { name: "unit", selector: { text: {} } },
+        { name: "unit", selector: _UNIT_DEVICE_SELECTOR },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         { name: "show_header", selector: { boolean: {} } },
+        { name: "show_unit_badge", selector: { boolean: {} } },
         { name: "show_profile_badge", selector: { boolean: {} } },
         { name: "default_expand_curves", selector: { boolean: {} } },
       ],
@@ -382,16 +436,18 @@ export const CARD_METAS: readonly CardMeta[] = [
         _localizedLabel(
           schema.name,
           {
-            unit: "Unit key or name (optional)",
+            unit: "Ventilation unit (optional)",
             entity: "Unit entity (optional)",
             show_header: "Show card header",
+            show_unit_badge: "Show unit badge",
             show_profile_badge: "Show unit profile badge",
             default_expand_curves: "Expand control curves by default",
           },
           {
-            unit: "Geräteschlüssel oder Name (optional)",
+            unit: "Lüftungsgerät (optional)",
             entity: "Geräte-Entität (optional)",
             show_header: "Kartenkopf anzeigen",
+            show_unit_badge: "Geräte-Badge anzeigen",
             show_profile_badge: "Geräteprofil-Badge anzeigen",
             default_expand_curves: "Regelkurven standardmäßig aufklappen",
           },
@@ -401,42 +457,57 @@ export const CARD_METAS: readonly CardMeta[] = [
     gridOptions: { columns: "full", rows: "auto" },
   },
   {
-    tagName: "meltem-health-maintenance-card",
+    tagName: "meltem-filter-maintenance-card",
     card: {
-      type: "meltem-health-maintenance-card",
-      name: "Meltem Maintenance & System Health",
+      type: "meltem-filter-maintenance-card",
+      name: "Meltem Filter Maintenance",
       description:
-        "Filter replacement countdown sorted by urgency, gateway Modbus link telemetry, expandable per-unit read-group and command health, and opt-in cumulative diagnostics with inline-confirmed reset.",
+        "Urgency-sorted filter replacement countdown with estimated due dates, usage progress bars, and opt-in operating and fan motor hours across all Meltem M-WRG units.",
       preview: true,
       documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
     },
     stubConfig: () => ({
-      type: "custom:meltem-health-maintenance-card",
+      type: "custom:meltem-filter-maintenance-card",
       show_header: true,
-      sections: "all",
     }),
     configForm: () => ({
       schema: [
         { name: "show_header", selector: { boolean: {} } },
-        {
-          name: "sections",
-          selector: {
-            select: {
-              mode: "dropdown",
-              options: [
-                { value: "all", label: _isEditorGerman() ? "Alle Bereiche" : "All sections" },
-                {
-                  value: "overview",
-                  label: _isEditorGerman() ? "Gateway & Filter" : "Gateway & Filters",
-                },
-                {
-                  value: "diagnostics",
-                  label: _isEditorGerman() ? "Geräte & Diagnose" : "Units & Diagnostics",
-                },
-              ],
-            },
+        { name: "room_navigation_enabled", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        _localizedLabel(
+          schema.name,
+          {
+            show_header: "Show card header",
+            room_navigation_enabled: "Enable room subview links",
           },
-        },
+          {
+            show_header: "Kartenkopf anzeigen",
+            room_navigation_enabled: "Raum-Detailansichts-Links aktivieren",
+          },
+        ),
+    }),
+    cardSize: 3,
+    gridOptions: { columns: "full", rows: "auto" },
+  },
+  {
+    tagName: "meltem-system-health-card",
+    card: {
+      type: "meltem-system-health-card",
+      name: "Meltem System & Modbus Health",
+      description:
+        "Gateway Modbus link telemetry, expandable per-unit read-group and command health, opt-in cumulative diagnostics with inline-confirmed reset, and admin quick links.",
+      preview: true,
+      documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
+    },
+    stubConfig: () => ({
+      type: "custom:meltem-system-health-card",
+      show_header: true,
+    }),
+    configForm: () => ({
+      schema: [
+        { name: "show_header", selector: { boolean: {} } },
         { name: "default_expand_diagnostics", selector: { boolean: {} } },
         { name: "room_navigation_enabled", selector: { boolean: {} } },
       ],
@@ -445,19 +516,17 @@ export const CARD_METAS: readonly CardMeta[] = [
           schema.name,
           {
             show_header: "Show card header",
-            sections: "Visible sections",
             default_expand_diagnostics: "Expand cumulative diagnostics by default",
             room_navigation_enabled: "Enable room subview links",
           },
           {
             show_header: "Kartenkopf anzeigen",
-            sections: "Sichtbare Bereiche",
             default_expand_diagnostics: "Kumulative Diagnosezähler standardmäßig aufklappen",
             room_navigation_enabled: "Raum-Detailansichts-Links aktivieren",
           },
         ),
     }),
-    cardSize: 6,
+    cardSize: 5,
     gridOptions: { columns: "full", rows: "auto" },
   },
 ];

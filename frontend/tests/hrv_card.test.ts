@@ -273,11 +273,12 @@ describe("hrv-logic pure helpers", () => {
       computeDehumidifyDelta(makeHrvRoomPayload({ absolute_humidity_supply_air: Number.NaN })),
     ).toBeNull();
 
-    // HRV-14: Finite guards & no "−0.0 °C" formatting.
-    expect(formatSignedTemp(15.1, "de")).toBe("+15,1 °C");
-    expect(formatSignedTemp(-2.4, "en")).toBe("−2.4 °C");
-    expect(formatSignedTemp(-0.04, "en")).toBe("0.0 °C");
-    expect(formatSignedTemp(0, "en")).toBe("0.0 °C");
+    // HRV-14: Finite guards & no "−0.0 °C" formatting, plus °F delta scaling (no +32 offset).
+    expect(formatSignedTemp(15.1, "de")).toBe("+15,1\u00a0°C");
+    expect(formatSignedTemp(-2.4, "en")).toBe("−2.4\u00a0°C");
+    expect(formatSignedTemp(-0.04, "en")).toBe("0.0\u00a0°C");
+    expect(formatSignedTemp(0, "en")).toBe("0.0\u00a0°C");
+    expect(formatSignedTemp(10, "en", "°F")).toBe("+18.0\u00a0°F");
     expect(formatSignedTemp(Number.NaN, "en")).toBe("—");
     expect(formatSignedMoisture(-3.5, "de")).toBe("−3,5");
     expect(formatSignedMoisture(-0.02, "en")).toBe("0.0");
@@ -306,10 +307,10 @@ describe("hrv-logic pure helpers", () => {
 
     // HRV-14: buildSchematicAriaLabel uses formatPercent ("87%" EN, "87 %" DE) and finite guards.
     const ariaEn = buildSchematicAriaLabel(makeHrvRoomPayload(), en, "en");
-    expect(ariaEn).toContain("4.5 °C");
+    expect(ariaEn).toContain("4.5\u00a0°C");
     expect(ariaEn).toContain("87%");
     const ariaDe = buildSchematicAriaLabel(makeHrvRoomPayload(), HRV_CARD_I18N.de, "de");
-    expect(ariaDe).toContain("4,5 °C");
+    expect(ariaDe).toContain("4,5\u00a0°C");
     expect(ariaDe).toContain("87\u00a0%");
     const ariaMissing = buildSchematicAriaLabel(
       makeHrvRoomPayload({
@@ -413,7 +414,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     ).not.toBeNull();
     // Comfort delta & human-readable dehumidification copy.
     expect(card.shadowRoot?.querySelector(".mv-hrv-kpis")?.textContent).toContain(
-      "vs. room −2.2 °C",
+      "vs. room −2.2\u00a0°C",
     );
     expect(card.shadowRoot?.querySelector(".mv-hrv-kpis")?.textContent).toContain("3.5 g/m³ drier");
     // HRV-10: No duplicate native title attribute on core badge.
@@ -498,7 +499,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("—");
     // Summer cooling label & thermometer-minus icon
     expect(card.shadowRoot?.textContent).toContain("Kühlung (ΔT)");
-    expect(card.shadowRoot?.textContent).toContain("−7,5 °C");
+    expect(card.shadowRoot?.textContent).toContain("−7,5\u00a0°C");
     expect(
       card.shadowRoot?.querySelector(".mv-hrv-kpis ha-icon[icon='mdi:thermometer-minus']"),
     ).not.toBeNull();

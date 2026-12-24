@@ -12,17 +12,21 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import (
     WS_TYPE_CLIMATE_HISTORY_META,
+    WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
-    WS_TYPE_MAINTENANCE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+    WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+    WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
-    WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_SYSTEM_HEALTH,
     WS_TYPE_UNIT_SETTINGS,
 )
 from .dashboard import build_dashboard_config, build_section_config, build_view_config
@@ -34,10 +38,12 @@ from .subscriptions import (
 )
 from .widgets import (
     build_climate_history_meta_response,
+    build_climate_matrix_response,
     build_cross_ventilation_response,
+    build_filter_maintenance_response,
     build_house_overview_response,
-    build_maintenance_overview_response,
     build_room_overview_response,
+    build_system_health_response,
     build_unit_settings_response,
     opt_str,
 )
@@ -63,6 +69,7 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         ws_type=WS_TYPE_HOUSE_OVERVIEW,
         subscribe_type=WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
         builder=build_house_overview_response,
+        pass_is_admin=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
@@ -71,12 +78,14 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         builder=build_room_overview_response,
         include_unit=True,
         include_entity_id=True,
+        pass_is_admin=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CROSS_VENTILATION,
         subscribe_type=WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
         builder=build_cross_ventilation_response,
+        pass_is_admin=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
@@ -90,6 +99,13 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         topics=frozenset({FRONTEND_TOPIC_ROOM}),
     ),
     WidgetCommandSpec(
+        ws_type=WS_TYPE_CLIMATE_MATRIX,
+        subscribe_type=WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
+        builder=build_climate_matrix_response,
+        scope_to_room=False,
+        topics=frozenset({FRONTEND_TOPIC_ROOM}),
+    ),
+    WidgetCommandSpec(
         ws_type=WS_TYPE_UNIT_SETTINGS,
         subscribe_type=WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
         builder=build_unit_settings_response,
@@ -99,9 +115,15 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
-        ws_type=WS_TYPE_MAINTENANCE_OVERVIEW,
-        subscribe_type=WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW,
-        builder=build_maintenance_overview_response,
+        ws_type=WS_TYPE_FILTER_MAINTENANCE,
+        subscribe_type=WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
+        builder=build_filter_maintenance_response,
+        topics=frozenset({FRONTEND_TOPIC_ROOM}),
+    ),
+    WidgetCommandSpec(
+        ws_type=WS_TYPE_SYSTEM_HEALTH,
+        subscribe_type=WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+        builder=build_system_health_response,
         pass_is_admin=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),

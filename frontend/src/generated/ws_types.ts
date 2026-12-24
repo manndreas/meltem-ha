@@ -46,6 +46,8 @@ export interface HouseUnitSummaryPayload {
   airflow_balance: number | null;
   level_source: LevelSourceKind | null;
   operation_mode: string | null;
+  operation_mode_entity_id: string | null;
+  default_sensor_mode: string | null;
   preset_mode: string | null;
   preset_mode_entity_id: string | null;
   intensive_active: boolean | null;
@@ -160,6 +162,9 @@ export interface CrossVentilationUnitPayload {
   supply_air_flow: number | null;
   extract_air_flow: number | null;
   level_source: LevelSourceKind | null;
+  operation_mode: string | null;
+  operation_mode_entity_id: string | null;
+  default_sensor_mode: string | null;
   write_status: WriteStatusKind | null;
   write_status_detail: string | null;
   extract_air_temperature: number | null;
@@ -195,6 +200,15 @@ export interface ClimateHistoryUnitOptionPayload {
   available: boolean;
 }
 
+export interface ClimateCompareUnitPayload {
+  key: string;
+  name: string;
+  profile: string;
+  available: boolean;
+  entities: Record<string, string>;
+  live: Record<string, number | null>;
+}
+
 export interface ClimateHistoryMetaPayload {
   found: boolean;
   language: string;
@@ -216,6 +230,42 @@ export interface ClimateHistoryMetaPayload {
   entities: Record<string, string>;
   live: Record<string, number | null>;
   available_units: ClimateHistoryUnitOptionPayload[];
+  compare_units: ClimateCompareUnitPayload[];
+}
+
+export interface ClimateMatrixUnitPayload {
+  key: string;
+  name: string;
+  profile: string;
+  profile_label: string;
+  available: boolean;
+  operation_mode: string | null;
+  intensive_active: boolean | null;
+  frost_protection_active: boolean | null;
+  supply_air_flow: number | null;
+  extract_air_flow: number | null;
+  extract_air_temperature: number | null;
+  humidity_extract_air: number | null;
+  absolute_humidity_extract_air: number | null;
+  absolute_humidity_supply_air: number | null;
+  dehumidification_possible: boolean | null;
+  co2_extract_air: number | null;
+  voc_supply_air: number | null;
+  voc_extract_air: number | null;
+  heat_recovery_efficiency: number | null;
+  heat_recovery_power_w: number | null;
+  navigation_path: string;
+  entities: Record<string, string>;
+}
+
+export interface ClimateMatrixPayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  outdoor_air_temperature: number | null;
+  outdoor_temperature_entity_id: string | null;
+  units: ClimateMatrixUnitPayload[];
 }
 
 export interface SettingFieldPayload {
@@ -257,7 +307,7 @@ export interface UnitSettingsPayload {
   entities: Record<string, string>;
 }
 
-export interface MaintenanceFilterItemPayload {
+export interface FilterMaintenanceItemPayload {
   unit_key: string;
   name: string;
   profile_label: string;
@@ -273,7 +323,15 @@ export interface MaintenanceFilterItemPayload {
   navigation_path: string;
 }
 
-export interface MaintenanceReadGroupPayload {
+export interface FilterMaintenancePayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  filters: FilterMaintenanceItemPayload[];
+}
+
+export interface SystemHealthReadGroupPayload {
   group: string;
   stale: boolean | null;
   consecutive_failures: number;
@@ -282,14 +340,14 @@ export interface MaintenanceReadGroupPayload {
   last_error: string | null;
 }
 
-export interface MaintenanceWriteItemPayload {
+export interface SystemHealthWriteItemPayload {
   write_key: string;
   status: WriteStatusKind;
   last_error: string | null;
   completed_at: string | null;
 }
 
-export interface MaintenanceUnitHealthPayload {
+export interface SystemHealthUnitPayload {
   key: string;
   name: string;
   profile: string;
@@ -310,12 +368,12 @@ export interface MaintenanceUnitHealthPayload {
   error_status: boolean | null;
   device_fault: boolean | null;
   value_error_status: boolean | null;
-  read_groups: MaintenanceReadGroupPayload[];
-  recent_writes: MaintenanceWriteItemPayload[];
+  read_groups: SystemHealthReadGroupPayload[];
+  recent_writes: SystemHealthWriteItemPayload[];
   entities: Record<string, string>;
 }
 
-export interface MaintenanceGatewayPayload {
+export interface SystemHealthGatewayPayload {
   connected: boolean | null;
   connection_type: ConnectionKind;
   configured_unit_count: number;
@@ -336,7 +394,7 @@ export interface MaintenanceGatewayPayload {
   entities: Record<string, string>;
 }
 
-export interface MaintenanceCumulativeCountersPayload {
+export interface SystemHealthCumulativeCountersPayload {
   any_enabled: boolean;
   period_started_at: string | null;
   modbus_attempts_total: number | null;
@@ -348,15 +406,14 @@ export interface MaintenanceCumulativeCountersPayload {
   entities: Record<string, string>;
 }
 
-export interface MaintenanceOverviewPayload {
+export interface SystemHealthPayload {
   found: boolean;
   language: string;
   server_now_utc: string;
   entry_id: string | null;
-  gateway: MaintenanceGatewayPayload | null;
-  filters: MaintenanceFilterItemPayload[];
-  units: MaintenanceUnitHealthPayload[];
-  cumulative: MaintenanceCumulativeCountersPayload;
+  gateway: SystemHealthGatewayPayload | null;
+  units: SystemHealthUnitPayload[];
+  cumulative: SystemHealthCumulativeCountersPayload;
   integration_url: string | null;
   repairs_url: string | null;
 }

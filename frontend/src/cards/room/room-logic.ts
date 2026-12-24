@@ -8,7 +8,12 @@
 
 import type { CommonUiI18nKey, RoomCardI18nKey } from "../../generated/card_i18n.ts";
 import type { RoomOverviewPayload, WriteStatusKind } from "../../generated/ws_types.ts";
-import { formatAirflow, formatDecimal } from "../../shared/format.ts";
+import {
+  formatAirflow,
+  formatDecimal,
+  formatPercent,
+  formatTemperature,
+} from "../../shared/format.ts";
 import type { CardTone, ChipTone } from "../shared.ts";
 
 export type { CardTone, ChipTone };
@@ -43,13 +48,31 @@ export interface RoomWriteBadge {
   detail: string | null;
 }
 
-export type RoomKpiMode = "all" | "air_quality" | "none";
+export type RoomCardLayout = "full" | "compact" | "tile";
+export type RoomKpiMode = "all" | "overview" | "air_quality" | "none";
+
+export interface TileAlertInfo {
+  severity: "error" | "warn" | "info";
+  icon: string;
+  label: string;
+  count: number;
+  entityId: string | null;
+}
+
+export interface TileKpiItem {
+  key: "room_temp" | "humidity" | "co2" | "voc";
+  icon: string;
+  label: string;
+  value: string;
+  entityId: string | undefined;
+  tone: ChipTone;
+}
 
 export interface RoomCardConfig {
   type?: string;
   unit?: string;
   entity?: string;
-  layout?: "full" | "compact";
+  layout?: RoomCardLayout;
   show_header?: boolean;
   show_profile_badge?: boolean;
   show_kpis?: boolean;
@@ -64,10 +87,19 @@ export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 export const DEFAULT_RESTORE_AIRFLOW = 40;
 const _LAST_AIRFLOW_STORAGE_PREFIX = "meltem_room_last_airflow:";
 
+/** Normalize the configured card layout (`full` default, `compact`, or `tile`). */
+export function resolveRoomLayout(config: RoomCardConfig): RoomCardLayout {
+  if (config.layout === "tile" || config.layout === "compact") {
+    return config.layout;
+  }
+  return "full";
+}
+
 /** Resolve effective KPI visibility mode, honoring legacy `show_kpis: false`. */
 export function resolveRoomKpiMode(config: RoomCardConfig): RoomKpiMode {
   if (
     config.kpi_mode === "all" ||
+    config.kpi_mode === "overview" ||
     config.kpi_mode === "air_quality" ||
     config.kpi_mode === "none"
   ) {
@@ -538,4 +570,150 @@ export function formatDehumidifyTooltip(
       ? formatDecimal(data.absolute_humidity_extract_air, 1, lang)
       : "—";
   return template.replaceAll("{supply}", supply).replaceAll("{extract}", extract);
+}
+
+function _tileAlertSeverityRank(severity: TileAlertInfo["severity"]): number {
+  if (severity === "error") return 0;
+  if (severity === "warn") return 1;
+  return 2;
+}
+
+/** Summarize active room alerts, write failures, and soon-due filters into one compact tile badge. */
+export function computeTileAlert(
+  data: RoomOverviewPayload,
+  room: RoomLabels,
+  writeBadge: RoomWriteBadge | null,
+): TileAlertInfo | null {
+  const issues: Array<{
+    severity: TileAlertInfo["severity"];
+    icon: string;
+    text: string;
+    entityId: string | null;
+  }> = [];
+
+  for (const alert of data.alerts) {
+    const severity: TileAlertInfo["severity"] =
+      alert.severity === "error" ? "error" : alert.severity === "warning" ? "warn" : "info";
+    const icon =
+      alert.severity === "error"
+        ? "mdi:alert-circle-outline"
+        : alert.code === "unit_frost"
+          ? "mdi:snowflake-alert"
+          : alert.code === "unit_filter"
+            ? "mdi:air-filter"
+            : alert.severity === "warning"
+              ? "mdi:alert-outline"
+              : "mdi:information-outline";
+    issues.push({ severity, icon, text: alert.title, entityId: alert.entity_id });
+  }
+
+  if (
+    writeBadge &&
+    (data.write_status === "failed" ||
+      data.write_status === "mismatch" ||
+      data.write_status === "unconfirmed")
+  ) {
+    const severity: TileAlertInfo["severity"] = data.write_status === "failed" ? "error" : "warn";
+    const text = writeBadge.detail ? `${writeBadge.label}: ${writeBadge.detail}` : writeBadge.label;
+    const entityId = data.entities.supply_level ?? data.entities.extract_level ?? null;
+    issues.push({ severity, icon: writeBadge.icon, text, entityId });
+  }
+
+  const hasFilterAlert = data.alerts.some((a) => a.code === "unit_filter");
+  if (!hasFilterAlert) {
+    const filterTone = filterChipTone(data.days_until_filter_change, data.filter_change_due);
+    if (filterTone !== "neutral") {
+      const text = data.filter_change_due
+        ? room.filter_due
+        : room.filter_days.replaceAll("{days}", String(data.days_until_filter_change ?? 0));
+      const entityId =
+        data.entities.days_until_filter_change ?? data.entities.filter_change_due ?? null;
+      issues.push({
+        severity: filterTone === "error" ? "error" : "warn",
+        icon: "mdi:air-filter",
+        text,
+        entityId,
+      });
+    }
+  }
+
+  if (issues.length === 0) return null;
+
+  let primary = issues[0];
+  for (let i = 1; i < issues.length; i++) {
+    if (_tileAlertSeverityRank(issues[i].severity) < _tileAlertSeverityRank(primary.severity)) {
+      primary = issues[i];
+    }
+  }
+  const entityId = primary.entityId ?? issues.find((i) => i.entityId !== null)?.entityId ?? null;
+  return {
+    severity: primary.severity,
+    icon: primary.icon,
+    label: issues.map((i) => i.text).join(" · "),
+    count: issues.length,
+    entityId,
+  };
+}
+
+/** Select at most 3 core climate KPIs (`Room °C`, `Humidity %`, `CO₂` / `VOC`) for `layout: "tile"`. */
+export function buildTileKpis(
+  data: RoomOverviewPayload,
+  room: RoomLabels,
+  kpiMode: RoomKpiMode,
+  lang: string,
+  tempUnit = "°C",
+): TileKpiItem[] {
+  if (kpiMode === "none") return [];
+
+  const items: TileKpiItem[] = [];
+  const includeClimate = kpiMode === "all" || kpiMode === "overview";
+
+  if (includeClimate && data.extract_air_temperature !== null) {
+    items.push({
+      key: "room_temp",
+      icon: "mdi:home-thermometer-outline",
+      label: room.kpi_room_temp,
+      value: formatTemperature(data.extract_air_temperature, 1, lang, tempUnit),
+      entityId: data.entities.extract_air_temperature,
+      tone: "neutral",
+    });
+  }
+
+  if (includeClimate && data.supports_humidity && data.humidity_extract_air !== null) {
+    items.push({
+      key: "humidity",
+      icon: "mdi:water-percent",
+      label: room.kpi_humidity,
+      value: formatPercent(data.humidity_extract_air, 0, lang),
+      entityId: data.entities.humidity_extract_air,
+      tone: "neutral",
+    });
+  }
+
+  if (data.supports_co2 && data.co2_extract_air !== null) {
+    items.push({
+      key: "co2",
+      icon: "mdi:molecule-co2",
+      label: room.kpi_co2,
+      value: `${data.co2_extract_air}\u00a0ppm`,
+      entityId: data.entities.co2_extract_air,
+      tone: co2ChipTone(data.co2_extract_air),
+    });
+  }
+
+  const useSupplyVoc = data.voc_supply_air !== null;
+  const vocVal = useSupplyVoc ? data.voc_supply_air : data.voc_extract_air;
+  const vocEnt = useSupplyVoc ? data.entities.voc_supply_air : data.entities.voc_extract_air;
+  if (items.length < 3 && data.supports_voc && vocVal !== null) {
+    items.push({
+      key: "voc",
+      icon: "mdi:air-purifier",
+      label: room.kpi_voc,
+      value: `${vocVal}\u00a0ppm`,
+      entityId: vocEnt,
+      tone: "neutral",
+    });
+  }
+
+  return items.slice(0, 3);
 }

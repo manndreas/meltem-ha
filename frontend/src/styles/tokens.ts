@@ -42,6 +42,8 @@ export const MV_TOKENS = css`
     --mv-warn-accent: color-mix(in srgb, var(--warning-color, #ffa600) 64%, var(--primary-text-color));
     --mv-primary-accent: color-mix(in srgb, var(--primary-color, #03a9f4) 68%, var(--primary-text-color));
     --mv-primary-ink: color-mix(in srgb, var(--primary-color, #03a9f4) 60%, var(--primary-text-color));
+    /* Primary filled CTA surface: >= 4.5:1 with white text AND >= 3.0:1 vs both Light and Dark card surfaces. */
+    --mv-primary-fill: color-mix(in srgb, var(--primary-color, #03a9f4) 74%, #000);
     --mv-subtle-muted: color-mix(in srgb, var(--secondary-text-color) 70%, var(--primary-text-color));
 
     /* Meltem semantic air-stream & HVAC accents */
@@ -53,6 +55,10 @@ export const MV_TOKENS = css`
     --mv-intensive-color: #ef6c00;
     --mv-co2-color: #8b5cf6;
     --mv-voc-color: #db2777;
+    /* WCAG 2.1 AA graphical/icon mixes (>= 3.0:1 on both Light & Dark card and subtle surfaces). */
+    --mv-supply-accent: color-mix(in srgb, var(--mv-supply-color, #0288d1) 78%, var(--primary-text-color));
+    --mv-extract-accent: color-mix(in srgb, var(--mv-extract-color, #f57c00) 76%, var(--primary-text-color));
+    --mv-recovery-accent: color-mix(in srgb, var(--mv-recovery-color, #10b981) 72%, var(--primary-text-color));
   }
 
   /* Elevate active card above grid siblings so floating tooltips & menus never clip under neighbors. */
@@ -170,6 +176,14 @@ export const MV_ALERT_STYLES = css`
     gap: 6px;
   }
 
+  /* Keep persistent live-region stacks mounted while occupying 0px when empty. */
+  .mv-alert-stack.is-empty {
+    height: 0;
+    overflow: hidden;
+    margin-block-end: calc(-1 * var(--mv-stack-gap, 12px));
+    pointer-events: none;
+  }
+
   .mv-alert-row {
     display: flex;
     align-items: flex-start;
@@ -185,6 +199,11 @@ export const MV_ALERT_STYLES = css`
     line-height: var(--mv-lh-normal);
   }
 
+  /* Single 3px accent stripe hierarchy: suppress inner 3px bar when ha-card::before is active. */
+  ha-card:is(.tone-blue, .tone-amber, .tone-red, .tone-grey):not(.is-chrome-state) .mv-alert-row {
+    border-inline-start-width: 1px;
+  }
+
   .mv-alert-row.sev-error {
     --mv-alert-color: var(--error-color, #e53935);
   }
@@ -196,6 +215,7 @@ export const MV_ALERT_STYLES = css`
 
   .mv-alert-row.sev-info {
     --mv-alert-color: var(--info-color, #039be5);
+    --mv-alert-icon-color: var(--mv-supply-accent);
   }
 
   .mv-alert-row-icon {
@@ -230,7 +250,7 @@ export const MV_ALERT_STYLES = css`
   .mv-alert-row-detail {
     font-size: var(--mv-font-xs);
     line-height: var(--mv-lh-normal);
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
   }
 `;
@@ -382,6 +402,10 @@ export const MV_CARD_CHROME_STYLES = css`
     color: var(--primary-text-color);
   }
 
+  ha-card:is(.tone-blue, .tone-amber, .tone-red, .tone-grey):not(.is-chrome-state) .mv-error-box {
+    border-inline-start-width: 1px;
+  }
+
   .mv-error-msg {
     display: inline-flex;
     align-items: center;
@@ -446,8 +470,8 @@ export const MV_BUTTON_STYLES = css`
     margin: 0;
     padding: 7px 15px 5px;
     border-radius: var(--mv-radius-pill);
-    border: 1px solid var(--primary-color, #03a9f4);
-    background: var(--primary-color, #03a9f4);
+    border: 1px solid var(--mv-primary-fill);
+    background: var(--mv-primary-fill);
     color: var(--text-primary-color, #fff);
     font-family: inherit;
     font-size: var(--mv-font-s);
@@ -483,7 +507,7 @@ export const MV_BUTTON_STYLES = css`
   }
 
   .mv-btn-primary:hover:not(:disabled) {
-    filter: brightness(1.06);
+    filter: brightness(0.92);
   }
 
   .mv-btn-tonal {
@@ -706,6 +730,11 @@ export const MV_CONFIRM_BAR_STYLES = css`
     background: color-mix(in srgb, var(--error-color, #e53935) 10%, var(--mv-surface-card));
   }
 
+  ha-card:is(.tone-blue, .tone-amber, .tone-red, .tone-grey):not(.is-chrome-state)
+    .mv-confirm-bar.is-danger {
+    border-inline-start-width: 1px;
+  }
+
   .mv-confirm-actions {
     display: inline-flex;
     align-items: center;
@@ -775,6 +804,11 @@ export const MV_CHIP_STYLES = css`
     transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
+  /* WCAG 2.5.8 >= 24px interactive target floor for clickable compact chips. */
+  button.mv-chip.is-compact {
+    min-height: 24px;
+  }
+
   button.mv-chip:hover:not(:disabled) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
@@ -787,7 +821,7 @@ export const MV_CHIP_STYLES = css`
 
   .mv-chip.is-ok ha-icon,
   .mv-chip.is-subtle ha-icon {
-    color: var(--mv-recovery-color);
+    color: var(--mv-recovery-accent);
   }
 
   .mv-chip.is-warn {
@@ -814,7 +848,7 @@ export const MV_CHIP_STYLES = css`
   }
 
   .mv-chip.is-info ha-icon {
-    color: var(--mv-supply-color);
+    color: var(--mv-supply-accent);
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -15,7 +15,8 @@ import {
 } from "../../shared/format.ts";
 import type { ClimateChartScope, ClimateHistoryMetaPayload, HassEntityState } from "../../types.ts";
 
-export type MeltemChartMetric = "airflow" | "temp" | "co2" | "voc" | "humidity" | "hrv";
+export type MeltemChartMetric = "airflow" | "temp" | "co2" | "voc" | "humidity" | "hrv" | "thermal";
+export type HumidityChartMode = "rh" | "abs";
 export type MeltemChartRange = "6h" | "24h" | "7d" | "30d";
 export type ChartStepMode = "linear" | "step-after";
 
@@ -46,7 +47,11 @@ export interface ClimateChartCardConfig {
 
 export interface ChartSeriesDescriptor {
   key: string;
-  labelKey: ClimateChartCardI18nKey;
+  labelKey?: ClimateChartCardI18nKey;
+  labelText?: string;
+  entityId?: string;
+  unitKey?: string;
+  liveFallback?: number | null;
   color: string;
   dash?: string;
   strokeWidth?: number;
@@ -117,6 +122,7 @@ export const METRIC_COLORS: Readonly<Record<MeltemChartMetric, string>> = {
   voc: "var(--mc-color-voc, var(--mv-voc-color, #db2777))",
   humidity: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
   hrv: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
+  thermal: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
 };
 
 export const METRIC_ICONS: Readonly<Record<MeltemChartMetric, string>> = {
@@ -126,7 +132,33 @@ export const METRIC_ICONS: Readonly<Record<MeltemChartMetric, string>> = {
   voc: "mdi:air-purifier",
   humidity: "mdi:water-percent",
   hrv: "mdi:swap-horizontal-circle-outline",
+  thermal: "mdi:fire",
 };
+
+export const MULTI_ROOM_PALETTE: ReadonlyArray<{ color: string; dash?: string }> = [
+  { color: "var(--mc-room-0, #0288d1)" },
+  { color: "var(--mc-room-1, #f57c00)" },
+  { color: "var(--mc-room-2, #10b981)" },
+  { color: "var(--mc-room-3, #8b5cf6)" },
+  { color: "var(--mc-room-4, #db2777)", dash: "6 3" },
+  { color: "var(--mc-room-5, #00897b)", dash: "3 3" },
+  { color: "var(--mc-room-6, #dc2626)", dash: "8 3 2 3" },
+  { color: "var(--mc-room-7, #607d8b)", dash: "2 3" },
+];
+
+export const ABS_HUMIDITY_SERIES_DEFS: readonly ChartSeriesDescriptor[] = [
+  {
+    key: "absolute_humidity_extract_air",
+    labelKey: "series_abs_humidity_room",
+    color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
+  },
+  {
+    key: "absolute_humidity_supply_air",
+    labelKey: "series_abs_humidity_supply",
+    color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
+    dash: "4 3",
+  },
+];
 
 export const METRIC_SERIES_DEFS: Readonly<
   Record<MeltemChartMetric, readonly ChartSeriesDescriptor[]>
@@ -213,6 +245,20 @@ export const METRIC_SERIES_DEFS: Readonly<
       areaFill: true,
     },
   ],
+  thermal: [
+    {
+      key: "heat_recovery_power",
+      labelKey: "series_recovery_power",
+      color: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
+      areaFill: true,
+    },
+    {
+      key: "heat_loss_power",
+      labelKey: "series_loss_power",
+      color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
+      dash: "6 4",
+    },
+  ],
 };
 
 const _ALL_METRICS: readonly MeltemChartMetric[] = [
@@ -222,6 +268,7 @@ const _ALL_METRICS: readonly MeltemChartMetric[] = [
   "voc",
   "humidity",
   "hrv",
+  "thermal",
 ];
 
 /** Return whether `metric` + `range` should render honest state plateaus (`step-after`) or linear ramps. */
@@ -501,12 +548,107 @@ export function downsampleSeries(
   return out;
 }
 
+/** Return whether relative humidity (`% RH`) history sensors are enabled for `meta`. */
+export function supportsRelativeHumidity(meta: ClimateHistoryMetaPayload | null): boolean {
+  if (!meta?.found) return false;
+  if (meta.scope === "house") {
+    return (meta.compare_units ?? []).some((u) => Boolean(u.entities.humidity_extract_air));
+  }
+  return Boolean(meta.entities.humidity_extract_air || meta.entities.humidity_supply_air);
+}
+
+/** Return whether absolute humidity (`g/m³`) history sensors are enabled for `meta`. */
+export function supportsAbsoluteHumidity(meta: ClimateHistoryMetaPayload | null): boolean {
+  if (!meta?.found) return false;
+  if (meta.scope === "house") {
+    return (meta.compare_units ?? []).some((u) =>
+      Boolean(u.entities.absolute_humidity_extract_air),
+    );
+  }
+  return Boolean(
+    meta.entities.absolute_humidity_extract_air || meta.entities.absolute_humidity_supply_air,
+  );
+}
+
+/** Return true when `metric` in `meta` renders one comparison curve per room. */
+export function isMultiRoomComparison(
+  metric: MeltemChartMetric,
+  meta: ClimateHistoryMetaPayload | null,
+): boolean {
+  return Boolean(
+    meta?.found &&
+      meta.scope === "house" &&
+      metric !== "airflow" &&
+      metric !== "thermal" &&
+      (meta.compare_units?.length ?? 0) > 0,
+  );
+}
+
+/** Resolve the underlying Home Assistant entity ID for a series descriptor. */
+export function seriesEntityId(
+  descriptor: ChartSeriesDescriptor,
+  meta: ClimateHistoryMetaPayload | null,
+): string | undefined {
+  return descriptor.entityId ?? meta?.entities?.[descriptor.key];
+}
+
+function _compareEntityKeyForMetric(
+  metric: MeltemChartMetric,
+  unitEntities: Readonly<Record<string, string>>,
+  useAbsHumidity: boolean,
+): string | null {
+  switch (metric) {
+    case "temp":
+      return "extract_air_temperature";
+    case "co2":
+      return "co2_extract_air";
+    case "voc":
+      return unitEntities.voc_supply_air ? "voc_supply_air" : "voc_extract_air";
+    case "humidity":
+      return useAbsHumidity ? "absolute_humidity_extract_air" : "humidity_extract_air";
+    case "hrv":
+      return "heat_recovery_efficiency";
+    default:
+      return null;
+  }
+}
+
 /** Return the series descriptors backed by enabled entities in `meta`. */
 export function seriesForMetric(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
+  humidityMode: HumidityChartMode = "rh",
 ): ChartSeriesDescriptor[] {
-  if (!meta?.entities) return [];
+  if (!meta) return [];
+  const useAbs = metric === "humidity" && humidityMode === "abs" && supportsAbsoluteHumidity(meta);
+  if (isMultiRoomComparison(metric, meta)) {
+    const compareUnits = meta.compare_units ?? [];
+    const out: ChartSeriesDescriptor[] = [];
+    for (let idx = 0; idx < compareUnits.length; idx += 1) {
+      const unit = compareUnits[idx];
+      const entityKey = _compareEntityKeyForMetric(metric, unit.entities, useAbs);
+      if (!entityKey) continue;
+      const eid = unit.entities[entityKey];
+      if (!eid) continue;
+      const pal = MULTI_ROOM_PALETTE[idx % MULTI_ROOM_PALETTE.length];
+      const dash = idx >= MULTI_ROOM_PALETTE.length ? (pal.dash ? "2 2 6 2" : "5 3") : pal.dash;
+      out.push({
+        key: `room_${unit.key}`,
+        labelText: unit.name,
+        entityId: eid,
+        unitKey: unit.key,
+        liveFallback: unit.live[entityKey] ?? null,
+        color: pal.color,
+        dash,
+        strokeWidth: 2.2,
+      });
+    }
+    return out;
+  }
+  if (!meta.entities) return [];
+  if (useAbs) {
+    return ABS_HUMIDITY_SERIES_DEFS.filter((s) => Boolean(meta.entities[s.key]));
+  }
   return METRIC_SERIES_DEFS[metric].filter((s) => Boolean(meta.entities[s.key]));
 }
 
@@ -515,7 +657,11 @@ export function availableMetricsForMeta(
   meta: ClimateHistoryMetaPayload | null,
 ): MeltemChartMetric[] {
   if (!meta?.found) return [];
-  return _ALL_METRICS.filter((metric) => seriesForMetric(metric, meta).length > 0);
+  return _ALL_METRICS.filter(
+    (metric) =>
+      seriesForMetric(metric, meta, "rh").length > 0 ||
+      (metric === "humidity" && seriesForMetric("humidity", meta, "abs").length > 0),
+  );
 }
 
 function _metricForEntityKey(entityKey: string): MeltemChartMetric | null {
@@ -524,6 +670,7 @@ function _metricForEntityKey(entityKey: string): MeltemChartMetric | null {
   if (entityKey.includes("co2")) return "co2";
   if (entityKey.includes("voc")) return "voc";
   if (entityKey.includes("humidity")) return "humidity";
+  if (entityKey.includes("power")) return "thermal";
   if (entityKey.includes("heat_recovery")) return "hrv";
   return null;
 }
@@ -533,21 +680,26 @@ export function resolveMetricDisplayUnit(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
   states: Record<string, HassEntityState | undefined> | undefined,
+  humidityMode: HumidityChartMode = "rh",
+  fallbackTempUnit?: string | null,
 ): string {
   if (meta && states) {
-    const defs = seriesForMetric(metric, meta);
+    const defs = seriesForMetric(metric, meta, humidityMode);
     for (const s of defs) {
-      const eid = meta.entities[s.key];
+      const eid = seriesEntityId(s, meta);
       const rawUnit = eid ? states[eid]?.attributes?.unit_of_measurement : undefined;
       if (typeof rawUnit === "string" && rawUnit.trim()) {
         return rawUnit.trim();
       }
     }
   }
-  return metricYAxisUnit(metric);
+  if (metric === "temp" && typeof fallbackTempUnit === "string" && fallbackTempUnit.trim()) {
+    return fallbackTempUnit.trim();
+  }
+  return metricYAxisUnit(metric, humidityMode);
 }
 
-/** Convert a native backend `meta.live` reading (`°C`, `m³/h`) into `displayUnit` when overridden in HA. */
+/** Convert a native backend `meta.live` reading (`°C`, `m³/h`, `W`) into `displayUnit` when overridden in HA. */
 export function convertNativeToDisplayUnit(
   metric: MeltemChartMetric,
   nativeValue: number,
@@ -568,6 +720,10 @@ export function convertNativeToDisplayUnit(
     if (unit === "m³/min") return nativeValue / 60;
     return nativeValue;
   }
+  if (metric === "thermal") {
+    if (unit === "kW") return nativeValue / 1000;
+    return nativeValue;
+  }
   return nativeValue;
 }
 
@@ -576,12 +732,13 @@ export function statisticsUnitsForMetric(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
   states: Record<string, HassEntityState | undefined> | undefined,
+  humidityMode: HumidityChartMode = "rh",
 ): Record<string, string> | undefined {
   if (!meta || !states) return undefined;
-  const defs = seriesForMetric(metric, meta);
+  const defs = seriesForMetric(metric, meta, humidityMode);
   let attrUnit: string | null = null;
   for (const s of defs) {
-    const eid = meta.entities[s.key];
+    const eid = seriesEntityId(s, meta);
     const rawUnit = eid ? states[eid]?.attributes?.unit_of_measurement : undefined;
     if (typeof rawUnit === "string" && rawUnit.trim()) {
       attrUnit = rawUnit.trim();
@@ -591,7 +748,43 @@ export function statisticsUnitsForMetric(
   if (!attrUnit) return undefined;
   if (metric === "temp") return { temperature: attrUnit };
   if (metric === "airflow") return { volume_flow_rate: attrUnit };
+  if (metric === "thermal") return { power: attrUnit };
   return undefined;
+}
+
+/** Resolve live reading for one series descriptor (single-room or multi-room compare). */
+export function resolveSeriesLiveValue(
+  descriptor: ChartSeriesDescriptor,
+  states: Record<string, HassEntityState | undefined> | undefined,
+  meta: ClimateHistoryMetaPayload | null,
+  metric: MeltemChartMetric,
+  displayUnit?: string,
+): LiveValueResult {
+  const eid = seriesEntityId(descriptor, meta);
+  if (eid && states && eid in states) {
+    const rawState = states[eid]?.state;
+    const normalized = typeof rawState === "string" ? rawState.trim().toLowerCase() : "";
+    if (normalized === "unavailable" || normalized === "unknown") {
+      return { value: null, unavailable: true };
+    }
+    const parsed = parseFiniteState(rawState);
+    if (parsed !== null) {
+      return { value: parsed, unavailable: false };
+    }
+  }
+  const fallback =
+    descriptor.liveFallback !== undefined ? descriptor.liveFallback : meta?.live?.[descriptor.key];
+  if (typeof fallback === "number" && Number.isFinite(fallback)) {
+    const converted = displayUnit
+      ? convertNativeToDisplayUnit(metric, fallback, displayUnit)
+      : fallback;
+    return { value: converted, unavailable: false };
+  }
+  if (descriptor.unitKey) {
+    const unit = meta?.compare_units?.find((u) => u.key === descriptor.unitKey);
+    return { value: null, unavailable: unit ? !unit.available : meta?.available === false };
+  }
+  return { value: null, unavailable: meta?.available === false };
 }
 
 /** Resolve live reading for one chart entity key without masking `unavailable`/`unknown`. */
@@ -627,12 +820,17 @@ export function resolveLiveEntityValue(
 export function thresholdForMetric(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
+  humidityMode: HumidityChartMode = "rh",
 ): number | null {
-  if (!meta) return null;
+  if (!meta || meta.scope === "house") return null;
   if (metric === "co2" && typeof meta.co2_starting_point === "number") {
     return meta.co2_starting_point;
   }
-  if (metric === "humidity" && typeof meta.humidity_starting_point === "number") {
+  if (
+    metric === "humidity" &&
+    humidityMode === "rh" &&
+    typeof meta.humidity_starting_point === "number"
+  ) {
     return meta.humidity_starting_point;
   }
   return null;
@@ -671,7 +869,8 @@ function _buildCandidateTicks(
     : Math.ceil(hi / step) * step;
   const ticks: number[] = [];
   for (let tick = niceMin; tick <= niceMax + step * 0.001; tick += step) {
-    const rounded = Number(tick.toFixed(1));
+    const raw = Number(tick.toFixed(4));
+    const rounded = raw === 0 ? 0 : raw;
     if (ticks.length === 0 || ticks[ticks.length - 1] !== rounded) {
       ticks.push(rounded);
     }
@@ -731,6 +930,7 @@ export function computeMultiSeriesYDomain(
   thresholdValue: number | null = null,
   includeMinMax = true,
   displayUnit?: string,
+  humidityMode: HumidityChartMode = "rh",
 ): YDomain {
   const vals: number[] = [];
   for (const pts of Object.values(seriesMap)) {
@@ -746,7 +946,8 @@ export function computeMultiSeriesYDomain(
     vals.push(thresholdValue);
   }
 
-  const unit = displayUnit?.trim() || metricYAxisUnit(metric);
+  const isAbsHum = metric === "humidity" && humidityMode === "abs";
+  const unit = displayUnit?.trim() || metricYAxisUnit(metric, humidityMode);
   if (vals.length === 0) {
     if (metric === "airflow") {
       if (unit === "ft³/min" || unit === "CFM" || unit === "cfm") {
@@ -762,7 +963,12 @@ export function computeMultiSeriesYDomain(
     }
     if (metric === "co2") return { min: 400, max: 1200, ticks: [400, 600, 800, 1000, 1200] };
     if (metric === "voc") return { min: 0, max: 1000, ticks: [0, 250, 500, 750, 1000] };
+    if (isAbsHum) return { min: 0, max: 16, ticks: [0, 4, 8, 12, 16] };
     if (metric === "humidity") return { min: 30, max: 80, ticks: [30, 40, 50, 60, 70, 80] };
+    if (metric === "thermal") {
+      if (unit === "kW") return { min: 0, max: 1, ticks: [0, 0.25, 0.5, 0.75, 1] };
+      return { min: 0, max: 500, ticks: [0, 100, 200, 300, 400, 500] };
+    }
     return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
   }
 
@@ -780,6 +986,9 @@ export function computeMultiSeriesYDomain(
             ? 1
             : 40;
     hi = Math.max(hi, minTop);
+  } else if (metric === "thermal") {
+    lo = 0;
+    hi = Math.max(hi, unit === "kW" ? 0.5 : 50);
   } else {
     const minSpan =
       metric === "temp"
@@ -790,9 +999,11 @@ export function computeMultiSeriesYDomain(
           ? 300
           : metric === "voc"
             ? 200
-            : metric === "hrv"
-              ? 20
-              : 20;
+            : isAbsHum
+              ? 3
+              : metric === "hrv"
+                ? 20
+                : 20;
     if (hi - lo < minSpan) {
       const mid = (lo + hi) / 2;
       lo = mid - minSpan / 2;
@@ -801,16 +1012,17 @@ export function computeMultiSeriesYDomain(
   }
 
   const pad = (hi - lo) * 0.06;
-  if (metric !== "airflow") lo -= pad;
+  if (metric !== "airflow" && metric !== "thermal") lo -= pad;
   hi += pad;
 
   const clampZero =
     metric === "airflow" ||
+    metric === "thermal" ||
     metric === "co2" ||
     metric === "voc" ||
     metric === "humidity" ||
     metric === "hrv";
-  const clampHundred = metric === "humidity" || metric === "hrv";
+  const clampHundred = (metric === "humidity" && !isAbsHum) || metric === "hrv";
 
   if (clampZero) lo = Math.max(0, lo);
   if (clampHundred) hi = Math.min(100, hi);
@@ -1202,15 +1414,24 @@ export function isRecorderUnavailableError(err: unknown): boolean {
   );
 }
 
-export function resolveYTickDecimals(metric: MeltemChartMetric, ticks: readonly number[]): number {
-  if (metric === "temp") {
-    const hasFraction = ticks.some((t) => Math.abs(Math.round(t) - t) > 1e-4);
-    return hasFraction ? 1 : 0;
+export function resolveYTickDecimals(
+  _metric: MeltemChartMetric,
+  ticks: readonly number[],
+  _humidityMode: HumidityChartMode = "rh",
+): number {
+  if (ticks.some((t) => Math.abs(Math.round(t * 10) - t * 10) > 1e-4)) {
+    return 2;
+  }
+  if (ticks.some((t) => Math.abs(Math.round(t) - t) > 1e-4)) {
+    return 1;
   }
   return 0;
 }
 
-export function metricYAxisUnit(metric: MeltemChartMetric): string {
+export function metricYAxisUnit(
+  metric: MeltemChartMetric,
+  humidityMode: HumidityChartMode = "rh",
+): string {
   switch (metric) {
     case "airflow":
       return "m³/h";
@@ -1220,8 +1441,11 @@ export function metricYAxisUnit(metric: MeltemChartMetric): string {
     case "voc":
       return "ppm";
     case "humidity":
+      return humidityMode === "abs" ? "g/m³" : "%";
     case "hrv":
       return "%";
+    case "thermal":
+      return "W";
   }
 }
 
@@ -1230,28 +1454,38 @@ export function formatChartValue(
   value: number | null,
   lang: string,
   unit?: string,
+  humidityMode: HumidityChartMode = "rh",
 ): string {
   if (value === null || !Number.isFinite(value)) return "—";
   if (metric === "airflow") {
     const u = unit?.trim() || "m³/h";
     if (u === "m³/h") return formatAirflow(value);
     const decimals = u === "L/s" || u === "l/s" || u === "m³/min" ? 1 : 0;
-    return `${formatDecimal(value, decimals, lang)} ${u}`;
+    return `${formatDecimal(value, decimals, lang)}\u00a0${u}`;
   }
   if (metric === "temp") {
     const u = unit?.trim() || "°C";
-    return `${formatDecimal(value, 1, lang)} ${u}`;
+    return `${formatDecimal(value, 1, lang)}\u00a0${u}`;
   }
   if (metric === "co2" || metric === "voc") {
     const u = unit?.trim() || "ppm";
-    return `${Math.round(value)} ${u}`;
+    return `${Math.round(value)}\u00a0${u}`;
+  }
+  if (metric === "thermal") {
+    const u = unit?.trim() || "W";
+    const decimals = u === "kW" ? 2 : 0;
+    return `${formatDecimal(value, decimals, lang)}\u00a0${u}`;
+  }
+  if (metric === "humidity" && (humidityMode === "abs" || unit?.trim() === "g/m³")) {
+    const u = unit?.trim() || "g/m³";
+    return `${formatDecimal(value, 1, lang)}\u00a0${u}`;
   }
   return formatPercent(value, 0, lang);
 }
 
-/** Format a signed airflow balance or temperature delta (`+5 m³/h`, `−1.4 °C`, `+2.5 °F`). */
+/** Format a signed airflow balance, temperature delta, or moisture delta (`+5\u00a0m³/h`, `−1.4\u00a0°C`, `−2.1\u00a0g/m³`). */
 export function formatSignedChartDelta(
-  metric: "airflow" | "temp",
+  metric: "airflow" | "temp" | "abs_humidity",
   value: number,
   lang: string,
   unit?: string,
@@ -1261,10 +1495,14 @@ export function formatSignedChartDelta(
     const u = unit?.trim() || "m³/h";
     if (u === "m³/h") return formatAirflow(value, true);
     const decimals = u === "L/s" || u === "l/s" || u === "m³/min" ? 1 : 0;
-    return `${formatSignedDecimal(value, decimals, lang)} ${u}`;
+    return `${formatSignedDecimal(value, decimals, lang)}\u00a0${u}`;
+  }
+  if (metric === "abs_humidity") {
+    const u = unit?.trim() || "g/m³";
+    return `${formatSignedDecimal(value, 1, lang)}\u00a0${u}`;
   }
   const u = unit?.trim() || "°C";
-  return `${formatSignedDecimal(value, 1, lang)} ${u}`;
+  return `${formatSignedDecimal(value, 1, lang)}\u00a0${u}`;
 }
 
 export function formatAxisTime(tsMs: number, range: MeltemChartRange, lang: string): string {

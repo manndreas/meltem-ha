@@ -26,17 +26,17 @@ Meltem Modbus (`meltem_ventilation`) is an unofficial integration that talks dir
 | **Cloud-tied app & isolated rooms** — the vendor app cannot react to Home Assistant presence, windows, or room schedules | **100% local after pairing** — talks directly to `M-WRG-GW` over USB or LAN and exposes native HA entities, service actions, and filter triggers. |
 | **Fragile raw YAML Modbus maps** — polling flat register lists at fixed intervals swamps the sensitive `M-WRG-GW` bus and drops RF replies | **Gateway-safe coordinator** — staggered `0.5–10 req/s` scheduler, grouped register blocks, per-unit backoff, and explicit write readback confirmation. |
 | **Coarse percentage fan sliders** — generic fan entities hide real `m³/h` flows, unbalanced/one-sided operation, and cross ventilation | **Native-`m³/h` precision** — directional or linked supply/extract controls, atomic `set_airflow` writes, and auto-balanced multi-room `set_cross_ventilation`. |
-| **Dashboard YAML sprawl** — hours spent wiring third-party cards for sensor curves, HRV schematics, and link diagnostics | **Zero-config sidebar dashboard** — auto-registered **Meltem** dashboard and 7 responsive Lit cards with zero extra Marketplace frontend packages. |
+| **Dashboard YAML sprawl** — hours spent wiring third-party cards for sensor curves, HRV schematics, and link diagnostics | **Zero-config sidebar dashboard** — auto-registered **Meltem** dashboard and 9 responsive Lit cards with zero extra Marketplace frontend packages. |
 
 ## What It Controls
 
 | Subsystem | Highlights |
 | --- | --- |
 | 🌬️ **Directional & Linked Airflow** | Separate **Supply air** and **Extract air** `fan` entities for balanced, unbalanced, or one-sided airflow, a **Link supply and extract air** switch (off by default), and atomic `meltem_ventilation.set_airflow` commits in native `m³/h`. |
-| 🔀 **Cross-Ventilation Studio** | Multi-room **Supply / Unchanged / Extract** assignment via `meltem_ventilation.set_cross_ventilation` and `meltem-cross-ventilation-card`, with automatic total-flow balancing across unequal room counts, capacity caps, and frost-protection lockouts. |
-| 🎛️ **Modes, Curves & 230 V Input** | **Quick mode** (`Low`, `Medium`, `High`), temporary **Intensive ventilation** override, capability-gated **Sensor control** (humidity, CO₂, auto), editable humidity & CO₂ curve thresholds, and optional wired 230 V external input parameters. |
-| ♻️ **Climate, 4-Stream HRV & Energy** | Outdoor, supply, extract, and exhaust temperatures, measured airflow & balance, humidity, CO₂, VOC, psychrometric **Dehumidification possible** (`g/m³`), **Heat recovery efficiency** (`%`), and opt-in thermal power (`W`) & energy (`kWh`). |
-| 📊 **Built-In Dashboard & 7 Cards** | Automatic `/meltem-ventilation` sidebar dashboard, embeddable `custom:meltem-ventilation` Lovelace strategies, 7 standalone Card Picker cards (`360 px` mobile to full-width), and zero-Modbus YAML/JSON export. |
+| 🔀 **Cross-Ventilation Studio** | Multi-room **Supply / Unchanged / Extract** assignment via `meltem_ventilation.set_cross_ventilation` and `meltem-cross-ventilation-card`, with smart 1-click draft suggestions, saved local favorites, automatic total-flow balancing across unequal room counts, capacity caps, and frost-protection lockouts. |
+| 🎛️ **Modes, Curves & 230 V Input** | **Quick mode** (`Low`, `Medium`, `High`), whole-house **Auto** sensor control, temporary **Intensive ventilation** override, capability-gated **Sensor control** (humidity, CO₂, auto), editable humidity & CO₂ curve thresholds, and optional wired 230 V external input parameters. |
+| ♻️ **Climate, 4-Stream HRV & Energy** | Outdoor, supply, extract, and exhaust temperatures, multi-room climate comparison charts & room matrix, measured airflow & balance, humidity (`% RH` & `g/m³`), CO₂, VOC, psychrometric **Dehumidification possible**, **Heat recovery efficiency** (`%`), and opt-in thermal power (`W`) & energy (`kWh`). |
+| 📊 **Built-In Dashboard & 9 Cards** | Automatic `/meltem-ventilation` sidebar dashboard, embeddable `custom:meltem-ventilation` Lovelace strategies, 9 standalone Card Picker cards (incl. native-HA `tile` room cards, `360 px` mobile to full-width), and zero-Modbus YAML/JSON export. |
 | 🛠️ **Health, Filters & Repairs** | Filter countdown with **Filter change due** automation trigger/condition, per-unit **Read health** & write confirmation tracking, gateway link KPIs, opt-in operating hours & RF telemetry, and interactive **Repairs** for new units or missing sensors. |
 
 ## How It Works
@@ -57,11 +57,11 @@ Because the `M-WRG-GW` gateway relays Modbus requests to each room unit over Mel
 | **Psychrometrics, HRV % & `kWh`** | Derived (`0` extra reads) | Computes absolute humidity (`g/m³`), dehumidification margin, sensible HRV efficiency, and restart-safe `W`/`kWh` totals locally |
 
 > [!TIP]
-> **Bus-safe UI by design.** Opening the dashboard, scrubbing `6h` / `24h` / `7d` history charts, or calling `meltem_ventilation.export_dashboard_config` never issues extra Modbus reads. Sliders commit only on release via atomic `set_airflow` writes, and control entities stay operable as long as a unit answers even if an optional sensor group is unavailable.
+> **Bus-safe UI by design.** Opening the dashboard, scrubbing `6h` / `24h` / `7d` / `30d` history charts, or calling `meltem_ventilation.export_dashboard_config` never issues extra Modbus reads. Sliders commit only on release via atomic `set_airflow` writes, and control entities stay operable as long as a unit answers even if an optional sensor group is unavailable.
 
 ## Inside the Dashboard
 
-Once configured, Meltem Modbus registers a live **Meltem** (`mdi:air-filter`) sidebar dashboard (`/meltem-ventilation`) with **zero third-party Marketplace cards**. Views adapt automatically to your setup — **Overview**, **Cross-ventilation** (`2+` units), **Climate & HRV** (`-F` / `-FC` / `O/VOC-AUL` units), **Maintenance & System**, and per-unit **Room detail** subviews. Every screenshot below adapts automatically to your GitHub light/dark theme.
+Once configured, Meltem Modbus registers a live **Meltem** (`mdi:air-filter`) sidebar dashboard (`/meltem-ventilation`) with **zero third-party Marketplace cards**. Views adapt automatically to your setup — **Overview** (direct 2-column room cockpit for 1 unit, whole-house cockpit + room grid for 2+ units), **Climate & HRV** (or **History** for plain-unit setups), **Maintenance & System**, plus **Cross-ventilation** and per-unit **Room detail** subviews. Every screenshot below adapts automatically to your GitHub light/dark theme.
 
 ### Room Detail — Native `m³/h`, Sensor Curves, 4-Stream HRV & History
 
@@ -71,19 +71,19 @@ Once configured, Meltem Modbus registers a live **Meltem** (`mdi:air-filter`) si
   <img alt="Meltem room detail view showing native m³/h room controls, interactive humidity and CO2 control curves, 4-airstream heat recovery schematic, and 24h history chart" src="./docs/images/screenshots/dashboard-room-dark.webp">
 </picture>
 
-| Cross-Ventilation Studio & Flow Preview | Climate Trends & 4-Airstream HRV |
+| Cross-Ventilation Studio & Multi-Room Trend | Multi-Room Climate Trends & 4-Airstream HRV |
 | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-cross-vent-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-cross-vent-light.webp"><img alt="Meltem Cross-ventilation Studio showing Supply, Unchanged, and Extract room assignments, capacity guard, and balanced distribution preview" src="./docs/images/screenshots/dashboard-cross-vent-dark.webp"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-climate-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-climate-light.webp"><img alt="Meltem Climate and HRV tab showing 24-hour temperature recovery ΔT chart and per-room counterflow heat exchanger schematics" src="./docs/images/screenshots/dashboard-climate-dark.webp"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-cross-vent-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-cross-vent-light.webp"><img alt="Meltem Cross-ventilation Studio showing smart suggestions, Supply/Unchanged/Extract room assignments, balanced distribution preview, and multi-room temperature trend" src="./docs/images/screenshots/dashboard-cross-vent-dark.webp"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-climate-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-climate-light.webp"><img alt="Meltem Climate and HRV tab showing 24-hour multi-room temperature comparison chart and 3-column counterflow heat exchanger schematics" src="./docs/images/screenshots/dashboard-climate-dark.webp"></picture> |
 
-| Gateway Link, Filter Countdown & Read Health | Native Device Pages & Unit Subentries |
+| Filter Countdown, System Logbook & Modbus Health | Native Device Pages & Unit Subentries |
 | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-maintenance-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-maintenance-light.webp"><img alt="Meltem Maintenance and System tab showing gateway Modbus link KPIs, urgency-sorted filter bars, and expandable per-unit read health" src="./docs/images/screenshots/dashboard-maintenance-dark.webp"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-unit-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-unit-light.webp"><img alt="Meltem native Home Assistant room unit device page showing directional fan controls, sensors, and linked automations" src="./docs/images/screenshots/device-unit-dark.webp"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-maintenance-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-maintenance-light.webp"><img alt="Meltem Maintenance and System tab showing urgency-sorted filter bars, system logbook, gateway Modbus link KPIs, and expandable per-unit read health" src="./docs/images/screenshots/dashboard-maintenance-dark.webp"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/device-unit-dark.webp"><source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/device-unit-light.webp"><img alt="Meltem native Home Assistant room unit device page showing directional fan controls, sensors, and linked automations" src="./docs/images/screenshots/device-unit-dark.webp"></picture> |
 
 ### Four Ways to Use the Frontend
 
 - **Automatic sidebar dashboard:** Enabled out of the box at `/meltem-ventilation` and toggleable live under **Configure → Dashboard settings** without restarting Modbus.
 - **Lovelace strategies:** Embed the full dashboard, any view (`overview`, `cross-ventilation`, `climate`, `maintenance`, `room`), or a single section (`custom:meltem-ventilation`) inside existing dashboards.
-- **7 standalone Card Picker cards:** `meltem-house-control-card`, `meltem-room-card`, `meltem-cross-ventilation-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card`, `meltem-unit-settings-card`, and `meltem-health-maintenance-card`.
+- **9 standalone Card Picker cards:** `meltem-house-control-card`, `meltem-room-card` (`full`, `compact`, `tile`), `meltem-cross-ventilation-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card`, `meltem-climate-matrix-card`, `meltem-unit-settings-card`, `meltem-filter-maintenance-card`, and `meltem-system-health-card`.
 - **Editable YAML / JSON export:** Export the complete dashboard or any single view via `meltem_ventilation.export_dashboard_config`.
 
 More screenshots — including the gateway device page, unit subentries, and setup wizard — along with YAML card options live in the [Dashboard & Custom Cards Guide](./docs/DASHBOARD.md) and [Setup Guide](./docs/SETUP.md#screenshots).
@@ -160,7 +160,7 @@ Readings appear progressively after startup through the staggered rate-limited s
 | Guide | Covers |
 | --- | --- |
 | [Setup & Configuration](./docs/SETUP.md) | Identifying units via `R-code`, network bridges, MBAP notes, integration options, and setup screenshots |
-| [Dashboard & Custom Cards](./docs/DASHBOARD.md) | Built-in sidebar dashboard, Lovelace strategies, all 7 custom cards, YAML/JSON export, and standard HA cards |
+| [Dashboard & Custom Cards](./docs/DASHBOARD.md) | Built-in sidebar dashboard, Lovelace strategies, all 9 custom cards, YAML/JSON export, and standard HA cards |
 | [Control Behavior & Service Actions](./docs/CONTROLS.md) | Directional & linked fans, quick and sensor modes, intensive ventilation, 230 V external input, and actions |
 | [Automation Examples](./docs/AUTOMATION_EXAMPLES.md) | Ready-to-use YAML automations, plus the [Filter change due trigger](./docs/TRIGGER_FILTER_CHANGE_DUE.md) and [condition](./docs/CONDITION_FILTER_CHANGE_DUE.md) |
 | [Polling, Read Health & Diagnostics](./docs/DIAGNOSTICS.md) | Refresh intervals, read-group health, write confirmation, gateway counters, and troubleshooting |

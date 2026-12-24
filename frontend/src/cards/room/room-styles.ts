@@ -1,9 +1,9 @@
 /**
  * Scoped styles for `custom:meltem-room-card`.
  *
- * Uses `MV_TOKENS` and container queries (`@container`) so both `compact`
- * overview tiles and `full` detail cards stay crisp down to 360px with zero
- * horizontal overflow.
+ * Uses `MV_TOKENS` and container queries (`@container`) so `full`, `compact`,
+ * and native-HA `tile` layouts stay crisp from 2-up tiles (~220px) and 360px
+ * mobile through 1280px desktop with zero horizontal overflow.
  */
 
 import { css } from "lit";
@@ -42,7 +42,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-room-profile {
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -158,16 +158,16 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-supply-arrow,
   .mv-extract-arrow {
-    font-size: 0.82em;
+    font-size: max(12px, 0.82em);
     line-height: 1;
   }
 
   .mv-supply-arrow {
-    color: var(--mv-supply-color);
+    color: var(--mv-supply-accent);
   }
 
   .mv-extract-arrow {
-    color: color-mix(in srgb, var(--mv-extract-color) 75%, var(--primary-text-color));
+    color: var(--mv-extract-accent);
   }
 
   .mv-hero-sep {
@@ -182,6 +182,7 @@ export const ROOM_CARD_STYLES = css`
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
+    margin-inline-start: auto;
   }
 
   .mv-link-toggle {
@@ -279,11 +280,11 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-split-slider-label.is-supply ha-icon {
-    color: var(--mv-supply-color);
+    color: var(--mv-supply-accent);
   }
 
   .mv-split-slider-label.is-extract ha-icon {
-    color: color-mix(in srgb, var(--mv-extract-color) 84%, var(--primary-text-color));
+    color: var(--mv-extract-accent);
   }
 
   .mv-split-slider-val {
@@ -465,7 +466,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-metric-item.is-ok ha-icon {
-    color: var(--mv-recovery-color);
+    color: var(--mv-recovery-accent);
   }
 
   .mv-metric-item.is-warn {
@@ -549,6 +550,343 @@ export const ROOM_CARD_STYLES = css`
     --mv-stack-gap: 10px;
   }
 
+  /* Native-HA tile layout (layout: "tile"): ~120–145px tall, 3 compact rows. */
+  .mv-room-card.is-tile {
+    padding: 10px 12px;
+    --mv-stack-gap: 8px;
+  }
+
+  .mv-tile-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 38px;
+  }
+
+  .mv-tile-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .mv-tile-main-btn {
+    appearance: none;
+    box-sizing: border-box;
+    padding: 2px 6px;
+    margin: -2px -6px;
+    border: none;
+    border-radius: var(--mv-radius-m, 10px);
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+  }
+
+  .mv-tile-main-btn:hover {
+    background: var(--mv-hover-bg);
+  }
+
+  .mv-tile-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    --mdc-icon-size: 19px;
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
+    color: var(--mv-primary-accent);
+  }
+
+  .mv-tile-icon ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 19px;
+    height: 19px;
+    line-height: 1;
+  }
+
+  .mv-room-card.is-tile.tone-blue .mv-tile-icon {
+    background: color-mix(in srgb, var(--info-color, #0288d1) 15%, transparent);
+    color: var(--mv-supply-color);
+  }
+
+  .mv-room-card.is-tile.tone-amber .mv-tile-icon {
+    background: color-mix(in srgb, var(--warning-color, #f59e0b) 16%, transparent);
+    color: var(--mv-warn-accent);
+  }
+
+  .mv-room-card.is-tile.tone-red .mv-tile-icon {
+    background: color-mix(in srgb, var(--error-color, #e53935) 15%, transparent);
+    color: var(--error-color, #e53935);
+  }
+
+  .mv-room-card.is-tile.tone-grey .mv-tile-icon {
+    background: var(--mv-surface-subtle);
+    color: var(--secondary-text-color);
+  }
+
+  .mv-tile-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .mv-tile-name {
+    font-size: var(--mv-font-m);
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--primary-text-color);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mv-tile-sub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+
+  .mv-tile-flow {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    font-size: var(--mv-font-s);
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .mv-tile-flow.is-muted {
+    font-weight: 600;
+    color: var(--secondary-text-color);
+  }
+
+  .mv-tile-flow.is-split {
+    gap: 3px;
+  }
+
+  .mv-tile-split-num {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 1px;
+  }
+
+  .mv-tile-split-sep {
+    color: var(--secondary-text-color);
+    font-weight: 500;
+  }
+
+  .mv-tile-unit {
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    color: var(--secondary-text-color);
+  }
+
+  .mv-tile-mode-chip {
+    min-height: 20px;
+    padding-inline: 7px;
+    min-width: 0;
+    white-space: nowrap;
+    --mdc-icon-size: 13px;
+  }
+
+  .mv-tile-mode-chip.is-write {
+    flex-shrink: 1;
+  }
+
+  .mv-tile-mode-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mv-tile-actual {
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .mv-tile-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .mv-tile-alert {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0 6px;
+    border-radius: var(--mv-radius-pill);
+    border: 1px solid var(--mv-divider);
+    background: var(--mv-surface-subtle);
+    color: var(--primary-text-color);
+    font-family: inherit;
+    line-height: 1;
+    --mdc-icon-size: 15px;
+    flex-shrink: 0;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  button.mv-tile-alert {
+    cursor: pointer;
+  }
+
+  button.mv-tile-alert:hover {
+    border-color: var(--primary-color, #03a9f4);
+  }
+
+  .mv-tile-alert ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .mv-tile-alert.is-error {
+    background: color-mix(in srgb, var(--error-color, #e53935) 14%, transparent);
+    border-color: color-mix(in srgb, var(--error-color, #e53935) 45%, transparent);
+  }
+
+  .mv-tile-alert.is-error ha-icon {
+    color: var(--error-color, #e53935);
+  }
+
+  .mv-tile-alert.is-warn {
+    background: color-mix(in srgb, var(--warning-color, #f59e0b) 15%, transparent);
+    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 45%, transparent);
+  }
+
+  .mv-tile-alert.is-warn ha-icon {
+    color: var(--mv-warn-accent);
+  }
+
+  .mv-tile-alert.is-info {
+    background: color-mix(in srgb, var(--info-color, #0288d1) 14%, transparent);
+    border-color: color-mix(in srgb, var(--info-color, #0288d1) 44%, transparent);
+  }
+
+  .mv-tile-alert.is-info ha-icon {
+    color: var(--mv-supply-color);
+  }
+
+  .mv-tile-alert-count {
+    font-size: var(--mv-font-xs);
+    font-weight: 700;
+    line-height: 1;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mv-tile-power {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    --mdc-icon-size: 17px;
+  }
+
+  .mv-tile-slider {
+    --mv-slider-height: 32px;
+    --mv-track-radius: 9px;
+    --mv-thumb-width: 14px;
+    --mv-thumb-height: 20px;
+    --mv-thumb-radius: 5px;
+  }
+
+  .mv-tile-kpis {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding-top: 6px;
+    margin-inline: -5px;
+    margin-bottom: -3px;
+    border-top: 1px solid var(--mv-divider);
+  }
+
+  .mv-tile-kpi-item {
+    min-height: 26px;
+    padding: 2px 5px;
+    gap: 3px;
+  }
+
+  .mv-tile-kpi-item.is-warn,
+  .mv-tile-kpi-item.is-error {
+    padding: 3px 7px 1px;
+    margin-inline: 2px;
+  }
+
+  @container (max-width: 290px) {
+    .mv-room-card.is-tile .mv-tile-icon {
+      width: 32px;
+      height: 32px;
+      --mdc-icon-size: 17px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-main {
+      gap: 8px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-actual {
+      display: none;
+    }
+
+    .mv-room-card.is-tile .mv-tile-flow.is-split .mv-tile-unit {
+      display: none;
+    }
+
+    .mv-room-card.is-tile .mv-tile-kpis {
+      gap: 2px 4px;
+    }
+  }
+
+  @container (max-width: 245px) {
+    .mv-room-card.is-tile .mv-tile-mode-chip ha-icon {
+      display: none;
+    }
+
+    .mv-room-card.is-tile .mv-tile-mode-chip {
+      padding-inline: 6px;
+    }
+  }
+
+  @container (max-width: 215px) {
+    .mv-room-card.is-tile .mv-tile-mode-chip:not(.is-write) {
+      display: none;
+    }
+  }
+
   @container (min-width: 740px) {
     .mv-room-toolbar {
       flex-direction: row;
@@ -578,7 +916,15 @@ export const ROOM_CARD_STYLES = css`
 
   @container (max-width: 420px) {
     .mv-hero-readout.is-split .mv-hero-write-label {
-      display: none;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
     }
 
     .mv-hero-readout.is-split .mv-hero-write-chip {
@@ -616,6 +962,8 @@ export const ROOM_CARD_STYLES = css`
     }
 
     .mv-room-title-btn,
+    .mv-tile-main-btn,
+    .mv-tile-alert,
     .mv-metric-item {
       transition: none;
     }

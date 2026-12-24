@@ -4,7 +4,18 @@
 
 import type { CommonUiI18nKey, HouseCardI18nKey } from "../../generated/card_i18n.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
-import { type CardTone, type ChipTone, DEFAULT_BALANCED_RETURN_AIRFLOW } from "../shared.ts";
+import { isGermanLang } from "../../shared/format.ts";
+import {
+  type CardTone,
+  type ChipTone,
+  DEFAULT_BALANCED_RETURN_AIRFLOW,
+  isSensorCapableUnit,
+  isSensorControlledOperationMode,
+  type PlainBalancedTarget,
+  planSensorReturn,
+  type SensorModeTarget,
+  type SensorReturnPlan,
+} from "../shared.ts";
 
 export interface HouseCardConfig {
   type?: string;
@@ -39,6 +50,15 @@ export interface HouseIntensiveState {
   allOnlineActive: boolean;
 }
 
+export interface HouseSensorState {
+  state: "all" | "partial" | "none";
+  activeCount: number;
+  onlineCapableCount: number;
+  configuredCapableCount: number;
+  allOnlineActive: boolean;
+  allUnitsCapable: boolean;
+}
+
 export interface HouseWriteStatusInfo {
   kind: "pending" | "issue";
   tone: ChipTone;
@@ -71,17 +91,27 @@ export interface HouseAirflowCapacity {
   extractFillPct: number;
 }
 
+export interface HouseFilterSoonInfo {
+  count: number;
+  minDays: number;
+  label: string;
+  tooltip: string;
+  navigationPath: string;
+}
+
+export const HOUSE_FILTER_SOON_DAYS = 30;
+
 export type HouseLabels = Readonly<Record<HouseCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
-export { DEFAULT_BALANCED_RETURN_AIRFLOW };
-
-const _SENSOR_CONTROL_MODES = new Set(["humidity_control", "co2_control", "automatic"]);
-
-/** Return true when `operation_mode` is an active sensor-driven control mode. */
-export function isSensorControlledOperationMode(mode: string | null | undefined): boolean {
-  return typeof mode === "string" && _SENSOR_CONTROL_MODES.has(mode);
-}
+export {
+  DEFAULT_BALANCED_RETURN_AIRFLOW,
+  isSensorControlledOperationMode,
+  type PlainBalancedTarget,
+  planSensorReturn,
+  type SensorModeTarget,
+  type SensorReturnPlan,
+};
 
 /** Return the sanitized whole-house maximum airflow cap (`> 0`, fallback `100`). */
 export function resolveHouseAirflowCap(data: HouseOverviewPayload): number {
@@ -107,6 +137,64 @@ export function housePresetLabel(id: HouseQuickPresetId | "off", labels: HouseLa
 /** Return true when at least one configured unit exposes an `intensive` switch entity. */
 export function hasIntensiveCapableUnits(data: HouseOverviewPayload): boolean {
   return data.units.some((u) => Boolean(u.intensive_entity_id));
+}
+
+/** Return true when at least one configured unit supports automatic sensor control. */
+export function hasSensorCapableUnits(data: HouseOverviewPayload): boolean {
+  return data.units.some((u) => isSensorCapableUnit(u));
+}
+
+/**
+ * Collect online sensor-capable unit `operation_mode` targets, skipping units
+ * that are already running any active sensor-driven control mode
+ * (`humidity_control`, `co2_control`, `automatic`).
+ */
+export function collectSensorModeTargets(data: HouseOverviewPayload): SensorModeTarget[] {
+  const targets: SensorModeTarget[] = [];
+  for (const unit of data.units) {
+    if (!unit.available || !unit.operation_mode_entity_id || !unit.default_sensor_mode) {
+      continue;
+    }
+    if (isSensorControlledOperationMode(unit.operation_mode)) continue;
+    targets.push({
+      entityId: unit.operation_mode_entity_id,
+      unitName: unit.name,
+      option: unit.default_sensor_mode,
+    });
+  }
+  return targets;
+}
+
+/** Compute whole-house sensor control state (`all`, `partial`, `none`) across sensor-capable units. */
+export function computeHouseSensorState(data: HouseOverviewPayload): HouseSensorState {
+  const configuredCapable = data.units.filter((u) => isSensorCapableUnit(u));
+  const onlineCapable = configuredCapable.filter((u) => u.available);
+  const activeCount = onlineCapable.filter((u) =>
+    isSensorControlledOperationMode(u.operation_mode),
+  ).length;
+  const allOnlineActive = onlineCapable.length > 0 && activeCount === onlineCapable.length;
+  const allUnitsCapable =
+    data.configured_unit_count > 0 && configuredCapable.length === data.configured_unit_count;
+
+  if (activeCount === 0) {
+    return {
+      state: "none",
+      activeCount: 0,
+      onlineCapableCount: onlineCapable.length,
+      configuredCapableCount: configuredCapable.length,
+      allOnlineActive: false,
+      allUnitsCapable,
+    };
+  }
+  const allConfiguredOnline = onlineCapable.length === configuredCapable.length;
+  return {
+    state: allOnlineActive && allConfiguredOnline ? "all" : "partial",
+    activeCount,
+    onlineCapableCount: onlineCapable.length,
+    configuredCapableCount: configuredCapable.length,
+    allOnlineActive,
+    allUnitsCapable,
+  };
 }
 
 /** Collect available unit `preset_mode` targets (skipping offline units). */
@@ -246,7 +334,12 @@ export function computeActiveHousePreset(
   const firstPreset = availableUnits[0].preset_mode;
   if (
     (firstPreset === "low" || firstPreset === "medium" || firstPreset === "high") &&
-    availableUnits.every((u) => u.preset_mode === firstPreset && u.intensive_active !== true)
+    availableUnits.every(
+      (u) =>
+        u.preset_mode === firstPreset &&
+        u.intensive_active !== true &&
+        !isSensorControlledOperationMode(u.operation_mode),
+    )
   ) {
     return firstPreset;
   }
@@ -374,6 +467,53 @@ export function computeHouseAirflowCapacity(data: HouseOverviewPayload): HouseAi
     extractPct: extract.pct,
     supplyFillPct: supply.fillPct,
     extractFillPct: extract.fillPct,
+  };
+}
+
+/**
+ * Summarize units whose filter change is due soon (`<= 30 d`) without yet being
+ * overdue (`filter_change_due === true`, which already produces a full alert row).
+ */
+export function computeHouseFilterSoon(
+  data: HouseOverviewPayload,
+  labels: HouseLabels,
+  lang: string,
+): HouseFilterSoonInfo | null {
+  const soonUnits = data.units
+    .filter(
+      (u): u is typeof u & { days_until_filter_change: number } =>
+        u.filter_change_due !== true &&
+        typeof u.days_until_filter_change === "number" &&
+        Number.isFinite(u.days_until_filter_change) &&
+        u.days_until_filter_change <= HOUSE_FILTER_SOON_DAYS,
+    )
+    .sort(
+      (a, b) =>
+        a.days_until_filter_change - b.days_until_filter_change || a.name.localeCompare(b.name),
+    );
+  if (soonUnits.length === 0) {
+    return null;
+  }
+  const minDays = Math.max(0, Math.round(soonUnits[0].days_until_filter_change));
+  const label =
+    soonUnits.length === 1
+      ? labels.filter_soon_single.replaceAll("{days}", String(minDays))
+      : labels.filter_soon_multi.replaceAll("{count}", String(soonUnits.length));
+  const de = isGermanLang(lang);
+  const details = soonUnits
+    .map((u) => {
+      const days = Math.max(0, Math.round(u.days_until_filter_change));
+      return de ? `${u.name} (${days}\u00a0T.)` : `${u.name} (${days} d)`;
+    })
+    .join(", ");
+  const tooltip = labels.filter_soon_tooltip.replaceAll("{details}", details);
+  const navigationPath = soonUnits.length === 1 ? soonUnits[0].navigation_path : "maintenance";
+  return {
+    count: soonUnits.length,
+    minDays,
+    label,
+    tooltip,
+    navigationPath,
   };
 }
 

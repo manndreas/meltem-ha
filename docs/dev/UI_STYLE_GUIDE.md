@@ -20,8 +20,10 @@ never like a foreign embedded dashboard.
   `MV_TOKENS` in [tokens.ts](../../frontend/src/styles/tokens.ts).
 - **Respect HA layout contracts:** Wrap every card in `<ha-card>`, expose
   accurate `getCardSize()` and `getGridOptions()`
-  (`{ columns: "full", rows: "auto" }` so standalone cards fill 100% of both
-  `column_span: 1` 12-column and `column_span: 2` 24-column HA Sections grids),
+  (`{ columns: "full", rows: "auto" }` by default so standalone cards fill 100%
+  of both `column_span: 1` 12-column and `column_span: 2` 24-column HA Sections
+  grids, or `{ columns: 6, min_columns: 6, rows: "auto" }` for
+  `meltem-room-card` in `layout: "tile"` so two tiles sit cleanly side by side),
   and let HA's Sections view manage outer margins and section headings.
 - **Native drill-down & standalone safety:** Prefer Home Assistant's native
   `hass-more-info` dialog (`dispatchMoreInfo()`) over inventing duplicate
@@ -287,7 +289,7 @@ Structure cards consistently from highest to lowest urgency:
   `>= 560px` / `820px`.
   - **Nested container contexts on split layouts:** Whenever a card splits into
     2 columns on wide screens (`>= 820px`, e.g. `unit_settings` curves or
-    `maintenance` overview/diagnostics), declare `container-type: inline-size`
+    `system_health` telemetry/diagnostics grids), declare `container-type: inline-size`
     on each column/section so nested KPI and field grids respond to *column*
     width instead of full card width and never get crushed at `840–880px`.
   - **Align `ResizeObserver` with `<ha-card>` content box:** `@container`
@@ -485,9 +487,9 @@ Verify every new or redesigned card against this checklist before merging:
    `custom_components/meltem_ventilation/locale/{en,de}.json` synced via
    `make i18n-sync`, cached `Intl` formatters, typographic minus, DIN 5008
    German percent spacing, and native `m³/h` units.
-10. **Quality gates:** `make check` (`ruff`, `hygiene`, `mypy`, `pyright`,
-    `ws-types`, `i18n-check`, `js-check` incl. `css_parity.test.ts`,
-    `docs-lint`, `pytest`) and `make test-browser` (real Chromium) all pass.
+10. **Quality gates:** `make check` (`ruff`, `hygiene`, `mypy`, `ws-types`,
+    `i18n-check`, `js-check` incl. `css_parity.test.ts`, `docs-lint`, `pytest`)
+    and `make test-browser` (real Chromium) all pass.
 
 ---
 
@@ -527,3 +529,9 @@ Verify every new or redesigned card against this checklist before merging:
 | `--mv-recovery-color` | `var(--success-color, #10b981)` | Heat recovery / optimal range |
 | `--mv-intensive-color` | `#ef6c00` | Intensive ventilation override |
 | `--mv-co2-color` | `#8b5cf6` | CO₂ curve / air-quality series accent |
+
+For multi-room comparison charts (`meltem-climate-chart-card` in `scope: "house"`),
+assign each room a deterministic color from the WCAG-checked 8-color
+color-blind-friendly series palette and pair rooms beyond the first 4 with
+distinct SVG `stroke-dasharray` patterns so curves remain distinguishable
+without relying on hue alone.
