@@ -33,7 +33,7 @@
 - `custom_components/meltem_ventilation/i18n.py`, `locale/{en,de}.json`: zero-dependency runtime localization for dashboard headings and frontend cards (synced into per-card `frontend/src/generated/i18n/*.ts`)
 - `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/`: TypeScript + Lit Lovelace strategies, design system, and custom cards compiled via `esbuild` into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python Lovelace builders (`dashboard.py`), widget payload builders (`widgets.py` facade over `widgets_overview.py`, `widgets_climate.py`, `widgets_maintenance.py`, `_widget_common.py`), sidebar panel (`panel.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), and coalesced push subscriptions (`subscriptions.py`)
 - `docs/dev/UI_STYLE_GUIDE.md`: Home Assistant–first visual, accessibility, and Modbus-safe UX guide for all custom cards and dashboard views
-- `tools/`: scripts for a live gateway, run as modules from the repository root (`python -m tools.<name>`); their link settings are in `tools/_link.py`
+- `tools/`: scripts for a live gateway and local developer workflows, run as modules from the repository root (`python -m tools.<name>`); gateway link settings are in `tools/_link.py`, and `tools/deploy_ha.py` (backed by `tools/_ha_deploy/`) installs/updates/restores official releases on a Home Assistant instance using local `.env` credentials (template in `.env.example`)
 - `docs/`: user-facing integration and automation documentation
 - `docs/dev/reference/`: manufacturer reference extracted from the original Meltem documents (originals in gitignored `docs/meltem/`)
 - `docs/dev/MELTEM.md`: observed register behavior, gateway quirks, and traced app writes

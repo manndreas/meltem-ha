@@ -113,8 +113,9 @@
 ### Other Changes
 
 - Streamlined CI/CD, dependency locking (`uv.lock`), strict `mypy` type
-  checking, real-Chromium frontend verification, and lossless WebP
-  documentation screenshot generation.
+  checking, real-Chromium frontend verification, lossless WebP documentation
+  screenshot generation, and a local Home Assistant deploy/rollback/official-release
+  tool (`tools/deploy_ha.py`, `.env.example`, `make deploy`).
 
 ## 6.0.2 - 2026-12-18
 

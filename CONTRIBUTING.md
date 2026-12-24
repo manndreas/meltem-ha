@@ -99,6 +99,31 @@ environment:
   workaround that only re-enables `socketpair` and still blocks outbound
   sockets, so do not widen it.
 
+## Deploying to a Home Assistant instance
+
+To test local changes directly on a Home Assistant instance — or switch back to
+the latest official GitHub Release — copy `.env.example` to `.env` (gitignored)
+and fill in your SSH and optional Home Assistant REST API credentials (or reuse
+a shared file via `--env-file /path/to/.env`):
+
+```bash
+make deploy-check                                       # read-only preflight + file diff
+make deploy                                             # install/update local tree + HA restart
+make deploy DEPLOY_ARGS="--build --yes"                 # pass extra CLI flags via DEPLOY_ARGS
+make deploy-official                                    # restore latest official GitHub Release
+python -m tools.deploy_ha --release v6.0.2 --apply --restart
+python -m tools.deploy_ha --rollback tmp/ha-backups/<file>.tar.gz --apply --restart
+```
+
+- **Dry run by default:** `python -m tools.deploy_ha` never writes without `--apply`.
+- **Safe transfer:** Uploads a clean `.tar.gz` (excluding `__pycache__`/`.DS_Store`),
+  verifies file count and `manifest.json` SHA-256 in a same-filesystem staging
+  directory outside `custom_components/`, backs up existing installs to
+  `tmp/ha-backups/`, and performs an atomic swap.
+- **Offline fallback:** Pass `--release --release-source git` to extract an official
+  `vX.Y.Z` tag via `git archive` without touching your working tree, or
+  `--transport local --config-dir /path/to/config` for mounted Samba/Docker dirs.
+
 ## Working with a real gateway
 
 The scripts in `tools/` talk to a gateway on a local serial port or over a

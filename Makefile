@@ -16,7 +16,7 @@ VITEST_CMD := npm run --silent test:cov
 VITEST_BROWSER_CMD := npm run --silent test:browser
 endif
 
-.PHONY: help sync check check-ai check-changed check-full pre-push install-hooks ship lint hygiene format mypy test frontend-build js-check test-browser ws-types i18n-sync i18n-check docs-lint screenshots
+.PHONY: help sync check check-ai check-changed check-full pre-push install-hooks ship deploy-check deploy deploy-official lint hygiene format mypy test frontend-build js-check test-browser ws-types i18n-sync i18n-check docs-lint screenshots
 
 help:
 	@echo "Meltem developer targets:"
@@ -28,6 +28,9 @@ help:
 	@echo "  make pre-push        Fast 2-3s sanity gate (lint, hygiene, i18n, ws-types, Biome, bundle check)"
 	@echo "  make install-hooks   Install local .git/hooks/pre-push hook running make pre-push"
 	@echo "  make ship            Validate, push, open PR, and arm GitHub auto-merge (see tools/ship_pr.py)"
+	@echo "  make deploy-check    Read-only dry run comparing local files against HA (pass extra flags via DEPLOY_ARGS)"
+	@echo "  make deploy          Install or update the local integration on HA and restart Core (DEPLOY_ARGS optional)"
+	@echo "  make deploy-official Restore the latest official GitHub Release on HA and restart Core (DEPLOY_ARGS optional)"
 	@echo "  make lint            Run ruff format --check and ruff check"
 	@echo "  make hygiene         Run repository hygiene checks (CodeQL workflow and executable bits)"
 	@echo "  make format          Auto-format Python and TypeScript files"
@@ -83,6 +86,15 @@ install-hooks:
 
 ship:
 	$(PYTHON) -m tools.ship_pr
+
+deploy-check:
+	$(PYTHON) -m tools.deploy_ha $(DEPLOY_ARGS)
+
+deploy:
+	$(PYTHON) -m tools.deploy_ha --apply --restart $(DEPLOY_ARGS)
+
+deploy-official:
+	$(PYTHON) -m tools.deploy_ha --release --apply --restart $(DEPLOY_ARGS)
 
 lint:
 	$(RUFF) format --check custom_components tests tools
