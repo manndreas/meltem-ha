@@ -47,6 +47,8 @@ from custom_components.meltem_ventilation.modbus_helpers import (
 )
 from custom_components.meltem_ventilation.models import UnitProbeResult
 
+from .common import read_events as _reads
+
 _PORT = "/dev/ttyACM0"
 # Product ID 116852 as a little-endian uint32.
 _PRODUCT_ID_WORDS = [0xC874, 0x0001]
@@ -66,10 +68,6 @@ def gateway_fixture() -> MockModbusUnit:
 @pytest.fixture(name="unit")
 def unit_fixture() -> MockModbusUnit:
     return MockModbusConnection().for_unit(4)
-
-
-def _reads(unit: MockModbusUnit) -> list[tuple[int, int]]:
-    return [(event.address, event.count) for event in unit.read_events]
 
 
 async def _discover(gateway: MockModbusUnit) -> list[int]:

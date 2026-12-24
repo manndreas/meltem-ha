@@ -44,19 +44,11 @@ from custom_components.meltem_ventilation.modbus_client import MeltemModbusClien
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import RefreshPlan, RoomConfig, RoomState
 from custom_components.meltem_ventilation.units import unit_subentry_data
+from tools.mock_gateway import rtu_frame as _frame
 
 from .common import allow_next_read, skip_startup
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Pseudo-terminals require POSIX")
-
-
-def _frame(payload: bytes) -> bytes:
-    crc = 0xFFFF
-    for byte in payload:
-        crc ^= byte
-        for _ in range(8):
-            crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
-    return payload + crc.to_bytes(2, "little")
 
 
 def _connection(device: str) -> ModbusConnection:

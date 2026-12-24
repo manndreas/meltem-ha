@@ -33,7 +33,6 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation import entity as entity_module
 from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
-from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.entity import MeltemEntity
 from custom_components.meltem_ventilation.models import (
@@ -86,18 +85,7 @@ _GATEWAY_AGGREGATES = {
 
 
 def _coordinator(state: RoomState | None = None) -> MagicMock:
-    coordinator = mock_coordinator()
-    coordinator.last_update_success = True
-    coordinator.room_available.return_value = True
-    coordinator.read_group_for_entity.side_effect = (
-        MeltemDataUpdateCoordinator.read_group_for_entity
-    )
-    coordinator.read_group_available.return_value = True
-    coordinator.data = {} if state is None else {"unit_1": state}
-    type(coordinator).safe_data = property(
-        lambda self: self.data if isinstance(self.data, dict) else {}
-    )
-    return coordinator
+    return mock_coordinator(data={} if state is None else {"unit_1": state})
 
 
 def _sensor(key: str, state: RoomState | None = None) -> MeltemSensorEntity:

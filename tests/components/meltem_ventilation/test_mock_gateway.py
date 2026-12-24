@@ -101,7 +101,7 @@ def _fast_loopback_modbus_timing(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Production timing values are covered by dedicated unit tests in
     ``test_transport.py``, ``test_modbus_client_runtime.py``, and
-    ``test_coordinator_and_config_helpers.py``.
+    ``test_coordinator_writes.py``.
     """
     import custom_components.meltem_ventilation as integration_init
     from custom_components.meltem_ventilation import flow_helpers as flow_helpers_mod

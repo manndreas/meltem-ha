@@ -32,15 +32,7 @@ from custom_components.meltem_ventilation.modbus_helpers import (
     read_gateway_node_count,
 )
 from custom_components.meltem_ventilation.models import MeltemRuntimeData
-
-
-def _frame(payload: bytes) -> bytes:
-    crc = 0xFFFF
-    for byte in payload:
-        crc ^= byte
-        for _ in range(8):
-            crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
-    return payload + crc.to_bytes(2, "little")
+from tools.mock_gateway import rtu_frame as _frame
 
 
 async def test_real_rtu_tcp_client_reuses_connection_and_obeys_pacing(

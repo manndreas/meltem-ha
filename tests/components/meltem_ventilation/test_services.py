@@ -18,12 +18,10 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
+from custom_components.meltem_ventilation.const import DOMAIN
 from custom_components.meltem_ventilation.models import (
     GatewayRfStatistics,
     ReadHealth,
-    ReadJobOutcome,
-    RoomRead,
     RoomState,
 )
 from custom_components.meltem_ventilation.services import (
@@ -42,7 +40,8 @@ from custom_components.meltem_ventilation.services import (
     SERVICE_SET_CROSS_VENTILATION,
     async_register_services,
 )
-from custom_components.meltem_ventilation.units import unit_subentry_data
+
+from .common import patch_meltem_client, setup_meltem_entry
 
 type SetupUnits = Callable[..., Awaitable[MockConfigEntry]]
 
@@ -51,42 +50,13 @@ type SetupUnits = Callable[..., Awaitable[MockConfigEntry]]
 def setup_units_fixture(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> SetupUnits:
     """Set up an entry with multiple configurable room profiles and mock writes."""
 
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.flow_helpers.resolve_preferred_port_path",
-        lambda port: port,
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_validate_gateway",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_mac",
-        AsyncMock(return_value="02:00:00:00:00:01"),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_node_count",
-        AsyncMock(return_value=4),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_rf_statistics",
-        AsyncMock(return_value=GatewayRfStatistics(10, 20, 0.1, 0.1)),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.read_room",
-        AsyncMock(return_value=RoomRead(RoomState(), ReadJobOutcome())),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.coordinator."
-        "MeltemDataUpdateCoordinator.async_refresh",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.write_level",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.write_unbalanced_levels",
-        AsyncMock(),
+    patch_meltem_client(
+        monkeypatch,
+        resolve_port=True,
+        async_read_gateway_node_count=4,
+        async_read_gateway_rf_statistics=GatewayRfStatistics(10, 20, 0.1, 0.1),
+        write_level=None,
+        write_unbalanced_levels=None,
     )
 
     async def _setup(*profiles: str) -> MockConfigEntry:
@@ -101,18 +71,7 @@ def setup_units_fixture(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) ->
             }
             for index, profile in enumerate(profiles, start=1)
         ]
-        entry = MockConfigEntry(
-            domain=DOMAIN,
-            title="Meltem",
-            data={CONF_PORT: "/dev/ttyACM0"},
-            subentries_data=[unit_subentry_data(room) for room in rooms],
-            version=2,
-            source="user",
-        )
-        entry.add_to_hass(hass)
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        return entry
+        return await setup_meltem_entry(hass, rooms)
 
     return _setup
 

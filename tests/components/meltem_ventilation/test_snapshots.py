@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -11,27 +11,23 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
+from custom_components.meltem_ventilation.const import DOMAIN
 from custom_components.meltem_ventilation.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.meltem_ventilation.environment import absolute_humidity
 from custom_components.meltem_ventilation.models import (
     GatewayRfStatistics,
-    ReadHealth,
-    ReadJobOutcome,
-    RoomRead,
     RoomState,
 )
 from custom_components.meltem_ventilation.platforms import PLATFORMS
-from custom_components.meltem_ventilation.units import unit_subentry_data
+
+from .common import patch_meltem_client, setup_meltem_entry, with_fresh_read_groups
 
 _INIT = "custom_components.meltem_ventilation"
-_CLIENT = f"{_INIT}.MeltemModbusClient"
 _NOW = "2026-11-02T12:00:00+00:00"
 _GROUPS = (
     "flow",
@@ -56,7 +52,6 @@ type SetupEntry = Callable[[list[Platform]], Awaitable[MockConfigEntry]]
 def _full_state() -> RoomState:
     """Return a unit that reported every value just now."""
 
-    now = dt_util.utcnow()
     state = RoomState(
         exhaust_temperature=8.5,
         outdoor_air_temperature=4.0,
@@ -96,11 +91,7 @@ def _full_state() -> RoomState:
         co2_min_level=10,
         co2_max_level=60,
     )
-    for group in _GROUPS:
-        state = state.with_read_health(
-            group, ReadHealth(last_attempt=now, last_successful_read=now)
-        )
-    return state
+    return with_fresh_read_groups(state, *_GROUPS)
 
 
 @pytest.fixture(name="setup_entry")
@@ -110,59 +101,37 @@ def setup_entry_fixture(
     """Set up one M-WRG-II (O/VOC-AUL) unit without a gateway, at a fixed time."""
 
     freezer.move_to(_NOW)
-    for name, value in {
-        "async_validate_gateway": None,
-        "async_read_gateway_uptime": 1_296_000,
-        "async_read_gateway_mac": "02:00:00:00:00:01",
-        "async_read_gateway_utc_clock": 1_793_620_800,
-        "async_read_gateway_node_count": 1,
-        "async_read_gateway_rf_statistics": GatewayRfStatistics(75, 147, 0.26, 0.04),
-        "async_read_room_app_setup_code": "R000001",
-        "async_read_external_input_setting": 60,
-        "discover_gateway_units": [2],
-        "read_room": RoomRead(RoomState(), ReadJobOutcome()),
-    }.items():
-        monkeypatch.setattr(f"{_CLIENT}.{name}", AsyncMock(return_value=value))
-    monkeypatch.setattr(
-        f"{_INIT}.coordinator.MeltemDataUpdateCoordinator.async_refresh", AsyncMock()
+    patch_meltem_client(
+        monkeypatch,
+        resolve_port=True,
+        async_read_gateway_uptime=1_296_000,
+        async_read_gateway_utc_clock=1_793_620_800,
+        async_read_gateway_node_count=1,
+        async_read_gateway_rf_statistics=GatewayRfStatistics(75, 147, 0.26, 0.04),
+        discover_gateway_units=[2],
     )
 
     async def _setup(platforms: list[Platform]) -> MockConfigEntry:
-        entry = MockConfigEntry(
-            domain=DOMAIN,
-            title="Meltem Gateway M-WRG-GW",
-            entry_id="01JMELTEMSNAPSHOTENTRY0000",
-            unique_id="/dev/serial/by-id/usb-meltem",
-            data={CONF_PORT: "/dev/serial/by-id/usb-meltem"},
-            subentries_data=[
-                {
-                    **unit_subentry_data(
-                        {
-                            "key": "slave_2",
-                            "name": "Unit 1",
-                            "slave": 2,
-                            "profile": "ii_fc_voc",
-                            "preview": "R-Code R000001 | ID 116852 | VOC",
-                            "product_id": 116852,
-                            "app_setup_code": "R000001",
-                        }
-                    ),
-                    "subentry_id": "01JMELTEMSNAPSHOTUNIT00000",
-                }
-            ],
-            version=2,
-            source="user",
-        )
-        entry.add_to_hass(hass)
-        with (
-            patch(f"{_INIT}.PLATFORMS", platforms),
-            patch(
-                "custom_components.meltem_ventilation.flow_helpers.resolve_preferred_port_path",
-                side_effect=lambda port: port,
-            ),
-        ):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done()
+        with patch(f"{_INIT}.PLATFORMS", platforms):
+            entry = await setup_meltem_entry(
+                hass,
+                [
+                    {
+                        "key": "slave_2",
+                        "name": "Unit 1",
+                        "slave": 2,
+                        "profile": "ii_fc_voc",
+                        "preview": "R-Code R000001 | ID 116852 | VOC",
+                        "product_id": 116852,
+                        "app_setup_code": "R000001",
+                    }
+                ],
+                port="/dev/serial/by-id/usb-meltem",
+                title="Meltem Gateway M-WRG-GW",
+                entry_id="01JMELTEMSNAPSHOTENTRY0000",
+                unique_id="/dev/serial/by-id/usb-meltem",
+                subentry_ids={2: "01JMELTEMSNAPSHOTUNIT00000"},
+            )
         coordinator = entry.runtime_data.coordinator
         coordinator.async_set_updated_data({"slave_2": _full_state()})
         # A poll tick would read the optional gateway values the enabled entities need.

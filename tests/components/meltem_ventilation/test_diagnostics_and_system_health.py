@@ -70,17 +70,14 @@ _ROOM = RoomConfig(
 
 
 def _coordinator() -> MagicMock:
-    coordinator = mock_coordinator()
+    coordinator = mock_coordinator(data={"unit_1": RoomState(target_level=40)})
     coordinator.client = MagicMock()
     coordinator.rooms = [_ROOM]
-    coordinator.safe_data = {"unit_1": RoomState(target_level=40)}
     coordinator.state_room_count = 1
-    coordinator.last_update_success = True
     coordinator.last_job_error = None
     coordinator.last_room_errors = {}
     coordinator.next_poll_delay = 0.25
     coordinator.poll_scheduled = True
-    coordinator.room_available.return_value = True
     coordinator.data_health_attributes.return_value = {}
     coordinator.async_discover_gateway_units = AsyncMock(return_value=[2, 3])
     coordinator.client.transport_diagnostics.return_value = {

@@ -36,15 +36,23 @@ from custom_components.meltem_ventilation.modbus_helpers import (
 from custom_components.meltem_ventilation.models import UnitProbeResult
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
-from ._coordinator_test_helpers import _UNIT_1
 from ._flow_helpers import (
-    _attach_coordinator,
-    _flow_placeholders,
-    _flow_schema,
-    _units,
-    entry_fixture,
-    gateway_link_fixture,
+    attach_coordinator as _attach_coordinator,
 )
+from ._flow_helpers import (
+    flow_placeholders as _flow_placeholders,
+)
+from ._flow_helpers import (
+    flow_schema as _flow_schema,
+)
+from .common import (
+    TEST_UNIT_1 as _UNIT_1,
+)
+from .common import (
+    unit_subentries as _units,
+)
+
+pytestmark = pytest.mark.usefixtures("gateway_link")
 
 
 async def _async_start_add_unit(hass: HomeAssistant, entry: MockConfigEntry) -> SubentryFlowResult:
@@ -488,6 +496,3 @@ class TestUnitSubentryFlow:
         assert _units(entry)[0].data["profile"] == "ii_f"
         mock_reload.assert_not_called()
         listener.assert_awaited_once_with(hass, entry)
-
-
-_FIXTURES = (entry_fixture, gateway_link_fixture)

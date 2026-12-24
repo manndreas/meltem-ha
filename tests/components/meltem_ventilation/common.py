@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from typing import cast
-from unittest.mock import MagicMock, create_autospec
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
+import pytest
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
+from modbus_connection.mock import MockModbusUnit
+from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
+from custom_components.meltem_ventilation.const import CONF_PORT, CONF_ROOMS, DOMAIN
+from custom_components.meltem_ventilation.coordinator import (
+    MeltemDataUpdateCoordinator,
+    _JobRunResult,
+)
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemModbusError,
     normalize_control_setting,
@@ -25,9 +34,110 @@ from custom_components.meltem_ventilation.models import (
     UnitProbeResult,
 )
 from custom_components.meltem_ventilation.polling import PollJob
+from custom_components.meltem_ventilation.units import unit_subentry_data
 
 TEST_ENTRY_ID = "test-entry-id"
 TEST_GATEWAY_MAC = "02:00:00:00:00:01"
+TEST_PORT = "/dev/ttyACM0"
+TEST_STABLE_PORT = "/dev/serial/by-id/test"
+TEST_UNIT_1 = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
+TEST_ROOM_2 = RoomConfig(key="unit_2", name="Unit 2", profile="ii_fc", slave=3)
+
+
+def unit_subentries(entry: ConfigEntry) -> list[ConfigSubentry]:
+    """Return an entry's unit subentries ordered by Modbus slave ID."""
+
+    return sorted(entry.subentries.values(), key=lambda subentry: subentry.data["slave"])
+
+
+def read_events(unit: MockModbusUnit, *, register_type: str | None = None) -> list[tuple[int, int]]:
+    """Return ``(address, count)`` pairs recorded on a mock Modbus unit."""
+
+    return [
+        (event.address, event.count)
+        for event in unit.read_events
+        if register_type is None or event.register_type == register_type
+    ]
+
+
+_DEFAULT_CLIENT_PATCHES: dict[str, Any] = {
+    "async_validate_gateway": None,
+    "async_read_gateway_uptime": 123,
+    "async_read_gateway_mac": TEST_GATEWAY_MAC,
+    "async_read_gateway_utc_clock": 1792580112,
+    "async_read_gateway_node_count": 6,
+    "async_read_gateway_rf_statistics": GatewayRfStatistics(75, 147, 0.260866672, 0.035489265),
+    "async_read_room_app_setup_code": "R000001",
+    "async_read_external_input_setting": 60,
+    "read_room": RoomRead(RoomState(), ReadJobOutcome()),
+}
+
+
+def patch_meltem_client(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    resolve_port: bool = False,
+    **overrides: Any,
+) -> None:
+    """Stub ``MeltemModbusClient`` methods and ``async_refresh`` for full HA entry setup."""
+
+    values = {**_DEFAULT_CLIENT_PATCHES, **overrides}
+    for name, value in values.items():
+        mock = value if isinstance(value, AsyncMock) else AsyncMock(return_value=value)
+        monkeypatch.setattr(f"custom_components.meltem_ventilation.MeltemModbusClient.{name}", mock)
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.coordinator."
+        "MeltemDataUpdateCoordinator.async_refresh",
+        AsyncMock(),
+    )
+    if resolve_port:
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.flow_helpers.resolve_preferred_port_path",
+            lambda port: port,
+        )
+
+
+async def setup_meltem_entry(
+    hass: HomeAssistant,
+    rooms: Iterable[dict[str, Any]],
+    *,
+    port: str = TEST_PORT,
+    title: str = "Meltem",
+    entry_id: str | None = None,
+    unique_id: str | None = None,
+    legacy: bool = False,
+    subentry_ids: Mapping[int, str] | None = None,
+) -> MockConfigEntry:
+    """Add and set up a ``MockConfigEntry`` with the given unit definitions."""
+
+    room_list = list(rooms)
+    kwargs: dict[str, Any] = {"domain": DOMAIN, "title": title, "source": "user"}
+    if entry_id is not None:
+        kwargs["entry_id"] = entry_id
+    if unique_id is not None:
+        kwargs["unique_id"] = unique_id
+    if legacy:
+        entry = MockConfigEntry(data={CONF_PORT: port, CONF_ROOMS: room_list}, version=1, **kwargs)
+    else:
+        subentries = []
+        for room in room_list:
+            subentry: dict[str, Any] = dict(unit_subentry_data(room))
+            if subentry_ids and room["slave"] in subentry_ids:
+                subentry["subentry_id"] = subentry_ids[room["slave"]]
+            subentries.append(subentry)
+        entry = MockConfigEntry(
+            data={CONF_PORT: port},
+            subentries_data=subentries,
+            version=2,
+            **kwargs,
+        )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+type SetupMeltemEntry = Callable[..., Awaitable[MockConfigEntry]]
 
 
 def make_read_result(
@@ -91,13 +201,11 @@ class FakeCoordinatorClient:
         self._allow_optional_reads = allow_optional_reads
         self.disconnect_calls = 0
         self.discover_calls: list[tuple[int, int]] = []
-        self.discover_strict_calls: list[tuple[int, int, bool]] = []
         self.probe_calls: list[int] = []
         self.read_calls: list[tuple[str, RefreshPlan]] = []
         self.write_level_calls: list[tuple[str, int]] = []
         self.write_unbalanced_calls: list[tuple[str, int, int]] = []
         self.write_operating_mode_calls: list[tuple[str, str]] = []
-        self.write_operating_mode_details: list[tuple[str, str, int, int]] = []
         self.write_preset_mode_calls: list[tuple[str, str]] = []
         self.clear_intensive_calls: list[str] = []
         self.write_control_setting_calls: list[tuple[str, str, int]] = []
@@ -109,7 +217,6 @@ class FakeCoordinatorClient:
         self.target_read_error: MeltemModbusError | None = None
         self.fail_rooms: set[str] = set()
         self.max_requests_per_second: float | None = None
-        self.last_request_rate: float | None = None
         self.uptime_calls = 0
         self.uptime_error: MeltemModbusError | None = None
         self.gateway_mac_calls = 0
@@ -136,7 +243,6 @@ class FakeCoordinatorClient:
         if not self._allow_writes:
             raise AssertionError("Gateway discovery is not expected in coordinator polling tests")
         self.discover_calls.append((start, end))
-        self.discover_strict_calls.append((start, end, strict))
         return [2, 3, 4]
 
     async def async_read_gateway_uptime(self) -> int:
@@ -259,9 +365,6 @@ class FakeCoordinatorClient:
         if not self._allow_writes:
             raise AssertionError("Writes are not expected in coordinator polling tests")
         self.write_operating_mode_calls.append((room.key, operation_mode))
-        self.write_operating_mode_details.append(
-            (room.key, operation_mode, balanced_level, extract_level)
-        )
 
     async def write_preset_mode(self, room: RoomConfig, preset_mode: str) -> None:
         if not self._allow_writes:
@@ -281,7 +384,6 @@ class FakeCoordinatorClient:
 
     def update_request_rate(self, max_requests_per_second: float) -> None:
         self.max_requests_per_second = max_requests_per_second
-        self.last_request_rate = max_requests_per_second
 
     def transport_diagnostics(self) -> dict[str, float | int | None]:
         if not self._allow_writes:
@@ -294,7 +396,13 @@ class FakeCoordinatorClient:
         pass
 
 
-def mock_coordinator() -> MagicMock:
+def mock_coordinator(
+    *,
+    data: dict[str, RoomState] | None = None,
+    available: bool = True,
+    read_group_available: bool = True,
+    read_group_fresh: bool = True,
+) -> MagicMock:
     """Return a coordinator double that only offers the real coordinator's interface.
 
     Methods keep their real signatures, and a misspelled or removed member
@@ -306,7 +414,21 @@ def mock_coordinator() -> MagicMock:
     coordinator = create_autospec(MeltemDataUpdateCoordinator, instance=True)
     coordinator.entry_id = TEST_ENTRY_ID
     coordinator.hass = None
+    coordinator.data = {} if data is None else dict(data)
+    type(coordinator).safe_data = property(
+        lambda self: self.data if isinstance(self.data, dict) else {},
+        lambda self, value: setattr(self, "data", value),
+    )
     coordinator.last_update_success = True
+    coordinator.room_available.return_value = available
+    coordinator.read_group_for_entity.side_effect = (
+        MeltemDataUpdateCoordinator.read_group_for_entity
+    )
+    coordinator.read_group_available.return_value = read_group_available
+    coordinator.read_group_fresh.return_value = read_group_fresh
+    coordinator.optimistic_intensive.return_value = None
+    coordinator.optimistic_preset_mode.return_value = None
+    coordinator.async_add_listener = MagicMock(return_value=lambda: None)
     coordinator.airflow_linked.return_value = False
     coordinator.unit_display_name.side_effect = lambda room: room.name
     return cast(MagicMock, coordinator)
@@ -343,3 +465,117 @@ async def run_job(
     """Run one read job on ``states`` and return the merged state map."""
 
     return (await coordinator._async_execute_job(states, job)).states
+
+
+async def execute_job(
+    coordinator: MeltemDataUpdateCoordinator,
+    states: dict[str, RoomState],
+    job: PollJob,
+) -> _JobRunResult:
+    """Run one read job on ``states`` and return its full execution result."""
+
+    return await coordinator._async_execute_job(states, job)
+
+
+def confirm_pending_writes(
+    coordinator: MeltemDataUpdateCoordinator,
+    states: Mapping[str, RoomState],
+) -> None:
+    """Run pending-write confirmation against ``states``."""
+
+    coordinator._confirm_pending_writes(states)
+
+
+def record_transport_failure(coordinator: MeltemDataUpdateCoordinator) -> None:
+    """Record one gateway transport failure on the scheduler."""
+
+    coordinator._on_transport_failure()
+
+
+def record_transport_success(coordinator: MeltemDataUpdateCoordinator) -> None:
+    """Record one gateway transport success on the scheduler."""
+
+    coordinator._on_transport_success()
+
+
+def set_optimistic_levels(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    levels: tuple[int, int],
+    *,
+    expired: bool = False,
+) -> None:
+    """Seed (or expire) a pending airflow level overlay for ``room_key``."""
+
+    coordinator._writes.levels_overlay.set(room_key, levels)
+    if expired:
+        coordinator._writes.levels_overlay._entries[room_key].expires_at = 0.0
+
+
+def clear_optimistic_levels(coordinator: MeltemDataUpdateCoordinator, room_key: str) -> None:
+    """Clear any pending airflow level overlay for ``room_key``."""
+
+    coordinator._writes.levels_overlay.clear(room_key)
+
+
+def has_optimistic_levels(coordinator: MeltemDataUpdateCoordinator, room_key: str) -> bool:
+    """Return whether ``room_key`` still holds a pending airflow level overlay."""
+
+    return room_key in coordinator._writes.levels_overlay
+
+
+def set_optimistic_preset(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    preset: str,
+    *,
+    expired: bool = False,
+) -> None:
+    """Seed (or expire) a pending preset overlay for ``room_key``."""
+
+    coordinator._writes.presets_overlay.set(room_key, preset)
+    if expired:
+        coordinator._writes.presets_overlay._entries[room_key].expires_at = 0.0
+
+
+def set_optimistic_intensive(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    active: bool,
+    *,
+    expired: bool = False,
+) -> None:
+    """Seed (or expire) a pending intensive-mode overlay for ``room_key``."""
+
+    coordinator._writes.intensive_overlay.set(room_key, active)
+    if expired:
+        coordinator._writes.intensive_overlay._entries[room_key].expires_at = 0.0
+
+
+async def refresh_room_after_write(
+    coordinator: MeltemDataUpdateCoordinator,
+    room: RoomConfig,
+) -> None:
+    """Trigger a post-write room refresh."""
+
+    await coordinator._async_refresh_room_after_write(room)
+
+
+def has_startup_jobs(coordinator: MeltemDataUpdateCoordinator) -> bool:
+    """Return whether startup read jobs remain queued."""
+
+    return bool(coordinator._scheduler.startup_jobs)
+
+
+def startup_job_count(coordinator: MeltemDataUpdateCoordinator) -> int:
+    """Return the number of queued startup read jobs."""
+
+    startup_jobs = coordinator._scheduler.startup_jobs
+    assert startup_jobs is not None
+    return len(startup_jobs)
+
+
+def transport_failure_count(coordinator: MeltemDataUpdateCoordinator) -> int:
+    """Return the scheduler's consecutive transport failure count."""
+
+    return coordinator._scheduler.consecutive_transport_failures

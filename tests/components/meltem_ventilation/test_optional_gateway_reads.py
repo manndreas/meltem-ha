@@ -37,22 +37,40 @@ from custom_components.meltem_ventilation.new_units import (
     NEW_UNIT_CHECK_SECONDS,
 )
 
-# ---------------------------------------------------------------------------
-#  Helpers
 from ._coordinator_test_helpers import (
-    _ROOM_1,
-    _ROOM_2,
-    _TEST_GATEWAY_MAC,
-    _build,
-    _due_job,
-    _read_ok,
-    _read_result,
-    _set_jobs_due,
-    _skip_settle_delays,
-    _with_health,
-    clock_fixture,
+    ROOM_1 as _ROOM_1,
 )
-from .common import run_job, run_tick, skip_startup
+from ._coordinator_test_helpers import (
+    ROOM_2 as _ROOM_2,
+)
+from ._coordinator_test_helpers import (
+    build_polling_coordinator as _build,
+)
+from ._coordinator_test_helpers import (
+    due_job as _due_job,
+)
+from ._coordinator_test_helpers import (
+    read_ok as _read_ok,
+)
+from ._coordinator_test_helpers import (
+    set_jobs_due as _set_jobs_due,
+)
+from ._coordinator_test_helpers import (
+    with_health as _with_health,
+)
+from .common import (
+    TEST_GATEWAY_MAC as _TEST_GATEWAY_MAC,
+)
+from .common import (
+    make_read_result as _read_result,
+)
+from .common import (
+    run_job,
+    run_tick,
+    skip_startup,
+)
+
+pytestmark = pytest.mark.usefixtures("skip_settle_delays")
 
 
 async def test_gateway_mac_read_holds_shared_lock(
@@ -500,7 +518,6 @@ class TestExternalInputDiagnostics:
         assert coordinator.external_input_value("unit_1", "external_input_level") == 60
         await coordinator.async_shutdown()
 
-    @pytest.mark.usefixtures("_skip_settle_delays")
     async def test_write_external_input_confirms_and_updates_cached_value(
         self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
@@ -523,7 +540,6 @@ class TestExternalInputDiagnostics:
         assert outcome["actual_value"] == 50
         await coordinator.async_shutdown()
 
-    @pytest.mark.usefixtures("_skip_settle_delays")
     async def test_write_external_input_recovers_after_readback_error_or_mismatch(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
     ) -> None:
@@ -569,7 +585,6 @@ class TestExternalInputDiagnostics:
         ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
         await coordinator.async_shutdown()
 
-    @pytest.mark.usefixtures("_skip_settle_delays")
     async def test_write_external_input_handles_failure_and_cancellation(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
     ) -> None:
@@ -628,7 +643,6 @@ class TestExternalInputDiagnostics:
         ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
         await coordinator.async_shutdown()
 
-    @pytest.mark.usefixtures("_skip_settle_delays")
     async def test_write_external_input_during_read_pause_stays_pending_and_confirms_without_read(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
     ) -> None:
@@ -1051,6 +1065,3 @@ async def test_external_input_guards_for_unsupported_or_disabled_reads(
     assert ("unit_1", "external_input_level") not in on_demand.room_reads
     on_demand.schedule_external_input_retry("unit_1", "external_input_level", 5.0)
     await coordinator.async_shutdown()
-
-
-_FIXTURES = (_skip_settle_delays, clock_fixture)

@@ -12,7 +12,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import (
@@ -84,6 +84,7 @@ from custom_components.meltem_ventilation.platforms import PLATFORMS
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
 from .common import allow_next_read, skip_startup
+from .common import unit_subentries as _units
 
 # ---------------------------------------------------------------------------
 #  Helpers
@@ -151,10 +152,6 @@ def _legacy_entry(
     )
     entry.add_to_hass(hass)
     return entry
-
-
-def _units(entry: MockConfigEntry) -> list[ConfigSubentry]:
-    return sorted(entry.subentries.values(), key=lambda subentry: subentry.data["slave"])
 
 
 def _register_entity(

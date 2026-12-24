@@ -63,8 +63,10 @@ from tools import (
     capture_setting_family,
     check_changed,
     count_requests,
+    generate_ws_types,
     raw_requests,
     scan_register_windows,
+    sync_translations,
     watch_register_changes,
     write_registers,
 )
@@ -1113,3 +1115,9 @@ class TestAdditionalCliTools:
             pytest.raises(SystemExit),
         ):
             bil.parse_args()
+
+
+class TestFrontendCodegenTools:
+    def test_ws_types_and_translations_scripts_are_in_sync(self) -> None:
+        assert generate_ws_types.main(["--check"]) == 0
+        assert sync_translations.main(["--check"]) == 0

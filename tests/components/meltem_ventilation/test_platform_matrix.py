@@ -19,11 +19,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.meltem_ventilation.const import (
-    CONF_PORT,
-    CONF_ROOMS,
     DOMAIN,
     MODEL_PROFILES,
     READ_GROUP_ENTITY_KEYS,
@@ -31,20 +29,19 @@ from custom_components.meltem_ventilation.const import (
     WRITE_HEALTH_RETENTION_SECONDS,
 )
 from custom_components.meltem_ventilation.modbus_helpers import (
+    MeltemModbusError,
     supported_entity_keys_for_profile,
 )
 from custom_components.meltem_ventilation.models import (
-    GatewayRfStatistics,
     ReadHealth,
-    ReadJobOutcome,
-    RoomRead,
     RoomState,
 )
 from custom_components.meltem_ventilation.platforms import (
     GATEWAY_ENTITY_PLATFORM_BY_KEY,
     PLATFORMS,
 )
-from custom_components.meltem_ventilation.units import unit_subentry_data
+
+from .common import patch_meltem_client, setup_meltem_entry
 
 type SetupProfile = Callable[..., Awaitable[str]]
 
@@ -164,47 +161,7 @@ def _unit_entity_keys(hass: HomeAssistant, entry_id: str) -> dict[Platform, set[
 @pytest.fixture(name="setup_profile")
 def setup_profile_fixture(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> SetupProfile:
     """Set up an entry whose units all use one profile, without a gateway."""
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_validate_gateway",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_uptime",
-        AsyncMock(return_value=123),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_mac",
-        AsyncMock(return_value="02:00:00:00:00:01"),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_utc_clock",
-        AsyncMock(return_value=1792580112),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_node_count",
-        AsyncMock(return_value=6),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_gateway_rf_statistics",
-        AsyncMock(return_value=GatewayRfStatistics(75, 147, 0.260866672, 0.035489265)),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_room_app_setup_code",
-        AsyncMock(return_value="R000001"),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.async_read_external_input_setting",
-        AsyncMock(return_value=60),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.coordinator."
-        "MeltemDataUpdateCoordinator.async_refresh",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.MeltemModbusClient.read_room",
-        AsyncMock(return_value=RoomRead(RoomState(), ReadJobOutcome())),
-    )
+    patch_meltem_client(monkeypatch)
 
     async def _setup(profile: str, room_count: int = 1, *, legacy: bool = False) -> str:
         rooms = [
@@ -217,31 +174,32 @@ def setup_profile_fixture(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) 
             }
             for room_number in range(1, room_count + 1)
         ]
-        if legacy:
-            # Version 1 stored the units in the entry data; setup migrates it.
-            entry = MockConfigEntry(
-                domain=DOMAIN,
-                title="Meltem",
-                data={CONF_PORT: "/dev/ttyACM0", CONF_ROOMS: rooms},
-                version=1,
-                source="user",
-            )
-        else:
-            entry = MockConfigEntry(
-                domain=DOMAIN,
-                title="Meltem",
-                data={CONF_PORT: "/dev/ttyACM0"},
-                subentries_data=[unit_subentry_data(room) for room in rooms],
-                version=2,
-                source="user",
-            )
-        entry.add_to_hass(hass)
-
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        entry = await setup_meltem_entry(hass, rooms, legacy=legacy)
         return str(entry.entry_id)
 
     return _setup
+
+
+async def _enable_and_reload(
+    hass: HomeAssistant,
+    entry_id: str,
+    platform: Platform,
+    key_suffix: str,
+    *,
+    expect_integration_disabled: bool = False,
+) -> tuple[str, er.RegistryEntry]:
+    """Enable an entity in the registry, reload the entry, and return ``(entity_id, entry)``."""
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(platform, DOMAIN, f"{DOMAIN}_{entry_id}_{key_suffix}")
+    assert entity_id is not None
+    registered = registry.async_get(entity_id)
+    assert registered is not None
+    if expect_integration_disabled:
+        assert registered.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    registry.async_update_entity(entity_id, disabled_by=None)
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    return entity_id, registered
 
 
 @pytest.mark.parametrize("profile", MODEL_PROFILES)
@@ -542,12 +500,7 @@ async def test_gateway_rf_activation_updates_and_unload(
     entry = hass.config_entries.async_get_entry(entry_id)
     assert entry is not None
     assert not entry.runtime_data.coordinator.optional_gateway_reads["rf_statistics"].consumers
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(Platform.SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_{key}")
-    assert entity_id is not None
-    registry.async_update_entity(entity_id, disabled_by=None)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
+    entity_id, _ = await _enable_and_reload(hass, entry_id, Platform.SENSOR, key)
     coordinator = entry.runtime_data.coordinator
     assert coordinator.optional_gateway_reads["rf_statistics"].consumers == {key}
     await coordinator.optional_gateway_reads["rf_statistics"].async_read_if_due()
@@ -569,14 +522,7 @@ async def test_room_rf_error_diagnostics_follow_updates(
     hass: HomeAssistant, setup_profile: SetupProfile, key: str
 ) -> None:
     entry_id = await setup_profile("ii_plain")
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(
-        Platform.BINARY_SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_unit_1_{key}"
-    )
-    assert entity_id is not None
-    registry.async_update_entity(entity_id, disabled_by=None)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
+    entity_id, _ = await _enable_and_reload(hass, entry_id, Platform.BINARY_SENSOR, f"unit_1_{key}")
     entry = hass.config_entries.async_get_entry(entry_id)
     assert entry is not None
     coordinator = entry.runtime_data.coordinator
@@ -603,12 +549,7 @@ async def test_optional_gateway_activation_and_unload(
     assert entry is not None
     read_key = key.removeprefix("gateway_")
     assert not entry.runtime_data.coordinator.optional_gateway_reads[read_key].enabled
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(Platform.SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_{key}")
-    assert entity_id is not None
-    registry.async_update_entity(entity_id, disabled_by=None)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
+    await _enable_and_reload(hass, entry_id, Platform.SENSOR, key)
     coordinator = entry.runtime_data.coordinator
     assert coordinator.optional_gateway_reads[read_key].enabled
     assert await hass.config_entries.async_unload(entry_id)
@@ -633,17 +574,9 @@ async def test_optional_room_diagnostics_follow_updates(
     unit: str,
 ) -> None:
     entry_id = await setup_profile("ii_plain")
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(
-        Platform.SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_unit_1_{key}"
+    entity_id, _ = await _enable_and_reload(
+        hass, entry_id, Platform.SENSOR, f"unit_1_{key}", expect_integration_disabled=True
     )
-    assert entity_id is not None
-    registered = registry.async_get(entity_id)
-    assert registered is not None
-    assert registered.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-    registry.async_update_entity(entity_id, disabled_by=None)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
     entry = hass.config_entries.async_get_entry(entry_id)
     assert entry is not None
     coordinator = entry.runtime_data.coordinator
@@ -666,20 +599,16 @@ async def test_app_setup_code_reads_only_when_enabled(
     entry_id = await setup_profile("ii_plain")
     entry = hass.config_entries.async_get_entry(entry_id)
     assert entry is not None
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(
-        Platform.SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_unit_1_app_setup_code"
-    )
-    assert entity_id is not None
-    registered = registry.async_get(entity_id)
-    assert registered is not None
-    assert registered.disabled_by is er.RegistryEntryDisabler.INTEGRATION
     read_setup_code = entry.runtime_data.coordinator.client.async_read_room_app_setup_code
     read_setup_code.assert_not_awaited()
 
-    registry.async_update_entity(entity_id, disabled_by=None)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
+    entity_id, _ = await _enable_and_reload(
+        hass,
+        entry_id,
+        Platform.SENSOR,
+        "unit_1_app_setup_code",
+        expect_integration_disabled=True,
+    )
 
     read_setup_code.assert_awaited_once_with(entry.runtime_data.coordinator.rooms[0])
     state = hass.states.get(entity_id)
@@ -707,17 +636,9 @@ async def test_external_input_number_reads_only_while_enabled(
     read_setting.assert_not_awaited()
     assert not coordinator.optional_room_reads
 
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(
-        Platform.NUMBER, DOMAIN, f"{DOMAIN}_{entry_id}_unit_1_{key}"
+    entity_id, _ = await _enable_and_reload(
+        hass, entry_id, Platform.NUMBER, f"unit_1_{key}", expect_integration_disabled=True
     )
-    assert entity_id is not None
-    registered = registry.async_get(entity_id)
-    assert registered is not None
-    assert registered.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-    registry.async_update_entity(entity_id, disabled_by=None)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
 
     coordinator = entry.runtime_data.coordinator
     read_setting.return_value = value
@@ -749,20 +670,12 @@ async def test_app_only_air_quality_sensors_are_optional_on_the_voc_profile(
     key: str,
     device_class: str,
 ) -> None:
-    registry = er.async_get(hass)
     entry_id = await setup_profile("ii_fc_voc")
-    entity_id = registry.async_get_entity_id(
-        Platform.SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_unit_1_{key}"
+    entity_id, registered = await _enable_and_reload(
+        hass, entry_id, Platform.SENSOR, f"unit_1_{key}", expect_integration_disabled=True
     )
-    assert entity_id is not None
-    registered = registry.async_get(entity_id)
-    assert registered is not None
-    assert registered.disabled_by is er.RegistryEntryDisabler.INTEGRATION
     assert registered.entity_category is None
 
-    registry.async_update_entity(entity_id, disabled_by=None)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.attributes["device_class"] == device_class
@@ -771,7 +684,7 @@ async def test_app_only_air_quality_sensors_are_optional_on_the_voc_profile(
     # The -FC variants carry only an extract-air CO2 sensor (unit matrix).
     fc_entry_id = await setup_profile("ii_fc")
     assert (
-        registry.async_get_entity_id(
+        er.async_get(hass).async_get_entity_id(
             Platform.SENSOR, DOMAIN, f"{DOMAIN}_{fc_entry_id}_unit_1_{key}"
         )
         is None
@@ -781,8 +694,6 @@ async def test_app_only_air_quality_sensors_are_optional_on_the_voc_profile(
 async def test_app_setup_code_keeps_stored_code_when_runtime_read_fails(
     hass: HomeAssistant, setup_profile: SetupProfile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
-
     entry_id = await setup_profile("ii_plain")
     entry = hass.config_entries.async_get_entry(entry_id)
     assert entry is not None
@@ -790,19 +701,13 @@ async def test_app_setup_code_keeps_stored_code_when_runtime_read_fails(
     hass.config_entries.async_update_subentry(
         entry, unit, data={**unit.data, "app_setup_code": "R123456"}
     )
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(
-        Platform.SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_unit_1_app_setup_code"
-    )
-    assert entity_id is not None
-    registry.async_update_entity(entity_id, disabled_by=None)
     monkeypatch.setattr(
         "custom_components.meltem_ventilation.MeltemModbusClient.async_read_room_app_setup_code",
         AsyncMock(side_effect=MeltemModbusError("read failed")),
     )
-
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
+    entity_id, _ = await _enable_and_reload(
+        hass, entry_id, Platform.SENSOR, "unit_1_app_setup_code"
+    )
 
     state = hass.states.get(entity_id)
     assert state is not None
@@ -928,18 +833,11 @@ async def test_gateway_answer_timestamp_survives_outage_without_reads(
     hass: HomeAssistant, setup_profile: SetupProfile
 ) -> None:
     entry_id = await setup_profile("ii_plain")
-    registry = er.async_get(hass)
-    answer_id = registry.async_get_entity_id(
-        Platform.SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_gateway_last_answer"
-    )
-    connectivity_id = registry.async_get_entity_id(
+    answer_id, _ = await _enable_and_reload(hass, entry_id, Platform.SENSOR, "gateway_last_answer")
+    connectivity_id = er.async_get(hass).async_get_entity_id(
         Platform.BINARY_SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_gateway_connectivity"
     )
-    assert answer_id is not None
     assert connectivity_id is not None
-    registry.async_update_entity(answer_id, disabled_by=None)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
     entry = hass.config_entries.async_get_entry(entry_id)
     assert entry is not None
     coordinator = entry.runtime_data.coordinator

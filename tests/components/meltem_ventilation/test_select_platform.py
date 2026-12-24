@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -24,16 +24,6 @@ from .common import mock_coordinator
 _ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc", slave=2)
 
 
-def _coordinator(state: RoomState) -> MagicMock:
-    coordinator = mock_coordinator()
-    coordinator.last_update_success = True
-    coordinator.room_available.return_value = True
-    coordinator.read_group_fresh.return_value = True
-    coordinator.optimistic_preset_mode.return_value = None
-    coordinator.safe_data = {"unit_1": state}
-    return coordinator
-
-
 _MANUAL_STATE = RoomState(operation_mode="manual")
 _MEDIUM_PRESET_STATE = RoomState(preset_mode="medium")
 
@@ -41,13 +31,15 @@ _MEDIUM_PRESET_STATE = RoomState(preset_mode="medium")
 def _operation_mode_select(
     state: RoomState = _MANUAL_STATE, profile: str = "ii_fc"
 ) -> MeltemOperationModeSelect:
-    return MeltemOperationModeSelect(_coordinator(state), replace(_ROOM, profile=profile))
+    return MeltemOperationModeSelect(
+        mock_coordinator(data={"unit_1": state}), replace(_ROOM, profile=profile)
+    )
 
 
 def _preset_select(
     state: RoomState = _MEDIUM_PRESET_STATE,
 ) -> MeltemPresetModeSelect:
-    return MeltemPresetModeSelect(_coordinator(state), _ROOM)
+    return MeltemPresetModeSelect(mock_coordinator(data={"unit_1": state}), _ROOM)
 
 
 @pytest.mark.parametrize(

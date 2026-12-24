@@ -19,18 +19,14 @@ _ROOM_S = replace(_ROOM, profile="s_plain")
 
 
 def _coordinator(levels: tuple[int | None, int | None] = (40, 40)) -> MagicMock:
-    coordinator = mock_coordinator()
+    coordinator = mock_coordinator(
+        data={"unit_1": RoomState(target_level=40, operation_mode="manual")}
+    )
     coordinator.rooms = [_ROOM]
-    coordinator.hass = None
-    coordinator.last_update_success = True
-    coordinator.room_available.return_value = True
-    coordinator.read_group_fresh.return_value = True
-    coordinator.optimistic_intensive.return_value = None
     coordinator.flow_write_uncertain.return_value = False
     coordinator.effective_levels.return_value = levels
     coordinator.level_source.return_value = None
     coordinator.level_write_fallback.return_value = None
-    coordinator.safe_data = {"unit_1": RoomState(target_level=40, operation_mode="manual")}
     return coordinator
 
 

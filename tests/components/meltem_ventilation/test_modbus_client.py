@@ -76,6 +76,10 @@ from custom_components.meltem_ventilation.models import (
     RoomState,
 )
 
+from .common import read_events
+
+pytestmark = pytest.mark.usefixtures("sleeps")
+
 _PLAIN = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
 _S_PLAIN = replace(_PLAIN, profile="s_plain")
 _F = replace(_PLAIN, profile="ii_f")
@@ -87,23 +91,6 @@ _FLOW = RefreshPlan.only(refresh_airflow=True)
 _TEMPERATURES = RefreshPlan.only(refresh_temperatures=True, refresh_environment=True)
 _CONTROL_SETTINGS = RefreshPlan.only(refresh_control_settings=True)
 _REJECTED = IllegalDataAddressError()
-
-
-@pytest.fixture(autouse=True)
-def _no_transport_pause(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.device.transport.async_sleep", AsyncMock()
-    )
-
-
-@pytest.fixture(name="link")
-def link_fixture() -> MockModbusConnection:
-    return MockModbusConnection()
-
-
-@pytest.fixture(name="client")
-def client_fixture(link: MockModbusConnection) -> MeltemModbusClient:
-    return MeltemModbusClient(link.for_unit, port="/dev/ttyACM0")
 
 
 @pytest.fixture(name="unit")
@@ -424,11 +411,7 @@ def _float_words(value: float) -> list[int]:
 
 
 def _reads(unit: MockModbusUnit) -> list[tuple[int, int]]:
-    return [
-        (event.address, event.count)
-        for event in unit.read_events
-        if event.register_type == "holding"
-    ]
+    return read_events(unit, register_type="holding")
 
 
 async def _read_flow(

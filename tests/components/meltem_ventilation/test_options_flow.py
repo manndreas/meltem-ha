@@ -10,8 +10,8 @@ import pytest
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryState,
+    ConfigFlowResult,
     ConfigSubentry,
-    ConfigSubentryData,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -47,24 +47,49 @@ from custom_components.meltem_ventilation.modbus_helpers import (
 from custom_components.meltem_ventilation.models import UnitProbeResult
 from custom_components.meltem_ventilation.options_flow import MeltemVentilationOptionsFlow
 
-from ._coordinator_test_helpers import (
-    _UNIT_1,
-    _failing,
-    _skip_settle_delays,
+from ._flow_helpers import (
+    PATCHES_BASE as _PATCHES_BASE,
 )
 from ._flow_helpers import (
-    _PATCHES_BASE,
-    _async_open_option,
-    _async_submit_request_rate,
-    _attach_coordinator,
-    _flow_data,
-    _flow_placeholders,
-    _flow_schema,
-    _units,
-    entry_fixture,
-    gateway_link_fixture,
+    attach_coordinator as _attach_coordinator,
 )
-from .common import FakeCoordinatorClient as _FakeClient
+from ._flow_helpers import (
+    flow_data as _flow_data,
+)
+from ._flow_helpers import (
+    flow_placeholders as _flow_placeholders,
+)
+from ._flow_helpers import (
+    flow_schema as _flow_schema,
+)
+from .common import (
+    TEST_UNIT_1 as _UNIT_1,
+)
+from .common import (
+    unit_subentries as _units,
+)
+
+pytestmark = pytest.mark.usefixtures("gateway_link")
+
+
+async def _async_open_option(
+    hass: HomeAssistant, entry: MockConfigEntry, step_id: str
+) -> ConfigFlowResult:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": step_id}
+    )
+
+
+async def _async_submit_request_rate(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> ConfigFlowResult:
+    """Open the request-rate options and submit a rate of 5."""
+
+    result = await _async_open_option(hass, entry, "edit_request_rate")
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_MAX_REQUESTS_PER_SECOND: 5.0}
+    )
 
 
 class TestOptionsFlow:
@@ -884,170 +909,38 @@ class TestOptionsFlow:
         result = await hass.config_entries.options.async_configure(result["flow_id"], {})
         assert result.get("errors") == {"base": "cannot_connect"}
 
-
-class TestOptionsFlowDirect:
-    @staticmethod
-    def _build_flow(hass: HomeAssistant) -> MeltemVentilationOptionsFlow:
-        config_entry = MockConfigEntry(
-            data={CONF_PORT: "/dev/serial/by-id/test"},
-            options={CONF_MAX_REQUESTS_PER_SECOND: 2.0},
-            subentries_data=[
-                ConfigSubentryData(
-                    data={
-                        "key": "unit_1",
-                        "slave": 2,
-                        "profile": "ii_plain",
-                        "preview": "ID 116852 | basic",
-                    },
-                    subentry_type=SUBENTRY_TYPE_UNIT,
-                    title="Unit 1",
-                    unique_id="2",
-                )
-            ],
-            entry_id="entry-1",
-            domain=DOMAIN,
-            title="Meltem",
-            version=2,
-            source="user",
-        )
-        config_entry.add_to_hass(hass)
-        config_entry.mock_state(hass, ConfigEntryState.LOADED)
-        config_entry.runtime_data = types.SimpleNamespace(
-            coordinator=MeltemDataUpdateCoordinator(
-                hass,
-                config_entry=config_entry,
-                client=_FakeClient(),
-                rooms=[_UNIT_1],
-                max_requests_per_second=2.0,
-            )
-        )
-        flow = MeltemVentilationOptionsFlow()
-        flow.hass = hass
-        # OptionsFlow.config_entry resolves through handler + hass.
-        flow.handler = config_entry.entry_id
-        return flow
-
-    async def test_options_init_shows_the_menu(self, hass: HomeAssistant) -> None:
-        result = await self._build_flow(hass).async_step_init(None)
-
-        assert result.get("type") == "menu"
-        assert result.get("step_id") == "init"
-        assert result.get("menu_options") == [
-            "edit_request_rate",
-            "dashboard_settings",
-            "rescan_units",
-        ]
-
+    @pytest.mark.parametrize("loaded", [False, True], ids=("unloaded", "loaded"))
     async def test_options_dashboard_settings_persists_sidebar_toggle(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, entry: MockConfigEntry, loaded: bool
     ) -> None:
-        flow = self._build_flow(hass)
-        form = await flow.async_step_dashboard_settings(None)
+        hass.config_entries.async_update_entry(entry, options={CONF_MAX_REQUESTS_PER_SECOND: 2.0})
+        if loaded:
+            _attach_coordinator(hass, entry)
+        form = await _async_open_option(hass, entry, "dashboard_settings")
 
-        assert form.get("type") == "form"
+        assert form.get("type") == FlowResultType.FORM
         assert form.get("step_id") == "dashboard_settings"
-        data_schema = form.get("data_schema")
-        assert data_schema is not None
-        assert data_schema({}) == {CONF_SHOW_SIDEBAR_DASHBOARD: DEFAULT_SHOW_SIDEBAR_DASHBOARD}
+        assert _flow_schema(form)({}) == {
+            CONF_SHOW_SIDEBAR_DASHBOARD: DEFAULT_SHOW_SIDEBAR_DASHBOARD
+        }
 
-        result = await flow.async_step_dashboard_settings({CONF_SHOW_SIDEBAR_DASHBOARD: False})
-        assert result.get("type") == "create_entry"
-        assert result.get("data") == {
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], {CONF_SHOW_SIDEBAR_DASHBOARD: False}
+        )
+        assert result.get("type") == FlowResultType.CREATE_ENTRY
+        assert _flow_data(result) == {
             CONF_MAX_REQUESTS_PER_SECOND: 2.0,
             CONF_SHOW_SIDEBAR_DASHBOARD: False,
         }
 
-    async def test_options_rescan_keeps_known_profiles_and_suggests_detected_ones(
-        self,
-        hass: HomeAssistant,
-    ) -> None:
-        flow = self._build_flow(hass)
-        flow._coordinator.client.probe_slave_details = AsyncMock(  # type: ignore[union-attr, method-assign]
-            side_effect=lambda slave: UnitProbeResult("f", f"ID {slave}")
-        )
-
-        result = await flow.async_step_rescan_units({})
-
-        assert result.get("type") == "form"
-        assert result.get("step_id") == "profiles"
-        placeholders = result.get("description_placeholders")
-        assert placeholders is not None
-        assert placeholders["device_count"] == "3"
-        data_schema = result.get("data_schema")
-        assert data_schema is not None
-        defaults = {key.schema: key.default() for key in data_schema.schema}
-        assert defaults == {"slave_2": "ii_plain", "slave_3": "ii_f", "slave_4": "ii_f"}
-        assert {slave: probe.preview for slave, probe in flow._probe_results_by_slave.items()} == {
-            2: "ID 2",
-            3: "ID 3",
-            4: "ID 4",
-        }
-
-    @pytest.mark.parametrize(
-        ("discover", "error"),
-        [
-            pytest.param(AsyncMock(return_value=[]), "no_devices_found", id="no-units"),
-            pytest.param(_failing(), "cannot_connect", id="gateway-error"),
-        ],
-    )
-    async def test_options_rescan_reports_why_no_units_were_found(
-        self,
-        hass: HomeAssistant,
-        discover: AsyncMock,
-        error: str,
-    ) -> None:
-        flow = self._build_flow(hass)
-        flow._coordinator.client.discover_gateway_units = discover  # type: ignore[union-attr, method-assign]
-
-        result = await flow.async_step_rescan_units({})
-
-        assert result.get("step_id") == "rescan_units"
-        assert result.get("errors") == {"base": error}
-        assert flow._discovered_slaves == []
-
     async def test_options_profiles_without_a_rescan_return_to_the_menu(
-        self,
-        hass: HomeAssistant,
+        self, hass: HomeAssistant, entry: MockConfigEntry
     ) -> None:
-        result = await self._build_flow(hass).async_step_profiles(None)
+        flow = MeltemVentilationOptionsFlow()
+        flow.hass = hass
+        flow.handler = entry.entry_id
 
-        assert result.get("type") == "menu"
+        result = await flow.async_step_profiles(None)
+
+        assert result.get("type") == FlowResultType.MENU
         assert result.get("step_id") == "init"
-
-    async def test_options_profiles_updates_the_unit_subentries(
-        self,
-        hass: HomeAssistant,
-    ) -> None:
-        flow = self._build_flow(hass)
-        flow._discovered_slaves = [2, 3]
-        flow._probe_results_by_slave = {
-            2: UnitProbeResult("plain", None),
-            3: UnitProbeResult("f", None),
-        }
-        entry = flow.config_entry
-        (unit_1,) = entry.subentries.values()
-        with patch.object(
-            flow,
-            "async_create_entry",
-            return_value={"type": "create_entry", "title": "", "data": {}},
-        ):
-            result = await flow.async_step_profiles({"slave_2": "ii_f", "slave_3": "ii_fc"})
-
-        assert result.get("type") == "create_entry"
-        units = {subentry.data["slave"]: subentry for subentry in entry.subentries.values()}
-        # The known unit keeps its subentry, so its device and entities stay.
-        assert units[2].subentry_id == unit_1.subentry_id
-        assert units[2].data["profile"] == "ii_f"
-        assert units[2].data["key"] == "unit_1"
-        assert units[2].title == "Unit 1"
-        assert units[3].data == {
-            "key": "slave_3",
-            "slave": 3,
-            "profile": "ii_fc",
-            "name_is_device_name": True,
-        }
-        assert units[3].title == "Meltem M-WRG-II"
-        assert units[3].unique_id == "3"
-
-
-_FIXTURES = (entry_fixture, gateway_link_fixture, _skip_settle_delays)
