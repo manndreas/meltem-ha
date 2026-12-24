@@ -81,7 +81,7 @@ DEMO_FIXED_NOW_UTC = DEMO_FIXED_NOW.astimezone(UTC)
 VIEWPORT_MAIN = {"width": 1320, "height": 1400}
 VIEWPORT_ROOM = {"width": 1280, "height": 2000}
 VIEWPORT_CROSS_VENT = {"width": 1280, "height": 1200}
-VIEWPORT_CLIMATE = {"width": 1280, "height": 1600}
+VIEWPORT_CLIMATE = {"width": 1320, "height": 1600}
 VIEWPORT_MAINTENANCE = {"width": 1280, "height": 1400}
 VIEWPORT_DEVICE = {"width": 1200, "height": 2800}
 VIEWPORT_INTEGRATION = {"width": 1200, "height": 1800}
@@ -239,7 +239,7 @@ def _build_demo_register_map() -> dict[str, Any]:
     # Unit 4: Bathroom — M-WRG-S (-F), humidity sensor control, 30/35 m³/h
     bathroom_regs: dict[str, int] = {
         **_unit_temps(extract_c=22.6, outdoor_c=7.4, supply_c=19.8, exhaust_c=10.9),
-        str(REGISTER_HUMIDITY_EXTRACT_AIR): 62,
+        str(REGISTER_HUMIDITY_EXTRACT_AIR): 66,
         str(REGISTER_HUMIDITY_SUPPLY_AIR): 44,
         str(REGISTER_SUPPLY_AIR_FLOW): 30,
         str(REGISTER_EXTRACT_AIR_FLOW): 35,
@@ -907,12 +907,103 @@ def _demo_living_rh(i: int, steps: int) -> int:
     return round(47 + 6 * math.sin(frac * math.pi))
 
 
+def _demo_bedroom_indoor_temp(i: int, steps: int) -> float:
+    frac = i / (steps - 1)
+    val = 18.9 + 0.5 * math.cos((1.0 - frac) * 2.0 * math.pi)
+    return round(19.4 if i == steps - 1 else val, 1)
+
+
+def _demo_bedroom_supply_temp(i: int, steps: int) -> float:
+    indoor = _demo_bedroom_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    val = outdoor + 0.858 * (indoor - outdoor)
+    return round(17.7 if i == steps - 1 else val, 1)
+
+
+def _demo_bedroom_exhaust_temp(i: int, steps: int) -> float:
+    indoor = _demo_bedroom_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    val = outdoor + 0.175 * (indoor - outdoor)
+    return round(9.5 if i == steps - 1 else val, 1)
+
+
+def _demo_bedroom_hrv(i: int, steps: int) -> float:
+    if i == steps - 1:
+        return 85.8
+    frac = i / (steps - 1)
+    return round(85.3 + 0.8 * math.sin(frac * 2.0 * math.pi), 1)
+
+
+def _demo_bedroom_rh(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 51
+    frac = i / (steps - 1)
+    return round(50 + 5 * math.sin((frac + 0.2) * math.pi))
+
+
+def _demo_bedroom_flow(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 25
+    return 20 if i < 18 else 25
+
+
+def _demo_bathroom_indoor_temp(i: int, steps: int) -> float:
+    frac = i / (steps - 1)
+    shower_bump = 0.6 * math.exp(-(((frac - 0.84) / 0.08) ** 2))
+    val = 22.1 + 0.5 * math.cos((1.0 - frac) * 2.0 * math.pi) + shower_bump
+    return round(22.6 if i == steps - 1 else val, 1)
+
+
+def _demo_bathroom_supply_temp(i: int, steps: int) -> float:
+    indoor = _demo_bathroom_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    val = outdoor + 0.816 * (indoor - outdoor)
+    return round(19.8 if i == steps - 1 else val, 1)
+
+
+def _demo_bathroom_exhaust_temp(i: int, steps: int) -> float:
+    indoor = _demo_bathroom_indoor_temp(i, steps)
+    outdoor = _demo_outdoor_temp(i, steps)
+    val = outdoor + 0.23 * (indoor - outdoor)
+    return round(10.9 if i == steps - 1 else val, 1)
+
+
+def _demo_bathroom_hrv(i: int, steps: int) -> float:
+    if i == steps - 1:
+        return 81.6
+    frac = i / (steps - 1)
+    return round(81.1 + 0.9 * math.sin((frac + 0.15) * 2.0 * math.pi), 1)
+
+
+def _demo_bathroom_rh(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 66
+    frac = i / (steps - 1)
+    shower_peak = 18.0 * math.exp(-(((frac - 0.88) / 0.12) ** 2))
+    return round(54 + shower_peak)
+
+
+def _demo_bathroom_supply_flow(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 30
+    return 25 if i < 38 else 30
+
+
+def _demo_bathroom_extract_flow(i: int, steps: int) -> int:
+    if i == steps - 1:
+        return 35
+    return 25 if i < 38 else 35
+
+
 def _build_demo_history_curves(
     living_entities: dict[str, str],
     gateway_entities: dict[str, str] | None,
     steps: int,
+    *,
+    bedroom_entities: dict[str, str] | None = None,
+    bathroom_entities: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Build deterministic 24h demo telemetry curves keyed by entity_id."""
+    """Build deterministic 24h demo telemetry curves keyed by entity_id across all rooms."""
 
     curves: dict[str, Any] = {
         living_entities["extract_air_temperature"]: lambda i: _demo_indoor_temp(i, steps),
@@ -931,11 +1022,61 @@ def _build_demo_history_curves(
     for key, fn in optional_living:
         if entity_id := living_entities.get(key):
             curves[entity_id] = fn
+
+    if bedroom_entities:
+        optional_bedroom: tuple[tuple[str, Any], ...] = (
+            ("extract_air_temperature", lambda i: _demo_bedroom_indoor_temp(i, steps)),
+            ("supply_air_temperature", lambda i: _demo_bedroom_supply_temp(i, steps)),
+            ("outdoor_air_temperature", lambda i: _demo_outdoor_temp(i, steps)),
+            ("exhaust_temperature", lambda i: _demo_bedroom_exhaust_temp(i, steps)),
+            ("heat_recovery_efficiency", lambda i: _demo_bedroom_hrv(i, steps)),
+            ("humidity_extract_air", lambda i: _demo_bedroom_rh(i, steps)),
+            ("supply_air_flow", lambda i: _demo_bedroom_flow(i, steps)),
+            ("extract_air_flow", lambda i: _demo_bedroom_flow(i, steps)),
+        )
+        for key, fn in optional_bedroom:
+            if entity_id := bedroom_entities.get(key):
+                curves[entity_id] = fn
+
+    if bathroom_entities:
+        optional_bathroom: tuple[tuple[str, Any], ...] = (
+            ("extract_air_temperature", lambda i: _demo_bathroom_indoor_temp(i, steps)),
+            ("supply_air_temperature", lambda i: _demo_bathroom_supply_temp(i, steps)),
+            ("outdoor_air_temperature", lambda i: _demo_outdoor_temp(i, steps)),
+            ("exhaust_temperature", lambda i: _demo_bathroom_exhaust_temp(i, steps)),
+            ("heat_recovery_efficiency", lambda i: _demo_bathroom_hrv(i, steps)),
+            ("humidity_extract_air", lambda i: _demo_bathroom_rh(i, steps)),
+            ("supply_air_flow", lambda i: _demo_bathroom_supply_flow(i, steps)),
+            ("extract_air_flow", lambda i: _demo_bathroom_extract_flow(i, steps)),
+        )
+        for key, fn in optional_bathroom:
+            if entity_id := bathroom_entities.get(key):
+                curves[entity_id] = fn
+
     if gateway_entities:
         optional_gateway: tuple[tuple[str, Any], ...] = (
-            ("gateway_supply_air_flow", lambda i: _demo_living_flow(i, steps) + 55),
-            ("gateway_extract_air_flow", lambda i: _demo_living_flow(i, steps) + 60),
-            ("gateway_airflow_delta", lambda _i: -5),
+            (
+                "gateway_supply_air_flow",
+                lambda i: (
+                    _demo_living_flow(i, steps)
+                    + _demo_bedroom_flow(i, steps)
+                    + _demo_bathroom_supply_flow(i, steps)
+                ),
+            ),
+            (
+                "gateway_extract_air_flow",
+                lambda i: (
+                    _demo_living_flow(i, steps)
+                    + _demo_bedroom_flow(i, steps)
+                    + _demo_bathroom_extract_flow(i, steps)
+                ),
+            ),
+            (
+                "gateway_airflow_delta",
+                lambda i: (
+                    _demo_bathroom_supply_flow(i, steps) - _demo_bathroom_extract_flow(i, steps)
+                ),
+            ),
         )
         for key, fn in optional_gateway:
             if entity_id := gateway_entities.get(key):
@@ -946,6 +1087,9 @@ def _build_demo_history_curves(
 def _seed_recorder_history(
     living_entities: dict[str, str],
     gateway_entities: dict[str, str] | None = None,
+    *,
+    bedroom_entities: dict[str, str] | None = None,
+    bathroom_entities: dict[str, str] | None = None,
 ) -> None:
     """Insert 24h of realistic temperature, airflow, and CO2 telemetry into Recorder SQLite."""
     db_path = DEMO_CONFIG_DIR / "home-assistant_v2.db"
@@ -955,7 +1099,13 @@ def _seed_recorder_history(
     now_ts = DEMO_FIXED_NOW_UTC.timestamp()
     steps = 49
     step_s = 1800  # 30 minutes across 48 intervals -> full 24h window
-    curves = _build_demo_history_curves(living_entities, gateway_entities, steps)
+    curves = _build_demo_history_curves(
+        living_entities,
+        gateway_entities,
+        steps,
+        bedroom_entities=bedroom_entities,
+        bathroom_entities=bathroom_entities,
+    )
 
     # Wait up to 12s for Recorder to flush initial states_meta rows
     deadline = time.monotonic() + 12.0
@@ -1368,12 +1518,6 @@ async def _capture_group_primary(worker: _WorkerState, *, metadata: dict[str, An
                 "meltem-climate-chart-card",
             ),
         )
-        try:
-            await worker.page.locator("hui-logbook-card .entry-container").first.wait_for(
-                timeout=5000
-            )
-        except Exception:  # noqa: BLE001 - logbook entries are optional during demo capture
-            pass
         await worker.capture_selectors(
             "dashboard-room",
             VIEWPORT_ROOM["width"],
@@ -1382,25 +1526,33 @@ async def _capture_group_primary(worker: _WorkerState, *, metadata: dict[str, An
                 "meltem-unit-settings-card",
                 "meltem-heat-recovery-card",
                 "meltem-climate-chart-card",
-                "hui-logbook-card",
             ),
         )
 
 
 async def _capture_group_tabs(worker: _WorkerState) -> None:
-    """Capture Cross-Ventilation Studio, Climate & HRV, and Maintenance & System tabs."""
+    """Capture Cross-Ventilation Studio subview, Climate & HRV, and Maintenance & System tabs."""
     if worker.wants("dashboard-cross-vent"):
         await worker.navigate(
             "/meltem-ventilation/cross-ventilation",
             width=VIEWPORT_CROSS_VENT["width"],
             required_tags=("meltem-cross-ventilation-card", "meltem-climate-chart-card"),
         )
-        rows = worker.page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
-        if await rows.count() >= 3:
-            await rows.nth(0).locator(".role-supply").click()
-            await rows.nth(1).locator(".role-supply").click()
-            await rows.nth(2).locator(".role-extract").click()
+        suggestion_btn = worker.page.locator(
+            "meltem-cross-ventilation-card .mv-cv-suggestion-btn"
+        ).first
+        if await suggestion_btn.count() > 0:
+            await suggestion_btn.click()
+            await worker.page.evaluate("() => document.activeElement?.blur?.()")
+            await worker.page.mouse.move(0, 0)
             await _wait_for_paint(worker.page)
+        else:
+            rows = worker.page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
+            if await rows.count() >= 3:
+                await rows.nth(0).locator(".role-supply").click()
+                await rows.nth(1).locator(".role-supply").click()
+                await rows.nth(2).locator(".role-extract").click()
+                await _wait_for_paint(worker.page)
         await worker.capture_selectors(
             "dashboard-cross-vent",
             VIEWPORT_CROSS_VENT["width"],
@@ -1454,9 +1606,16 @@ async def _capture_group_tabs(worker: _WorkerState) -> None:
             width=VIEWPORT_MAINTENANCE["width"],
             required_tags=("meltem-filter-maintenance-card", "meltem-system-health-card"),
         )
+        try:
+            await worker.page.locator("hui-logbook-card .entry-container").first.wait_for(
+                timeout=4000
+            )
+        except Exception:  # noqa: BLE001 - logbook entries are optional during demo capture
+            pass
         unit_toggle = worker.page.locator("meltem-system-health-card .sh-unit-summary").first
         if await unit_toggle.count() > 0:
             await unit_toggle.click()
+            await worker.page.evaluate("() => document.activeElement?.blur?.()")
             await worker.page.mouse.move(0, 0)
             await _wait_for_paint(worker.page)
         await worker.capture_selectors(
@@ -1650,6 +1809,7 @@ async def _capture_responsive_views(
         "meltem-cross-ventilation-card",
         "meltem-heat-recovery-card",
         "meltem-climate-chart-card",
+        "meltem-climate-matrix-card",
         "meltem-unit-settings-card",
         "meltem-filter-maintenance-card",
         "meltem-system-health-card",
@@ -1681,23 +1841,32 @@ async def _capture_responsive_views(
                 )
 
                 if view_slug == "cross-vent":
-                    rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
-                    if await rows.count() >= 3:
-                        await rows.nth(0).locator(".role-supply").click()
-                        await rows.nth(1).locator(".role-supply").click()
-                        await rows.nth(2).locator(".role-extract").click()
+                    suggestion_btn = page.locator(
+                        "meltem-cross-ventilation-card .mv-cv-suggestion-btn"
+                    ).first
+                    if await suggestion_btn.count() > 0:
+                        await suggestion_btn.click()
+                        await page.evaluate("() => document.activeElement?.blur?.()")
+                        await page.mouse.move(0, 0)
                         await _wait_for_paint(page)
-                elif view_slug == "room":
+                    else:
+                        rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
+                        if await rows.count() >= 3:
+                            await rows.nth(0).locator(".role-supply").click()
+                            await rows.nth(1).locator(".role-supply").click()
+                            await rows.nth(2).locator(".role-extract").click()
+                            await _wait_for_paint(page)
+                elif view_slug == "maintenance":
                     try:
                         await page.locator("hui-logbook-card .entry-container").first.wait_for(
-                            timeout=5000
+                            timeout=3000
                         )
                     except Exception:  # noqa: BLE001 - logbook entries are optional during mobile audit
                         pass
-                elif view_slug == "maintenance":
                     toggle = page.locator("meltem-system-health-card .sh-unit-summary").first
                     if await toggle.count() > 0:
                         await toggle.click()
+                        await page.evaluate("() => document.activeElement?.blur?.()")
                         await page.mouse.move(0, 0)
                         await _wait_for_paint(page)
 
@@ -1968,11 +2137,15 @@ async def _run_demo_session(
                         )
                         print("Seeding 24h Recorder history for dashboard charts...")
                         living_id = metadata["unitBySlave"]["2"]
+                        bedroom_id = metadata["unitBySlave"]["3"]
+                        bathroom_id = metadata["unitBySlave"]["4"]
                         gateway_id = metadata["gatewayId"]
                         await asyncio.to_thread(
                             _seed_recorder_history,
                             metadata["byDevice"][living_id],
                             metadata["byDevice"].get(gateway_id),
+                            bedroom_entities=metadata["byDevice"].get(bedroom_id),
+                            bathroom_entities=metadata["byDevice"].get(bathroom_id),
                         )
                         t_seed_done = time.perf_counter()
 

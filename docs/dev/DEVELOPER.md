@@ -1130,12 +1130,13 @@ requiring no external HACS frontend resources:
   after the initial push.
 - **Code-splitting & Card Picker metadata:** `frontend/build.mjs` compiles
   TypeScript + Lit into a tiny uncached strategy/lazy-shell entry bundle
-  (`meltem-ventilation-strategy.js`, ~5 KB, loaded with `?v=<manifest.version>`)
-  and content-hashed immutable chunks under `bundle/chunks/` for all 7 custom
+  (`meltem-ventilation-strategy.js`, ~6 KB, loaded with `?v=<manifest.version>`)
+  and content-hashed immutable chunks under `bundle/chunks/` for all 9 custom
   cards (`meltem-room-card`, `meltem-house-control-card`,
   `meltem-cross-ventilation-card`, `meltem-heat-recovery-card`,
-  `meltem-climate-chart-card`, `meltem-unit-settings-card`,
-  `meltem-health-maintenance-card`).
+  `meltem-climate-chart-card`, `meltem-climate-matrix-card`,
+  `meltem-unit-settings-card`, `meltem-filter-maintenance-card`,
+  `meltem-system-health-card`).
 - **Live sidebar toggle & editable export:** `CONF_SHOW_SIDEBAR_DASHBOARD`
   (`options_flow.py`, default `True`) synchronizes the `/meltem-ventilation`
   panel live (`async_sync_sidebar_dashboard`) without triggering a config-entry
