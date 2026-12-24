@@ -236,7 +236,7 @@ Assistant's `modbus` integration for one `ModbusUnit` per Modbus address:
   `modbus-connection` `4.12.7`. Version `4.12.3` first added `require_timeout`
   and the device-modelling framework used here; the integration's minimum
   dependency is aligned with the supported HA baseline
-- serial parameters from `build_serial_params` are fixed at 19200 baud, 8E1,
+- serial parameters from `SerialGatewayConnection` are fixed at 19200 baud, 8E1,
   RTU; raw RTU-over-TCP uses `socket://host:port` with RTU framing; MBAP uses
   `ModbusTcpParams` with the host and TCP port
 - another integration that uses the same endpoint with incompatible link
@@ -262,7 +262,7 @@ Register blocks are `Component`s in `device/components.py`. Each one pins
 `register_ranges` to a block read on the gateway. `Temperatures` reads
 `41000..41005` and `SupplyTemperature` reads `41009..41010`. `-F` and `-FC`
 units read their air-quality sensors with `ExtractAirQuality` (`41006`, or
-`41006..41007` with CO2) and `SupplyAirQuality` (`41011`). Only `O/VOC-AUL`
+`41006..41007` with CO2) and `supply_air_quality` (`Register` at `41011`). Only `O/VOC-AUL`
 reads the merged `AirQuality` block `41006..41013`. 5.0.0 had merged the `-F`
 and `-FC` reads into `41006..41011` as well, until an `M-WRG-S/Z-T-F` refused
 that block, see

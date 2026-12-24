@@ -59,7 +59,7 @@ from custom_components.meltem_ventilation.const import (
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
 from custom_components.meltem_ventilation.device import MeltemGateway
-from custom_components.meltem_ventilation.device.components import FanMotorHours, GatewayUtcClock
+from custom_components.meltem_ventilation.device.components import Uint32Register
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.mode_codec import (
@@ -227,15 +227,10 @@ async def test_room_app_setup_code_rejects_out_of_range_prefix(
     assert _reads(unit) == [(40000, 2)]
 
 
-@pytest.mark.parametrize(
-    ("component_type", "address"),
-    [(FanMotorHours, 41032), (GatewayUtcClock, 41015)],
-)
-async def test_diagnostic_components_decode_both_words(
-    unit: MockModbusUnit, component_type: type[FanMotorHours | GatewayUtcClock], address: int
-) -> None:
+@pytest.mark.parametrize("address", [41032, 41015])
+async def test_diagnostic_components_decode_both_words(unit: MockModbusUnit, address: int) -> None:
     unit.holding[address] = [0x007B, 2]
-    component = component_type(unit)
+    component = Uint32Register(unit, base_offset=address)
 
     await component.async_update()
 
@@ -832,7 +827,8 @@ class TestMeasuredValues:
         state = RoomState()
         for _ in range(2):
             state = await client.read_room_state(_S_F, state, _TEMPERATURES)
-            client._component_backoff.clear_slave(_S_F.slave)
+            for component in ("extract_air_quality", "supply_air_quality"):
+                client._component_backoff.clear((_S_F.slave, component))
         state, outcome = await client.read_room(_S_F, state, _TEMPERATURES)
 
         assert state.extract_air_temperature == pytest.approx(19.3)

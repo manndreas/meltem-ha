@@ -84,9 +84,9 @@ AIRFLOW_PLAN = RefreshPlan.only(refresh_airflow=True)
 SCHEDULER_PLANS: dict[str, RefreshPlan] = {
     "airflow": AIRFLOW_PLAN,
     "temperatures": RefreshPlan.only(refresh_temperatures=True, refresh_environment=True),
-    "status": RefreshPlan.only(refresh_status=True, refresh_filter_change_due=True),
+    "status": RefreshPlan.only(refresh_status=True),
     "slow": RefreshPlan.only(
-        refresh_filter_days=True, refresh_operating_hours=True, refresh_control_settings=True
+        refresh_filter=True, refresh_operating_hours=True, refresh_control_settings=True
     ),
 }
 PROFILE_BY_DETECTED_SUFFIX = {

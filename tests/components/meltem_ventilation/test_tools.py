@@ -44,9 +44,9 @@ from custom_components.meltem_ventilation.const import (
 from custom_components.meltem_ventilation.gateway_connection import (
     ModbusTcpGatewayConnection,
     RtuTcpGatewayConnection,
+    SerialGatewayConnection,
 )
 from custom_components.meltem_ventilation.modbus_helpers import (
-    build_serial_params,
     supported_entity_keys_for_profile,
 )
 from custom_components.meltem_ventilation.models import (
@@ -81,8 +81,9 @@ def _benchmark_connection(link: MockModbusConnection) -> ModbusConnection:
 def test_link_settings_match_the_integration() -> None:
     """The tools keep their own copy, so it must not drift from the integration."""
 
-    assert _link.serial_params("/dev/ttyX") == build_serial_params("/dev/ttyX")
-    assert _link.link_params("/dev/ttyX") == (build_serial_params("/dev/ttyX"), FIXED_TIMEOUT)
+    serial = SerialGatewayConnection("/dev/ttyX").modbus_params()
+    assert _link.serial_params("/dev/ttyX") == serial
+    assert _link.link_params("/dev/ttyX") == (serial, FIXED_TIMEOUT)
     assert _link.link_params("socket://192.168.1.50") == (
         RtuTcpGatewayConnection("192.168.1.50", DEFAULT_NETWORK_PORT).modbus_params(),
         NETWORK_TIMEOUT,

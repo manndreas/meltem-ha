@@ -257,8 +257,7 @@ class RefreshPlan:
     refresh_temperatures: bool = True
     refresh_environment: bool = True
     refresh_status: bool = True
-    refresh_filter_change_due: bool = True
-    refresh_filter_days: bool = True
+    refresh_filter: bool = True
     refresh_operating_hours: bool = True
     refresh_rf_diagnostics: bool = True
     refresh_control_settings: bool = True
@@ -285,7 +284,7 @@ class RefreshPlan:
             groups.append("temperature")
         if self.refresh_environment:
             groups.append("air_quality")
-        if self.refresh_filter_change_due or self.refresh_filter_days:
+        if self.refresh_filter:
             groups.append("filter")
         if self.refresh_operating_hours:
             groups.extend(("hours", "fan_hours"))

@@ -69,7 +69,7 @@ JOB_GROUPS: tuple[JobGroup, ...] = (
     JobGroup(
         "filter",
         FILTER_REFRESH_SECONDS,
-        RefreshPlan.only(refresh_filter_change_due=True, refresh_filter_days=True),
+        RefreshPlan.only(refresh_filter=True),
     ),
     JobGroup(
         "hours",

@@ -8,17 +8,21 @@ from modbus_connection import ModbusProtocolError, ModbusUnit
 from modbus_connection.model import Component, Device, ManualComponent, raw_register
 
 from ..const import (
+    EXTERNAL_INPUT_REGISTERS,
+    REGISTER_APP_SETUP_CODE,
     REGISTER_CO2_EXTRACT_AIR,
     REGISTER_CURRENT_LEVEL,
     REGISTER_DAYS_UNTIL_FILTER_CHANGE,
     REGISTER_DEVICE_FAULT,
-    REGISTER_EXTERNAL_INPUT_LEVEL,
-    REGISTER_EXTERNAL_INPUT_ON_DELAY,
-    REGISTER_EXTERNAL_INPUT_RUN_ON,
+    REGISTER_FAN_MOTOR_HOURS,
     REGISTER_GATEWAY_NODE_ADDRESS_1,
     REGISTER_GATEWAY_NUMBER_OF_NODES,
+    REGISTER_GATEWAY_UPTIME,
+    REGISTER_GATEWAY_UTC_CLOCK,
     REGISTER_HUMIDITY_EXTRACT_AIR,
     REGISTER_HUMIDITY_SUPPLY_AIR,
+    REGISTER_OPERATING_HOURS,
+    REGISTER_PRODUCT_ID,
     REGISTER_RF_COMM_STATUS,
     REGISTER_RF_LAST_SEEN_AGE,
     REGISTER_RF_SIGNAL_STRENGTH,
@@ -30,23 +34,18 @@ from ..models import GatewayRfStatistics
 from .components import (
     Airflow,
     AirQuality,
-    AppSetupCode,
     Command,
     ControlSettings,
     ExtractAirQuality,
-    FanMotorHours,
     GatewayMac,
-    GatewayUptime,
-    GatewayUtcClock,
     ModeBlock,
     ModeStatus,
-    OperatingHours,
-    ProductId,
     Register,
+    SignedRegister,
     Status,
-    SupplyAirQuality,
     SupplyTemperature,
     Temperatures,
+    Uint32Register,
     WritableRegister,
 )
 from .components import GatewayRfStatistics as GatewayRfStatisticsComponent
@@ -59,13 +58,14 @@ def _only[C: Component](component: C, *fields: str) -> C:
     return component
 
 
-def _format_app_setup_code(low_word: int | None, high_word: int | None) -> str | None:
-    if low_word is None or high_word is None or high_word > 0xFF:
+async def _async_read_app_setup_code(register: Uint32Register) -> str | None:
+    """Read the six-digit DataMatrix code from the two identity registers."""
+
+    await register.async_update()
+    value = register.value
+    if value is None or not 1 <= int(value) <= 0xFFFFFF:
         return None
-    code = (high_word << 16) | low_word
-    if code == 0:
-        return None
-    return f"R{code:06X}"
+    return f"R{int(value):06X}"
 
 
 class MeltemRoomDevice(Device):
@@ -92,15 +92,15 @@ class MeltemRoomDevice(Device):
         self.extract_air_quality = ExtractAirQuality(unit)
         if not has_co2:
             _only(self.extract_air_quality, "humidity_extract_air")
-        self.supply_air_quality = SupplyAirQuality(unit)
+        self.supply_air_quality = Register(unit, base_offset=REGISTER_HUMIDITY_SUPPLY_AIR)
         self.status = Status(unit)
         self.days_until_filter_change = Register(
             unit, base_offset=REGISTER_DAYS_UNTIL_FILTER_CHANGE
         )
-        self.operating_hours = OperatingHours(unit)
-        self.fan_motor_hours = FanMotorHours(unit)
+        self.operating_hours = Uint32Register(unit, base_offset=REGISTER_OPERATING_HOURS)
+        self.fan_motor_hours = Uint32Register(unit, base_offset=REGISTER_FAN_MOTOR_HOURS)
         self.software_version = Register(unit, base_offset=REGISTER_SOFTWARE_VERSION)
-        self.app_setup_code = AppSetupCode(unit)
+        self.app_setup_code = Uint32Register(unit, base_offset=REGISTER_APP_SETUP_CODE)
         self.control_settings = ControlSettings(unit)
         if not has_co2:
             _only(
@@ -113,26 +113,16 @@ class MeltemRoomDevice(Device):
         self.device_fault = Register(unit, base_offset=REGISTER_DEVICE_FAULT)
         self.value_error_status = Register(unit, base_offset=REGISTER_VALUE_ERROR_STATUS)
         self.rf_last_seen_age = Register(unit, base_offset=REGISTER_RF_LAST_SEEN_AGE)
-        self.rf_signal_strength = Register(unit, base_offset=REGISTER_RF_SIGNAL_STRENGTH)
+        self.rf_signal_strength = SignedRegister(unit, base_offset=REGISTER_RF_SIGNAL_STRENGTH)
         self.mode = ModeBlock(unit)
         # Single-register read of the set-side balanced target, only used to
         # confirm a recent airflow write; the five-register block stays unread.
         self.current_level_readback = Register(unit, base_offset=REGISTER_CURRENT_LEVEL)
         self.mode_status = ModeStatus(unit)
         self.command = Command(unit)
-        self.external_input_level = WritableRegister(
-            unit, base_offset=REGISTER_EXTERNAL_INPUT_LEVEL
-        )
-        self.external_input_on_delay = WritableRegister(
-            unit, base_offset=REGISTER_EXTERNAL_INPUT_ON_DELAY
-        )
-        self.external_input_run_on = WritableRegister(
-            unit, base_offset=REGISTER_EXTERNAL_INPUT_RUN_ON
-        )
         self._external_inputs: dict[str, WritableRegister] = {
-            "external_input_level": self.external_input_level,
-            "external_input_on_delay": self.external_input_on_delay,
-            "external_input_run_on": self.external_input_run_on,
+            key: WritableRegister(unit, base_offset=address)
+            for key, address in EXTERNAL_INPUT_REGISTERS.items()
         }
 
     def external_input(self, key: str) -> WritableRegister:
@@ -143,11 +133,7 @@ class MeltemRoomDevice(Device):
     async def async_read_app_setup_code(self) -> str | None:
         """Read the six-digit DataMatrix code from the two identity registers."""
 
-        await self.app_setup_code.async_update()
-        return _format_app_setup_code(
-            self.app_setup_code.low_word,
-            self.app_setup_code.high_word,
-        )
+        return await _async_read_app_setup_code(self.app_setup_code)
 
 
 class MeltemProbe(Device):
@@ -155,21 +141,17 @@ class MeltemProbe(Device):
 
     def __init__(self, unit: ModbusUnit) -> None:
         super().__init__(unit)
-        self.product_id = ProductId(unit)
+        self.product_id = Uint32Register(unit, base_offset=REGISTER_PRODUCT_ID)
         self.humidity_extract_air = Register(unit, base_offset=REGISTER_HUMIDITY_EXTRACT_AIR)
         self.humidity_supply_air = Register(unit, base_offset=REGISTER_HUMIDITY_SUPPLY_AIR)
         self.co2_extract_air = Register(unit, base_offset=REGISTER_CO2_EXTRACT_AIR)
         self.voc_supply_air = Register(unit, base_offset=REGISTER_VOC_SUPPLY_AIR)
-        self.app_setup_code = AppSetupCode(unit)
+        self.app_setup_code = Uint32Register(unit, base_offset=REGISTER_APP_SETUP_CODE)
 
     async def async_read_app_setup_code(self) -> str | None:
         """Read the six-digit DataMatrix code during setup discovery."""
 
-        await self.app_setup_code.async_update()
-        return _format_app_setup_code(
-            self.app_setup_code.low_word,
-            self.app_setup_code.high_word,
-        )
+        return await _async_read_app_setup_code(self.app_setup_code)
 
 
 class MeltemGateway(Device):
@@ -179,8 +161,8 @@ class MeltemGateway(Device):
         super().__init__(unit)
         self.node_count = Register(unit, base_offset=REGISTER_GATEWAY_NUMBER_OF_NODES)
         self.mac = GatewayMac(unit)
-        self.uptime = GatewayUptime(unit)
-        self.utc_clock = GatewayUtcClock(unit)
+        self.uptime = Uint32Register(unit, base_offset=REGISTER_GATEWAY_UPTIME)
+        self.utc_clock = Uint32Register(unit, base_offset=REGISTER_GATEWAY_UTC_CLOCK)
         self.rf_statistics = GatewayRfStatisticsComponent(unit)
 
     async def async_read_rf_statistics(self) -> GatewayRfStatistics:
@@ -227,9 +209,9 @@ class MeltemGateway(Device):
         """Read the 32-bit gateway uptime counter in seconds."""
 
         await self.uptime.async_update()
-        if self.uptime.uptime is None:
+        if self.uptime.value is None:
             raise ModbusProtocolError("The gateway uptime register returned no value")
-        return int(self.uptime.uptime)
+        return int(self.uptime.value)
 
     async def async_read_node_count(self) -> int:
         """Read how many units the gateway is configured for."""

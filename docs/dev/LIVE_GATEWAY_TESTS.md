@@ -1575,7 +1575,7 @@ Building blocks for the tests:
 - plans: `cr.PLANS[name]`, `bil.RefreshPlan()` (everything) or
   `bil.RefreshPlan.only(...)` with
   `refresh_airflow`, `refresh_temperatures`, `refresh_environment`,
-  `refresh_status`, `refresh_filter_change_due`, `refresh_filter_days`,
+  `refresh_status`, `refresh_filter`,
   `refresh_operating_hours`, `refresh_control_settings`
 - probe: `await bil.detect_slave_details(bil.prepare_unit(link.for_unit(s), s, bil.new_transport_policy()))`
 - writes: `client.write_level`, `write_unbalanced_levels`,

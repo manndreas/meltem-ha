@@ -65,6 +65,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_PRESET_MODE,
 )
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
+from custom_components.meltem_ventilation.gateway_connection import SerialGatewayConnection
 from custom_components.meltem_ventilation.identifiers import (
     room_entity_unique_id,
     room_identifiers,
@@ -73,7 +74,6 @@ from custom_components.meltem_ventilation.migration import _migrate_room_identit
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
-    build_serial_params,
     supported_entity_keys_for_profile,
 )
 from custom_components.meltem_ventilation.models import (
@@ -364,7 +364,9 @@ class TestAsyncSetupEntry:
             unit_factory = setup_mocks.client_cls.call_args.args[0]
             unit_factory(2)
 
-        get_unit.assert_called_once_with(hass, entry, build_serial_params(_PORT), 2)
+        get_unit.assert_called_once_with(
+            hass, entry, SerialGatewayConnection(_PORT).modbus_params(), 2
+        )
 
     async def test_unanswered_gateway_validation_schedules_setup_retry(
         self, hass: HomeAssistant, setup_mocks: _SetupMocks

@@ -84,6 +84,12 @@ class TransportPolicy:
             raise ValueError("The maximum read request rate must be positive and finite")
         self._read_interval = 1.0 / max_requests_per_second
 
+    @property
+    def closed(self) -> bool:
+        """Return whether ``shutdown()`` has been called."""
+
+        return self._closed
+
     def shutdown(self) -> None:
         """Reject requests still waiting for a read slot or retry delay."""
 
@@ -253,6 +259,21 @@ class TransportPolicy:
                 f"Unit {unit_id} is quarantined after an unanswered register read"
             )
 
+    def _quarantine_read(self, unit_id: int) -> None:
+        self._unanswered_reads[unit_id] = time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS
+
+    async def _record_attempt_failure(
+        self, unit: ModbusUnit, unit_id: int, started_at: float, err: Exception, *, is_read: bool
+    ) -> None:
+        if is_read and isinstance(err, (*NO_ANSWER_ERRORS, ModbusConnectionError)):
+            self._quarantine_read(unit_id)
+        self._record_request(started_at, success=False)
+        self._notify_request(self._request_outcome(err))
+        if isinstance(err, ModbusExceptionError):
+            self._link_answered()
+        elif isinstance(err, NO_ANSWER_ERRORS):
+            await self._count_timeout(unit)
+
     async def _attempt[T](
         self,
         unit: ModbusUnit,
@@ -263,47 +284,32 @@ class TransportPolicy:
     ) -> T:
         """Run one serialized request and update link health."""
 
+        if is_read:
+            await self._wait_for_read_slot()
+        if self._closed:
+            raise ClientClosedError("The Meltem gateway client was shut down")
+        started_at = time.monotonic()
         try:
+            result = await operation(*args)
+        except asyncio.CancelledError:
             if is_read:
-                await self._wait_for_read_slot()
-            if self._closed:
-                raise ClientClosedError("The Meltem gateway client was shut down")
-            started_at = time.monotonic()
-            try:
-                result = await operation(*args)
-            except asyncio.CancelledError:
-                if is_read:
-                    self._unanswered_reads[unit_id] = (
-                        time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS
-                    )
-                raise
-            except ClientClosedError:
-                raise
-            except Exception as err:
-                if is_read and isinstance(err, (*NO_ANSWER_ERRORS, ModbusConnectionError)):
-                    self._unanswered_reads[unit_id] = (
-                        time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS
-                    )
-                self._record_request(started_at, success=False)
-                self._notify_request(self._request_outcome(err))
-                raise
-            else:
-                self._record_request(started_at, success=True)
-                self._notify_request("success")
-            finally:
-                if is_read:
-                    # Completion-based spacing also covers a slow connect
-                    # or time spent waiting inside the underlying link.
-                    self._last_read_finished = time.monotonic()
-        except ModbusExceptionError:
+                self._quarantine_read(unit_id)
+            raise
+        except ClientClosedError:
+            raise
+        except Exception as err:
+            await self._record_attempt_failure(unit, unit_id, started_at, err, is_read=is_read)
+            raise
+        else:
+            self._record_request(started_at, success=True)
+            self._notify_request("success")
             self._link_answered()
-            raise
-        except NO_ANSWER_ERRORS:
-            await self._count_timeout(unit)
-            raise
-
-        self._link_answered()
-        return result
+            return result
+        finally:
+            if is_read:
+                # Completion-based spacing also covers a slow connect
+                # or time spent waiting inside the underlying link.
+                self._last_read_finished = time.monotonic()
 
     def _link_answered(self) -> None:
         self._answered_requests += 1

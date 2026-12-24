@@ -11,7 +11,6 @@ from modbus_connection import (
     IllegalDataAddressError,
     ModbusConnectionError,
     ModbusProtocolError,
-    ModbusSerialParams,
     ModbusTimeoutError,
 )
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit
@@ -36,7 +35,6 @@ from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
     MeltemReadQuarantinedError,
-    build_serial_params,
     derive_balanced_airflow,
     detect_slave_details,
     discover_gateway_nodes,
@@ -185,11 +183,6 @@ class TestResolvePreferredPortPath:
 
 
 class TestLinkSetup:
-    def test_serial_params_match_the_gateway(self) -> None:
-        assert build_serial_params(_PORT) == ModbusSerialParams(
-            device=_PORT, baudrate=19200, bytesize=8, parity="E", stopbits=1
-        )
-
     def test_prepared_unit_asks_for_the_gateway_timing(self, unit: MockModbusUnit) -> None:
         prepared = prepare_unit(unit, 4, new_transport_policy())
 
@@ -597,7 +590,7 @@ class TestDetectSlaveDetails:
 
     async def test_probe_skips_none_component_values(self, unit: MockModbusUnit) -> None:
         with patch(
-            "custom_components.meltem_ventilation.device.device.ProductId.async_update",
+            "custom_components.meltem_ventilation.device.device.Uint32Register.async_update",
             AsyncMock(return_value=None),
         ):
             for register in _CAPABILITY_REGISTERS:

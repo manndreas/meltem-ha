@@ -19,14 +19,8 @@ from .const import (
     EXTERNAL_INPUT_REFRESH_SECONDS,
     EXTERNAL_INPUT_REGISTERS,
     EXTERNAL_INPUT_STALE_SECONDS,
-    GATEWAY_CONNECTED_DEVICES_REFRESH_SECONDS,
-    GATEWAY_CONNECTED_DEVICES_STALE_SECONDS,
-    GATEWAY_RF_STATISTICS_REFRESH_SECONDS,
-    GATEWAY_RF_STATISTICS_STALE_SECONDS,
-    GATEWAY_UPTIME_REFRESH_SECONDS,
-    GATEWAY_UPTIME_STALE_SECONDS,
-    GATEWAY_UTC_CLOCK_REFRESH_SECONDS,
-    GATEWAY_UTC_CLOCK_STALE_SECONDS,
+    GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
+    GATEWAY_DIAGNOSTIC_STALE_SECONDS,
     OPTIONAL_READ_RETRY_SECONDS,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
@@ -226,29 +220,29 @@ class OnDemandReads:
             hass,
             "uptime",
             lambda: self._client().async_read_gateway_uptime(),
-            refresh_seconds=GATEWAY_UPTIME_REFRESH_SECONDS,
-            stale_seconds=GATEWAY_UPTIME_STALE_SECONDS,
+            refresh_seconds=GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
+            stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
         )
         self.utc_clock = OptionalGatewayRead[datetime](
             hass,
             "UTC clock",
             _read_utc_clock,
-            refresh_seconds=GATEWAY_UTC_CLOCK_REFRESH_SECONDS,
-            stale_seconds=GATEWAY_UTC_CLOCK_STALE_SECONDS,
+            refresh_seconds=GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
+            stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
         )
         self.connected_devices = OptionalGatewayRead[int](
             hass,
             "device count",
             lambda: self._client().async_read_gateway_node_count(),
-            refresh_seconds=GATEWAY_CONNECTED_DEVICES_REFRESH_SECONDS,
-            stale_seconds=GATEWAY_CONNECTED_DEVICES_STALE_SECONDS,
+            refresh_seconds=GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
+            stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
         )
         self.rf_statistics = OptionalGatewayRead[GatewayRfStatistics](
             hass,
             "RF statistics",
             lambda: self._client().async_read_gateway_rf_statistics(),
-            refresh_seconds=GATEWAY_RF_STATISTICS_REFRESH_SECONDS,
-            stale_seconds=GATEWAY_RF_STATISTICS_STALE_SECONDS,
+            refresh_seconds=GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
+            stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
         )
         self.unit_list = OptionalGatewayRead[list[int]](
             hass,
