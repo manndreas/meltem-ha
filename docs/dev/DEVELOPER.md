@@ -1148,7 +1148,7 @@ requiring no external HACS frontend resources:
   as editable YAML or JSON.
 - **Bilingual (`en` / `de`) parity & verification:** Integration translations
   (`strings.json`, `translations/{en,de}.json`) and card catalogs
-  (`locale/{en,de}.json` → `frontend/src/generated/card_i18n.ts`) are kept in
+  (`locale/{en,de}.json` → `frontend/src/generated/i18n/*.ts`) are kept in
   strict key and placeholder parity by `tools/sync_translations.py`
   (`make i18n-check`). Frontend checks (`make js-check` and `make test-browser`)
   run Biome, `tsc --noEmit`, esbuild, Vitest (`>= 95 %` statements / `>= 88 %`

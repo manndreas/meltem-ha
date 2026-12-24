@@ -4,8 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import "../src/components/airflow_slider.ts";
 import "../src/components/tooltip.ts";
 import {
+  alertSeverityIcon,
+  chipToneClass,
+  renderAlertRow,
+  renderCardChromeState,
+  renderCardHeader,
   renderCardSkeleton,
+  renderDismissibleErrorBox,
   renderEmptyState,
+  renderEntityChip,
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../src/cards/chrome.ts";
@@ -427,5 +434,165 @@ describe("shared card chrome templates", () => {
     render(renderCardSkeleton([24]), host);
     expect(host.querySelector(".mv-skeleton")?.hasAttribute("aria-label")).toBe(false);
     expect(host.querySelector(".mv-skel-box")?.getAttribute("style")).toBe("height:24px");
+
+    const onDismiss = vi.fn();
+    render(renderDismissibleErrorBox("Write failed", "Close", onDismiss), host);
+    expect(host.querySelector(".mv-error-box[role='alert']")?.textContent).toContain(
+      "Write failed",
+    );
+    host.querySelector<HTMLButtonElement>(".mv-retry-btn")?.click();
+    expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
+  it("renders chrome states, card headers, alert rows, and polymorphic entity chips", () => {
+    const host = document.createElement("div");
+    const onRetry = vi.fn();
+
+    // renderCardChromeState covers errorFirst, loading, error, empty, and ready (null).
+    const errFirst = renderCardChromeState({
+      loading: true,
+      hasData: false,
+      error: "Early err",
+      lang: "en",
+      skeletonHeights: [20],
+      onRetry,
+      errorFirst: true,
+    });
+    expect(errFirst).not.toBeNull();
+    render(errFirst!, host);
+    expect(host.querySelector("ha-card.is-chrome-state .mv-error-box")).not.toBeNull();
+
+    const loadingState = renderCardChromeState({
+      loading: true,
+      hasData: false,
+      error: "Hidden while loading",
+      lang: "de",
+      skeletonHeights: [20, 40],
+      onRetry,
+    });
+    render(loadingState!, host);
+    expect(
+      host.querySelector("ha-card.is-chrome-state .mv-skeleton")?.getAttribute("aria-label"),
+    ).toBe("Wird geladen…");
+
+    const errState = renderCardChromeState({
+      loading: false,
+      hasData: false,
+      error: "Timeout",
+      lang: "en",
+      skeletonHeights: [20],
+      onRetry,
+    });
+    render(errState!, host);
+    expect(host.querySelector(".mv-error-box")?.textContent).toContain("Timeout");
+
+    const emptyState = renderCardChromeState({
+      loading: false,
+      hasData: false,
+      error: null,
+      lang: "en",
+      skeletonHeights: [20],
+      onRetry,
+      emptyIcon: "mdi:fan-off",
+    });
+    render(emptyState!, host);
+    expect(host.querySelector(".mv-empty-state")?.textContent).toContain("No Meltem units");
+
+    const customEmpty = renderCardChromeState({
+      loading: false,
+      hasData: true,
+      error: null,
+      lang: "en",
+      skeletonHeights: [20],
+      onRetry,
+      emptyMessage: "Unsupported",
+    });
+    render(customEmpty!, host);
+    expect(host.querySelector(".mv-empty-state")?.textContent).toContain("Unsupported");
+
+    expect(
+      renderCardChromeState({
+        loading: false,
+        hasData: true,
+        error: null,
+        lang: "en",
+        skeletonHeights: [20],
+        onRetry,
+      }),
+    ).toBeNull();
+
+    // renderCardHeader with and without extra classes/slots.
+    render(
+      renderCardHeader({
+        icon: "mdi:fan",
+        title: "Living",
+        headerClass: "custom-head",
+        titleClass: "custom-title",
+      }),
+      host,
+    );
+    expect(host.querySelector(".mv-card-header.custom-head")).not.toBeNull();
+    expect(host.querySelector(".mv-card-title.custom-title")?.textContent).toContain("Living");
+    render(renderCardHeader({ icon: "mdi:fan", title: "Plain" }), host);
+    expect(host.querySelector(".mv-card-header")).not.toBeNull();
+
+    // alertSeverityIcon + renderAlertRow
+    expect(alertSeverityIcon("error")).toBe("mdi:alert-circle-outline");
+    expect(alertSeverityIcon("warning")).toBe("mdi:alert-outline");
+    expect(alertSeverityIcon("info")).toBe("mdi:information-outline");
+    render(
+      renderAlertRow({
+        severity: "warning",
+        title: "Frost",
+        detail: "Paused",
+        extraClass: "extra-alert",
+        role: "alert",
+      }),
+      host,
+    );
+    expect(
+      host.querySelector(".mv-alert-row.sev-warning.extra-alert[role='alert']"),
+    ).not.toBeNull();
+    expect(host.querySelector(".mv-alert-row-detail")?.textContent).toBe("Paused");
+    render(renderAlertRow({ severity: "info", icon: "mdi:bell", title: "Note" }), host);
+    expect(host.querySelector(".mv-alert-row-detail")).toBeNull();
+
+    // chipToneClass + renderEntityChip (button when entityId or onClick, span otherwise).
+    expect(chipToneClass("neutral")).toBe("");
+    expect(chipToneClass(undefined)).toBe("");
+    expect(chipToneClass("warn")).toBe(" is-warn");
+
+    let moreInfoId = "";
+    host.addEventListener("hass-more-info", (ev) => {
+      moreInfoId = (ev as CustomEvent<{ entityId: string }>).detail.entityId;
+    });
+    render(
+      renderEntityChip(host, {
+        entityId: "sensor.co2",
+        icon: "mdi:molecule-co2",
+        label: "820 ppm",
+        tone: "warn",
+        compact: true,
+        muted: true,
+        extraClass: "extra-chip",
+        title: "CO2",
+        ariaLabel: "Open CO2",
+      }),
+      host,
+    );
+    const chipBtn = host.querySelector<HTMLButtonElement>(
+      "button.mv-chip.is-compact.is-muted.is-warn.extra-chip",
+    );
+    expect(chipBtn).not.toBeNull();
+    chipBtn?.click();
+    expect(moreInfoId).toBe("sensor.co2");
+
+    const customClick = vi.fn();
+    render(renderEntityChip(host, { label: "Action", onClick: customClick }), host);
+    host.querySelector<HTMLButtonElement>("button.mv-chip")?.click();
+    expect(customClick).toHaveBeenCalledOnce();
+
+    render(renderEntityChip(host, { label: "Static", tone: "ok" }), host);
+    expect(host.querySelector("span.mv-chip.is-ok")?.textContent).toContain("Static");
   });
 });

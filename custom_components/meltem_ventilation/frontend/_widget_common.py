@@ -86,15 +86,15 @@ _WRITE_STATUS_PRIORITY: dict[WriteStatusKind, int] = {
 WRITE_ISSUE_STATUSES: frozenset[WriteStatusKind] = frozenset({"failed", "mismatch", "unconfirmed"})
 
 _WRITE_STRING_VALUE_KEYS: dict[str, str] = {
-    OPERATION_MODE_MANUAL: "write_status.mode_manual",
-    OPERATION_MODE_OFF: "room_card.mode_off",
-    OPERATION_MODE_UNBALANCED: "room_card.mode_unbalanced",
-    OPERATION_MODE_HUMIDITY_CONTROL: "room_card.mode_humidity_control",
-    OPERATION_MODE_CO2_CONTROL: "room_card.mode_co2_control",
-    OPERATION_MODE_AUTOMATIC: "room_card.mode_automatic",
-    "low": "room_card.preset_low",
-    "medium": "room_card.preset_medium",
-    "high": "room_card.preset_high",
+    OPERATION_MODE_MANUAL: "common_ui.mode_manual",
+    OPERATION_MODE_OFF: "common_ui.mode_off",
+    OPERATION_MODE_UNBALANCED: "common_ui.mode_unbalanced",
+    OPERATION_MODE_HUMIDITY_CONTROL: "common_ui.humidity",
+    OPERATION_MODE_CO2_CONTROL: "common_ui.co2",
+    OPERATION_MODE_AUTOMATIC: "common_ui.mode_automatic",
+    "low": "common_ui.preset_low",
+    "medium": "common_ui.preset_medium",
+    "high": "common_ui.preset_high",
     PRESET_MODE_INACTIVE: "write_status.value_off",
 }
 

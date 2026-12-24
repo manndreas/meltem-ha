@@ -14,7 +14,8 @@ import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
-import { COMMON_UI_I18N, CROSS_VENT_CARD_I18N } from "../../generated/card_i18n.ts";
+import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
+import { CROSS_VENT_CARD_I18N } from "../../generated/i18n/cross_vent.ts";
 import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
@@ -43,7 +44,7 @@ import {
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta } from "../meta.ts";
+import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import { callHaService, resolveCardLabels, resolveCardLang } from "../shared.ts";
 import {
   allCrossVentUnitsSensorCapable,
@@ -208,11 +209,11 @@ export class MeltemCrossVentilationCard extends LitElement {
   }
 
   getCardSize(): number {
-    return cardMeta("meltem-cross-ventilation-card").cardSize;
+    return resolveCardSize(cardMeta("meltem-cross-ventilation-card"));
   }
 
   getGridOptions(): Record<string, unknown> {
-    return { ...cardMeta("meltem-cross-ventilation-card").gridOptions };
+    return resolveGridOptions(cardMeta("meltem-cross-ventilation-card"));
   }
 
   override connectedCallback(): void {
@@ -623,11 +624,13 @@ export class MeltemCrossVentilationCard extends LitElement {
     if (!hass || this._busyAction !== null || data.gateway_connected === false) return;
     const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
     const returnFlow = Math.min(cap, DEFAULT_RESUME_BALANCED_AIRFLOW);
-    const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+    const lang = this._lang();
+    const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, lang);
+    const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const { sensorTargets, plainBalancedTargets } = planSensorReturn(data.units, returnFlow);
     if (sensorTargets.length === 0 && plainBalancedTargets.length === 0) {
       this._actionError = null;
-      showToast(labels.toast_sensor_already_active, { host: this, kind: "info" });
+      showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
       return;
     }
 
@@ -640,7 +643,7 @@ export class MeltemCrossVentilationCard extends LitElement {
       const reason = extractHaErrorMessage(err, undefined, this._lang());
       const msg =
         updated.length > 0
-          ? labels.error_partial_write
+          ? common.error_partial_write
               .replaceAll("{unit}", unitName)
               .replaceAll("{reason}", reason)
               .replaceAll("{updated_units}", updated.join(", "))
@@ -685,17 +688,17 @@ export class MeltemCrossVentilationCard extends LitElement {
       if (gen !== this._actionGen || !this.isConnected) return;
       let toast: string;
       if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
-        toast = labels.toast_resumed_sensor_mixed
+        toast = common.toast_sensor_mixed
           .replaceAll("{sensor_count}", String(sensorTargets.length))
           .replaceAll("{plain_count}", String(plainBalancedTargets.length))
           .replaceAll("{value}", String(returnFlow));
       } else if (sensorTargets.length > 0) {
         toast =
           sensorTargets.length < data.units.length
-            ? labels.toast_resumed_sensor_partial
+            ? common.toast_sensor_sent_partial
                 .replaceAll("{count}", String(sensorTargets.length))
                 .replaceAll("{total}", String(data.units.length))
-            : labels.toast_resumed_sensor;
+            : common.toast_sensor_sent;
       } else {
         toast = labels.toast_resumed.replaceAll("{value}", String(returnFlow));
       }
@@ -903,7 +906,7 @@ export class MeltemCrossVentilationCard extends LitElement {
             @click=${() => this._setUnitRole(unit.key, "supply")}
           >
             <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
-            <span>${labels.role_supply}</span>
+            <span>${common.supply}</span>
           </button>
           <button
             type="button"
@@ -922,7 +925,7 @@ export class MeltemCrossVentilationCard extends LitElement {
             @click=${() => this._setUnitRole(unit.key, "extract")}
           >
             <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
-            <span>${labels.role_extract}</span>
+            <span>${common.extract}</span>
           </button>
         </div>
       </div>
@@ -934,9 +937,10 @@ export class MeltemCrossVentilationCard extends LitElement {
     plan: CrossVentPlan,
     lang: string,
     labels: CrossVentLabels,
+    common: CrossVentCommonLabels,
   ): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
-    const statusPill = computeCrossVentStatusPill(data, plan, labels);
+    const statusPill = computeCrossVentStatusPill(data, plan, labels, common);
     return html`
       <div class="mv-card-header">
         <span class="mv-card-title">
@@ -950,7 +954,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                   <span class="mv-chip">
                     <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
                     <span>
-                      ${labels.outdoor_temp_chip.replaceAll(
+                      ${common.outdoor_temp_chip.replaceAll(
                         "{temp}",
                         formatTemperature(
                           data.outdoor_air_temperature,
@@ -1040,6 +1044,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     data: CrossVentilationPayload,
     writeSummary: CrossVentWriteSummary,
     labels: CrossVentLabels,
+    common: CrossVentCommonLabels,
   ): TemplateResult {
     const activeCv = data.active_cross_ventilation;
     return html`
@@ -1056,7 +1061,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                     <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
                     <div class="mv-cv-banner-text">
                       <span class="mv-cv-banner-title-row">
-                        <span class="mv-cv-banner-title">${labels.active_banner_title}</span>
+                        <span class="mv-cv-banner-title">${common.cross_vent_active}</span>
                         ${
                           writeSummary.activePending
                             ? html`
@@ -1069,7 +1074,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                         }
                       </span>
                       <span class="mv-cv-banner-flow">
-                        ${labels.active_banner_flow
+                        ${common.cross_vent_flow
                           .replaceAll("{supply_units}", activeCv.supply_units.join(", "))
                           .replaceAll("{supply_flow}", String(activeCv.supply_flow))
                           .replaceAll("{extract_units}", activeCv.extract_units.join(", "))
@@ -1349,6 +1354,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     plan: CrossVentPlan,
     neutralUnbalancedUnits: readonly string[],
     labels: CrossVentLabels,
+    common: CrossVentCommonLabels,
     controlsBusy: boolean,
   ): TemplateResult {
     const hasBothSides = plan.supplyAssignments.length > 0 && plan.extractAssignments.length > 0;
@@ -1391,7 +1397,7 @@ export class MeltemCrossVentilationCard extends LitElement {
           hasBothSides
             ? html`
                 <div class="mv-cv-preview-flow">
-                  <span class="mv-cv-flow-group" role="group" aria-label=${labels.role_supply}>
+                  <span class="mv-cv-flow-group" role="group" aria-label=${common.supply}>
                     ${plan.supplyAssignments.map(
                       (entry) => html`
                         <span
@@ -1403,7 +1409,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                           <span class="mv-sr-only">
                             ${pillSrText(
                               entry.unit.name,
-                              labels.role_supply,
+                              common.supply,
                               entry.flow,
                               entry.unit.max_airflow,
                               entry.exceedsMax,
@@ -1419,7 +1425,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                       icon="mdi:arrow-right"
                       aria-hidden="true"
                     ></ha-icon>
-                    <span class="mv-cv-flow-group" role="group" aria-label=${labels.role_extract}>
+                    <span class="mv-cv-flow-group" role="group" aria-label=${common.extract}>
                       ${plan.extractAssignments.map(
                         (entry) => html`
                           <span
@@ -1431,7 +1437,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                             <span class="mv-sr-only">
                               ${pillSrText(
                                 entry.unit.name,
-                                labels.role_extract,
+                                common.extract,
                                 entry.flow,
                                 entry.unit.max_airflow,
                                 entry.exceedsMax,
@@ -1557,6 +1563,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     plan: CrossVentPlan,
     returnFlow: number,
     labels: CrossVentLabels,
+    common: CrossVentCommonLabels,
     controlsBusy: boolean,
   ): TemplateResult {
     const active = data.active_cross_ventilation.active;
@@ -1621,7 +1628,7 @@ export class MeltemCrossVentilationCard extends LitElement {
               icon=${sensorBusy ? "mdi:progress-clock" : "mdi:fan-auto"}
               aria-hidden="true"
             ></ha-icon>
-            <span>${sensorBusy ? labels.resuming_sensor : labels.resume_sensor_btn}</span>
+            <span>${sensorBusy ? labels.resuming_sensor : common.cross_vent_return_sensor}</span>
           </button>
         `
       : nothing;
@@ -1718,12 +1725,12 @@ export class MeltemCrossVentilationCard extends LitElement {
 
     return html`
       <ha-card class="tone-${tone}">
-        ${this._renderHeader(data, plan, lang, labels)}
+        ${this._renderHeader(data, plan, lang, labels, common)}
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
           ${this._renderSystemAlerts(data, writeSummary, labels)}
-          ${this._renderActiveBanner(data, writeSummary, labels)}
+          ${this._renderActiveBanner(data, writeSummary, labels, common)}
 
           <div
             class="mv-cv-live-region ${this._actionError ? "" : "is-empty"}"
@@ -1771,7 +1778,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                 common,
                 controlsBusy,
               )}
-              ${this._renderPreview(data, plan, neutralUnbalancedUnits, labels, controlsBusy)}
+              ${this._renderPreview(data, plan, neutralUnbalancedUnits, labels, common, controlsBusy)}
               ${this._renderSaveBar(data, hasBothSides, labels, common, controlsBusy)}
 
               <div
@@ -1782,7 +1789,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                 ${visibleIssues.map((issue) => this._renderIssue(issue, labels, controlsBusy))}
               </div>
 
-              ${this._renderFooter(data, plan, returnFlow, labels, controlsBusy)}
+              ${this._renderFooter(data, plan, returnFlow, labels, common, controlsBusy)}
             </div>
           </div>
         </div>

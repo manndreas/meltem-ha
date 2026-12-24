@@ -8,11 +8,10 @@ import { html, LitElement, nothing, type TemplateResult } from "lit";
 import "../../components/tooltip.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import {
-  type CardLocale,
   CLIMATE_MATRIX_CARD_I18N,
   type ClimateMatrixCardI18nKey,
-  COMMON_UI_I18N,
-} from "../../generated/card_i18n.ts";
+} from "../../generated/i18n/climate_matrix.ts";
+import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { ClimateMatrixPayload, ClimateMatrixUnitPayload } from "../../generated/ws_types.ts";
 import {
   formatDashSep,
@@ -34,14 +33,13 @@ import {
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta } from "../meta.ts";
+import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   type ChipTone,
   dispatchMoreInfo,
   navigateToLovelacePath,
   resolveCardLabels,
   resolveCardLang,
-  resolveCardLangKey,
   resolveNavigationPath,
   tCard,
 } from "../shared.ts";
@@ -140,11 +138,11 @@ export class MeltemClimateMatrixCard extends LitElement {
   }
 
   public getCardSize(): number {
-    return _META.cardSize;
+    return resolveCardSize(_META);
   }
 
   public getGridOptions(): Record<string, unknown> {
-    return { ..._META.gridOptions };
+    return resolveGridOptions(_META);
   }
 
   private _watchKey(): string {
@@ -170,16 +168,16 @@ export class MeltemClimateMatrixCard extends LitElement {
     return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
-  private _lang(): CardLocale {
-    return resolveCardLangKey(
-      this._widget.hass,
-      this._config.language,
-      this._widget.data?.language,
-    );
+  private _lang(): string {
+    return this._locale();
   }
 
   private _t(key: ClimateMatrixCardI18nKey, vars?: Record<string, string | number>): string {
     return tCard(CLIMATE_MATRIX_CARD_I18N, this._lang(), key, vars);
+  }
+
+  private _common(key: CommonUiI18nKey, vars?: Record<string, string | number>): string {
+    return tCard(COMMON_UI_I18N, this._lang(), key, vars);
   }
 
   private _canNavigateRoom(path: string | null | undefined): path is string {
@@ -210,7 +208,9 @@ export class MeltemClimateMatrixCard extends LitElement {
     const tempUnit = resolveTemperatureUnit(this._widget.hass, outdoorEid);
     const outdoorText =
       outdoor !== null
-        ? this._t("outdoor_chip", { temp: formatTemperature(outdoor, 1, locale, tempUnit) })
+        ? this._common("outdoor_temp_chip", {
+            temp: formatTemperature(outdoor, 1, locale, tempUnit),
+          })
         : null;
 
     return html`
@@ -253,8 +253,8 @@ export class MeltemClimateMatrixCard extends LitElement {
                   <span class="mv-chip is-compact is-muted">
                     ${
                       data.units.length === 1
-                        ? this._t("rooms_count_one")
-                        : this._t("rooms_count", { count: data.units.length })
+                        ? this._common("rooms_count_one")
+                        : this._common("rooms_count", { count: data.units.length })
                     }
                   </span>
                 `
@@ -341,7 +341,7 @@ export class MeltemClimateMatrixCard extends LitElement {
     }
 
     const tipText = formatMatrixDehumTooltip(unit, labels, locale);
-    const statusLabel = val ? labels.dehum_possible : labels.dehum_not_possible;
+    const statusLabel = val ? this._common("dehumidify_possible") : labels.dehum_not_possible;
     const icon = val ? "mdi:water-minus-outline" : "mdi:water-off-outline";
 
     return html`
@@ -421,7 +421,7 @@ export class MeltemClimateMatrixCard extends LitElement {
                     <a
                       class="cm-room-link"
                       href=${this._roomHref(unit.navigation_path)}
-                      aria-label=${this._t("open_room", { unit: unit.name })}
+                      aria-label=${this._common("open_room", { unit: unit.name })}
                       @click=${(ev: MouseEvent) => this._navigateLink(ev, unit.navigation_path)}
                     >
                       <span class="cm-room-name">${unit.name}</span>
@@ -459,7 +459,7 @@ export class MeltemClimateMatrixCard extends LitElement {
 
         ${this._renderMetricCell(
           unit.name,
-          labels.col_airflow,
+          common.airflow,
           airflow.text,
           unit.entities.supply_air_flow ?? unit.entities.extract_air_flow,
           {
@@ -498,7 +498,7 @@ export class MeltemClimateMatrixCard extends LitElement {
           cols.hasCo2
             ? this._renderMetricCell(
                 unit.name,
-                labels.col_co2,
+                common.co2,
                 co2Text,
                 unit.entities.co2_extract_air,
                 {
@@ -512,7 +512,7 @@ export class MeltemClimateMatrixCard extends LitElement {
 
         ${
           cols.hasVoc
-            ? this._renderMetricCell(unit.name, labels.col_voc, vocText, vocEntity, {
+            ? this._renderMetricCell(unit.name, common.voc, vocText, vocEntity, {
                 tone: matrixVocTone(vocValue),
                 pill: vocValue !== null && vocValue >= 500,
                 showMobileLabel: true,
@@ -524,7 +524,7 @@ export class MeltemClimateMatrixCard extends LitElement {
           cols.hasHrv
             ? this._renderMetricCell(
                 unit.name,
-                labels.col_hrv,
+                common.hrv,
                 hrvText,
                 unit.entities.heat_recovery_efficiency,
                 {
@@ -596,8 +596,8 @@ export class MeltemClimateMatrixCard extends LitElement {
         >
           <div class="cm-head-group" role="rowgroup">
             <div class="cm-head" role="row">
-              <span class="cm-col-head is-room" role="columnheader">${this._t("col_room")}</span>
-              <span class="cm-col-head" role="columnheader">${this._t("col_airflow")}</span>
+              <span class="cm-col-head is-room" role="columnheader">${this._common("room")}</span>
+              <span class="cm-col-head" role="columnheader">${this._common("airflow")}</span>
               ${
                 cols.hasTemp
                   ? html`<span class="cm-col-head" role="columnheader">${this._t("col_temp")}</span>`
@@ -610,17 +610,17 @@ export class MeltemClimateMatrixCard extends LitElement {
               }
               ${
                 cols.hasCo2
-                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_co2")}</span>`
+                  ? html`<span class="cm-col-head" role="columnheader">${this._common("co2")}</span>`
                   : nothing
               }
               ${
                 cols.hasVoc
-                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_voc")}</span>`
+                  ? html`<span class="cm-col-head" role="columnheader">${this._common("voc")}</span>`
                   : nothing
               }
               ${
                 cols.hasHrv
-                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_hrv")}</span>`
+                  ? html`<span class="cm-col-head" role="columnheader">${this._common("hrv")}</span>`
                   : nothing
               }
               ${

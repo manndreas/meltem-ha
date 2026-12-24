@@ -16,6 +16,37 @@ export function isGermanLang(lang: string | null | undefined): boolean {
   return base === "de";
 }
 
+/**
+ * Resolve the active UI language from explicit config, HA `hass` object,
+ * optional browser / `<home-assistant>` shell globals, or a fallback tag.
+ */
+export function detectLang(
+  hass?: HomeAssistant | null,
+  configLanguage?: string,
+  fallbackLanguage?: string,
+  options?: { includeBrowser?: boolean },
+): string {
+  const explicit = typeof configLanguage === "string" ? configLanguage.trim() : "";
+  if (explicit) return explicit;
+  const haLang = hass?.locale?.language || hass?.language;
+  if (typeof haLang === "string" && haLang.trim()) return haLang.trim();
+  if (options?.includeBrowser) {
+    if (typeof document !== "undefined") {
+      const haEl = document.querySelector("home-assistant") as {
+        hass?: { locale?: { language?: string }; language?: string };
+      } | null;
+      const shellLang = haEl?.hass?.locale?.language || haEl?.hass?.language;
+      if (shellLang) return shellLang;
+      if (document.documentElement?.lang) return document.documentElement.lang;
+    }
+    if (typeof navigator !== "undefined" && navigator.language) {
+      return navigator.language;
+    }
+  }
+  const fb = typeof fallbackLanguage === "string" ? fallbackLanguage.trim() : "";
+  return fb || "en";
+}
+
 /** Resolve a canonical BCP-47 locale tag for `Intl` formatters (`de` -> `de-DE`, `en` -> `en-GB`). */
 export function resolveIntlLocale(lang: string | null | undefined): string {
   const raw = String(lang || "")
@@ -125,6 +156,18 @@ export function resolveTemperatureUnit(
   return "°C";
 }
 
+/** Convert a native `°C` temperature to `°C`, `°F`, or `K`. */
+export function convertTemperature(celsius: number, unit = "°C"): number {
+  const u = unit.trim() || "°C";
+  if (u === "°F" || u === "F") {
+    return (celsius * 9) / 5 + 32;
+  }
+  if (u === "K") {
+    return celsius + 273.15;
+  }
+  return celsius;
+}
+
 /**
  * Format a native `°C` temperature in the user's active HA display unit (`°C`, `°F`, or `K`)
  * with a DIN 5008 non-breaking space (`21.4\u00a0°C` / `70.5\u00a0°F`), or `—` when absent.
@@ -137,13 +180,7 @@ export function formatTemperature(
 ): string {
   if (typeof celsius !== "number" || !Number.isFinite(celsius)) return "—";
   const u = unit.trim() || "°C";
-  let value = celsius;
-  if (u === "°F" || u === "F") {
-    value = (celsius * 9) / 5 + 32;
-  } else if (u === "K") {
-    value = celsius + 273.15;
-  }
-  return `${formatDecimal(value, decimals, lang)}\u00a0${u}`;
+  return `${formatDecimal(convertTemperature(celsius, u), decimals, lang)}\u00a0${u}`;
 }
 
 /**

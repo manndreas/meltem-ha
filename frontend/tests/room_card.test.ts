@@ -32,7 +32,8 @@ import {
   sensorOptionIcon,
   sensorOptionLabel,
 } from "../src/cards/room/room-logic.ts";
-import { COMMON_UI_I18N, ROOM_CARD_I18N } from "../src/generated/card_i18n.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
+import { ROOM_CARD_I18N } from "../src/generated/i18n/room.ts";
 import type { RoomOverviewPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import { dismissFallbackToast } from "../src/toast.ts";
@@ -480,20 +481,20 @@ describe("room-logic pure helpers", () => {
     expect(filterChipTone(20, false)).toBe("warn");
     expect(filterChipTone(0, true)).toBe("error");
 
-    expect(hrvStatusTooltip("fans_stopped", enRoom)).toContain("stopped");
-    expect(hrvStatusTooltip("temperature_spread_too_small", enRoom)).toContain("2 °C");
-    expect(hrvStatusTooltip("missing_readings", enRoom)).toContain("Waiting");
-    expect(hrvStatusTooltip("ok", enRoom)).toBeNull();
+    expect(hrvStatusTooltip("fans_stopped", enRoom, enCommon)).toContain("stopped");
+    expect(hrvStatusTooltip("temperature_spread_too_small", enRoom, enCommon)).toContain("2 °C");
+    expect(hrvStatusTooltip("missing_readings", enRoom, enCommon)).toContain("Waiting");
+    expect(hrvStatusTooltip("ok", enRoom, enCommon)).toBeNull();
 
-    expect(sensorOptionLabel("humidity_control", enRoom)).toBe("Humidity");
-    expect(sensorOptionLabel("co2_control", enRoom)).toBe("CO₂");
-    expect(sensorOptionLabel("automatic", enRoom)).toBe("Auto");
-    expect(sensorOptionLabel("other", enRoom)).toBe("other");
+    expect(sensorOptionLabel("humidity_control", enCommon)).toBe("Humidity");
+    expect(sensorOptionLabel("co2_control", enCommon)).toBe("CO₂");
+    expect(sensorOptionLabel("automatic", enCommon)).toBe("Auto");
+    expect(sensorOptionLabel("other", enCommon)).toBe("other");
 
-    expect(presetOptionLabel("low", enRoom)).toBe("Low");
-    expect(presetOptionLabel("medium", enRoom)).toBe("Medium");
-    expect(presetOptionLabel("high", enRoom)).toBe("High");
-    expect(presetOptionLabel("other", enRoom)).toBe("other");
+    expect(presetOptionLabel("low", enCommon)).toBe("Low");
+    expect(presetOptionLabel("medium", enCommon)).toBe("Medium");
+    expect(presetOptionLabel("high", enCommon)).toBe("High");
+    expect(presetOptionLabel("other", enCommon)).toBe("other");
 
     expect(
       formatDehumidifyTooltip(makeRoomPayload(), "de", ROOM_CARD_I18N.de.dehumidify_tooltip),
@@ -519,12 +520,13 @@ describe("room-logic pure helpers", () => {
     expect(resolveRoomLayout({ layout: "tile" })).toBe("tile");
 
     // No alerts / healthy filter -> null tile alert.
-    expect(computeTileAlert(makeRoomPayload(), enRoom, null)).toBeNull();
+    expect(computeTileAlert(makeRoomPayload(), enRoom, enCommon, null)).toBeNull();
 
     // Soon-due filter without backend unit_filter alert surfaces warn filter badge.
     const soonFilter = computeTileAlert(
       makeRoomPayload({ days_until_filter_change: 18, filter_change_due: false }),
       enRoom,
+      enCommon,
       null,
     );
     expect(soonFilter).toMatchObject({
@@ -573,6 +575,7 @@ describe("room-logic pure helpers", () => {
         ],
       }),
       enRoom,
+      enCommon,
       computeWriteBadge("failed", "timeout", false, enCommon),
     );
     expect(multiAlert).toMatchObject({
@@ -610,6 +613,7 @@ describe("room-logic pure helpers", () => {
         ],
       }),
       enRoom,
+      enCommon,
       computeWriteBadge("mismatch", null, false, enCommon),
     );
     expect(errAlert).toMatchObject({
@@ -627,6 +631,7 @@ describe("room-logic pure helpers", () => {
         entities: { filter_change_due: "binary_sensor.living_filter" },
       }),
       enRoom,
+      enCommon,
       null,
     );
     expect(dueNoAlert).toMatchObject({
@@ -636,13 +641,13 @@ describe("room-logic pure helpers", () => {
     });
 
     // Tile KPI selection: max 3 core KPIs, honors kpiMode, CO₂ preferred over VOC, German formatting.
-    expect(buildTileKpis(makeRoomPayload(), enRoom, "none", "en")).toEqual([]);
+    expect(buildTileKpis(makeRoomPayload(), enCommon, "none", "en")).toEqual([]);
     const fourSensorPayload = makeRoomPayload({
       supports_voc: true,
       voc_supply_air: 260,
       co2_extract_air: 920,
     });
-    const capped = buildTileKpis(fourSensorPayload, enRoom, "all", "de");
+    const capped = buildTileKpis(fourSensorPayload, enCommon, "all", "de");
     expect(capped.map((k) => k.key)).toEqual(["room_temp", "humidity", "co2"]);
     expect(capped[0].value).toBe("21,5\u00a0°C");
     expect(capped[1].value).toBe("52\u00a0%");
@@ -658,7 +663,7 @@ describe("room-logic pure helpers", () => {
         voc_extract_air: 310,
         entities: { ...makeRoomPayload().entities, voc_extract_air: "sensor.living_voc_ex" },
       }),
-      enRoom,
+      enCommon,
       "overview",
       "en",
     );
@@ -669,7 +674,7 @@ describe("room-logic pure helpers", () => {
     });
 
     // air_quality mode omits temperature and humidity.
-    const aqOnly = buildTileKpis(fourSensorPayload, enRoom, "air_quality", "en");
+    const aqOnly = buildTileKpis(fourSensorPayload, enCommon, "air_quality", "en");
     expect(aqOnly.map((k) => k.key)).toEqual(["co2", "voc"]);
   });
 });

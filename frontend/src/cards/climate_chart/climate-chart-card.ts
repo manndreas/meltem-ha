@@ -21,9 +21,8 @@ import { extractHaErrorMessage } from "../../errors.ts";
 import {
   CLIMATE_CHART_CARD_I18N,
   type ClimateChartCardI18nKey,
-  COMMON_UI_I18N,
-  type CommonUiI18nKey,
-} from "../../generated/card_i18n.ts";
+} from "../../generated/i18n/climate_chart.ts";
+import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import { formatDecimal } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
@@ -36,7 +35,7 @@ import {
 } from "../../styles/tokens.ts";
 import type { ClimateHistoryMetaPayload, HomeAssistant } from "../../types.ts";
 import { renderEmptyState, renderErrorBox, renderPostLoadErrorBanner } from "../chrome.ts";
-import { cardMeta } from "../meta.ts";
+import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   CLIMATE_CHART_SELECT_UNIT_EVENT,
   dispatchMoreInfo,
@@ -586,11 +585,11 @@ export class MeltemClimateChartCard extends LitElement {
   }
 
   getCardSize(): number {
-    return cardMeta("meltem-climate-chart-card").cardSize;
+    return resolveCardSize(cardMeta("meltem-climate-chart-card"));
   }
 
   getGridOptions(): Record<string, unknown> {
-    return { ...cardMeta("meltem-climate-chart-card").gridOptions };
+    return resolveGridOptions(cardMeta("meltem-climate-chart-card"));
   }
 
   private _lang(): string {
@@ -604,8 +603,30 @@ export class MeltemClimateChartCard extends LitElement {
     return tCard(CLIMATE_CHART_CARD_I18N, this._lang(), key, params);
   }
 
-  private _common(key: CommonUiI18nKey): string {
-    return tCard(COMMON_UI_I18N, this._lang(), key);
+  private _common(
+    key: CommonUiI18nKey,
+    params?: Readonly<Record<string, string | number>>,
+  ): string {
+    return tCard(COMMON_UI_I18N, this._lang(), key, params);
+  }
+
+  private _metricTabLabel(metric: MeltemChartMetric): string {
+    switch (metric) {
+      case "airflow":
+        return this._common("airflow");
+      case "temp":
+        return this._t("tab_temp");
+      case "co2":
+        return this._common("co2");
+      case "voc":
+        return this._common("voc");
+      case "humidity":
+        return this._common("humidity");
+      case "hrv":
+        return this._common("hrv");
+      case "thermal":
+        return this._t("tab_thermal");
+    }
   }
 
   private _buildWsParams(): Record<string, unknown> {
@@ -637,7 +658,11 @@ export class MeltemClimateChartCard extends LitElement {
 
   private _seriesLabel(s: ChartSeriesDescriptor): string {
     if (s.labelText) return s.labelText;
-    if (s.labelKey) return this._t(s.labelKey);
+    if (s.labelKey) {
+      return Object.hasOwn(COMMON_UI_I18N.en, s.labelKey)
+        ? this._common(s.labelKey as CommonUiI18nKey)
+        : this._t(s.labelKey as ClimateChartCardI18nKey);
+    }
     return s.key;
   }
 
@@ -1351,7 +1376,7 @@ export class MeltemClimateChartCard extends LitElement {
         const extStr = formatDecimal(ext, decimals, lang);
         return {
           text: `${supStr}\u00a0↑ / ${extStr}\u00a0↓\u00a0${unit}`,
-          srText: `${this._t("series_supply_flow")} ${supFmt}, ${this._t("series_extract_flow")} ${extFmt}`,
+          srText: `${this._common("supply")} ${supFmt}, ${this._common("extract")} ${extFmt}`,
         };
       }
       if (sup !== null) return { text: formatChartValue("airflow", sup, lang, unit) };
@@ -1604,7 +1629,7 @@ export class MeltemClimateChartCard extends LitElement {
         );
         if (sup !== null && out !== null) {
           const delta = sup - out;
-          const label = delta < -0.2 ? this._t("series_temp_cooling") : this._t("series_temp_gain");
+          const label = delta < -0.2 ? this._common("temp_cooling") : this._common("temp_gain");
           return `${label}: ${formatSignedChartDelta("temp", delta, lang, displayUnit)}`;
         }
       }
@@ -1661,12 +1686,12 @@ export class MeltemClimateChartCard extends LitElement {
     const isBalanced = Math.abs(bal) < 0.5;
     if (isBalanced) {
       return html`
-        <span class="mv-chip is-compact is-ok">${this._t("summary_balanced_chip")}</span>
+        <span class="mv-chip is-compact is-ok">${this._common("balanced")}</span>
       `;
     }
     return html`
       <span class="mv-chip is-compact is-info">
-        ${this._t("summary_balance_chip", {
+        ${this._common("balance_delta", {
           delta: formatSignedChartDelta("airflow", bal, lang, displayUnit),
         })}
       </span>
@@ -1682,7 +1707,7 @@ export class MeltemClimateChartCard extends LitElement {
     lang: string,
   ): TemplateResult {
     if (!seriesMatches || !geom.bounds) {
-      return html`<span class="mc-span-text">${this._t(`tab_${this._metric}`)}</span>`;
+      return html`<span class="mc-span-text">${this._metricTabLabel(this._metric)}</span>`;
     }
     const avgSuffix =
       this._seriesRange === "30d"
@@ -1702,8 +1727,8 @@ export class MeltemClimateChartCard extends LitElement {
           <span class="mc-span-text mc-span-strong">
             ${
               geom.visibleSeries.length === 1
-                ? this._t("compare_rooms_count_one")
-                : this._t("compare_rooms_count", { count: geom.visibleSeries.length })
+                ? this._common("rooms_count_one")
+                : this._common("rooms_count", { count: geom.visibleSeries.length })
             }
           </span>
           <span class="mc-span-text" aria-hidden="true">·</span>
@@ -1986,14 +2011,14 @@ export class MeltemClimateChartCard extends LitElement {
     const ariaLabel = bounds
       ? this._t("aria_plot_with_bounds", {
           target: targetName,
-          metric: this._t(`tab_${renderMetric}`),
+          metric: this._metricTabLabel(renderMetric),
           range: this._t(`range_${this._seriesRange}`),
           min: formatChartValue(renderMetric, bounds.min, lang, displayUnit, renderHumidityMode),
           max: formatChartValue(renderMetric, bounds.max, lang, displayUnit, renderHumidityMode),
         })
       : this._t("aria_plot", {
           target: targetName,
-          metric: this._t(`tab_${renderMetric}`),
+          metric: this._metricTabLabel(renderMetric),
           range: this._t(`range_${this._seriesRange}`),
         });
 
@@ -2520,7 +2545,7 @@ export class MeltemClimateChartCard extends LitElement {
             ? html`
                 <span class="mc-leg-item">
                   <span class="mc-swatch-area"></span>
-                  <span>${this._t("series_temp_gain")}</span>
+                  <span>${this._common("temp_gain")}</span>
                   <mv-tooltip
                     text=${this._t("temp_gain_tooltip")}
                     label=${this._t("temp_gain_tooltip_aria")}
@@ -2534,7 +2559,7 @@ export class MeltemClimateChartCard extends LitElement {
             ? html`
                 <span class="mc-leg-item">
                   <span class="mc-swatch-area is-cooling"></span>
-                  <span>${this._t("series_temp_cooling")}</span>
+                  <span>${this._common("temp_cooling")}</span>
                   <mv-tooltip
                     text=${this._t("temp_cooling_tooltip")}
                     label=${this._t("temp_gain_tooltip_aria")}
@@ -2879,7 +2904,7 @@ export class MeltemClimateChartCard extends LitElement {
                         >
                           <span class="mc-tab-label">
                             <ha-icon icon=${METRIC_ICONS[m]} aria-hidden="true"></ha-icon>
-                            <span class="mc-tab-name">${this._t(`tab_${m}`)}</span>
+                            <span class="mc-tab-name">${this._metricTabLabel(m)}</span>
                           </span>
                           <span class="mc-tab-val ${summary.text === "—" ? "is-muted" : ""}">
                             ${

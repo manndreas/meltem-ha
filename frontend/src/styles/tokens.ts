@@ -17,7 +17,6 @@ export const MV_TOKENS = css`
     --mv-font-s: max(12.5px, var(--ha-font-size-s, 0.8125rem));
     --mv-font-m: var(--ha-font-size-m, 0.875rem);
     --mv-font-l: var(--ha-font-size-l, 1rem);
-    --mv-font-xl: var(--ha-font-size-xl, 1.25rem);
     --mv-card-title-size: var(--ha-font-size-l, 1rem);
 
     --mv-lh-tight: var(--ha-line-height-condensed, 1.28);
@@ -58,7 +57,11 @@ export const MV_TOKENS = css`
     /* WCAG 2.1 AA graphical/icon mixes (>= 3.0:1 on both Light & Dark card and subtle surfaces). */
     --mv-supply-accent: color-mix(in srgb, var(--mv-supply-color, #0288d1) 78%, var(--primary-text-color));
     --mv-extract-accent: color-mix(in srgb, var(--mv-extract-color, #f57c00) 76%, var(--primary-text-color));
+    --mv-outdoor-accent: color-mix(in srgb, var(--mv-outdoor-color, #26a69a) 76%, var(--primary-text-color));
+    --mv-exhaust-accent: color-mix(in srgb, var(--mv-exhaust-color, #78909c) 78%, var(--primary-text-color));
     --mv-recovery-accent: color-mix(in srgb, var(--mv-recovery-color, #10b981) 72%, var(--primary-text-color));
+    --mv-co2-accent: color-mix(in srgb, var(--mv-co2-color, #8b5cf6) 84%, var(--primary-text-color));
+    --mv-voc-accent: color-mix(in srgb, var(--mv-voc-color, #db2777) 82%, var(--primary-text-color));
   }
 
   /* Elevate active card above grid siblings so floating tooltips & menus never clip under neighbors. */
@@ -72,6 +75,18 @@ export const MV_TOKENS = css`
   :focus-visible {
     outline: var(--mv-focus-ring);
     outline-offset: 2px;
+  }
+
+  .mv-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
 `;
 
@@ -139,13 +154,6 @@ export const MV_DIVIDER_LIST_STYLES = css`
   .mv-divider-item:first-child {
     border-top: none;
     padding-top: 4px;
-  }
-
-  .mv-divider-item.is-interactive:hover {
-    background: var(--mv-hover-bg);
-    padding-inline: 8px;
-    margin-inline: -8px;
-    border-radius: var(--mv-radius-s, 6px);
   }
 
   .mv-divider-item.is-warn {
@@ -267,16 +275,10 @@ export const MV_CARD_CHROME_STYLES = css`
     background: var(--mv-surface-card);
   }
 
-  .mv-sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
+  .mv-live-region.is-empty {
+    height: 0;
     overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
+    pointer-events: none;
   }
 
   .mv-stack {
@@ -862,7 +864,7 @@ export const MV_KPI_TILE_STYLES = css`
   .mv-kpi-grid {
     display: grid;
     grid-template-columns: repeat(var(--mv-kpi-cols, 2), minmax(0, 1fr));
-    gap: var(--mv-kpi-gap, 8px);
+    gap: 8px;
   }
 
   .mv-kpi-tile {
@@ -900,6 +902,16 @@ export const MV_KPI_TILE_STYLES = css`
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent);
   }
 
+  .mv-kpi-tile.is-warn {
+    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 48%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #f59e0b) 10%, var(--mv-surface-subtle));
+  }
+
+  .mv-kpi-tile.is-error {
+    border-color: color-mix(in srgb, var(--error-color, #e53935) 48%, transparent);
+    background: color-mix(in srgb, var(--error-color, #e53935) 10%, var(--mv-surface-subtle));
+  }
+
   .mv-kpi-val {
     font-size: var(--mv-font-m);
     font-weight: 700;
@@ -915,14 +927,99 @@ export const MV_KPI_TILE_STYLES = css`
   }
 `;
 
+export const MV_BORDERED_LIST_STYLES = css`
+  .mv-bordered-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--mv-divider);
+    border-radius: var(--mv-radius-m);
+    overflow: hidden;
+  }
+
+  .mv-bordered-row {
+    border-bottom: 1px solid var(--mv-divider);
+  }
+
+  .mv-bordered-row:last-child {
+    border-bottom: none;
+  }
+`;
+
+export const MV_DISCLOSURE_STYLES = css`
+  .mv-disclosure {
+    border: 1px solid var(--mv-divider);
+    border-radius: var(--mv-radius-m);
+    overflow: hidden;
+  }
+
+  .mv-disclosure-btn {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 12px;
+    border: none;
+    background: transparent;
+    color: var(--primary-text-color);
+    font-family: inherit;
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    cursor: pointer;
+    text-align: start;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .mv-disclosure-btn:hover {
+    background: var(--mv-hover-bg);
+  }
+
+  .mv-disclosure-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .mv-disclosure-left > ha-icon {
+    --mdc-icon-size: 18px;
+    color: var(--secondary-text-color);
+    flex-shrink: 0;
+  }
+
+  .mv-disclosure-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    margin-inline-start: auto;
+  }
+
+  .mv-disclosure-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--mv-divider);
+    background: var(--mv-surface-subtle);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-disclosure-btn {
+      transition: none;
+    }
+  }
+`;
+
 export const MV_STATUS_TONE_STYLES = css`
   ha-card::before {
     content: "";
     display: none;
     position: absolute;
     inset-inline-start: 0;
-    top: var(--mv-accent-inset, 9px);
-    bottom: var(--mv-accent-inset, 9px);
+    top: 9px;
+    bottom: 9px;
     width: 3px;
     border-start-end-radius: 3px;
     border-end-end-radius: 3px;
@@ -937,9 +1034,6 @@ export const MV_STATUS_TONE_STYLES = css`
     display: block;
   }
 
-  ha-card.tone-green {
-    --mv-status-accent: var(--success-color, #4caf50);
-  }
   ha-card.tone-blue {
     --mv-status-accent: var(--info-color, #0288d1);
   }

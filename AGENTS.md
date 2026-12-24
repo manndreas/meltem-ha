@@ -30,7 +30,7 @@
 - `custom_components/meltem_ventilation/number.py`: per-series humidity/CO2 thresholds and optional external-input settings
 - `custom_components/meltem_ventilation/strings.json`: English entity/config strings
 - `custom_components/meltem_ventilation/translations/`: localized entity/config strings (`en`, `de`)
-- `custom_components/meltem_ventilation/i18n.py`, `locale/{en,de}.json`: zero-dependency runtime localization for dashboard headings and frontend cards (synced into `frontend/src/generated/card_i18n.ts`)
+- `custom_components/meltem_ventilation/i18n.py`, `locale/{en,de}.json`: zero-dependency runtime localization for dashboard headings and frontend cards (synced into per-card `frontend/src/generated/i18n/*.ts`)
 - `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/`: TypeScript + Lit Lovelace strategies, design system, and custom cards compiled via `esbuild` into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python Lovelace builders (`dashboard.py`), sidebar panel (`panel.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), and coalesced push subscriptions (`subscriptions.py`)
 - `docs/dev/UI_STYLE_GUIDE.md`: Home Assistant–first visual, accessibility, and Modbus-safe UX guide for all custom cards and dashboard views
 - `tools/`: scripts for a live gateway, run as modules from the repository root (`python -m tools.<name>`); their link settings are in `tools/_link.py`

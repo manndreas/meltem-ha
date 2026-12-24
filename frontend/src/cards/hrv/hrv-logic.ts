@@ -2,7 +2,8 @@
  * Pure domain/presentation helpers for `custom:meltem-heat-recovery-card`.
  */
 
-import type { CommonUiI18nKey, HrvCardI18nKey } from "../../generated/card_i18n.ts";
+import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
+import type { HrvCardI18nKey } from "../../generated/i18n/hrv.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
 import {
   formatDecimal,
@@ -87,13 +88,13 @@ export function hrvFlowModeBadge(
           ? ` · ${balancedFlow}\u00a0${m3hUnit}`
           : "";
       return {
-        label: `${labels.state_balanced}${flowSuffix}`,
+        label: `${common.balanced}${flowSuffix}`,
         tone: "ok",
         icon: "mdi:scale-balance",
       };
     }
     case "unbalanced":
-      return { label: labels.state_unbalanced, tone: "info", icon: "mdi:scale-unbalanced" };
+      return { label: common.mode_unbalanced, tone: "info", icon: "mdi:scale-unbalanced" };
     case "supply_only":
       return {
         label: labels.state_supply_only,
@@ -203,6 +204,7 @@ export function computeHrvCardTone(data: RoomOverviewPayload): CardTone {
 export function hrvExplanationText(
   status: string | null,
   labels: HrvLabels,
+  common: CommonLabels,
   available = true,
 ): string {
   if (!available) return labels.status_unavailable;
@@ -212,7 +214,7 @@ export function hrvExplanationText(
     case "fans_stopped":
       return labels.status_fans_stopped;
     case "temperature_spread_too_small":
-      return labels.status_spread_small;
+      return common.hrv_spread_small;
     default:
       return labels.status_missing;
   }

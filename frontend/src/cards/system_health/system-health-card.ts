@@ -9,12 +9,11 @@ import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { IntervalController } from "../../controllers/interval.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
+import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
-  type CardLocale,
-  COMMON_UI_I18N,
   SYSTEM_HEALTH_CARD_I18N,
   type SystemHealthCardI18nKey,
-} from "../../generated/card_i18n.ts";
+} from "../../generated/i18n/system_health.ts";
 import type {
   SystemHealthGatewayPayload,
   SystemHealthPayload,
@@ -39,13 +38,12 @@ import {
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta } from "../meta.ts";
+import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   callHaService,
   dispatchMoreInfo,
   navigateToLovelacePath,
   resolveCardLang,
-  resolveCardLangKey,
   resolveNavigationPath,
   tCard,
 } from "../shared.ts";
@@ -227,11 +225,11 @@ export class MeltemSystemHealthCard extends LitElement {
   }
 
   public getCardSize(): number {
-    return _META.cardSize;
+    return resolveCardSize(_META);
   }
 
   public getGridOptions(): Record<string, unknown> {
-    return { ..._META.gridOptions };
+    return resolveGridOptions(_META);
   }
 
   private _hasVisibleRelativeTimestamps(): boolean {
@@ -262,16 +260,16 @@ export class MeltemSystemHealthCard extends LitElement {
     return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
-  private _lang(): CardLocale {
-    return resolveCardLangKey(
-      this._widget.hass,
-      this._config.language,
-      this._widget.data?.language,
-    );
+  private _lang(): string {
+    return this._locale();
   }
 
   private _t(key: SystemHealthCardI18nKey, vars?: Record<string, string | number>): string {
     return tCard(SYSTEM_HEALTH_CARD_I18N, this._lang(), key, vars);
+  }
+
+  private _common(key: CommonUiI18nKey, vars?: Record<string, string | number>): string {
+    return tCard(COMMON_UI_I18N, this._lang(), key, vars);
   }
 
   private _serverNow(): number {
@@ -381,7 +379,7 @@ export class MeltemSystemHealthCard extends LitElement {
             : "mdi:check-circle-outline";
     const pillText =
       overall === "offline"
-        ? this._t("status_offline")
+        ? this._common("gateway_offline")
         : overall === "attention"
           ? this._t("status_attention")
           : overall === "waiting"
@@ -662,10 +660,10 @@ export class MeltemSystemHealthCard extends LitElement {
         : health === "fault"
           ? this._t("unit_fault_badge")
           : health === "stale"
-            ? this._t("unit_status_stale")
+            ? this._t("status_stale")
             : health === "ok"
               ? this._t("unit_status_ok")
-              : this._t("unit_status_unknown");
+              : this._common("waiting");
     const badgeTone: BadgeTone =
       health === "offline" || health === "fault"
         ? "error"
@@ -729,7 +727,7 @@ export class MeltemSystemHealthCard extends LitElement {
             }
             ${
               health === "fault" && unit.data_health_stale === true
-                ? html`<span class="mv-chip is-compact is-warn">${this._t("unit_status_stale")}</span>`
+                ? html`<span class="mv-chip is-compact is-warn">${this._t("status_stale")}</span>`
                 : nothing
             }
             <span class="mv-chip is-compact${_chipToneClass(badgeTone)}">${statusLabel}</span>
@@ -748,7 +746,7 @@ export class MeltemSystemHealthCard extends LitElement {
 
   private _renderUnitTelemetryChips(
     unit: SystemHealthUnitPayload,
-    lang: CardLocale,
+    lang: string,
     nowMs: number,
   ): TemplateResult | typeof nothing {
     const chips: TemplateResult[] = [];
@@ -766,7 +764,7 @@ export class MeltemSystemHealthCard extends LitElement {
       chips.push(
         this._renderChip(
           "mdi:alert-octagon-outline",
-          this._t("fault_device_fault"),
+          this._t("device_fault"),
           unit.entities.device_fault,
           "error",
         ),
@@ -776,7 +774,7 @@ export class MeltemSystemHealthCard extends LitElement {
       chips.push(
         this._renderChip(
           "mdi:alert-outline",
-          this._t("fault_value_error"),
+          this._t("value_error"),
           unit.entities.value_error_status,
           "error",
         ),
@@ -868,7 +866,7 @@ export class MeltemSystemHealthCard extends LitElement {
 
   private _renderReadGroupsBlock(
     unit: SystemHealthUnitPayload,
-    lang: CardLocale,
+    lang: string,
     nowMs: number,
   ): TemplateResult | typeof nothing {
     if (unit.read_groups.length === 0) return nothing;
@@ -936,14 +934,14 @@ export class MeltemSystemHealthCard extends LitElement {
                     const cls = classifyReadGroup(grp);
                     const stateText =
                       cls.state === "stale"
-                        ? this._t("group_stale")
+                        ? this._t("status_stale")
                         : cls.state === "retrying"
                           ? this._t("group_retrying")
                           : cls.state === "unsupported"
                             ? this._t("group_unsupported")
                             : cls.state === "fresh"
                               ? this._t("group_fresh")
-                              : this._t("group_waiting");
+                              : this._common("waiting");
                     return html`
                       <div class="sh-group-row ${cls.isWarnRow ? "is-warn" : ""}">
                         <div class="sh-group-top">
@@ -1149,7 +1147,7 @@ export class MeltemSystemHealthCard extends LitElement {
           </span>
           <span class="sh-disclosure-right">
             <span class="mv-chip is-compact${cum.any_enabled ? " is-info" : ""}">
-              ${this._t(cum.any_enabled ? "cumulative_badge_enabled" : "cumulative_badge_optional")}
+              ${this._common(cum.any_enabled ? "active" : "optional")}
             </span>
             <ha-icon
               class="sh-chevron ${this._cumulativeExpanded ? "open" : ""}"

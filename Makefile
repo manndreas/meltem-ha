@@ -37,8 +37,8 @@ help:
 	@echo "  make js-check        Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
 	@echo "  make test-browser    Run real-Chromium Vitest Browser Mode Lit component tests"
 	@echo "  make ws-types        Regenerate frontend/src/generated/ws_types.ts from frontend/schemas.py"
-	@echo "  make i18n-sync       Sync translations/en.json & card_i18n.ts and validate locale parity"
-	@echo "  make i18n-check      Verify translations, Hassfest rules, locale parity, and card_i18n.ts without writing"
+	@echo "  make i18n-sync       Sync translations/en.json & per-card i18n/*.ts and validate locale parity"
+	@echo "  make i18n-check      Verify translations, Hassfest rules, locale parity, and i18n/*.ts without writing"
 	@echo "  make docs-lint       Run pinned local markdownlint-cli2 on all tracked Markdown files"
 	@echo "  make screenshots     Regenerate README and docs screenshots using .venv-screenshots"
 

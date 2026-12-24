@@ -36,7 +36,8 @@ import {
   summarizeCrossVentWriteState,
   swapRoles,
 } from "../src/cards/cross_vent/cross-vent-logic.ts";
-import { COMMON_UI_I18N, CROSS_VENT_CARD_I18N } from "../src/generated/card_i18n.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
+import { CROSS_VENT_CARD_I18N } from "../src/generated/i18n/cross_vent.ts";
 import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
@@ -330,7 +331,10 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     expect(okPlan.totalExtract).toBe(60);
     expect(okPlan.extractAssignments[0]?.flow).toBe(60);
     expect(computeCrossVentCardTone(payload, okPlan)).toBe("green");
-    expect(computeCrossVentStatusPill(payload, okPlan, CROSS_VENT_CARD_I18N.en)).toMatchObject({
+    const common = COMMON_UI_I18N.en;
+    expect(
+      computeCrossVentStatusPill(payload, okPlan, CROSS_VENT_CARD_I18N.en, common),
+    ).toMatchObject({
       label: "Ready",
       tone: "ok",
     });
@@ -347,7 +351,9 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     expect(capPlan.canStart).toBe(false);
     expect(capPlan.issues.find((i) => i.kind === "capacity")?.suggestedMax).toBe(48);
     expect(computeCrossVentCardTone(payload, capPlan)).toBe("amber");
-    expect(computeCrossVentStatusPill(payload, capPlan, CROSS_VENT_CARD_I18N.en).tone).toBe("warn");
+    expect(computeCrossVentStatusPill(payload, capPlan, CROSS_VENT_CARD_I18N.en, common).tone).toBe(
+      "warn",
+    );
 
     // Single-side pre-validation surfaces frost/device_missing/offline even before both sides are picked
     const singleSideGuarded = computeCrossVentPlan(
@@ -364,7 +370,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     ]);
     expect(computeCrossVentCardTone(payload, singleSideGuarded)).toBe("red");
     expect(
-      computeCrossVentStatusPill(payload, singleSideGuarded, CROSS_VENT_CARD_I18N.en).tone,
+      computeCrossVentStatusPill(payload, singleSideGuarded, CROSS_VENT_CARD_I18N.en, common).tone,
     ).toBe("warn");
 
     // Offline warning alone -> amber card tone (CV-7)
@@ -386,7 +392,9 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     );
     expect(emptyPlan.canStart).toBe(false);
     expect(computeCrossVentCardTone(payload, emptyPlan)).toBe("green");
-    expect(computeCrossVentStatusPill(payload, emptyPlan, CROSS_VENT_CARD_I18N.en)).toMatchObject({
+    expect(
+      computeCrossVentStatusPill(payload, emptyPlan, CROSS_VENT_CARD_I18N.en, common),
+    ).toMatchObject({
       label: "Select rooms",
       tone: "neutral",
     });
@@ -404,7 +412,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     });
     expect(computeCrossVentCardTone(offlineActivePayload, okPlan)).toBe("red");
     expect(
-      computeCrossVentStatusPill(offlineActivePayload, okPlan, CROSS_VENT_CARD_I18N.en),
+      computeCrossVentStatusPill(offlineActivePayload, okPlan, CROSS_VENT_CARD_I18N.en, common),
     ).toMatchObject({
       label: "Gateway offline",
       tone: "error",
@@ -422,12 +430,11 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       },
     });
     expect(computeCrossVentCardTone(activePayload, emptyPlan)).toBe("blue");
-    expect(computeCrossVentStatusPill(activePayload, emptyPlan, CROSS_VENT_CARD_I18N.en).tone).toBe(
-      "info",
-    );
+    expect(
+      computeCrossVentStatusPill(activePayload, emptyPlan, CROSS_VENT_CARD_I18N.en, common).tone,
+    ).toBe("info");
 
     // Per-unit write badges & summary (CV-2)
-    const common = COMMON_UI_I18N.en;
     expect(
       computeUnitWriteBadge(
         makeUnit({ key: "a", name: "A", write_status: "failed", write_status_detail: "Timeout" }),

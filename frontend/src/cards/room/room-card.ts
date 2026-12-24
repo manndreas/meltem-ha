@@ -14,7 +14,8 @@ import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
-import { COMMON_UI_I18N, ROOM_CARD_I18N } from "../../generated/card_i18n.ts";
+import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
+import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
 import type { AlertItemPayload, RoomOverviewPayload } from "../../generated/ws_types.ts";
 import { formatPercent, formatTemperature, resolveTemperatureUnit } from "../../shared/format.ts";
 import {
@@ -34,7 +35,7 @@ import {
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta } from "../meta.ts";
+import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   callHaService,
   dispatchMoreInfo,
@@ -204,17 +205,15 @@ export class MeltemRoomCard extends LitElement {
   }
 
   getCardSize(): number {
-    const layout = resolveRoomLayout(this._config);
-    if (layout === "tile") return 2;
-    if (layout === "compact") return 3;
-    return cardMeta("meltem-room-card").cardSize;
+    return resolveCardSize(cardMeta("meltem-room-card"), {
+      layout: resolveRoomLayout(this._config),
+    });
   }
 
   getGridOptions(): Record<string, unknown> {
-    if (resolveRoomLayout(this._config) === "tile") {
-      return { columns: 6, min_columns: 6, rows: "auto" };
-    }
-    return { ...cardMeta("meltem-room-card").gridOptions };
+    return resolveGridOptions(cardMeta("meltem-room-card"), {
+      layout: resolveRoomLayout(this._config),
+    });
   }
 
   override disconnectedCallback(): void {
@@ -640,7 +639,7 @@ export class MeltemRoomCard extends LitElement {
       : computeActualMismatchText(data, target, splitMode, headline.mode, isPreviewing);
     const balanceEntity = data.entities.airflow_balance;
     const balanceFullLabel = headline.balanceDelta
-      ? room.balance_delta.replaceAll("{delta}", headline.balanceDelta)
+      ? common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
       : "";
 
     return html`
@@ -994,6 +993,7 @@ export class MeltemRoomCard extends LitElement {
   private _renderSensorControl(
     data: RoomOverviewPayload,
     room: RoomLabels,
+    common: CommonLabels,
     controlsDisabled: boolean,
     compact: boolean,
   ): TemplateResult | typeof nothing {
@@ -1006,14 +1006,14 @@ export class MeltemRoomCard extends LitElement {
     if (data.sensor_control_options.length === 1) {
       const onlyOpt = data.sensor_control_options[0];
       const active = data.operation_mode === onlyOpt;
-      const optLabel = sensorOptionLabel(onlyOpt, room);
+      const optLabel = sensorOptionLabel(onlyOpt, common);
       return html`
         <div class="mv-sensor-row">
           <span class="mv-control-label">
-            <span>${compact ? room.sensor_auto_short : room.sensor_control}</span>
+            <span>${compact ? room.sensor_auto_short : common.sensor_control}</span>
             ${
               !compact
-                ? html`<mv-tooltip .text=${tipText} .label=${room.sensor_control}></mv-tooltip>`
+                ? html`<mv-tooltip .text=${tipText} .label=${common.sensor_control}></mv-tooltip>`
                 : nothing
             }
           </span>
@@ -1035,17 +1035,17 @@ export class MeltemRoomCard extends LitElement {
     return html`
       <div class="mv-sensor-row">
         <span class="mv-control-label">
-          <span>${compact ? room.sensor_auto_short : room.sensor_control}</span>
+          <span>${compact ? room.sensor_auto_short : common.sensor_control}</span>
           ${
             !compact
-              ? html`<mv-tooltip .text=${tipText} .label=${room.sensor_control}></mv-tooltip>`
+              ? html`<mv-tooltip .text=${tipText} .label=${common.sensor_control}></mv-tooltip>`
               : nothing
           }
         </span>
         <div
           class="mv-segmented mv-sensor-segmented"
           role="group"
-          aria-label=${room.sensor_control}
+          aria-label=${common.sensor_control}
         >
           ${data.sensor_control_options.map((opt) => {
             const active = data.operation_mode === opt;
@@ -1059,7 +1059,7 @@ export class MeltemRoomCard extends LitElement {
                 @click=${() => void this._onSelectSensorMode(data, opt)}
               >
                 <ha-icon icon=${sensorOptionIcon(opt)} aria-hidden="true"></ha-icon>
-                <span>${sensorOptionLabel(opt, room)}</span>
+                <span>${sensorOptionLabel(opt, common)}</span>
               </button>
             `;
           })}
@@ -1071,6 +1071,7 @@ export class MeltemRoomCard extends LitElement {
   private _renderToolbar(
     data: RoomOverviewPayload,
     room: RoomLabels,
+    common: CommonLabels,
     isStopped: boolean,
     isSensorControlled: boolean,
     controlsDisabled: boolean,
@@ -1085,7 +1086,7 @@ export class MeltemRoomCard extends LitElement {
                   <div
                     class="mv-segmented mv-preset-segmented"
                     role="group"
-                    aria-label=${room.quick_modes}
+                    aria-label=${common.quick_mode}
                   >
                     ${data.preset_options.map((opt) => {
                       const active =
@@ -1102,7 +1103,7 @@ export class MeltemRoomCard extends LitElement {
                           @click=${() => void this._onSelectPreset(data, opt)}
                         >
                           <ha-icon icon=${presetOptionIcon(opt)} aria-hidden="true"></ha-icon>
-                          <span>${presetOptionLabel(opt, room)}</span>
+                          <span>${presetOptionLabel(opt, common)}</span>
                         </button>
                       `;
                     })}
@@ -1125,14 +1126,14 @@ export class MeltemRoomCard extends LitElement {
                     @click=${() => void this._onToggleIntensive(data)}
                   >
                     <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
-                    <span>${room.intensive}</span>
+                    <span>${common.intensive}</span>
                   </button>
                 `
               : nothing
           }
         </div>
 
-        ${this._renderSensorControl(data, room, controlsDisabled, compact)}
+        ${this._renderSensorControl(data, room, common, controlsDisabled, compact)}
       </div>
     `;
   }
@@ -1246,6 +1247,7 @@ export class MeltemRoomCard extends LitElement {
   private _renderKpisAndFooter(
     data: RoomOverviewPayload,
     room: RoomLabels,
+    common: CommonLabels,
     kpiMode: RoomKpiMode,
   ): TemplateResult | typeof nothing {
     const lang = this._lang();
@@ -1260,7 +1262,7 @@ export class MeltemRoomCard extends LitElement {
       metrics.push(
         this._renderMetricItem(
           "mdi:home-thermometer-outline",
-          room.kpi_room_temp,
+          common.room,
           formatTemperature(
             data.extract_air_temperature,
             1,
@@ -1276,7 +1278,7 @@ export class MeltemRoomCard extends LitElement {
       metrics.push(
         this._renderMetricItem(
           "mdi:thermometer-lines",
-          room.kpi_supply_temp,
+          common.supply,
           formatTemperature(
             data.supply_air_temperature,
             1,
@@ -1292,7 +1294,7 @@ export class MeltemRoomCard extends LitElement {
       metrics.push(
         this._renderMetricItem(
           "mdi:water-percent",
-          room.kpi_humidity,
+          common.humidity,
           formatPercent(data.humidity_extract_air, 0, lang),
           data.entities.humidity_extract_air,
         ),
@@ -1303,7 +1305,7 @@ export class MeltemRoomCard extends LitElement {
       metrics.push(
         this._renderMetricItem(
           "mdi:molecule-co2",
-          room.kpi_co2,
+          common.co2,
           `${data.co2_extract_air}\u00a0ppm`,
           data.entities.co2_extract_air,
           co2ChipTone(data.co2_extract_air),
@@ -1316,7 +1318,7 @@ export class MeltemRoomCard extends LitElement {
     const vocEnt = useSupplyVoc ? data.entities.voc_supply_air : data.entities.voc_extract_air;
     if (showAqKpis && data.supports_voc && vocVal !== null) {
       metrics.push(
-        this._renderMetricItem("mdi:air-purifier", room.kpi_voc, `${vocVal}\u00a0ppm`, vocEnt),
+        this._renderMetricItem("mdi:air-purifier", common.voc, `${vocVal}\u00a0ppm`, vocEnt),
       );
     }
 
@@ -1324,25 +1326,25 @@ export class MeltemRoomCard extends LitElement {
       metrics.push(
         this._renderMetricItem(
           "mdi:swap-horizontal-circle-outline",
-          room.kpi_hrv,
+          common.hrv,
           formatPercent(data.heat_recovery_efficiency, 0, lang),
           data.entities.heat_recovery_efficiency,
           data.heat_recovery_efficiency >= 75 ? "ok" : "neutral",
         ),
       );
     } else if (showHrvKpis && !compact && data.heat_recovery_status !== null) {
-      const hrvTip = hrvStatusTooltip(data.heat_recovery_status, room);
+      const hrvTip = hrvStatusTooltip(data.heat_recovery_status, room, common);
       if (hrvTip) {
         callouts.push(html`
           <span class="mv-dehum-wrap">
             ${this._renderKpiChip(
               "mdi:swap-horizontal-circle-outline",
-              room.kpi_hrv,
+              common.hrv,
               "—",
               data.entities.heat_recovery_efficiency,
               "neutral",
             )}
-            <mv-tooltip .text=${hrvTip} .label=${room.kpi_hrv}></mv-tooltip>
+            <mv-tooltip .text=${hrvTip} .label=${common.hrv}></mv-tooltip>
           </span>
         `);
       }
@@ -1356,11 +1358,11 @@ export class MeltemRoomCard extends LitElement {
             ${this._renderMetricItem(
               "mdi:water-minus-outline",
               "",
-              room.dehumidify_ready,
+              common.dehumidify_possible,
               data.entities.dehumidification_possible,
               "ok",
             )}
-            <mv-tooltip .text=${tipText} .label=${room.dehumidify_ready}></mv-tooltip>
+            <mv-tooltip .text=${tipText} .label=${common.dehumidify_possible}></mv-tooltip>
           </span>
         `);
       } else {
@@ -1369,11 +1371,11 @@ export class MeltemRoomCard extends LitElement {
             ${this._renderKpiChip(
               "mdi:water-minus-outline",
               "",
-              room.dehumidify_ready,
+              common.dehumidify_possible,
               data.entities.dehumidification_possible,
               "ok",
             )}
-            <mv-tooltip .text=${tipText} .label=${room.dehumidify_ready}></mv-tooltip>
+            <mv-tooltip .text=${tipText} .label=${common.dehumidify_possible}></mv-tooltip>
           </span>
         `);
       }
@@ -1383,7 +1385,7 @@ export class MeltemRoomCard extends LitElement {
     const hasFilter = data.days_until_filter_change !== null || data.filter_change_due === true;
     const filterLabel = data.filter_change_due
       ? room.filter_due
-      : room.filter_days.replaceAll("{days}", String(data.days_until_filter_change ?? 0));
+      : common.filter_days.replaceAll("{days}", String(data.days_until_filter_change ?? 0));
     const filterEntity = data.entities.days_until_filter_change ?? data.entities.filter_change_due;
 
     if (compact && hasFilter && filterTone !== "neutral") {
@@ -1482,10 +1484,10 @@ export class MeltemRoomCard extends LitElement {
     const actualMismatch = inlineWriteBadge
       ? null
       : computeActualMismatchText(data, target, false, headline.mode, isPreviewing);
-    const tileAlert = computeTileAlert(data, room, writeBadge);
+    const tileAlert = computeTileAlert(data, room, common, writeBadge);
     const tileKpis = buildTileKpis(
       data,
-      room,
+      common,
       kpiMode,
       lang,
       resolveTemperatureUnit(this._widget.hass, data.entities.extract_air_temperature),
@@ -1922,12 +1924,13 @@ export class MeltemRoomCard extends LitElement {
           ${this._renderToolbar(
             data,
             room,
+            common,
             isStopped,
             isSensorControlled,
             controlsDisabled,
             compact,
           )}
-          ${this._renderKpisAndFooter(data, room, kpiMode)}
+          ${this._renderKpisAndFooter(data, room, common, kpiMode)}
         </div>
       </ha-card>
     `;

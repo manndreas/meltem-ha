@@ -6,12 +6,11 @@
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 
 import { WidgetDataController } from "../../controllers/widget_data.ts";
+import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
-  type CardLocale,
-  COMMON_UI_I18N,
   FILTER_MAINTENANCE_CARD_I18N,
   type FilterMaintenanceCardI18nKey,
-} from "../../generated/card_i18n.ts";
+} from "../../generated/i18n/filter_maintenance.ts";
 import type {
   FilterMaintenanceItemPayload,
   FilterMaintenancePayload,
@@ -30,12 +29,11 @@ import {
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta } from "../meta.ts";
+import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   dispatchMoreInfo,
   navigateToLovelacePath,
   resolveCardLang,
-  resolveCardLangKey,
   resolveNavigationPath,
   tCard,
 } from "../shared.ts";
@@ -137,11 +135,11 @@ export class MeltemFilterMaintenanceCard extends LitElement {
   }
 
   public getCardSize(): number {
-    return _META.cardSize;
+    return resolveCardSize(_META);
   }
 
   public getGridOptions(): Record<string, unknown> {
-    return { ..._META.gridOptions };
+    return resolveGridOptions(_META);
   }
 
   private _watchKey(): string {
@@ -166,16 +164,16 @@ export class MeltemFilterMaintenanceCard extends LitElement {
     return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
-  private _lang(): CardLocale {
-    return resolveCardLangKey(
-      this._widget.hass,
-      this._config.language,
-      this._widget.data?.language,
-    );
+  private _lang(): string {
+    return this._locale();
   }
 
   private _t(key: FilterMaintenanceCardI18nKey, vars?: Record<string, string | number>): string {
     return tCard(FILTER_MAINTENANCE_CARD_I18N, this._lang(), key, vars);
+  }
+
+  private _common(key: CommonUiI18nKey, vars?: Record<string, string | number>): string {
+    return tCard(COMMON_UI_I18N, this._lang(), key, vars);
   }
 
   private _canNavigateRoom(path: string | null | undefined): path is string {
@@ -197,7 +195,6 @@ export class MeltemFilterMaintenanceCard extends LitElement {
 
   private _renderHeader(summary: FilterSummaryCounts): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
-    const lang = this._lang();
     const missing = summary.unavailable + summary.unknown;
     let badgeTone: "ok" | "warn" | "error" | "info" | "muted" = "muted";
     let badgeIcon = "mdi:check-circle-outline";
@@ -217,8 +214,8 @@ export class MeltemFilterMaintenanceCard extends LitElement {
         summary.unavailable === summary.total ? "mdi:alert-circle-outline" : "mdi:clock-outline";
       badgeText =
         summary.unavailable === summary.total
-          ? tCard(COMMON_UI_I18N, lang, "unavailable")
-          : this._t("filters_waiting");
+          ? this._common("unavailable")
+          : this._common("waiting");
     } else if (missing > 0) {
       badgeTone = "muted";
       badgeIcon = "mdi:clock-outline";
@@ -261,7 +258,7 @@ export class MeltemFilterMaintenanceCard extends LitElement {
             ? this._t("filter_days_left", {
                 days: formatInteger(item.days_until_filter_change, locale),
               })
-            : this._t("filter_unknown");
+            : this._common("unknown");
     const statusText = estDate
       ? `${baseStatus} · ${this._t("filter_due_date", { date: estDate })}`
       : baseStatus;

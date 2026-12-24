@@ -2,10 +2,10 @@
  * Pure domain and layout helpers for `custom:meltem-climate-matrix-card`.
  */
 
-import type { ClimateMatrixCardI18nKey, CommonUiI18nKey } from "../../generated/card_i18n.ts";
+import type { ClimateMatrixCardI18nKey } from "../../generated/i18n/climate_matrix.ts";
+import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { ClimateMatrixUnitPayload } from "../../generated/ws_types.ts";
-import { formatDecimal } from "../../shared/format.ts";
-import type { CardTone, ChipTone } from "../shared.ts";
+import { type CardTone, type ChipTone, formatDehumTooltip } from "../shared.ts";
 
 export interface ClimateMatrixCardConfig {
   type?: string;
@@ -159,19 +159,19 @@ export function matrixModeBadge(
     return { label: labels.mode_frost, tone: "info", icon: "mdi:snowflake-alert" };
   }
   if (unit.intensive_active === true) {
-    return { label: labels.mode_intensive, tone: "warn", icon: "mdi:fan-plus" };
+    return { label: common.intensive, tone: "warn", icon: "mdi:fan-plus" };
   }
   switch (unit.operation_mode) {
     case "automatic":
-      return { label: labels.mode_automatic, tone: "info", icon: "mdi:fan-auto" };
+      return { label: common.mode_automatic, tone: "info", icon: "mdi:fan-auto" };
     case "humidity_control":
-      return { label: labels.mode_humidity_control, tone: "info", icon: "mdi:water-percent" };
+      return { label: common.humidity, tone: "info", icon: "mdi:water-percent" };
     case "co2_control":
-      return { label: labels.mode_co2_control, tone: "info", icon: "mdi:molecule-co2" };
+      return { label: common.co2, tone: "info", icon: "mdi:molecule-co2" };
     case "unbalanced":
       return { label: labels.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
     case "off":
-      return { label: labels.mode_off, tone: "neutral", icon: "mdi:power-off" };
+      return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
     default: {
       const sup = unit.supply_air_flow;
       const ext = unit.extract_air_flow;
@@ -179,12 +179,12 @@ export function matrixModeBadge(
         return { label: common.unknown, tone: "neutral", icon: "mdi:help-circle-outline" };
       }
       if (sup === 0 && ext === 0) {
-        return { label: labels.mode_off, tone: "neutral", icon: "mdi:power-off" };
+        return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
       }
       if (sup !== null && ext !== null && sup !== ext) {
         return { label: labels.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
       }
-      return { label: labels.mode_manual, tone: "ok", icon: "mdi:fan" };
+      return { label: common.mode_manual, tone: "ok", icon: "mdi:fan" };
     }
   }
 }
@@ -207,18 +207,13 @@ export function summarizeMatrix(units: readonly ClimateMatrixUnitPayload[]): Mat
 /** Format the localized dehumidification tooltip with absolute humidity values. */
 export function formatMatrixDehumTooltip(
   unit: ClimateMatrixUnitPayload,
-  labels: ClimateMatrixLabels,
+  _labels: ClimateMatrixLabels,
   lang: string,
 ): string {
-  const template =
-    unit.dehumidification_possible === true ? labels.dehum_tooltip_yes : labels.dehum_tooltip_no;
-  const supply =
-    unit.absolute_humidity_supply_air !== null
-      ? formatDecimal(unit.absolute_humidity_supply_air, 1, lang)
-      : "—";
-  const extract =
-    unit.absolute_humidity_extract_air !== null
-      ? formatDecimal(unit.absolute_humidity_extract_air, 1, lang)
-      : "—";
-  return template.replaceAll("{supply}", supply).replaceAll("{extract}", extract);
+  return formatDehumTooltip(
+    unit.dehumidification_possible,
+    unit.absolute_humidity_supply_air,
+    unit.absolute_humidity_extract_air,
+    lang,
+  );
 }

@@ -19,12 +19,11 @@ import { live } from "lit/directives/live.js";
 import "../../components/tooltip.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
+import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
-  COMMON_UI_I18N,
-  type CommonUiI18nKey,
   UNIT_SETTINGS_CARD_I18N,
   type UnitSettingsCardI18nKey,
-} from "../../generated/card_i18n.ts";
+} from "../../generated/i18n/unit_settings.ts";
 import { formatDashSep, formatPercent, isGermanLang } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
@@ -47,7 +46,7 @@ import {
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta } from "../meta.ts";
+import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   callHaService,
   dispatchMoreInfo,
@@ -95,12 +94,15 @@ function _normalizeTargetRef(raw: unknown): string | undefined {
 }
 
 const _FIELD_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
-  humidity_starting_point: "field_humidity_starting_point",
-  humidity_min_level: "field_humidity_min_level",
-  humidity_max_level: "field_humidity_max_level",
-  co2_starting_point: "field_co2_starting_point",
-  co2_min_level: "field_co2_min_level",
-  co2_max_level: "field_co2_max_level",
+  humidity_starting_point: "field_starting_point",
+  humidity_min_level: "field_min_level",
+  humidity_max_level: "field_max_level",
+  co2_starting_point: "field_starting_point",
+  co2_min_level: "field_min_level",
+  co2_max_level: "field_max_level",
+};
+
+const _FIELD_COMMON_LABEL_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
   external_input_level: "field_external_input_level",
   external_input_on_delay: "field_external_input_on_delay",
   external_input_run_on: "field_external_input_run_on",
@@ -337,9 +339,7 @@ export class MeltemUnitSettingsCard extends LitElement {
   getCardSize(): number {
     const data = this._ctrl.data;
     if (!data?.found) {
-      return this._config.default_expand_curves
-        ? 6
-        : cardMeta("meltem-unit-settings-card").cardSize;
+      return resolveCardSize(cardMeta("meltem-unit-settings-card"), this._config);
     }
     const humSupported = data.supports_humidity_control;
     const co2Supported = data.supports_co2_control;
@@ -355,7 +355,7 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   getGridOptions(): Record<string, unknown> {
-    return { ...cardMeta("meltem-unit-settings-card").gridOptions };
+    return resolveGridOptions(cardMeta("meltem-unit-settings-card"));
   }
 
   private _lang(): string {
@@ -374,6 +374,8 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   private _fieldLabel(key: string): string {
+    const commonKey = _FIELD_COMMON_LABEL_MAP[key];
+    if (commonKey) return this._common(commonKey);
     const labelKey = _FIELD_LABEL_MAP[key];
     return labelKey ? this._t(labelKey) : key;
   }
@@ -892,7 +894,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                 ${
                   curveActive
                     ? html`<span class="mv-chip is-compact is-ok">
-                        ${this._t("curve_badge_active")}
+                        ${this._common("active")}
                       </span>`
                     : nothing
                 }
@@ -1239,11 +1241,11 @@ export class MeltemUnitSettingsCard extends LitElement {
           </span>
           <span class="us-disclosure-right">
             <span class="mv-chip is-compact ${data.external_input_enabled ? "is-info" : ""}">
-              ${this._t(
+              ${
                 data.external_input_enabled
-                  ? "external_input_badge_enabled"
-                  : "external_input_badge_optional",
-              )}
+                  ? this._t("external_input_badge_enabled")
+                  : this._common("optional")
+              }
             </span>
             <ha-icon
               class="us-chevron"

@@ -13,7 +13,8 @@ import {
   matrixVocTone,
   summarizeMatrix,
 } from "../src/cards/climate_matrix/climate-matrix-logic.ts";
-import { CLIMATE_MATRIX_CARD_I18N, COMMON_UI_I18N } from "../src/generated/card_i18n.ts";
+import { CLIMATE_MATRIX_CARD_I18N } from "../src/generated/i18n/climate_matrix.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import type { ClimateMatrixPayload, ClimateMatrixUnitPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import type { HomeAssistant } from "../src/types.ts";

@@ -2,7 +2,8 @@
  * Pure domain/presentation helpers for `custom:meltem-house-control-card`.
  */
 
-import type { CommonUiI18nKey, HouseCardI18nKey } from "../../generated/card_i18n.ts";
+import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
+import type { HouseCardI18nKey } from "../../generated/i18n/house.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
 import { isGermanLang } from "../../shared/format.ts";
 import {
@@ -121,16 +122,20 @@ export function resolveHouseAirflowCap(data: HouseOverviewPayload): number {
 }
 
 /** Return the localized preset button title for a whole-house preset or All Off. */
-export function housePresetLabel(id: HouseQuickPresetId | "off", labels: HouseLabels): string {
+export function housePresetLabel(
+  id: HouseQuickPresetId | "off",
+  labels: HouseLabels,
+  common: CommonLabels,
+): string {
   switch (id) {
     case "off":
       return labels.preset_all_off;
     case "low":
-      return labels.preset_low;
+      return common.preset_low;
     case "medium":
-      return labels.preset_medium;
+      return common.preset_medium;
     case "high":
-      return labels.preset_high;
+      return common.preset_high;
   }
 }
 
@@ -377,9 +382,10 @@ export function computeHouseCardTone(data: HouseOverviewPayload): CardTone {
 export function computeHouseStatusPill(
   data: HouseOverviewPayload,
   labels: HouseLabels,
+  common: CommonLabels,
 ): { label: string; tone: ChipTone; icon: string } {
   if (data.gateway_connected === false) {
-    return { label: labels.gateway_offline, tone: "error", icon: "mdi:lan-disconnect" };
+    return { label: common.gateway_offline, tone: "error", icon: "mdi:lan-disconnect" };
   }
   const label = labels.units_online
     .replaceAll("{available}", String(data.available_unit_count))
@@ -477,6 +483,7 @@ export function computeHouseAirflowCapacity(data: HouseOverviewPayload): HouseAi
 export function computeHouseFilterSoon(
   data: HouseOverviewPayload,
   labels: HouseLabels,
+  common: CommonLabels,
   lang: string,
 ): HouseFilterSoonInfo | null {
   const soonUnits = data.units
@@ -497,7 +504,7 @@ export function computeHouseFilterSoon(
   const minDays = Math.max(0, Math.round(soonUnits[0].days_until_filter_change));
   const label =
     soonUnits.length === 1
-      ? labels.filter_soon_single.replaceAll("{days}", String(minDays))
+      ? common.filter_days.replaceAll("{days}", String(minDays))
       : labels.filter_soon_multi.replaceAll("{count}", String(soonUnits.length));
   const de = isGermanLang(lang);
   const details = soonUnits
@@ -575,7 +582,7 @@ export function computeBalanceGauge(
     fillWidthPct: 0,
     deltaValue: "0",
     deltaText: `0 ${common.m3h_unit}`,
-    directionLabel: labels.balance_balanced,
+    directionLabel: common.balanced,
   };
 }
 

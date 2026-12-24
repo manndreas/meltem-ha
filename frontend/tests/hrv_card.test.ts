@@ -18,7 +18,8 @@ import {
   hrvFlowModeBadge,
   schematicAirflows,
 } from "../src/cards/hrv/hrv-logic.ts";
-import { COMMON_UI_I18N, HRV_CARD_I18N } from "../src/generated/card_i18n.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
+import { HRV_CARD_I18N } from "../src/generated/i18n/hrv.ts";
 import type { RoomOverviewPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import type { HomeAssistant } from "../src/types.ts";
@@ -283,11 +284,14 @@ describe("hrv-logic pure helpers", () => {
     expect(formatSignedMoisture(Number.POSITIVE_INFINITY, "en")).toBe("—");
 
     // HRV-8: Offline explanation text + core sub-labels + comfort delta + dehumidify copy.
-    expect(hrvExplanationText("ok", en)).toBe(en.status_ok);
-    expect(hrvExplanationText("fans_stopped", en)).toBe(en.status_fans_stopped);
-    expect(hrvExplanationText("temperature_spread_too_small", en)).toBe(en.status_spread_small);
-    expect(hrvExplanationText("missing_readings", en)).toBe(en.status_missing);
-    expect(hrvExplanationText(null, en, false)).toBe(en.status_unavailable);
+    const commonEn = COMMON_UI_I18N.en;
+    expect(hrvExplanationText("ok", en, commonEn)).toBe(en.status_ok);
+    expect(hrvExplanationText("fans_stopped", en, commonEn)).toBe(en.status_fans_stopped);
+    expect(hrvExplanationText("temperature_spread_too_small", en, commonEn)).toBe(
+      commonEn.hrv_spread_small,
+    );
+    expect(hrvExplanationText("missing_readings", en, commonEn)).toBe(en.status_missing);
+    expect(hrvExplanationText(null, en, commonEn, false)).toBe(en.status_unavailable);
     expect(hrvCoreSubLabel("temperature_spread_too_small", en)).toBe("ΔT < 2 °C");
     expect(hrvCoreSubLabel("fans_stopped", en)).toBe("Standby");
     expect(hrvCoreSubLabel("fans_stopped", HRV_CARD_I18N.de)).toBe("Aus");

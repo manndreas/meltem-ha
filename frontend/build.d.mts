@@ -11,7 +11,6 @@ export interface RunBuildOptions {
   targetOutdir?: string;
 }
 
-export declare function minifyLitTemplates(source: string): string;
 export declare function compareDirectories(
   expectedDir: string,
   actualDir: string,

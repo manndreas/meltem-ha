@@ -6,7 +6,8 @@
  * live preview always matches backend service execution to the single m³/h.
  */
 
-import type { CommonUiI18nKey, CrossVentCardI18nKey } from "../../generated/card_i18n.ts";
+import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
+import type { CrossVentCardI18nKey } from "../../generated/i18n/cross_vent.ts";
 import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
@@ -973,17 +974,18 @@ export function computeCrossVentStatusPill(
   data: CrossVentilationPayload,
   plan: CrossVentPlan,
   labels: CrossVentLabels,
+  common: CrossVentCommonLabels,
 ): { label: string; tone: ChipTone; icon: string } {
   if (data.gateway_connected === false) {
     return {
-      label: labels.gateway_offline,
+      label: common.gateway_offline,
       tone: "error",
       icon: "mdi:lan-disconnect",
     };
   }
   if (data.active_cross_ventilation.active) {
     return {
-      label: labels.status_active,
+      label: common.active,
       tone: "info",
       icon: "mdi:swap-horizontal-bold",
     };

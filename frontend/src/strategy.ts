@@ -35,12 +35,21 @@ export interface SectionStrategyConfig {
   language?: string;
 }
 
-function resolveStrategyLanguage(
-  config: { language?: string } | undefined,
-  hass: HomeAssistant | undefined,
-): string | undefined {
-  const raw = config?.language || hass?.locale?.language || hass?.language;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+function _fetchDashboardConfig(
+  hass: HomeAssistant,
+  config: { language?: string; unit?: string } | undefined,
+  extra: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const wsMsg: Record<string, unknown> = {
+    type: "meltem_ventilation/dashboard_config",
+    ...extra,
+  };
+  if (config?.unit) wsMsg.unit = config.unit;
+  const rawLang = config?.language || hass.locale?.language || hass.language;
+  if (typeof rawLang === "string" && rawLang.trim()) {
+    wsMsg.language = rawLang.trim();
+  }
+  return hass.callWS<Record<string, unknown>>(wsMsg);
 }
 
 export class MeltemDashboardStrategy extends HTMLElement {
@@ -48,16 +57,8 @@ export class MeltemDashboardStrategy extends HTMLElement {
     config: DashboardStrategyConfig | undefined,
     hass: HomeAssistant,
   ): Promise<Record<string, unknown>> {
-    const wsMsg: Record<string, unknown> = {
-      type: "meltem_ventilation/dashboard_config",
-    };
-    const lang = resolveStrategyLanguage(config, hass);
-    if (lang) wsMsg.language = lang;
-    const dashboard = await hass.callWS<Record<string, unknown>>(wsMsg);
-    if (config?.title) {
-      return { ...dashboard, title: config.title };
-    }
-    return dashboard;
+    const dashboard = await _fetchDashboardConfig(hass, config);
+    return config?.title ? { ...dashboard, title: config.title } : dashboard;
   }
 }
 
@@ -66,14 +67,9 @@ export class MeltemViewStrategy extends HTMLElement {
     config: ViewStrategyConfig | undefined,
     hass: HomeAssistant,
   ): Promise<Record<string, unknown>> {
-    const wsMsg: Record<string, unknown> = {
-      type: "meltem_ventilation/dashboard_config",
+    const viewConfig = await _fetchDashboardConfig(hass, config, {
       view: config?.view || "overview",
-    };
-    if (config?.unit) wsMsg.unit = config.unit;
-    const lang = resolveStrategyLanguage(config, hass);
-    if (lang) wsMsg.language = lang;
-    const viewConfig = await hass.callWS<Record<string, unknown>>(wsMsg);
+    });
     return {
       ...viewConfig,
       ...(config?.title ? { title: config.title } : {}),
@@ -88,14 +84,9 @@ export class MeltemSectionStrategy extends HTMLElement {
     config: SectionStrategyConfig | undefined,
     hass: HomeAssistant,
   ): Promise<Record<string, unknown>> {
-    const wsMsg: Record<string, unknown> = {
-      type: "meltem_ventilation/dashboard_config",
+    const sectionConfig = await _fetchDashboardConfig(hass, config, {
       section: config?.section || "house",
-    };
-    if (config?.unit) wsMsg.unit = config.unit;
-    const lang = resolveStrategyLanguage(config, hass);
-    if (lang) wsMsg.language = lang;
-    const sectionConfig = await hass.callWS<Record<string, unknown>>(wsMsg);
+    });
     if (
       typeof config?.column_span === "number" &&
       Number.isInteger(config.column_span) &&

@@ -62,32 +62,4 @@ declare global {
   }
 }
 
-export type {
-  ActiveCrossVentilationPayload,
-  AlertItemPayload,
-  AlertSeverity,
-  ClimateChartScope,
-  ClimateCompareUnitPayload,
-  ClimateHistoryMetaPayload,
-  ClimateHistoryUnitOptionPayload,
-  ClimateMatrixPayload,
-  ClimateMatrixUnitPayload,
-  ConnectionKind,
-  CrossVentilationPayload,
-  CrossVentilationUnitPayload,
-  FilterMaintenanceItemPayload,
-  FilterMaintenancePayload,
-  HouseOverviewPayload,
-  HouseUnitSummaryPayload,
-  LevelSourceKind,
-  RoomOverviewPayload,
-  SettingFieldPayload,
-  SystemHealthCumulativeCountersPayload,
-  SystemHealthGatewayPayload,
-  SystemHealthPayload,
-  SystemHealthReadGroupPayload,
-  SystemHealthUnitPayload,
-  SystemHealthWriteItemPayload,
-  UnitSettingsPayload,
-  WriteStatusKind,
-} from "./generated/ws_types.ts";
+export type * from "./generated/ws_types.ts";

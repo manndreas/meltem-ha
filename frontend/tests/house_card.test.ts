@@ -26,7 +26,8 @@ import {
   resolveHouseAirflowTarget,
   sortHouseAlerts,
 } from "../src/cards/house/house-logic.ts";
-import { COMMON_UI_I18N, HOUSE_CARD_I18N } from "../src/generated/card_i18n.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
+import { HOUSE_CARD_I18N } from "../src/generated/i18n/house.ts";
 import type { HouseOverviewPayload, HouseUnitSummaryPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import { dismissFallbackToast } from "../src/toast.ts";
@@ -141,10 +142,10 @@ describe("house-logic pure helpers", () => {
 
   it("handles presets, offline filtering, intensive states, and airflow targets cleanly", () => {
     expect(HOUSE_QUICK_PRESETS.map((p) => p.option)).toEqual(["low", "medium", "high"]);
-    expect(housePresetLabel("off", enHouse)).toBe("All Off");
-    expect(housePresetLabel("low", enHouse)).toBe("Low");
-    expect(housePresetLabel("medium", enHouse)).toBe("Medium");
-    expect(housePresetLabel("high", enHouse)).toBe("High");
+    expect(housePresetLabel("off", enHouse, enCommon)).toBe("All Off");
+    expect(housePresetLabel("low", enHouse, enCommon)).toBe("Low");
+    expect(housePresetLabel("medium", enHouse, enCommon)).toBe("Medium");
+    expect(housePresetLabel("high", enHouse, enCommon)).toBe("High");
     expect(isSensorControlledOperationMode("humidity_control")).toBe(true);
     expect(isSensorControlledOperationMode("co2_control")).toBe(true);
     expect(isSensorControlledOperationMode("automatic")).toBe(true);
@@ -406,15 +407,16 @@ describe("house-logic pure helpers", () => {
       ),
     ).toBe("grey");
 
-    expect(computeHouseStatusPill(makeHousePayload(), enHouse)).toMatchObject({
+    expect(computeHouseStatusPill(makeHousePayload(), enHouse, enCommon)).toMatchObject({
       label: "3/3 online",
       tone: "ok",
     });
     expect(
-      computeHouseStatusPill(makeHousePayload({ available_unit_count: 2 }), enHouse).tone,
+      computeHouseStatusPill(makeHousePayload({ available_unit_count: 2 }), enHouse, enCommon).tone,
     ).toBe("warn");
     expect(
-      computeHouseStatusPill(makeHousePayload({ gateway_connected: false }), enHouse).tone,
+      computeHouseStatusPill(makeHousePayload({ gateway_connected: false }), enHouse, enCommon)
+        .tone,
     ).toBe("error");
 
     expect(computeHouseWriteStatus(makeHousePayload(), enHouse)).toBeNull();
@@ -1720,10 +1722,12 @@ describe("<meltem-house-control-card> component interactions", () => {
 
   it("summarizes filters due soon and exposes capacity utilization tooltips cleanly", async () => {
     const enHouse = HOUSE_CARD_I18N.en;
+    const enCommon = COMMON_UI_I18N.en;
     const deHouse = HOUSE_CARD_I18N.de;
+    const deCommon = COMMON_UI_I18N.de;
 
     // Pure helper: none when all filters > 30 d or already overdue (covered by alert).
-    expect(computeHouseFilterSoon(makeHousePayload(), enHouse, "en")).toBeNull();
+    expect(computeHouseFilterSoon(makeHousePayload(), enHouse, enCommon, "en")).toBeNull();
     expect(
       computeHouseFilterSoon(
         makeHousePayload({
@@ -1737,6 +1741,7 @@ describe("<meltem-house-control-card> component interactions", () => {
           ],
         }),
         enHouse,
+        enCommon,
         "en",
       ),
     ).toBeNull();
@@ -1750,6 +1755,7 @@ describe("<meltem-house-control-card> component interactions", () => {
         ],
       }),
       enHouse,
+      enCommon,
       "en",
     );
     expect(singleSoon).toMatchObject({
@@ -1768,6 +1774,7 @@ describe("<meltem-house-control-card> component interactions", () => {
         ],
       }),
       deHouse,
+      deCommon,
       "de",
     );
     expect(multiSoonDe).toMatchObject({

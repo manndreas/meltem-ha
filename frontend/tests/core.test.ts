@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { minifyLitTemplates } from "../build.mjs";
 import {
   createLazyCardClass,
   registerAllLazyCards,
@@ -8,21 +7,32 @@ import {
 } from "../src/cards/lazy_wrappers.ts";
 import { cardMeta, findCardMeta } from "../src/cards/meta.ts";
 import {
+  buildEntityWatchKey,
   callHaService,
+  canNavigateRoom,
+  co2ChipTone,
+  computeWriteStatusBadge,
   dispatchMoreInfo,
+  focusShadowElement,
+  formatDehumTooltip,
+  handleSpaLinkClick,
+  isTerminalWriteIssue,
   navigateToLovelacePath,
-  normalizeCardLocale,
+  normalizeTargetRef,
   resolveCardLabels,
   resolveCardLang,
-  resolveCardLangKey,
   resolveNavigationPath,
+  resolveRoomHref,
+  runSequentialUnitWrites,
   tCard,
   unrefTimer,
 } from "../src/cards/shared.ts";
 import { defaultErrorFallback, extractHaErrorMessage } from "../src/errors.ts";
-import { COMMON_UI_I18N } from "../src/generated/card_i18n.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { defineElementOnce, registerCustomCard } from "../src/registry.ts";
 import {
+  convertTemperature,
+  detectLang,
   formatAirflow,
   formatDashSep,
   formatDateTime,
@@ -131,9 +141,8 @@ describe("format & shared utilities", () => {
     };
     expect(resolveCardLang(hass)).toBe("de-DE");
     expect(resolveCardLang(hass, "en")).toBe("en");
-    expect(resolveCardLangKey(hass)).toBe("de");
-    expect(normalizeCardLocale("fr")).toBe("en");
     expect(tCard(COMMON_UI_I18N, "de", "retry")).toBe("Erneut versuchen");
+    expect(tCard(COMMON_UI_I18N, "fr", "retry")).toBe("Retry");
     expect(resolveCardLabels(COMMON_UI_I18N, "en").retry).toBe("Retry");
     expect(resolveCardLabels(COMMON_UI_I18N, "de").cancel).toBe("Abbrechen");
 
@@ -192,6 +201,202 @@ describe("format & shared utilities", () => {
     });
     expect(resolveCardLang({ language: "de", callWS })).toBe("de");
     expect(resolveCardLang(null)).toBe("en");
+    expect(convertTemperature(20, "°C")).toBe(20);
+    expect(convertTemperature(20, "°F")).toBe(68);
+    expect(convertTemperature(0, "K")).toBe(273.15);
+    expect(detectLang(undefined, " de ", undefined)).toBe("de");
+    expect(detectLang(undefined, undefined, "de")).toBe("de");
+    document.documentElement.lang = "de-AT";
+    expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-AT");
+    document.documentElement.lang = "en";
+  });
+
+  it("covers shared domain, navigation, focus, and sequential Modbus write helpers", async () => {
+    // normalizeTargetRef & isTerminalWriteIssue & co2ChipTone
+    expect(normalizeTargetRef("  slave_2  ")).toBe("slave_2");
+    expect(normalizeTargetRef("   ")).toBeUndefined();
+    expect(normalizeTargetRef(4)).toBe("4");
+    expect(normalizeTargetRef(Number.NaN)).toBeUndefined();
+    expect(normalizeTargetRef(null)).toBeUndefined();
+    expect(isTerminalWriteIssue("failed")).toBe(true);
+    expect(isTerminalWriteIssue("mismatch")).toBe(true);
+    expect(isTerminalWriteIssue("unconfirmed")).toBe(true);
+    expect(isTerminalWriteIssue("pending")).toBe(false);
+    expect(isTerminalWriteIssue(null)).toBe(false);
+    expect(co2ChipTone(null)).toBe("neutral");
+    expect(co2ChipTone(650)).toBe("ok");
+    expect(co2ChipTone(800)).toBe("warn");
+    expect(co2ChipTone(1250)).toBe("error");
+
+    // computeWriteStatusBadge across all statuses + levelSource pending fallback
+    const common = COMMON_UI_I18N.en;
+    expect(computeWriteStatusBadge("confirmed", null, common)).toBeNull();
+    expect(
+      computeWriteStatusBadge("confirmed", null, common, { showConfirmed: true }),
+    ).toMatchObject({ status: "confirmed", tone: "ok" });
+    expect(computeWriteStatusBadge("pending", "ignored", common)).toMatchObject({
+      status: "pending",
+      tone: "info",
+      detail: null,
+    });
+    expect(computeWriteStatusBadge("mismatch", "got 30", common)).toMatchObject({
+      status: "mismatch",
+      tone: "warn",
+      detail: "got 30",
+    });
+    expect(computeWriteStatusBadge("unconfirmed", "timeout", common)).toMatchObject({
+      status: "unconfirmed",
+      tone: "warn",
+    });
+    expect(computeWriteStatusBadge("unverifiable", "intensive", common)).toMatchObject({
+      status: "unverifiable",
+      tone: "info",
+    });
+    expect(computeWriteStatusBadge("failed", "bus err", common)).toMatchObject({
+      status: "failed",
+      tone: "error",
+    });
+    expect(computeWriteStatusBadge(null, null, common, { levelSource: "pending" })).toMatchObject({
+      status: "pending",
+      tone: "info",
+    });
+    expect(computeWriteStatusBadge("superseded", null, common)).toBeNull();
+
+    // formatDehumTooltip & buildEntityWatchKey
+    expect(formatDehumTooltip(true, 6.2, 9.4, "en")).toContain("6.2 g/m³");
+    expect(formatDehumTooltip(false, null, 8.1, "de")).toContain("8,1");
+    expect(formatDehumTooltip(true, 5.0, 8.0, "en", "S={supply} E={extract}")).toBe("S=5.0 E=8.0");
+    expect(buildEntityWatchKey(undefined, ["sensor.a"])).toBe("");
+    expect(
+      buildEntityWatchKey(
+        {
+          "sensor.b": { state: "20", last_updated: "t1" },
+          "sensor.a": { state: "10" },
+        },
+        ["sensor.b", null, undefined, "sensor.a", "sensor.b", "sensor.missing"],
+      ),
+    ).toBe("sensor.a:10:|sensor.b:20:t1|sensor.missing::");
+
+    // canNavigateRoom, resolveRoomHref, handleSpaLinkClick
+    expect(canNavigateRoom(null, true)).toBe(false);
+    expect(canNavigateRoom("room-2", false)).toBe(false);
+    expect(canNavigateRoom("room-2", true)).toBe(true);
+    expect(canNavigateRoom("/lovelace/room-2", false)).toBe(true);
+    expect(resolveRoomHref("/abs/view")).toBe("/abs/view");
+
+    const locSpy = vi.fn();
+    window.addEventListener("location-changed", locSpy);
+    handleSpaLinkClick(new MouseEvent("click", { button: 0 }), null);
+    handleSpaLinkClick(new MouseEvent("click", { button: 0, ctrlKey: true }), "/x");
+    const primaryClick = new MouseEvent("click", { button: 0, cancelable: true });
+    handleSpaLinkClick(primaryClick, "/x");
+    expect(primaryClick.defaultPrevented).toBe(true);
+    expect(locSpy).toHaveBeenCalledOnce();
+    window.removeEventListener("location-changed", locSpy);
+
+    // focusShadowElement (connected + disconnected + array fallback)
+    const hostEl = Object.assign(document.createElement("div"), {
+      updateComplete: Promise.resolve(true),
+    });
+    const sr = hostEl.attachShadow({ mode: "open" });
+    const btn = document.createElement("button");
+    btn.className = "target-btn";
+    sr.appendChild(btn);
+    const focusSpy = vi.spyOn(btn, "focus");
+    document.body.appendChild(hostEl);
+    focusShadowElement(hostEl, [".missing", ".target-btn"]);
+    await Promise.resolve();
+    expect(focusSpy).toHaveBeenCalledOnce();
+    hostEl.remove();
+    focusShadowElement(hostEl, ".target-btn");
+    await Promise.resolve();
+    expect(focusSpy).toHaveBeenCalledOnce();
+
+    // runSequentialUnitWrites: sequential success, first-unit error, partial error, and abort
+    const order: string[] = [];
+    const okRes = await runSequentialUnitWrites(
+      [
+        {
+          unitName: "Living",
+          run: async () => {
+            order.push("Living");
+          },
+        },
+        {
+          unitName: "Bath",
+          run: async () => {
+            order.push("Bath");
+          },
+        },
+      ],
+      "en",
+      () => true,
+    );
+    expect(okRes).toEqual({ ok: true, updated: ["Living", "Bath"], aborted: false });
+    expect(order).toEqual(["Living", "Bath"]);
+
+    const firstFail = await runSequentialUnitWrites(
+      [
+        {
+          unitName: "Living",
+          run: async () => {
+            throw new Error("Timeout");
+          },
+        },
+      ],
+      "en",
+      () => true,
+    );
+    expect(firstFail).toEqual({
+      ok: false,
+      updated: [],
+      aborted: false,
+      failedUnit: "Living",
+      errorMessage: "Timeout",
+    });
+
+    const partialFail = await runSequentialUnitWrites(
+      [
+        { unitName: "Living", run: async () => {} },
+        {
+          unitName: "Bath",
+          run: async () => {
+            throw new Error("CRC");
+          },
+        },
+      ],
+      "en",
+      () => true,
+    );
+    expect(partialFail.ok).toBe(false);
+    expect(partialFail.updated).toEqual(["Living"]);
+    expect(partialFail.failedUnit).toBe("Bath");
+    expect(partialFail.errorMessage).toContain("Living");
+    expect(partialFail.errorMessage).toContain("CRC");
+
+    let active = false;
+    const preAborted = await runSequentialUnitWrites(
+      [{ unitName: "Living", run: async () => {} }],
+      "en",
+      () => active,
+    );
+    expect(preAborted).toEqual({ ok: false, updated: [], aborted: true });
+
+    active = true;
+    const errAborted = await runSequentialUnitWrites(
+      [
+        {
+          unitName: "Living",
+          run: async () => {
+            active = false;
+            throw new Error("late");
+          },
+        },
+      ],
+      "en",
+      () => active,
+    );
+    expect(errAborted).toEqual({ ok: false, updated: [], aborted: true });
   });
 });
 
@@ -670,26 +875,5 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     delayedEl.remove();
     resolveDelayed(LoadedCard);
     await Promise.resolve();
-  });
-
-  it("minifies Lit css/html templates without corrupting calc, url, regex, or pre", () => {
-    const src = `
-      const re = /foo\\s+bar/gi;
-      const s = css\`
-        /* comment */
-        .a { width: calc(100% - 12px); background: url("data:image/svg+xml,a b"); }
-      \`;
-      const t = html\`
-        <div>
-          <pre>  keep   spaces  </pre>
-          <span>\${re.source}</span>
-        </div>
-      \`;
-    `;
-    const out = minifyLitTemplates(src);
-    expect(out).toContain("calc(100% - 12px)");
-    expect(out).toContain('url("data:image/svg+xml,a b")');
-    expect(out).toContain("<pre>  keep   spaces  </pre>");
-    expect(out).not.toContain("/* comment */");
   });
 });

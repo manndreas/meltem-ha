@@ -15,7 +15,8 @@ import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
-import { COMMON_UI_I18N, HOUSE_CARD_I18N } from "../../generated/card_i18n.ts";
+import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
+import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
 import {
   formatDecimal,
@@ -41,7 +42,7 @@ import {
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta } from "../meta.ts";
+import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   callHaService,
   dispatchMoreInfo,
@@ -188,11 +189,11 @@ export class MeltemHouseControlCard extends LitElement {
   }
 
   getCardSize(): number {
-    return cardMeta("meltem-house-control-card").cardSize;
+    return resolveCardSize(cardMeta("meltem-house-control-card"));
   }
 
   getGridOptions(): Record<string, unknown> {
-    return { ...cardMeta("meltem-house-control-card").gridOptions };
+    return resolveGridOptions(cardMeta("meltem-house-control-card"));
   }
 
   override disconnectedCallback(): void {
@@ -355,6 +356,7 @@ export class MeltemHouseControlCard extends LitElement {
     this._confirmAllOff = false;
     this._customOpen = false;
     const updated: string[] = [];
+    const common = resolveCardLabels(COMMON_UI_I18N, this._lang());
     try {
       for (const target of targets) {
         try {
@@ -367,7 +369,7 @@ export class MeltemHouseControlCard extends LitElement {
           const reason = extractHaErrorMessage(err, undefined, this._lang());
           const msg =
             updated.length > 0
-              ? house.error_partial_write
+              ? common.error_partial_write
                   .replaceAll("{unit}", target.unitName)
                   .replaceAll("{reason}", reason)
                   .replaceAll("{updated_units}", updated.join(", "))
@@ -403,7 +405,7 @@ export class MeltemHouseControlCard extends LitElement {
 
   private async _applyHouseSensorMode(
     data: HouseOverviewPayload,
-    house: HouseLabels,
+    common: CommonLabels,
   ): Promise<void> {
     const hass = this._widget.hass;
     if (!hass || this._busy || data.gateway_connected === false) return;
@@ -412,7 +414,7 @@ export class MeltemHouseControlCard extends LitElement {
       this._actionError = null;
       this._confirmAllOff = false;
       this._customOpen = false;
-      showToast(house.toast_house_sensor_already_active, { host: this, kind: "info" });
+      showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
       return;
     }
     const gen = ++this._actionGen;
@@ -434,7 +436,7 @@ export class MeltemHouseControlCard extends LitElement {
           const reason = extractHaErrorMessage(err, undefined, this._lang());
           const msg =
             updated.length > 0
-              ? house.error_partial_write
+              ? common.error_partial_write
                   .replaceAll("{unit}", target.unitName)
                   .replaceAll("{reason}", reason)
                   .replaceAll("{updated_units}", updated.join(", "))
@@ -450,8 +452,8 @@ export class MeltemHouseControlCard extends LitElement {
       }
       if (gen !== this._actionGen) return;
       const message = _formatTargetToast(
-        house.toast_house_sensor_sent,
-        house.toast_house_sensor_sent_partial,
+        common.toast_sensor_sent,
+        common.toast_sensor_sent_partial,
         targets.length,
         data.configured_unit_count,
       );
@@ -471,6 +473,7 @@ export class MeltemHouseControlCard extends LitElement {
     data: HouseOverviewPayload,
     returnFlow: number,
     house: HouseLabels,
+    common: CommonLabels,
   ): Promise<void> {
     const hass = this._widget.hass;
     if (!hass || this._busy || data.gateway_connected === false) return;
@@ -480,7 +483,7 @@ export class MeltemHouseControlCard extends LitElement {
       this._actionError = null;
       this._confirmAllOff = false;
       this._customOpen = false;
-      showToast(house.toast_house_sensor_already_active, { host: this, kind: "info" });
+      showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
       return;
     }
     const gen = ++this._actionGen;
@@ -495,7 +498,7 @@ export class MeltemHouseControlCard extends LitElement {
       const reason = extractHaErrorMessage(err, undefined, this._lang());
       const msg =
         updated.length > 0
-          ? house.error_partial_write
+          ? common.error_partial_write
               .replaceAll("{unit}", unitName)
               .replaceAll("{reason}", reason)
               .replaceAll("{updated_units}", updated.join(", "))
@@ -540,14 +543,14 @@ export class MeltemHouseControlCard extends LitElement {
       if (gen !== this._actionGen) return;
       let message: string;
       if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
-        message = house.toast_cross_vent_sensor_mixed
+        message = common.toast_sensor_mixed
           .replaceAll("{sensor_count}", String(sensorTargets.length))
           .replaceAll("{plain_count}", String(plainBalancedTargets.length))
           .replaceAll("{value}", String(returnFlow));
       } else if (sensorTargets.length > 0) {
         message = _formatTargetToast(
-          house.toast_house_sensor_sent,
-          house.toast_house_sensor_sent_partial,
+          common.toast_sensor_sent,
+          common.toast_sensor_sent_partial,
           sensorTargets.length,
           data.configured_unit_count,
         );
@@ -576,6 +579,7 @@ export class MeltemHouseControlCard extends LitElement {
     data: HouseOverviewPayload,
     turnOff: boolean,
     house: HouseLabels,
+    common: CommonLabels,
   ): Promise<void> {
     const hass = this._widget.hass;
     const targets = collectIntensiveTargets(data, !turnOff);
@@ -598,7 +602,7 @@ export class MeltemHouseControlCard extends LitElement {
           const reason = extractHaErrorMessage(err, undefined, this._lang());
           const msg =
             updated.length > 0
-              ? house.error_partial_write
+              ? common.error_partial_write
                   .replaceAll("{unit}", target.unitName)
                   .replaceAll("{reason}", reason)
                   .replaceAll("{updated_units}", updated.join(", "))
@@ -652,17 +656,18 @@ export class MeltemHouseControlCard extends LitElement {
     data: HouseOverviewPayload,
     lang: string,
     house: HouseLabels,
+    common: CommonLabels,
   ): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
-    const statusPill = computeHouseStatusPill(data, house);
-    const filterSoon = computeHouseFilterSoon(data, house, lang);
+    const statusPill = computeHouseStatusPill(data, house, common);
+    const filterSoon = computeHouseFilterSoon(data, house, common, lang);
     const allowRoomNav = this._config.room_navigation_enabled === true;
     const gwConn = data.gateway_entities.gateway_connectivity;
     const outdoorTemp = data.outdoor_air_temperature;
     const outdoorEntity = data.outdoor_temperature_entity_id;
     const outdoorLabel =
       outdoorTemp !== null
-        ? house.outdoor_temp_chip.replaceAll(
+        ? common.outdoor_temp_chip.replaceAll(
             "{temp}",
             formatTemperature(
               outdoorTemp,
@@ -840,11 +845,12 @@ export class MeltemHouseControlCard extends LitElement {
   private _renderCrossVentBanner(
     data: HouseOverviewPayload,
     house: HouseLabels,
+    common: CommonLabels,
     controlsDisabled: boolean,
   ): TemplateResult | typeof nothing {
     const cv = data.active_cross_ventilation;
     if (!cv.active) return nothing;
-    const flowLine = house.cross_vent_flow
+    const flowLine = common.cross_vent_flow
       .replaceAll("{supply_units}", cv.supply_units.join(", "))
       .replaceAll("{supply_flow}", String(cv.supply_flow))
       .replaceAll("{extract_units}", cv.extract_units.join(", "))
@@ -887,10 +893,10 @@ export class MeltemHouseControlCard extends LitElement {
             class=${promoteSensor ? "mv-btn-tonal" : "mv-btn-secondary"}
             data-action="return-sensor"
             ?disabled=${sensorBannerDisabled}
-            @click=${() => void this._returnCrossVentToSensor(data, returnFlow, house)}
+            @click=${() => void this._returnCrossVentToSensor(data, returnFlow, house, common)}
           >
             <ha-icon icon="mdi:fan-auto" aria-hidden="true"></ha-icon>
-            <span>${house.cross_vent_return_sensor}</span>
+            <span>${common.cross_vent_return_sensor}</span>
           </button>
         `
       : nothing;
@@ -900,7 +906,7 @@ export class MeltemHouseControlCard extends LitElement {
         <div class="mv-cross-banner-info">
           <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
           <div class="mv-cross-banner-text">
-            <span class="mv-cross-banner-title">${house.cross_vent_active}</span>
+            <span class="mv-cross-banner-title">${common.cross_vent_active}</span>
             <span class="mv-cross-banner-flow">${flowLine}</span>
           </div>
         </div>
@@ -1144,7 +1150,7 @@ export class MeltemHouseControlCard extends LitElement {
   private _renderThermalChips(
     data: HouseOverviewPayload,
     lang: string,
-    house: HouseLabels,
+    common: CommonLabels,
   ): TemplateResult | typeof nothing {
     const chips: TemplateResult[] = [];
     const gw = data.gateway_entities;
@@ -1180,7 +1186,7 @@ export class MeltemHouseControlCard extends LitElement {
     if (data.heat_recovery_power_w !== null) {
       addChip(
         "mdi:fire-circle",
-        house.thermal_recovery,
+        common.heat_recovery,
         `${formatDecimal(data.heat_recovery_power_w, 0, lang)} W`,
         gw.gateway_heat_recovery_power,
         "is-ok",
@@ -1189,7 +1195,7 @@ export class MeltemHouseControlCard extends LitElement {
     if (data.heat_recovery_energy_kwh !== null) {
       addChip(
         "mdi:lightning-bolt-outline",
-        house.thermal_recovery,
+        common.heat_recovery,
         `${formatDecimal(data.heat_recovery_energy_kwh, 1, lang)} kWh`,
         gw.gateway_heat_recovery_energy,
         "is-ok",
@@ -1198,7 +1204,7 @@ export class MeltemHouseControlCard extends LitElement {
     if (data.heat_loss_power_w !== null) {
       addChip(
         "mdi:thermometer-minus",
-        house.thermal_loss,
+        common.heat_loss,
         `${formatDecimal(data.heat_loss_power_w, 0, lang)} W`,
         gw.gateway_heat_loss_power,
         "is-warn",
@@ -1207,7 +1213,7 @@ export class MeltemHouseControlCard extends LitElement {
     if (data.heat_loss_energy_kwh !== null) {
       addChip(
         "mdi:chart-line-variant",
-        house.thermal_loss,
+        common.heat_loss,
         `${formatDecimal(data.heat_loss_energy_kwh, 1, lang)} kWh`,
         gw.gateway_heat_loss_energy,
         "is-warn",
@@ -1221,6 +1227,7 @@ export class MeltemHouseControlCard extends LitElement {
   private _renderActions(
     data: HouseOverviewPayload,
     house: HouseLabels,
+    common: CommonLabels,
     controlsDisabled: boolean,
   ): TemplateResult {
     const activePreset = computeActiveHousePreset(data);
@@ -1353,7 +1360,7 @@ export class MeltemHouseControlCard extends LitElement {
             aria-label=${house.quick_actions}
           >
             ${HOUSE_QUICK_PRESETS.map((preset) => {
-              const title = housePresetLabel(preset.id, house);
+              const title = housePresetLabel(preset.id, house, common);
               const isActive = activePreset === preset.id;
               return html`
                 <button
@@ -1377,10 +1384,10 @@ export class MeltemHouseControlCard extends LitElement {
                     class="mv-btn-secondary mv-preset-btn mv-preset-sensor ${sensorClass}"
                     aria-pressed=${sensorPressed}
                     ?disabled=${sensorDisabled}
-                    @click=${() => void this._applyHouseSensorMode(data, house)}
+                    @click=${() => void this._applyHouseSensorMode(data, common)}
                   >
                     <ha-icon icon="mdi:fan-auto" aria-hidden="true"></ha-icon>
-                    <span>${house.preset_sensor}</span>
+                    <span>${common.mode_automatic}</span>
                   </button>
                 `
               : nothing
@@ -1394,10 +1401,15 @@ export class MeltemHouseControlCard extends LitElement {
                     aria-pressed=${intensivePressed}
                     ?disabled=${intensiveDisabled}
                     @click=${() =>
-                      void this._toggleHouseIntensive(data, intensiveState.allOnlineActive, house)}
+                      void this._toggleHouseIntensive(
+                        data,
+                        intensiveState.allOnlineActive,
+                        house,
+                        common,
+                      )}
                   >
                     <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
-                    <span>${house.preset_intensive}</span>
+                    <span>${common.intensive}</span>
                   </button>
                 `
               : nothing
@@ -1428,7 +1440,7 @@ export class MeltemHouseControlCard extends LitElement {
             @click=${() => this._toggleConfirmAllOff()}
           >
             <ha-icon icon="mdi:power-off" aria-hidden="true"></ha-icon>
-            <span>${housePresetLabel("off", house)}</span>
+            <span>${housePresetLabel("off", house, common)}</span>
           </button>
         </div>
       </div>
@@ -1596,17 +1608,17 @@ export class MeltemHouseControlCard extends LitElement {
 
     return html`
       <ha-card class="tone-${tone}">
-        ${this._renderHeader(data, lang, house)}
+        ${this._renderHeader(data, lang, house, common)}
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
           ${this._renderAlerts(data.alerts, house, common)}
-          ${this._renderCrossVentBanner(data, house, controlsDisabled)}
+          ${this._renderCrossVentBanner(data, house, common, controlsDisabled)}
 
           <div class="mv-house-body" @keydown=${this._onActionsKeyDown}>
             <div class="mv-house-main">
               ${this._renderKpis(data, lang, house, common)}
-              ${this._renderActions(data, house, controlsDisabled)}
+              ${this._renderActions(data, house, common, controlsDisabled)}
             </div>
 
             <div
@@ -1643,7 +1655,7 @@ export class MeltemHouseControlCard extends LitElement {
             )}
           </div>
 
-          ${this._renderThermalChips(data, lang, house)}
+          ${this._renderThermalChips(data, lang, common)}
         </div>
       </ha-card>
     `;

@@ -6,6 +6,8 @@
  * lightweight floating fallback toast in `document.body`.
  */
 
+import { unrefTimer } from "./shared/timer.ts";
+
 export type ToastKind = "info" | "success" | "warning" | "error";
 
 export interface ToastOptions {
@@ -80,8 +82,7 @@ function _renderFallbackToast(message: string, kind: ToastKind, durationMs: numb
       _fallbackTimer = null;
       el.remove();
     }, durationMs);
-    const timerHandle = _fallbackTimer as unknown as { unref?: () => void };
-    timerHandle.unref?.();
+    unrefTimer(_fallbackTimer);
   }
 }
 

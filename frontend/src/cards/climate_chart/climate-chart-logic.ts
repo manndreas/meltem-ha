@@ -5,7 +5,8 @@
  */
 
 import { extractHaErrorMessage } from "../../errors.ts";
-import type { ClimateChartCardI18nKey } from "../../generated/card_i18n.ts";
+import type { ClimateChartCardI18nKey } from "../../generated/i18n/climate_chart.ts";
+import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
   formatAirflow,
   formatDateTime,
@@ -45,9 +46,11 @@ export interface ClimateChartCardConfig {
   language?: string;
 }
 
+export type ChartSeriesLabelKey = ClimateChartCardI18nKey | CommonUiI18nKey;
+
 export interface ChartSeriesDescriptor {
   key: string;
-  labelKey?: ClimateChartCardI18nKey;
+  labelKey?: ChartSeriesLabelKey;
   labelText?: string;
   entityId?: string;
   unitKey?: string;
@@ -166,14 +169,14 @@ export const METRIC_SERIES_DEFS: Readonly<
   airflow: [
     {
       key: "supply_air_flow",
-      labelKey: "series_supply_flow",
+      labelKey: "supply",
       color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
       strokeWidth: 2.6,
       areaFill: true,
     },
     {
       key: "extract_air_flow",
-      labelKey: "series_extract_flow",
+      labelKey: "extract",
       color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
       dash: "6 6",
       strokeWidth: 2.3,
@@ -187,17 +190,17 @@ export const METRIC_SERIES_DEFS: Readonly<
     },
     {
       key: "supply_air_temperature",
-      labelKey: "series_supply_temp",
+      labelKey: "supply",
       color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
     },
     {
       key: "outdoor_air_temperature",
-      labelKey: "series_outdoor_temp",
+      labelKey: "outdoor_air",
       color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
     },
     {
       key: "exhaust_temperature",
-      labelKey: "series_exhaust_temp",
+      labelKey: "exhaust",
       color: "var(--mc-color-exhaust, var(--mv-exhaust-color, #78909c))",
       dash: "4 3",
     },
@@ -205,7 +208,7 @@ export const METRIC_SERIES_DEFS: Readonly<
   co2: [
     {
       key: "co2_extract_air",
-      labelKey: "series_co2",
+      labelKey: "co2",
       color: "var(--mc-color-co2, var(--mv-co2-color, #8b5cf6))",
       areaFill: true,
     },
@@ -254,7 +257,7 @@ export const METRIC_SERIES_DEFS: Readonly<
     },
     {
       key: "heat_loss_power",
-      labelKey: "series_loss_power",
+      labelKey: "heat_loss",
       color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
       dash: "6 4",
     },
