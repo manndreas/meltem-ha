@@ -42,26 +42,38 @@ import { cardMeta } from "../meta.ts";
 import { callHaService, resolveCardLabels, resolveCardLang } from "../shared.ts";
 import {
   allCrossVentUnitsSensorCapable,
+  buildDefaultFavoriteName,
   type CrossVentCardConfig,
   type CrossVentCommonLabels,
   type CrossVentIssue,
   type CrossVentLabels,
+  type CrossVentLocalFavorite,
   type CrossVentPlan,
   type CrossVentPresetConfig,
   type CrossVentRole,
+  type CrossVentSuggestion,
+  type CrossVentSuggestionKind,
   type CrossVentWriteSummary,
   computeCrossVentCardTone,
   computeCrossVentPlan,
   computeCrossVentStatusPill,
+  computeSmartCrossVentSuggestions,
   computeUnitWriteBadge,
+  createLocalFavorite,
   DEFAULT_CROSS_VENT_AIRFLOW,
   DEFAULT_RESUME_BALANCED_AIRFLOW,
   draftFromActiveCrossVent,
   hasCrossVentSensorUnits,
   hasOnlineCrossVentSensorUnits,
+  loadLocalFavorites,
+  MAX_FAVORITE_NAME_LENGTH,
+  MAX_LOCAL_FAVORITES,
   normalizeCrossVentConfig,
   planSensorReturn,
+  removeLocalFavorite,
   rolesFromPreset,
+  rolesFromSuggestion,
+  saveLocalFavorites,
   summarizeCrossVentWriteState,
   swapRoles,
 } from "./cross-vent-logic.ts";
@@ -86,6 +98,11 @@ export class MeltemCrossVentilationCard extends LitElement {
     _airflow: { state: true },
     _balanceAirflow: { state: true },
     _activePreset: { state: true },
+    _activeFavoriteId: { state: true },
+    _activeSuggestion: { state: true },
+    _favorites: { state: true },
+    _saveOpen: { state: true },
+    _saveName: { state: true },
     _busyAction: { state: true },
     _actionError: { state: true },
   };
@@ -95,11 +112,17 @@ export class MeltemCrossVentilationCard extends LitElement {
   declare private _airflow: number;
   declare private _balanceAirflow: boolean;
   declare private _activePreset: string | null;
+  declare private _activeFavoriteId: string | null;
+  declare private _activeSuggestion: CrossVentSuggestionKind | null;
+  declare private _favorites: CrossVentLocalFavorite[];
+  declare private _saveOpen: boolean;
+  declare private _saveName: string;
   declare private _busyAction: "start" | "resume" | "sensor" | null;
   declare private _actionError: string | null;
 
   private _userDirty = false;
   private _actionGen = 0;
+  private _loadedFavoritesEntryId: string | null = null;
   private readonly _widget: WidgetDataController<CrossVentilationPayload>;
 
   constructor() {
@@ -109,6 +132,11 @@ export class MeltemCrossVentilationCard extends LitElement {
     this._airflow = DEFAULT_CROSS_VENT_AIRFLOW;
     this._balanceAirflow = true;
     this._activePreset = null;
+    this._activeFavoriteId = null;
+    this._activeSuggestion = null;
+    this._favorites = [];
+    this._saveOpen = false;
+    this._saveName = "";
     this._busyAction = null;
     this._actionError = null;
     this._widget = new WidgetDataController<CrossVentilationPayload>(this, {
@@ -206,6 +234,18 @@ export class MeltemCrossVentilationCard extends LitElement {
 
   private _onPayload(payload: CrossVentilationPayload): void {
     if (!payload.found) return;
+
+    const favScope = payload.entry_id?.trim() || "default";
+    if (favScope !== this._loadedFavoritesEntryId) {
+      this._loadedFavoritesEntryId = favScope;
+      this._favorites = loadLocalFavorites(payload.entry_id);
+      if (this._activeFavoriteId && !this._favorites.some((f) => f.id === this._activeFavoriteId)) {
+        this._activeFavoriteId = null;
+      }
+      this._saveOpen = false;
+      this._saveName = "";
+    }
+
     if (this._userDirty) return;
 
     const unitMax =
@@ -225,7 +265,13 @@ export class MeltemCrossVentilationCard extends LitElement {
     this._userDirty = true;
     this._roles = { ...this._roles, [unitKey]: role };
     this._activePreset = null;
+    this._activeFavoriteId = null;
+    this._activeSuggestion = null;
     this._actionError = null;
+    const roleValues = Object.values(this._roles);
+    if (!roleValues.includes("supply") || !roleValues.includes("extract")) {
+      this._saveOpen = false;
+    }
   }
 
   private _applyPreset(
@@ -241,13 +287,111 @@ export class MeltemCrossVentilationCard extends LitElement {
       this._balanceAirflow = preset.balance_airflow;
     }
     this._activePreset = preset.name;
+    this._activeFavoriteId = null;
+    this._activeSuggestion = null;
+    this._saveOpen = false;
     this._actionError = null;
+  }
+
+  private _applyFavorite(
+    units: readonly CrossVentilationUnitPayload[],
+    favorite: CrossVentLocalFavorite,
+  ): void {
+    this._userDirty = true;
+    this._roles = rolesFromPreset(units, favorite);
+    this._airflow = Math.min(100, Math.max(1, Math.round(favorite.airflow)));
+    this._balanceAirflow = favorite.balance_airflow;
+    this._activePreset = null;
+    this._activeFavoriteId = favorite.id;
+    this._activeSuggestion = null;
+    this._saveOpen = false;
+    this._actionError = null;
+  }
+
+  private _applySuggestion(
+    units: readonly CrossVentilationUnitPayload[],
+    suggestion: CrossVentSuggestion,
+  ): void {
+    this._userDirty = true;
+    const nextRoles = rolesFromSuggestion(units, suggestion);
+    this._roles = nextRoles;
+    const previewPlan = computeCrossVentPlan(units, nextRoles, this._airflow, this._balanceAirflow);
+    if (previewPlan.maxFeasibleAirflow > 0 && this._airflow > previewPlan.maxFeasibleAirflow) {
+      this._airflow = previewPlan.maxFeasibleAirflow;
+    }
+    this._activePreset = null;
+    this._activeFavoriteId = null;
+    this._activeSuggestion = suggestion.kind;
+    this._saveOpen = false;
+    this._actionError = null;
+  }
+
+  private _openSaveFavorite(data: CrossVentilationPayload): void {
+    if (this._favorites.length >= MAX_LOCAL_FAVORITES) return;
+    this._saveName = buildDefaultFavoriteName(data.units, this._roles);
+    this._saveOpen = true;
+    void this.updateComplete.then(() => {
+      const input = this.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
+      input?.focus();
+      input?.select();
+    });
+  }
+
+  private _cancelSaveFavorite(): void {
+    this._saveOpen = false;
+    this._saveName = "";
+  }
+
+  private _confirmSaveFavorite(data: CrossVentilationPayload): void {
+    const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+    const created = createLocalFavorite(
+      this._saveName,
+      data.units,
+      this._roles,
+      this._airflow,
+      this._balanceAirflow,
+      this._favorites,
+    );
+    if (!created) return;
+    if (!saveLocalFavorites(data.entry_id, created.next)) {
+      showToast(labels.toast_favorite_storage_error, { host: this, kind: "error" });
+      return;
+    }
+    this._favorites = created.next;
+    this._activePreset = null;
+    this._activeFavoriteId = created.favorite.id;
+    this._activeSuggestion = null;
+    this._saveOpen = false;
+    this._saveName = "";
+    showToast(labels.toast_favorite_saved.replaceAll("{name}", created.favorite.name), {
+      host: this,
+      kind: "info",
+    });
+  }
+
+  private _deleteFavorite(data: CrossVentilationPayload, favorite: CrossVentLocalFavorite): void {
+    const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+    const next = removeLocalFavorite(this._favorites, favorite.id);
+    if (!saveLocalFavorites(data.entry_id, next)) {
+      showToast(labels.toast_favorite_storage_error, { host: this, kind: "error" });
+      return;
+    }
+    this._favorites = next;
+    if (this._activeFavoriteId === favorite.id) {
+      this._activeFavoriteId = null;
+    }
+    showToast(labels.toast_favorite_deleted.replaceAll("{name}", favorite.name), {
+      host: this,
+      kind: "info",
+    });
   }
 
   private _onSwapDirection(): void {
     this._userDirty = true;
     this._roles = swapRoles(this._roles);
     this._activePreset = null;
+    this._activeFavoriteId = null;
+    this._activeSuggestion = null;
     this._actionError = null;
   }
 
@@ -255,6 +399,8 @@ export class MeltemCrossVentilationCard extends LitElement {
     this._userDirty = true;
     this._airflow = Math.max(1, Math.round(value));
     this._activePreset = null;
+    this._activeFavoriteId = null;
+    this._activeSuggestion = null;
     this._actionError = null;
   }
 
@@ -262,6 +408,8 @@ export class MeltemCrossVentilationCard extends LitElement {
     this._userDirty = true;
     this._balanceAirflow = !this._balanceAirflow;
     this._activePreset = null;
+    this._activeFavoriteId = null;
+    this._activeSuggestion = null;
     this._actionError = null;
   }
 
@@ -796,6 +944,80 @@ export class MeltemCrossVentilationCard extends LitElement {
     `;
   }
 
+  private _renderSuggestions(
+    data: CrossVentilationPayload,
+    suggestions: readonly CrossVentSuggestion[],
+    lang: string,
+    labels: CrossVentLabels,
+    controlsBusy: boolean,
+  ): TemplateResult | typeof nothing {
+    if (suggestions.length === 0) return nothing;
+
+    return html`
+      <div class="mv-cv-suggestions">
+        <span class="mv-cv-section-label">${labels.suggestions_label}</span>
+        <div
+          class="mv-cv-suggestions-row"
+          role="group"
+          aria-label=${labels.suggestions_label}
+        >
+          ${suggestions.map((suggestion) => {
+            const selected = this._activeSuggestion === suggestion.kind;
+            let icon = "mdi:weather-windy";
+            let title = labels.suggestion_summer_cooling;
+            let detail = "";
+            if (suggestion.kind === "summer_cooling") {
+              const warmest =
+                suggestion.warmestTemp !== undefined
+                  ? `${formatDecimal(suggestion.warmestTemp, 1, lang)} °C`
+                  : "";
+              const outdoor =
+                suggestion.outdoorTemp !== undefined
+                  ? `${formatDecimal(suggestion.outdoorTemp, 1, lang)} °C`
+                  : "";
+              detail = labels.suggestion_summer_detail
+                .replaceAll("{warmest}", warmest)
+                .replaceAll("{outdoor}", outdoor);
+            } else {
+              icon = suggestion.peakCo2 !== undefined ? "mdi:molecule-co2" : "mdi:water-percent";
+              title = labels.suggestion_air_quality;
+              if (suggestion.peakCo2 !== undefined && suggestion.peakHumidity !== undefined) {
+                detail = labels.suggestion_air_quality_both
+                  .replaceAll("{co2}", String(suggestion.peakCo2))
+                  .replaceAll("{humidity}", formatPercent(suggestion.peakHumidity, 0, lang));
+              } else if (suggestion.peakCo2 !== undefined) {
+                detail = labels.suggestion_air_quality_co2.replaceAll(
+                  "{co2}",
+                  String(suggestion.peakCo2),
+                );
+              } else if (suggestion.peakHumidity !== undefined) {
+                detail = labels.suggestion_air_quality_humidity.replaceAll(
+                  "{humidity}",
+                  formatPercent(suggestion.peakHumidity, 0, lang),
+                );
+              }
+            }
+            return html`
+              <button
+                type="button"
+                class="mv-btn-secondary mv-cv-suggestion-btn ${selected ? "is-selected" : ""}"
+                data-suggestion-kind=${suggestion.kind}
+                aria-pressed=${selected ? "true" : "false"}
+                ?disabled=${controlsBusy}
+                @click=${() => this._applySuggestion(data.units, suggestion)}
+              >
+                <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
+                <span>${title}</span>
+                ${detail ? html`<span class="mv-cv-suggestion-detail">${detail}</span>` : nothing}
+                <span class="mv-sr-only"> — ${labels.suggestion_draft_only}</span>
+              </button>
+            `;
+          })}
+        </div>
+      </div>
+    `;
+  }
+
   private _renderPresets(
     data: CrossVentilationPayload,
     labels: CrossVentLabels,
@@ -806,12 +1028,20 @@ export class MeltemCrossVentilationCard extends LitElement {
           Boolean(p && typeof p.name === "string" && p.name.trim()),
         )
       : [];
-    if (presets.length === 0) return nothing;
+    const favorites = this._favorites;
+    if (presets.length === 0 && favorites.length === 0) return nothing;
+
+    const sectionLabel =
+      presets.length > 0 && favorites.length > 0
+        ? labels.presets_and_favorites_label
+        : presets.length > 0
+          ? labels.presets_label
+          : labels.favorites_label;
 
     return html`
       <div class="mv-cv-presets">
-        <span class="mv-cv-section-label">${labels.presets_label}</span>
-        <div class="mv-cv-presets-row" role="group" aria-label=${labels.presets_label}>
+        <span class="mv-cv-section-label">${sectionLabel}</span>
+        <div class="mv-cv-presets-row" role="group" aria-label=${sectionLabel}>
           ${presets.map((preset) => {
             const selected = this._activePreset === preset.name;
             return html`
@@ -825,6 +1055,38 @@ export class MeltemCrossVentilationCard extends LitElement {
                 <ha-icon icon="mdi:bookmark-outline" aria-hidden="true"></ha-icon>
                 <span>${preset.name}</span>
               </button>
+            `;
+          })}
+          ${favorites.map((fav) => {
+            const selected = this._activeFavoriteId === fav.id;
+            return html`
+              <span
+                class="mv-cv-fav-pill ${selected ? "is-selected" : ""}"
+                data-favorite-id=${fav.id}
+              >
+                <button
+                  type="button"
+                  class="mv-cv-fav-apply"
+                  aria-pressed=${selected ? "true" : "false"}
+                  ?disabled=${controlsBusy}
+                  @click=${() => this._applyFavorite(data.units, fav)}
+                >
+                  <ha-icon
+                    icon=${selected ? "mdi:star" : "mdi:star-outline"}
+                    aria-hidden="true"
+                  ></ha-icon>
+                  <span>${fav.name}</span>
+                </button>
+                <button
+                  type="button"
+                  class="mv-cv-fav-delete"
+                  aria-label=${labels.favorite_delete_aria.replaceAll("{name}", fav.name)}
+                  ?disabled=${controlsBusy}
+                  @click=${() => this._deleteFavorite(data, fav)}
+                >
+                  <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+                </button>
+              </span>
             `;
           })}
         </div>
@@ -933,11 +1195,14 @@ export class MeltemCrossVentilationCard extends LitElement {
   }
 
   private _renderPreview(
+    data: CrossVentilationPayload,
     plan: CrossVentPlan,
     neutralUnbalancedUnits: readonly string[],
     labels: CrossVentLabels,
+    controlsBusy: boolean,
   ): TemplateResult {
     const hasBothSides = plan.supplyAssignments.length > 0 && plan.extractAssignments.length > 0;
+    const atFavoriteLimit = this._favorites.length >= MAX_LOCAL_FAVORITES;
     const pillSrText = (
       unitName: string,
       roleLabel: string,
@@ -1026,21 +1291,111 @@ export class MeltemCrossVentilationCard extends LitElement {
                     )}
                   </span>
                 </div>
-                ${
-                  neutralUnbalancedUnits.length > 0
-                    ? html`
-                        <span class="mv-cv-neutral-note">
-                          ${labels.neutral_unbalanced_note.replaceAll(
-                            "{units}",
-                            neutralUnbalancedUnits.join(", "),
-                          )}
-                        </span>
-                      `
-                    : nothing
-                }
+                <div class="mv-cv-preview-footer">
+                  ${
+                    neutralUnbalancedUnits.length > 0
+                      ? html`
+                          <span class="mv-cv-neutral-note">
+                            ${labels.neutral_unbalanced_note.replaceAll(
+                              "{units}",
+                              neutralUnbalancedUnits.join(", "),
+                            )}
+                          </span>
+                        `
+                      : nothing
+                  }
+                  ${
+                    atFavoriteLimit
+                      ? html`
+                          <span class="mv-cv-save-limit">
+                            ${labels.favorite_limit_reached.replaceAll(
+                              "{max}",
+                              String(MAX_LOCAL_FAVORITES),
+                            )}
+                          </span>
+                        `
+                      : html`
+                          <button
+                            type="button"
+                            class="mv-btn-secondary mv-cv-save-trigger"
+                            aria-expanded=${this._saveOpen ? "true" : "false"}
+                            ?disabled=${controlsBusy}
+                            @click=${() =>
+                              this._saveOpen
+                                ? this._cancelSaveFavorite()
+                                : this._openSaveFavorite(data)}
+                          >
+                            <ha-icon icon="mdi:star-plus-outline" aria-hidden="true"></ha-icon>
+                            <span>${labels.favorite_save_btn}</span>
+                          </button>
+                        `
+                  }
+                </div>
               `
             : html`<span class="mv-cv-preview-empty">${labels.preview_empty}</span>`
         }
+      </div>
+    `;
+  }
+
+  private _renderSaveBar(
+    data: CrossVentilationPayload,
+    hasBothSides: boolean,
+    labels: CrossVentLabels,
+    common: CrossVentCommonLabels,
+    controlsBusy: boolean,
+  ): TemplateResult | typeof nothing {
+    if (!this._saveOpen || !hasBothSides || this._favorites.length >= MAX_LOCAL_FAVORITES) {
+      return nothing;
+    }
+    return html`
+      <div
+        class="mv-cv-save-bar"
+        role="group"
+        aria-label=${labels.favorite_save_btn}
+        @keydown=${(ev: KeyboardEvent) => {
+          if (ev.key === "Escape") {
+            ev.stopPropagation();
+            this._cancelSaveFavorite();
+          }
+        }}
+      >
+        <input
+          type="text"
+          class="mv-cv-save-input"
+          maxlength=${MAX_FAVORITE_NAME_LENGTH}
+          .value=${live(this._saveName)}
+          aria-label=${labels.favorite_name_label}
+          placeholder=${labels.favorite_name_placeholder}
+          ?disabled=${controlsBusy}
+          @input=${(ev: InputEvent) => {
+            this._saveName = (ev.target as HTMLInputElement).value;
+          }}
+          @keydown=${(ev: KeyboardEvent) => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              this._confirmSaveFavorite(data);
+            }
+          }}
+        />
+        <div class="mv-cv-save-actions">
+          <button
+            type="button"
+            class="mv-btn-tonal mv-cv-save-confirm"
+            ?disabled=${controlsBusy || !this._saveName.trim()}
+            @click=${() => this._confirmSaveFavorite(data)}
+          >
+            ${labels.favorite_save_confirm}
+          </button>
+          <button
+            type="button"
+            class="mv-btn-secondary mv-cv-save-cancel"
+            ?disabled=${controlsBusy}
+            @click=${this._cancelSaveFavorite}
+          >
+            ${common.cancel}
+          </button>
+        </div>
       </div>
     `;
   }
@@ -1204,7 +1559,9 @@ export class MeltemCrossVentilationCard extends LitElement {
       )
       .map((u) => u.name);
     const hasAnyAssigned = plan.supplyAssignments.length > 0 || plan.extractAssignments.length > 0;
+    const hasBothSides = plan.supplyAssignments.length > 0 && plan.extractAssignments.length > 0;
     const visibleIssues = plan.issues.filter((issue) => issue.kind !== "need_both");
+    const suggestions = computeSmartCrossVentSuggestions(data);
     const controlsBusy = this._busyAction !== null;
 
     return html`
@@ -1238,6 +1595,7 @@ export class MeltemCrossVentilationCard extends LitElement {
               : nothing
           }
 
+          ${this._renderSuggestions(data, suggestions, lang, labels, controlsBusy)}
           ${this._renderPresets(data, labels, controlsBusy)}
 
           <div class="mv-cv-workspace">
@@ -1258,7 +1616,8 @@ export class MeltemCrossVentilationCard extends LitElement {
                 common,
                 controlsBusy,
               )}
-              ${this._renderPreview(plan, neutralUnbalancedUnits, labels)}
+              ${this._renderPreview(data, plan, neutralUnbalancedUnits, labels, controlsBusy)}
+              ${this._renderSaveBar(data, hasBothSides, labels, common, controlsBusy)}
 
               <div
                 class="mv-alert-stack ${visibleIssues.length === 0 ? "is-empty" : ""}"

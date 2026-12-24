@@ -1130,6 +1130,141 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
+  it("meltem-cross-ventilation-card suggestions and saved favorites fit cleanly across 360px & 1280px in Light, Dark, and RTL", async () => {
+    const summerAqPayload: CrossVentilationPayload = {
+      ...SAMPLE_CROSS_VENT,
+      entry_id: "browser_ap7",
+      outdoor_air_temperature: 17.4,
+      active_cross_ventilation: {
+        active: false,
+        supply_units: [],
+        extract_units: [],
+        supply_flow: 0,
+        extract_flow: 0,
+      },
+      units: [
+        {
+          ...SAMPLE_CROSS_VENT.units[0],
+          key: "slave_2",
+          name: "Wohnzimmer",
+          extract_air_temperature: 25.6,
+          humidity_extract_air: 49,
+          co2_extract_air: 680,
+          supply_air_flow: 35,
+          extract_air_flow: 35,
+        },
+        {
+          ...SAMPLE_CROSS_VENT.units[1],
+          key: "slave_3",
+          name: "Schlafzimmer",
+          extract_air_temperature: 22.4,
+          humidity_extract_air: 51,
+          co2_extract_air: 1180,
+          supply_air_flow: 35,
+          extract_air_flow: 35,
+        },
+        {
+          ...SAMPLE_CROSS_VENT.units[2],
+          key: "slave_4",
+          name: "Bad",
+          extract_air_temperature: 22.9,
+          humidity_extract_air: 72,
+          co2_extract_air: null,
+          supply_air_flow: 35,
+          extract_air_flow: 35,
+        },
+      ],
+    };
+
+    for (const [width, dark, rtl] of [
+      [360, false, false],
+      [360, true, false],
+      [360, false, true],
+      [1280, false, false],
+    ] as const) {
+      window.localStorage.clear();
+      await page.viewport(width, 960);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      if (rtl) wrap.dir = "rtl";
+      const callService = vi.fn(async () => {});
+      const card = document.createElement(
+        "mv-browser-cross-vent-card",
+      ) as MeltemCrossVentilationCard;
+      card.setConfig({
+        show_header: true,
+        presets: [
+          {
+            name: "Standard-Preset",
+            supply_units: ["slave_3"],
+            extract_units: ["slave_2"],
+            airflow: 35,
+            balance_airflow: true,
+          },
+        ],
+      });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => summerAqPayload) as unknown as HomeAssistant["callWS"],
+        callService: callService as unknown as HomeAssistant["callService"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelectorAll(".mv-cv-suggestion-btn")).toHaveLength(2);
+      });
+      await card.updateComplete;
+
+      // Apply smart suggestion -> populates draft only without calling any HA service
+      card.shadowRoot
+        ?.querySelector<HTMLButtonElement>('[data-suggestion-kind="summer_cooling"]')
+        ?.click();
+      await card.updateComplete;
+      expect(callService).not.toHaveBeenCalled();
+
+      // Open inline save bar and verify 0px overflow while open
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
+      await card.updateComplete;
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // Save favorite and verify WCAG >= 24px touch targets + RTL mirroring + 0px overflow
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
+      await card.updateComplete;
+
+      const favApply = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-apply");
+      const favDelete = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete");
+      expect(favApply).not.toBeNull();
+      expect(favDelete).not.toBeNull();
+      if (favApply && favDelete) {
+        const applyR = favApply.getBoundingClientRect();
+        const delR = favDelete.getBoundingClientRect();
+        expect(applyR.height).toBeGreaterThanOrEqual(24);
+        expect(delR.height).toBeGreaterThanOrEqual(24);
+        expect(delR.width).toBeGreaterThanOrEqual(24);
+        if (rtl) {
+          expect(delR.right).toBeLessThanOrEqual(applyR.left + 1);
+        } else {
+          expect(applyR.right).toBeLessThanOrEqual(delR.left + 1);
+        }
+      }
+
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+
+      // Delete favorite and verify cleanup
+      favDelete?.click();
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-cv-fav-pill")).toBeNull();
+
+      wrap.remove();
+    }
+    window.localStorage.clear();
+  });
+
   it("meltem-heat-recovery-card SVG schematic fits cleanly at 360px, 440px, 460px, 760px & 1280px in Light, Dark, and RTL", async () => {
     const sampleHrvRoom: RoomOverviewPayload = {
       ...SAMPLE_ROOM,

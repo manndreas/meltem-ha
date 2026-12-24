@@ -3,21 +3,34 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeltemCrossVentilationCard } from "../src/cards/cross_vent/cross-vent-card.ts";
 import {
   allCrossVentUnitsSensorCapable,
+  buildDefaultFavoriteName,
   type CrossVentCardConfig,
+  type CrossVentLocalFavorite,
   type CrossVentRole,
+  type CrossVentStorageLike,
   computeCrossVentCardTone,
   computeCrossVentPlan,
   computeCrossVentStatusPill,
   computeMaxFeasibleAirflow,
+  computeSmartCrossVentSuggestions,
   computeUnitWriteBadge,
+  createLocalFavorite,
   distributeAirflow,
   draftFromActiveCrossVent,
   hasCrossVentSensorUnits,
   hasOnlineCrossVentSensorUnits,
+  loadLocalFavorites,
+  localFavoritesStorageKey,
+  MAX_FAVORITE_NAME_LENGTH,
+  MAX_LOCAL_FAVORITES,
   matchUnitReference,
   normalizeCrossVentConfig,
+  removeLocalFavorite,
   rolesFromActiveCrossVent,
   rolesFromPreset,
+  rolesFromSuggestion,
+  sanitizeLocalFavorites,
+  saveLocalFavorites,
   summarizeCrossVentWriteState,
   swapRoles,
 } from "../src/cards/cross_vent/cross-vent-logic.ts";
@@ -530,6 +543,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
   afterEach(() => {
     document.body.innerHTML = "";
     dismissFallbackToast();
+    window.localStorage.clear();
   });
 
   const settle = async (card: MeltemCrossVentilationCard): Promise<void> => {
@@ -1443,5 +1457,573 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     await card.updateComplete;
     expect(getSensorBtn().disabled).toBe(true);
     card.remove();
+  });
+
+  it("computes smart suggestions safely and persists per-entry local favorites", () => {
+    // < 2 eligible units (frost-locked or offline) -> no suggestions
+    const blockedPayload = makePayload({
+      outdoor_air_temperature: 16.0,
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living",
+          extract_air_temperature: 25.5,
+          co2_extract_air: 1200,
+          frost_protection_active: true,
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          extract_air_temperature: 22.0,
+          co2_extract_air: 600,
+        }),
+        makeUnit({
+          key: "slave_4",
+          name: "Office",
+          extract_air_temperature: 25.0,
+          available: false,
+        }),
+      ],
+    });
+    expect(computeSmartCrossVentSuggestions(blockedPayload)).toEqual([]);
+
+    // Winter conditions (outdoor 5.5 °C) never trigger summer cooling
+    expect(
+      computeSmartCrossVentSuggestions(
+        makePayload({
+          outdoor_air_temperature: 5.5,
+          units: [
+            makeUnit({ key: "slave_2", name: "Living", extract_air_temperature: 23.5 }),
+            makeUnit({ key: "slave_3", name: "Bedroom", extract_air_temperature: 20.5 }),
+          ],
+        }),
+      ),
+    ).toEqual([]);
+
+    // Summer cooling + distinct air-quality purge -> both suggestions returned, frost/offline kept neutral
+    const summerAndAqPayload = makePayload({
+      outdoor_air_temperature: 17.5,
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living",
+          extract_air_temperature: 25.4,
+          humidity_extract_air: 48,
+          co2_extract_air: 650,
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          extract_air_temperature: 22.6,
+          humidity_extract_air: 52,
+          co2_extract_air: 1180,
+        }),
+        makeUnit({
+          key: "slave_4",
+          name: "Office",
+          extract_air_temperature: 22.9,
+          humidity_extract_air: 69,
+          co2_extract_air: 720,
+        }),
+        makeUnit({
+          key: "slave_5",
+          name: "Guest",
+          extract_air_temperature: 27.0,
+          co2_extract_air: 1600,
+          frost_protection_active: true,
+        }),
+        makeUnit({
+          key: "slave_6",
+          name: "Attic",
+          extract_air_temperature: 28.0,
+          available: false,
+        }),
+      ],
+    });
+    const dualSuggestions = computeSmartCrossVentSuggestions(summerAndAqPayload);
+    expect(dualSuggestions).toEqual([
+      {
+        kind: "summer_cooling",
+        supplyKeys: ["slave_3", "slave_4"],
+        extractKeys: ["slave_2"],
+        warmestTemp: 25.4,
+        outdoorTemp: 17.5,
+      },
+      {
+        kind: "air_quality",
+        supplyKeys: ["slave_2"],
+        extractKeys: ["slave_3", "slave_4"],
+        peakCo2: 1180,
+        peakHumidity: 69,
+      },
+    ]);
+    expect(rolesFromSuggestion(summerAndAqPayload.units, dualSuggestions[0])).toEqual({
+      slave_2: "extract",
+      slave_3: "supply",
+      slave_4: "supply",
+      slave_5: "neutral",
+      slave_6: "neutral",
+    });
+
+    // Deduplication when both triggers recommend the exact same supply/extract split
+    const sameSplitPayload = makePayload({
+      outdoor_air_temperature: 17.0,
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living",
+          extract_air_temperature: 25.0,
+          co2_extract_air: 1150,
+          humidity_extract_air: 50,
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          extract_air_temperature: 22.2,
+          co2_extract_air: 580,
+          humidity_extract_air: 48,
+        }),
+      ],
+    });
+    const deduped = computeSmartCrossVentSuggestions(sameSplitPayload);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].kind).toBe("summer_cooling");
+
+    // Air quality prefers sensor-verified clean room over plain unit, and falls back to plain unit in 2-unit house
+    const mixedAq = computeSmartCrossVentSuggestions(
+      makePayload({
+        outdoor_air_temperature: 6.0,
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living",
+            co2_extract_air: 1050,
+            humidity_extract_air: 50,
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            co2_extract_air: null,
+            humidity_extract_air: 45,
+          }),
+          makeUnit({
+            key: "slave_4",
+            name: "Bath",
+            profile: "s_plain",
+            extract_air_temperature: null,
+            humidity_extract_air: null,
+            co2_extract_air: null,
+          }),
+        ],
+      }),
+    );
+    expect(mixedAq).toEqual([
+      {
+        kind: "air_quality",
+        supplyKeys: ["slave_3"],
+        extractKeys: ["slave_2"],
+        peakCo2: 1050,
+        peakHumidity: undefined,
+      },
+    ]);
+
+    const twoUnitPlainFallback = computeSmartCrossVentSuggestions(
+      makePayload({
+        outdoor_air_temperature: 6.0,
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Bath",
+            co2_extract_air: null,
+            humidity_extract_air: 72,
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Hall",
+            profile: "s_plain",
+            extract_air_temperature: null,
+            humidity_extract_air: null,
+            co2_extract_air: null,
+          }),
+        ],
+      }),
+    );
+    expect(twoUnitPlainFallback).toEqual([
+      {
+        kind: "air_quality",
+        supplyKeys: ["slave_3"],
+        extractKeys: ["slave_2"],
+        peakCo2: undefined,
+        peakHumidity: 72,
+      },
+    ]);
+
+    // All eligible units burdened -> no air quality suggestion
+    expect(
+      computeSmartCrossVentSuggestions(
+        makePayload({
+          outdoor_air_temperature: 6.0,
+          units: [
+            makeUnit({ key: "slave_2", name: "Living", co2_extract_air: 1100 }),
+            makeUnit({ key: "slave_3", name: "Bedroom", humidity_extract_air: 70 }),
+          ],
+        }),
+      ),
+    ).toEqual([]);
+
+    // Local favorites storage & helpers
+    expect(localFavoritesStorageKey("entry_a")).toBe("meltem_cross_vent_favorites_v1:entry_a");
+    expect(localFavoritesStorageKey("  ")).toBe("meltem_cross_vent_favorites_v1:default");
+
+    const map = new Map<string, string>();
+    const memStorage: CrossVentStorageLike = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => {
+        map.set(k, v);
+      },
+    };
+    const throwingStorage: CrossVentStorageLike = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("quota");
+      },
+    };
+
+    expect(loadLocalFavorites("entry_a", null)).toEqual([]);
+    expect(saveLocalFavorites("entry_a", [], null)).toBe(false);
+    expect(loadLocalFavorites("entry_a", throwingStorage)).toEqual([]);
+    expect(saveLocalFavorites("entry_a", [], throwingStorage)).toBe(false);
+
+    // Corrupt JSON & malformed records
+    map.set(localFavoritesStorageKey("entry_a"), "{not-json");
+    expect(loadLocalFavorites("entry_a", memStorage)).toEqual([]);
+    expect(sanitizeLocalFavorites("not-array")).toEqual([]);
+    expect(
+      sanitizeLocalFavorites([
+        null,
+        { id: "", name: "No ID", supply_units: ["a"], extract_units: ["b"] },
+        { id: "1", name: "  ", supply_units: ["a"], extract_units: ["b"] },
+        { id: "1", name: "Empty side", supply_units: [], extract_units: ["b"] },
+        {
+          id: "ok1",
+          name: "  Night  ",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_3"],
+          airflow: 150,
+          balance_airflow: false,
+        },
+        {
+          id: "ok1",
+          name: "Duplicate ID",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_3"],
+        },
+      ]),
+    ).toEqual([
+      {
+        id: "ok1",
+        name: "Night",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_3"],
+        airflow: 100,
+        balance_airflow: false,
+      },
+    ]);
+
+    const units = makePayload().units;
+    expect(buildDefaultFavoriteName(units, { slave_2: "supply" })).toBe("");
+    expect(
+      buildDefaultFavoriteName(units, {
+        slave_2: "supply",
+        slave_3: "supply",
+        slave_4: "extract",
+      }),
+    ).toBe("Living Room +1 → Bath");
+    expect(
+      buildDefaultFavoriteName(
+        [
+          makeUnit({ key: "a", name: "Very Long Living Room Name North Wing" }),
+          makeUnit({ key: "b", name: "Very Long Bathroom Name South Wing" }),
+        ],
+        { a: "supply", b: "extract" },
+      ).length,
+    ).toBeLessThanOrEqual(MAX_FAVORITE_NAME_LENGTH);
+
+    // createLocalFavorite validation, unique IDs, max cap, removeLocalFavorite, and entry_id isolation
+    expect(
+      createLocalFavorite("   ", units, { slave_2: "supply", slave_3: "extract" }, 35, true, []),
+    ).toBeNull();
+    expect(createLocalFavorite("Bad", units, { slave_2: "supply" }, 35, true, [])).toBeNull();
+
+    let list: CrossVentLocalFavorite[] = [];
+    for (let i = 1; i <= MAX_LOCAL_FAVORITES; i += 1) {
+      const created = createLocalFavorite(
+        `Fav ${i}`,
+        units,
+        { slave_2: "supply", slave_4: "extract" },
+        25 + i * 5,
+        i % 2 === 0,
+        list,
+      );
+      expect(created).not.toBeNull();
+      list = created?.next ?? list;
+    }
+    expect(list).toHaveLength(MAX_LOCAL_FAVORITES);
+    expect(
+      createLocalFavorite(
+        "Overflow",
+        units,
+        { slave_2: "supply", slave_4: "extract" },
+        35,
+        true,
+        list,
+      ),
+    ).toBeNull();
+
+    expect(saveLocalFavorites("entry_a", list, memStorage)).toBe(true);
+    expect(loadLocalFavorites("entry_a", memStorage)).toEqual(list);
+    expect(loadLocalFavorites("entry_b", memStorage)).toEqual([]);
+    const trimmed = removeLocalFavorite(list, list[0].id);
+    expect(trimmed).toHaveLength(MAX_LOCAL_FAVORITES - 1);
+  });
+
+  it("renders suggestions (draft-only) and supports saving, applying, persisting, and deleting local favorites alongside YAML presets", async () => {
+    const summerAqPayload = makePayload({
+      entry_id: "house_alpha",
+      outdoor_air_temperature: 17.2,
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living Room",
+          max_airflow: 100,
+          extract_air_temperature: 25.4,
+          humidity_extract_air: 48,
+          co2_extract_air: 650,
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          max_airflow: 97,
+          extract_air_temperature: 22.6,
+          humidity_extract_air: 50,
+          co2_extract_air: 1140,
+        }),
+        makeUnit({
+          key: "slave_4",
+          name: "Bath",
+          max_airflow: 97,
+          extract_air_temperature: 22.8,
+          humidity_extract_air: 71,
+          co2_extract_air: 620,
+        }),
+        makeUnit({
+          key: "slave_5",
+          name: "Cellar",
+          max_airflow: 97,
+          frost_protection_active: true,
+          extract_air_temperature: 26.5,
+          co2_extract_air: 1400,
+        }),
+      ],
+    });
+
+    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
+    card.setConfig({
+      show_header: true,
+      default_airflow: 70,
+      presets: [
+        {
+          name: "YAML Night",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_4"],
+          airflow: 35,
+          balance_airflow: true,
+        },
+      ],
+    });
+    const callService = vi.fn(async () => {});
+    const { hass, push } = makeSubHass(summerAqPayload, callService);
+    card.hass = hass;
+    document.body.appendChild(card);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll(".mv-cv-suggestion-btn").length).toBe(2);
+    });
+    await card.updateComplete;
+
+    // Clicking summer cooling suggestion fills draft roles, clamps overloaded 70 -> 48 m³/h, leaves frost unit neutral, sends 0 commands!
+    const coolingBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+      '[data-suggestion-kind="summer_cooling"]',
+    );
+    expect(coolingBtn?.textContent).toContain("Cool warmest rooms");
+    expect(coolingBtn?.textContent).toContain("25.4 °C vs. 17.2 °C");
+    coolingBtn?.click();
+    await card.updateComplete;
+
+    expect(callService).not.toHaveBeenCalled();
+    expect(coolingBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      card.shadowRoot
+        ?.querySelector('[data-unit-key="slave_2"] .role-extract')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      card.shadowRoot
+        ?.querySelector('[data-unit-key="slave_3"] .role-supply')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      card.shadowRoot
+        ?.querySelector('[data-unit-key="slave_5"] .role-neutral')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    // 2 supply (97, 97) vs 1 extract (100) -> maxFeasibleAirflow is 50; initial 70 clamped cleanly to 50
+    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("50 m³/h");
+
+    // Air quality suggestion also works and sends 0 commands
+    const aqBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+      '[data-suggestion-kind="air_quality"]',
+    );
+    expect(aqBtn?.textContent).toContain("1140 ppm");
+    expect(aqBtn?.textContent).toContain("71%");
+    aqBtn?.click();
+    await card.updateComplete;
+    expect(callService).not.toHaveBeenCalled();
+    expect(aqBtn?.getAttribute("aria-pressed")).toBe("true");
+
+    // Open Save favorite inline bar, test Escape cancel, reopen, save with Enter
+    const saveTrigger = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger");
+    expect(saveTrigger).not.toBeNull();
+    saveTrigger?.click();
+    await card.updateComplete;
+    const saveBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-cv-save-bar");
+    expect(saveBar).not.toBeNull();
+    const saveInput = card.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
+    expect(saveInput?.value).toBe("Living Room → Bedroom +1");
+
+    saveBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
+
+    saveTrigger?.click();
+    await card.updateComplete;
+    const inputAgain = card.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
+    if (inputAgain) {
+      inputAgain.value = "Evening purge";
+      inputAgain.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await card.updateComplete;
+      inputAgain.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    }
+    await card.updateComplete;
+
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-cv-presets .mv-cv-section-label")?.textContent).toBe(
+      "Presets & favorites",
+    );
+    // YAML preset stays read-only first; local favorite pill appears right after with sibling apply + delete buttons
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-preset-btn")).toHaveLength(1);
+    const favPills = card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill");
+    expect(favPills).toHaveLength(1);
+    expect(favPills?.[0]?.querySelector(".mv-cv-fav-apply")?.textContent).toContain(
+      "Evening purge",
+    );
+    expect(favPills?.[0]?.querySelector(".mv-cv-fav-apply")?.getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+
+    // Mount a second card with same entry_id (and NO YAML presets) -> loads persisted favorite from localStorage
+    const card2 = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
+    card2.setConfig({});
+    const sub2 = makeSubHass(summerAqPayload);
+    card2.hass = sub2.hass;
+    document.body.appendChild(card2);
+    await vi.waitFor(() => {
+      expect(card2.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
+    });
+    expect(
+      card2.shadowRoot?.querySelector(".mv-cv-presets .mv-cv-section-label")?.textContent,
+    ).toBe("Saved favorites");
+
+    // Apply persisted favorite on card2 -> sets exact roles & airflow
+    card2.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-apply")?.click();
+    await card2.updateComplete;
+    expect(
+      card2.shadowRoot
+        ?.querySelector('[data-unit-key="slave_2"] .role-supply')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(card2.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("50 m³/h");
+
+    // Different entry_id sees isolated (empty) favorites
+    push({ ...summerAqPayload, entry_id: "house_beta" });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(0);
+    push(summerAqPayload);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
+
+    // Delete favorite removes it cleanly from DOM & localStorage while keeping YAML preset untouched
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(0);
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-preset-btn")).toHaveLength(1);
+    expect(loadLocalFavorites("house_alpha")).toEqual([]);
+
+    // Fill up to MAX_LOCAL_FAVORITES (5) -> displays max limit label instead of save button
+    for (let i = 1; i <= MAX_LOCAL_FAVORITES; i += 1) {
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
+      await card.updateComplete;
+      const inp = card.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
+      if (inp) {
+        inp.value = `Scene ${i}`;
+        inp.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      }
+      await card.updateComplete;
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
+      await card.updateComplete;
+    }
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(MAX_LOCAL_FAVORITES);
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-trigger")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-limit")?.textContent).toContain("Max 5");
+
+    // Storage write error on delete shows honest error toast and preserves existing list
+    const setItemSpy = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    try {
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(
+        MAX_LOCAL_FAVORITES,
+      );
+    } finally {
+      setItemSpy.mockRestore();
+    }
+
+    // Delete one, then simulate storage write error on save
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(
+      MAX_LOCAL_FAVORITES - 1,
+    );
+    const saveErrSpy = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    try {
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
+      await card.updateComplete;
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(
+        MAX_LOCAL_FAVORITES - 1,
+      );
+    } finally {
+      saveErrSpy.mockRestore();
+    }
+
+    card.remove();
+    card2.remove();
   });
 });
