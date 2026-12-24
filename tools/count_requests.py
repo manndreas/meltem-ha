@@ -8,7 +8,6 @@ custom test scripts, ``import tools.count_requests as cr`` and combine
 from __future__ import annotations
 
 import argparse
-import asyncio
 import csv
 import time
 from collections import Counter
@@ -20,8 +19,15 @@ from typing import Any
 
 from modbus_connection.tmodbus import ModbusConnection
 
-import tools.benchmark_integration_like as bil
-from tools._link import elapsed_ms, link_params, parse_addresses, run, tool_parser
+import tools._integration as bil
+from tools._link import (
+    elapsed_ms,
+    link_params,
+    parse_addresses,
+    run,
+    sleep_interval,
+    tool_parser,
+)
 
 PLANS = {**bil.SCHEDULER_PLANS, "full": bil.RefreshPlan()}
 CSV_HEADER = ("time", "slave", "plan", "result", "requests", "latency_ms")
@@ -168,11 +174,7 @@ async def run_job(
     except Exception as err:  # noqa: BLE001 - report per-room errors and continue sweep
         state, result = previous, f"{type(err).__name__}: {err}"
     else:
-        failures = [
-            f"{group}: {outcome.errors[group]}"
-            for group in plan.read_groups()
-            if group in outcome.errors
-        ]
+        failures = bil.format_plan_failures(plan, outcome)
         result = "; ".join(failures) or "ok"
     latency_ms = elapsed_ms(start)
     requests = request_counts[room.slave] - requests_before
@@ -233,7 +235,7 @@ async def poll(args: argparse.Namespace, link: ModbusConnection, writer: Any) ->
             print(f"  transport: {client.transport_diagnostics()}")
             print(f"  requests:  {dict(sorted(counts.items()))}")
         if round_number < args.rounds:
-            await asyncio.sleep(max(0.0, args.interval - (time.monotonic() - round_start)))
+            await sleep_interval(round_start, args.interval)
 
 
 async def main() -> int:

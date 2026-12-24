@@ -8,12 +8,12 @@ QUIET ?= 0
 
 ifeq ($(QUIET),1)
 PYTEST_ARGS := -n auto --dist worksteal -q --no-header --tb=short --cov --cov-report=term:skip-covered
-VITEST_CMD := CI=1 ./node_modules/.bin/vitest run --coverage --reporter=dot
-VITEST_BROWSER_CMD := CI=1 ./node_modules/.bin/vitest run --config vitest.browser.config.ts --reporter=dot
+VITEST_CMD := CI=1 npm run --silent test:cov -- --reporter=dot
+VITEST_BROWSER_CMD := CI=1 npm run --silent test:browser -- --reporter=dot
 else
 PYTEST_ARGS := -n auto --dist worksteal --cov --cov-report=term
-VITEST_CMD := ./node_modules/.bin/vitest run --coverage
-VITEST_BROWSER_CMD := ./node_modules/.bin/vitest run --config vitest.browser.config.ts
+VITEST_CMD := npm run --silent test:cov
+VITEST_BROWSER_CMD := npm run --silent test:browser
 endif
 
 .PHONY: help sync check check-ai check-changed check-full pre-push install-hooks ship lint hygiene format mypy test frontend-build js-check test-browser ws-types i18n-sync i18n-check docs-lint screenshots
@@ -72,8 +72,8 @@ check-full: check test-browser
 
 pre-push: lint hygiene i18n-check
 	$(PYTHON) tools/generate_ws_types.py --check
-	./node_modules/.bin/biome check
-	node frontend/build.mjs --check
+	npm run --silent format:check
+	npm run --silent build:check
 
 install-hooks:
 	@mkdir -p .git/hooks
@@ -89,12 +89,12 @@ lint:
 	$(RUFF) check custom_components tests tools
 
 hygiene:
-	$(PYTHON) -c 'import subprocess; from pathlib import Path; assert Path(".github/workflows/codeql.yml").is_file(), "CodeQL workflow is missing"; bad = [p for line in subprocess.check_output(["git", "ls-files", "-s"], text=True).splitlines() for m, _, r in [line.split(" ", 2)] for _, p in [r.split("\t", 1)] if m == "100755" and not Path(p).read_bytes().startswith(b"#!")]; assert not bad, f"Unexpected executable bit on tracked files: {bad[:10]}"'
+	$(PYTHON) -m tools.check_changed --hygiene
 
 format:
 	$(RUFF) format custom_components tests tools
 	$(RUFF) check --fix custom_components tests tools
-	./node_modules/.bin/biome check --write
+	npm run --silent format
 
 mypy:
 	$(MYPY)
@@ -103,14 +103,14 @@ test:
 	$(PYTEST) $(PYTEST_ARGS)
 
 frontend-build:
-	node frontend/build.mjs
+	npm run --silent build
 
 js-check:
 	$(PYTHON) tools/generate_ws_types.py --check
-	./node_modules/.bin/biome check
-	./node_modules/.bin/tsc --noEmit
-	node frontend/build.mjs --check
-	@git ls-files -z -- '*.js' '*.mjs' | xargs -0 -P 4 -n 1 node --check
+	npm run --silent format:check
+	npm run --silent typecheck
+	npm run --silent build:check
+	npm run --silent check:js-syntax
 	$(VITEST_CMD)
 
 test-browser:
@@ -126,7 +126,7 @@ i18n-check:
 	$(PYTHON) tools/sync_translations.py --check
 
 docs-lint:
-	git ls-files -z -- '*.md' | xargs -0 ./node_modules/.bin/markdownlint-cli2
+	npm run --silent lint:md
 
 screenshots:
 	$(SCREENSHOT_PYTHON) -m tools.capture_screenshots

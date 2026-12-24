@@ -37,22 +37,7 @@ jobs:
           persist-credentials: false
 
       - name: Check repository hygiene
-        run: |
-          python3 - <<'PY'
-          import subprocess
-          from pathlib import Path
-
-          assert Path(".github/workflows/codeql.yml").is_file(), "CodeQL workflow is missing"
-
-          ls_files = subprocess.check_output(["git", "ls-files", "-s"], text=True)
-          bad_exec = []
-          for line in ls_files.splitlines():
-              mode, _oid, rest = line.split(" ", 2)
-              _stage, path = rest.split("\t", 1)
-              if mode == "100755" and not Path(path).read_bytes().startswith(b"#!"):
-                  bad_exec.append(path)
-          assert not bad_exec, f"Unexpected executable bit on tracked files: {bad_exec[:10]}"
-          PY
+        run: python3 -m tools.check_changed --hygiene
 
       - name: Classify changed paths
         id: filter
@@ -60,33 +45,23 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          emit() {
-            printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT}"
-            printf '%s=%s\n' "$1" "$2"
-          }
+        run: >-
+          python3 -m tools.check_changed --github-outputs
+          --event-name "${EVENT_NAME}"
+          --base-sha "${BASE_SHA}"
+          --head-sha "${HEAD_SHA}"
 
-          if [[ "${EVENT_NAME}" != "pull_request" ]]; then
-            for k in ha_meta python frontend frontend_browser docs; do emit "$k" true; done
-            exit 0
-          fi
-
-          changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
-          if [[ -z "${changed}" ]] || printf '%s\n' "${changed}" | grep -Eq '^(\.github/workflows/ci\.yml|pyproject\.toml|uv\.lock|package\.json|package-lock\.json)$'; then
-            for k in ha_meta python frontend frontend_browser docs; do emit "$k" true; done
-            exit 0
-          fi
-
-          match() {
-            printf '%s\n' "${changed}" | grep -Eq "$1" && echo true || echo false
-          }
-
-          emit ha_meta "$(match '^(custom_components/|hacs\.json$|README\.md$)')"
-          emit python "$(match '^(custom_components/|tests/|tools/|\.github/.*\.ya?ml$|hacs\.json$|CHANGELOG\.md$)')"
-          emit frontend "$(match '^(frontend/|vitest\.config\.ts$|biome\.json$|tsconfig\.json$|custom_components/meltem_ventilation/frontend/|custom_components/meltem_ventilation/strings\.json$|custom_components/meltem_ventilation/translations/|custom_components/meltem_ventilation/locale/|tools/generate_ws_types\.py$|tools/sync_translations\.py$)')"
-          emit frontend_browser "$(match '^(frontend/src/|frontend/tests/browser/|vitest\.browser\.config\.ts$|custom_components/meltem_ventilation/frontend/schemas\.py$|custom_components/meltem_ventilation/locale/|custom_components/meltem_ventilation/strings\.json$)')"
-          emit docs "$(match '(\.md$|^\.markdownlint-cli2\.jsonc$)')"
+      - name: Check whether UI/locale changes may have made README screenshots stale
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          python3 -m tools.check_changed --screenshot-staleness
+          --event-name "${EVENT_NAME}"
+          --base-sha "${BASE_SHA}"
+          --head-sha "${HEAD_SHA}"
 
   hassfest:
     name: Hassfest
@@ -196,7 +171,7 @@ jobs:
 
       - name: Check JavaScript syntax
         if: ${{ needs.changes.outputs.frontend == 'true' }}
-        run: git ls-files -z -- '*.js' '*.mjs' | xargs -0 -P 4 -n 1 node --check
+        run: npm run check:js-syntax
 
       - name: Run frontend Vitest suite with coverage gate
         if: ${{ needs.changes.outputs.frontend == 'true' }}
@@ -204,7 +179,7 @@ jobs:
 
       - name: Lint Markdown
         if: ${{ needs.changes.outputs.docs == 'true' }}
-        run: git ls-files -z -- '*.md' | xargs -0 ./node_modules/.bin/markdownlint-cli2
+        run: npm run lint:md
 
   frontend-browser:
     name: Frontend Browser (Chromium)
@@ -280,45 +255,6 @@ jobs:
 
       - name: Run test suite with coverage gate
         run: uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term
-
-  screenshot-staleness:
-    name: Screenshot Staleness Hint
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-slim
-
-    steps:
-      - name: Check out PR head with base commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Check whether UI/locale changes may have made README screenshots stale
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
-          ui_changed="$(printf '%s\n' "${changed}" | grep -E '^(frontend/src/|custom_components/meltem_ventilation/frontend/(dashboard|panel|widgets)\.py$|custom_components/meltem_ventilation/locale/|custom_components/meltem_ventilation/strings\.json$)' || true)"
-          shots_changed="$(printf '%s\n' "${changed}" | grep -E '^docs/images/screenshots/' || true)"
-          if [[ -n "${ui_changed}" && -z "${shots_changed}" ]]; then
-            echo "::notice title=Screenshots may be stale::UI, dashboard, or locale files changed without updating docs/images/screenshots/. Run \`make screenshots\` if visible UI changed."
-            {
-              echo "### Screenshots May Be Stale (Non-Blocking Hint)"
-              echo ""
-              echo "This PR modifies frontend, dashboard, or locale files without touching \`docs/images/screenshots/\`."
-              echo "If the visible UI changed noticeably, refresh the light/dark screenshots with \`make screenshots\`."
-              echo ""
-              echo "<details><summary>Changed UI / locale files</summary>"
-              echo ""
-              echo '```text'
-              printf '%s\n' "${ui_changed}"
-              echo '```'
-              echo "</details>"
-            } >> "${GITHUB_STEP_SUMMARY}"
-          else
-            echo "Screenshot staleness check: no unreflected UI/locale changes detected." >> "${GITHUB_STEP_SUMMARY}"
-          fi
 
   ci-gate:
     name: CI Gate

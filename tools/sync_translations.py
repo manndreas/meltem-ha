@@ -166,18 +166,24 @@ def validate_hassfest_strings(paths: list[Path]) -> list[str]:
     return errors
 
 
+def _sync_text_file(path: Path, expected: str, *, check_only: bool) -> bool:
+    """Compare ``path`` to ``expected`` and optionally update it; return True if already in sync."""
+
+    current = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if current == expected:
+        return True
+    if not check_only:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(expected, encoding="utf-8")
+    return False
+
+
 def sync_english_translation(*, check_only: bool = False) -> bool:
     """Sync ``translations/en.json`` from ``strings.json``; return True if already in sync."""
 
-    source_text = STRINGS_PATH.read_text(encoding="utf-8")
-    current_text = (
-        EN_TRANSLATION_PATH.read_text(encoding="utf-8") if EN_TRANSLATION_PATH.is_file() else ""
+    return _sync_text_file(
+        EN_TRANSLATION_PATH, STRINGS_PATH.read_text(encoding="utf-8"), check_only=check_only
     )
-    if current_text == source_text:
-        return True
-    if not check_only:
-        EN_TRANSLATION_PATH.write_text(source_text, encoding="utf-8")
-    return False
 
 
 def generate_card_i18n_source() -> str:
@@ -227,16 +233,9 @@ def generate_card_i18n_source() -> str:
 def sync_card_i18n(*, check_only: bool = False) -> bool:
     """Sync ``frontend/src/generated/card_i18n.ts``; return True if already in sync."""
 
-    expected = generate_card_i18n_source()
-    current = (
-        CARD_I18N_OUTPUT_PATH.read_text(encoding="utf-8") if CARD_I18N_OUTPUT_PATH.is_file() else ""
+    return _sync_text_file(
+        CARD_I18N_OUTPUT_PATH, generate_card_i18n_source(), check_only=check_only
     )
-    if current == expected:
-        return True
-    if not check_only:
-        CARD_I18N_OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CARD_I18N_OUTPUT_PATH.write_text(expected, encoding="utf-8")
-    return False
 
 
 def main(argv: list[str] | None = None) -> int:

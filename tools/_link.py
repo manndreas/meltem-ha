@@ -95,21 +95,12 @@ def check_read_allowed(unit_id: int, address: int, count: int) -> None:
 def check_write_allowed(unit_id: int, address: int, count: int = 1) -> None:
     """Raise ``ForbiddenWriteError`` if a write targets broadcast, the gateway, or bus config."""
 
-    if unit_id == 0:
-        raise ForbiddenWriteError("refusing to write to the Modbus broadcast address 0")
-    if not 1 <= unit_id <= 247:
-        raise ForbiddenWriteError(
-            f"refusing to write to invalid Modbus address {unit_id}; expected 1..247"
-        )
+    _check_write_unit(unit_id)
     if count <= 0:
         raise ForbiddenWriteError(f"refusing write with non-positive register count {count}")
     end = address + count - 1
     if address < 0 or end > 0xFFFF:
         raise ForbiddenWriteError(f"refusing out-of-range register write {address}..{end}")
-    if unit_id == GATEWAY_DEVICE_ID:
-        raise ForbiddenWriteError(
-            f"refusing to write {address}..{end} on the gateway (unit {GATEWAY_DEVICE_ID})"
-        )
     first, last = UNIT_BUS_CONFIG_BLOCK
     if address <= last and end >= first:
         raise ForbiddenWriteError(
@@ -361,6 +352,12 @@ def elapsed_ms(start: float) -> float:
     """Return the milliseconds since ``start``, a ``time.perf_counter()`` reading."""
 
     return (time.perf_counter() - start) * 1000
+
+
+async def sleep_interval(round_start: float, interval: float) -> None:
+    """Sleep the remaining time of an interval starting at monotonic ``round_start``."""
+
+    await asyncio.sleep(max(0.0, interval - (time.monotonic() - round_start)))
 
 
 def print_summary(samples: list[Sample]) -> int:

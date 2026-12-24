@@ -1265,18 +1265,16 @@ If something breaks:
 Useful local tools in this repo (async, on `modbus-connection` with tmodbus
 since `4.0.0`; any earlier commit has the pymodbus versions):
 
-- `tools/probe_airios_bridge.py`
-  confirms whether the bridge path on `device_id=1` responds and returns the
-  configured unit list
 - `tools/benchmark_gateway.py`
-  compares different request patterns, gaps, and block-read candidates against
-  a locally attached gateway; the gap is slept outside the measured latency
+  compares different request patterns, gaps, block-read candidates, and
+  per-register read profiles (`--scenario profile`) against a locally attached
+  gateway; the gap is slept outside the measured latency
 - `tools/benchmark_integration_like.py`
   drives the integration's own client through scheduler-like loops and write
   experiments
 - `tools/raw_requests.py`
-  sends single requests to one unit and prints the answer or exception class
-  with its latency
+  sends single requests to one unit (or bridge registers on `--slave 1`) and
+  prints the answer or exception class with its latency
 - `tools/count_requests.py`
   runs the integration's client with refresh plans and counts the requests per
   unit, including retries

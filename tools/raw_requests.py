@@ -8,7 +8,6 @@ Failed requests do not stop the remaining requests, but make the exit code 1.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
@@ -17,7 +16,15 @@ from typing import Protocol
 
 from modbus_connection import ModbusConnectionError, ModbusError
 
-from tools._link import ModbusReader, elapsed_ms, open_link, parse_register_range, run, tool_parser
+from tools._link import (
+    ModbusReader,
+    elapsed_ms,
+    open_link,
+    parse_register_range,
+    run,
+    sleep_interval,
+    tool_parser,
+)
 
 DEFAULT_READS = ("41100:3", "41120:5", "41120:2", "41121:1", "41122:1")
 INPUT_PREFIX = "input:"
@@ -142,7 +149,7 @@ async def main() -> int:
                 tally.total_ms += latency_ms
                 print(f"  {request.label:<14} {latency_ms:7.1f} ms  {result}")
             if round_number < args.rounds:
-                await asyncio.sleep(max(0.0, args.interval - (time.monotonic() - round_start)))
+                await sleep_interval(round_start, args.interval)
 
     print()
     print("summary:")
