@@ -5,6 +5,7 @@
     "view_overview": "Overview",
     "view_cross_ventilation": "Cross-ventilation",
     "view_climate": "Climate & HRV",
+    "view_history": "History",
     "view_maintenance": "Maintenance & System",
     "logbook_maintenance_title": "System & fault log",
     "empty_title": "No Meltem units configured",

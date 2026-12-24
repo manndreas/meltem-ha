@@ -632,13 +632,21 @@ class TestSubscriptionsAndWebSockets:
         assert build_section_config(hass, section="room", unit="slave_5")["cards"][0]["type"] == (
             "custom:meltem-room-card"
         )
-        # Single-unit overview skips multi-unit house card overhead.
+        # Single-unit overview renders the 2-column room layout directly with no redundant subview.
         single_dash = build_dashboard_config(hass, language="en")
-        assert len(single_dash["views"][0]["sections"]) == 1
-        assert single_dash["views"][0]["sections"][0]["cards"][0]["type"] == (
+        assert [v["path"] for v in single_dash["views"]] == ["overview", MAINTENANCE_VIEW_PATH]
+        assert single_dash["views"][0]["max_columns"] == 2
+        assert len(single_dash["views"][0]["sections"]) == 2
+        assert [c["type"] for c in single_dash["views"][0]["sections"][0]["cards"]] == [
             "custom:meltem-room-card"
-        )
+        ]
         assert single_dash["views"][0]["sections"][0]["cards"][0]["layout"] == "full"
+        assert "navigation_path" not in single_dash["views"][0]["sections"][0]["cards"][0]
+        assert [c["type"] for c in single_dash["views"][0]["sections"][1]["cards"]] == [
+            "custom:meltem-climate-chart-card"
+        ]
+        assert single_dash["views"][0]["sections"][1]["cards"][0]["compact_title"] is True
+        assert "room_navigation_enabled" not in single_dash["views"][1]["sections"][0]["cards"][0]
         # Restore multi-room coordinator for subsequent assertions
         coord.rooms = rooms
         coord._rooms_by_key = {r.key: r for r in rooms}
@@ -651,7 +659,6 @@ class TestSubscriptionsAndWebSockets:
         assert full_dash["views"][0]["show_icon_and_title"] is True
         assert full_dash["views"][1]["show_icon_and_title"] is True
         assert full_dash["views"][2]["show_icon_and_title"] is True
-        assert full_dash["views"][3]["show_icon_and_title"] is True
         assert full_dash["views"][0]["sections"][0]["column_span"] == 3
         assert full_dash["views"][0]["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-house-control-card"
@@ -666,21 +673,28 @@ class TestSubscriptionsAndWebSockets:
         )
         assert full_dash["views"][0]["sections"][1]["cards"][0]["layout"] == "compact"
         assert full_dash["views"][0]["sections"][1]["cards"][0]["kpi_mode"] == "overview"
-        assert full_dash["views"][1]["path"] == CROSS_VENTILATION_VIEW_PATH
+        assert full_dash["views"][1]["path"] == CLIMATE_VIEW_PATH
+        assert full_dash["views"][1]["title"] == "Klima & WRG"
+        assert full_dash["views"][1]["max_columns"] == 2
         assert full_dash["views"][1]["sections"][0]["cards"][0]["type"] == (
+            "custom:meltem-climate-chart-card"
+        )
+        assert full_dash["views"][2]["path"] == MAINTENANCE_VIEW_PATH
+        assert full_dash["views"][3]["path"] == CROSS_VENTILATION_VIEW_PATH
+        assert full_dash["views"][3]["subview"] is True
+        assert "show_icon_and_title" not in full_dash["views"][3]
+        assert full_dash["views"][3]["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-cross-ventilation-card"
         )
-        assert full_dash["views"][1]["sections"][1]["cards"][0]["type"] == (
-            "custom:meltem-climate-chart-card"
-        )
-        assert full_dash["views"][2]["path"] == CLIMATE_VIEW_PATH
-        assert full_dash["views"][2]["sections"][0]["cards"][0]["type"] == (
-            "custom:meltem-climate-chart-card"
-        )
-        assert full_dash["views"][3]["path"] == MAINTENANCE_VIEW_PATH
+        cv_chart = full_dash["views"][3]["sections"][1]["cards"][0]
+        assert cv_chart["type"] == "custom:meltem-climate-chart-card"
+        assert cv_chart["scope"] == "room"
+        assert cv_chart["unit"] == "slave_2"
+        assert cv_chart["default_metric"] == "temp"
+        assert cv_chart["show_unit_selector"] is True
         assert (
             len(full_dash["views"]) == 7
-        )  # overview + cross-vent + climate + maintenance + 3 rooms
+        )  # overview + climate + maintenance + cross-vent subview + 3 room subviews
         room_view = build_view_config(hass, view="room", unit="slave_2")
         assert room_view["subview"] is True
         assert room_view["path"] == "room-slave-2"
@@ -1254,10 +1268,11 @@ class TestSubscriptionsAndWebSockets:
             "custom:meltem-climate-chart-card"
         )
 
-        # Plain-only coordinator still builds a clean Climate view with house/room airflow chart.
+        # Plain-only coordinator builds a History view with house/room airflow chart.
         coord.rooms = [bath]
         coord._rooms_by_key = {bath.key: bath}
         plain_climate = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert plain_climate["title"] == "History"
         assert plain_climate["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-climate-chart-card"
         )
@@ -2178,6 +2193,97 @@ class TestSubscriptionsAndWebSockets:
         await asyncio.sleep(0.08)
         assert len(chart_conn.events) == 2
         chart_conn.subscriptions[40]()
+
+    async def test_ap2_dashboard_single_hrv_plain_multi_and_three_climate_views(
+        self, hass: HomeAssistant
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bedroom = RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3)
+        office = RoomConfig(key="slave_4", name="Office", profile="ii_fc_voc", slave=4)
+        plain_a = RoomConfig(key="slave_5", name="Hall", profile="ii_plain", slave=5)
+        plain_b = RoomConfig(key="slave_6", name="Bath", profile="s_plain", slave=6)
+
+        _entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState()},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+
+        # 1. Single HRV unit: 2-column room layout directly on Overview, no redundant subview or Climate tab.
+        single_hrv_dash = build_dashboard_config(hass, language="de")
+        assert [v["path"] for v in single_hrv_dash["views"]] == ["overview", MAINTENANCE_VIEW_PATH]
+        ov_sections = single_hrv_dash["views"][0]["sections"]
+        assert len(ov_sections) == 2
+        assert [c["type"] for c in ov_sections[0]["cards"]] == [
+            "custom:meltem-room-card",
+            "custom:meltem-unit-settings-card",
+        ]
+        assert ov_sections[0]["cards"][0]["layout"] == "full"
+        assert ov_sections[0]["cards"][0]["kpi_mode"] == "air_quality"
+        assert "navigation_path" not in ov_sections[0]["cards"][0]
+        assert ov_sections[0]["cards"][1]["show_profile_badge"] is False
+        assert ov_sections[0]["cards"][1]["show_unit_badge"] is False
+        assert [c["type"] for c in ov_sections[1]["cards"]] == [
+            "custom:meltem-heat-recovery-card",
+            "custom:meltem-climate-chart-card",
+        ]
+        assert ov_sections[1]["cards"][0]["show_unit_badge"] is False
+        assert ov_sections[1]["cards"][1]["compact_title"] is True
+        assert ov_sections[1]["cards"][1]["show_profile_badge"] is False
+        # Maintenance omits room_navigation_enabled when there are no room subviews.
+        maint_single = single_hrv_dash["views"][1]
+        assert "room_navigation_enabled" not in maint_single["sections"][0]["cards"][0]
+        assert "room_navigation_enabled" not in maint_single["sections"][1]["cards"][0]
+        # Direct view strategies still work for single-unit setups without emitting dead room links.
+        single_room_strategy = build_view_config(hass, view="room", unit="slave_2")
+        assert single_room_strategy["subview"] is True
+        single_climate_strategy = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert "room_navigation_enabled" not in single_climate_strategy["sections"][0]["cards"][0]
+        assert "chart_sync_enabled" not in single_climate_strategy["sections"][0]["cards"][0]
+
+        # 2. Multi-unit plain-only setup: History tab ("Verlauf"/"History") + airflow cross-vent chart.
+        coord.rooms = [plain_a, plain_b]
+        coord._rooms_by_key = {r.key: r for r in coord.rooms}
+        coord.data = {r.key: RoomState() for r in coord.rooms}
+        plain_multi_de = build_dashboard_config(hass, language="de")
+        assert [v["path"] for v in plain_multi_de["views"]] == [
+            "overview",
+            CLIMATE_VIEW_PATH,
+            MAINTENANCE_VIEW_PATH,
+            CROSS_VENTILATION_VIEW_PATH,
+            "room-slave-5",
+            "room-slave-6",
+        ]
+        history_view = plain_multi_de["views"][1]
+        assert history_view["title"] == "Verlauf"
+        assert history_view["max_columns"] == 2
+        assert history_view["sections"][0]["column_span"] == 2
+        history_chart = history_view["sections"][0]["cards"][0]
+        assert history_chart["scope"] == "house"
+        assert history_chart["default_metric"] == "airflow"
+        assert history_chart["show_unit_selector"] is True
+        plain_cv = plain_multi_de["views"][3]
+        assert plain_cv["subview"] is True
+        plain_cv_chart = plain_cv["sections"][1]["cards"][0]
+        assert plain_cv_chart["scope"] == "room"
+        assert plain_cv_chart["unit"] == "slave_5"
+        assert plain_cv_chart["default_metric"] == "airflow"
+        assert plain_cv_chart["show_unit_selector"] is True
+
+        # 3. Three+ climate-capable units: 3-column Climate & HRV view with full-span chart.
+        coord.rooms = [living, bedroom, office]
+        coord._rooms_by_key = {r.key: r for r in coord.rooms}
+        coord.data = {r.key: RoomState() for r in coord.rooms}
+        climate_3 = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert climate_3["title"] == "Climate & HRV"
+        assert climate_3["max_columns"] == 3
+        assert climate_3["sections"][0]["column_span"] == 3
+        hrv_cards = [sec["cards"][0] for sec in climate_3["sections"][1:]]
+        assert len(hrv_cards) == 3
+        assert all(c["type"] == "custom:meltem-heat-recovery-card" for c in hrv_cards)
+        assert all(c["room_navigation_enabled"] is True for c in hrv_cards)
+        assert all(c["chart_sync_enabled"] is True for c in hrv_cards)
 
 
 class TestFrontendCodegenTools:

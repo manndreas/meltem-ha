@@ -1034,6 +1034,53 @@ describe("Meltem custom cards in real Chromium", () => {
 
       wrap.remove();
     }
+
+    // 3-column Climate & HRV desktop card widths (340–420px) with room nav + chart sync buttons & long room name
+    for (const [hostWidth, dark] of [
+      [340, false],
+      [380, false],
+      [400, true],
+      [420, false],
+    ] as const) {
+      await page.viewport(1280, 960);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${hostWidth}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement("mv-browser-hrv-card") as MeltemHeatRecoveryCard;
+      card.setConfig({
+        unit: "slave_2",
+        show_header: true,
+        room_navigation_enabled: true,
+        chart_sync_enabled: true,
+      });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          ...sampleHrvRoom,
+          name: "Schlafzimmer Obergeschoss",
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        const svgEl = card.shadowRoot?.querySelector(".mv-hrv-svg");
+        expect(svgEl?.classList.contains("is-narrow")).toBe(true);
+      });
+      await card.updateComplete;
+
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      const navPill = card.shadowRoot?.querySelector<HTMLElement>("button.mv-hrv-unit-pill");
+      const chartBtn = card.shadowRoot?.querySelector<HTMLElement>("button.mv-hrv-chart-btn");
+      expect(navPill).not.toBeNull();
+      expect(chartBtn).not.toBeNull();
+      expect(navPill!.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      expect(chartBtn!.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+
+      wrap.remove();
+    }
   });
 
   it("meltem-climate-chart-card renders SVG trends without overflow at 360px, 760px & 1280px (incl. RTL select chevron, scrubbing tooltip bounds, touch pin, 7d German X-axis, zero-CLS tab switch, legend tooltip, and house scope)", async () => {
