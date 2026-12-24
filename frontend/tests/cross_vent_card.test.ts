@@ -2347,4 +2347,99 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       card.remove();
     }
   });
+
+  it("M15 & M16: couples preview arrow with extract group, mounts persistent error live region, and restores focus across save/delete/error flows", async () => {
+    window.localStorage.clear();
+    const callService = vi.fn(async () => {
+      throw new Error("Command failed");
+    });
+    const payload = makePayload({ entry_id: "focus_house" });
+    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
+    card.setConfig({ show_header: true });
+    const { hass } = makeSubHass(payload, callService);
+    card.hass = hass;
+    document.body.appendChild(card);
+
+    try {
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-cv-unit-row")).not.toBeNull();
+      });
+
+      // Persistent error alert live region is mounted with .is-empty initially.
+      const errorLive = card.shadowRoot?.querySelector('.mv-cv-live-region[role="alert"]');
+      expect(errorLive).not.toBeNull();
+      expect(errorLive?.classList.contains("is-empty")).toBe(true);
+
+      // Assign supply + extract -> M16 preview arrow sits inside .mv-cv-extract-flow alongside extract group.
+      card.shadowRoot
+        ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_2"] .role-supply')
+        ?.click();
+      card.shadowRoot
+        ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_3"] .role-extract')
+        ?.click();
+      await card.updateComplete;
+
+      const extractFlow = card.shadowRoot?.querySelector(".mv-cv-extract-flow");
+      expect(extractFlow?.querySelector(".mv-cv-preview-arrow")).not.toBeNull();
+      expect(extractFlow?.querySelector('.mv-cv-flow-group[aria-label="Extract"]')).not.toBeNull();
+
+      // Cancel Save favorite -> focus returns to .mv-cv-save-trigger.
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
+      await card.updateComplete;
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-cancel")?.click();
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
+      });
+
+      // Confirm two favorites -> focus returns cleanly after save.
+      for (const name of ["Fav One", "Fav Two"]) {
+        card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
+        await card.updateComplete;
+        const inp = card.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
+        if (inp) {
+          inp.value = name;
+          inp.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        }
+        await card.updateComplete;
+        card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
+        await vi.waitFor(() => {
+          expect(card.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(
+            true,
+          );
+        });
+      }
+
+      // Delete first favorite -> focus moves to remaining adjacent favorite button.
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
+      await vi.waitFor(() => {
+        const active = card.shadowRoot?.activeElement;
+        expect(active?.classList.contains("mv-cv-fav-apply")).toBe(true);
+        expect(active?.textContent).toContain("Fav Two");
+      });
+
+      // Delete last favorite -> focus falls back to .mv-cv-save-trigger.
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
+      });
+
+      // Trigger action error, then close -> persistent region returns to .is-empty and focus returns to enabled action button.
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-start-btn")?.click();
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
+      });
+      expect(errorLive?.classList.contains("is-empty")).toBe(false);
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-error-box .mv-retry-btn")?.click();
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+        expect(errorLive?.classList.contains("is-empty")).toBe(true);
+        const active = card.shadowRoot?.activeElement as HTMLButtonElement | null;
+        expect(active).not.toBeNull();
+        expect(active?.disabled).toBe(false);
+      });
+    } finally {
+      window.localStorage.clear();
+      card.remove();
+    }
+  });
 });

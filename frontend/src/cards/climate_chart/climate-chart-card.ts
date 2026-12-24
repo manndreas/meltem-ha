@@ -2418,6 +2418,30 @@ export class MeltemClimateChartCard extends LitElement {
     `;
   }
 
+  private _renderLegendSwatch(color: string, dash?: string): TemplateResult {
+    return html`
+      <svg
+        class="mc-swatch-line ${dash ? "is-dashed" : ""}"
+        viewBox="0 0 22 6"
+        width="22"
+        height="6"
+        aria-hidden="true"
+        style="color:${color}"
+      >
+        <line
+          x1="0"
+          y1="3"
+          x2="22"
+          y2="3"
+          stroke="currentColor"
+          stroke-width="2.5"
+          stroke-linecap=${dash ? "butt" : "round"}
+          stroke-dasharray=${dash ?? ""}
+        />
+      </svg>
+    `;
+  }
+
   private _renderLegend(
     meta: ClimateHistoryMetaPayload,
     renderMetric: MeltemChartMetric,
@@ -2449,19 +2473,18 @@ export class MeltemClimateChartCard extends LitElement {
 
           if (interactive) {
             const isLastVisible = !isHidden && visibleCount <= 1;
+            const toggleAria = this._t("series_toggle_aria", { series: label });
+            const ariaLabel = liveStr ? `${toggleAria}: ${liveStr}` : toggleAria;
             return html`
               <button
                 type="button"
                 class="mc-leg-btn ${isHidden ? "is-hidden" : ""}"
                 aria-pressed=${isHidden ? "false" : "true"}
-                aria-label=${this._t("series_toggle_aria", { series: label })}
+                aria-label=${ariaLabel}
                 ?disabled=${isLastVisible}
                 @click=${() => this._toggleSeriesVisibility(s.key, activeSeries)}
               >
-                <span
-                  class="mc-swatch-line ${s.dash ? "is-dashed" : ""}"
-                  style="color:${s.color}"
-                ></span>
+                ${this._renderLegendSwatch(s.color, s.dash)}
                 <span>${label}</span>
                 ${liveStr ? html`<span class="mc-leg-val">${liveStr}</span>` : nothing}
               </button>
@@ -2469,10 +2492,7 @@ export class MeltemClimateChartCard extends LitElement {
           }
           return html`
             <span class="mc-leg-item">
-              <span
-                class="mc-swatch-line ${s.dash ? "is-dashed" : ""}"
-                style="color:${s.color}"
-              ></span>
+              ${this._renderLegendSwatch(s.color, s.dash)}
               <span>${label}</span>
               ${liveStr ? html`<span class="mc-leg-val">${liveStr}</span>` : nothing}
             </span>
@@ -2522,10 +2542,7 @@ export class MeltemClimateChartCard extends LitElement {
           threshold !== null
             ? html`
                 <span class="mc-leg-item">
-                  <span
-                    class="mc-swatch-line is-dashed"
-                    style="color:var(--mc-color-threshold)"
-                  ></span>
+                  ${this._renderLegendSwatch("var(--mc-color-threshold)", "5 4")}
                   <span>
                     ${this._t(renderMetric === "co2" ? "threshold_co2" : "threshold_humidity", {
                       value: threshold,

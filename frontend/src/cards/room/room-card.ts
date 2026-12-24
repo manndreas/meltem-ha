@@ -649,7 +649,8 @@ export class MeltemRoomCard extends LitElement {
           ${
             headline.mode === "split"
               ? html`
-                  <span class="mv-split-readout" role="text" aria-label=${splitAriaLabel ?? nothing}>
+                  <span class="mv-split-readout">
+                    ${splitAriaLabel ? html`<span class="mv-sr-only">${splitAriaLabel}</span>` : nothing}
                     <span class="mv-supply-val" aria-hidden="true">
                       <span>${headline.supplyValue ?? "—"}</span>
                       <span class="mv-supply-arrow">↑</span>
@@ -670,9 +671,15 @@ export class MeltemRoomCard extends LitElement {
                           ? "is-muted"
                           : ""
                       } ${headline.mode === "pending_balanced" ? "mv-pending-pulse" : ""}"
-                      aria-label=${headline.mode === "unknown" ? common.unknown : nothing}
                     >
-                      ${headline.primary}
+                      ${
+                        headline.mode === "unknown"
+                          ? html`
+                              <span aria-hidden="true">${headline.primary}</span>
+                              <span class="mv-sr-only">${common.unknown}</span>
+                            `
+                          : headline.primary
+                      }
                     </span>
                     ${
                       headline.secondary
@@ -689,7 +696,6 @@ export class MeltemRoomCard extends LitElement {
                     class="mv-chip is-compact mv-hero-write-chip ${
                       inlineWriteBadge.tone === "neutral" ? "" : `is-${inlineWriteBadge.tone}`
                     } ${data.write_status === "pending" ? "mv-pending-pulse" : ""}"
-                    aria-label=${inlineWriteBadge.label}
                   >
                     <ha-icon icon=${inlineWriteBadge.icon} aria-hidden="true"></ha-icon>
                     <span class="mv-hero-write-label">${inlineWriteBadge.label}</span>
@@ -727,9 +733,16 @@ export class MeltemRoomCard extends LitElement {
                     </button>
                   `
                 : html`
-                    <span class="mv-chip is-compact mv-balance-chip" aria-label=${balanceFullLabel}>
+                    <span class="mv-chip is-compact mv-balance-chip">
                       <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-                      <span>${compact ? headline.balanceDelta : balanceFullLabel}</span>
+                      ${
+                        compact
+                          ? html`
+                              <span aria-hidden="true">${headline.balanceDelta}</span>
+                              <span class="mv-sr-only">${balanceFullLabel}</span>
+                            `
+                          : html`<span>${balanceFullLabel}</span>`
+                      }
                     </span>
                   `
               : nothing
@@ -1124,10 +1137,13 @@ export class MeltemRoomCard extends LitElement {
     `;
   }
 
-  private _renderAlerts(alerts: readonly AlertItemPayload[]): TemplateResult | typeof nothing {
-    if (!alerts.length) return nothing;
+  private _renderAlerts(alerts: readonly AlertItemPayload[]): TemplateResult {
     return html`
-      <div class="mv-alert-stack" role="status" aria-live="polite">
+      <div
+        class="mv-alert-stack ${alerts.length === 0 ? "is-empty" : ""}"
+        role="status"
+        aria-live="polite"
+      >
         ${alerts.map((alert) => {
           const icon =
             alert.severity === "error"
@@ -1707,10 +1723,10 @@ export class MeltemRoomCard extends LitElement {
                       return html`
                         <span
                           class="mv-metric-item mv-kpi-chip mv-tile-kpi-item ${toneClass}"
-                          aria-label=${ariaText}
                           title=${ariaText}
                         >
                           <ha-icon icon=${item.icon} aria-hidden="true"></ha-icon>
+                          <span class="mv-sr-only">${item.label}: </span>
                           <span class="mv-kpi-chip-val">${item.value}</span>
                         </span>
                       `;

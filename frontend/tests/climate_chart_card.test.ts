@@ -2440,5 +2440,54 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     });
     expect(dupEl.shadowRoot?.querySelector(".mc-single-live")?.textContent).not.toContain("87–87");
     dupEl.remove();
+
+    // M14 & Nit #4: Legend renders inline SVG swatches with distinct real stroke-dasharray values per room and includes live values in aria-label.
+    const eightRoomsMeta = sampleMeta({
+      scope: "house",
+      unit_key: null,
+      entities: {},
+      live: {},
+      compare_units: Array.from({ length: 8 }, (_, idx) => ({
+        key: `slave_${idx + 2}`,
+        name: `Room ${idx + 1}`,
+        profile: "ii_fc" as const,
+        available: true,
+        entities: { extract_air_temperature: `sensor.r${idx + 1}_t` },
+        live: { extract_air_temperature: 20 + idx * 0.5 },
+      })),
+    });
+    const legEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    Object.defineProperty(legEl, "clientWidth", { value: 760, configurable: true });
+    legEl.setConfig({ scope: "house", default_metric: "temp" });
+    legEl.hass = {
+      language: "en",
+      callWS: vi.fn(async (msg: Record<string, unknown>) => {
+        if (msg.type === "meltem_ventilation/climate_history_meta") return eightRoomsMeta;
+        const ids = (msg.entity_ids as string[]) ?? [];
+        const out: Record<string, unknown[]> = {};
+        ids.forEach((id, idx) => {
+          out[id] = [
+            { s: String(20 + idx * 0.5), lu: t0 / 1000 },
+            { s: String(20.4 + idx * 0.5), lu: t1 / 1000 },
+          ];
+        });
+        return out;
+      }) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(legEl);
+    await vi.waitFor(() => {
+      expect(legEl.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(8);
+    });
+    const legBtns = Array.from(
+      legEl.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.mc-leg-btn") ?? [],
+    );
+    const dashes = legBtns.map(
+      (btn) => btn.querySelector("svg.mc-swatch-line line")?.getAttribute("stroke-dasharray") ?? "",
+    );
+    expect(dashes.slice(0, 4)).toEqual(["", "", "", ""]);
+    expect(dashes.slice(4, 8)).toEqual(["6 3", "3 3", "8 3 2 3", "2 3"]);
+    expect(legBtns[0].getAttribute("aria-label")).toContain("Room 1");
+    expect(legBtns[0].getAttribute("aria-label")).toContain("20.0");
+    legEl.remove();
   });
 });

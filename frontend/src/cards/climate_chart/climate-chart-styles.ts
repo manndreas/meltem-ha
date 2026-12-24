@@ -6,16 +6,12 @@ import { css } from "lit";
 
 export const CLIMATE_CHART_STYLES = css`
   :host {
-    /* Contrast-safe chart series strokes derived from MV_TOKENS (>= 3:1 in Light & Dark) */
-    --mc-color-supply: var(--mv-supply-color, #0288d1);
-    --mc-color-extract: color-mix(
-      in srgb,
-      var(--mv-extract-color, #f57c00) 80%,
-      var(--primary-text-color, #1f2933)
-    );
+    /* Contrast-safe chart series strokes derived from MV_TOKENS (>= 3.5:1 in Light & Dark) */
+    --mc-color-supply: var(--mv-supply-accent);
+    --mc-color-extract: var(--mv-extract-accent);
     --mc-color-outdoor: color-mix(
       in srgb,
-      var(--mv-outdoor-color, #26a69a) 82%,
+      var(--mv-outdoor-color, #26a69a) 76%,
       var(--primary-text-color, #1f2933)
     );
     --mc-color-exhaust: color-mix(
@@ -23,30 +19,26 @@ export const CLIMATE_CHART_STYLES = css`
       var(--mv-exhaust-color, #78909c) 82%,
       var(--primary-text-color, #1f2933)
     );
-    --mc-color-recovery: color-mix(
+    --mc-color-recovery: var(--mv-recovery-accent);
+    --mc-color-co2: color-mix(
       in srgb,
-      var(--mv-recovery-color, #10b981) 76%,
+      var(--mv-co2-color, #8b5cf6) 84%,
       var(--primary-text-color, #1f2933)
     );
-    --mc-color-co2: var(--mv-co2-color, #8b5cf6);
     --mc-color-voc: color-mix(
       in srgb,
       var(--mv-voc-color, #db2777) 82%,
       var(--primary-text-color, #1f2933)
     );
-    --mc-color-threshold: color-mix(
-      in srgb,
-      var(--warning-color, #f59e0b) 74%,
-      var(--primary-text-color, #1f2933)
-    );
-    /* WCAG AA multi-room comparison palette (>= 3:1 in Light & Dark) */
+    --mc-color-threshold: var(--mv-warn-accent);
+    /* WCAG AA multi-room comparison palette (>= 3.5:1 in Light & Dark, distinct hues) */
     --mc-room-0: var(--mc-color-supply);
     --mc-room-1: var(--mc-color-extract);
     --mc-room-2: var(--mc-color-recovery);
     --mc-room-3: var(--mc-color-co2);
     --mc-room-4: var(--mc-color-voc);
     --mc-room-5: var(--mc-color-outdoor);
-    --mc-room-6: color-mix(in srgb, #d97706 78%, var(--primary-text-color, #1f2933));
+    --mc-room-6: color-mix(in srgb, #dc2626 80%, var(--primary-text-color, #1f2933));
     --mc-room-7: var(--mc-color-exhaust);
     --mc-plot-height: 168px;
   }
@@ -706,6 +698,10 @@ export const CLIMATE_CHART_STYLES = css`
     color: var(--primary-text-color);
   }
 
+  button.mc-leg-btn:disabled {
+    cursor: default;
+  }
+
   button.mc-leg-btn.is-hidden {
     color: var(--mv-subtle-muted);
     text-decoration: line-through;
@@ -727,16 +723,11 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-swatch-line {
-    width: 17px;
-    height: 2.5px;
-    background: currentColor;
-    border-radius: 1px;
+    display: block;
+    width: 22px;
+    height: 6px;
     flex-shrink: 0;
-  }
-
-  .mc-swatch-line.is-dashed {
-    background: repeating-linear-gradient(90deg, currentColor 0 6px, transparent 6px 11px);
-    border-radius: 0;
+    overflow: visible;
   }
 
   .mc-swatch-area {
@@ -859,6 +850,10 @@ export const CLIMATE_CHART_STYLES = css`
     .mc-tabs[data-count="7"] > .mc-tab:nth-child(-n + 3),
     .mc-tabs[data-count="7"] > .mc-tab:nth-child(n + 4) {
       grid-column: auto;
+    }
+    .mc-tabs[data-count="5"] > .mc-tab:last-child,
+    .mc-tabs[data-count="7"] > .mc-tab:last-child {
+      grid-column: 1 / -1;
     }
   }
 

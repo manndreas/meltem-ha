@@ -34,7 +34,6 @@ export const CROSS_VENT_CARD_STYLES = css`
     padding: 9px 11px;
     border-radius: var(--mv-radius-m);
     border: 1px solid color-mix(in srgb, var(--mv-supply-color) 42%, transparent);
-    border-inline-start: 3px solid var(--mv-supply-color);
     background: color-mix(in srgb, var(--mv-supply-color) 11%, transparent);
   }
 
@@ -48,7 +47,7 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-banner-info ha-icon {
     --mdc-icon-size: 18px;
-    color: var(--mv-supply-color);
+    color: var(--mv-supply-accent);
     flex-shrink: 0;
     margin-top: 1px;
   }
@@ -76,7 +75,7 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-banner-flow {
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
@@ -115,7 +114,7 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-suggestion-detail {
     font-weight: 500;
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
   }
 
@@ -200,7 +199,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     border-start-end-radius: var(--mv-radius-pill);
     border-end-end-radius: var(--mv-radius-pill);
     background: transparent;
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 14px;
@@ -311,7 +310,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-role-btn.role-supply.is-active ha-icon {
-    color: var(--mv-supply-color);
+    color: var(--mv-supply-accent);
   }
 
   .mv-cv-role-btn.role-extract.is-active {
@@ -321,7 +320,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-role-btn.role-extract.is-active ha-icon {
-    color: var(--mv-extract-color);
+    color: var(--mv-extract-accent);
   }
 
   .mv-cv-controls {
@@ -348,7 +347,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-limit-pill {
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
   }
 
   .mv-cv-limit-pill.is-exceeded {
@@ -441,8 +440,8 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-balance-btn.is-active .mv-cv-switch-track {
-    background: var(--primary-color, #03a9f4);
-    border-color: transparent;
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 80%, #000);
+    border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 70%, var(--primary-text-color));
   }
 
   .mv-cv-balance-btn.is-active .mv-cv-switch-thumb {
@@ -473,35 +472,33 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-preview-empty {
     font-size: var(--mv-font-s);
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     line-height: var(--mv-lh-normal);
   }
 
   .mv-cv-preview-footer {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     flex-wrap: wrap;
     gap: 6px 8px;
   }
 
   .mv-cv-neutral-note {
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     line-height: 1.3;
     flex: 1 1 160px;
     min-width: 0;
   }
 
   .mv-cv-save-trigger {
-    margin-inline-start: auto;
     min-height: 30px;
   }
 
   .mv-cv-save-limit {
-    margin-inline-start: auto;
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
   }
 
@@ -568,6 +565,15 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 5px;
+    min-width: 0;
+  }
+
+  .mv-cv-extract-flow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .mv-cv-flow-pill {
@@ -624,7 +630,6 @@ export const CROSS_VENT_CARD_STYLES = css`
     gap: 8px;
     min-width: 0;
     max-width: 100%;
-    margin-inline-start: auto;
   }
 
   .mv-cv-footer-actions button {
@@ -652,11 +657,27 @@ export const CROSS_VENT_CARD_STYLES = css`
       min-width: 0;
       padding-inline-start: 20px;
       border-inline-start: 1px solid var(--mv-divider);
+      container-type: inline-size;
+      container-name: mv-cv-console;
     }
 
     .mv-cv-console-col .mv-cv-controls {
       padding-top: 0;
       border-top: none;
+    }
+  }
+
+  /* Avoid diagonal Z-break when the 2-column desktop console footer wraps around ~530px. */
+  @container mv-cv-console (max-width: 560px) {
+    .mv-cv-footer-actions {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .mv-cv-footer-returns {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      width: 100%;
     }
   }
 

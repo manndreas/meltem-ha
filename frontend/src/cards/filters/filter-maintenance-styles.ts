@@ -113,11 +113,11 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-bar-fill.ok {
-    background: var(--mv-recovery-color);
+    background: var(--mv-recovery-accent);
   }
 
   .fm-bar-fill.soon {
-    background: var(--warning-color, #f59e0b);
+    background: var(--mv-warn-accent);
   }
 
   .fm-bar-fill.due {
@@ -128,9 +128,14 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    margin-inline: -4px;
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
+  }
+
+  .fm-filter-meta > span {
+    padding-inline: 4px;
   }
 
   .fm-meta-link {

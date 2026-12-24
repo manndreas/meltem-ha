@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeltemClimateMatrixCard } from "../src/cards/climate_matrix/climate-matrix-card.ts";
 import {
   buildMatrixGridTemplate,
+  countMatrixColumns,
   detectMatrixColumns,
   formatMatrixAirflow,
   formatMatrixDehumTooltip,
@@ -137,6 +138,7 @@ describe("climate matrix pure logic", () => {
       hasDehum: true,
     });
     expect(buildMatrixGridTemplate(fullCols).split("minmax(").length - 1).toBe(8);
+    expect(countMatrixColumns(fullCols)).toBe(8);
 
     const plainCols = detectMatrixColumns([sampleMatrix().units[2]]);
     expect(plainCols).toEqual({
@@ -148,6 +150,7 @@ describe("climate matrix pure logic", () => {
       hasDehum: false,
     });
     expect(buildMatrixGridTemplate(plainCols).split("minmax(").length - 1).toBe(2);
+    expect(countMatrixColumns(plainCols)).toBe(2);
 
     expect(matrixCo2Tone(null)).toBe("neutral");
     expect(matrixCo2Tone(650)).toBe("ok");
@@ -430,6 +433,86 @@ describe("meltem-climate-matrix-card element", () => {
       expect(callCount).toBe(3);
       expect(el.shadowRoot?.querySelector(".cm-row")?.textContent).toContain("Frost");
     });
+    el.remove();
+  });
+
+  it("C1 & M11: preserves visible readings in button accessible names, emits valid WAI-ARIA table roles, data-cols, mobile labels, and fallback room button context", async () => {
+    const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
+    el.setConfig({ show_header: true, room_navigation_enabled: false });
+    el.hass = {
+      language: "en",
+      callWS: vi.fn(async () => sampleMatrix()) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll(".cm-row").length).toBe(3);
+    });
+    await el.updateComplete;
+
+    // M11: data-cols attribute matches column count (8 for full matrix).
+    const table = el.shadowRoot?.querySelector<HTMLElement>('.cm-table[role="table"]');
+    expect(table?.getAttribute("data-cols")).toBe("8");
+
+    // C1: Proper rowgroup -> row -> columnheader/rowheader/cell ARIA table hierarchy.
+    const headGroup = table?.querySelector('.cm-head-group[role="rowgroup"]');
+    expect(headGroup).not.toBeNull();
+    expect(headGroup?.querySelector('.cm-head[role="row"]')).not.toBeNull();
+    expect(headGroup?.querySelectorAll('[role="columnheader"]').length).toBe(8);
+
+    const rows = Array.from(
+      table?.querySelectorAll('.cm-body[role="rowgroup"] .cm-row[role="row"]') ?? [],
+    );
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.querySelectorAll('[role="rowheader"]').length).toBe(1);
+      const cells = Array.from(row.querySelectorAll(".cm-cell"));
+      expect(cells).toHaveLength(7);
+      for (const cell of cells) {
+        expect(cell.getAttribute("role")).toBe("cell");
+      }
+    }
+
+    // C1: Metric buttons do NOT override child text with aria-label; visible readings stay in accessible name!
+    const livingBtns = Array.from(rows[0].querySelectorAll<HTMLButtonElement>("button.cm-val-btn"));
+    expect(livingBtns.length).toBeGreaterThanOrEqual(5);
+    for (const btn of livingBtns) {
+      expect(btn.hasAttribute("aria-label")).toBe(false);
+    }
+    expect(livingBtns[0].textContent).toContain("40\u00a0m³/h");
+    expect(livingBtns[0].textContent).toContain("Living room: open Airflow details");
+    expect(livingBtns[1].textContent).toContain("21.6\u00a0°C");
+    expect(livingBtns[1].textContent).toContain("Living room: open Temp details");
+    expect(livingBtns[3].textContent).toContain("840\u00a0ppm");
+    expect(livingBtns[4].textContent).toContain("87%");
+    expect(livingBtns[4].textContent).toContain("204 W");
+
+    // Split airflow button hides symbolic arrows and exposes sr-only supply/extract reading + open details.
+    const officeFlowBtn = rows[1].querySelector<HTMLButtonElement>(
+      ".cm-cell-airflow button.cm-val-btn",
+    );
+    expect(officeFlowBtn?.hasAttribute("aria-label")).toBe(false);
+    expect(officeFlowBtn?.querySelector('.cm-val-main[aria-hidden="true"]')?.textContent).toBe(
+      "60↑/40↓",
+    );
+    expect(officeFlowBtn?.textContent).toContain("Supply 60\u00a0m³/h, extract 40\u00a0m³/h");
+    expect(officeFlowBtn?.textContent).toContain("Office: open Airflow details");
+
+    // C1: .cm-cell-lbl never sets aria-hidden="true", so static cells retain metric labels on mobile.
+    const cellLabels = Array.from(el.shadowRoot?.querySelectorAll(".cm-cell-lbl") ?? []);
+    expect(cellLabels.length).toBeGreaterThan(0);
+    for (const lbl of cellLabels) {
+      expect(lbl.getAttribute("aria-hidden")).not.toBe("true");
+    }
+    const bathStaticCells = Array.from(rows[2].querySelectorAll(".cm-val-static"));
+    expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Temp"))).toBe(true);
+    expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Dry"))).toBe(true);
+
+    // Nit #4: Fallback room more-info button keeps visible room name + sr-only open-details context.
+    const fallbackRoomBtn = rows[0].querySelector<HTMLButtonElement>("button.cm-room-link");
+    expect(fallbackRoomBtn?.textContent).toContain("Living room");
+    expect(fallbackRoomBtn?.querySelector(".mv-sr-only")?.textContent).toContain("Open details");
+
     el.remove();
   });
 });

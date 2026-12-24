@@ -1992,4 +1992,63 @@ describe("<meltem-house-control-card> component interactions", () => {
       card.remove();
     }
   });
+
+  it("M15: keeps alert and error live regions persistently mounted with .is-empty and restores focus when dismissing _actionError", async () => {
+    const payload = makeHousePayload({ alerts: [] });
+    const callService = vi.fn(async () => {
+      throw new Error("Bus write rejected");
+    });
+
+    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
+    card.setConfig({ show_header: true });
+    card.hass = {
+      language: "en",
+      callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
+      callService: callService as unknown as HomeAssistant["callService"],
+    };
+    document.body.appendChild(card);
+
+    try {
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-house-kpis")).not.toBeNull();
+      });
+      await card.updateComplete;
+
+      // Persistent empty live regions mounted before any alert/error appears.
+      const alertStack = card.shadowRoot?.querySelector('.mv-alert-stack[role="status"]');
+      expect(alertStack).not.toBeNull();
+      expect(alertStack?.classList.contains("is-empty")).toBe(true);
+
+      const errorLive = card.shadowRoot?.querySelector('.mv-house-error-live[role="alert"]');
+      expect(errorLive).not.toBeNull();
+      expect(errorLive?.classList.contains("is-empty")).toBe(true);
+      expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+
+      // Trigger action error -> error live region activates; closing restores focus to an enabled card button.
+      card.shadowRoot
+        ?.querySelector<HTMLButtonElement>(".mv-house-presets-seg .mv-seg-btn")
+        ?.click();
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
+      });
+      expect(errorLive?.classList.contains("is-empty")).toBe(false);
+
+      const closeBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+        ".mv-error-box .mv-retry-btn",
+      );
+      closeBtn?.focus();
+      closeBtn?.click();
+      await card.updateComplete;
+
+      expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+      expect(errorLive?.classList.contains("is-empty")).toBe(true);
+      await vi.waitFor(() => {
+        const activeEl = card.shadowRoot?.activeElement as HTMLButtonElement | null;
+        expect(activeEl).not.toBeNull();
+        expect(activeEl?.disabled).toBe(false);
+      });
+    } finally {
+      card.remove();
+    }
+  });
 });

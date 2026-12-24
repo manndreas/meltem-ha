@@ -25,12 +25,16 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     overflow: visible;
   }
 
+  .cm-head-group {
+    display: block;
+  }
+
   .cm-head {
     display: grid;
     grid-template-columns: var(--cm-cols);
     align-items: center;
-    gap: 6px;
-    padding: 7px 12px;
+    gap: 5px;
+    padding: 7px 10px;
     background: var(--mv-surface-subtle);
     border-bottom: 1px solid var(--mv-divider);
     border-start-start-radius: calc(var(--mv-radius-m) - 1px);
@@ -63,8 +67,8 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     display: grid;
     grid-template-columns: var(--cm-cols);
     align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
+    gap: 5px;
+    padding: 8px 10px;
     border-bottom: 1px solid var(--mv-divider);
     transition: background-color 120ms ease;
   }
@@ -157,10 +161,8 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   .cm-val-btn,
   .cm-val-static {
     display: inline-flex;
-    flex-direction: column;
-    align-items: flex-end;
-    justify-content: center;
-    gap: 1px;
+    align-items: center;
+    justify-content: flex-end;
     min-height: 28px;
     padding: 2px 4px;
     margin: -2px -4px;
@@ -176,14 +178,20 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     white-space: nowrap;
   }
 
+  .cm-val-inner {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+  }
+
   .cm-val-btn {
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: background-color 120ms ease;
   }
 
   .cm-val-btn:hover {
     background: var(--mv-hover-bg);
-    color: var(--mv-primary-ink);
   }
 
   .cm-cell-lbl {
@@ -196,6 +204,11 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   .cm-val-main {
     font-weight: 600;
     color: var(--primary-text-color);
+    transition: color 120ms ease;
+  }
+
+  .cm-val-btn:hover .cm-val-main:not(.is-pill) {
+    color: var(--mv-primary-ink);
   }
 
   .cm-val-main.is-muted {
@@ -206,7 +219,8 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   .cm-val-main.is-pill {
     display: inline-flex;
     align-items: center;
-    padding: 2px 7px 1px;
+    /* +1px top / -1px bottom optical offset matching .mv-chip.is-compact. */
+    padding: 3px 7px 1px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);
     border: 1px solid var(--mv-divider);
@@ -235,7 +249,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 4px;
     min-height: 28px;
   }
 
@@ -250,7 +264,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   .cm-dehum-icon.is-ok {
-    color: var(--mv-recovery-color);
+    color: var(--mv-recovery-accent);
   }
 
   .cm-dehum-icon.is-muted {
@@ -258,8 +272,127 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     opacity: 0.72;
   }
 
-  /* Compact stacked 2-line room layout on narrow / mobile cards (< 560px) */
+  /* Compact stacked 2-line room layout matched to actual column-count track minima */
+  @container (max-width: 619px) {
+    .cm-table[data-cols="8"] .cm-head-group,
+    .cm-table[data-cols="8"] .cm-head {
+      display: none;
+    }
+
+    .cm-table[data-cols="8"] .cm-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      padding: 9px 10px;
+    }
+
+    .cm-table[data-cols="8"] .cm-room-cell {
+      flex: 1 1 160px;
+      min-width: 0;
+    }
+
+    .cm-table[data-cols="8"] .cm-cell-airflow {
+      margin-inline-start: auto;
+      flex-shrink: 0;
+    }
+
+    .cm-table[data-cols="8"] .cm-cell:not(.cm-cell-airflow),
+    .cm-table[data-cols="8"] .cm-cell-dehum {
+      justify-content: flex-start;
+    }
+
+    .cm-table[data-cols="8"] .cm-val-btn,
+    .cm-table[data-cols="8"] .cm-val-static {
+      margin-block: 0;
+      text-align: start;
+      font-size: var(--mv-font-xs);
+    }
+
+    .cm-table[data-cols="8"] .cm-val-inner {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 4px;
+    }
+
+    .cm-table[data-cols="8"] .cm-cell-lbl {
+      display: inline;
+    }
+
+    .cm-table[data-cols="8"] .cm-cell-lbl.is-mobile-sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+  }
+
+  @container (max-width: 579px) {
+    .cm-table[data-cols="7"] .cm-head-group,
+    .cm-table[data-cols="7"] .cm-head {
+      display: none;
+    }
+
+    .cm-table[data-cols="7"] .cm-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      padding: 9px 10px;
+    }
+
+    .cm-table[data-cols="7"] .cm-room-cell {
+      flex: 1 1 160px;
+      min-width: 0;
+    }
+
+    .cm-table[data-cols="7"] .cm-cell-airflow {
+      margin-inline-start: auto;
+      flex-shrink: 0;
+    }
+
+    .cm-table[data-cols="7"] .cm-cell:not(.cm-cell-airflow),
+    .cm-table[data-cols="7"] .cm-cell-dehum {
+      justify-content: flex-start;
+    }
+
+    .cm-table[data-cols="7"] .cm-val-btn,
+    .cm-table[data-cols="7"] .cm-val-static {
+      margin-block: 0;
+      text-align: start;
+      font-size: var(--mv-font-xs);
+    }
+
+    .cm-table[data-cols="7"] .cm-val-inner {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 4px;
+    }
+
+    .cm-table[data-cols="7"] .cm-cell-lbl {
+      display: inline;
+    }
+
+    .cm-table[data-cols="7"] .cm-cell-lbl.is-mobile-sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+  }
+
   @container (max-width: 559px) {
+    .cm-head-group,
     .cm-head {
       display: none;
     }
@@ -268,7 +401,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 4px 10px;
+      gap: 8px 12px;
       padding: 9px 10px;
     }
 
@@ -282,32 +415,46 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
       flex-shrink: 0;
     }
 
-    .cm-cell:not(.cm-cell-airflow) {
+    .cm-cell:not(.cm-cell-airflow),
+    .cm-cell-dehum {
       justify-content: flex-start;
     }
 
     .cm-val-btn,
     .cm-val-static {
+      margin-block: 0;
+      text-align: start;
+      font-size: var(--mv-font-xs);
+    }
+
+    .cm-val-inner {
       flex-direction: row;
       align-items: baseline;
       gap: 4px;
-      text-align: start;
-      font-size: var(--mv-font-xs);
     }
 
     .cm-cell-lbl {
       display: inline;
     }
 
-    .cm-cell-dehum {
-      justify-content: flex-start;
+    .cm-cell-lbl.is-mobile-sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
     .cm-row,
     .cm-room-link,
-    .cm-val-btn {
+    .cm-val-btn,
+    .cm-val-main {
       transition: none;
     }
   }

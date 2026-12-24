@@ -429,11 +429,27 @@ export class MeltemSystemHealthCard extends LitElement {
     `;
   }
 
-  private _renderCallout(message: string): TemplateResult {
+  private _renderCallout(message: string | null, pos: "start" | "end"): TemplateResult {
     return html`
-      <div class="mv-alert-row sev-warning sh-callout" role="status">
-        <ha-icon class="mv-alert-row-icon" icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-        <span class="sh-callout-text">${message}</span>
+      <div
+        class="sh-callout-live ${message ? "" : `is-empty is-${pos}`}"
+        role="status"
+        aria-live="polite"
+      >
+        ${
+          message
+            ? html`
+                <div class="mv-alert-row sev-warning sh-callout">
+                  <ha-icon
+                    class="mv-alert-row-icon"
+                    icon="mdi:alert-outline"
+                    aria-hidden="true"
+                  ></ha-icon>
+                  <span class="sh-callout-text">${message}</span>
+                </div>
+              `
+            : nothing
+        }
       </div>
     `;
   }
@@ -581,11 +597,10 @@ export class MeltemSystemHealthCard extends LitElement {
         </div>
 
         ${optChips.length > 0 ? html`<div class="sh-chip-row">${optChips}</div>` : nothing}
-        ${
-          gw.last_job_error
-            ? this._renderCallout(this._t("last_job_error", { error: gw.last_job_error }))
-            : nothing
-        }
+        ${this._renderCallout(
+          gw.last_job_error ? this._t("last_job_error", { error: gw.last_job_error }) : null,
+          "end",
+        )}
       </section>
     `;
   }
@@ -669,15 +684,15 @@ export class MeltemSystemHealthCard extends LitElement {
           aria-controls=${expanded ? panelId : nothing}
           @click=${() => this._toggleUnit(unit.key)}
         >
-          <div class="sh-unit-left">
+          <span class="sh-unit-left">
             <span class="sh-dot ${health}" aria-hidden="true"></span>
-            <div class="sh-unit-text">
-              <div class="sh-unit-name-line">
+            <span class="sh-unit-text">
+              <span class="sh-unit-name-line">
                 <span class="sh-unit-name">${unit.name}</span>
                 <span class="sh-unit-slave">
                   ${this._t("unit_address", { slave: unit.slave })} · ${unit.profile_label}
                 </span>
-              </div>
+              </span>
               ${
                 unit.rf_signal_strength !== null || unit.rf_last_seen_age_seconds !== null
                   ? html`
@@ -703,10 +718,10 @@ export class MeltemSystemHealthCard extends LitElement {
                     `
                   : nothing
               }
-            </div>
-          </div>
+            </span>
+          </span>
 
-          <div class="sh-unit-right">
+          <span class="sh-unit-right">
             ${
               health !== "fault" && hasFaultFlag
                 ? html`<span class="mv-chip is-compact is-error">${this._t("unit_fault_badge")}</span>`
@@ -723,7 +738,7 @@ export class MeltemSystemHealthCard extends LitElement {
               icon="mdi:chevron-down"
               aria-hidden="true"
             ></ha-icon>
-          </div>
+          </span>
         </button>
 
         ${expanded ? this._renderUnitDetails(unit, panelId) : nothing}
@@ -980,11 +995,10 @@ export class MeltemSystemHealthCard extends LitElement {
 
     return html`
       <div id=${panelId} class="sh-unit-details">
-        ${
-          unit.last_room_error
-            ? this._renderCallout(this._t("last_room_error", { error: unit.last_room_error }))
-            : nothing
-        }
+        ${this._renderCallout(
+          unit.last_room_error ? this._t("last_room_error", { error: unit.last_room_error }) : null,
+          "start",
+        )}
 
         ${this._renderUnitTelemetryChips(unit, lang, nowMs)}
         ${this._renderReadGroupsBlock(unit, lang, nowMs)}

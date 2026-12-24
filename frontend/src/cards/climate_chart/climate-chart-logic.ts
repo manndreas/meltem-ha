@@ -142,7 +142,7 @@ export const MULTI_ROOM_PALETTE: ReadonlyArray<{ color: string; dash?: string }>
   { color: "var(--mc-room-3, #8b5cf6)" },
   { color: "var(--mc-room-4, #db2777)", dash: "6 3" },
   { color: "var(--mc-room-5, #00897b)", dash: "3 3" },
-  { color: "var(--mc-room-6, #d97706)", dash: "8 3 2 3" },
+  { color: "var(--mc-room-6, #dc2626)", dash: "8 3 2 3" },
   { color: "var(--mc-room-7, #607d8b)", dash: "2 3" },
 ];
 

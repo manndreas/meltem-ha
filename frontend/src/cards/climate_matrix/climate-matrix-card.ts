@@ -42,6 +42,7 @@ import {
 import {
   buildMatrixGridTemplate,
   type ClimateMatrixCardConfig,
+  countMatrixColumns,
   detectMatrixColumns,
   formatMatrixAirflow,
   formatMatrixDehumTooltip,
@@ -261,7 +262,7 @@ export class MeltemClimateMatrixCard extends LitElement {
       tone?: ChipTone;
       pill?: boolean;
       subText?: string | null;
-      ariaOverride?: string;
+      srValueText?: string;
       showMobileLabel?: boolean;
       extraCls?: string;
     },
@@ -270,27 +271,33 @@ export class MeltemClimateMatrixCard extends LitElement {
     const isMuted = valueText === "—";
     const toneCls = isMuted ? " is-muted" : _chipToneCls(tone);
     const pillCls = opts?.pill && !isMuted ? " is-pill" : "";
-    const aria =
-      opts?.ariaOverride ?? this._t("open_details", { unit: unitName, metric: metricLabel });
+    const isInteractive = Boolean(entityId && !isMuted);
+    const openDetailsSr = this._t("open_details", { unit: unitName, metric: metricLabel });
+    const mobileLabelCls = opts?.showMobileLabel ? "cm-cell-lbl" : "cm-cell-lbl is-mobile-sr";
     const inner = html`
-      ${
-        opts?.showMobileLabel
-          ? html`<span class="cm-cell-lbl" aria-hidden="true">${metricLabel}</span>`
-          : nothing
-      }
-      <span class="cm-val-main${toneCls}${pillCls}">${valueText}</span>
-      ${opts?.subText ? html`<span class="cm-val-sub">${opts.subText}</span>` : nothing}
+      <span class="cm-val-inner">
+        <span class=${mobileLabelCls}>${metricLabel} </span>
+        ${
+          opts?.srValueText
+            ? html`
+                <span class="cm-val-main${toneCls}${pillCls}" aria-hidden="true">${valueText}</span>
+                <span class="mv-sr-only">${opts.srValueText}</span>
+              `
+            : html`<span class="cm-val-main${toneCls}${pillCls}">${valueText}</span>`
+        }
+        ${opts?.subText ? html` <span class="cm-val-sub">${opts.subText}</span>` : nothing}
+        ${isInteractive ? html`<span class="mv-sr-only"> — ${openDetailsSr}</span>` : nothing}
+      </span>
     `;
 
     return html`
-      <div class="cm-cell${opts?.extraCls ? ` ${opts.extraCls}` : ""}">
+      <div class="cm-cell${opts?.extraCls ? ` ${opts.extraCls}` : ""}" role="cell">
         ${
-          entityId && !isMuted
+          isInteractive && entityId
             ? html`
                 <button
                   type="button"
                   class="cm-val-btn"
-                  aria-label=${aria}
                   @click=${() => dispatchMoreInfo(this, entityId)}
                 >
                   ${inner}
@@ -310,8 +317,13 @@ export class MeltemClimateMatrixCard extends LitElement {
 
     if (val === null) {
       return html`
-        <div class="cm-cell cm-cell-dehum">
-          <span class="cm-val-static"><span class="cm-val-main is-muted">—</span></span>
+        <div class="cm-cell cm-cell-dehum" role="cell">
+          <span class="cm-val-static">
+            <span class="cm-val-inner">
+              <span class="cm-cell-lbl is-mobile-sr">${labels.col_dehum} </span>
+              <span class="cm-val-main is-muted">—</span>
+            </span>
+          </span>
         </div>
       `;
     }
@@ -321,7 +333,7 @@ export class MeltemClimateMatrixCard extends LitElement {
     const icon = val ? "mdi:water-minus-outline" : "mdi:water-off-outline";
 
     return html`
-      <div class="cm-cell cm-cell-dehum">
+      <div class="cm-cell cm-cell-dehum" role="cell">
         <span class="cm-dehum-wrap">
           <ha-icon
             class="cm-dehum-icon ${val ? "is-ok" : "is-muted"}"
@@ -375,12 +387,12 @@ export class MeltemClimateMatrixCard extends LitElement {
           })
         : null;
 
-    const airflowAria =
+    const airflowSr =
       airflow.split && unit.supply_air_flow !== null && unit.extract_air_flow !== null
-        ? `${unit.name}: ${this._t("airflow_aria", {
-            supply: `${unit.supply_air_flow} m³/h`,
-            extract: `${unit.extract_air_flow} m³/h`,
-          })}`
+        ? this._t("airflow_aria", {
+            supply: `${unit.supply_air_flow}\u00a0m³/h`,
+            extract: `${unit.extract_air_flow}\u00a0m³/h`,
+          })
         : undefined;
 
     return html`
@@ -412,6 +424,7 @@ export class MeltemClimateMatrixCard extends LitElement {
                         @click=${() => dispatchMoreInfo(this, fallbackEntity)}
                       >
                         <span class="cm-room-name">${unit.name}</span>
+                        <span class="mv-sr-only"> (${common.open_details})</span>
                         <ha-icon
                           class="mv-drill-icon"
                           icon="mdi:information-outline"
@@ -434,7 +447,7 @@ export class MeltemClimateMatrixCard extends LitElement {
           airflow.text,
           unit.entities.supply_air_flow ?? unit.entities.extract_air_flow,
           {
-            ariaOverride: airflowAria,
+            srValueText: airflowSr,
             extraCls: "cm-cell-airflow",
           },
         )}
@@ -540,6 +553,7 @@ export class MeltemClimateMatrixCard extends LitElement {
     }
 
     const cols = detectMatrixColumns(data.units);
+    const colCount = countMatrixColumns(cols);
     const summary = summarizeMatrix(data.units);
     const gridTemplate = buildMatrixGridTemplate(cols);
 
@@ -560,42 +574,45 @@ export class MeltemClimateMatrixCard extends LitElement {
         <div
           class="cm-table"
           role="table"
+          data-cols=${colCount}
           aria-label=${this._t("title")}
           style="--cm-cols:${gridTemplate}"
         >
-          <div class="cm-head" role="row">
-            <span class="cm-col-head is-room" role="columnheader">${this._t("col_room")}</span>
-            <span class="cm-col-head" role="columnheader">${this._t("col_airflow")}</span>
-            ${
-              cols.hasTemp
-                ? html`<span class="cm-col-head" role="columnheader">${this._t("col_temp")}</span>`
-                : nothing
-            }
-            ${
-              cols.hasHumidity
-                ? html`<span class="cm-col-head" role="columnheader">${this._t("col_humidity")}</span>`
-                : nothing
-            }
-            ${
-              cols.hasCo2
-                ? html`<span class="cm-col-head" role="columnheader">${this._t("col_co2")}</span>`
-                : nothing
-            }
-            ${
-              cols.hasVoc
-                ? html`<span class="cm-col-head" role="columnheader">${this._t("col_voc")}</span>`
-                : nothing
-            }
-            ${
-              cols.hasHrv
-                ? html`<span class="cm-col-head" role="columnheader">${this._t("col_hrv")}</span>`
-                : nothing
-            }
-            ${
-              cols.hasDehum
-                ? html`<span class="cm-col-head is-center" role="columnheader">${this._t("col_dehum")}</span>`
-                : nothing
-            }
+          <div class="cm-head-group" role="rowgroup">
+            <div class="cm-head" role="row">
+              <span class="cm-col-head is-room" role="columnheader">${this._t("col_room")}</span>
+              <span class="cm-col-head" role="columnheader">${this._t("col_airflow")}</span>
+              ${
+                cols.hasTemp
+                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_temp")}</span>`
+                  : nothing
+              }
+              ${
+                cols.hasHumidity
+                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_humidity")}</span>`
+                  : nothing
+              }
+              ${
+                cols.hasCo2
+                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_co2")}</span>`
+                  : nothing
+              }
+              ${
+                cols.hasVoc
+                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_voc")}</span>`
+                  : nothing
+              }
+              ${
+                cols.hasHrv
+                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_hrv")}</span>`
+                  : nothing
+              }
+              ${
+                cols.hasDehum
+                  ? html`<span class="cm-col-head is-center" role="columnheader">${this._t("col_dehum")}</span>`
+                  : nothing
+              }
+            </div>
           </div>
           <div class="cm-body" role="rowgroup">
             ${data.units.map((unit) => this._renderRow(unit, cols))}

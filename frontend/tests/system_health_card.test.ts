@@ -1348,4 +1348,69 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       resetCard.remove();
     }
   });
+
+  it("M13 & M15: uses phrasing <span> inside button.sh-unit-summary and keeps persistent live callout regions mounted", async () => {
+    const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
+    card.setConfig({ show_header: true });
+    document.body.appendChild(card);
+
+    let push!: (p: SystemHealthPayload) => void;
+    const healthyPayload = makePayload({
+      gateway: { ...makePayload().gateway!, last_job_error: null },
+      units: [makeUnit({ key: "slave_2", name: "Living", last_room_error: null })],
+    });
+    card.hass = {
+      language: "en",
+      callWS: vi.fn(async () => healthyPayload) as unknown as HomeAssistant["callWS"],
+      connection: {
+        subscribeMessage: vi.fn(async (cb: (p: SystemHealthPayload) => void) => {
+          push = cb;
+          cb(healthyPayload);
+          return () => {};
+        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
+      },
+    };
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".sh-unit-summary")).not.toBeNull();
+    });
+    await card.updateComplete;
+
+    // M13: Zero block <div> elements inside <button class="sh-unit-summary">.
+    const summaryBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".sh-unit-summary")!;
+    expect(summaryBtn.querySelectorAll("div")).toHaveLength(0);
+    expect(summaryBtn.querySelector("span.sh-unit-left")).not.toBeNull();
+    expect(summaryBtn.querySelector("span.sh-unit-text")).not.toBeNull();
+    expect(summaryBtn.querySelector("span.sh-unit-name-line")).not.toBeNull();
+    expect(summaryBtn.querySelector("span.sh-unit-right")).not.toBeNull();
+
+    // M15: Persistent live-region callout wrapper mounted with .is-empty when healthy, then populated on error.
+    const gwCalloutLive = card.shadowRoot?.querySelector(
+      '.sh-col-gateway .sh-callout-live[role="status"]',
+    );
+    expect(gwCalloutLive).not.toBeNull();
+    expect(gwCalloutLive?.classList.contains("is-empty")).toBe(true);
+    expect(card.shadowRoot?.querySelector(".sh-callout")).toBeNull();
+
+    summaryBtn.click();
+    await card.updateComplete;
+    const unitCalloutLive = card.shadowRoot?.querySelector(
+      '.sh-unit-details .sh-callout-live[role="status"]',
+    );
+    expect(unitCalloutLive?.classList.contains("is-empty")).toBe(true);
+
+    push(
+      makePayload({
+        gateway: { ...makePayload().gateway!, last_job_error: "Modbus timeout" },
+        units: [makeUnit({ key: "slave_2", name: "Living", last_room_error: "CRC error" })],
+      }),
+    );
+    await card.updateComplete;
+    expect(gwCalloutLive?.classList.contains("is-empty")).toBe(false);
+    expect(gwCalloutLive?.querySelector(".sh-callout")?.textContent).toContain("Modbus timeout");
+    expect(unitCalloutLive?.classList.contains("is-empty")).toBe(false);
+    expect(unitCalloutLive?.querySelector(".sh-callout")?.textContent).toContain("CRC error");
+
+    card.remove();
+  });
 });

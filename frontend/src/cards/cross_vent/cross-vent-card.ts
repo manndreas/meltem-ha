@@ -378,6 +378,45 @@ export class MeltemCrossVentilationCard extends LitElement {
     this._actionError = null;
   }
 
+  private _focusFirstAvailable(selectors: readonly string[], favoriteId?: string | null): void {
+    void this.updateComplete.then(() => {
+      if (!this.isConnected) return;
+      if (favoriteId) {
+        const pills = Array.from(
+          this.shadowRoot?.querySelectorAll<HTMLElement>(".mv-cv-fav-pill") ?? [],
+        );
+        const match = pills.find((el) => el.dataset.favoriteId === favoriteId);
+        const btn = match?.querySelector<HTMLButtonElement>(".mv-cv-fav-apply");
+        if (btn && !btn.disabled) {
+          btn.focus();
+          return;
+        }
+      }
+      for (const selector of selectors) {
+        const candidates = Array.from(
+          this.shadowRoot?.querySelectorAll<HTMLElement>(selector) ?? [],
+        );
+        const target = candidates.find(
+          (el) => !(el as HTMLButtonElement | HTMLInputElement).disabled,
+        );
+        if (target) {
+          target.focus();
+          return;
+        }
+      }
+    });
+  }
+
+  private _dismissActionError(): void {
+    this._actionError = null;
+    this._focusFirstAvailable([
+      ".mv-cv-start-btn",
+      ".mv-cv-resume-btn",
+      ".mv-cv-sensor-btn",
+      ".mv-cv-role-btn",
+    ]);
+  }
+
   private _openSaveFavorite(data: CrossVentilationPayload): void {
     const latest = loadLocalFavorites(data.entry_id);
     this._favorites = latest;
@@ -394,6 +433,7 @@ export class MeltemCrossVentilationCard extends LitElement {
   private _cancelSaveFavorite(): void {
     this._saveOpen = false;
     this._saveName = "";
+    this._focusFirstAvailable([".mv-cv-save-trigger", ".mv-cv-start-btn", ".mv-cv-resume-btn"]);
   }
 
   private _confirmSaveFavorite(data: CrossVentilationPayload): void {
@@ -412,6 +452,7 @@ export class MeltemCrossVentilationCard extends LitElement {
       if (latest.length >= MAX_LOCAL_FAVORITES) {
         this._saveOpen = false;
         this._saveName = "";
+        this._focusFirstAvailable([".mv-cv-fav-apply", ".mv-cv-start-btn"]);
       }
       return;
     }
@@ -429,11 +470,17 @@ export class MeltemCrossVentilationCard extends LitElement {
       host: this,
       kind: "info",
     });
+    if (created.next.length < MAX_LOCAL_FAVORITES) {
+      this._focusFirstAvailable([".mv-cv-save-trigger", ".mv-cv-start-btn"], null);
+    } else {
+      this._focusFirstAvailable([".mv-cv-fav-apply", ".mv-cv-start-btn"], created.favorite.id);
+    }
   }
 
   private _deleteFavorite(data: CrossVentilationPayload, favorite: CrossVentLocalFavorite): void {
     const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
     const latest = loadLocalFavorites(data.entry_id);
+    const deletedIdx = latest.findIndex((f) => f.id === favorite.id);
     const next = removeLocalFavorite(latest, favorite.id);
     if (!saveLocalFavorites(data.entry_id, next)) {
       showToast(labels.toast_favorite_storage_error, { host: this, kind: "error" });
@@ -447,6 +494,14 @@ export class MeltemCrossVentilationCard extends LitElement {
       host: this,
       kind: "info",
     });
+    const adjacentId =
+      next.length > 0
+        ? (next[Math.min(Math.max(0, deletedIdx), next.length - 1)]?.id ?? null)
+        : null;
+    this._focusFirstAvailable(
+      [".mv-cv-preset-btn", ".mv-cv-save-trigger", ".mv-cv-start-btn", ".mv-cv-resume-btn"],
+      adjacentId,
+    );
   }
 
   private _onSwapDirection(): void {
@@ -1329,32 +1384,34 @@ export class MeltemCrossVentilationCard extends LitElement {
                       `,
                     )}
                   </span>
-                  <ha-icon
-                    class="mv-cv-preview-arrow"
-                    icon="mdi:arrow-right"
-                    aria-hidden="true"
-                  ></ha-icon>
-                  <span class="mv-cv-flow-group" role="group" aria-label=${labels.role_extract}>
-                    ${plan.extractAssignments.map(
-                      (entry) => html`
-                        <span
-                          class="mv-chip mv-cv-flow-pill is-extract ${
-                            entry.exceedsMax ? "is-overloaded" : ""
-                          }"
-                        >
-                          <span aria-hidden="true">${entry.unit.name} ${entry.flow} ↓</span>
-                          <span class="mv-sr-only">
-                            ${pillSrText(
-                              entry.unit.name,
-                              labels.role_extract,
-                              entry.flow,
-                              entry.unit.max_airflow,
-                              entry.exceedsMax,
-                            )}
+                  <span class="mv-cv-extract-flow">
+                    <ha-icon
+                      class="mv-cv-preview-arrow"
+                      icon="mdi:arrow-right"
+                      aria-hidden="true"
+                    ></ha-icon>
+                    <span class="mv-cv-flow-group" role="group" aria-label=${labels.role_extract}>
+                      ${plan.extractAssignments.map(
+                        (entry) => html`
+                          <span
+                            class="mv-chip mv-cv-flow-pill is-extract ${
+                              entry.exceedsMax ? "is-overloaded" : ""
+                            }"
+                          >
+                            <span aria-hidden="true">${entry.unit.name} ${entry.flow} ↓</span>
+                            <span class="mv-sr-only">
+                              ${pillSrText(
+                                entry.unit.name,
+                                labels.role_extract,
+                                entry.flow,
+                                entry.unit.max_airflow,
+                                entry.exceedsMax,
+                              )}
+                            </span>
                           </span>
-                        </span>
-                      `,
-                    )}
+                        `,
+                      )}
+                    </span>
                   </span>
                 </div>
                 <div class="mv-cv-preview-footer">
@@ -1639,27 +1696,30 @@ export class MeltemCrossVentilationCard extends LitElement {
           ${this._renderSystemAlerts(data, writeSummary, labels)}
           ${this._renderActiveBanner(data, writeSummary, labels)}
 
-          ${
-            this._actionError
-              ? html`
-                  <div class="mv-error-box" role="alert">
-                    <span class="mv-error-msg">
-                      <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-                      <span>${this._actionError}</span>
-                    </span>
-                    <button
-                      type="button"
-                      class="mv-retry-btn"
-                      @click=${() => {
-                        this._actionError = null;
-                      }}
-                    >
-                      ${common.close}
-                    </button>
-                  </div>
-                `
-              : nothing
-          }
+          <div
+            class="mv-cv-live-region ${this._actionError ? "" : "is-empty"}"
+            role="alert"
+          >
+            ${
+              this._actionError
+                ? html`
+                    <div class="mv-error-box">
+                      <span class="mv-error-msg">
+                        <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
+                        <span>${this._actionError}</span>
+                      </span>
+                      <button
+                        type="button"
+                        class="mv-retry-btn"
+                        @click=${() => this._dismissActionError()}
+                      >
+                        ${common.close}
+                      </button>
+                    </div>
+                  `
+                : nothing
+            }
+          </div>
 
           ${this._renderSuggestions(data, suggestions, lang, labels, controlsBusy)}
           ${this._renderPresets(data, labels, controlsBusy)}

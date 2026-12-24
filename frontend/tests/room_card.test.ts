@@ -1847,4 +1847,87 @@ describe("<meltem-room-card> component interactions", () => {
 
     card.remove();
   });
+
+  it("M15, Minor #13 & Nit #5: mounts persistent .mv-alert-stack.is-empty on full/compact layouts and uses .mv-sr-only instead of role=text or aria-label on generic spans", async () => {
+    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
+    card.setConfig({ unit: "slave_2", layout: "compact", show_header: true });
+    document.body.appendChild(card);
+
+    let push!: (p: RoomOverviewPayload) => void;
+    const splitPayload = makeRoomPayload({
+      alerts: [],
+      airflow_linked: false,
+      supply_level: 55,
+      extract_level: 30,
+      supply_measured: 55,
+      extract_measured: 30,
+      write_status: null,
+      entities: { supply_level: "fan.living_supply", extract_level: "fan.living_extract" },
+    });
+    card.hass = {
+      language: "en",
+      callWS: vi.fn(async () => splitPayload) as unknown as HomeAssistant["callWS"],
+      connection: {
+        subscribeMessage: vi.fn(async (cb: (p: RoomOverviewPayload) => void) => {
+          push = cb;
+          cb(splitPayload);
+          return () => {};
+        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
+      },
+    };
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-split-readout")).not.toBeNull();
+    });
+    await card.updateComplete;
+
+    // M15: Persistent live-region alert stack mounted with .is-empty when alerts=[].
+    const alertStack = card.shadowRoot?.querySelector('.mv-alert-stack[role="status"]');
+    expect(alertStack).not.toBeNull();
+    expect(alertStack?.classList.contains("is-empty")).toBe(true);
+
+    // Nit #5: No non-standard role="text" on .mv-split-readout; uses .mv-sr-only instead.
+    const splitEl = card.shadowRoot!.querySelector(".mv-split-readout")!;
+    expect(splitEl.hasAttribute("role")).toBe(false);
+    expect(splitEl.hasAttribute("aria-label")).toBe(false);
+    expect(splitEl.querySelector(".mv-sr-only")?.textContent).toContain("55");
+
+    // Minor #13: Non-button balance chip span omits invalid aria-label and exposes .mv-sr-only full text.
+    const staticBalance = card.shadowRoot?.querySelector("span.mv-balance-chip");
+    expect(staticBalance).not.toBeNull();
+    expect(staticBalance?.hasAttribute("aria-label")).toBe(false);
+    expect(staticBalance?.querySelector(".mv-sr-only")?.textContent).toContain("+25");
+
+    // Unknown hero value & write badge span omit invalid aria-label and expose .mv-sr-only text.
+    push(
+      makeRoomPayload({
+        alerts: [],
+        airflow_linked: true,
+        supply_level: null,
+        extract_level: null,
+        supply_measured: null,
+        extract_measured: null,
+        level_source: null,
+        write_status: "pending",
+        entities: { supply_level: "fan.living_supply" },
+      }),
+    );
+    await card.updateComplete;
+    const heroVal = card.shadowRoot?.querySelector(".mv-hero-value");
+    expect(heroVal?.hasAttribute("aria-label")).toBe(false);
+    expect(heroVal?.querySelector(".mv-sr-only")?.textContent).toBe("Unknown");
+    const writeChip = card.shadowRoot?.querySelector(".mv-hero-write-chip");
+    expect(writeChip?.hasAttribute("aria-label")).toBe(false);
+
+    // Static tile KPI span omits invalid aria-label and exposes metric label via .mv-sr-only.
+    card.setConfig({ unit: "slave_2", layout: "tile", kpi_mode: "overview" });
+    await card.updateComplete;
+    const staticKpi = card.shadowRoot?.querySelector("span.mv-tile-kpi-item");
+    expect(staticKpi).not.toBeNull();
+    expect(staticKpi?.hasAttribute("aria-label")).toBe(false);
+    expect(staticKpi?.querySelector(".mv-sr-only")?.textContent).toContain("Room:");
+    expect(staticKpi?.querySelector(".mv-kpi-chip-val")?.textContent).toContain("21.5");
+
+    card.remove();
+  });
 });

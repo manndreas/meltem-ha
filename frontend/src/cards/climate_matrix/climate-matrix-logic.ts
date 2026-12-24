@@ -83,15 +83,27 @@ export function detectMatrixColumns(units: readonly ClimateMatrixUnitPayload[]):
   return { hasTemp, hasHumidity, hasCo2, hasVoc, hasHrv, hasDehum };
 }
 
+/** Count active columns (Room + Airflow + enabled capability columns). */
+export function countMatrixColumns(cols: MatrixColumns): number {
+  let count = 2;
+  if (cols.hasTemp) count += 1;
+  if (cols.hasHumidity) count += 1;
+  if (cols.hasCo2) count += 1;
+  if (cols.hasVoc) count += 1;
+  if (cols.hasHrv) count += 1;
+  if (cols.hasDehum) count += 1;
+  return count;
+}
+
 /** Build the desktop CSS grid column template matching active capability columns. */
 export function buildMatrixGridTemplate(cols: MatrixColumns): string {
-  const tracks = ["minmax(138px, 1.5fr)", "minmax(76px, 0.85fr)"];
-  if (cols.hasTemp) tracks.push("minmax(62px, 0.72fr)");
-  if (cols.hasHumidity) tracks.push("minmax(54px, 0.64fr)");
-  if (cols.hasCo2) tracks.push("minmax(78px, 0.86fr)");
-  if (cols.hasVoc) tracks.push("minmax(74px, 0.82fr)");
-  if (cols.hasHrv) tracks.push("minmax(62px, 0.72fr)");
-  if (cols.hasDehum) tracks.push("minmax(44px, 0.48fr)");
+  const tracks = ["minmax(124px, 1.5fr)", "minmax(68px, 0.85fr)"];
+  if (cols.hasTemp) tracks.push("minmax(56px, 0.72fr)");
+  if (cols.hasHumidity) tracks.push("minmax(52px, 0.64fr)");
+  if (cols.hasCo2) tracks.push("minmax(76px, 0.86fr)");
+  if (cols.hasVoc) tracks.push("minmax(72px, 0.82fr)");
+  if (cols.hasHrv) tracks.push("minmax(56px, 0.72fr)");
+  if (cols.hasDehum) tracks.push("minmax(40px, 0.48fr)");
   return tracks.join(" ");
 }
 

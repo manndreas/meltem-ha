@@ -235,6 +235,32 @@ export class MeltemHouseControlCard extends LitElement {
     });
   }
 
+  private _focusFirstAvailable(selectors: readonly string[]): void {
+    void this.updateComplete.then(() => {
+      if (!this.isConnected) return;
+      for (const selector of selectors) {
+        const candidates = Array.from(
+          this.shadowRoot?.querySelectorAll<HTMLElement>(selector) ?? [],
+        );
+        const target = candidates.find((el) => !(el as HTMLButtonElement).disabled);
+        if (target) {
+          target.focus();
+          return;
+        }
+      }
+    });
+  }
+
+  private _dismissActionError(): void {
+    this._actionError = null;
+    this._focusFirstAvailable([
+      ".mv-house-presets-seg .mv-seg-btn",
+      ".mv-preset-btn",
+      ".mv-house-cv-link",
+      ".mv-card-header button",
+    ]);
+  }
+
   private _onActionsKeyDown = (ev: KeyboardEvent): void => {
     if (ev.key !== "Escape") return;
     if (this._confirmAllOff) {
@@ -717,15 +743,18 @@ export class MeltemHouseControlCard extends LitElement {
     alerts: readonly AlertItemPayload[],
     house: HouseLabels,
     common: CommonLabels,
-  ): TemplateResult | typeof nothing {
-    if (!alerts.length) return nothing;
+  ): TemplateResult {
     const allowRoomNav = this._config.room_navigation_enabled === true;
-    const sorted = sortHouseAlerts(alerts);
+    const sorted = alerts.length > 0 ? sortHouseAlerts(alerts) : [];
     const visible = this._alertsExpanded ? sorted : sorted.slice(0, _COLLAPSED_ALERT_LIMIT);
     const hiddenCount = sorted.length - visible.length;
 
     return html`
-      <div class="mv-alert-stack" role="status" aria-live="polite">
+      <div
+        class="mv-alert-stack ${sorted.length === 0 ? "is-empty" : ""}"
+        role="status"
+        aria-live="polite"
+      >
         ${visible.map((alert) => {
           const icon =
             alert.severity === "error"
@@ -1570,27 +1599,30 @@ export class MeltemHouseControlCard extends LitElement {
               ${this._renderActions(data, house, controlsDisabled)}
             </div>
 
-            ${
-              this._actionError
-                ? html`
-                    <div class="mv-error-box" role="alert">
-                      <span class="mv-error-msg">
-                        <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-                        <span>${this._actionError}</span>
-                      </span>
-                      <button
-                        type="button"
-                        class="mv-retry-btn"
-                        @click=${() => {
-                          this._actionError = null;
-                        }}
-                      >
-                        ${common.close}
-                      </button>
-                    </div>
-                  `
-                : nothing
-            }
+            <div
+              class="mv-house-error-live ${this._actionError ? "" : "is-empty"}"
+              role="alert"
+            >
+              ${
+                this._actionError
+                  ? html`
+                      <div class="mv-error-box">
+                        <span class="mv-error-msg">
+                          <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
+                          <span>${this._actionError}</span>
+                        </span>
+                        <button
+                          type="button"
+                          class="mv-retry-btn"
+                          @click=${() => this._dismissActionError()}
+                        >
+                          ${common.close}
+                        </button>
+                      </div>
+                    `
+                  : nothing
+              }
+            </div>
 
             ${this._renderActionDrawers(
               data,

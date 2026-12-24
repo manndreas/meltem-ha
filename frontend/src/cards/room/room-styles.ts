@@ -42,7 +42,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-room-profile {
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -158,16 +158,16 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-supply-arrow,
   .mv-extract-arrow {
-    font-size: 0.82em;
+    font-size: max(12px, 0.82em);
     line-height: 1;
   }
 
   .mv-supply-arrow {
-    color: var(--mv-supply-color);
+    color: var(--mv-supply-accent);
   }
 
   .mv-extract-arrow {
-    color: color-mix(in srgb, var(--mv-extract-color) 75%, var(--primary-text-color));
+    color: var(--mv-extract-accent);
   }
 
   .mv-hero-sep {
@@ -182,6 +182,7 @@ export const ROOM_CARD_STYLES = css`
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
+    margin-inline-start: auto;
   }
 
   .mv-link-toggle {
@@ -279,11 +280,11 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-split-slider-label.is-supply ha-icon {
-    color: var(--mv-supply-color);
+    color: var(--mv-supply-accent);
   }
 
   .mv-split-slider-label.is-extract ha-icon {
-    color: color-mix(in srgb, var(--mv-extract-color) 84%, var(--primary-text-color));
+    color: var(--mv-extract-accent);
   }
 
   .mv-split-slider-val {
@@ -465,7 +466,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-metric-item.is-ok ha-icon {
-    color: var(--mv-recovery-color);
+    color: var(--mv-recovery-accent);
   }
 
   .mv-metric-item.is-warn {
@@ -699,7 +700,7 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-tile-mode-chip {
     min-height: 20px;
-    padding: 2px 7px 1px;
+    padding-inline: 7px;
     min-width: 0;
     white-space: nowrap;
     --mdc-icon-size: 13px;
@@ -915,7 +916,15 @@ export const ROOM_CARD_STYLES = css`
 
   @container (max-width: 420px) {
     .mv-hero-readout.is-split .mv-hero-write-label {
-      display: none;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
     }
 
     .mv-hero-readout.is-split .mv-hero-write-chip {
