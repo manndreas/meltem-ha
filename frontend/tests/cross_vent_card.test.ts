@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MeltemCrossVentilationCard } from "../src/cards/cross_vent/cross-vent-card.ts";
 import {
-  allCrossVentUnitsSensorCapable,
   buildDefaultFavoriteName,
   type CrossVentCardConfig,
   type CrossVentLocalFavorite,
@@ -18,8 +17,6 @@ import {
   createLocalFavorite,
   distributeAirflow,
   draftFromActiveCrossVent,
-  hasCrossVentSensorUnits,
-  hasOnlineCrossVentSensorUnits,
   loadLocalFavorites,
   localFavoritesStorageKey,
   MAX_FAVORITE_NAME_LENGTH,
@@ -1208,9 +1205,6 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
       ],
     });
-    expect(hasCrossVentSensorUnits(plainPayload)).toBe(false);
-    expect(allCrossVentUnitsSensorCapable(plainPayload)).toBe(false);
-    expect(hasOnlineCrossVentSensorUnits(plainPayload)).toBe(false);
 
     const mixedActivePayload = makePayload({
       active_cross_ventilation: {
@@ -1248,9 +1242,6 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         }),
       ],
     });
-    expect(hasCrossVentSensorUnits(mixedActivePayload)).toBe(true);
-    expect(allCrossVentUnitsSensorCapable(mixedActivePayload)).toBe(false);
-    expect(hasOnlineCrossVentSensorUnits(mixedActivePayload)).toBe(true);
 
     const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
     card.setConfig({ show_header: true });
@@ -1328,7 +1319,6 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         }),
       ],
     });
-    expect(allCrossVentUnitsSensorCapable(pureSensorActive)).toBe(true);
     push(pureSensorActive);
     await card.updateComplete;
     expect(getSensorBtn().classList.contains("mv-btn-primary")).toBe(true);

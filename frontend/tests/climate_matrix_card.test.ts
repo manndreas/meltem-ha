@@ -6,13 +6,12 @@ import {
   countMatrixColumns,
   detectMatrixColumns,
   formatMatrixAirflow,
-  formatMatrixDehumTooltip,
-  matrixCo2Tone,
   matrixHumidityTone,
   matrixModeBadge,
   matrixVocTone,
   summarizeMatrix,
 } from "../src/cards/climate_matrix/climate-matrix-logic.ts";
+import { co2ChipTone, formatDehumTooltip } from "../src/cards/shared.ts";
 import { CLIMATE_MATRIX_CARD_I18N } from "../src/generated/i18n/climate_matrix.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import type { ClimateMatrixPayload, ClimateMatrixUnitPayload } from "../src/generated/ws_types.ts";
@@ -147,10 +146,10 @@ describe("climate matrix pure logic", () => {
     expect(buildMatrixGridTemplate(plainCols).split("minmax(").length - 1).toBe(2);
     expect(countMatrixColumns(plainCols)).toBe(2);
 
-    expect(matrixCo2Tone(null)).toBe("neutral");
-    expect(matrixCo2Tone(650)).toBe("ok");
-    expect(matrixCo2Tone(950)).toBe("warn");
-    expect(matrixCo2Tone(1250)).toBe("error");
+    expect(co2ChipTone(null)).toBe("neutral");
+    expect(co2ChipTone(650)).toBe("ok");
+    expect(co2ChipTone(950)).toBe("warn");
+    expect(co2ChipTone(1250)).toBe("error");
 
     expect(matrixVocTone(null)).toBe("neutral");
     expect(matrixVocTone(300)).toBe("ok");
@@ -225,18 +224,16 @@ describe("climate matrix pure logic", () => {
     expect(summarizeMatrix(sampleMatrix().units).tone).toBe("amber");
     expect(summarizeMatrix([sampleUnit({ available: false })]).tone).toBe("red");
 
-    expect(formatMatrixDehumTooltip(sampleUnit(), en, "en")).toContain("7.4 g/m³");
+    const u = sampleUnit();
     expect(
-      formatMatrixDehumTooltip(
-        sampleUnit({
-          dehumidification_possible: false,
-          absolute_humidity_supply_air: null,
-          absolute_humidity_extract_air: null,
-        }),
-        en,
+      formatDehumTooltip(
+        u.dehumidification_possible,
+        u.absolute_humidity_supply_air,
+        u.absolute_humidity_extract_air,
         "en",
       ),
-    ).toContain("—");
+    ).toContain("7.4 g/m³");
+    expect(formatDehumTooltip(false, null, null, "en")).toContain("—");
   });
 });
 

@@ -13,6 +13,7 @@
 import { html, LitElement, nothing, svg, type TemplateResult } from "lit";
 
 import "../../components/tooltip.ts";
+import { CardWidthController } from "../../controllers/card_width.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../../generated/i18n/hrv.ts";
@@ -34,16 +35,20 @@ import {
 } from "../../styles/tokens.ts";
 import type { HomeAssistant } from "../../types.ts";
 import {
-  renderCardSkeleton,
-  renderEmptyState,
-  renderErrorBox,
+  renderAlertRow,
+  renderCardChromeState,
+  renderCardHeader,
+  renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
+  buildEntityWatchKey,
   CLIMATE_CHART_SELECT_UNIT_EVENT,
   dispatchMoreInfo,
+  formatDehumTooltip,
   navigateToLovelacePath,
+  normalizeTargetRef,
   resolveCardLabels,
   resolveCardLang,
 } from "../shared.ts";
@@ -65,6 +70,7 @@ import {
 } from "./hrv-logic.ts";
 import { HRV_CARD_STYLES } from "./hrv-styles.ts";
 
+const _META = cardMeta("meltem-heat-recovery-card");
 let _hrvSvgSeq = 0;
 
 interface SvgLine {
@@ -151,17 +157,6 @@ const _SVG_GEOMETRY: Readonly<Record<"wide" | "narrow", ExchangerGeometry>> = {
   },
 };
 
-function _normalizeRef(raw: unknown): string | undefined {
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    return trimmed || undefined;
-  }
-  if (typeof raw === "number" && Number.isFinite(raw)) {
-    return String(raw);
-  }
-  return undefined;
-}
-
 export class MeltemHeatRecoveryCard extends LitElement {
   static override styles = [
     MV_TOKENS,
@@ -186,8 +181,6 @@ export class MeltemHeatRecoveryCard extends LitElement {
 
   private readonly _svgUid: number;
   private readonly _widget: WidgetDataController<RoomOverviewPayload>;
-  private _resizeObserver: ResizeObserver | null = null;
-  private _observedCard: Element | null = null;
   private _intersectionObserver: IntersectionObserver | null = null;
 
   constructor() {
@@ -202,16 +195,13 @@ export class MeltemHeatRecoveryCard extends LitElement {
       getParams: () => this._wsParams(),
       getWatchKey: () => this._watchKey(),
     });
+    new CardWidthController(this, (width) => {
+      this._isNarrow = width <= 420;
+    });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
-    // Estimate ha-card content-box width (minus default 16px inline padding per side)
-    // before the first render so narrow mobile viewports avoid a one-frame wide-SVG flash.
-    const hostW = this.clientWidth;
-    if (Number.isFinite(hostW) && hostW > 0) {
-      this._isNarrow = Math.max(0, hostW - 32) <= 420;
-    }
     if (typeof IntersectionObserver !== "undefined" && !this._intersectionObserver) {
       this._intersectionObserver = new IntersectionObserver((entries) => {
         const entry = entries[entries.length - 1];
@@ -221,57 +211,21 @@ export class MeltemHeatRecoveryCard extends LitElement {
       });
       this._intersectionObserver.observe(this);
     }
-    this._syncCardObserver();
-  }
-
-  override updated(): void {
-    this._syncCardObserver();
   }
 
   override disconnectedCallback(): void {
-    this._resizeObserver?.disconnect();
-    this._resizeObserver = null;
-    this._observedCard = null;
     this._intersectionObserver?.disconnect();
     this._intersectionObserver = null;
     this._isOffscreen = false;
     super.disconnectedCallback();
   }
 
-  /**
-   * Observe `<ha-card>`'s content-box width so `_isNarrow` matches
-   * `@container (max-width: 420px)` on `ha-card` pixel-for-pixel across all
-   * card widths (including 421–454 px).
-   */
-  private _syncCardObserver(): void {
-    const card = this.renderRoot.querySelector("ha-card");
-    if (!card || card === this._observedCard) return;
-
-    if (typeof ResizeObserver === "undefined") {
-      this._observedCard = card;
-      return;
-    }
-
-    if (!this._resizeObserver) {
-      this._resizeObserver = new ResizeObserver((entries) => {
-        const width = entries[entries.length - 1]?.contentRect.width ?? 0;
-        if (width > 0) {
-          this._isNarrow = width <= 420;
-        }
-      });
-    } else if (this._observedCard) {
-      this._resizeObserver.unobserve(this._observedCard);
-    }
-    this._resizeObserver.observe(card);
-    this._observedCard = card;
-  }
-
   static getStubConfig(): Record<string, unknown> {
-    return cardMeta("meltem-heat-recovery-card").stubConfig();
+    return _META.stubConfig();
   }
 
   static getConfigForm(): Record<string, unknown> {
-    return cardMeta("meltem-heat-recovery-card").configForm?.() ?? {};
+    return _META.configForm?.() ?? {};
   }
 
   setConfig(config: HrvCardConfig | null | undefined): void {
@@ -280,8 +234,8 @@ export class MeltemHeatRecoveryCard extends LitElement {
     const prevEntity = this._config.entity ?? "";
     const normalized: HrvCardConfig = {
       type: typeof raw.type === "string" ? raw.type : undefined,
-      unit: _normalizeRef(raw.unit),
-      entity: _normalizeRef(raw.entity),
+      unit: normalizeTargetRef(raw.unit),
+      entity: normalizeTargetRef(raw.entity),
       language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
       show_header: typeof raw.show_header === "boolean" ? raw.show_header : undefined,
       show_unit_badge: typeof raw.show_unit_badge === "boolean" ? raw.show_unit_badge : undefined,
@@ -305,11 +259,11 @@ export class MeltemHeatRecoveryCard extends LitElement {
   }
 
   getCardSize(): number {
-    return resolveCardSize(cardMeta("meltem-heat-recovery-card"));
+    return resolveCardSize(_META);
   }
 
   getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(cardMeta("meltem-heat-recovery-card"));
+    return resolveGridOptions(_META);
   }
 
   private _wsParams(): Record<string, unknown> {
@@ -326,10 +280,9 @@ export class MeltemHeatRecoveryCard extends LitElement {
   }
 
   private _watchKey(): string {
-    const states = this._widget.hass?.states;
     const data = this._widget.data;
-    if (!states || !data?.found) return "";
-    const keys = [
+    if (!data?.found) return "";
+    return buildEntityWatchKey(this._widget.hass?.states, [
       data.entities.connectivity,
       data.entities.outdoor_air_temperature,
       data.entities.supply_air_temperature,
@@ -350,16 +303,11 @@ export class MeltemHeatRecoveryCard extends LitElement {
       data.entities.heat_recovery_energy,
       data.entities.heat_loss_power,
       data.entities.heat_loss_energy,
-    ].filter((id): id is string => Boolean(id));
-    return keys
-      .map((id) => `${id}:${states[id]?.state ?? ""}:${states[id]?.last_updated ?? ""}`)
-      .join("|");
+    ]);
   }
 
   private _lang(): string {
-    if (this._config.language) return this._config.language;
-    const hassLang = this._widget.hass?.locale?.language || this._widget.hass?.language;
-    return hassLang || this._widget.data?.language || "en";
+    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private _focusClimateChart(unitKey: string): void {
@@ -529,9 +477,12 @@ export class MeltemHeatRecoveryCard extends LitElement {
       Number.isFinite(data.absolute_humidity_supply_air) &&
       typeof data.absolute_humidity_extract_air === "number" &&
       Number.isFinite(data.absolute_humidity_extract_air)
-        ? (dehumStatus ? common.dehumidify_tooltip_yes : common.dehumidify_tooltip_no)
-            .replaceAll("{supply}", formatDecimal(data.absolute_humidity_supply_air, 1, lang))
-            .replaceAll("{extract}", formatDecimal(data.absolute_humidity_extract_air, 1, lang))
+        ? formatDehumTooltip(
+            dehumStatus,
+            data.absolute_humidity_supply_air,
+            data.absolute_humidity_extract_air,
+            lang,
+          )
         : "";
     const dehumStatusText =
       dehumStatus === true
@@ -768,38 +719,28 @@ export class MeltemHeatRecoveryCard extends LitElement {
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const labels = resolveCardLabels(HRV_CARD_I18N, lang);
 
-    if (this._widget.error && !this._widget.data) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderErrorBox(this._widget.error, common.retry, this._widget.retry)}
-        </ha-card>
-      `;
-    }
-
-    const data = this._widget.data;
-    if (!data) {
-      return html`
-        <ha-card class="is-chrome-state" aria-busy="true" aria-label=${common.loading}>
-          ${renderCardSkeleton([20, 120, 42], common.loading)}
-        </ha-card>
-      `;
-    }
-
-    if (!data.found) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderEmptyState(common.unit_not_found, "mdi:swap-horizontal-circle-outline")}
-        </ha-card>
-      `;
-    }
-
-    if (!data.supports_hrv) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderEmptyState(labels.unsupported, "mdi:information-outline")}
-        </ha-card>
-      `;
-    }
+    const rawData = this._widget.data;
+    const chrome = renderCardChromeState({
+      loading: !rawData,
+      hasData: Boolean(rawData?.found && rawData.supports_hrv),
+      error: this._widget.error,
+      lang,
+      skeletonHeights: [20, 120, 42],
+      onRetry: this._widget.retry,
+      errorFirst: true,
+      emptyMessage:
+        rawData && !rawData.found
+          ? common.unit_not_found
+          : rawData && !rawData.supports_hrv
+            ? labels.unsupported
+            : undefined,
+      emptyIcon:
+        rawData && !rawData.found
+          ? "mdi:swap-horizontal-circle-outline"
+          : "mdi:information-outline",
+    });
+    if (chrome) return chrome;
+    const data = rawData as RoomOverviewPayload;
 
     const showHeader = this._config.show_header !== false;
     const showUnitBadge = this._config.show_unit_badge !== false;
@@ -842,39 +783,39 @@ export class MeltemHeatRecoveryCard extends LitElement {
       this._config.room_navigation_enabled === true && Boolean(data.navigation_path);
     const showChartSync = this._config.chart_sync_enabled === true && Boolean(data.unit_key);
 
+    const unitBadge =
+      showUnitBadge && data.name
+        ? renderEntityChip(this, {
+            compact: true,
+            extraClass: "mv-hrv-unit-pill",
+            label: html`<span class="mv-chip-truncate">${data.name}</span>`,
+            ariaLabel: canNavigateRoom
+              ? common.open_room.replaceAll("{unit}", data.name)
+              : undefined,
+            onClick: canNavigateRoom
+              ? () => navigateToLovelacePath(data.navigation_path)
+              : undefined,
+            trailing: canNavigateRoom
+              ? html`
+                  <ha-icon
+                    class="mv-drill-icon"
+                    icon="mdi:chevron-right"
+                    aria-hidden="true"
+                  ></ha-icon>
+                `
+              : nothing,
+          })
+        : nothing;
+
     return html`
       <ha-card class="tone-${tone}">
         ${
           showHeader
-            ? html`
-                <div class="mv-card-header">
-                  <span class="mv-card-title">
-                    <ha-icon icon="mdi:swap-horizontal-circle-outline" aria-hidden="true"></ha-icon>
-                    <span>${common.heat_recovery}</span>
-                    ${
-                      showUnitBadge && data.name
-                        ? canNavigateRoom
-                          ? html`
-                              <button
-                                type="button"
-                                class="mv-chip is-compact mv-hrv-unit-pill"
-                                aria-label=${common.open_room.replaceAll("{unit}", data.name)}
-                                @click=${() => navigateToLovelacePath(data.navigation_path)}
-                              >
-                                <span class="mv-chip-truncate">${data.name}</span>
-                                <ha-icon
-                                  class="mv-drill-icon"
-                                  icon="mdi:chevron-right"
-                                  aria-hidden="true"
-                                ></ha-icon>
-                              </button>
-                            `
-                          : html`<span class="mv-chip is-compact mv-hrv-unit-pill"
-                              ><span class="mv-chip-truncate">${data.name}</span></span
-                            >`
-                        : nothing
-                    }
-                  </span>
+            ? renderCardHeader({
+                icon: "mdi:swap-horizontal-circle-outline",
+                title: common.heat_recovery,
+                titleSuffix: unitBadge,
+                trailing: html`
                   <span class="mv-hrv-header-actions">
                     ${
                       showChartSync && data.unit_key
@@ -891,15 +832,14 @@ export class MeltemHeatRecoveryCard extends LitElement {
                           `
                         : nothing
                     }
-                    <span
-                      class="mv-chip ${flowBadge.tone === "neutral" ? "" : `is-${flowBadge.tone}`}"
-                    >
-                      <ha-icon icon=${flowBadge.icon} aria-hidden="true"></ha-icon>
-                      <span>${flowBadge.label}</span>
-                    </span>
+                    ${renderEntityChip(this, {
+                      icon: flowBadge.icon,
+                      label: flowBadge.label,
+                      tone: flowBadge.tone,
+                    })}
                   </span>
-                </div>
-              `
+                `,
+              })
             : nothing
         }
 
@@ -913,35 +853,21 @@ export class MeltemHeatRecoveryCard extends LitElement {
           >
             ${
               showOfflineAlert
-                ? html`
-                    <div class="mv-alert-row sev-error">
-                      <ha-icon
-                        class="mv-alert-row-icon"
-                        icon="mdi:lan-disconnect"
-                        aria-hidden="true"
-                      ></ha-icon>
-                      <div class="mv-alert-row-text">
-                        <span class="mv-alert-row-title">${common.unavailable}</span>
-                        <span class="mv-alert-row-detail">${labels.status_unavailable}</span>
-                      </div>
-                    </div>
-                  `
+                ? renderAlertRow({
+                    severity: "error",
+                    icon: "mdi:lan-disconnect",
+                    title: common.unavailable,
+                    detail: labels.status_unavailable,
+                  })
                 : nothing
             }
             ${
               showFrostAlert
-                ? html`
-                    <div class="mv-alert-row sev-warning">
-                      <ha-icon
-                        class="mv-alert-row-icon"
-                        icon="mdi:snowflake-alert"
-                        aria-hidden="true"
-                      ></ha-icon>
-                      <div class="mv-alert-row-text">
-                        <span class="mv-alert-row-title">${labels.frost_active}</span>
-                      </div>
-                    </div>
-                  `
+                ? renderAlertRow({
+                    severity: "warning",
+                    icon: "mdi:snowflake-alert",
+                    title: labels.frost_active,
+                  })
                 : nothing
             }
           </div>

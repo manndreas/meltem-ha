@@ -8,6 +8,7 @@ import { extractHaErrorMessage } from "../../errors.ts";
 import type { ClimateChartCardI18nKey } from "../../generated/i18n/climate_chart.ts";
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
+  convertTemperature,
   formatAirflow,
   formatDateTime,
   formatDecimal,
@@ -138,7 +139,7 @@ export const METRIC_ICONS: Readonly<Record<MeltemChartMetric, string>> = {
   thermal: "mdi:fire",
 };
 
-export const MULTI_ROOM_PALETTE: ReadonlyArray<{ color: string; dash?: string }> = [
+const _MULTI_ROOM_PALETTE: ReadonlyArray<{ color: string; dash?: string }> = [
   { color: "var(--mc-room-0, #0288d1)" },
   { color: "var(--mc-room-1, #f57c00)" },
   { color: "var(--mc-room-2, #10b981)" },
@@ -149,7 +150,7 @@ export const MULTI_ROOM_PALETTE: ReadonlyArray<{ color: string; dash?: string }>
   { color: "var(--mc-room-7, #607d8b)", dash: "2 3" },
 ];
 
-export const ABS_HUMIDITY_SERIES_DEFS: readonly ChartSeriesDescriptor[] = [
+const _ABS_HUMIDITY_SERIES_DEFS: readonly ChartSeriesDescriptor[] = [
   {
     key: "absolute_humidity_extract_air",
     labelKey: "series_abs_humidity_room",
@@ -163,9 +164,7 @@ export const ABS_HUMIDITY_SERIES_DEFS: readonly ChartSeriesDescriptor[] = [
   },
 ];
 
-export const METRIC_SERIES_DEFS: Readonly<
-  Record<MeltemChartMetric, readonly ChartSeriesDescriptor[]>
-> = {
+const _METRIC_SERIES_DEFS: Readonly<Record<MeltemChartMetric, readonly ChartSeriesDescriptor[]>> = {
   airflow: [
     {
       key: "supply_air_flow",
@@ -318,6 +317,19 @@ export function parseFiniteState(raw: unknown): number | null {
   return null;
 }
 
+function _sortAndDedupeByTime<T extends { t: number }>(records: T[]): T[] {
+  records.sort((a, b) => a.t - b.t);
+  const deduped: T[] = [];
+  for (const rec of records) {
+    if (deduped.length > 0 && deduped[deduped.length - 1].t === rec.t) {
+      deduped[deduped.length - 1] = rec;
+    } else {
+      deduped.push(rec);
+    }
+  }
+  return deduped;
+}
+
 /**
  * Parse HA `history/history_during_period` response for `entityId`.
  * Supports compressed (`s`/`lu`/`lc`) and uncompressed (`state`/`last_updated`/`last_changed`) payloads.
@@ -345,15 +357,7 @@ export function parseHistorySeries(
     records.push({ t: ts, v: val });
   }
 
-  records.sort((a, b) => a.t - b.t);
-  let dedupedRecords: Array<{ t: number; v: number | null }> = [];
-  for (const rec of records) {
-    if (dedupedRecords.length > 0 && dedupedRecords[dedupedRecords.length - 1].t === rec.t) {
-      dedupedRecords[dedupedRecords.length - 1] = rec;
-    } else {
-      dedupedRecords.push(rec);
-    }
-  }
+  let dedupedRecords = _sortAndDedupeByTime(records);
 
   // Project HA's `include_start_time_state` boundary record (`t <= windowStartMs`) onto
   // `windowStartMs` so curves reach the left plot edge without exposing pre-window hover timestamps.
@@ -438,15 +442,7 @@ export function parseStatisticsSeries(
     }
     records.push({ t: ts, pt });
   }
-  records.sort((a, b) => a.t - b.t);
-  const dedupedRecords: Array<{ t: number; pt: ChartPoint | null }> = [];
-  for (const rec of records) {
-    if (dedupedRecords.length > 0 && dedupedRecords[dedupedRecords.length - 1].t === rec.t) {
-      dedupedRecords[dedupedRecords.length - 1] = rec;
-    } else {
-      dedupedRecords.push(rec);
-    }
-  }
+  const dedupedRecords = _sortAndDedupeByTime(records);
 
   const points: ChartPoint[] = [];
   let sawGap = false;
@@ -633,8 +629,8 @@ export function seriesForMetric(
       if (!entityKey) continue;
       const eid = unit.entities[entityKey];
       if (!eid) continue;
-      const pal = MULTI_ROOM_PALETTE[idx % MULTI_ROOM_PALETTE.length];
-      const dash = idx >= MULTI_ROOM_PALETTE.length ? (pal.dash ? "2 2 6 2" : "5 3") : pal.dash;
+      const pal = _MULTI_ROOM_PALETTE[idx % _MULTI_ROOM_PALETTE.length];
+      const dash = idx >= _MULTI_ROOM_PALETTE.length ? (pal.dash ? "2 2 6 2" : "5 3") : pal.dash;
       out.push({
         key: `room_${unit.key}`,
         labelText: unit.name,
@@ -650,9 +646,9 @@ export function seriesForMetric(
   }
   if (!meta.entities) return [];
   if (useAbs) {
-    return ABS_HUMIDITY_SERIES_DEFS.filter((s) => Boolean(meta.entities[s.key]));
+    return _ABS_HUMIDITY_SERIES_DEFS.filter((s) => Boolean(meta.entities[s.key]));
   }
-  return METRIC_SERIES_DEFS[metric].filter((s) => Boolean(meta.entities[s.key]));
+  return _METRIC_SERIES_DEFS[metric].filter((s) => Boolean(meta.entities[s.key]));
 }
 
 /** Return all metric tabs that have at least one enabled entity in `meta`. */
@@ -711,9 +707,7 @@ export function convertNativeToDisplayUnit(
   if (!Number.isFinite(nativeValue)) return nativeValue;
   const unit = displayUnit.trim();
   if (metric === "temp") {
-    if (unit === "°F" || unit === "F") return (nativeValue * 9) / 5 + 32;
-    if (unit === "K") return nativeValue + 273.15;
-    return nativeValue;
+    return convertTemperature(nativeValue, unit);
   }
   if (metric === "airflow") {
     if (unit === "ft³/min" || unit === "CFM" || unit === "cfm") {
@@ -755,15 +749,14 @@ export function statisticsUnitsForMetric(
   return undefined;
 }
 
-/** Resolve live reading for one series descriptor (single-room or multi-room compare). */
-export function resolveSeriesLiveValue(
-  descriptor: ChartSeriesDescriptor,
+function _resolveEntityLive(
+  eid: string | undefined,
   states: Record<string, HassEntityState | undefined> | undefined,
-  meta: ClimateHistoryMetaPayload | null,
-  metric: MeltemChartMetric,
-  displayUnit?: string,
+  fallback: number | null | undefined,
+  metric: MeltemChartMetric | null,
+  displayUnit: string | undefined,
+  unavailableFallback: boolean,
 ): LiveValueResult {
-  const eid = seriesEntityId(descriptor, meta);
   if (eid && states && eid in states) {
     const rawState = states[eid]?.state;
     const normalized = typeof rawState === "string" ? rawState.trim().toLowerCase() : "";
@@ -775,19 +768,36 @@ export function resolveSeriesLiveValue(
       return { value: parsed, unavailable: false };
     }
   }
-  const fallback =
-    descriptor.liveFallback !== undefined ? descriptor.liveFallback : meta?.live?.[descriptor.key];
   if (typeof fallback === "number" && Number.isFinite(fallback)) {
-    const converted = displayUnit
-      ? convertNativeToDisplayUnit(metric, fallback, displayUnit)
-      : fallback;
+    const converted =
+      metric && displayUnit ? convertNativeToDisplayUnit(metric, fallback, displayUnit) : fallback;
     return { value: converted, unavailable: false };
   }
-  if (descriptor.unitKey) {
-    const unit = meta?.compare_units?.find((u) => u.key === descriptor.unitKey);
-    return { value: null, unavailable: unit ? !unit.available : meta?.available === false };
-  }
-  return { value: null, unavailable: meta?.available === false };
+  return { value: null, unavailable: unavailableFallback };
+}
+
+/** Resolve live reading for one series descriptor (single-room or multi-room compare). */
+export function resolveSeriesLiveValue(
+  descriptor: ChartSeriesDescriptor,
+  states: Record<string, HassEntityState | undefined> | undefined,
+  meta: ClimateHistoryMetaPayload | null,
+  metric: MeltemChartMetric,
+  displayUnit?: string,
+): LiveValueResult {
+  const fallback =
+    descriptor.liveFallback !== undefined ? descriptor.liveFallback : meta?.live?.[descriptor.key];
+  const unit = descriptor.unitKey
+    ? meta?.compare_units?.find((u) => u.key === descriptor.unitKey)
+    : undefined;
+  const unavailableFallback = unit ? !unit.available : meta?.available === false;
+  return _resolveEntityLive(
+    seriesEntityId(descriptor, meta),
+    states,
+    fallback,
+    metric,
+    displayUnit,
+    unavailableFallback,
+  );
 }
 
 /** Resolve live reading for one chart entity key without masking `unavailable`/`unknown`. */
@@ -797,26 +807,14 @@ export function resolveLiveEntityValue(
   meta: ClimateHistoryMetaPayload | null,
   displayUnit?: string,
 ): LiveValueResult {
-  const eid = meta?.entities?.[entityKey];
-  if (eid && states && eid in states) {
-    const rawState = states[eid]?.state;
-    const normalized = typeof rawState === "string" ? rawState.trim().toLowerCase() : "";
-    if (normalized === "unavailable" || normalized === "unknown") {
-      return { value: null, unavailable: true };
-    }
-    const parsed = parseFiniteState(rawState);
-    if (parsed !== null) {
-      return { value: parsed, unavailable: false };
-    }
-  }
-  const fallback = meta?.live?.[entityKey];
-  if (typeof fallback === "number" && Number.isFinite(fallback)) {
-    const metric = _metricForEntityKey(entityKey);
-    const converted =
-      metric && displayUnit ? convertNativeToDisplayUnit(metric, fallback, displayUnit) : fallback;
-    return { value: converted, unavailable: false };
-  }
-  return { value: null, unavailable: meta?.available === false };
+  return _resolveEntityLive(
+    meta?.entities?.[entityKey],
+    states,
+    meta?.live?.[entityKey],
+    _metricForEntityKey(entityKey),
+    displayUnit,
+    meta?.available === false,
+  );
 }
 
 /** Return the configured sensor-control starting point threshold for `metric`, if any. */
@@ -1378,28 +1376,6 @@ export function buildTempDeltaPolygons(
   return { gainPath, coolingPath, avgDelta, mode };
 }
 
-/**
- * Build a shaded SVG polygon between Outdoor and Supply temperature showing
- * sensible heat exchange across contiguous aligned timestamps without bridging
- * outage gaps or over-filling rectangles when curves cross.
- */
-export function buildTempGainPolygonPath(
-  supplyPts: readonly ChartPoint[],
-  outdoorPts: readonly ChartPoint[],
-  startMs: number,
-  endMs: number,
-  yDomain: YDomain,
-): string {
-  const { gainPath, coolingPath } = buildTempDeltaPolygons(
-    supplyPts,
-    outdoorPts,
-    startMs,
-    endMs,
-    yDomain,
-  );
-  return [gainPath, coolingPath].filter(Boolean).join(" ");
-}
-
 /** Return true when a WS error indicates the optional HA `recorder` integration is absent. */
 export function isRecorderUnavailableError(err: unknown): boolean {
   if (err && typeof err === "object") {
@@ -1417,11 +1393,7 @@ export function isRecorderUnavailableError(err: unknown): boolean {
   );
 }
 
-export function resolveYTickDecimals(
-  _metric: MeltemChartMetric,
-  ticks: readonly number[],
-  _humidityMode: HumidityChartMode = "rh",
-): number {
+export function resolveYTickDecimals(ticks: readonly number[]): number {
   if (ticks.some((t) => Math.abs(Math.round(t * 10) - t * 10) > 1e-4)) {
     return 2;
   }
@@ -1429,6 +1401,11 @@ export function resolveYTickDecimals(
     return 1;
   }
   return 0;
+}
+
+/** Decimal precision for non-m³/h airflow display units (`L/s` / `m³/min` -> 1, else 0). */
+export function airflowDecimals(unit: string): number {
+  return unit === "L/s" || unit === "l/s" || unit === "m³/min" ? 1 : 0;
 }
 
 export function metricYAxisUnit(
@@ -1463,8 +1440,7 @@ export function formatChartValue(
   if (metric === "airflow") {
     const u = unit?.trim() || "m³/h";
     if (u === "m³/h") return formatAirflow(value);
-    const decimals = u === "L/s" || u === "l/s" || u === "m³/min" ? 1 : 0;
-    return `${formatDecimal(value, decimals, lang)}\u00a0${u}`;
+    return `${formatDecimal(value, airflowDecimals(u), lang)}\u00a0${u}`;
   }
   if (metric === "temp") {
     const u = unit?.trim() || "°C";
@@ -1497,8 +1473,7 @@ export function formatSignedChartDelta(
   if (metric === "airflow") {
     const u = unit?.trim() || "m³/h";
     if (u === "m³/h") return formatAirflow(value, true);
-    const decimals = u === "L/s" || u === "l/s" || u === "m³/min" ? 1 : 0;
-    return `${formatSignedDecimal(value, decimals, lang)}\u00a0${u}`;
+    return `${formatSignedDecimal(value, airflowDecimals(u), lang)}\u00a0${u}`;
   }
   if (metric === "abs_humidity") {
     const u = unit?.trim() || "g/m³";
@@ -1526,6 +1501,40 @@ export interface DayBoundaryMarker {
   label: string;
 }
 
+function _evenlySpacedTicks(
+  startMs: number,
+  span: number,
+  range: MeltemChartRange,
+  lang: string,
+): XAxisTick[] {
+  const fracs = [0, 0.25, 0.5, 0.75, 1] as const;
+  return fracs.map((f, idx) => ({
+    frac: f,
+    label: formatAxisTime(startMs + f * span, range, lang),
+    align: idx === 0 ? "start" : idx === fracs.length - 1 ? "end" : "mid",
+    isSecondary: idx === 1 || idx === 3,
+  }));
+}
+
+function _collectLocalMidnights(startMs: number, endMs: number): number[] {
+  const startDate = new Date(startMs);
+  const cursor = new Date(
+    startDate.getFullYear(),
+    startDate.getMonth(),
+    startDate.getDate() + 1,
+    0,
+    0,
+    0,
+    0,
+  );
+  const midnights: number[] = [];
+  while (cursor.getTime() < endMs) {
+    midnights.push(cursor.getTime());
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return midnights;
+}
+
 /**
  * Compute X-axis ticks aligned cleanly to local calendar day boundaries for
  * `7d` / `30d` statistics windows, and evenly spaced 25% ticks for `6h` / `24h`.
@@ -1538,78 +1547,30 @@ export function computeXAxisTicks(
 ): XAxisTick[] {
   const span = Math.max(1, endMs - startMs);
   if (range === "6h" || range === "24h") {
-    const fracs = [0, 0.25, 0.5, 0.75, 1] as const;
-    return fracs.map((f, idx) => ({
-      frac: f,
-      label: formatAxisTime(startMs + f * span, range, lang),
-      align: idx === 0 ? "start" : idx === fracs.length - 1 ? "end" : "mid",
-      isSecondary: idx === 1 || idx === 3,
+    return _evenlySpacedTicks(startMs, span, range, lang);
+  }
+
+  const midnights = _collectLocalMidnights(startMs, endMs);
+  const stride =
+    range === "7d" ? (midnights.length > 5 ? 2 : 1) : Math.max(1, Math.round(midnights.length / 5));
+  const startIdx = range === "7d" ? 0 : Math.floor(stride / 2);
+  const edgePad = range === "7d" ? 0.04 : 0.06;
+  const chosen: number[] = [];
+  for (let i = startIdx; i < midnights.length; i += stride) {
+    const f = (midnights[i] - startMs) / span;
+    if (f >= edgePad && f <= 1 - edgePad) {
+      chosen.push(midnights[i]);
+    }
+  }
+  if (chosen.length >= 2) {
+    return chosen.map((ts, idx) => ({
+      frac: (ts - startMs) / span,
+      label: formatAxisTime(ts, range, lang),
+      align: "mid",
+      isSecondary: chosen.length >= 3 && idx % 2 === 1,
     }));
   }
-
-  // Collect local midnights strictly inside the window.
-  const firstDate = new Date(startMs);
-  const nextMidnight = new Date(
-    firstDate.getFullYear(),
-    firstDate.getMonth(),
-    firstDate.getDate() + 1,
-    0,
-    0,
-    0,
-    0,
-  );
-  const midnights: number[] = [];
-  const cursor = new Date(nextMidnight.getTime());
-  while (cursor.getTime() < endMs) {
-    midnights.push(cursor.getTime());
-    cursor.setDate(cursor.getDate() + 1);
-  }
-
-  if (range === "7d") {
-    // Pick up to 5 day-aligned ticks with clean spacing so labels never collide.
-    const chosen: number[] = [];
-    const stride = midnights.length > 5 ? 2 : 1;
-    for (let i = 0; i < midnights.length; i += stride) {
-      const f = (midnights[i] - startMs) / span;
-      if (f >= 0.04 && f <= 0.96) {
-        chosen.push(midnights[i]);
-      }
-    }
-    if (chosen.length >= 2) {
-      return chosen.map((ts, idx) => ({
-        frac: (ts - startMs) / span,
-        label: formatAxisTime(ts, "7d", lang),
-        align: "mid",
-        isSecondary: chosen.length >= 3 && idx % 2 === 1,
-      }));
-    }
-  } else {
-    // `30d`: sample ~5 day-boundary dates cleanly spaced across the month.
-    const stepDays = Math.max(1, Math.round(midnights.length / 5));
-    const chosen: number[] = [];
-    for (let i = Math.floor(stepDays / 2); i < midnights.length; i += stepDays) {
-      const f = (midnights[i] - startMs) / span;
-      if (f >= 0.06 && f <= 0.94) {
-        chosen.push(midnights[i]);
-      }
-    }
-    if (chosen.length >= 2) {
-      return chosen.map((ts, idx) => ({
-        frac: (ts - startMs) / span,
-        label: formatAxisTime(ts, "30d", lang),
-        align: "mid",
-        isSecondary: chosen.length >= 3 && idx % 2 === 1,
-      }));
-    }
-  }
-
-  const fallbackFracs = [0, 0.25, 0.5, 0.75, 1] as const;
-  return fallbackFracs.map((f, idx) => ({
-    frac: f,
-    label: formatAxisTime(startMs + f * span, range, lang),
-    align: idx === 0 ? "start" : idx === fallbackFracs.length - 1 ? "end" : "mid",
-    isSecondary: idx === 1 || idx === 3,
-  }));
+  return _evenlySpacedTicks(startMs, span, range, lang);
 }
 
 /** Return local midnight boundary markers inside a `24h` window (empty for other ranges). */
@@ -1621,19 +1582,8 @@ export function computeMidnightMarkers(
 ): DayBoundaryMarker[] {
   if (range !== "24h") return [];
   const span = Math.max(1, endMs - startMs);
-  const startDate = new Date(startMs);
-  const cursor = new Date(
-    startDate.getFullYear(),
-    startDate.getMonth(),
-    startDate.getDate() + 1,
-    0,
-    0,
-    0,
-    0,
-  );
   const markers: DayBoundaryMarker[] = [];
-  while (cursor.getTime() < endMs) {
-    const ts = cursor.getTime();
+  for (const ts of _collectLocalMidnights(startMs, endMs)) {
     const frac = (ts - startMs) / span;
     if (frac >= 0.08 && frac <= 0.92) {
       markers.push({
@@ -1641,7 +1591,6 @@ export function computeMidnightMarkers(
         label: formatDateTime(ts, _AXIS_7D_DATE_OPTS, lang),
       });
     }
-    cursor.setDate(cursor.getDate() + 1);
   }
   return markers;
 }

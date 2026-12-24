@@ -1,5 +1,5 @@
 // Meltem Modbus Frontend Bundle (TypeScript + Lit + esbuild). Edit frontend/src/ and run `npm run build`.
-import{a as d,b as v,e as s,g as c,i as h}from"./chunk-L2NUCJMP.js";import{a as l}from"./chunk-LABZDZA5.js";var r=class extends c{constructor(){super();this._pinned=!1;this._outsideListening=!1;this._onDocPointerDown=t=>{(typeof t.composedPath=="function"?t.composedPath():[]).includes(this)||this._close()};this._onKeyDown=t=>{t.key==="Escape"&&this._open&&(t.stopPropagation(),this._close())};this._onWindowResize=()=>{this._open&&this._syncViewportShift()};this.text="",this.label="",this.position="top",this._open=!1}static{this.styles=[h,d`
+import{b as d,c as v,f as s,h as c,j as h}from"./chunk-ENORDC6W.js";import{a as l}from"./chunk-LABZDZA5.js";var r=class extends c{constructor(){super();this._pinned=!1;this._outsideListening=!1;this._onDocPointerDown=t=>{(typeof t.composedPath=="function"?t.composedPath():[]).includes(this)||this._close()};this._onKeyDown=t=>{t.key==="Escape"&&this._open&&(t.stopPropagation(),this._close())};this._onWindowResize=()=>{this._open&&this._syncViewportShift()};this.text="",this.label="",this.position="top",this._open=!1}static{this.styles=[h,d`
       :host {
         display: inline-flex;
         align-items: center;

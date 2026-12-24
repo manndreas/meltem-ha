@@ -10,7 +10,6 @@ import {
   buildLinePath,
   buildMinMaxBandPath,
   buildTempDeltaPolygons,
-  buildTempGainPolygonPath,
   type ChartPoint,
   computeMidnightMarkers,
   computeMultiSeriesBounds,
@@ -375,20 +374,7 @@ describe("climate chart pure logic", () => {
     expect(crossDelta.mode).toBe("mixed");
     expect(crossDelta.gainPath).toContain("M200.00,82.00");
     expect(crossDelta.coolingPath).toContain("M0.00,120.00");
-    const crossPoly = buildTempGainPolygonPath(
-      [
-        { t: 1000, v: 15 },
-        { t: 2000, v: 25 },
-      ],
-      [
-        { t: 1000, v: 25 },
-        { t: 2000, v: 15 },
-      ],
-      1000,
-      2000,
-      crossDom,
-    );
-    expect(crossPoly.match(/Z/g)).toHaveLength(2);
+    expect(`${crossDelta.gainPath} ${crossDelta.coolingPath}`.match(/Z/g)).toHaveLength(2);
 
     // Step-after paths & plateau sampling for raw airflow vs linear for 7d/30d.
     expect(seriesStepMode("airflow", "24h")).toBe("step-after");
@@ -463,7 +449,7 @@ describe("climate chart pure logic", () => {
     expect(dailyStats[1].gapBefore).toBeUndefined();
     expect(dailyStats[2].gapBefore).toBe(true);
 
-    const gappedTempPoly = buildTempGainPolygonPath(
+    const gappedTempDelta = buildTempDeltaPolygons(
       [
         { t: 0, v: 20 },
         { t: 1000, v: 21 },
@@ -478,8 +464,8 @@ describe("climate chart pure logic", () => {
       4000,
       { min: 0, max: 25, ticks: [0, 25] },
     );
-    expect(gappedTempPoly.match(/Z/g)).toHaveLength(2);
-    expect(buildTempGainPolygonPath([], [], 1000, 2000, crossDom)).toBe("");
+    expect(gappedTempDelta.gainPath.match(/Z/g)).toHaveLength(2);
+    expect(buildTempDeltaPolygons([], [], 1000, 2000, crossDom).mode).toBe("none");
 
     // CC-11: Display unit resolution, conversion, statistics units, and signed deltas.
     const imperialStates = {
@@ -511,8 +497,8 @@ describe("climate chart pure logic", () => {
     expect(isRecorderUnavailableError({ code: "unknown_command" })).toBe(true);
     expect(isRecorderUnavailableError("Recorder not loaded")).toBe(true);
     expect(isRecorderUnavailableError("Network timeout")).toBe(false);
-    expect(resolveYTickDecimals("temp", [10, 12.5, 15])).toBe(1);
-    expect(resolveYTickDecimals("airflow", [0, 50, 100])).toBe(0);
+    expect(resolveYTickDecimals([10, 12.5, 15])).toBe(1);
+    expect(resolveYTickDecimals([0, 50, 100])).toBe(0);
 
     expect(formatChartValue("airflow", 40, "en")).toBe("40\u00a0m³/h");
     expect(formatChartValue("airflow", 24, "en", "ft³/min")).toBe("24\u00a0ft³/min");
@@ -1529,7 +1515,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       new PointerEvent("pointermove", { clientX: 200, pointerType: "mouse", bubbles: true }),
     );
     await el.updateComplete;
-    const srLive = el.shadowRoot?.querySelector(".mc-sr-live");
+    const srLive = el.shadowRoot?.querySelector('.mv-sr-only[aria-live="polite"]');
     expect(srLive?.getAttribute("aria-atomic")).toBe("true");
     expect(srLive?.textContent?.trim()).toBe("");
 
@@ -1965,7 +1951,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(computeMultiSeriesYDomain("thermal", {}).max).toBe(500);
     expect(computeMultiSeriesYDomain("thermal", {}, null, true, "kW").max).toBe(1);
     expect(computeMultiSeriesYDomain("humidity", {}, null, true, "g/m³", "abs").max).toBe(16);
-    expect(resolveYTickDecimals("humidity", [0, 4.5, 9], "abs")).toBe(1);
+    expect(resolveYTickDecimals([0, 4.5, 9])).toBe(1);
     expect(
       statisticsUnitsForMetric("thermal", houseCompareMeta, {
         "sensor.gw_hrv_power": { state: "0.42", attributes: { unit_of_measurement: "kW" } },
@@ -2156,7 +2142,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       "kW",
     );
     expect(kwDomain.ticks).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25]);
-    expect(resolveYTickDecimals("thermal", kwDomain.ticks)).toBe(2);
+    expect(resolveYTickDecimals(kwDomain.ticks)).toBe(2);
 
     const m3MinDomain = computeMultiSeriesYDomain(
       "airflow",
@@ -2171,7 +2157,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       "m³/min",
     );
     expect(m3MinDomain.ticks).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25]);
-    expect(resolveYTickDecimals("airflow", m3MinDomain.ticks)).toBe(2);
+    expect(resolveYTickDecimals(m3MinDomain.ticks)).toBe(2);
 
     // Minor #11: > 8 rooms assign distinct secondary dash patterns so rooms 9-16 don't collide with rooms 1-8.
     const thirteenUnits = Array.from({ length: 13 }, (_, idx) => ({

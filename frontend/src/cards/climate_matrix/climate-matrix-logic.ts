@@ -5,7 +5,7 @@
 import type { ClimateMatrixCardI18nKey } from "../../generated/i18n/climate_matrix.ts";
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { ClimateMatrixUnitPayload } from "../../generated/ws_types.ts";
-import { type CardTone, type ChipTone, formatDehumTooltip } from "../shared.ts";
+import type { CardTone, ChipTone } from "../shared.ts";
 
 export interface ClimateMatrixCardConfig {
   type?: string;
@@ -107,14 +107,6 @@ export function buildMatrixGridTemplate(cols: MatrixColumns): string {
   return tracks.join(" ");
 }
 
-/** Calm traffic-light tone for room CO₂ (`< 800`, `800–1200`, `> 1200 ppm`), matching room card. */
-export function matrixCo2Tone(ppm: number | null): ChipTone {
-  if (ppm === null) return "neutral";
-  if (ppm > 1200) return "error";
-  if (ppm >= 800) return "warn";
-  return "ok";
-}
-
 /** Calm traffic-light tone for VOC (`< 500`, `500–999`, `>= 1000 ppm`). */
 export function matrixVocTone(ppm: number | null): ChipTone {
   if (ppm === null) return "neutral";
@@ -202,18 +194,4 @@ export function summarizeMatrix(units: readonly ClimateMatrixUnitPayload[]): Mat
   }
   const tone: CardTone = offline > 0 ? "red" : highCo2 > 0 ? "amber" : "green";
   return { total: units.length, offline, highCo2, tone };
-}
-
-/** Format the localized dehumidification tooltip with absolute humidity values. */
-export function formatMatrixDehumTooltip(
-  unit: ClimateMatrixUnitPayload,
-  _labels: ClimateMatrixLabels,
-  lang: string,
-): string {
-  return formatDehumTooltip(
-    unit.dehumidification_possible,
-    unit.absolute_humidity_supply_air,
-    unit.absolute_humidity_extract_air,
-    lang,
-  );
 }

@@ -11,7 +11,6 @@ import {
   computeTempGain,
   flowAnimationDurationSeconds,
   formatDehumidifyDeltaLabel,
-  formatSignedMoisture,
   formatSignedTemp,
   hrvCoreSubLabel,
   hrvExplanationText,
@@ -278,10 +277,6 @@ describe("hrv-logic pure helpers", () => {
     expect(formatSignedTemp(0, "en")).toBe("0.0\u00a0°C");
     expect(formatSignedTemp(10, "en", "°F")).toBe("+18.0\u00a0°F");
     expect(formatSignedTemp(Number.NaN, "en")).toBe("—");
-    expect(formatSignedMoisture(-3.5, "de")).toBe("−3,5");
-    expect(formatSignedMoisture(-0.02, "en")).toBe("0.0");
-    expect(formatSignedMoisture(1.2, "en")).toBe("+1.2");
-    expect(formatSignedMoisture(Number.POSITIVE_INFINITY, "en")).toBe("—");
 
     // HRV-8: Offline explanation text + core sub-labels + comfort delta + dehumidify copy.
     const commonEn = COMMON_UI_I18N.en;
