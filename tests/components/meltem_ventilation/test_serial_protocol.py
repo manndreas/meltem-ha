@@ -38,33 +38,23 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE_STATUS,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
+from custom_components.meltem_ventilation.gateway_connection import SerialGatewayConnection
 from custom_components.meltem_ventilation.identifiers import room_entity_unique_id
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
-from custom_components.meltem_ventilation.modbus_helpers import (
-    MeltemModbusError,
-    build_serial_params,
-)
+from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import RefreshPlan, RoomConfig, RoomState
 from custom_components.meltem_ventilation.units import unit_subentry_data
+from tools.mock_gateway import rtu_frame as _frame
 
 from .common import allow_next_read, skip_startup
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Pseudo-terminals require POSIX")
 
 
-def _frame(payload: bytes) -> bytes:
-    crc = 0xFFFF
-    for byte in payload:
-        crc ^= byte
-        for _ in range(8):
-            crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
-    return payload + crc.to_bytes(2, "little")
-
-
 def _connection(device: str) -> ModbusConnection:
     # A PTY carries bytes but cannot model UART parity; the production 8E1
     # settings are asserted separately in test_gateway_connection.
-    params = replace(build_serial_params(device), parity="N")
+    params = replace(SerialGatewayConnection(device).modbus_params(), parity="N")
     return TmodbusConnection(params)
 
 
@@ -492,7 +482,7 @@ async def test_late_reply_cannot_be_used_for_a_quarantined_unit(
         state, outcome = await client.read_room(
             room,
             RoomState(days_until_filter_change=25),
-            RefreshPlan.only(refresh_filter_days=True),
+            RefreshPlan.only(refresh_filter=True),
         )
         other = RoomConfig(key="unit_2", name="Unit 2", profile="ii_plain", slave=3)
         assert await client.read_balanced_target_readback(other) == 50
@@ -526,7 +516,7 @@ async def test_two_late_replies_cannot_be_accepted_as_a_filter_value(
         state = await client.read_room_state(
             room,
             RoomState(days_until_filter_change=25),
-            RefreshPlan.only(refresh_filter_days=True),
+            RefreshPlan.only(refresh_filter=True),
         )
         assert state.days_until_filter_change == 25
         assert serial_gateway.requests == [(2, 3, REGISTER_CURRENT_LEVEL, 1)]
@@ -548,9 +538,15 @@ async def test_late_replies_arriving_in_the_recovery_pause_are_discarded_afterwa
     serial_gateway.registers[2][REGISTER_DAYS_UNTIL_FILTER_CHANGE] = 90
     connection = _connection(serial_gateway.device)
     client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
+    room = RoomConfig(
+        key="unit_1",
+        name="Unit 1",
+        profile="ii_plain",
+        slave=2,
+        supported_entity_keys=frozenset({"days_until_filter_change"}),
+    )
     serial_gateway.actions.append("late")
-    filter_days = RefreshPlan.only(refresh_filter_days=True)
+    filter_days = RefreshPlan.only(refresh_filter=True)
     try:
         with pytest.raises(MeltemModbusError):
             await client.read_balanced_target_readback(room)

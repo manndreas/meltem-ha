@@ -14,6 +14,8 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from operator import attrgetter
+from typing import TypeIs
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -45,43 +47,26 @@ from .entity import (
     gateway_has_entity,
     room_has_entity,
 )
-from .gateway_connection import gateway_connection_from_data
-from .modbus_helpers import MeltemModbusError
-from .models import (
-    GatewayRfStatistics,
-    MeltemIntegrationConfigEntry,
-    MeltemRuntimeData,
-    RoomConfig,
-    RoomState,
-)
-from .thermal_energy import (
-    GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION,
-    GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION,
-    GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
-    HEAT_LOSS_ENERGY_DESCRIPTION,
-    HEAT_RECOVERY_ENERGY_DESCRIPTION,
-    HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS,
-    THERMAL_ENERGY_DESCRIPTIONS,
-    MeltemGatewayHeatRecoveryEnergySensor,
-    MeltemHeatRecoveryEnergySensor,
-    MeltemThermalEnergySensorDescription,
+from .environment import (
     room_heat_loss_power,
     room_heat_recovery_efficiency,
     room_heat_recovery_efficiency_status,
     room_heat_recovery_power,
 )
-
-__all__ = [
-    "GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION",
-    "GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION",
-    "GATEWAY_THERMAL_ENERGY_DESCRIPTIONS",
-    "HEAT_LOSS_ENERGY_DESCRIPTION",
-    "HEAT_RECOVERY_ENERGY_DESCRIPTION",
-    "HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS",
-    "MeltemGatewayHeatRecoveryEnergySensor",
-    "MeltemHeatRecoveryEnergySensor",
-    "MeltemThermalEnergySensorDescription",
-]
+from .gateway_connection import gateway_connection_from_data
+from .modbus_helpers import MeltemModbusError
+from .models import (
+    GatewayRfStatistics,
+    MeltemIntegrationConfigEntry,
+    RoomConfig,
+    RoomState,
+)
+from .thermal_energy import (
+    GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
+    THERMAL_ENERGY_DESCRIPTIONS,
+    MeltemGatewayHeatRecoveryEnergySensor,
+    MeltemHeatRecoveryEnergySensor,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,7 +75,7 @@ _LOGGER = logging.getLogger(__name__)
 class MeltemSensorDescription(SensorEntityDescription):
     """Describe a Meltem sensor."""
 
-    value_fn: Callable[[RoomState], int | float | None]
+    value_fn: Callable[[RoomState], int | float | None] | None = None
     extra_state_attributes_fn: Callable[[RoomState], Mapping[str, object] | None] | None = None
     extra_read_groups: tuple[str, ...] = ()
     requires_room_available: bool = True
@@ -119,11 +104,22 @@ APP_SETUP_CODE_DESCRIPTION = SensorEntityDescription(
 class MeltemGatewaySensorDescription(SensorEntityDescription):
     """Describe a locally derived or on-demand gateway diagnostic."""
 
-    value_fn: Callable[[MeltemDataUpdateCoordinator], int | float | datetime | None] | None = None
-    aggregate_key: str | None = None
+    value_fn: Callable[[MeltemDataUpdateCoordinator], int | float | datetime | None]
+    extra_state_attributes_fn: (
+        Callable[[MeltemDataUpdateCoordinator], Mapping[str, object] | None] | None
+    ) = None
     optional_read_key: str | None = None
     entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC
     entity_registry_enabled_default: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class MeltemGatewayAggregateSensorDescription(SensorEntityDescription):
+    """Describe a house-wide gateway aggregate derived from all capable units."""
+
+    aggregate_key: str
+    entity_category: EntityCategory | None = None
+    entity_registry_enabled_default: bool = True
 
 
 @dataclass(frozen=True)
@@ -132,93 +128,94 @@ class _GatewayAggregate:
     attributes: dict[str, object]
 
 
-_THERMAL_POWER_FUNCTIONS: dict[str, Callable[[RoomState], float | None]] = {
-    "heat_recovery_power": room_heat_recovery_power,
-    "heat_loss_power": room_heat_loss_power,
-}
+@dataclass(frozen=True, slots=True)
+class _GatewayAggregateSpec:
+    read_groups: tuple[str, ...]
+    room_value: Callable[[RoomConfig, RoomState], int | float | None]
+    only_supported_entity: str | None = None
 
 
-def _is_int(value: object) -> bool:
+def _is_int(value: object) -> TypeIs[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _int_field(room: RoomConfig, state: RoomState, key: str) -> int | None:
+    if not room.supports(key):
+        return None
+    value = getattr(state, key, None)
+    return value if _is_int(value) else None
+
+
+def _room_airflow_delta(room: RoomConfig, state: RoomState) -> int | None:
+    supply = _int_field(room, state, "supply_air_flow")
+    extract = _int_field(room, state, "extract_air_flow")
+    return None if supply is None or extract is None else supply - extract
+
+
+_GATEWAY_AGGREGATE_SPECS: dict[str, _GatewayAggregateSpec] = {
+    "supply_air_flow": _GatewayAggregateSpec(
+        read_groups=("flow",),
+        room_value=lambda room, state: _int_field(room, state, "supply_air_flow"),
+    ),
+    "extract_air_flow": _GatewayAggregateSpec(
+        read_groups=("flow",),
+        room_value=lambda room, state: _int_field(room, state, "extract_air_flow"),
+    ),
+    "airflow_delta": _GatewayAggregateSpec(
+        read_groups=("flow",),
+        room_value=_room_airflow_delta,
+    ),
+    "heat_recovery_power": _GatewayAggregateSpec(
+        read_groups=("temperature", "flow"),
+        room_value=lambda _room, state: room_heat_recovery_power(state),
+        only_supported_entity="heat_recovery_power",
+    ),
+    "heat_loss_power": _GatewayAggregateSpec(
+        read_groups=("temperature", "flow"),
+        room_value=lambda _room, state: room_heat_loss_power(state),
+        only_supported_entity="heat_loss_power",
+    ),
+}
+
+
 def _gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> _GatewayAggregate:
+    spec = _GATEWAY_AGGREGATE_SPECS[key]
     update_ok = coordinator.last_update_success
-    if key == "airflow_delta":
-        supply_total = 0
-        extract_total = 0
-        has_rooms = False
-        unknown_units: dict[str, str] = {}
-        for room in coordinator.rooms:
-            state = coordinator.safe_data.get(room.key)
-            supply = getattr(state, "supply_air_flow", None)
-            extract = getattr(state, "extract_air_flow", None)
-            if (
-                not update_ok
-                or not room.supports("supply_air_flow")
-                or not room.supports("extract_air_flow")
-                or not _is_int(supply)
-                or not _is_int(extract)
-                or not coordinator.room_available(room.key)
-                or not coordinator.read_group_available(room.key, "flow")
-            ):
-                unknown_units[room.key] = coordinator.unit_display_name(room)
-                continue
-            assert isinstance(supply, int) and isinstance(extract, int)
-            has_rooms = True
-            supply_total += supply
-            extract_total += extract
-        complete = has_rooms and not unknown_units
-        return _GatewayAggregate(
-            supply_total - extract_total if complete else None,
-            {"complete": complete, "unknown_units": unknown_units},
-        )
-
-    if (power_fn := _THERMAL_POWER_FUNCTIONS.get(key)) is not None:
-        power_values: dict[str, float] = {}
-        unknown_power: dict[str, str] = {}
-        for room in coordinator.rooms:
-            if not room_has_entity(room, key):
-                continue
-            state = coordinator.safe_data.get(room.key)
-            power = None if state is None else power_fn(state)
-            if (
-                not update_ok
-                or power is None
-                or not coordinator.room_available(room.key)
-                or not coordinator.read_group_available(room.key, "temperature")
-                or not coordinator.read_group_available(room.key, "flow")
-            ):
-                unknown_power[room.key] = coordinator.unit_display_name(room)
-                continue
-            power_values[room.key] = power
-        complete = bool(power_values) and not unknown_power
-        return _GatewayAggregate(
-            sum(power_values.values()) if complete else None,
-            {"complete": complete, "unknown_units": unknown_power},
-        )
-
-    values: dict[str, int] = {}
-    unknown: dict[str, str] = {}
-    group_key = coordinator.read_group_for_entity(key)
+    values: list[int | float] = []
+    unknown_units: dict[str, str] = {}
     for room in coordinator.rooms:
+        if spec.only_supported_entity is not None and not room_has_entity(
+            room, spec.only_supported_entity
+        ):
+            continue
         state = coordinator.safe_data.get(room.key)
-        value = getattr(state, key, None)
+        value = None if state is None else spec.room_value(room, state)
         if (
             not update_ok
-            or not room.supports(key)
-            or not _is_int(value)
+            or value is None
             or not coordinator.room_available(room.key)
-            or group_key is None
-            or not coordinator.read_group_available(room.key, group_key)
+            or not all(
+                coordinator.read_group_available(room.key, group) for group in spec.read_groups
+            )
         ):
-            unknown[room.key] = coordinator.unit_display_name(room)
+            unknown_units[room.key] = coordinator.unit_display_name(room)
             continue
-        assert isinstance(value, int)
-        values[room.key] = value
-    complete = bool(values) and not unknown
-    attributes: dict[str, object] = {"complete": complete, "unknown_units": unknown}
-    return _GatewayAggregate(sum(values.values()) if complete else None, attributes)
+        values.append(value)
+    complete = bool(values) and not unknown_units
+    return _GatewayAggregate(
+        sum(values) if complete else None,
+        {"complete": complete, "unknown_units": unknown_units},
+    )
+
+
+def _gateway_transport_sample_attributes(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> dict[str, object]:
+    diagnostics = coordinator.client.transport_diagnostics()
+    return {
+        "sample_count": diagnostics["request_sample_count"],
+        "window_seconds": diagnostics["request_window_seconds"],
+    }
 
 
 def _gateway_last_answer(coordinator: MeltemDataUpdateCoordinator) -> datetime | None:
@@ -304,54 +301,6 @@ GATEWAY_SENSOR_DESCRIPTIONS: tuple[MeltemGatewaySensorDescription, ...] = (
         value_fn=lambda coordinator: _gateway_rf_value(coordinator, "load_previous_hour"),
     ),
     MeltemGatewaySensorDescription(
-        key="gateway_supply_air_flow",
-        aggregate_key="supply_air_flow",
-        entity_registry_enabled_default=True,
-        entity_category=None,
-        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
-        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    MeltemGatewaySensorDescription(
-        key="gateway_extract_air_flow",
-        aggregate_key="extract_air_flow",
-        entity_registry_enabled_default=True,
-        entity_category=None,
-        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
-        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    MeltemGatewaySensorDescription(
-        key="gateway_airflow_delta",
-        aggregate_key="airflow_delta",
-        entity_registry_enabled_default=True,
-        entity_category=None,
-        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
-        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
-        state_class=SensorStateClass.MEASUREMENT,
-        suggested_display_precision=0,
-    ),
-    MeltemGatewaySensorDescription(
-        key="gateway_heat_recovery_power",
-        aggregate_key="heat_recovery_power",
-        entity_registry_enabled_default=False,
-        entity_category=None,
-        device_class=SensorDeviceClass.POWER,
-        native_unit_of_measurement=UnitOfPower.WATT,
-        state_class=SensorStateClass.MEASUREMENT,
-        suggested_display_precision=0,
-    ),
-    MeltemGatewaySensorDescription(
-        key="gateway_heat_loss_power",
-        aggregate_key="heat_loss_power",
-        entity_registry_enabled_default=False,
-        entity_category=None,
-        device_class=SensorDeviceClass.POWER,
-        native_unit_of_measurement=UnitOfPower.WATT,
-        state_class=SensorStateClass.MEASUREMENT,
-        suggested_display_precision=0,
-    ),
-    MeltemGatewaySensorDescription(
         key="gateway_response_time",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MILLISECONDS,
@@ -360,6 +309,7 @@ GATEWAY_SENSOR_DESCRIPTIONS: tuple[MeltemGatewaySensorDescription, ...] = (
         value_fn=lambda coordinator: coordinator.client.transport_diagnostics()[
             "mean_response_time_ms"
         ],
+        extra_state_attributes_fn=_gateway_transport_sample_attributes,
     ),
     MeltemGatewaySensorDescription(
         key="gateway_success_rate",
@@ -369,11 +319,55 @@ GATEWAY_SENSOR_DESCRIPTIONS: tuple[MeltemGatewaySensorDescription, ...] = (
         value_fn=lambda coordinator: coordinator.client.transport_diagnostics()[
             "request_success_rate"
         ],
+        extra_state_attributes_fn=_gateway_transport_sample_attributes,
     ),
     MeltemGatewaySensorDescription(
         key="gateway_last_answer",
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=_gateway_last_answer,
+    ),
+)
+
+GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS: tuple[MeltemGatewayAggregateSensorDescription, ...] = (
+    MeltemGatewayAggregateSensorDescription(
+        key="gateway_supply_air_flow",
+        aggregate_key="supply_air_flow",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    MeltemGatewayAggregateSensorDescription(
+        key="gateway_extract_air_flow",
+        aggregate_key="extract_air_flow",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    MeltemGatewayAggregateSensorDescription(
+        key="gateway_airflow_delta",
+        aggregate_key="airflow_delta",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+    ),
+    MeltemGatewayAggregateSensorDescription(
+        key="gateway_heat_recovery_power",
+        aggregate_key="heat_recovery_power",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+    ),
+    MeltemGatewayAggregateSensorDescription(
+        key="gateway_heat_loss_power",
+        aggregate_key="heat_loss_power",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
     ),
 )
 
@@ -413,7 +407,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         suggested_display_precision=1,
-        value_fn=lambda state: state.exhaust_temperature,
     ),
     MeltemSensorDescription(
         key="outdoor_air_temperature",
@@ -421,7 +414,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         suggested_display_precision=1,
-        value_fn=lambda state: state.outdoor_air_temperature,
     ),
     MeltemSensorDescription(
         key="extract_air_temperature",
@@ -429,7 +421,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         suggested_display_precision=1,
-        value_fn=lambda state: state.extract_air_temperature,
     ),
     MeltemSensorDescription(
         key="supply_air_temperature",
@@ -437,21 +428,18 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         suggested_display_precision=1,
-        value_fn=lambda state: state.supply_air_temperature,
     ),
     MeltemSensorDescription(
         key="humidity_extract_air",
         device_class=SensorDeviceClass.HUMIDITY,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
-        value_fn=lambda state: state.humidity_extract_air,
     ),
     MeltemSensorDescription(
         key="humidity_supply_air",
         device_class=SensorDeviceClass.HUMIDITY,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
-        value_fn=lambda state: state.humidity_supply_air,
     ),
     MeltemSensorDescription(
         key="absolute_humidity_extract_air",
@@ -461,7 +449,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         suggested_display_precision=1,
         entity_registry_enabled_default=False,
         extra_read_groups=("temperature",),
-        value_fn=lambda state: state.absolute_humidity_extract_air,
     ),
     MeltemSensorDescription(
         key="absolute_humidity_supply_air",
@@ -471,7 +458,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         suggested_display_precision=1,
         entity_registry_enabled_default=False,
         extra_read_groups=("temperature",),
-        value_fn=lambda state: state.absolute_humidity_supply_air,
     ),
     MeltemSensorDescription(
         key="heat_recovery_efficiency",
@@ -509,7 +495,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         device_class=SensorDeviceClass.CO2,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
-        value_fn=lambda state: state.co2_extract_air,
     ),
     # The app's register map is the only source for the next two; no reading
     # from a sensor-equipped unit has been captured yet (docs/dev/MELTEM.md).
@@ -519,7 +504,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         entity_registry_enabled_default=False,
-        value_fn=lambda state: state.co2_supply_air,
     ),
     MeltemSensorDescription(
         key="voc_extract_air",
@@ -527,28 +511,24 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         entity_registry_enabled_default=False,
-        value_fn=lambda state: state.voc_extract_air,
     ),
     MeltemSensorDescription(
         key="voc_supply_air",
         device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
-        value_fn=lambda state: state.voc_supply_air,
     ),
     MeltemSensorDescription(
         key="extract_air_flow",
         device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
-        value_fn=lambda state: state.extract_air_flow,
     ),
     MeltemSensorDescription(
         key="supply_air_flow",
         device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
-        value_fn=lambda state: state.supply_air_flow,
     ),
     MeltemSensorDescription(
         key="days_until_filter_change",
@@ -556,7 +536,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTime.DAYS,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda state: state.days_until_filter_change,
     ),
     MeltemSensorDescription(
         key="operating_hours",
@@ -565,7 +544,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.HOURS,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        value_fn=lambda state: state.operating_hours,
     ),
     MeltemSensorDescription(
         key="fan_motor_hours",
@@ -574,7 +552,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.HOURS,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        value_fn=lambda state: state.fan_motor_hours,
     ),
     MeltemSensorDescription(
         key="rf_last_seen_age_seconds",
@@ -585,7 +562,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         requires_room_available=False,
-        value_fn=lambda state: state.rf_last_seen_age_seconds,
     ),
     MeltemSensorDescription(
         key="rf_signal_strength",
@@ -596,7 +572,6 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         requires_room_available=False,
-        value_fn=lambda state: state.rf_signal_strength,
     ),
 )
 
@@ -621,13 +596,17 @@ async def async_setup_entry(
 ) -> None:
     """Set up Meltem sensor entities."""
 
-    runtime_data: MeltemRuntimeData = entry.runtime_data
-    coordinator = runtime_data.coordinator
+    coordinator = entry.runtime_data.coordinator
 
     entities: list[SensorEntity] = [MeltemModbusDevicePathSensor(entry)]
     entities.extend(
         MeltemGatewayDiagnosticSensor(coordinator, entry.entry_id, description)
         for description in GATEWAY_SENSOR_DESCRIPTIONS
+        if gateway_has_entity(coordinator.rooms, description.key)
+    )
+    entities.extend(
+        MeltemGatewayAggregateSensor(coordinator, entry.entry_id, description)
+        for description in GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS
         if gateway_has_entity(coordinator.rooms, description.key)
     )
     entities.extend(
@@ -678,20 +657,17 @@ class MeltemSensorEntity(MeltemEntity, SensorEntity):
         room: RoomConfig,
         description: MeltemSensorDescription,
     ) -> None:
-        super().__init__(coordinator, room, description.key, description.key)
+        super().__init__(coordinator, room, description.key)
         self.entity_description = description
         self._requires_room_available = description.requires_room_available
-
-    @property
-    def available(self) -> bool:
-        return super().available and all(
-            self.coordinator.read_group_available(self.room.key, group)
-            for group in self.entity_description.extra_read_groups
+        self._extra_read_groups = description.extra_read_groups
+        self._value_fn: Callable[[RoomState], int | float | None] = (
+            description.value_fn or attrgetter(description.key)
         )
 
     @property
     def native_value(self) -> int | float | None:
-        return self.entity_description.value_fn(self.room_state)
+        return self._value_fn(self.room_state)
 
     @property
     def extra_state_attributes(self) -> Mapping[str, object] | None:
@@ -762,7 +738,6 @@ class MeltemGatewayDiagnosticSensor(MeltemGatewayEntity, SensorEntity):
     """Expose local diagnostics and optionally polled gateway registers."""
 
     entity_description: MeltemGatewaySensorDescription
-    _unrecorded_attributes = frozenset({"unknown_units"})
 
     def __init__(
         self,
@@ -772,7 +747,6 @@ class MeltemGatewayDiagnosticSensor(MeltemGatewayEntity, SensorEntity):
     ) -> None:
         super().__init__(coordinator, entry_id, description.key)
         self.entity_description = description
-        self._cached_aggregate: _GatewayAggregate | None = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -785,17 +759,46 @@ class MeltemGatewayDiagnosticSensor(MeltemGatewayEntity, SensorEntity):
                 )
             )
 
+    @property
+    def available(self) -> bool:
+        if self.entity_description.optional_read_key is not None:
+            return self.native_value is not None
+        return super().available
+
+    @property
+    def native_value(self) -> int | float | datetime | None:
+        return self.entity_description.value_fn(self.coordinator)
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, object] | None:
+        if self.entity_description.extra_state_attributes_fn is None:
+            return None
+        return self.entity_description.extra_state_attributes_fn(self.coordinator)
+
+
+class MeltemGatewayAggregateSensor(MeltemGatewayEntity, SensorEntity):
+    """Expose a house-wide aggregate summed across all capable units."""
+
+    entity_description: MeltemGatewayAggregateSensorDescription
+    _unrecorded_attributes = frozenset({"unknown_units"})
+
+    def __init__(
+        self,
+        coordinator: MeltemDataUpdateCoordinator,
+        entry_id: str,
+        description: MeltemGatewayAggregateSensorDescription,
+    ) -> None:
+        super().__init__(coordinator, entry_id, description.key)
+        self.entity_description = description
+        self._cached_aggregate: _GatewayAggregate | None = None
+
     def _aggregate(self) -> _GatewayAggregate:
         if self._cached_aggregate is not None:
             return self._cached_aggregate
-        assert self.entity_description.aggregate_key is not None
         return _gateway_aggregate(self.coordinator, self.entity_description.aggregate_key)
 
     @callback
     def _async_write_ha_state(self) -> None:
-        if self.entity_description.aggregate_key is None:
-            super()._async_write_ha_state()
-            return
         self._cached_aggregate = _gateway_aggregate(
             self.coordinator, self.entity_description.aggregate_key
         )
@@ -805,29 +808,12 @@ class MeltemGatewayDiagnosticSensor(MeltemGatewayEntity, SensorEntity):
             self._cached_aggregate = None
 
     @property
-    def available(self) -> bool:
-        if self.entity_description.optional_read_key is not None:
-            return self.native_value is not None
-        return super().available
+    def native_value(self) -> int | float | None:
+        return self._aggregate().value
 
     @property
-    def native_value(self) -> int | float | datetime | None:
-        if self.entity_description.aggregate_key is not None:
-            return self._aggregate().value
-        assert self.entity_description.value_fn is not None
-        return self.entity_description.value_fn(self.coordinator)
-
-    @property
-    def extra_state_attributes(self) -> Mapping[str, object] | None:
-        if self.entity_description.aggregate_key is not None:
-            return self._aggregate().attributes
-        if self.entity_description.key in {"gateway_response_time", "gateway_success_rate"}:
-            diagnostics = self.coordinator.client.transport_diagnostics()
-            return {
-                "sample_count": diagnostics["request_sample_count"],
-                "window_seconds": diagnostics["request_window_seconds"],
-            }
-        return None
+    def extra_state_attributes(self) -> Mapping[str, object]:
+        return self._aggregate().attributes
 
 
 class MeltemCumulativeGatewayDiagnosticSensor(MeltemGatewayBaseEntity, SensorEntity):
@@ -898,8 +884,7 @@ class MeltemModbusSlaveSensor(MeltemEntity, SensorEntity):
     entity_description = MODBUS_SLAVE_ID_DESCRIPTION
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
-        key = MODBUS_SLAVE_ID_DESCRIPTION.key
-        super().__init__(coordinator, room, key, key)
+        super().__init__(coordinator, room, MODBUS_SLAVE_ID_DESCRIPTION.key)
         self._attr_native_value = room.slave
 
     @property

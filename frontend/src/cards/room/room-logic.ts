@@ -6,17 +6,21 @@
  * unit-test at high branch coverage.
  */
 
-import type { CommonUiI18nKey, RoomCardI18nKey } from "../../generated/card_i18n.ts";
+import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
+import type { RoomCardI18nKey } from "../../generated/i18n/room.ts";
 import type { RoomOverviewPayload, WriteStatusKind } from "../../generated/ws_types.ts";
+import { formatAirflow, formatPercent, formatTemperature } from "../../shared/format.ts";
 import {
-  formatAirflow,
-  formatDecimal,
-  formatPercent,
-  formatTemperature,
-} from "../../shared/format.ts";
-import type { CardTone, ChipTone } from "../shared.ts";
+  type CardTone,
+  type ChipTone,
+  co2ChipTone,
+  computeWriteStatusBadge,
+  formatDehumTooltip,
+  isSensorControlledOperationMode as isSensorControlledMode,
+  isTerminalWriteIssue,
+} from "../shared.ts";
 
-export type { CardTone, ChipTone };
+export { type CardTone, type ChipTone, co2ChipTone, isSensorControlledMode };
 
 export interface ModeBadgeInfo {
   label: string;
@@ -165,11 +169,6 @@ export function airflowToFanPercentage(airflow: number, maxAirflow: number): num
   return Math.min(100, Math.max(1, Math.floor((clamped * 100) / hi)));
 }
 
-/** Return true when `operation_mode` delegates airflow regulation to an on-unit sensor curve. */
-export function isSensorControlledMode(mode: string | null | undefined): boolean {
-  return mode === "humidity_control" || mode === "co2_control" || mode === "automatic";
-}
-
 /** Decide whether the card should display two split sliders or one coupled slider. */
 export function resolveSplitMode(
   data: RoomOverviewPayload,
@@ -271,38 +270,38 @@ export function computeRoomHeaderIcon(data: RoomOverviewPayload): string {
 /** Derive the compact mode pill shown in the room card header. */
 export function computeModeBadge(
   data: RoomOverviewPayload,
-  room: RoomLabels,
+  _room: RoomLabels,
   common: CommonLabels,
 ): ModeBadgeInfo {
   if (!data.available) {
     return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
   if (data.intensive_active) {
-    return { label: room.mode_intensive, tone: "warn", icon: "mdi:fan-plus" };
+    return { label: common.intensive, tone: "warn", icon: "mdi:fan-plus" };
   }
   switch (data.operation_mode) {
     case "humidity_control":
-      return { label: room.mode_humidity_control, tone: "info", icon: "mdi:water-percent" };
+      return { label: common.humidity, tone: "info", icon: "mdi:water-percent" };
     case "co2_control":
-      return { label: room.mode_co2_control, tone: "info", icon: "mdi:molecule-co2" };
+      return { label: common.co2, tone: "info", icon: "mdi:molecule-co2" };
     case "automatic":
-      return { label: room.mode_automatic, tone: "info", icon: "mdi:fan-auto" };
+      return { label: common.mode_automatic, tone: "info", icon: "mdi:fan-auto" };
     case "unbalanced":
-      return { label: room.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
+      return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
     case "off":
-      return { label: room.mode_off, tone: "neutral", icon: "mdi:power-off" };
+      return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
     default: {
       const { supply, extract, known } = effectiveTargetPair(data);
       if (supply === null && extract === null) {
         return { label: common.unknown, tone: "neutral", icon: "mdi:help-circle-outline" };
       }
       if (known && supply === 0 && extract === 0) {
-        return { label: room.mode_off, tone: "neutral", icon: "mdi:power-off" };
+        return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
       }
       if (known && supply !== extract) {
-        return { label: room.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
+        return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
       }
-      return { label: room.mode_manual, tone: "ok", icon: "mdi:fan" };
+      return { label: common.mode_manual, tone: "ok", icon: "mdi:fan" };
     }
   }
 }
@@ -444,38 +443,10 @@ export function computeWriteBadge(
   showConfirmed: boolean,
   common: CommonLabels,
 ): RoomWriteBadge | null {
-  if (!status || status === "superseded") {
-    return null;
-  }
-  if (status === "confirmed") {
-    if (!showConfirmed) return null;
-    return { label: common.confirmed, tone: "ok", icon: "mdi:check-circle-outline", detail: null };
-  }
-  switch (status) {
-    case "pending":
-      return { label: common.pending, tone: "info", icon: "mdi:progress-clock", detail: null };
-    case "mismatch":
-      return { label: common.mismatch, tone: "warn", icon: "mdi:alert-outline", detail };
-    case "unconfirmed":
-      return { label: common.unconfirmed, tone: "warn", icon: "mdi:clock-alert-outline", detail };
-    case "unverifiable":
-      return {
-        label: common.unverifiable,
-        tone: "info",
-        icon: "mdi:information-outline",
-        detail,
-      };
-    case "failed":
-      return { label: common.failed, tone: "error", icon: "mdi:alert-circle-outline", detail };
-  }
-}
-
-/** CO₂ calm traffic-light orientation (`< 800`, `800–1200`, `> 1200 ppm`). */
-export function co2ChipTone(ppm: number | null): ChipTone {
-  if (ppm === null) return "neutral";
-  if (ppm > 1200) return "error";
-  if (ppm >= 800) return "warn";
-  return "ok";
+  const badge = computeWriteStatusBadge(status, detail, common, { showConfirmed });
+  return badge
+    ? { label: badge.label, tone: badge.tone, icon: badge.icon, detail: badge.detail }
+    : null;
 }
 
 /** Filter remaining-days tone. */
@@ -486,12 +457,16 @@ export function filterChipTone(days: number | null, due: boolean | null): ChipTo
 }
 
 /** Localized explanation when HRV efficiency is unavailable. */
-export function hrvStatusTooltip(status: string | null, room: RoomLabels): string | null {
+export function hrvStatusTooltip(
+  status: string | null,
+  room: RoomLabels,
+  common: CommonLabels,
+): string | null {
   switch (status) {
     case "fans_stopped":
       return room.hrv_fans_stopped;
     case "temperature_spread_too_small":
-      return room.hrv_spread_small;
+      return common.hrv_spread_small;
     case "missing_readings":
       return room.hrv_missing;
     default:
@@ -500,14 +475,14 @@ export function hrvStatusTooltip(status: string | null, room: RoomLabels): strin
 }
 
 /** Localized sensor-control button label for an `operation_mode` option. */
-export function sensorOptionLabel(option: string, room: RoomLabels): string {
+export function sensorOptionLabel(option: string, common: CommonLabels): string {
   switch (option) {
     case "humidity_control":
-      return room.mode_humidity_control;
+      return common.humidity;
     case "co2_control":
-      return room.mode_co2_control;
+      return common.co2;
     case "automatic":
-      return room.mode_automatic;
+      return common.mode_automatic;
     default:
       return option;
   }
@@ -528,14 +503,14 @@ export function sensorOptionIcon(option: string): string {
 }
 
 /** Localized preset button label for `low` / `medium` / `high`. */
-export function presetOptionLabel(option: string, room: RoomLabels): string {
+export function presetOptionLabel(option: string, common: CommonLabels): string {
   switch (option) {
     case "low":
-      return room.preset_low;
+      return common.preset_low;
     case "medium":
-      return room.preset_medium;
+      return common.preset_medium;
     case "high":
-      return room.preset_high;
+      return common.preset_high;
     default:
       return option;
   }
@@ -561,15 +536,13 @@ export function formatDehumidifyTooltip(
   lang: string,
   template: string,
 ): string {
-  const supply =
-    data.absolute_humidity_supply_air !== null
-      ? formatDecimal(data.absolute_humidity_supply_air, 1, lang)
-      : "—";
-  const extract =
-    data.absolute_humidity_extract_air !== null
-      ? formatDecimal(data.absolute_humidity_extract_air, 1, lang)
-      : "—";
-  return template.replaceAll("{supply}", supply).replaceAll("{extract}", extract);
+  return formatDehumTooltip(
+    data.dehumidification_possible,
+    data.absolute_humidity_supply_air,
+    data.absolute_humidity_extract_air,
+    lang,
+    template,
+  );
 }
 
 function _tileAlertSeverityRank(severity: TileAlertInfo["severity"]): number {
@@ -582,6 +555,7 @@ function _tileAlertSeverityRank(severity: TileAlertInfo["severity"]): number {
 export function computeTileAlert(
   data: RoomOverviewPayload,
   room: RoomLabels,
+  common: CommonLabels,
   writeBadge: RoomWriteBadge | null,
 ): TileAlertInfo | null {
   const issues: Array<{
@@ -607,12 +581,7 @@ export function computeTileAlert(
     issues.push({ severity, icon, text: alert.title, entityId: alert.entity_id });
   }
 
-  if (
-    writeBadge &&
-    (data.write_status === "failed" ||
-      data.write_status === "mismatch" ||
-      data.write_status === "unconfirmed")
-  ) {
+  if (writeBadge && isTerminalWriteIssue(data.write_status)) {
     const severity: TileAlertInfo["severity"] = data.write_status === "failed" ? "error" : "warn";
     const text = writeBadge.detail ? `${writeBadge.label}: ${writeBadge.detail}` : writeBadge.label;
     const entityId = data.entities.supply_level ?? data.entities.extract_level ?? null;
@@ -625,7 +594,7 @@ export function computeTileAlert(
     if (filterTone !== "neutral") {
       const text = data.filter_change_due
         ? room.filter_due
-        : room.filter_days.replaceAll("{days}", String(data.days_until_filter_change ?? 0));
+        : common.filter_days.replaceAll("{days}", String(data.days_until_filter_change ?? 0));
       const entityId =
         data.entities.days_until_filter_change ?? data.entities.filter_change_due ?? null;
       issues.push({
@@ -658,7 +627,7 @@ export function computeTileAlert(
 /** Select at most 3 core climate KPIs (`Room °C`, `Humidity %`, `CO₂` / `VOC`) for `layout: "tile"`. */
 export function buildTileKpis(
   data: RoomOverviewPayload,
-  room: RoomLabels,
+  common: CommonLabels,
   kpiMode: RoomKpiMode,
   lang: string,
   tempUnit = "°C",
@@ -672,7 +641,7 @@ export function buildTileKpis(
     items.push({
       key: "room_temp",
       icon: "mdi:home-thermometer-outline",
-      label: room.kpi_room_temp,
+      label: common.room,
       value: formatTemperature(data.extract_air_temperature, 1, lang, tempUnit),
       entityId: data.entities.extract_air_temperature,
       tone: "neutral",
@@ -683,7 +652,7 @@ export function buildTileKpis(
     items.push({
       key: "humidity",
       icon: "mdi:water-percent",
-      label: room.kpi_humidity,
+      label: common.humidity,
       value: formatPercent(data.humidity_extract_air, 0, lang),
       entityId: data.entities.humidity_extract_air,
       tone: "neutral",
@@ -694,7 +663,7 @@ export function buildTileKpis(
     items.push({
       key: "co2",
       icon: "mdi:molecule-co2",
-      label: room.kpi_co2,
+      label: common.co2,
       value: `${data.co2_extract_air}\u00a0ppm`,
       entityId: data.entities.co2_extract_air,
       tone: co2ChipTone(data.co2_extract_air),
@@ -708,7 +677,7 @@ export function buildTileKpis(
     items.push({
       key: "voc",
       icon: "mdi:air-purifier",
-      label: room.kpi_voc,
+      label: common.voc,
       value: `${vocVal}\u00a0ppm`,
       entityId: vocEnt,
       tone: "neutral",

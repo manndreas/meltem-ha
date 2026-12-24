@@ -132,11 +132,13 @@ The Meltem adapter matches VID `10AC` / PID `010A`; use its `/dev/ttyACM*` or
 
 ### P-2 — Python environment
 
-The test venv from [requirements-test.txt](../../requirements-test.txt) has
-everything needed, including `pymodbus` and `pyserial` for the baseline tools.
+The development venv created from [pyproject.toml](../../pyproject.toml)
+(`uv sync --frozen --group dev`) has everything needed, including `pymodbus`
+and `pyserial`.
 
 ```powershell
-$py   = "$env:TEMP\meltem-venv-2609\Scripts\python.exe"   # or any venv with requirements-test.txt
+uv sync --frozen --group dev
+$py   = (Resolve-Path ".venv\Scripts\python.exe").Path
 $port = "COM5"                                             # from P-1
 $out  = Join-Path (Get-Location) "tmp\live-tests\$(Get-Date -Format yyyy-MM-dd)"
 New-Item -ItemType Directory -Force "$out\captures", "$out\scripts" | Out-Null
@@ -152,8 +154,7 @@ file.
 Linux setup equivalent:
 
 ```bash
-python3.14 -m venv .venv
-.venv/bin/python -m pip install -r requirements-test.txt
+uv sync --frozen --group dev
 export PYTHONPATH="$PWD"
 port=/dev/ttyACM0
 out="$HOME/.local/share/meltem-ha/live-tests/$(date +%F)"
@@ -165,11 +166,13 @@ Then invoke the same modules as `.venv/bin/python -m tools.<name> --port "$port"
 ### P-3 — Port is free and the gateway answers
 
 ```powershell
-& $py -m tools.probe_airios_bridge --port $port | Tee-Object "$out\P-3.txt"
+& $py -m tools.raw_requests --port $port --slave 1 --read 43901:1 --read 43902:16 --read 41019:2 |
+    Tee-Object "$out\P-3.txt"
 ```
 
-Pass: exit code `0`, `43901` and `43902..` answer. Exit code `2` means the port
-is held by another process or missing.
+Pass: exit code `0`, `43901`, `43902..43917`, and `41019..41020` (32-bit uptime,
+low word first) answer. Exit code `2` means the port is held by another process
+or missing.
 
 ### P-4 — Ask the person once
 
@@ -182,38 +185,13 @@ Ask in one round, then work without further questions until the H tests:
    `-F`, `-FC`, `O/VOC-AUL`), if known.
 5. Which rooms are occupied, and at which times must the units not change?
 
-### P-5 — Baseline worktree
+### P-5 — Baseline worktree (completed)
 
-The baseline measurement ([T-1](#t-1--baseline-with-the-pymodbus-tools)) must
-use the pymodbus tools from before `4.0.0`. Commit `4009a32` is the last
-commit with them; use the commit hash rather than the moving `main` branch.
-
-```powershell
-git worktree add --detach ..\meltem-ha-baseline 4009a32
-```
-
-Use the launcher from the current repository to load Home Assistant modules
-when available (otherwise it installs a minimal benchmark-only stub) and adapt
-the baseline runner to the installed pymodbus unit-keyword API:
-
-```powershell
-Push-Location ..\meltem-ha-baseline
-& $py ..\meltem-ha\tools\run_pymodbus_baseline.py --help
-Pop-Location
-```
-
-The launcher reports the pymodbus version and normalizes `slave` / `device_id`
-for the pinned runner without editing the baseline worktree. Offline tests
-cover both API signatures and fail explicitly on an unsupported signature.
-The Home Assistant stub only supplies `Platform` and `utcnow` for the
-integration modules loaded by this benchmark; it does not run or emulate
-Home Assistant.
-The 2026-10-09 attempt invoked the old runner directly with pymodbus `3.13.1`;
-its compatibility shim passed an unsupported `slave` keyword during
-discovery, so it sent no poll requests. That attempt is invalid; rerun it via
-the launcher before recording a baseline result.
-
-Remove the worktree when the run is finished: `git worktree remove ..\meltem-ha-baseline`.
+Completed for [HW-7](HARDWARE_BACKLOG.md#hw-7--validate-the-tmodbus-transport-on-the-real-gateway)
+measurement 1: the pre-`4.0.0` `pymodbus` baseline (commit `4009a32`) has been
+recorded in `HARDWARE_BACKLOG.md`, and the temporary `pymodbus` compatibility
+launcher has since been retired. Keep this section only as a pointer if a
+historical comparison against `4009a32` ever needs to be reproduced manually.
 
 ### P-6 — Results summary
 
@@ -487,40 +465,35 @@ Run R on every unit unless the test says otherwise.
 
 ## T — Transport and timing
 
-### T-1 — Baseline with the pymodbus tools
+### T-1 — Baseline with the pymodbus tools (completed)
 
-- **Checks:** reference measurement for HW-7 measurement 1.
-- **Type:** R
-- **Run:** in the baseline worktree from P-5:
-
-  ```powershell
-  Push-Location ..\meltem-ha-baseline
-  foreach ($scenario in "airflow_single", "airflow_block", "status_single", "status_block", "temps_single", "temps_mixed_block") {
-      & $py -m tools.benchmark_gateway --port $port --scenario $scenario --cycles 10 --gap 0.1 |
-          Tee-Object "$out\T-1-$scenario.txt"
-  }
-  & $py -m tools.profile_register_reads --port $port --gap 0.1 --cycles 5 | Tee-Object "$out\T-1-profile.txt"
-  & $py ..\meltem-ha\tools\run_pymodbus_baseline.py --port $port --gap 0.1 --mode full --cycles 3 | Tee-Object "$out\T-1-full.txt"
-  & $py ..\meltem-ha\tools\run_pymodbus_baseline.py --port $port --gap 0.1 --mode scheduler --cycles 10 | Tee-Object "$out\T-1-scheduler.txt"
-  Pop-Location
-  ```
-
-- **Record:** per scenario the success rate, average and p95 latency, and the
-  error classes.
+- **Checks:** historical reference measurement for HW-7 measurement 1.
+- **Status:** completed and recorded in
+  [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md#hw-7--validate-the-tmodbus-transport-on-the-real-gateway);
+  the pre-`4.0.0` `pymodbus` compatibility launcher has been retired. Compare
+  new [T-2](#t-2--same-measurement-with-the-current-tools) runs against the
+  recorded baseline figures there.
 
 ### T-2 — Same measurement with the current tools
 
 - **Checks:** HW-7 measurement 1.
 - **Type:** R
-- **Run:** repeat the direct scenarios and profile command from T-1 in this
-  repository. For the integration-like measurements, use
-  `& $py -m tools.benchmark_integration_like --port $port --gap 0.1 --mode full --cycles 3`
-  and
-  `& $py -m tools.benchmark_integration_like --port $port --gap 0.1 --mode scheduler --cycles 10`
-  instead of the baseline launcher.
-  Record the integration version from `pyproject.toml`. Alternate baseline
-  and current-version runs (A-B-A-B) so that radio conditions affect both
-  equally.
+- **Run:** run the direct scenarios and profile scenario with the current tools:
+
+  ```powershell
+  foreach ($scenario in "airflow_single", "airflow_block", "status_single", "status_block", "temps_single", "temps_mixed_block") {
+      & $py -m tools.benchmark_gateway --port $port --scenario $scenario --cycles 10 --gap 0.1 |
+          Tee-Object "$out\T-2-$scenario.txt"
+  }
+  & $py -m tools.benchmark_gateway --port $port --scenario profile --gap 0.1 --cycles 5 |
+      Tee-Object "$out\T-2-profile.txt"
+  & $py -m tools.benchmark_integration_like --port $port --gap 0.1 --mode full --cycles 3 |
+      Tee-Object "$out\T-2-full.txt"
+  & $py -m tools.benchmark_integration_like --port $port --gap 0.1 --mode scheduler --cycles 10 |
+      Tee-Object "$out\T-2-scheduler.txt"
+  ```
+
+  Record the integration version from `custom_components/meltem_ventilation/manifest.json`.
 - **Pass (proposed):** no scenario with a lower success rate, no new error
   classes, average latency at most 20 % and p95 at most 30 % above the
   baseline. Any miss points to HW-7 candidate B.
@@ -787,8 +760,6 @@ Notes on the tools:
   profile maximum. For example, from a 20 m³/h baseline, skip `-20` because
   it would target 0; `-4`, `4`, and `20` are in range:
   `& $py -m tools.benchmark_integration_like --port $port --gap 0.1 --mode write_observe --room-index $ri --delta <d> --observe-seconds 60 --sample-interval 1`.
-  Repeat one in-range delta with the baseline tool:
-  `Push-Location ..\meltem-ha-baseline; & $py ..\meltem-ha\tools\run_pymodbus_baseline.py --port $port --gap 0.1 --mode write_observe --room-index $ri --delta <d> --observe-seconds 60 --sample-interval 1; Pop-Location`.
 - **Pass:** the client decodes the new target from `41100..41102` in the first
   sample. Record the time until `41020/41021` reach the target (±1) per delta.
   Record raw `41101` and `41121` in every sample. The integration confirms a
@@ -1550,9 +1521,9 @@ error classes, and the total time per request.
 
 ### B.2 — Integration client with request counter
 
-`tools/count_requests.py` runs the integration's own client, loaded by
-`tools/benchmark_integration_like.py` with a small Home Assistant stub, and
-counts the requests per slave, including retries.
+`tools/count_requests.py` runs the integration's own client, loaded via
+`tools/_integration.py` with a small package stub, and counts the requests per
+slave, including retries.
 
 - `--plan airflow|temperatures|status|slow|full`, repeatable; `NAME/EVERY`
   runs a plan only in every EVERY-th round, so `--plan temperatures/6` with
@@ -1604,7 +1575,7 @@ Building blocks for the tests:
 - plans: `cr.PLANS[name]`, `bil.RefreshPlan()` (everything) or
   `bil.RefreshPlan.only(...)` with
   `refresh_airflow`, `refresh_temperatures`, `refresh_environment`,
-  `refresh_status`, `refresh_filter_change_due`, `refresh_filter_days`,
+  `refresh_status`, `refresh_filter`,
   `refresh_operating_hours`, `refresh_control_settings`
 - probe: `await bil.detect_slave_details(bil.prepare_unit(link.for_unit(s), s, bil.new_transport_policy()))`
 - writes: `client.write_level`, `write_unbalanced_levels`,

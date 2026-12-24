@@ -12,7 +12,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import (
@@ -65,6 +65,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_PRESET_MODE,
 )
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
+from custom_components.meltem_ventilation.gateway_connection import SerialGatewayConnection
 from custom_components.meltem_ventilation.identifiers import (
     room_entity_unique_id,
     room_identifiers,
@@ -73,7 +74,6 @@ from custom_components.meltem_ventilation.migration import _migrate_room_identit
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
-    build_serial_params,
     supported_entity_keys_for_profile,
 )
 from custom_components.meltem_ventilation.models import (
@@ -84,6 +84,7 @@ from custom_components.meltem_ventilation.platforms import PLATFORMS
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
 from .common import allow_next_read, skip_startup
+from .common import unit_subentries as _units
 
 # ---------------------------------------------------------------------------
 #  Helpers
@@ -153,10 +154,6 @@ def _legacy_entry(
     return entry
 
 
-def _units(entry: MockConfigEntry) -> list[ConfigSubentry]:
-    return sorted(entry.subentries.values(), key=lambda subentry: subentry.data["slave"])
-
-
 def _register_entity(
     hass: HomeAssistant, entry: MockConfigEntry, platform: str, key: str
 ) -> er.RegistryEntry:
@@ -190,7 +187,10 @@ class _SetupMocks:
 def setup_mocks(hass: HomeAssistant) -> Iterator[_SetupMocks]:
     """Run async_setup_entry without a gateway and without platforms."""
     with (
-        patch(f"{_INIT}.resolve_preferred_port_path", side_effect=lambda port: port) as resolve,
+        patch(
+            "custom_components.meltem_ventilation.flow_helpers.resolve_preferred_port_path",
+            side_effect=lambda port: port,
+        ) as resolve,
         patch(f"{_INIT}.MeltemModbusClient", autospec=True) as client_cls,
         patch(f"{_INIT}.MeltemDataUpdateCoordinator", autospec=True) as coordinator_cls,
         patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()) as forward,
@@ -364,7 +364,9 @@ class TestAsyncSetupEntry:
             unit_factory = setup_mocks.client_cls.call_args.args[0]
             unit_factory(2)
 
-        get_unit.assert_called_once_with(hass, entry, build_serial_params(_PORT), 2)
+        get_unit.assert_called_once_with(
+            hass, entry, SerialGatewayConnection(_PORT).modbus_params(), 2
+        )
 
     async def test_unanswered_gateway_validation_schedules_setup_retry(
         self, hass: HomeAssistant, setup_mocks: _SetupMocks

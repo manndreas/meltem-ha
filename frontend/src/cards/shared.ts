@@ -2,11 +2,18 @@
  * Shared runtime utilities for Meltem Modbus Lit cards.
  */
 
-import type { CardI18nCatalog, CardLocale } from "../generated/card_i18n.ts";
-import { isGermanLang } from "../shared/format.ts";
-import type { HomeAssistant } from "../types.ts";
+import { extractHaErrorMessage } from "../errors.ts";
+import {
+  type CardI18nCatalog,
+  type CardLocale,
+  COMMON_UI_I18N,
+  type CommonUiI18nKey,
+} from "../generated/i18n/common.ts";
+import { detectLang, formatDecimal, isGermanLang } from "../shared/format.ts";
+import { unrefTimer } from "../shared/timer.ts";
+import type { HomeAssistant, LevelSourceKind, WriteStatusKind } from "../types.ts";
 
-export { isGermanLang };
+export { isGermanLang, unrefTimer };
 
 export type CardTone = "green" | "blue" | "amber" | "red" | "grey";
 export type ChipTone = "neutral" | "ok" | "warn" | "error" | "info";
@@ -22,6 +29,151 @@ const _SENSOR_CONTROL_MODES = new Set(["humidity_control", "co2_control", "autom
 /** Return true when `operation_mode` is an active sensor-driven control mode. */
 export function isSensorControlledOperationMode(mode: string | null | undefined): boolean {
   return typeof mode === "string" && _SENSOR_CONTROL_MODES.has(mode);
+}
+
+export type TerminalWriteIssueKind = "failed" | "mismatch" | "unconfirmed";
+
+/** Return true when a coordinator write status represents a terminal failure/warning issue. */
+export function isTerminalWriteIssue(
+  status: WriteStatusKind | null | undefined,
+): status is TerminalWriteIssueKind {
+  return status === "failed" || status === "mismatch" || status === "unconfirmed";
+}
+
+/** Normalize a Lovelace `unit` / `entity` config target (trimmed string or finite number). */
+export function normalizeTargetRef(raw: unknown): string | undefined {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed || undefined;
+  }
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return String(raw);
+  }
+  return undefined;
+}
+
+/** CO₂ calm traffic-light orientation (`< 800`, `800–1200`, `> 1200 ppm`). */
+export function co2ChipTone(ppm: number | null): ChipTone {
+  if (ppm === null) return "neutral";
+  if (ppm > 1200) return "error";
+  if (ppm >= 800) return "warn";
+  return "ok";
+}
+
+export interface WriteStatusBadge {
+  status: Exclude<WriteStatusKind, "superseded">;
+  label: string;
+  tone: ChipTone;
+  icon: string;
+  detail: string | null;
+}
+
+/** Map coordinator `write_status` (and optional `level_source`) to an honest user-facing badge. */
+export function computeWriteStatusBadge(
+  status: WriteStatusKind | null | undefined,
+  detail: string | null,
+  common: Readonly<Record<CommonUiI18nKey, string>>,
+  options?: { showConfirmed?: boolean; levelSource?: LevelSourceKind | null },
+): WriteStatusBadge | null {
+  switch (status) {
+    case "confirmed":
+      return options?.showConfirmed
+        ? {
+            status: "confirmed",
+            label: common.confirmed,
+            tone: "ok",
+            icon: "mdi:check-circle-outline",
+            detail: null,
+          }
+        : null;
+    case "pending":
+      return {
+        status: "pending",
+        label: common.pending,
+        tone: "info",
+        icon: "mdi:progress-clock",
+        detail: null,
+      };
+    case "mismatch":
+      return {
+        status: "mismatch",
+        label: common.mismatch,
+        tone: "warn",
+        icon: "mdi:alert-outline",
+        detail,
+      };
+    case "unconfirmed":
+      return {
+        status: "unconfirmed",
+        label: common.unconfirmed,
+        tone: "warn",
+        icon: "mdi:clock-alert-outline",
+        detail,
+      };
+    case "unverifiable":
+      return {
+        status: "unverifiable",
+        label: common.unverifiable,
+        tone: "info",
+        icon: "mdi:information-outline",
+        detail,
+      };
+    case "failed":
+      return {
+        status: "failed",
+        label: common.failed,
+        tone: "error",
+        icon: "mdi:alert-circle-outline",
+        detail,
+      };
+    default:
+      if (options?.levelSource === "pending") {
+        return {
+          status: "pending",
+          label: common.pending,
+          tone: "info",
+          icon: "mdi:progress-clock",
+          detail: null,
+        };
+      }
+      return null;
+  }
+}
+
+/** Format a localized dehumidification tooltip with absolute humidity values (`g/m³`). */
+export function formatDehumTooltip(
+  dehumidificationPossible: boolean | null | undefined,
+  supplyAbs: number | null,
+  extractAbs: number | null,
+  lang: string,
+  customTemplate?: string,
+): string {
+  const supply = supplyAbs !== null ? formatDecimal(supplyAbs, 1, lang) : "—";
+  const extract = extractAbs !== null ? formatDecimal(extractAbs, 1, lang) : "—";
+  const template =
+    customTemplate ??
+    tCard(
+      COMMON_UI_I18N,
+      lang,
+      dehumidificationPossible === true ? "dehumidify_tooltip_yes" : "dehumidify_tooltip_no",
+    );
+  return template.replaceAll("{supply}", supply).replaceAll("{extract}", extract);
+}
+
+/** Build a stable watch-key signature for fallback polling across a set of entity IDs. */
+export function buildEntityWatchKey(
+  states: HomeAssistant["states"] | undefined,
+  entityIds: Iterable<string | null | undefined>,
+): string {
+  if (!states) return "";
+  const idSet = new Set<string>();
+  for (const id of entityIds) {
+    if (id) idSet.add(id);
+  }
+  return Array.from(idSet)
+    .sort()
+    .map((id) => `${id}:${states[id]?.state ?? ""}:${states[id]?.last_updated ?? ""}`)
+    .join("|");
 }
 
 export interface SensorCapableUnitLike {
@@ -108,23 +260,70 @@ export function planSensorReturn(
   return { sensorTargets, plainBalancedTargets };
 }
 
+export interface SequentialUnitWriteTarget {
+  unitName: string;
+  run: () => Promise<void>;
+}
+
+export interface SequentialWriteBatchResult {
+  ok: boolean;
+  updated: string[];
+  aborted: boolean;
+  failedUnit?: string;
+  errorMessage?: string;
+}
+
+/**
+ * Execute per-unit Modbus writes strictly sequentially (`for ... of`, never `Promise.all`)
+ * with fail-fast partial-write reporting (`common_ui.error_partial_write`) and stale-run abort.
+ */
+export async function runSequentialUnitWrites(
+  targets: readonly SequentialUnitWriteTarget[],
+  lang: string,
+  isActive: () => boolean,
+): Promise<SequentialWriteBatchResult> {
+  const updated: string[] = [];
+  for (const target of targets) {
+    if (!isActive()) {
+      return { ok: false, updated, aborted: true };
+    }
+    try {
+      await target.run();
+      updated.push(target.unitName);
+    } catch (err: unknown) {
+      if (!isActive()) {
+        return { ok: false, updated, aborted: true };
+      }
+      const reason = extractHaErrorMessage(err, undefined, lang);
+      const errorMessage =
+        updated.length > 0
+          ? tCard(COMMON_UI_I18N, lang, "error_partial_write", {
+              unit: target.unitName,
+              reason,
+              updated_units: updated.join(", "),
+            })
+          : reason;
+      return {
+        ok: false,
+        updated,
+        aborted: false,
+        failedUnit: target.unitName,
+        errorMessage,
+      };
+    }
+  }
+  return { ok: true, updated, aborted: !isActive() };
+}
+
 export function resolveCardLang(
   hass: HomeAssistant | null | undefined,
   configLanguage?: string,
   fallbackLanguage?: string,
 ): string {
-  return configLanguage || hass?.locale?.language || hass?.language || fallbackLanguage || "en";
+  return detectLang(hass, configLanguage, fallbackLanguage);
 }
 
-export function resolveCardLangKey(
-  hass: HomeAssistant | null | undefined,
-  configLanguage?: string,
-  fallbackLanguage?: string,
-): "en" | "de" {
-  return isGermanLang(resolveCardLang(hass, configLanguage, fallbackLanguage)) ? "de" : "en";
-}
-
-export function normalizeCardLocale(lang: string | null | undefined): CardLocale {
+function _cardLocale(lang: string | null | undefined): CardLocale {
   return isGermanLang(lang) ? "de" : "en";
 }
 
@@ -134,7 +333,7 @@ export function tCard<K extends string>(
   key: K,
   params?: Readonly<Record<string, string | number>>,
 ): string {
-  let text = catalog[normalizeCardLocale(lang)][key];
+  let text = catalog[_cardLocale(lang)][key];
   if (params) {
     for (const [paramKey, paramVal] of Object.entries(params)) {
       text = text.replaceAll(`{${paramKey}}`, String(paramVal));
@@ -147,12 +346,7 @@ export function resolveCardLabels<K extends string>(
   catalog: CardI18nCatalog<K>,
   lang: string | null | undefined,
 ): Readonly<Record<K, string>> {
-  return catalog[normalizeCardLocale(lang)];
-}
-
-export function unrefTimer(timer: unknown): void {
-  const handle = timer as { unref?: () => void } | null;
-  handle?.unref?.();
+  return catalog[_cardLocale(lang)];
 }
 
 export function dispatchMoreInfo(host: EventTarget, entityId: string): void {
@@ -191,6 +385,49 @@ export function navigateToLovelacePath(targetPath: string | undefined): void {
     window.history.pushState(null, "", resolved);
   }
   window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+}
+
+/** Return true when a room subview link is allowed (absolute path or opted-in via config). */
+export function canNavigateRoom(
+  path: string | null | undefined,
+  roomNavigationEnabled?: boolean,
+): path is string {
+  if (!path) return false;
+  return roomNavigationEnabled === true || path.startsWith("/");
+}
+
+/** Resolve an `href` string for a relative or absolute HA Lovelace navigation path. */
+export function resolveRoomHref(path: string): string {
+  const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
+  return resolveNavigationPath(pathname, path);
+}
+
+/** Handle primary-button clicks on SPA `<a href>` links without breaking modifier-click new tabs. */
+export function handleSpaLinkClick(ev: MouseEvent, path: string | null | undefined): void {
+  if (!path) return;
+  if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+  ev.preventDefault();
+  navigateToLovelacePath(path);
+}
+
+/** Focus the first enabled matching Shadow DOM element after the host's next Lit update completes. */
+export function focusShadowElement(
+  host: Element & { updateComplete: Promise<unknown>; shadowRoot: ShadowRoot | null },
+  selectorOrSelectors: string | readonly string[],
+): void {
+  const selectors =
+    typeof selectorOrSelectors === "string" ? [selectorOrSelectors] : selectorOrSelectors;
+  void host.updateComplete.then(() => {
+    if (!host.isConnected) return;
+    for (const selector of selectors) {
+      const candidates = Array.from(host.shadowRoot?.querySelectorAll<HTMLElement>(selector) ?? []);
+      const target = candidates.find((el) => !(el as HTMLButtonElement).disabled);
+      if (target) {
+        target.focus();
+        return;
+      }
+    }
+  });
 }
 
 export async function callHaService(

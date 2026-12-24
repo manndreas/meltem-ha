@@ -12,7 +12,7 @@ from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, add_extra_j
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_YAML
 from homeassistant.components.lovelace.dashboard import LovelaceConfig
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import cached_json_fragment, json_fragment
@@ -199,6 +199,34 @@ def register_entity_registry_sync(hass: HomeAssistant) -> None:
     hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_entity_registry_updated)
 
 
+def _sidebar_candidate_entries(
+    hass: HomeAssistant,
+    *,
+    unloading_entry_id: str | None,
+    removing_entry_id: str | None,
+) -> tuple[list[ConfigEntry[Any]], list[ConfigEntry[Any]]]:
+    """Split eligible Meltem config entries into loaded and mid-reload candidates."""
+
+    # Keep an enabled unloading entry while UNLOAD_IN_PROGRESS so reloads (such as rescanning
+    # units) do not flicker or tear down the sidebar panel; removals and disables exclude it.
+    loaded: list[ConfigEntry[Any]] = []
+    reloading: list[ConfigEntry[Any]] = []
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.entry_id == removing_entry_id or entry.disabled_by is not None:
+            continue
+        if (
+            entry.entry_id == unloading_entry_id
+            and entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+        ):
+            reloading.append(entry)
+        elif (
+            entry.entry_id != unloading_entry_id
+            and getattr(entry, "runtime_data", None) is not None
+        ):
+            loaded.append(entry)
+    return loaded, reloading
+
+
 async def async_sync_sidebar_dashboard(
     hass: HomeAssistant,
     *,
@@ -211,24 +239,12 @@ async def async_sync_sidebar_dashboard(
         return
 
     lovelace_data = hass.data[LOVELACE_DATA]
-    # Keep an enabled unloading entry while UNLOAD_IN_PROGRESS so reloads (such as rescanning
-    # units) do not flicker or tear down the sidebar panel; removals and disables exclude it.
-    candidate_entries = [
-        entry
-        for entry in hass.config_entries.async_entries(DOMAIN)
-        if entry.entry_id != removing_entry_id
-        and entry.disabled_by is None
-        and (
-            (
-                entry.entry_id != unloading_entry_id
-                and getattr(entry, "runtime_data", None) is not None
-            )
-            or (
-                entry.entry_id == unloading_entry_id
-                and entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
-            )
-        )
-    ]
+    loaded_candidates, reloading_candidates = _sidebar_candidate_entries(
+        hass,
+        unloading_entry_id=unloading_entry_id,
+        removing_entry_id=removing_entry_id,
+    )
+    candidate_entries = [*loaded_candidates, *reloading_candidates]
     want_sidebar = any(
         bool(
             entry.options.get(
@@ -238,25 +254,18 @@ async def async_sync_sidebar_dashboard(
         )
         for entry in candidate_entries
     )
-
-    reloading_unloaded = any(
-        entry.entry_id == unloading_entry_id and entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
-        for entry in candidate_entries
-    )
-    has_loaded_candidate = any(
-        entry.entry_id != unloading_entry_id and getattr(entry, "runtime_data", None) is not None
-        for entry in candidate_entries
-    )
+    reloading_unloaded = bool(reloading_candidates)
+    has_loaded_candidate = bool(loaded_candidates)
 
     existing = lovelace_data.dashboards.get(DASHBOARD_URL_PATH)
     if want_sidebar:
         # Never clobber a user-defined Lovelace dashboard or foreign panel at this URL path.
         if existing is not None and not isinstance(existing, MeltemLovelaceDashboard):
             return
-        if existing is None and frontend.async_panel_exists(hass, DASHBOARD_URL_PATH):
+        panel_exists = frontend.async_panel_exists(hass, DASHBOARD_URL_PATH)
+        if existing is None and panel_exists:
             return
         sidebar_title = t(hass.config.language, "dashboard.sidebar_title")
-        panel_exists = frontend.async_panel_exists(hass, DASHBOARD_URL_PATH)
         needs_panel_register = not panel_exists
         if isinstance(existing, MeltemLovelaceDashboard):
             if existing.config is not None and existing.config.get("title") != sidebar_title:

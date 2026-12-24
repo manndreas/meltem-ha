@@ -85,8 +85,7 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
         room: RoomConfig,
         direction: str,
     ) -> None:
-        entity_key = f"{direction}_level"
-        super().__init__(coordinator, room, entity_key, entity_key)
+        super().__init__(coordinator, room, f"{direction}_level")
         self._direction = direction
         self._last_on_percentage: int | None = None
         self._level_range = (1, profile_max_airflow(room.profile))

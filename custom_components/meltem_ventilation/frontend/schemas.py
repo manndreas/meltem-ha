@@ -51,16 +51,11 @@ class HouseUnitSummaryPayload(TypedDict):
 
     key: str
     name: str
-    profile: str
-    profile_label: str
-    slave: int
     device_id: str | None
     max_airflow: int
     available: bool
     supply_air_flow: int | None
     extract_air_flow: int | None
-    airflow_balance: int | None
-    level_source: LevelSourceKind | None
     operation_mode: str | None
     operation_mode_entity_id: str | None
     default_sensor_mode: str | None
@@ -68,8 +63,6 @@ class HouseUnitSummaryPayload(TypedDict):
     preset_mode_entity_id: str | None
     intensive_active: bool | None
     intensive_entity_id: str | None
-    frost_protection_active: bool | None
-    error_status: bool | None
     filter_change_due: bool | None
     days_until_filter_change: int | None
     write_status: WriteStatusKind | None
@@ -117,9 +110,7 @@ class RoomOverviewPayload(TypedDict):
     entry_id: str | None
     unit_key: str | None
     device_id: str | None
-    slave: int | None
     name: str
-    profile: str
     profile_label: str
     max_airflow: int
     navigation_path: str
@@ -134,7 +125,6 @@ class RoomOverviewPayload(TypedDict):
     preset_mode: str | None
     intensive_active: bool | None
     frost_protection_active: bool | None
-    data_health_stale: bool | None
     write_status: WriteStatusKind | None
     write_status_detail: str | None
     write_status_at: str | None
@@ -174,9 +164,6 @@ class CrossVentilationUnitPayload(TypedDict):
 
     key: str
     name: str
-    profile: str
-    profile_label: str
-    slave: int
     device_id: str | None
     max_airflow: int
     available: bool
@@ -193,7 +180,6 @@ class CrossVentilationUnitPayload(TypedDict):
     humidity_extract_air: int | None
     co2_extract_air: int | None
     entities: dict[str, str]
-    navigation_path: str
 
 
 class CrossVentilationPayload(TypedDict):
@@ -217,12 +203,6 @@ class ClimateHistoryUnitOptionPayload(TypedDict):
 
     key: str
     name: str
-    profile: str
-    profile_label: str
-    supports_humidity: bool
-    supports_co2: bool
-    supports_voc: bool
-    supports_hrv: bool
     available: bool
 
 
@@ -231,7 +211,6 @@ class ClimateCompareUnitPayload(TypedDict):
 
     key: str
     name: str
-    profile: str
     available: bool
     entities: dict[str, str]
     live: dict[str, float | None]
@@ -247,14 +226,9 @@ class ClimateHistoryMetaPayload(TypedDict):
     scope: ClimateChartScope
     unit_key: str | None
     name: str
-    profile: str
     profile_label: str
     available: bool
     operation_mode: str | None
-    supports_humidity: bool
-    supports_co2: bool
-    supports_voc: bool
-    supports_hrv: bool
     humidity_starting_point: int | None
     co2_starting_point: int | None
     entities: dict[str, str]
@@ -268,8 +242,6 @@ class ClimateMatrixUnitPayload(TypedDict):
 
     key: str
     name: str
-    profile: str
-    profile_label: str
     available: bool
     operation_mode: str | None
     intensive_active: bool | None
@@ -325,10 +297,8 @@ class UnitSettingsPayload(TypedDict):
     server_now_utc: str
     entry_id: str | None
     unit_key: str | None
-    device_id: str | None
     device_url: str | None
     name: str
-    profile: str
     profile_label: str
     max_airflow: int
     available: bool
@@ -348,7 +318,6 @@ class UnitSettingsPayload(TypedDict):
 class FilterMaintenanceItemPayload(TypedDict):
     """Filter maintenance status for one unit, sorted by urgency."""
 
-    unit_key: str
     name: str
     profile_label: str
     available: bool
@@ -390,7 +359,6 @@ class SystemHealthWriteItemPayload(TypedDict):
     write_key: str
     status: WriteStatusKind
     last_error: str | None
-    completed_at: str | None
 
 
 class SystemHealthUnitPayload(TypedDict):
@@ -398,10 +366,8 @@ class SystemHealthUnitPayload(TypedDict):
 
     key: str
     name: str
-    profile: str
     profile_label: str
     slave: int
-    device_id: str | None
     device_url: str | None
     navigation_path: str
     available: bool
@@ -409,7 +375,6 @@ class SystemHealthUnitPayload(TypedDict):
     data_health_stale: bool | None
     last_successful_update: str | None
     last_room_error: str | None
-    last_room_error_at: str | None
     rf_signal_strength: int | None
     rf_last_seen_age_seconds: int | None
     rf_comm_status: bool | None
@@ -431,10 +396,8 @@ class SystemHealthGatewayPayload(TypedDict):
     reported_device_count: int | None
     mean_response_time_ms: float | None
     request_success_rate: float | None
-    request_sample_count: int
     last_answer_iso: str | None
     consecutive_timeouts: int
-    link_recycles: int
     backoff_seconds: float | None
     last_job_error: str | None
     uptime_days: float | None

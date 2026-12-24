@@ -2,38 +2,78 @@
 
 from __future__ import annotations
 
-from types import MappingProxyType
 from typing import Any
 
 import probatio as vol
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow, RepairsFlowResult
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 
 from .const import CONF_PROFILE, CONF_SLAVE, CONF_UNIT_KEY, DOMAIN, profile_label
-from .coordinator import MeltemDataUpdateCoordinator
 from .flow_helpers import (
     PROFILE_MISMATCH_SCHEMA,
     PROFILE_SELECTOR,
     async_probe_units,
     new_unit,
-    probe_profiles,
-    profile_defaults,
     profile_field_key,
     profile_mismatches,
     profiles_form,
+    selected_profiles_by_slave,
     stored_unit_probe,
+)
+from .missing_sensors import (
+    LEGACY_MISSING_SENSOR_ISSUE_PREFIX,
+    MISSING_SENSORS_ISSUE_PREFIX,
 )
 from .modbus_client import PROFILE_SENSORS
 from .modbus_helpers import MeltemModbusError
-from .models import MeltemRuntimeData, UnitProbeResult
-from .units import unit_rooms, unit_subentries, unit_subentry_data
+from .models import UnitProbeResult
+from .new_units import NEW_UNITS_ISSUE_PREFIX
+from .units import loaded_coordinator, unit_rooms, unit_subentries, unit_subentry
 
-_MISSING_SENSORS_PREFIX = "missing_sensors_"
-_MISSING_SENSOR_PREFIX = "missing_sensor_"
-_NEW_UNITS_PREFIX = "new_units_"
+
+def _issue_entry_id(
+    hass: HomeAssistant,
+    issue_id: str,
+    data: dict[str, str | int | float | None] | None,
+) -> str | None:
+    """Resolve the config entry ID attached to a repair issue."""
+
+    if data and isinstance(entry_id := data.get("entry_id"), str):
+        return entry_id
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    return issue.config_entry_id if issue is not None else None
+
+
+def _match_missing_sensor_subentry(
+    candidate: ConfigEntry[Any],
+    issue_id: str,
+    room_key: str | None,
+) -> ConfigSubentry | None:
+    """Match a grouped or legacy missing-sensor issue ID against one entry's units."""
+
+    grouped_prefix = f"{MISSING_SENSORS_ISSUE_PREFIX}{candidate.entry_id}_"
+    legacy_prefix = f"{LEGACY_MISSING_SENSOR_ISSUE_PREFIX}{candidate.entry_id}_"
+    if issue_id.startswith(grouped_prefix):
+        remainder = issue_id.removeprefix(grouped_prefix)
+        legacy = False
+    elif issue_id.startswith(legacy_prefix):
+        remainder = issue_id.removeprefix(legacy_prefix)
+        legacy = True
+    else:
+        return None
+
+    for subentry in unit_subentries(candidate):
+        unit_key = str(subentry.data[CONF_UNIT_KEY])
+        if room_key is not None and room_key != unit_key:
+            continue
+        if not legacy and remainder == unit_key:
+            return subentry
+        if legacy and any(remainder == f"{unit_key}_{sensor}" for sensor in PROFILE_SENSORS):
+            return subentry
+    return None
 
 
 def _resolve_missing_sensor_target(
@@ -43,10 +83,7 @@ def _resolve_missing_sensor_target(
 ) -> tuple[ConfigEntry[Any], ConfigSubentry] | None:
     """Locate the config entry and unit subentry of a missing-sensor issue."""
 
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
-    entry_id = str(data["entry_id"]) if data and isinstance(data.get("entry_id"), str) else None
-    if entry_id is None and issue is not None:
-        entry_id = issue.config_entry_id
+    entry_id = _issue_entry_id(hass, issue_id, data)
     if entry_id is not None:
         entry = hass.config_entries.async_get_entry(entry_id)
         if entry is None:
@@ -56,23 +93,8 @@ def _resolve_missing_sensor_target(
         entries = hass.config_entries.async_entries(DOMAIN)
     room_key = str(data["room_key"]) if data and isinstance(data.get("room_key"), str) else None
     for candidate in entries:
-        grouped_prefix = f"{_MISSING_SENSORS_PREFIX}{candidate.entry_id}_"
-        if issue_id.startswith(grouped_prefix):
-            remainder = issue_id.removeprefix(grouped_prefix)
-            for subentry in unit_subentries(candidate):
-                unit_key = str(subentry.data[CONF_UNIT_KEY])
-                if remainder == unit_key and (room_key is None or room_key == unit_key):
-                    return candidate, subentry
-            continue
-        legacy_prefix = f"{_MISSING_SENSOR_PREFIX}{candidate.entry_id}_"
-        if not issue_id.startswith(legacy_prefix):
-            continue
-        remainder = issue_id.removeprefix(legacy_prefix)
-        for subentry in unit_subentries(candidate):
-            unit_key = str(subentry.data[CONF_UNIT_KEY])
-            valid_remainders = {f"{unit_key}_{sensor}" for sensor in PROFILE_SENSORS}
-            if remainder in valid_remainders and (room_key is None or room_key == unit_key):
-                return candidate, subentry
+        if (subentry := _match_missing_sensor_subentry(candidate, issue_id, room_key)) is not None:
+            return candidate, subentry
     return None
 
 
@@ -83,12 +105,9 @@ def _resolve_new_units_entry(
 ) -> ConfigEntry[Any] | None:
     """Locate the config entry for a new-units repair issue."""
 
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
-    entry_id = str(data["entry_id"]) if data and isinstance(data.get("entry_id"), str) else None
-    if entry_id is None and issue is not None:
-        entry_id = issue.config_entry_id
-    if entry_id is None and issue_id.startswith(_NEW_UNITS_PREFIX):
-        entry_id = issue_id.removeprefix(_NEW_UNITS_PREFIX)
+    entry_id = _issue_entry_id(hass, issue_id, data)
+    if entry_id is None and issue_id.startswith(NEW_UNITS_ISSUE_PREFIX):
+        entry_id = issue_id.removeprefix(NEW_UNITS_ISSUE_PREFIX)
     return hass.config_entries.async_get_entry(entry_id) if entry_id else None
 
 
@@ -201,17 +220,8 @@ class NewUnitsRepairFlow(RepairsFlow):
         self._issue_data = data
         self._slaves: list[int] = []
         self._probe_results_by_slave: dict[int, UnitProbeResult] = {}
-        self._detected_profile_by_slave: dict[int, str] = {}
         self._selected_profiles: dict[str, Any] = {}
         self._profile_mismatches = ""
-
-    def _loaded_coordinator(
-        self, entry: ConfigEntry[Any] | None
-    ) -> MeltemDataUpdateCoordinator | None:
-        if entry is None or entry.state is not ConfigEntryState.LOADED:
-            return None
-        runtime_data: MeltemRuntimeData | None = getattr(entry, "runtime_data", None)
-        return runtime_data.coordinator if runtime_data is not None else None
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> RepairsFlowResult:
         """Scan and probe unconfigured units on the gateway."""
@@ -220,7 +230,7 @@ class NewUnitsRepairFlow(RepairsFlow):
         if entry is None:
             ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
             return self.async_abort(reason="entry_not_loaded")
-        if (coordinator := self._loaded_coordinator(entry)) is None:
+        if (coordinator := loaded_coordinator(entry)) is None:
             return self.async_abort(reason="entry_not_loaded")
 
         try:
@@ -238,7 +248,6 @@ class NewUnitsRepairFlow(RepairsFlow):
         self._probe_results_by_slave = await async_probe_units(
             self._slaves, coordinator.async_probe_slave_details
         )
-        self._detected_profile_by_slave = probe_profiles(self._probe_results_by_slave)
         return await self.async_step_profiles()
 
     async def async_step_profiles(
@@ -249,29 +258,17 @@ class NewUnitsRepairFlow(RepairsFlow):
         if user_input is not None:
             self._selected_profiles = dict(user_input)
             self._profile_mismatches = profile_mismatches(
-                {slave: str(user_input[profile_field_key(slave)]) for slave in self._slaves},
+                selected_profiles_by_slave(self._slaves, user_input),
                 self._probe_results_by_slave,
             )
             if self._profile_mismatches:
                 return await self.async_step_confirm_profile_mismatch()
             return self._create_units()
 
-        defaults = profile_defaults(
-            self._slaves,
-            self._detected_profile_by_slave,
-            probes_by_slave=self._probe_results_by_slave,
-        )
-        defaults.update(
-            {
-                slave: str(self._selected_profiles[profile_field_key(slave)])
-                for slave in self._slaves
-                if profile_field_key(slave) in self._selected_profiles
-            }
-        )
         data_schema, placeholders = profiles_form(
             self._slaves,
-            defaults,
             self._probe_results_by_slave,
+            selected_profiles=self._selected_profiles,
         )
         return self.async_show_form(
             step_id="profiles",
@@ -313,16 +310,7 @@ class NewUnitsRepairFlow(RepairsFlow):
                 existing.values(),
             )
             existing[slave] = room
-            subentry = unit_subentry_data(room)
-            self.hass.config_entries.async_add_subentry(
-                entry,
-                ConfigSubentry(
-                    data=MappingProxyType(subentry["data"]),
-                    subentry_type=subentry["subentry_type"],
-                    title=subentry["title"],
-                    unique_id=subentry["unique_id"],
-                ),
-            )
+            self.hass.config_entries.async_add_subentry(entry, unit_subentry(room))
             added = True
         if added and not entry.update_listeners:
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
@@ -336,8 +324,8 @@ async def async_create_fix_flow(
 ) -> RepairsFlow:
     """Create a repair flow for a fixable Meltem issue."""
 
-    if issue_id.startswith((_MISSING_SENSORS_PREFIX, _MISSING_SENSOR_PREFIX)):
+    if issue_id.startswith((MISSING_SENSORS_ISSUE_PREFIX, LEGACY_MISSING_SENSOR_ISSUE_PREFIX)):
         return MissingSensorRepairFlow(data)
-    if issue_id.startswith(_NEW_UNITS_PREFIX):
+    if issue_id.startswith(NEW_UNITS_ISSUE_PREFIX):
         return NewUnitsRepairFlow(data)
     return ConfirmRepairFlow()

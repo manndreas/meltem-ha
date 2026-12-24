@@ -58,17 +58,19 @@ is shared by two or more cards, promote it into
 | `--mv-hover-bg` / `--mv-focus-ring` | `MV_TOKENS` | Unified hover tint & accessible `:focus-visible` outline |
 | `--mv-warn-accent` | `MV_TOKENS` | WCAG 2.1 AA amber warning icon/accent (`64%` `--warning-color` mixed with `--primary-text-color`) |
 | `--mv-primary-accent` / `--mv-primary-ink` | `MV_TOKENS` | WCAG 2.1 AA primary accent for icons (`68%`) and hover/link text (`60%`) mixed toward `--primary-text-color` |
-| `MV_CARD_CHROME_STYLES` | `tokens.ts` | Standard `<ha-card>` shell, optional header bar (`.mv-card-header`), utilities (`.mv-stack`, `.mv-drill-icon`, `.mv-sr-only`, `.mv-card-footer`), pulsing skeleton, empty states, and error-with-retry box |
+| `MV_CARD_CHROME_STYLES` | `tokens.ts` | Standard `<ha-card>` shell, optional header bar (`.mv-card-header`), utilities (`.mv-stack`, `.mv-drill-icon`, `.mv-live-region.is-empty`), pulsing skeleton, empty states, and error-with-retry box (`.mv-sr-only` lives in `MV_TOKENS`) |
 | `MV_STATUS_TONE_STYLES` | `tokens.ts` | Shared `3px` start status accent strip (`ha-card::before`) and `.tone-*` accent variables (suppressed on `.tone-green` and `.is-chrome-state`) |
 | `MV_BUTTON_STYLES` | `tokens.ts` | HA-native buttons: `.mv-btn-primary` (single CTA), `.mv-btn-tonal`, `.mv-btn-secondary` (incl. `a.mv-btn-secondary`), `.mv-icon-btn` |
 | `MV_SEGMENTED_STYLES` | `tokens.ts` | Recessed segmented tab/filter track (`.mv-segmented` / `.mv-seg-btn`) for metric, range, and mode switchers |
-| `MV_SELECT_STYLES` | `tokens.ts` | Touch-friendly `40px` `<select>` dropdowns (`.mv-select`) with RTL chevron mirroring |
-| `MV_DIVIDER_LIST_STYLES` | `tokens.ts` | Flat divider-separated rows (`.mv-divider-list` / `.mv-divider-item`) — no box-in-box border soup |
+| `MV_SELECT_STYLES` | `climate-chart-styles.ts` | Touch-friendly `40px` `<select>` dropdowns (`.mv-select`) with RTL chevron mirroring |
+| `.mv-divider-list` / `.mv-divider-item` | `cross-vent-styles.ts` | Flat divider-separated rows — no box-in-box border soup |
+| `MV_BORDERED_LIST_STYLES` | `tokens.ts` | Rounded bordered list container and rows (`.mv-bordered-list` / `.mv-bordered-row`) |
+| `MV_DISCLOSURE_STYLES` | `tokens.ts` | Collapsible accordion/disclosure container, trigger button, and body (`.mv-disclosure*`) |
 | `MV_ALERT_STYLES` | `tokens.ts` | Dismissible inline alerts (`.mv-alert`) and interactive alert-row stacks (`.mv-alert-stack`, `.mv-alert-row*`) |
 | `MV_CONFIRM_BAR_STYLES` | `tokens.ts` | Shared inline confirmation bar (`.mv-confirm-bar` + `.is-warn` / `.is-danger`, `.mv-confirm-text`, `.mv-confirm-actions`) |
 | `MV_CHIP_STYLES` | `tokens.ts` | Shared status/metadata pills (`.mv-chip`, `.mv-chip.is-compact`, `.mv-chip.is-muted`, `.mv-chip-truncate`, interactive `button.mv-chip`, semantic `.is-ok`/`.is-warn`/`.is-error`/`.is-info`) |
-| `MV_KPI_TILE_STYLES` | `tokens.ts` | Shared responsive KPI grid & polymorphic tile primitives (`.mv-kpi-grid`, `.mv-kpi-tile`, `.mv-kpi-top`, `.mv-kpi-val`) |
-| `renderCardSkeleton()` / `renderErrorBox()` / `renderPostLoadErrorBanner()` / `renderEmptyState()` | `chrome.ts` | Shared resilient card chrome templates |
+| `MV_KPI_TILE_STYLES` | `tokens.ts` | Shared responsive KPI grid & polymorphic tile primitives (`.mv-kpi-grid`, `.mv-kpi-tile` + `.is-warn`/`.is-error`, `.mv-kpi-top`, `.mv-kpi-val`) |
+| `renderCardChromeState()` / `renderCardHeader()` / `renderAlertRow()` / `renderEntityChip()` / `renderDismissibleErrorBox()` / `renderCardSkeleton()` / `renderErrorBox()` / `renderPostLoadErrorBanner()` / `renderEmptyState()` | `chrome.ts` | Shared resilient card chrome, header, alert-row, and polymorphic chip templates |
 
 ### `ha-card` Baseline & Elevation
 
@@ -221,7 +223,7 @@ Structure cards consistently from highest to lowest urgency:
      boxes).
    - Render chart axis labels, timestamps, and callouts as crisp HTML (or
      guaranteed `>= 12px` scaled labels), position axis ticks directly on
-     coordinates, and use `MV_DIVIDER_LIST_STYLES` inside lists to avoid
+     coordinates, and use flat divider lists (`.mv-divider-list`) inside lists to avoid
      box-in-box border soup.
 5. **Tier 4 — Interactive Chips & Lightweight Legend:**
    - Separate interactive telemetry/action controls from static legends

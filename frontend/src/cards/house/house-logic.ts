@@ -2,7 +2,8 @@
  * Pure domain/presentation helpers for `custom:meltem-house-control-card`.
  */
 
-import type { CommonUiI18nKey, HouseCardI18nKey } from "../../generated/card_i18n.ts";
+import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
+import type { HouseCardI18nKey } from "../../generated/i18n/house.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
 import { isGermanLang } from "../../shared/format.ts";
 import {
@@ -11,6 +12,7 @@ import {
   DEFAULT_BALANCED_RETURN_AIRFLOW,
   isSensorCapableUnit,
   isSensorControlledOperationMode,
+  isTerminalWriteIssue,
   type PlainBalancedTarget,
   planSensorReturn,
   type SensorModeTarget,
@@ -121,16 +123,20 @@ export function resolveHouseAirflowCap(data: HouseOverviewPayload): number {
 }
 
 /** Return the localized preset button title for a whole-house preset or All Off. */
-export function housePresetLabel(id: HouseQuickPresetId | "off", labels: HouseLabels): string {
+export function housePresetLabel(
+  id: HouseQuickPresetId | "off",
+  labels: HouseLabels,
+  common: CommonLabels,
+): string {
   switch (id) {
     case "off":
       return labels.preset_all_off;
     case "low":
-      return labels.preset_low;
+      return common.preset_low;
     case "medium":
-      return labels.preset_medium;
+      return common.preset_medium;
     case "high":
-      return labels.preset_high;
+      return common.preset_high;
   }
 }
 
@@ -144,56 +150,56 @@ export function hasSensorCapableUnits(data: HouseOverviewPayload): boolean {
   return data.units.some((u) => isSensorCapableUnit(u));
 }
 
+interface CapabilityToggleSummary {
+  state: "all" | "partial" | "none";
+  activeCount: number;
+  onlineCapableCount: number;
+  configuredCapableCount: number;
+  allOnlineActive: boolean;
+}
+
+function _computeCapabilityToggleState<T extends { available: boolean }>(
+  units: readonly T[],
+  isCapable: (unit: T) => boolean,
+  isActive: (unit: T) => boolean,
+): CapabilityToggleSummary {
+  const configuredCapable = units.filter(isCapable);
+  const onlineCapable = configuredCapable.filter((u) => u.available);
+  const activeCount = onlineCapable.filter(isActive).length;
+  const allOnlineActive = onlineCapable.length > 0 && activeCount === onlineCapable.length;
+  const allConfiguredOnline = onlineCapable.length === configuredCapable.length;
+  const state =
+    activeCount === 0 ? "none" : allOnlineActive && allConfiguredOnline ? "all" : "partial";
+  return {
+    state,
+    activeCount,
+    onlineCapableCount: onlineCapable.length,
+    configuredCapableCount: configuredCapable.length,
+    allOnlineActive,
+  };
+}
+
 /**
  * Collect online sensor-capable unit `operation_mode` targets, skipping units
  * that are already running any active sensor-driven control mode
  * (`humidity_control`, `co2_control`, `automatic`).
  */
 export function collectSensorModeTargets(data: HouseOverviewPayload): SensorModeTarget[] {
-  const targets: SensorModeTarget[] = [];
-  for (const unit of data.units) {
-    if (!unit.available || !unit.operation_mode_entity_id || !unit.default_sensor_mode) {
-      continue;
-    }
-    if (isSensorControlledOperationMode(unit.operation_mode)) continue;
-    targets.push({
-      entityId: unit.operation_mode_entity_id,
-      unitName: unit.name,
-      option: unit.default_sensor_mode,
-    });
-  }
-  return targets;
+  return planSensorReturn(data.units, DEFAULT_BALANCED_RETURN_AIRFLOW).sensorTargets;
 }
 
 /** Compute whole-house sensor control state (`all`, `partial`, `none`) across sensor-capable units. */
 export function computeHouseSensorState(data: HouseOverviewPayload): HouseSensorState {
-  const configuredCapable = data.units.filter((u) => isSensorCapableUnit(u));
-  const onlineCapable = configuredCapable.filter((u) => u.available);
-  const activeCount = onlineCapable.filter((u) =>
-    isSensorControlledOperationMode(u.operation_mode),
-  ).length;
-  const allOnlineActive = onlineCapable.length > 0 && activeCount === onlineCapable.length;
-  const allUnitsCapable =
-    data.configured_unit_count > 0 && configuredCapable.length === data.configured_unit_count;
-
-  if (activeCount === 0) {
-    return {
-      state: "none",
-      activeCount: 0,
-      onlineCapableCount: onlineCapable.length,
-      configuredCapableCount: configuredCapable.length,
-      allOnlineActive: false,
-      allUnitsCapable,
-    };
-  }
-  const allConfiguredOnline = onlineCapable.length === configuredCapable.length;
+  const summary = _computeCapabilityToggleState(
+    data.units,
+    (u) => isSensorCapableUnit(u),
+    (u) => isSensorControlledOperationMode(u.operation_mode),
+  );
   return {
-    state: allOnlineActive && allConfiguredOnline ? "all" : "partial",
-    activeCount,
-    onlineCapableCount: onlineCapable.length,
-    configuredCapableCount: configuredCapable.length,
-    allOnlineActive,
-    allUnitsCapable,
+    ...summary,
+    allUnitsCapable:
+      data.configured_unit_count > 0 &&
+      summary.configuredCapableCount === data.configured_unit_count,
   };
 }
 
@@ -271,26 +277,12 @@ export function hasAnyHouseIntensive(data: HouseOverviewPayload): boolean {
 
 /** Compute whole-house intensive state (`all`, `partial`, `none`) and online counts. */
 export function computeHouseIntensiveState(data: HouseOverviewPayload): HouseIntensiveState {
-  const configuredCapable = data.units.filter((u) => Boolean(u.intensive_entity_id));
-  const onlineCapable = configuredCapable.filter((u) => u.available);
-  const activeCount = onlineCapable.filter((u) => u.intensive_active === true).length;
-  const allOnlineActive = onlineCapable.length > 0 && activeCount === onlineCapable.length;
-
-  if (activeCount === 0) {
-    return {
-      state: "none",
-      activeCount: 0,
-      onlineCapableCount: onlineCapable.length,
-      allOnlineActive: false,
-    };
-  }
-  const allConfiguredOnline = onlineCapable.length === configuredCapable.length;
-  return {
-    state: allOnlineActive && allConfiguredOnline ? "all" : "partial",
-    activeCount,
-    onlineCapableCount: onlineCapable.length,
-    allOnlineActive,
-  };
+  const { state, activeCount, onlineCapableCount, allOnlineActive } = _computeCapabilityToggleState(
+    data.units,
+    (u) => Boolean(u.intensive_entity_id),
+    (u) => u.intensive_active === true,
+  );
+  return { state, activeCount, onlineCapableCount, allOnlineActive };
 }
 
 /**
@@ -377,9 +369,10 @@ export function computeHouseCardTone(data: HouseOverviewPayload): CardTone {
 export function computeHouseStatusPill(
   data: HouseOverviewPayload,
   labels: HouseLabels,
+  common: CommonLabels,
 ): { label: string; tone: ChipTone; icon: string } {
   if (data.gateway_connected === false) {
-    return { label: labels.gateway_offline, tone: "error", icon: "mdi:lan-disconnect" };
+    return { label: common.gateway_offline, tone: "error", icon: "mdi:lan-disconnect" };
   }
   const label = labels.units_online
     .replaceAll("{available}", String(data.available_unit_count))
@@ -397,12 +390,7 @@ export function computeHouseWriteStatus(
 ): HouseWriteStatusInfo | null {
   if (data.write_issue_unit_count > 0) {
     const issueDetails = data.units
-      .filter(
-        (u) =>
-          u.write_status === "failed" ||
-          u.write_status === "mismatch" ||
-          u.write_status === "unconfirmed",
-      )
+      .filter((u) => isTerminalWriteIssue(u.write_status))
       .map((u) => (u.write_status_detail ? `${u.name}: ${u.write_status_detail}` : u.name));
     return {
       kind: "issue",
@@ -477,6 +465,7 @@ export function computeHouseAirflowCapacity(data: HouseOverviewPayload): HouseAi
 export function computeHouseFilterSoon(
   data: HouseOverviewPayload,
   labels: HouseLabels,
+  common: CommonLabels,
   lang: string,
 ): HouseFilterSoonInfo | null {
   const soonUnits = data.units
@@ -497,7 +486,7 @@ export function computeHouseFilterSoon(
   const minDays = Math.max(0, Math.round(soonUnits[0].days_until_filter_change));
   const label =
     soonUnits.length === 1
-      ? labels.filter_soon_single.replaceAll("{days}", String(minDays))
+      ? common.filter_days.replaceAll("{days}", String(minDays))
       : labels.filter_soon_multi.replaceAll("{count}", String(soonUnits.length));
   const de = isGermanLang(lang);
   const details = soonUnits
@@ -575,7 +564,7 @@ export function computeBalanceGauge(
     fillWidthPct: 0,
     deltaValue: "0",
     deltaText: `0 ${common.m3h_unit}`,
-    directionLabel: labels.balance_balanced,
+    directionLabel: common.balanced,
   };
 }
 

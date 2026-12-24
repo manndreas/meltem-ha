@@ -1,10 +1,11 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { CardWidthController, type CardWidthHost } from "../src/controllers/card_width.ts";
 import { IntervalController } from "../src/controllers/interval.ts";
 import { WidgetDataController } from "../src/controllers/widget_data.ts";
-import { WsSubscriptionController } from "../src/controllers/ws_subscription.ts";
 import type { HomeAssistant } from "../src/types.ts";
+import { makeMockHass, mockCallWS } from "./helpers/hass.ts";
 
 class TestHost implements ReactiveControllerHost {
   controllers: ReactiveController[] = [];
@@ -24,6 +25,9 @@ class TestHost implements ReactiveControllerHost {
   }
   connect(): void {
     for (const c of this.controllers) c.hostConnected?.();
+  }
+  updated(): void {
+    for (const c of this.controllers) c.hostUpdated?.();
   }
   disconnect(): void {
     for (const c of this.controllers) c.hostDisconnected?.();
@@ -58,8 +62,101 @@ describe("IntervalController", () => {
   });
 });
 
-describe("WsSubscriptionController & WidgetDataController", () => {
-  it("subscribes via subscribeMessage and handles disconnect races", async () => {
+describe("CardWidthController", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("seeds width from clientWidth, observes ha-card contentRect changes, swaps targets, and disconnects", () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    const observed: Element[] = [];
+    const unobserved: Element[] = [];
+    let disconnected = false;
+
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe(el: Element): void {
+        observed.push(el);
+      }
+      unobserve(el: Element): void {
+        unobserved.push(el);
+      }
+      disconnect(): void {
+        disconnected = true;
+      }
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+
+    const root = document.createElement("div");
+    const card1 = document.createElement("ha-card");
+    root.appendChild(card1);
+    const controllers: ReactiveController[] = [];
+    const host = {
+      clientWidth: 400,
+      renderRoot: root,
+      addController(c: ReactiveController) {
+        controllers.push(c);
+      },
+      removeController() {},
+      requestUpdate() {},
+      updateComplete: Promise.resolve(true),
+    } as unknown as CardWidthHost;
+
+    const widths: number[] = [];
+    const ctrl = new CardWidthController(host, (w) => widths.push(w));
+
+    ctrl.hostConnected();
+    expect(ctrl.width).toBe(368);
+    expect(widths).toEqual([368]);
+    expect(observed).toEqual([card1]);
+
+    // Resize callback updates width only when positive and changed.
+    callbacks[0]?.([{ contentRect: { width: 520 } } as ResizeObserverEntry], {} as ResizeObserver);
+    callbacks[0]?.([{ contentRect: { width: 520 } } as ResizeObserverEntry], {} as ResizeObserver);
+    callbacks[0]?.([{ contentRect: { width: 0 } } as ResizeObserverEntry], {} as ResizeObserver);
+    expect(ctrl.width).toBe(520);
+    expect(widths).toEqual([368, 520]);
+
+    // Unchanged ha-card is a no-op; swapping ha-card unobserves old and observes new.
+    ctrl.hostUpdated();
+    expect(observed).toHaveLength(1);
+    const card2 = document.createElement("ha-card");
+    root.replaceChildren(card2);
+    ctrl.hostUpdated();
+    expect(unobserved).toEqual([card1]);
+    expect(observed).toEqual([card1, card2]);
+
+    ctrl.hostDisconnected();
+    expect(disconnected).toBe(true);
+  });
+
+  it("handles missing ResizeObserver and zero clientWidth gracefully", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    const root = document.createElement("div");
+    root.appendChild(document.createElement("ha-card"));
+    const host = {
+      clientWidth: 0,
+      renderRoot: root,
+      addController() {},
+      removeController() {},
+      requestUpdate() {},
+      updateComplete: Promise.resolve(true),
+    } as unknown as CardWidthHost;
+
+    const onWidth = vi.fn();
+    const ctrl = new CardWidthController(host, onWidth);
+    ctrl.hostConnected();
+    ctrl.hostUpdated();
+    ctrl.hostDisconnected();
+    expect(ctrl.width).toBe(0);
+    expect(onWidth).not.toHaveBeenCalled();
+  });
+});
+
+describe("WidgetDataController", () => {
+  it("subscribes via subscribeMessage, handles disconnect races, and deduplicates in-flight fallback", async () => {
     const host = new TestHost();
     const received: Array<Record<string, unknown>> = [];
     const pushHold: { cb: ((payload: unknown) => void) | null } = { cb: null };
@@ -67,43 +164,47 @@ describe("WsSubscriptionController & WidgetDataController", () => {
       throw new Error("already closed");
     });
 
-    const sub = new WsSubscriptionController<Record<string, unknown>>(host, {
+    let params: Record<string, unknown> = { language: "en" };
+    const ctrl = new WidgetDataController<Record<string, unknown>>(host, {
       subscribeType: "meltem_ventilation/subscribe_house_overview",
       fallbackType: "meltem_ventilation/house_overview",
+      getParams: () => params,
+      getWatchKey: () => "",
       onData: (d) => received.push(d),
     });
 
-    const hass: HomeAssistant = {
+    const hass = makeMockHass({
       connection: {
         subscribeMessage: vi.fn(async (cb) => {
           pushHold.cb = cb as (payload: unknown) => void;
           return unsub;
         }),
       },
-      callWS: vi.fn(async () => ({ supply: 80 })) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => ({ supply: 80 }),
+    });
 
-    expect(sub.sync(hass, "k1", { language: "en" })).toBe(true);
-    await vi.waitFor(() => expect(sub.isSubscribed).toBe(true));
-    expect(sub.sync(hass, "k1", { language: "en" })).toBe(false);
+    ctrl.setHass(hass);
+    await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
+    expect(ctrl.sync(false)).toBe(false);
 
     pushHold.cb?.({ supply: 40 });
     pushHold.cb?.({ supply: 55 });
     expect(received).toEqual([{ supply: 40 }, { supply: 55 }]);
 
-    await sub.refresh();
+    await ctrl.refresh();
     expect(received[2]).toEqual({ supply: 80 });
 
     host.disconnect();
     expect(unsub).toHaveBeenCalledOnce();
-    expect(sub.sync(hass, "k2", { language: "de" })).toBe(false);
+    params = { language: "de" };
+    expect(ctrl.sync(false)).toBe(false);
     host.connect();
-    await vi.waitFor(() => expect(sub.isSubscribed).toBe(true));
+    await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
 
     // Late-resolving subscribe after disconnect tears down stale subscription immediately.
     let resolveLate!: (fn: () => void) => void;
     const lateUnsub = vi.fn();
-    const slowHass: HomeAssistant = {
+    const slowHass = makeMockHass({
       connection: {
         subscribeMessage: vi.fn(
           () =>
@@ -112,37 +213,37 @@ describe("WsSubscriptionController & WidgetDataController", () => {
             }),
         ),
       },
-      callWS: vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"],
-    };
-    sub.sync(slowHass, "k3", { language: "en" });
+    });
+    params = { language: "en" };
+    ctrl.setHass(slowHass);
     host.disconnect();
     resolveLate(lateUnsub);
     await Promise.resolve();
     await Promise.resolve();
     expect(lateUnsub).toHaveBeenCalledOnce();
 
-    sub.sync(null, "", {});
-    expect(sub.isSubscribed).toBe(false);
-    await sub.refresh();
+    ctrl.setHass(null);
+    expect(ctrl.isSubscribed).toBe(false);
+    await ctrl.refresh();
 
     // Missing callWS enters fallback cleanly without throwing.
     host.connect();
-    sub.sync({} as HomeAssistant, "k4", {});
+    params = { k: 4 };
+    ctrl.setHass({} as HomeAssistant);
     await Promise.resolve();
-    expect(sub.sync({} as HomeAssistant, "k4", {})).toBe(false);
+    expect(ctrl.sync(false)).toBe(false);
 
     // Sync while fallback callWS is in-flight is deduplicated.
     let resolveInflight!: (v: unknown) => void;
-    const inflightHass: HomeAssistant = {
-      callWS: vi.fn(
-        () =>
-          new Promise((resolve) => {
-            resolveInflight = resolve;
-          }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
-    expect(sub.sync(inflightHass, "k5", {})).toBe(true);
-    expect(sub.sync(inflightHass, "k5", {})).toBe(false);
+    const inflightHass = makeMockHass({
+      callWS: () =>
+        new Promise((resolve) => {
+          resolveInflight = resolve;
+        }),
+    });
+    params = { k: 5 };
+    ctrl.setHass(inflightHass);
+    expect(ctrl.sync(false)).toBe(false);
     resolveInflight({ ok: true });
     await Promise.resolve();
   });
@@ -151,21 +252,22 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     const host = new TestHost();
     let failNext = true;
     let lang = "en";
-    const hass: HomeAssistant = {
+    const hassCallWS = mockCallWS(async () => {
+      if (failNext) throw { message: "Gateway busy" };
+      return {
+        found: true,
+        server_now_utc: "2026-12-22T20:00:00Z",
+        supply: 35,
+      };
+    });
+    const hass = makeMockHass({
       connection: {
         subscribeMessage: vi.fn(async () => {
           throw new Error("no sub");
         }),
       },
-      callWS: vi.fn(async () => {
-        if (failNext) throw { message: "Gateway busy" };
-        return {
-          found: true,
-          server_now_utc: "2026-12-22T20:00:00Z",
-          supply: 35,
-        };
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: hassCallWS,
+    });
 
     let watch = "a";
     const onData = vi.fn();
@@ -235,7 +337,7 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     host.connect();
 
     // Live subscribed hass ignores watch-key fallback polling and surfaces manual refresh errors.
-    const liveHass: HomeAssistant = {
+    const liveHass = makeMockHass({
       connection: {
         subscribeMessage: vi.fn(async (cb) => {
           (cb as (p: unknown) => void)({ found: true, server_now_utc: "bad-date", supply: 42 });
@@ -243,10 +345,10 @@ describe("WsSubscriptionController & WidgetDataController", () => {
           return () => {};
         }),
       },
-      callWS: vi.fn(async () => {
+      callWS: async () => {
         throw new Error("live refresh fail");
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     ctrl.setHass(liveHass);
     await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
     ctrl.setHass(liveHass);
@@ -254,7 +356,7 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     await ctrl.refresh();
     expect(ctrl.error).toBe("live refresh fail");
 
-    // Fallback without onFallbackHass exercises default watch-key path.
+    // Fallback without onData exercises default watch-key path.
     const simpleHost = new TestHost();
     const simpleCtrl = new WidgetDataController<string>(simpleHost, {
       subscribeType: "meltem_ventilation/subscribe_house_overview",
@@ -262,9 +364,7 @@ describe("WsSubscriptionController & WidgetDataController", () => {
       getParams: () => ({}),
       getWatchKey: () => watch,
     });
-    const simpleHass: HomeAssistant = {
-      callWS: vi.fn(async () => "ok") as unknown as HomeAssistant["callWS"],
-    };
+    const simpleHass = makeMockHass({ callWS: async () => "ok" });
     simpleCtrl.setHass(simpleHass);
     await vi.waitFor(() => expect(simpleCtrl.data).toBe("ok"));
     simpleCtrl.setHass(simpleHass);
@@ -278,7 +378,7 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     expect(ctrl.hass).toBeNull();
   });
 
-  it("reports subscribe errors when callWS is missing and re-syncs immediately on connection ready", async () => {
+  it("attaches a single ready listener, reports subscribe errors without callWS, and re-syncs on ready", async () => {
     const host = new TestHost();
     const listeners = new Map<string, Set<() => void>>();
     let attempts = 0;
@@ -315,13 +415,16 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     ctrl.setHass(hass);
     await vi.waitFor(() => expect(ctrl.error).toBe("socket closed"));
     expect(ctrl.loading).toBe(false);
+    // Single merged controller attaches exactly one "ready" listener per connection.
+    expect(listeners.get("ready")?.size).toBe(1);
 
     // Connection "ready" event clears retry cooldown and immediately re-subscribes.
     for (const fn of listeners.get("ready") ?? []) fn();
     await vi.waitFor(() => expect(ctrl.data).toEqual({ ok: true }));
     expect(ctrl.isSubscribed).toBe(true);
+    expect(attempts).toBe(2);
 
-    // Disconnect swallows rejected unsub promises cleanly.
+    // Disconnect swallows rejected unsub promises cleanly and removes the ready listener.
     host.disconnect();
     expect(listeners.get("ready")?.size ?? 0).toBe(0);
 
@@ -336,7 +439,8 @@ describe("WsSubscriptionController & WidgetDataController", () => {
   it("avoids JSON.stringify churn on unchanged primitive params, triggers single update per push, and localizes fallback errors", async () => {
     const host = new TestHost();
     const pushHold: { cb: ((payload: unknown) => void) | null } = { cb: null };
-    const hass: HomeAssistant = {
+    const hass = makeMockHass({
+      language: undefined,
       locale: { language: "de-DE" },
       connection: {
         subscribeMessage: vi.fn(async (cb) => {
@@ -344,8 +448,8 @@ describe("WsSubscriptionController & WidgetDataController", () => {
           return () => {};
         }),
       },
-      callWS: vi.fn(async () => ({ ok: true })) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => ({ ok: true }),
+    });
 
     let params: Record<string, unknown> = { unit: "slave_2", language: "de" };
     const ctrl = new WidgetDataController<{ ok: boolean }>(host, {
@@ -370,8 +474,10 @@ describe("WsSubscriptionController & WidgetDataController", () => {
     ctrl.setHass(hass);
     expect(stringifySpy).not.toHaveBeenCalled();
 
-    // Non-primitive nested param or different key count falls back to JSON.stringify cleanly.
-    params = { unit: "slave_2", language: "de", extra: { nested: 1 } };
+    // Equal nested object param compares structurally via JSON.stringify fallback.
+    params = { unit: "slave_2", extra: { nested: 1 } };
+    ctrl.setHass(hass);
+    params = { unit: "slave_2", extra: { nested: 1 } };
     ctrl.setHass(hass);
     expect(stringifySpy).toHaveBeenCalled();
     params = { unit: "slave_2" };
@@ -382,12 +488,13 @@ describe("WsSubscriptionController & WidgetDataController", () => {
 
     // Localized German fallback error when error payload is empty.
     const errHost = new TestHost();
-    const errHass: HomeAssistant = {
+    const errHass = makeMockHass({
+      language: undefined,
       locale: { language: "de" },
-      callWS: vi.fn(async () => {
+      callWS: async () => {
         throw null;
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     const errCtrl = new WidgetDataController<{ ok: boolean }>(errHost, {
       subscribeType: "meltem_ventilation/subscribe_room_overview",
       fallbackType: "meltem_ventilation/room_overview",

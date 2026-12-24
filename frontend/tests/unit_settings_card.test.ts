@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MeltemUnitSettingsCard } from "../src/cards/unit_settings/unit-settings-card.ts";
 import {
@@ -16,150 +16,10 @@ import {
 } from "../src/cards/unit_settings/unit-settings-logic.ts";
 import type { UnitSettingsPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import { dismissFallbackToast } from "../src/toast.ts";
-import type { HomeAssistant } from "../src/types.ts";
+import { makeSettingField, makeUnitSettingsPayload as sampleSettings } from "./helpers/fixtures.ts";
+import { captureEvents, makeMockHass, makeSubHass } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-unit-settings-card", MeltemUnitSettingsCard);
-
-function sampleSettings(overrides: Partial<UnitSettingsPayload> = {}): UnitSettingsPayload {
-  return {
-    found: true,
-    language: "en",
-    server_now_utc: "2026-12-22T20:00:00Z",
-    entry_id: "e1",
-    unit_key: "slave_2",
-    device_id: "dev_living",
-    device_url: "/config/devices/device/dev_living",
-    name: "Living room",
-    profile: "ii_fc",
-    profile_label: "M-WRG-II (-FC)",
-    max_airflow: 100,
-    available: true,
-    operation_mode: "automatic",
-    control_settings_available: true,
-    supports_humidity_control: true,
-    supports_co2_control: true,
-    humidity_extract_air: 65,
-    co2_extract_air: 920,
-    humidity_settings: [
-      {
-        key: "humidity_starting_point",
-        entity_id: "number.living_humidity_start",
-        enabled: true,
-        value: 60,
-        min_value: 40,
-        max_value: 80,
-        step: 1,
-        unit: "%",
-        write_status: "confirmed",
-        write_status_detail: null,
-      },
-      {
-        key: "humidity_min_level",
-        entity_id: "number.living_humidity_min",
-        enabled: true,
-        value: 20,
-        min_value: 0,
-        max_value: 100,
-        step: 10,
-        unit: "%",
-        write_status: null,
-        write_status_detail: null,
-      },
-      {
-        key: "humidity_max_level",
-        entity_id: "number.living_humidity_max",
-        enabled: true,
-        value: 50,
-        min_value: 10,
-        max_value: 100,
-        step: 10,
-        unit: "%",
-        write_status: "pending",
-        write_status_detail: null,
-      },
-    ],
-    co2_settings: [
-      {
-        key: "co2_starting_point",
-        entity_id: "number.living_co2_start",
-        enabled: true,
-        value: 800,
-        min_value: 500,
-        max_value: 1200,
-        step: 1,
-        unit: "ppm",
-        write_status: "mismatch",
-        write_status_detail: "Readback 790",
-      },
-      {
-        key: "co2_min_level",
-        entity_id: "number.living_co2_min",
-        enabled: true,
-        value: 30,
-        min_value: 0,
-        max_value: 100,
-        step: 10,
-        unit: "%",
-        write_status: "failed",
-        write_status_detail: "Timeout",
-      },
-      {
-        key: "co2_max_level",
-        entity_id: "number.living_co2_max",
-        enabled: true,
-        value: 80,
-        min_value: 10,
-        max_value: 100,
-        step: 10,
-        unit: "%",
-        write_status: null,
-        write_status_detail: null,
-      },
-    ],
-    external_input_enabled: false,
-    external_input_settings: [
-      {
-        key: "external_input_level",
-        entity_id: null,
-        enabled: false,
-        value: null,
-        min_value: 10,
-        max_value: 100,
-        step: 10,
-        unit: "%",
-        write_status: null,
-        write_status_detail: null,
-      },
-      {
-        key: "external_input_on_delay",
-        entity_id: null,
-        enabled: false,
-        value: null,
-        min_value: 0,
-        max_value: 240,
-        step: 1,
-        unit: "min",
-        write_status: null,
-        write_status_detail: null,
-      },
-      {
-        key: "external_input_run_on",
-        entity_id: null,
-        enabled: false,
-        value: null,
-        min_value: 0,
-        max_value: 240,
-        step: 1,
-        unit: "min",
-        write_status: null,
-        write_status_detail: null,
-      },
-    ],
-    entities: {},
-    ...overrides,
-  };
-}
 
 describe("unit settings pure logic", () => {
   it("steps, normalizes, validates min <= max and ranges, and orders sequential writes safely", () => {
@@ -276,15 +136,14 @@ describe("unit settings pure logic", () => {
 
     const noLive = buildControlCurveGeometry("humidity", null, null, null, null);
     expect(noLive.liveX).toBeNull();
+    // Out-of-range starting point clamps x2 inside plot width and keeps liveActive false below start.
+    const clampedGeom = buildControlCurveGeometry("humidity", 100, 20, 80, 95);
+    expect(clampedGeom.xRampEnd).toBeLessThanOrEqual(clampedGeom.width - clampedGeom.padRight);
+    expect(clampedGeom.liveActive).toBe(false);
   });
 });
 
 describe("MeltemUnitSettingsCard Shadow DOM", () => {
-  afterEach(() => {
-    dismissFallbackToast();
-    document.body.innerHTML = "";
-  });
-
   it("renders curves, validates min <= max, batches sequential writes, and handles partial failures", async () => {
     const payload = sampleSettings();
     let failSecond = false;
@@ -295,21 +154,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         throw new Error("Modbus bus busy");
       }
     });
-    const callWS = vi.fn(async () => payload);
 
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    expect(MeltemUnitSettingsCard.getStubConfig().type).toBe("custom:meltem-unit-settings-card");
-    expect(MeltemUnitSettingsCard.getConfigForm().schema).toBeDefined();
-    expect(el.getCardSize()).toBe(3);
-    expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
-
     el.setConfig({ unit: "slave_2", default_expand_curves: true });
     expect(el.getCardSize()).toBe(6);
-    el.hass = {
-      language: "en",
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-      callService: callService as unknown as HomeAssistant["callService"],
-    };
+    el.hass = makeMockHass({ callWS: async () => payload, callService });
     document.body.appendChild(el);
 
     await vi.waitFor(() => {
@@ -414,18 +263,17 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       show_header: false,
       default_expand_curves: true,
     });
-    el.hass = {
-      language: "en",
+    el.hass = makeMockHass({
       connection: {
-        subscribeMessage: vi.fn(async (cb: (p: UnitSettingsPayload) => void) => {
-          sub.push = cb;
+        subscribeMessage: vi.fn(async (cb) => {
+          sub.push = cb as (p: UnitSettingsPayload) => void;
           resolveSub();
           return unsub;
-        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
+        }),
       },
-      callWS: vi.fn(async () => sampleSettings()) as unknown as HomeAssistant["callWS"],
-      callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
-    };
+      callWS: async () => sampleSettings(),
+      callService: async () => {},
+    });
     document.body.appendChild(el);
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mv-skeleton")).not.toBeNull();
@@ -454,16 +302,12 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
   });
 
   it("keeps 230V external input opt-in when disabled and editable when enabled on plain units", async () => {
-    const locSpy = vi.fn();
-    window.addEventListener("location-changed", locSpy);
+    const nav = captureEvents(window, "location-changed");
 
     // 1) Disabled external input -> collapsed by default, expanding shows hint + device link
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     el.setConfig({ unit: "slave_2", language: "de" });
-    el.hass = {
-      language: "de",
-      callWS: vi.fn(async () => sampleSettings()) as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ language: "de", callWS: async () => sampleSettings() });
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(
@@ -478,12 +322,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".us-optin-box")?.textContent).toContain("deaktiviert");
     el.shadowRoot?.querySelector<HTMLButtonElement>(".us-optin-box button")?.click();
-    expect(locSpy).toHaveBeenCalledOnce();
+    expect(nav.events).toHaveLength(1);
     el.remove();
 
     // 2) Plain unit with 1 enabled external-input entity auto-expands external input & shows partial hint
     const plainWithExt = sampleSettings({
-      profile: "s_plain",
       profile_label: "M-WRG-S",
       supports_humidity_control: false,
       supports_co2_control: false,
@@ -491,50 +334,34 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       co2_settings: [],
       external_input_enabled: true,
       external_input_settings: [
-        {
+        makeSettingField({
           key: "external_input_level",
           entity_id: "number.bath_ext_level",
           enabled: true,
           value: null,
           min_value: 10,
-          max_value: 100,
-          step: 10,
-          unit: "%",
-          write_status: null,
-          write_status_detail: null,
-        },
-        {
+        }),
+        makeSettingField({
           key: "external_input_on_delay",
-          entity_id: null,
           enabled: false,
           value: null,
-          min_value: 0,
           max_value: 240,
           step: 1,
           unit: "min",
-          write_status: null,
-          write_status_detail: null,
-        },
-        {
+        }),
+        makeSettingField({
           key: "external_input_run_on",
-          entity_id: null,
           enabled: false,
           value: null,
-          min_value: 0,
           max_value: 240,
           step: 1,
           unit: "min",
-          write_status: null,
-          write_status_detail: null,
-        },
+        }),
       ],
     });
     const el2 = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     el2.setConfig({ unit: "slave_3", language: "en" });
-    el2.hass = {
-      language: "en",
-      callWS: vi.fn(async () => plainWithExt) as unknown as HomeAssistant["callWS"],
-    };
+    el2.hass = makeMockHass({ callWS: async () => plainWithExt });
     document.body.appendChild(el2);
     await vi.waitFor(() => {
       expect(el2.shadowRoot?.querySelector(".us-disclosure-body")).not.toBeNull();
@@ -547,28 +374,14 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     );
     expect(extInput?.disabled).toBe(true);
 
-    // Out-of-range starting point clamps x2 inside plot width and keeps liveActive false below start.
-    const clampedGeom = buildControlCurveGeometry("humidity", 100, 20, 80, 95);
-    expect(clampedGeom.xRampEnd).toBeLessThanOrEqual(clampedGeom.width - clampedGeom.padRight);
-    expect(clampedGeom.liveActive).toBe(false);
-
     // Empty / invalid / snapped number input resyncs the DOM input value and allows reverting _applied.
-    let pushSettings: ((p: UnitSettingsPayload) => void) | null = null;
     const callSvc = vi.fn(async () => undefined);
+    const { hass: hass3, push: pushSettings } = makeSubHass(sampleSettings(), {
+      callService: callSvc,
+    });
     const el3 = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     el3.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
-    el3.hass = {
-      language: "en",
-      connection: {
-        subscribeMessage: vi.fn(async (cb) => {
-          pushSettings = cb as (p: UnitSettingsPayload) => void;
-          pushSettings(sampleSettings());
-          return () => {};
-        }),
-      },
-      callWS: vi.fn(async () => sampleSettings()) as unknown as HomeAssistant["callWS"],
-      callService: callSvc,
-    };
+    el3.hass = hass3;
     document.body.appendChild(el3);
     await vi.waitFor(() => {
       expect(el3.shadowRoot?.querySelector("input.us-num-input")).not.toBeNull();
@@ -601,24 +414,21 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       write_status: "failed",
       write_status_detail: "timeout",
     };
-    const pushFn = pushSettings as ((p: UnitSettingsPayload) => void) | null;
-    pushFn?.(failedSettings);
+    pushSettings(failedSettings);
     await el3.updateComplete;
-    el3.remove();
-
-    window.removeEventListener("location-changed", locSpy);
+    nav.stop();
   });
 
   it("renders error box and not-found state cleanly", async () => {
     let fail = true;
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     el.setConfig({ unit: "slave_2" });
-    el.hass = {
-      callWS: vi.fn(async () => {
+    el.hass = makeMockHass({
+      callWS: async () => {
         if (fail) throw new Error("WS failed");
         return sampleSettings({ found: false });
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
@@ -638,10 +448,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     });
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     el.setConfig({ unit: "slave_2", show_profile_badge: false, language: "en" });
-    el.hass = {
-      language: "en",
-      callWS: vi.fn(async () => manualPayload) as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS: async () => manualPayload });
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(3);
@@ -755,10 +562,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     };
     const offEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     offEl.setConfig({ unit: "slave_2", language: "en" });
-    offEl.hass = {
-      language: "en",
-      callWS: vi.fn(async () => offPayload) as unknown as HomeAssistant["callWS"],
-    };
+    offEl.hass = makeMockHass({ callWS: async () => offPayload });
     document.body.appendChild(offEl);
     await vi.waitFor(() => {
       expect(offEl.shadowRoot?.querySelector(".us-mode-chip")).not.toBeNull();
@@ -785,12 +589,10 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     // Automatic mode shows Active chips on both curves and no inactive mode chip in the header.
     const autoEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     autoEl.setConfig({ unit: "slave_2", language: "de" });
-    autoEl.hass = {
+    autoEl.hass = makeMockHass({
       language: "de",
-      callWS: vi.fn(async () =>
-        sampleSettings({ operation_mode: "automatic" }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => sampleSettings({ operation_mode: "automatic" }),
+    });
     document.body.appendChild(autoEl);
     await vi.waitFor(() => {
       expect(autoEl.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(3);
@@ -814,7 +616,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     expect(preHassEl.shadowRoot?.textContent).not.toContain("not found");
     preHassEl.remove();
 
-    const sub: { push?: (p: UnitSettingsPayload) => void } = {};
+    let pushSub!: (p: UnitSettingsPayload) => void;
     let resolveHanging!: () => void;
     let callCount = 0;
     const callService = vi.fn(
@@ -827,7 +629,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
           }
           // Second scenario: unit goes offline mid-batch after first write!
           if (callCount === 2) {
-            sub.push?.(sampleSettings({ available: false }));
+            pushSub(sampleSettings({ available: false }));
             resolve();
             return;
           }
@@ -835,20 +637,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         }),
     );
 
+    const { hass, push } = makeSubHass(sampleSettings(), { callService });
+    pushSub = push;
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     el.setConfig({ unit: 2 as unknown as string, language: "en", default_expand_curves: true });
-    el.hass = {
-      language: "en",
-      connection: {
-        subscribeMessage: vi.fn(async (cb) => {
-          sub.push = cb as (p: UnitSettingsPayload) => void;
-          sub.push(sampleSettings());
-          return () => {};
-        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
-      },
-      callWS: vi.fn(async () => sampleSettings()) as unknown as HomeAssistant["callWS"],
-      callService: callService as unknown as HomeAssistant["callService"],
-    };
+    el.hass = hass;
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll("input.us-num-input").length).toBe(6);
@@ -883,7 +676,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     // Switching target clears drafts cleanly; going offline disables Save & shows explicit offline alert.
     el.setConfig({ unit: "slave_3", language: "en", default_expand_curves: true });
     await el.updateComplete;
-    sub.push?.(sampleSettings());
+    push(sampleSettings());
     await el.updateComplete;
     const inputs2 = Array.from(
       el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input") ?? [],
@@ -895,7 +688,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     await el.updateComplete;
 
     // Push offline -> Save disabled, explicit offline banner visible, draft preserved.
-    sub.push?.(sampleSettings({ available: false }));
+    push(sampleSettings({ available: false }));
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-error")?.textContent).toContain(
       "unreachable",
@@ -905,7 +698,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     ).toBe(true);
 
     // Back online -> start 2-write batch where unit drops offline during write #1 -> aborts before write #2!
-    sub.push?.(sampleSettings({ available: true }));
+    push(sampleSettings({ available: true }));
     await el.updateComplete;
     el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
     await vi.waitFor(() => {
@@ -918,7 +711,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     expect(el.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
 
     // Plain unit offline also renders explicit offline alert.
-    sub.push?.(
+    push(
       sampleSettings({
         available: false,
         supports_humidity_control: false,
@@ -931,11 +724,10 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-error")?.textContent).toContain(
       "unreachable",
     );
-    el.remove();
   });
 
   it("handles immediate readback race honestly, preserves typing across pushes, aligns is-dirty, and surfaces post-load WS errors", async () => {
-    const sub: { push?: (p: UnitSettingsPayload) => void } = {};
+    let pushSub!: (p: UnitSettingsPayload) => void;
     let mode: "mismatch" | "confirmed" | "noop" = "mismatch";
     const callService = vi.fn(async () => {
       if (mode === "mismatch") {
@@ -947,7 +739,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
           write_status: "mismatch",
           write_status_detail: "Expected 75, device reported 70",
         };
-        sub.push?.(mismatchPayload);
+        pushSub(mismatchPayload);
       } else if (mode === "confirmed") {
         const confirmedPayload = sampleSettings();
         confirmedPayload.humidity_settings[0] = {
@@ -955,26 +747,20 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
           value: 68,
           write_status: "confirmed",
         };
-        sub.push?.(confirmedPayload);
+        pushSub(confirmedPayload);
       }
     });
 
+    const { hass, push } = makeSubHass(sampleSettings(), {
+      callWS: async () => {
+        throw new Error("Refresh timeout");
+      },
+      callService,
+    });
+    pushSub = push;
     const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     el.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
-    el.hass = {
-      language: "en",
-      connection: {
-        subscribeMessage: vi.fn(async (cb) => {
-          sub.push = cb as (p: UnitSettingsPayload) => void;
-          sub.push(sampleSettings());
-          return () => {};
-        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
-      },
-      callWS: vi.fn(async () => {
-        throw new Error("Refresh timeout");
-      }) as unknown as HomeAssistant["callWS"],
-      callService: callService as unknown as HomeAssistant["callService"],
-    };
+    el.hass = hass;
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll("input.us-num-input").length).toBe(6);
@@ -987,7 +773,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     co2Start.value = "9";
     co2Start.dispatchEvent(new Event("input", { bubbles: true }));
     await el.updateComplete;
-    sub.push?.(sampleSettings({ humidity_extract_air: 73 }));
+    push(sampleSettings({ humidity_extract_air: 73 }));
     await el.updateComplete;
     expect(co2Start.value).toBe("9");
     co2Start.value = "950";
@@ -1034,7 +820,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
 
     // 4) US-9: Reverting back to pre-applied value marks .us-field.is-dirty consistently with computeDirtyKeys!
     mode = "noop";
-    sub.push?.(sampleSettings());
+    push(sampleSettings());
     await el.updateComplete;
     const humMin = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[1];
     if (!humMin) return;
@@ -1053,25 +839,23 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
 
     // 5) SH-5 & US-16: Fallback mode watches data.entities and surfaces post-load WS refresh errors.
     let failFallback = false;
-    const fallbackCallWS = vi.fn(async () => {
-      if (failFallback) throw new Error("Fallback poll failed");
-      return sampleSettings({
-        entities: {
-          connectivity: "binary_sensor.living_connectivity",
-          operation_mode: "sensor.living_mode",
-        },
-      });
-    });
     const fbEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
     fbEl.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
-    fbEl.hass = {
-      language: "en",
+    fbEl.hass = makeMockHass({
       states: {
         "binary_sensor.living_connectivity": { state: "on" },
         "sensor.living_mode": { state: "automatic" },
       },
-      callWS: fallbackCallWS as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => {
+        if (failFallback) throw new Error("Fallback poll failed");
+        return sampleSettings({
+          entities: {
+            connectivity: "binary_sensor.living_connectivity",
+            operation_mode: "sensor.living_mode",
+          },
+        });
+      },
+    });
     document.body.appendChild(fbEl);
     await vi.waitFor(() => {
       expect(fbEl.shadowRoot?.querySelectorAll("svg.us-curve-svg").length).toBe(2);
@@ -1091,9 +875,6 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     });
     // Loaded curves remain visible underneath the post-load error banner.
     expect(fbEl.shadowRoot?.querySelectorAll("svg.us-curve-svg").length).toBe(2);
-
-    fbEl.remove();
-    el.remove();
   });
 
   it("expires optimistic _applied values after 20s even when no WebSocket push arrives", async () => {
@@ -1101,17 +882,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     try {
       const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
       el.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
-      el.hass = {
-        language: "en",
-        connection: {
-          subscribeMessage: vi.fn(async (cb) => {
-            (cb as (p: UnitSettingsPayload) => void)(sampleSettings());
-            return () => {};
-          }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
-        },
-        callWS: vi.fn(async () => sampleSettings()) as unknown as HomeAssistant["callWS"],
-        callService: vi.fn(async () => undefined) as unknown as HomeAssistant["callService"],
-      };
+      el.hass = makeSubHass(sampleSettings()).hass;
       document.body.appendChild(el);
       await vi.advanceTimersByTimeAsync(10);
       await el.updateComplete;
@@ -1131,19 +902,13 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       await vi.advanceTimersByTimeAsync(20_100);
       await el.updateComplete;
       expect(humStart.value).toBe("60");
-      el.remove();
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("provides accessible tooltips, scoped form ARIA, entity drill-downs, locale SVG labels, standalone header name, and dynamic card size", async () => {
-    const moreInfoIds: string[] = [];
-    const onMoreInfo = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ entityId?: string }>).detail;
-      if (detail?.entityId) moreInfoIds.push(detail.entityId);
-    };
-    window.addEventListener("hass-more-info", onMoreInfo);
+    const moreInfo = captureEvents<{ entityId?: string }>(window, "hass-more-info");
     try {
       const payload = sampleSettings({
         language: "de",
@@ -1168,10 +933,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
       expect(el.getCardSize()).toBe(3);
       el.setConfig({ unit: "slave_2", language: "de" });
-      el.hass = {
-        language: "de",
-        callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
-      };
+      el.hass = makeMockHass({ language: "de", callWS: async () => payload });
       document.body.appendChild(el);
       await vi.waitFor(() => {
         expect(el.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(3);
@@ -1267,7 +1029,10 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       // US-13: Clicking field label button and live sensor chip dispatches hass-more-info.
       el.shadowRoot?.querySelector<HTMLButtonElement>(".us-field-label-btn")?.click();
       el.shadowRoot?.querySelector<HTMLButtonElement>(".us-live-chip")?.click();
-      expect(moreInfoIds).toEqual(["number.living_humidity_start", "sensor.living_humidity"]);
+      expect(moreInfo.events.map((e) => e.entityId)).toEqual([
+        "number.living_humidity_start",
+        "sensor.living_humidity",
+      ]);
       el.remove();
 
       // US-15: Plain unit (0 curves) reports compact card size 3.
@@ -1275,9 +1040,8 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         "mv-test-unit-settings-card",
       ) as MeltemUnitSettingsCard;
       plainEl.setConfig({ unit: "slave_3", show_profile_badge: false, language: "en" });
-      plainEl.hass = {
-        language: "en",
-        callWS: vi.fn(async () =>
+      plainEl.hass = makeMockHass({
+        callWS: async () =>
           sampleSettings({
             name: "Hallway",
             supports_humidity_control: false,
@@ -1285,8 +1049,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
             humidity_settings: [],
             co2_settings: [],
           }),
-        ) as unknown as HomeAssistant["callWS"],
-      };
+      });
       document.body.appendChild(plainEl);
       await vi.waitFor(() => {
         expect(plainEl.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
@@ -1327,14 +1090,12 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         "mv-test-unit-settings-card",
       ) as MeltemUnitSettingsCard;
       switchEl.setConfig({ unit: "dev_living", default_expand_curves: true, language: "en" });
-      switchEl.hass = {
-        language: "en",
-        callWS: vi.fn(async (msg: Record<string, unknown>) =>
+      switchEl.hass = makeMockHass({
+        callWS: async (msg) =>
           msg.unit === "dev_bedroom"
-            ? sampleSettings({ unit_key: "slave_3", name: "Bedroom", device_id: "dev_bedroom" })
-            : sampleSettings({ unit_key: "slave_2", name: "Living", device_id: "dev_living" }),
-        ) as unknown as HomeAssistant["callWS"],
-      };
+            ? sampleSettings({ unit_key: "slave_3", name: "Bedroom" })
+            : sampleSettings({ unit_key: "slave_2", name: "Living" }),
+      });
       document.body.appendChild(switchEl);
       await vi.waitFor(() => {
         expect(switchEl.shadowRoot?.querySelector("input.us-num-input")).not.toBeNull();
@@ -1351,9 +1112,8 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         expect(switchEl.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Bedroom");
       });
       expect(switchEl.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
-      switchEl.remove();
     } finally {
-      window.removeEventListener("hass-more-info", onMoreInfo);
+      moreInfo.stop();
     }
   });
 });

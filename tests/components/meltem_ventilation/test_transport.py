@@ -27,16 +27,7 @@ from custom_components.meltem_ventilation.device import PolicyUnit, TransportPol
 _RETRY_DELAY = 5.0
 _SILENT = ModbusTimeoutError("silent")
 
-
-@pytest.fixture(name="sleeps", autouse=True)
-def sleeps_fixture(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    sleeps: list[float] = []
-
-    async def _sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-
-    monkeypatch.setattr("custom_components.meltem_ventilation.device.transport.async_sleep", _sleep)
-    return sleeps
+pytestmark = pytest.mark.usefixtures("sleeps")
 
 
 def _policy(

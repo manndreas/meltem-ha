@@ -12,135 +12,138 @@
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 
 import { defineElementOnce } from "../registry.ts";
+import { MV_TOKENS } from "../styles/tokens.ts";
 
 export class MeltemTooltip extends LitElement {
-  static override styles = css`
-    :host {
-      display: inline-flex;
-      align-items: center;
-      position: relative;
-      vertical-align: middle;
-    }
-
-    :host([data-open]) {
-      z-index: 50;
-    }
-
-    .mv-tip-btn {
-      position: relative;
-      appearance: none;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      box-sizing: border-box;
-      min-width: var(--mv-tip-size, 18px);
-      height: var(--mv-tip-size, 18px);
-      margin: 0;
-      padding: 0 2px;
-      margin-inline-start: var(--mv-tip-gap, 0px);
-      border-radius: 999px;
-      border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.42));
-      background: var(--secondary-background-color, rgba(127, 127, 127, 0.14));
-      color: color-mix(
-        in srgb,
-        var(--secondary-text-color, #666) 70%,
-        var(--primary-text-color, #1c1c1c)
-      );
-      font-family: inherit;
-      font-size: var(--mv-tip-font-size, 12px);
-      font-weight: 700;
-      line-height: 1;
-      cursor: help;
-      transform: translateY(var(--mv-tip-offset-y, 0px));
-      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
-    }
-
-    /* Expand touch/pointer hit area to >= 29x29px (WCAG 2.5.8 >= 24px). */
-    .mv-tip-btn::after {
-      content: "";
-      position: absolute;
-      inset: -7px;
-    }
-
-    .mv-tip-btn:hover,
-    .mv-tip-btn[aria-expanded="true"] {
-      border-color: var(--primary-color, #03a9f4);
-      color: var(--primary-text-color);
-      background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
-    }
-
-    .mv-tip-btn:focus-visible {
-      outline: 2px solid var(--primary-color, #03a9f4);
-      outline-offset: 2px;
-    }
-
-    .mv-tip-bubble {
-      position: absolute;
-      left: calc(50% + var(--mv-tip-shift, 0px));
-      z-index: 40;
-      width: max-content;
-      max-width: min(260px, 78vw);
-      padding: 8px 10px;
-      border-radius: 8px;
-      border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.34));
-      background: var(--ha-card-background, var(--card-background-color, #1f242c));
-      color: var(--primary-text-color);
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
-      font-size: max(12px, var(--ha-font-size-s, 0.78rem));
-      font-weight: 400;
-      line-height: 1.4;
-      text-align: start;
-      white-space: normal;
-      overflow-wrap: anywhere;
-      pointer-events: none;
-      display: none;
-      opacity: 0;
-      visibility: hidden;
-      transition: opacity 0.14s ease, transform 0.14s ease;
-    }
-
-    .mv-tip-bubble.is-top {
-      bottom: calc(100% + 7px);
-      transform: translateX(-50%) translateY(4px);
-    }
-
-    .mv-tip-bubble.is-top::after,
-    .mv-tip-bubble.is-bottom::after {
-      content: "";
-      position: absolute;
-      left: 0;
-      right: 0;
-      height: 10px;
-    }
-
-    .mv-tip-bubble.is-top::after {
-      top: 100%;
-    }
-
-    .mv-tip-bubble.is-bottom::after {
-      bottom: 100%;
-    }
-
-    .mv-tip-bubble.is-bottom {
-      top: calc(100% + 7px);
-      transform: translateX(-50%) translateY(-4px);
-    }
-
-    .mv-tip-bubble.is-open {
-      display: block;
-      opacity: 1;
-      visibility: visible;
-      pointer-events: auto;
-      transform: translateX(-50%) translateY(0);
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      .mv-tip-bubble,
-      .mv-tip-btn {
-        transition: none;
+  static override styles = [
+    MV_TOKENS,
+    css`
+      :host {
+        display: inline-flex;
+        align-items: center;
+        position: relative;
+        vertical-align: middle;
       }
-    }
-  `;
+
+      :host([data-open]) {
+        z-index: 50;
+      }
+
+      .mv-tip-btn {
+        position: relative;
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        min-width: var(--mv-tip-size, 18px);
+        height: var(--mv-tip-size, 18px);
+        margin: 0;
+        padding: 0 2px;
+        margin-inline-start: var(--mv-tip-gap, 0px);
+        border-radius: var(--mv-radius-pill);
+        border: 1px solid var(--mv-border-strong);
+        background: var(--mv-surface-subtle);
+        color: var(--mv-subtle-muted);
+        font-family: inherit;
+        font-size: var(--mv-tip-font-size, 12px);
+        font-weight: 700;
+        line-height: 1;
+        cursor: help;
+        transform: translateY(var(--mv-tip-offset-y, 0px));
+        transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+      }
+
+      /* Expand touch/pointer hit area to >= 29x29px (WCAG 2.5.8 >= 24px). */
+      .mv-tip-btn::after {
+        content: "";
+        position: absolute;
+        inset: -7px;
+      }
+
+      .mv-tip-btn:hover,
+      .mv-tip-btn[aria-expanded="true"] {
+        border-color: var(--primary-color, #03a9f4);
+        color: var(--primary-text-color);
+        background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
+      }
+
+      .mv-tip-bubble {
+        position: absolute;
+        left: calc(50% + var(--mv-tip-shift, 0px));
+        z-index: 40;
+        width: max-content;
+        max-width: min(260px, 78vw);
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--mv-border-strong);
+        background: var(--mv-surface-card);
+        color: var(--primary-text-color);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+        font-size: var(--mv-font-xs);
+        font-weight: 400;
+        line-height: 1.4;
+        text-align: start;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        pointer-events: none;
+        display: none;
+        opacity: 0;
+        transition: opacity 0.14s ease, transform 0.14s ease;
+      }
+
+      .mv-tip-bubble.is-top {
+        bottom: calc(100% + 7px);
+      }
+
+      .mv-tip-bubble.is-top::after,
+      .mv-tip-bubble.is-bottom::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 10px;
+      }
+
+      .mv-tip-bubble.is-top::after {
+        top: 100%;
+      }
+
+      .mv-tip-bubble.is-bottom::after {
+        bottom: 100%;
+      }
+
+      .mv-tip-bubble.is-bottom {
+        top: calc(100% + 7px);
+      }
+
+      .mv-tip-bubble.is-open {
+        display: block;
+        opacity: 1;
+        pointer-events: auto;
+        transform: translateX(-50%) translateY(0);
+      }
+
+      @starting-style {
+        .mv-tip-bubble.is-open {
+          opacity: 0;
+        }
+        .mv-tip-bubble.is-top.is-open {
+          transform: translateX(-50%) translateY(4px);
+        }
+        .mv-tip-bubble.is-bottom.is-open {
+          transform: translateX(-50%) translateY(-4px);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .mv-tip-bubble,
+        .mv-tip-btn {
+          transition: none;
+        }
+      }
+    `,
+  ];
 
   static override properties = {
     text: { type: String },

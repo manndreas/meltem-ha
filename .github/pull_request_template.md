@@ -11,6 +11,6 @@
 
 - [ ] Focused tests added or updated; full local check passes (see `AGENTS.md` → Validation)
 - [ ] Coverage stays above the `pyproject.toml` threshold; changed snapshots were reviewed line by line
-- [ ] Strings added to `strings.json` and all `translations/*.json`
+- [ ] Strings added to `strings.json` / `translations/*.json` or `locale/*.json`, and derived artifacts updated with `make sync`
 - [ ] User-facing entry added under `## Unreleased` in `CHANGELOG.md`; affected docs updated
 - [ ] Documented hardware quirks and register ranges untouched (or verified on a live gateway)

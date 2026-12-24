@@ -54,7 +54,7 @@ class WidgetCommandSpec:
     """Declarative specification generating one-shot and push-subscription WS commands."""
 
     ws_type: str
-    subscribe_type: str | None
+    subscribe_type: str
     builder: Callable[..., Mapping[str, Any]]
     include_unit: bool = False
     include_entity_id: bool = False
@@ -253,10 +253,9 @@ def register_ws_commands(hass: HomeAssistant) -> None:
             _make_oneshot_handler(spec),
             _widget_command_schema(spec.ws_type, spec),
         )
-        if spec.subscribe_type is not None:
-            websocket_api.async_register_command(
-                hass,
-                spec.subscribe_type,
-                _make_subscribe_handler(spec),
-                _widget_command_schema(spec.subscribe_type, spec),
-            )
+        websocket_api.async_register_command(
+            hass,
+            spec.subscribe_type,
+            _make_subscribe_handler(spec),
+            _widget_command_schema(spec.subscribe_type, spec),
+        )

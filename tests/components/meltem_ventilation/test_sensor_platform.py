@@ -33,7 +33,6 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation import entity as entity_module
 from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
-from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.entity import MeltemEntity
 from custom_components.meltem_ventilation.models import (
@@ -42,22 +41,26 @@ from custom_components.meltem_ventilation.models import (
 )
 from custom_components.meltem_ventilation.sensor import (
     CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
-    GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION,
-    GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION,
+    GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
     GATEWAY_SENSOR_DESCRIPTIONS,
-    HEAT_LOSS_ENERGY_DESCRIPTION,
-    HEAT_RECOVERY_ENERGY_DESCRIPTION,
     ROOM_DIAGNOSTIC_DESCRIPTIONS,
     SENSOR_DESCRIPTIONS,
     MeltemCumulativeGatewayDiagnosticSensor,
+    MeltemGatewayAggregateSensor,
     MeltemGatewayDiagnosticSensor,
-    MeltemGatewayHeatRecoveryEnergySensor,
-    MeltemHeatRecoveryEnergySensor,
     MeltemModbusDevicePathSensor,
     MeltemModbusSlaveSensor,
     MeltemRoomAppSetupCodeSensor,
     MeltemRoomDiagnosticSensor,
     MeltemSensorEntity,
+)
+from custom_components.meltem_ventilation.thermal_energy import (
+    GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION,
+    GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION,
+    HEAT_LOSS_ENERGY_DESCRIPTION,
+    HEAT_RECOVERY_ENERGY_DESCRIPTION,
+    MeltemGatewayHeatRecoveryEnergySensor,
+    MeltemHeatRecoveryEnergySensor,
 )
 
 from .common import TEST_ENTRY_ID, mock_coordinator
@@ -76,21 +79,13 @@ _ROOM = RoomConfig(
 )
 _SENSORS = {description.key: description for description in SENSOR_DESCRIPTIONS}
 _GATEWAY_SENSORS = {description.key: description for description in GATEWAY_SENSOR_DESCRIPTIONS}
+_GATEWAY_AGGREGATES = {
+    description.key: description for description in GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS
+}
 
 
 def _coordinator(state: RoomState | None = None) -> MagicMock:
-    coordinator = mock_coordinator()
-    coordinator.last_update_success = True
-    coordinator.room_available.return_value = True
-    coordinator.read_group_for_entity.side_effect = (
-        MeltemDataUpdateCoordinator.read_group_for_entity
-    )
-    coordinator.read_group_available.return_value = True
-    coordinator.data = {} if state is None else {"unit_1": state}
-    type(coordinator).safe_data = property(
-        lambda self: self.data if isinstance(self.data, dict) else {}
-    )
-    return coordinator
+    return mock_coordinator(data={} if state is None else {"unit_1": state})
 
 
 def _sensor(key: str, state: RoomState | None = None) -> MeltemSensorEntity:
@@ -639,7 +634,7 @@ class TestGatewayDiagnostics:
                 error_status=False, filter_change_due=False, supply_air_flow=60, extract_air_flow=30
             ),
         }
-        entity = MeltemGatewayDiagnosticSensor(coordinator, "entry", _GATEWAY_SENSORS[key])
+        entity = MeltemGatewayAggregateSensor(coordinator, "entry", _GATEWAY_AGGREGATES[key])
         assert entity.native_value == expected
         attributes = entity.extra_state_attributes
         assert attributes is not None
@@ -655,16 +650,16 @@ class TestGatewayDiagnostics:
     def test_totals_are_independent_per_direction(self) -> None:
         coordinator = _coordinator(RoomState(supply_air_flow=0, extract_air_flow=None))
         coordinator.rooms = [_ROOM]
-        supply = MeltemGatewayDiagnosticSensor(
-            coordinator, "entry", _GATEWAY_SENSORS["gateway_supply_air_flow"]
+        supply = MeltemGatewayAggregateSensor(
+            coordinator, "entry", _GATEWAY_AGGREGATES["gateway_supply_air_flow"]
         )
-        extract = MeltemGatewayDiagnosticSensor(
-            coordinator, "entry", _GATEWAY_SENSORS["gateway_extract_air_flow"]
+        extract = MeltemGatewayAggregateSensor(
+            coordinator, "entry", _GATEWAY_AGGREGATES["gateway_extract_air_flow"]
         )
         assert supply.native_value == 0
         assert extract.native_value is None
-        delta = MeltemGatewayDiagnosticSensor(
-            coordinator, "entry", _GATEWAY_SENSORS["gateway_airflow_delta"]
+        delta = MeltemGatewayAggregateSensor(
+            coordinator, "entry", _GATEWAY_AGGREGATES["gateway_airflow_delta"]
         )
         assert delta.native_value is None
 
@@ -675,7 +670,7 @@ class TestGatewayDiagnostics:
     def test_no_rooms_is_unknown(self, key: str) -> None:
         coordinator = _coordinator()
         coordinator.rooms = []
-        entity = MeltemGatewayDiagnosticSensor(coordinator, "entry", _GATEWAY_SENSORS[key])
+        entity = MeltemGatewayAggregateSensor(coordinator, "entry", _GATEWAY_AGGREGATES[key])
         assert entity.native_value is None
 
     def test_airflow_delta_unions_unknown_units_from_both_directions(self) -> None:
@@ -688,8 +683,8 @@ class TestGatewayDiagnostics:
             "unit_1": RoomState(supply_air_flow=30, extract_air_flow=None),
             "unit_2": RoomState(supply_air_flow=None, extract_air_flow=20),
         }
-        entity = MeltemGatewayDiagnosticSensor(
-            coordinator, "entry", _GATEWAY_SENSORS["gateway_airflow_delta"]
+        entity = MeltemGatewayAggregateSensor(
+            coordinator, "entry", _GATEWAY_AGGREGATES["gateway_airflow_delta"]
         )
 
         assert entity.native_value is None
@@ -699,7 +694,7 @@ class TestGatewayDiagnostics:
         }
 
     def test_airflow_delta_metadata(self) -> None:
-        description = _GATEWAY_SENSORS["gateway_airflow_delta"]
+        description = _GATEWAY_AGGREGATES["gateway_airflow_delta"]
 
         assert description.native_unit_of_measurement == UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR
         assert description.state_class == SensorStateClass.MEASUREMENT
@@ -745,7 +740,7 @@ class TestGatewayDiagnostics:
         )
         coordinator.rooms = [_ROOM]
         coordinator.last_update_success = False
-        entity = MeltemGatewayDiagnosticSensor(coordinator, "entry", _GATEWAY_SENSORS[key])
+        entity = MeltemGatewayAggregateSensor(coordinator, "entry", _GATEWAY_AGGREGATES[key])
 
         assert entity.native_value is None
         assert entity.extra_state_attributes == {
@@ -765,7 +760,7 @@ class TestGatewayDiagnostics:
             )
         )
         coordinator.rooms = [_ROOM]
-        entity = MeltemGatewayDiagnosticSensor(coordinator, "entry", _GATEWAY_SENSORS[key])
+        entity = MeltemGatewayAggregateSensor(coordinator, "entry", _GATEWAY_AGGREGATES[key])
 
         assert entity.native_value is None
         assert entity.extra_state_attributes == {
@@ -1216,7 +1211,7 @@ class TestHeatRecoverySensors:
             ),
             "unit_3": RoomState(supply_air_flow=50, extract_air_flow=50),
         }
-        entity = MeltemGatewayDiagnosticSensor(coordinator, "entry", _GATEWAY_SENSORS[key])
+        entity = MeltemGatewayAggregateSensor(coordinator, "entry", _GATEWAY_AGGREGATES[key])
         assert entity.entity_registry_enabled_default is False
 
         assert entity.native_value == pytest.approx(expected_total)

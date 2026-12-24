@@ -12,9 +12,9 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
+import probatio as vol
 from homeassistant import config_entries
 from homeassistant.config_entries import (
-    ConfigEntryState,
     ConfigFlowResult,
     ConfigSubentryFlow,
 )
@@ -46,12 +46,9 @@ from .flow_helpers import (
     build_rooms_from_profiles,
     connection_error,
     connection_schema,
-    port_schema,
-    probe_profiles,
-    profile_defaults,
-    profile_field_key,
     profile_mismatches,
     profiles_form,
+    selected_profiles_by_slave,
 )
 from .gateway_connection import (
     GatewayConnection,
@@ -63,7 +60,7 @@ from .gateway_connection import (
 from .models import MeltemIntegrationConfigEntry, UnitProbeResult
 from .options_flow import MeltemVentilationOptionsFlow
 from .subentry_flow import MeltemUnitSubentryFlow
-from .units import unit_subentry_data
+from .units import loaded_coordinator, unit_subentry_data
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,7 +83,6 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._connection: GatewayConnection = SerialGatewayConnection(DEFAULT_PORT)
         self._discovered_slaves: list[int] = []
         self._probe_results_by_slave: dict[int, UnitProbeResult] = {}
-        self._detected_profile_by_slave: dict[int, str] = {}
         self._selected_profiles: dict[str, Any] = {}
         self._profile_mismatches = ""
         self._usb_title_placeholders: dict[str, str] | None = None
@@ -181,13 +177,22 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             raw_port = str(user_input[CONF_PORT])
             try:
-                self._connection = SerialGatewayConnection(raw_port)
+                connection = SerialGatewayConnection(raw_port)
             except ValueError:
                 return self._show_confirm_usb_form(
                     errors={CONF_PORT: "invalid_serial_port"},
                     port=raw_port,
                 )
-            return await self.async_step_scan()
+            connection = SerialGatewayConnection(
+                await async_resolve_port(self.hass, connection.port)
+            )
+            self._connection = connection
+            # The port may have been edited after USB discovery set the unique ID.
+            await self.async_set_unique_id(connection.unique_id)
+            self._abort_if_unique_id_configured()
+            if (error := await self._async_scan(connection)) is not None:
+                return self._show_confirm_usb_form(errors={"base": error})
+            return await self.async_step_profiles()
 
         return self._show_confirm_usb_form()
 
@@ -202,7 +207,7 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         shown_port = self._serial_port if port is None else port
         return self.async_show_form(
             step_id="confirm_usb",
-            data_schema=port_schema(shown_port),
+            data_schema=vol.Schema({vol.Required(CONF_PORT, default=shown_port): str}),
             errors=errors,
             description_placeholders=self._usb_title_placeholders
             or {
@@ -211,18 +216,6 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 "description": "—",
             },
         )
-
-    async def async_step_scan(self) -> ConfigFlowResult:
-        """Scan the gateway for configured units."""
-
-        connection = SerialGatewayConnection(await async_resolve_port(self.hass, self._serial_port))
-        self._connection = connection
-        # The port may have been edited after USB discovery set the unique ID.
-        await self.async_set_unique_id(connection.unique_id)
-        self._abort_if_unique_id_configured()
-        if (error := await self._async_scan(connection)) is not None:
-            return self._show_confirm_usb_form(errors={"base": error})
-        return await self.async_step_profiles()
 
     async def _async_connection(self, data: dict[str, Any]) -> GatewayConnection:
         """Validate network input or resolve a stable serial device path."""
@@ -259,7 +252,6 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._connection = connection
         self._discovered_slaves = slaves
         self._probe_results_by_slave = probe_results
-        self._detected_profile_by_slave = probe_profiles(probe_results)
         return None
 
     async def async_step_profiles(
@@ -273,32 +265,17 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._selected_profiles = dict(user_input)
             self._profile_mismatches = profile_mismatches(
-                {
-                    slave: str(user_input[profile_field_key(slave)])
-                    for slave in self._discovered_slaves
-                },
+                selected_profiles_by_slave(self._discovered_slaves, user_input),
                 self._probe_results_by_slave,
             )
             if self._profile_mismatches:
                 return await self.async_step_confirm_profile_mismatch()
             return self._create_profiles()
 
-        defaults = profile_defaults(
-            self._discovered_slaves,
-            self._detected_profile_by_slave,
-            probes_by_slave=self._probe_results_by_slave,
-        )
-        defaults.update(
-            {
-                slave: str(self._selected_profiles[profile_field_key(slave)])
-                for slave in self._discovered_slaves
-                if profile_field_key(slave) in self._selected_profiles
-            }
-        )
         data_schema, placeholders = profiles_form(
             self._discovered_slaves,
-            defaults,
             self._probe_results_by_slave,
+            selected_profiles=self._selected_profiles,
         )
         return self.async_show_form(
             step_id="profiles",
@@ -358,14 +335,13 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return self.async_abort(reason="already_configured")
                 if connection != current:
                     try:
-                        runtime = getattr(entry, "runtime_data", None)
+                        coordinator = loaded_coordinator(entry)
                         if (
                             not isinstance(current, SerialGatewayConnection)
                             and not isinstance(connection, SerialGatewayConnection)
-                            and entry.state is ConfigEntryState.LOADED
-                            and runtime is not None
+                            and coordinator is not None
                         ):
-                            await runtime.coordinator.async_validate_replacement(
+                            await coordinator.async_validate_replacement(
                                 partial(async_validate_port, self.hass, connection)
                             )
                         else:

@@ -2,12 +2,12 @@
  * Pure domain/presentation helpers for `custom:meltem-heat-recovery-card`.
  */
 
-import type { CommonUiI18nKey, HrvCardI18nKey } from "../../generated/card_i18n.ts";
+import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
+import type { HrvCardI18nKey } from "../../generated/i18n/hrv.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
 import {
   formatDecimal,
   formatPercent,
-  formatSignedDecimal,
   formatSignedTemperatureDelta,
   formatTemperature,
 } from "../../shared/format.ts";
@@ -87,13 +87,13 @@ export function hrvFlowModeBadge(
           ? ` · ${balancedFlow}\u00a0${m3hUnit}`
           : "";
       return {
-        label: `${labels.state_balanced}${flowSuffix}`,
+        label: `${common.balanced}${flowSuffix}`,
         tone: "ok",
         icon: "mdi:scale-balance",
       };
     }
     case "unbalanced":
-      return { label: labels.state_unbalanced, tone: "info", icon: "mdi:scale-unbalanced" };
+      return { label: common.mode_unbalanced, tone: "info", icon: "mdi:scale-unbalanced" };
     case "supply_only":
       return {
         label: labels.state_supply_only,
@@ -134,36 +134,32 @@ export function flowAnimationDurationSeconds(
   return _FLOW_DURATION_BUCKETS_S[bucket];
 }
 
-/** Sensible temperature delta `ΔT = T_supply − T_outdoor` while supply fan moves air. */
-export function computeTempGain(data: RoomOverviewPayload): number | null {
+function _computeActiveSupplyTempDelta(
+  data: RoomOverviewPayload,
+  referenceTemp: number | null,
+): number | null {
   if (!data.available) return null;
   const { supply } = schematicAirflows(data);
   if (supply === null || !Number.isFinite(supply) || supply <= 0) return null;
   if (
     typeof data.supply_air_temperature !== "number" ||
     !Number.isFinite(data.supply_air_temperature) ||
-    typeof data.outdoor_air_temperature !== "number" ||
-    !Number.isFinite(data.outdoor_air_temperature)
+    typeof referenceTemp !== "number" ||
+    !Number.isFinite(referenceTemp)
   ) {
     return null;
   }
-  return Math.round((data.supply_air_temperature - data.outdoor_air_temperature) * 10) / 10;
+  return Math.round((data.supply_air_temperature - referenceTemp) * 10) / 10;
+}
+
+/** Sensible temperature delta `ΔT = T_supply − T_outdoor` while supply fan moves air. */
+export function computeTempGain(data: RoomOverviewPayload): number | null {
+  return _computeActiveSupplyTempDelta(data, data.outdoor_air_temperature);
 }
 
 /** Comfort delta `T_supply − T_extract` showing how close incoming air is to room temperature. */
 export function computeSupplyRoomDelta(data: RoomOverviewPayload): number | null {
-  if (!data.available) return null;
-  const { supply } = schematicAirflows(data);
-  if (supply === null || !Number.isFinite(supply) || supply <= 0) return null;
-  if (
-    typeof data.supply_air_temperature !== "number" ||
-    !Number.isFinite(data.supply_air_temperature) ||
-    typeof data.extract_air_temperature !== "number" ||
-    !Number.isFinite(data.extract_air_temperature)
-  ) {
-    return null;
-  }
-  return Math.round((data.supply_air_temperature - data.extract_air_temperature) * 10) / 10;
+  return _computeActiveSupplyTempDelta(data, data.extract_air_temperature);
 }
 
 /** Moisture delta `supply − extract` in `g/m³` (negative = ventilating dries the room). */
@@ -203,6 +199,7 @@ export function computeHrvCardTone(data: RoomOverviewPayload): CardTone {
 export function hrvExplanationText(
   status: string | null,
   labels: HrvLabels,
+  common: CommonLabels,
   available = true,
 ): string {
   if (!available) return labels.status_unavailable;
@@ -212,7 +209,7 @@ export function hrvExplanationText(
     case "fans_stopped":
       return labels.status_fans_stopped;
     case "temperature_spread_too_small":
-      return labels.status_spread_small;
+      return common.hrv_spread_small;
     default:
       return labels.status_missing;
   }
@@ -233,12 +230,6 @@ export function hrvCoreSubLabel(
 /** Format a signed temperature delta (`+15.1\u00a0°C`, `−2.4\u00a0°C`, `0.0\u00a0°C`), or `—` when non-finite. */
 export function formatSignedTemp(delta: number, lang: string, unit = "°C"): string {
   return formatSignedTemperatureDelta(delta, 1, lang, unit);
-}
-
-/** Format a signed moisture difference (`−3.5`, `+1.2`, `0.0`), or `—` when non-finite. */
-export function formatSignedMoisture(delta: number, lang: string): string {
-  if (!Number.isFinite(delta)) return "—";
-  return formatSignedDecimal(delta, 1, lang);
 }
 
 /** Format moisture delta as human-friendly directional copy (`2.1 g/m³ drier`, `0.8 g/m³ moister`). */

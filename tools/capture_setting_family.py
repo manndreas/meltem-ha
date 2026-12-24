@@ -253,7 +253,7 @@ def print_families() -> None:
 def build_payload(
     args: argparse.Namespace, family: FamilySpec, values: dict[str, int | None]
 ) -> dict[str, object]:
-    """Return the capture file content: metadata plus the captured values."""
+    """Return the capture file content: metadata plus non-null captured values."""
 
     return {
         "metadata": {
@@ -272,7 +272,7 @@ def build_payload(
                 for register_range in family.ranges
             ],
         },
-        "values": values,
+        "values": {key: value for key, value in values.items() if value is not None},
     }
 
 

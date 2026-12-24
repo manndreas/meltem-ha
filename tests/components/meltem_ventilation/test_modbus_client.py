@@ -59,7 +59,7 @@ from custom_components.meltem_ventilation.const import (
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
 from custom_components.meltem_ventilation.device import MeltemGateway
-from custom_components.meltem_ventilation.device.components import FanMotorHours, GatewayUtcClock
+from custom_components.meltem_ventilation.device.components import Uint32Register
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.mode_codec import (
@@ -76,6 +76,10 @@ from custom_components.meltem_ventilation.models import (
     RoomState,
 )
 
+from .common import read_events
+
+pytestmark = pytest.mark.usefixtures("sleeps")
+
 _PLAIN = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
 _S_PLAIN = replace(_PLAIN, profile="s_plain")
 _F = replace(_PLAIN, profile="ii_f")
@@ -87,23 +91,6 @@ _FLOW = RefreshPlan.only(refresh_airflow=True)
 _TEMPERATURES = RefreshPlan.only(refresh_temperatures=True, refresh_environment=True)
 _CONTROL_SETTINGS = RefreshPlan.only(refresh_control_settings=True)
 _REJECTED = IllegalDataAddressError()
-
-
-@pytest.fixture(autouse=True)
-def _no_transport_pause(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.device.transport.async_sleep", AsyncMock()
-    )
-
-
-@pytest.fixture(name="link")
-def link_fixture() -> MockModbusConnection:
-    return MockModbusConnection()
-
-
-@pytest.fixture(name="client")
-def client_fixture(link: MockModbusConnection) -> MeltemModbusClient:
-    return MeltemModbusClient(link.for_unit, port="/dev/ttyACM0")
 
 
 @pytest.fixture(name="unit")
@@ -227,15 +214,10 @@ async def test_room_app_setup_code_rejects_out_of_range_prefix(
     assert _reads(unit) == [(40000, 2)]
 
 
-@pytest.mark.parametrize(
-    ("component_type", "address"),
-    [(FanMotorHours, 41032), (GatewayUtcClock, 41015)],
-)
-async def test_diagnostic_components_decode_both_words(
-    unit: MockModbusUnit, component_type: type[FanMotorHours | GatewayUtcClock], address: int
-) -> None:
+@pytest.mark.parametrize("address", [41032, 41015])
+async def test_diagnostic_components_decode_both_words(unit: MockModbusUnit, address: int) -> None:
     unit.holding[address] = [0x007B, 2]
-    component = component_type(unit)
+    component = Uint32Register(unit, base_offset=address)
 
     await component.async_update()
 
@@ -429,11 +411,7 @@ def _float_words(value: float) -> list[int]:
 
 
 def _reads(unit: MockModbusUnit) -> list[tuple[int, int]]:
-    return [
-        (event.address, event.count)
-        for event in unit.read_events
-        if event.register_type == "holding"
-    ]
+    return read_events(unit, register_type="holding")
 
 
 async def _read_flow(
@@ -832,7 +810,8 @@ class TestMeasuredValues:
         state = RoomState()
         for _ in range(2):
             state = await client.read_room_state(_S_F, state, _TEMPERATURES)
-            client._component_backoff.clear_slave(_S_F.slave)
+            for component in ("extract_air_quality", "supply_air_quality"):
+                client._component_backoff.clear((_S_F.slave, component))
         state, outcome = await client.read_room(_S_F, state, _TEMPERATURES)
 
         assert state.extract_air_temperature == pytest.approx(19.3)

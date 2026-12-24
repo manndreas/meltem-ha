@@ -59,15 +59,15 @@ class CumulativeDiagnostics:
         self._read_failures = _nested_counters(data.get("read_failures"))
         self._write_issues = _nested_counters(data.get("write_issues"), depth=3)
 
+    @staticmethod
+    def _create_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+        return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}_{entry_id}")
+
     @classmethod
     async def async_create(cls, hass: HomeAssistant, entry_id: str) -> CumulativeDiagnostics:
         """Load persisted counters, tolerating missing or malformed stored data."""
 
-        store: Store[dict[str, Any]] = Store(
-            hass,
-            STORAGE_VERSION,
-            f"{STORAGE_KEY_PREFIX}_{entry_id}",
-        )
+        store = cls._create_store(hass, entry_id)
         try:
             stored = await store.async_load()
         except Exception:
@@ -82,12 +82,7 @@ class CumulativeDiagnostics:
     async def async_remove(cls, hass: HomeAssistant, entry_id: str) -> None:
         """Remove the persisted counters when their config entry is deleted."""
 
-        store: Store[dict[str, Any]] = Store(
-            hass,
-            STORAGE_VERSION,
-            f"{STORAGE_KEY_PREFIX}_{entry_id}",
-        )
-        await store.async_remove()
+        await cls._create_store(hass, entry_id).async_remove()
 
     @property
     def period_started_at(self) -> str:
@@ -157,9 +152,7 @@ class CumulativeDiagnostics:
         category = WRITE_ISSUE_CATEGORIES.get(status)
         if category is None:
             return
-        room_issues = self._write_issues.setdefault(room_key, {})
-        category_issues = room_issues.setdefault(category, {})
-        category_issues[write_key] = category_issues.get(write_key, 0) + 1
+        self._increment_nested(self._write_issues, room_key, category, write_key)
         self._schedule_save()
 
     def sensor_value(self, key: str) -> int:

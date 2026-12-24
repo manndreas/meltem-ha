@@ -17,12 +17,44 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   /* Keep status live regions mounted for screen readers while occupying 0px when empty. */
-  .mv-cv-live-region.is-empty,
-  .mv-alert-stack.is-empty {
+  .mv-cv-live-region.is-empty {
     height: 0;
     overflow: hidden;
     margin-block-end: calc(-1 * var(--mv-stack-gap, 12px));
     pointer-events: none;
+  }
+
+  .mv-divider-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+  }
+
+  .mv-divider-item {
+    padding: 10px 0;
+    border-top: 1px solid var(--mv-divider, rgba(127, 127, 127, 0.24));
+    background: transparent;
+    transition: background-color 0.15s ease;
+  }
+
+  .mv-divider-item:first-child {
+    border-top: none;
+    padding-top: 4px;
+  }
+
+  .mv-divider-item.is-warn {
+    background: color-mix(in srgb, var(--warning-color, #f59e0b) 9%, transparent);
+    padding-inline: 8px;
+    margin-inline: -8px;
+    border-radius: var(--mv-radius-s, 6px);
+  }
+
+  .mv-divider-item.is-error {
+    background: color-mix(in srgb, var(--error-color, #e53935) 9%, transparent);
+    padding-inline: 8px;
+    margin-inline: -8px;
+    border-radius: var(--mv-radius-s, 6px);
   }
 
   .mv-cv-banner {
@@ -717,6 +749,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .mv-divider-item,
     .mv-cv-balance-btn,
     .mv-cv-switch-track,
     .mv-cv-switch-thumb,

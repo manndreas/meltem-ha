@@ -6,7 +6,8 @@
  * live preview always matches backend service execution to the single m³/h.
  */
 
-import type { CommonUiI18nKey, CrossVentCardI18nKey } from "../../generated/card_i18n.ts";
+import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
+import type { CrossVentCardI18nKey } from "../../generated/i18n/cross_vent.ts";
 import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
@@ -14,10 +15,8 @@ import type {
 import {
   type CardTone,
   type ChipTone,
-  DEFAULT_BALANCED_RETURN_AIRFLOW,
-  isSensorCapableUnit,
-  planSensorReturn,
-  type SensorReturnPlan,
+  computeWriteStatusBadge,
+  isTerminalWriteIssue,
 } from "../shared.ts";
 
 export type CrossVentRole = "supply" | "neutral" | "extract";
@@ -121,35 +120,16 @@ export type CrossVentLabels = Readonly<Record<CrossVentCardI18nKey, string>>;
 export type CrossVentCommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export const DEFAULT_CROSS_VENT_AIRFLOW = 30;
-export const DEFAULT_RESUME_BALANCED_AIRFLOW = DEFAULT_BALANCED_RETURN_AIRFLOW;
-
-export const SUMMER_COOLING_MIN_ROOM_TEMP = 22.5;
-export const SUMMER_COOLING_MIN_OUTDOOR_TEMP = 8;
-export const SUMMER_COOLING_MIN_OUTDOOR_DELTA = 1.5;
-export const SUMMER_COOLING_MIN_ROOM_SPREAD = 0.5;
-export const AIR_QUALITY_CO2_THRESHOLD = 900;
-export const AIR_QUALITY_HUMIDITY_THRESHOLD = 65;
-
 export const MAX_LOCAL_FAVORITES = 5;
 export const MAX_FAVORITE_NAME_LENGTH = 40;
-export const LOCAL_FAVORITES_STORAGE_PREFIX = "meltem_cross_vent_favorites_v1:";
 
-export { planSensorReturn, type SensorReturnPlan };
-
-/** Return true when at least one configured unit supports automatic sensor control. */
-export function hasCrossVentSensorUnits(data: CrossVentilationPayload): boolean {
-  return data.units.some((u) => isSensorCapableUnit(u));
-}
-
-/** Return true when every configured unit supports automatic sensor control. */
-export function allCrossVentUnitsSensorCapable(data: CrossVentilationPayload): boolean {
-  return data.units.length > 0 && data.units.every((u) => isSensorCapableUnit(u));
-}
-
-/** Return true when at least one online unit supports automatic sensor control. */
-export function hasOnlineCrossVentSensorUnits(data: CrossVentilationPayload): boolean {
-  return data.units.some((u) => u.available && isSensorCapableUnit(u));
-}
+const _SUMMER_COOLING_MIN_ROOM_TEMP = 22.5;
+const _SUMMER_COOLING_MIN_OUTDOOR_TEMP = 8;
+const _SUMMER_COOLING_MIN_OUTDOOR_DELTA = 1.5;
+const _SUMMER_COOLING_MIN_ROOM_SPREAD = 0.5;
+const _AIR_QUALITY_CO2_THRESHOLD = 900;
+const _AIR_QUALITY_HUMIDITY_THRESHOLD = 65;
+const _LOCAL_FAVORITES_STORAGE_PREFIX = "meltem_cross_vent_favorites_v1:";
 
 function _normalizeStringRefList(raw: unknown): string[] | undefined {
   if (typeof raw === "string") {
@@ -403,9 +383,9 @@ function _isSuggestionEligible(unit: CrossVentilationUnitPayload): boolean {
 
 function _isAirQualityBurdened(unit: CrossVentilationUnitPayload): boolean {
   return (
-    (_isFiniteNumber(unit.co2_extract_air) && unit.co2_extract_air >= AIR_QUALITY_CO2_THRESHOLD) ||
+    (_isFiniteNumber(unit.co2_extract_air) && unit.co2_extract_air >= _AIR_QUALITY_CO2_THRESHOLD) ||
     (_isFiniteNumber(unit.humidity_extract_air) &&
-      unit.humidity_extract_air >= AIR_QUALITY_HUMIDITY_THRESHOLD)
+      unit.humidity_extract_air >= _AIR_QUALITY_HUMIDITY_THRESHOLD)
   );
 }
 
@@ -434,7 +414,7 @@ export function computeSmartCrossVentSuggestions(
 
   // 1. Summer cooling / flush warmest rooms when outdoor air is meaningfully cooler.
   const outdoor = data.outdoor_air_temperature;
-  if (_isFiniteNumber(outdoor) && outdoor >= SUMMER_COOLING_MIN_OUTDOOR_TEMP) {
+  if (_isFiniteNumber(outdoor) && outdoor >= _SUMMER_COOLING_MIN_OUTDOOR_TEMP) {
     // Only consider rooms warmer than outdoor air so one-sided supply never warms a cooler room.
     const tempUnits = eligible.filter(
       (u): u is CrossVentilationUnitPayload & { extract_air_temperature: number } =>
@@ -447,9 +427,9 @@ export function computeSmartCrossVentSuggestions(
       const coolest = sorted[0].extract_air_temperature;
       const warmest = sorted[sorted.length - 1].extract_air_temperature;
       if (
-        warmest >= SUMMER_COOLING_MIN_ROOM_TEMP &&
-        warmest - outdoor >= SUMMER_COOLING_MIN_OUTDOOR_DELTA &&
-        warmest - coolest >= SUMMER_COOLING_MIN_ROOM_SPREAD
+        warmest >= _SUMMER_COOLING_MIN_ROOM_TEMP &&
+        warmest - outdoor >= _SUMMER_COOLING_MIN_OUTDOOR_DELTA &&
+        warmest - coolest >= _SUMMER_COOLING_MIN_ROOM_SPREAD
       ) {
         const midpoint = (coolest + warmest) / 2;
         const supplyKeys = sorted
@@ -486,10 +466,10 @@ export function computeSmartCrossVentSuggestions(
     if (!seenSignatures.has(sig)) {
       const co2Values = burdened
         .map((u) => u.co2_extract_air)
-        .filter((v): v is number => _isFiniteNumber(v) && v >= AIR_QUALITY_CO2_THRESHOLD);
+        .filter((v): v is number => _isFiniteNumber(v) && v >= _AIR_QUALITY_CO2_THRESHOLD);
       const humValues = burdened
         .map((u) => u.humidity_extract_air)
-        .filter((v): v is number => _isFiniteNumber(v) && v >= AIR_QUALITY_HUMIDITY_THRESHOLD);
+        .filter((v): v is number => _isFiniteNumber(v) && v >= _AIR_QUALITY_HUMIDITY_THRESHOLD);
       suggestions.push({
         kind: "air_quality",
         supplyKeys,
@@ -538,7 +518,7 @@ export function rolesMatchSuggestion(
 /** Per-config-entry localStorage key for studio favorites. */
 export function localFavoritesStorageKey(entryId: string | null | undefined): string {
   const scope = entryId?.trim() || "default";
-  return `${LOCAL_FAVORITES_STORAGE_PREFIX}${scope}`;
+  return `${_LOCAL_FAVORITES_STORAGE_PREFIX}${scope}`;
 }
 
 function _safeBrowserStorage(): CrossVentStorageLike | null {
@@ -856,59 +836,17 @@ export function computeUnitWriteBadge(
   unit: CrossVentilationUnitPayload,
   common: CrossVentCommonLabels,
 ): CrossVentUnitWriteBadge | null {
-  switch (unit.write_status) {
-    case "failed":
-      return {
-        kind: "failed",
-        label: common.failed,
-        tone: "error",
-        icon: "mdi:alert-circle-outline",
-        detail: unit.write_status_detail,
-      };
-    case "mismatch":
-      return {
-        kind: "mismatch",
-        label: common.mismatch,
-        tone: "warn",
-        icon: "mdi:alert-outline",
-        detail: unit.write_status_detail,
-      };
-    case "unconfirmed":
-      return {
-        kind: "unconfirmed",
-        label: common.unconfirmed,
-        tone: "warn",
-        icon: "mdi:clock-alert-outline",
-        detail: unit.write_status_detail,
-      };
-    case "unverifiable":
-      return {
-        kind: "unverifiable",
-        label: common.unverifiable,
-        tone: "info",
-        icon: "mdi:information-outline",
-        detail: unit.write_status_detail,
-      };
-    case "pending":
-      return {
-        kind: "pending",
-        label: common.pending,
-        tone: "info",
-        icon: "mdi:progress-clock",
-        detail: null,
-      };
-    default:
-      if (unit.level_source === "pending") {
-        return {
-          kind: "pending",
-          label: common.pending,
-          tone: "info",
-          icon: "mdi:progress-clock",
-          detail: null,
-        };
-      }
-      return null;
-  }
+  const badge = computeWriteStatusBadge(unit.write_status, unit.write_status_detail, common, {
+    levelSource: unit.level_source,
+  });
+  if (!badge || badge.status === "confirmed") return null;
+  return {
+    kind: badge.status,
+    label: badge.label,
+    tone: badge.tone,
+    icon: badge.icon,
+    detail: badge.detail,
+  };
 }
 
 /** Summarize unit write-confirmation state across the cross-ventilation studio. */
@@ -960,7 +898,7 @@ export function computeCrossVentCardTone(
   }
   if (
     plan.issues.some((i) => i.kind === "capacity" || i.kind === "frost" || i.kind === "offline") ||
-    data.units.some((u) => u.write_status === "mismatch" || u.write_status === "unconfirmed")
+    data.units.some((u) => isTerminalWriteIssue(u.write_status) && u.write_status !== "failed")
   ) {
     return "amber";
   }
@@ -973,17 +911,18 @@ export function computeCrossVentStatusPill(
   data: CrossVentilationPayload,
   plan: CrossVentPlan,
   labels: CrossVentLabels,
+  common: CrossVentCommonLabels,
 ): { label: string; tone: ChipTone; icon: string } {
   if (data.gateway_connected === false) {
     return {
-      label: labels.gateway_offline,
+      label: common.gateway_offline,
       tone: "error",
       icon: "mdi:lan-disconnect",
     };
   }
   if (data.active_cross_ventilation.active) {
     return {
-      label: labels.status_active,
+      label: common.active,
       tone: "info",
       icon: "mdi:swap-horizontal-bold",
     };

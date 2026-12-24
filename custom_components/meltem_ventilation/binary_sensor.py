@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from operator import attrgetter
 
 from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
@@ -21,7 +22,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DATA_HEALTH_ENTITY_KEY, GATEWAY_SILENT_AFTER_SECONDS, READ_GROUP_ENTITY_KEYS
+from .const import DATA_HEALTH_ENTITY_KEY, READ_GROUP_ENTITY_KEYS
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import (
     MeltemEntity,
@@ -35,6 +36,7 @@ from .models import (
     MeltemIntegrationConfigEntry,
     RoomConfig,
     RoomState,
+    gateway_connected,
 )
 
 
@@ -42,7 +44,7 @@ from .models import (
 class MeltemBinarySensorDescription(BinarySensorEntityDescription):
     """Describe a Meltem binary sensor."""
 
-    value_fn: Callable[[RoomState], bool | None]
+    value_fn: Callable[[RoomState], bool | None] | None = None
     extra_read_groups: tuple[str, ...] = ()
     requires_room_available: bool = True
 
@@ -51,17 +53,14 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
     MeltemBinarySensorDescription(
         key="error_status",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        value_fn=lambda state: state.error_status,
     ),
     MeltemBinarySensorDescription(
         key="frost_protection_active",
-        value_fn=lambda state: state.frost_protection_active,
     ),
     MeltemBinarySensorDescription(
         key="filter_change_due",
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda state: state.filter_change_due,
     ),
     MeltemBinarySensorDescription(
         key="dehumidification_possible",
@@ -76,7 +75,6 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        value_fn=lambda state: state.rf_comm_status,
     ),
     MeltemBinarySensorDescription(
         key="device_fault",
@@ -84,7 +82,6 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         requires_room_available=False,
-        value_fn=lambda state: state.device_fault,
     ),
     MeltemBinarySensorDescription(
         key="value_error_status",
@@ -92,7 +89,6 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         requires_room_available=False,
-        value_fn=lambda state: state.value_error_status,
     ),
 )
 
@@ -151,8 +147,7 @@ class MeltemGatewayConnectivitySensor(MeltemGatewayEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool | None:
-        age = self.coordinator.client.transport_diagnostics()["seconds_since_any_answer"]
-        return None if age is None else age <= GATEWAY_SILENT_AFTER_SECONDS
+        return gateway_connected(self.coordinator.client.transport_diagnostics())
 
 
 class MeltemRoomConnectivitySensor(MeltemRoomDiagnosticEntity, BinarySensorEntity):
@@ -179,20 +174,17 @@ class MeltemBinarySensorEntity(MeltemEntity, BinarySensorEntity):
         room: RoomConfig,
         description: MeltemBinarySensorDescription,
     ) -> None:
-        super().__init__(coordinator, room, description.key, description.key)
+        super().__init__(coordinator, room, description.key)
         self.entity_description = description
         self._requires_room_available = description.requires_room_available
-
-    @property
-    def available(self) -> bool:
-        return super().available and all(
-            self.coordinator.read_group_available(self.room.key, group)
-            for group in self.entity_description.extra_read_groups
+        self._extra_read_groups = description.extra_read_groups
+        self._value_fn: Callable[[RoomState], bool | None] = description.value_fn or attrgetter(
+            description.key
         )
 
     @property
     def is_on(self) -> bool | None:
-        return self.entity_description.value_fn(self.room_state)
+        return self._value_fn(self.room_state)
 
 
 class MeltemDataHealthBinarySensor(MeltemRoomDiagnosticEntity, BinarySensorEntity):
@@ -204,7 +196,7 @@ class MeltemDataHealthBinarySensor(MeltemRoomDiagnosticEntity, BinarySensorEntit
     _unrecorded_attributes = frozenset({*READ_GROUP_ENTITY_KEYS, "writes"})
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
-        super().__init__(coordinator, room, DATA_HEALTH_ENTITY_KEY, DATA_HEALTH_ENTITY_KEY)
+        super().__init__(coordinator, room, DATA_HEALTH_ENTITY_KEY)
 
     @property
     def is_on(self) -> bool | None:

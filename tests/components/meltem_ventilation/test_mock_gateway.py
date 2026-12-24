@@ -101,13 +101,13 @@ def _fast_loopback_modbus_timing(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Production timing values are covered by dedicated unit tests in
     ``test_transport.py``, ``test_modbus_client_runtime.py``, and
-    ``test_coordinator_and_config_helpers.py``.
+    ``test_coordinator_writes.py``.
     """
     import custom_components.meltem_ventilation as integration_init
-    from custom_components.meltem_ventilation import coordinator as coordinator_mod
     from custom_components.meltem_ventilation import flow_helpers as flow_helpers_mod
     from custom_components.meltem_ventilation import modbus_client as modbus_client_mod
     from custom_components.meltem_ventilation import modbus_helpers as modbus_helpers_mod
+    from custom_components.meltem_ventilation import write_controller as write_controller_mod
 
     orig_prepare_unit = modbus_helpers_mod.prepare_unit
 
@@ -116,7 +116,7 @@ def _fast_loopback_modbus_timing(monkeypatch: pytest.MonkeyPatch) -> None:
         return orig_prepare_unit(*args, **kwargs)
 
     monkeypatch.setattr(integration_init, "DEFAULT_MAX_REQUESTS_PER_SECOND", 1000.0)
-    monkeypatch.setattr(coordinator_mod, "WRITE_SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr(write_controller_mod, "WRITE_SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(modbus_helpers_mod, "prepare_unit", _fast_prepare_unit)
     monkeypatch.setattr(modbus_client_mod, "prepare_unit", _fast_prepare_unit)
     monkeypatch.setattr(flow_helpers_mod, "prepare_unit", _fast_prepare_unit)

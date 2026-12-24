@@ -4,213 +4,79 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import importlib
-import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from functools import partial
-from pathlib import Path
-from typing import TYPE_CHECKING
 
-from modbus_connection import ModbusSerialParams, ModbusTcpParams
-from modbus_connection.tmodbus import ModbusConnection
-
+from tools._integration import (
+    AIRFLOW_PLAN,
+    DEFAULT_GAP_SECONDS,
+    DEFAULT_MAX_REQUESTS_PER_SECOND,
+    MODEL_PROFILES,
+    PROFILE_BY_DETECTED_SUFFIX,
+    SCHEDULER_PLANS,
+    MeltemConnectionError,
+    MeltemModbusClient,
+    RefreshPlan,
+    RoomConfig,
+    RoomState,
+    const,
+    detect_slave_details,
+    discover_gateway_nodes,
+    discover_rooms,
+    format_plan_failures,
+    new_transport_policy,
+    open_connection,
+    parse_profile,
+    prepare_unit,
+    print_rooms,
+    resolve_link_params,
+)
 from tools._link import (
-    GATEWAY_DEVICE_ID,
-    GuardedModbusConnection,
-    LinkOpenError,
+    ModbusReader,
     Sample,
     elapsed_ms,
-    link_params,
     print_summary,
     read_or_none,
     run,
     tool_parser,
 )
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-PACKAGE = "custom_components.meltem_ventilation"
+__all__ = [
+    "AIRFLOW_PLAN",
+    "DEFAULT_GAP_SECONDS",
+    "DEFAULT_MAX_REQUESTS_PER_SECOND",
+    "MODEL_PROFILES",
+    "MODES",
+    "PROFILE_BY_DETECTED_SUFFIX",
+    "SCHEDULER_PLANS",
+    "SINGLE_ROOM_MODES",
+    "MeltemConnectionError",
+    "MeltemModbusClient",
+    "RefreshPlan",
+    "RoomConfig",
+    "RoomState",
+    "detect_slave_details",
+    "discover_gateway_nodes",
+    "discover_rooms",
+    "new_transport_policy",
+    "open_connection",
+    "parse_args",
+    "parse_profile",
+    "prepare_unit",
+    "print_rooms",
+    "record",
+    "run_airflow_long_observe",
+    "run_cycles",
+    "run_mode",
+    "run_write_idle_check",
+    "run_write_observe",
+    "run_write_refresh",
+]
 
-
-def _install_package_stub() -> None:
-    """Register a package shell, so protocol modules load without ``__init__.py``."""
-
-    custom_components_module = sys.modules.setdefault(
-        "custom_components",
-        type(sys)("custom_components"),
-    )
-    package_module = sys.modules.setdefault(PACKAGE, type(sys)(PACKAGE))
-    package_module.__path__ = [str(REPO_ROOT / "custom_components" / "meltem_ventilation")]
-    setattr(custom_components_module, "meltem_ventilation", package_module)
-
-
-_install_package_stub()
-
-const = importlib.import_module(f"{PACKAGE}.const")
-models = importlib.import_module(f"{PACKAGE}.models")
-modbus_helpers = importlib.import_module(f"{PACKAGE}.modbus_helpers")
-modbus_client = importlib.import_module(f"{PACKAGE}.modbus_client")
-
-FIXED_TIMEOUT = const.FIXED_TIMEOUT
-MODEL_PROFILES: tuple[str, ...] = const.MODEL_PROFILES
-# Defaults follow the integration, so a run measures what Home Assistant does.
-DEFAULT_GAP_SECONDS: float = const.REQUEST_GAP_SECONDS
-DEFAULT_MAX_REQUESTS_PER_SECOND: float = const.DEFAULT_MAX_REQUESTS_PER_SECOND
-
-if TYPE_CHECKING:
-    from custom_components.meltem_ventilation.modbus_client import (
-        MeltemModbusClient as MeltemModbusClient,
-    )
-    from custom_components.meltem_ventilation.modbus_helpers import (
-        MeltemConnectionError as MeltemConnectionError,
-    )
-    from custom_components.meltem_ventilation.modbus_helpers import (
-        build_serial_params as build_serial_params,
-    )
-    from custom_components.meltem_ventilation.modbus_helpers import (
-        detect_slave_details as detect_slave_details,
-    )
-    from custom_components.meltem_ventilation.modbus_helpers import (
-        discover_gateway_nodes as discover_gateway_nodes,
-    )
-    from custom_components.meltem_ventilation.modbus_helpers import (
-        new_transport_policy as new_transport_policy,
-    )
-    from custom_components.meltem_ventilation.modbus_helpers import prepare_unit as prepare_unit
-    from custom_components.meltem_ventilation.models import RefreshPlan as RefreshPlan
-    from custom_components.meltem_ventilation.models import RoomConfig as RoomConfig
-    from custom_components.meltem_ventilation.models import RoomState as RoomState
-else:
-    RefreshPlan = models.RefreshPlan
-    RoomConfig = models.RoomConfig
-    RoomState = models.RoomState
-    MeltemModbusClient = modbus_client.MeltemModbusClient
-    MeltemConnectionError = modbus_helpers.MeltemConnectionError
-    build_serial_params = modbus_helpers.build_serial_params
-    detect_slave_details = modbus_helpers.detect_slave_details
-    discover_gateway_nodes = modbus_helpers.discover_gateway_nodes
-    new_transport_policy = modbus_helpers.new_transport_policy
-    prepare_unit = modbus_helpers.prepare_unit
-
-AIRFLOW_PLAN = RefreshPlan.only(refresh_airflow=True)
-SCHEDULER_PLANS: dict[str, RefreshPlan] = {
-    "airflow": AIRFLOW_PLAN,
-    "temperatures": RefreshPlan.only(refresh_temperatures=True, refresh_environment=True),
-    "status": RefreshPlan.only(refresh_status=True, refresh_filter_change_due=True),
-    "slow": RefreshPlan.only(
-        refresh_filter_days=True, refresh_operating_hours=True, refresh_control_settings=True
-    ),
-}
-PROFILE_BY_DETECTED_SUFFIX = {
-    "plain": "ii_plain",
-    "f": "ii_f",
-    "fc": "ii_fc",
-    "fc_voc": "ii_fc_voc",
-}
 SINGLE_ROOM_MODES = ("write_refresh", "write_idle_check", "write_observe", "airflow_long_observe")
 MODES = ("full", "scheduler", *SINGLE_ROOM_MODES)
-
-
-def _link_params(port: str) -> tuple[ModbusSerialParams | ModbusTcpParams, float]:
-    try:
-        return link_params(port)
-    except ValueError as err:
-        raise LinkOpenError(f"invalid gateway connection {port!r}: {err}") from err
-
-
-def open_connection(port: str) -> ModbusConnection:
-    """Create the gateway link the way Home Assistant's modbus integration does.
-
-    The link opens with the first request; ``prepare_unit`` asks for the
-    timeout and spacing per unit before that.
-    """
-
-    params, _ = _link_params(port)
-    return GuardedModbusConnection(params)
-
-
-async def discover_rooms(
-    connection: ModbusConnection,
-    port: str,
-    profiles: Mapping[int, str] | None = None,
-    *,
-    gap: float = DEFAULT_GAP_SECONDS,
-) -> list[RoomConfig]:
-    """Discover configured rooms and probe their supported keys.
-
-    The series cannot be probed, so a unit counts as M-WRG-II unless
-    ``profiles`` names its profile by slave address. Raises ``LinkOpenError``
-    when the serial link cannot be opened.
-    """
-
-    profiles = profiles or {}
-    _, timeout = _link_params(port)
-    policy = new_transport_policy(timeout=timeout)
-    rooms: list[RoomConfig] = []
-    try:
-        gateway = prepare_unit(
-            connection.for_unit(GATEWAY_DEVICE_ID),
-            GATEWAY_DEVICE_ID,
-            policy,
-            message_spacing=gap,
-            timeout=timeout,
-        )
-        slaves = await discover_gateway_nodes(
-            gateway,
-            port,
-            start=const.DEFAULT_SCAN_SLAVE_START,
-            end=const.DEFAULT_SCAN_SLAVE_END,
-        )
-        for index, slave in enumerate(slaves, start=1):
-            probe_result = await detect_slave_details(
-                prepare_unit(
-                    connection.for_unit(slave),
-                    slave,
-                    policy,
-                    message_spacing=gap,
-                    timeout=timeout,
-                )
-            )
-            profile = profiles.get(slave) or PROFILE_BY_DETECTED_SUFFIX.get(
-                probe_result.profile, "ii_plain"
-            )
-            rooms.append(
-                RoomConfig(
-                    key=f"unit_{index}",
-                    name=f"Unit {index}",
-                    slave=slave,
-                    profile=profile,
-                    preview=probe_result.preview,
-                    supported_entity_keys=frozenset(
-                        modbus_helpers.supported_entity_keys_for_profile(profile)
-                    ),
-                    product_id=probe_result.product_id,
-                    app_setup_code=probe_result.app_setup_code,
-                )
-            )
-    except MeltemConnectionError as err:
-        raise LinkOpenError(f"could not open serial connection on {port}: {err}") from err
-    return rooms
-
-
-def print_rooms(rooms: list[RoomConfig]) -> None:
-    """Print the discovered rooms with the position that --room-index uses."""
-
-    print("rooms:")
-    for index, room in enumerate(rooms, start=1):
-        print(f"  {index}: slave {room.slave} {room.profile} ({room.preview})")
-
-
-def parse_profile(value: str) -> tuple[int, str]:
-    """Parse one SLAVE=PROFILE override."""
-
-    slave, separator, profile = value.partition("=")
-    if not separator or not slave.isdigit() or profile not in MODEL_PROFILES:
-        raise argparse.ArgumentTypeError(
-            f"use SLAVE=PROFILE with one of: {', '.join(MODEL_PROFILES)}"
-        )
-    return int(slave), profile
 
 
 def record(
@@ -242,6 +108,32 @@ def _airflow(state: RoomState) -> int | None:
     return state.target_level if state.target_level is not None else state.supply_air_flow
 
 
+async def _read_single(unit: ModbusReader, address: int) -> int | None:
+    registers = await read_or_none(unit, address, 1)
+    return None if registers is None else registers[0]
+
+
+async def _read_raw_snapshot(unit: ModbusReader, *, detailed: bool = False) -> dict[str, object]:
+    """Read raw airflow and mode registers for write-experiment diagnostics."""
+
+    flow_block = await read_or_none(unit, const.REGISTER_EXTRACT_AIR_FLOW, 2)
+    mode_status = await read_or_none(unit, const.REGISTER_MODE_STATUS, 3)
+    if not detailed:
+        return {
+            "mode_status_41100_41102": mode_status,
+            "mode_block_41120_41122": await read_or_none(unit, const.REGISTER_MODE, 3),
+            "flow_block_41020_41021": flow_block,
+        }
+    return {
+        "flow_block_41020_41021": flow_block,
+        "mode_status_41100_41102": mode_status,
+        "mode_41120": await _read_single(unit, const.REGISTER_MODE),
+        "current_level_41121": await _read_single(unit, const.REGISTER_CURRENT_LEVEL),
+        "extract_target_41122": await _read_single(unit, const.REGISTER_EXTRACT_AIR_TARGET_LEVEL),
+        "software_version_40004": await _read_single(unit, const.REGISTER_SOFTWARE_VERSION),
+    }
+
+
 async def run_cycles(
     client: MeltemModbusClient,
     rooms: list[RoomConfig],
@@ -261,17 +153,15 @@ async def run_cycles(
                     states[room.key], outcome = await client.read_room(
                         room, states.get(room.key, RoomState()), plan
                     )
+                except MeltemConnectionError:
+                    raise
                 except Exception as err:  # noqa: BLE001 - record per-sample failures without aborting
                     record(
                         samples, room.slave, label, start, f"{type(err).__name__}: {err}", ok=False
                     )
                 else:
                     # Only this read's errors count, not old ones of skipped groups.
-                    failures = [
-                        f"{group}: {outcome.errors[group]}"
-                        for group in plan.read_groups()
-                        if group in outcome.errors
-                    ]
+                    failures = format_plan_failures(plan, outcome)
                     record(samples, room.slave, label, start, "; ".join(failures), ok=not failures)
     return samples
 
@@ -353,16 +243,9 @@ async def run_write_refresh(
     target_flow = max(0, baseline_flow + delta)
     samples: list[Sample] = []
 
-    async def read_raw_snapshot() -> dict[str, object]:
-        return {
-            "mode_status_41100_41102": await read_or_none(unit, const.REGISTER_MODE_STATUS, 3),
-            "mode_block_41120_41122": await read_or_none(unit, const.REGISTER_MODE, 3),
-            "flow_block_41020_41021": await read_or_none(unit, const.REGISTER_EXTRACT_AIR_FLOW, 2),
-        }
-
     async def write_and_poll(target: int, label: str) -> None:
         await _timed_write(client, room, target, label, samples)
-        print(f"  raw after {label}: {await read_raw_snapshot()}")
+        print(f"  raw after {label}: {await _read_raw_snapshot(unit)}")
         await asyncio.sleep(settle_seconds)
         phase = f"post_{label}"
         for attempt in range(1, max_polls + 1):
@@ -386,7 +269,7 @@ async def run_write_refresh(
         )
 
     print(f"write_refresh slave={room.slave} baseline={baseline_flow} target={target_flow}")
-    print(f"  raw before: {await read_raw_snapshot()}")
+    print(f"  raw before: {await _read_raw_snapshot(unit)}")
     async with _restore_after_write(room.slave, partial(write_and_poll, baseline_flow, "restore")):
         await write_and_poll(target_flow, "write")
     return samples
@@ -445,20 +328,7 @@ async def run_write_observe(
     """Write once, then observe several candidate readback registers over time."""
 
     unit = client.unit_for(room.slave)
-
-    async def single(address: int) -> int | None:
-        registers = await read_or_none(unit, address, 1)
-        return None if registers is None else registers[0]
-
-    async def snapshot() -> dict[str, object]:
-        return {
-            "flow_block_41020_41021": await read_or_none(unit, const.REGISTER_EXTRACT_AIR_FLOW, 2),
-            "mode_status_41100_41102": await read_or_none(unit, const.REGISTER_MODE_STATUS, 3),
-            "mode_41120": await single(const.REGISTER_MODE),
-            "current_level_41121": await single(const.REGISTER_CURRENT_LEVEL),
-            "extract_target_41122": await single(const.REGISTER_EXTRACT_AIR_TARGET_LEVEL),
-            "software_version_40004": await single(const.REGISTER_SOFTWARE_VERSION),
-        }
+    snapshot = partial(_read_raw_snapshot, unit, detailed=True)
 
     before = await snapshot()
     flow_block = before["flow_block_41020_41021"]
@@ -622,7 +492,7 @@ async def main() -> int:
 
     # The first request opens the link, after every unit asked for its
     # timeout, just like the shared connection in Home Assistant.
-    _, timeout = _link_params(args.port)
+    _, timeout = resolve_link_params(args.port)
     connection = open_connection(args.port)
     try:
         rooms = await discover_rooms(connection, args.port, dict(args.profile), gap=args.gap)

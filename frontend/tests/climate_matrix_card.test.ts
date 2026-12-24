@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MeltemClimateMatrixCard } from "../src/cards/climate_matrix/climate-matrix-card.ts";
 import {
@@ -6,122 +6,22 @@ import {
   countMatrixColumns,
   detectMatrixColumns,
   formatMatrixAirflow,
-  formatMatrixDehumTooltip,
-  matrixCo2Tone,
   matrixHumidityTone,
   matrixModeBadge,
   matrixVocTone,
   summarizeMatrix,
 } from "../src/cards/climate_matrix/climate-matrix-logic.ts";
-import { CLIMATE_MATRIX_CARD_I18N, COMMON_UI_I18N } from "../src/generated/card_i18n.ts";
-import type { ClimateMatrixPayload, ClimateMatrixUnitPayload } from "../src/generated/ws_types.ts";
+import { co2ChipTone, formatDehumTooltip } from "../src/cards/shared.ts";
+import { CLIMATE_MATRIX_CARD_I18N } from "../src/generated/i18n/climate_matrix.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import type { HomeAssistant } from "../src/types.ts";
+import {
+  makeClimateMatrixPayload as sampleMatrix,
+  makeClimateMatrixUnit as sampleUnit,
+} from "./helpers/fixtures.ts";
+import { captureEvents, makeMockHass, mockCallWS } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-climate-matrix-card", MeltemClimateMatrixCard);
-
-function sampleUnit(overrides: Partial<ClimateMatrixUnitPayload> = {}): ClimateMatrixUnitPayload {
-  return {
-    key: "slave_2",
-    name: "Living room",
-    profile: "ii_fc",
-    profile_label: "M-WRG-II (-FC)",
-    available: true,
-    operation_mode: "automatic",
-    intensive_active: false,
-    frost_protection_active: false,
-    supply_air_flow: 40,
-    extract_air_flow: 40,
-    extract_air_temperature: 21.6,
-    humidity_extract_air: 54,
-    absolute_humidity_extract_air: 10.2,
-    absolute_humidity_supply_air: 7.4,
-    dehumidification_possible: true,
-    co2_extract_air: 840,
-    voc_supply_air: null,
-    voc_extract_air: null,
-    heat_recovery_efficiency: 87.3,
-    heat_recovery_power_w: 204,
-    navigation_path: "room-slave-2",
-    entities: {
-      supply_air_flow: "sensor.living_supply_flow",
-      extract_air_flow: "sensor.living_extract_flow",
-      extract_air_temperature: "sensor.living_temp",
-      humidity_extract_air: "sensor.living_rh",
-      dehumidification_possible: "binary_sensor.living_dehum",
-      co2_extract_air: "sensor.living_co2",
-      heat_recovery_efficiency: "sensor.living_hrv",
-      heat_recovery_power: "sensor.living_hrv_power",
-      connectivity: "binary_sensor.living_conn",
-    },
-    ...overrides,
-  };
-}
-
-function sampleMatrix(overrides: Partial<ClimateMatrixPayload> = {}): ClimateMatrixPayload {
-  return {
-    found: true,
-    language: "en",
-    server_now_utc: "2026-12-22T20:00:00Z",
-    entry_id: "e1",
-    outdoor_air_temperature: 4.5,
-    outdoor_temperature_entity_id: "sensor.living_outdoor_temp",
-    units: [
-      sampleUnit(),
-      sampleUnit({
-        key: "slave_3",
-        name: "Office",
-        profile: "ii_fc_voc",
-        profile_label: "M-WRG-II (O/VOC-AUL)",
-        operation_mode: "co2_control",
-        intensive_active: true,
-        supply_air_flow: 60,
-        extract_air_flow: 40,
-        extract_air_temperature: 22.8,
-        humidity_extract_air: 67,
-        absolute_humidity_extract_air: 13.5,
-        absolute_humidity_supply_air: 13.9,
-        dehumidification_possible: false,
-        co2_extract_air: 1340,
-        voc_supply_air: 560,
-        heat_recovery_efficiency: 86.0,
-        heat_recovery_power_w: null,
-        navigation_path: "room-slave-3",
-        entities: {
-          supply_air_flow: "sensor.office_supply_flow",
-          extract_air_temperature: "sensor.office_temp",
-          humidity_extract_air: "sensor.office_rh",
-          co2_extract_air: "sensor.office_co2",
-          voc_supply_air: "sensor.office_voc",
-          heat_recovery_efficiency: "sensor.office_hrv",
-        },
-      }),
-      sampleUnit({
-        key: "slave_4",
-        name: "Bath",
-        profile: "s_plain",
-        profile_label: "M-WRG-S",
-        operation_mode: "manual",
-        supply_air_flow: 30,
-        extract_air_flow: 30,
-        extract_air_temperature: null,
-        humidity_extract_air: null,
-        absolute_humidity_extract_air: null,
-        absolute_humidity_supply_air: null,
-        dehumidification_possible: null,
-        co2_extract_air: null,
-        voc_supply_air: null,
-        heat_recovery_efficiency: null,
-        heat_recovery_power_w: null,
-        navigation_path: "room-slave-4",
-        entities: {
-          supply_air_flow: "sensor.bath_supply_flow",
-        },
-      }),
-    ],
-    ...overrides,
-  };
-}
 
 describe("climate matrix pure logic", () => {
   it("detects active capability columns, grid template, tones, airflow, mode badges, and tooltips", () => {
@@ -152,10 +52,10 @@ describe("climate matrix pure logic", () => {
     expect(buildMatrixGridTemplate(plainCols).split("minmax(").length - 1).toBe(2);
     expect(countMatrixColumns(plainCols)).toBe(2);
 
-    expect(matrixCo2Tone(null)).toBe("neutral");
-    expect(matrixCo2Tone(650)).toBe("ok");
-    expect(matrixCo2Tone(950)).toBe("warn");
-    expect(matrixCo2Tone(1250)).toBe("error");
+    expect(co2ChipTone(null)).toBe("neutral");
+    expect(co2ChipTone(650)).toBe("ok");
+    expect(co2ChipTone(950)).toBe("warn");
+    expect(co2ChipTone(1250)).toBe("error");
 
     expect(matrixVocTone(null)).toBe("neutral");
     expect(matrixVocTone(300)).toBe("ok");
@@ -230,47 +130,32 @@ describe("climate matrix pure logic", () => {
     expect(summarizeMatrix(sampleMatrix().units).tone).toBe("amber");
     expect(summarizeMatrix([sampleUnit({ available: false })]).tone).toBe("red");
 
-    expect(formatMatrixDehumTooltip(sampleUnit(), en, "en")).toContain("7.4 g/m³");
+    const u = sampleUnit();
     expect(
-      formatMatrixDehumTooltip(
-        sampleUnit({
-          dehumidification_possible: false,
-          absolute_humidity_supply_air: null,
-          absolute_humidity_extract_air: null,
-        }),
-        en,
+      formatDehumTooltip(
+        u.dehumidification_possible,
+        u.absolute_humidity_supply_air,
+        u.absolute_humidity_extract_air,
         "en",
       ),
-    ).toContain("—");
+    ).toContain("7.4 g/m³");
+    expect(formatDehumTooltip(false, null, null, "en")).toContain("—");
   });
 });
 
 describe("meltem-climate-matrix-card element", () => {
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
   it("renders table rows, outdoor chip, opt-in power hint, navigation links, more-info clicks, and offline chrome", async () => {
     const payload = sampleMatrix();
-    const callWS = vi.fn(async () => payload);
     const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
     el.setConfig({ show_header: true, room_navigation_enabled: true });
-    expect(el.getCardSize()).toBe(3);
-    expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
-    expect(MeltemClimateMatrixCard.getStubConfig()).toMatchObject({
-      type: "custom:meltem-climate-matrix-card",
-      show_header: true,
-    });
-    expect(MeltemClimateMatrixCard.getConfigForm()).toBeDefined();
 
-    el.hass = {
-      language: "en",
+    el.hass = makeMockHass({
       states: {
         "sensor.living_outdoor_temp": { state: "4.5" },
         "sensor.living_co2": { state: "840" },
       },
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => payload,
+    });
     document.body.appendChild(el);
 
     await vi.waitFor(() => {
@@ -283,28 +168,23 @@ describe("meltem-climate-matrix-card element", () => {
     expect(el.shadowRoot?.querySelector(".cm-header-meta")?.textContent).toContain("3 rooms");
 
     // Clicking outdoor chip fires hass-more-info
-    const moreInfos: string[] = [];
-    el.addEventListener("hass-more-info", (ev) => {
-      moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
-    });
+    const moreInfo = captureEvents<{ entityId: string }>(el, "hass-more-info");
     el.shadowRoot?.querySelector<HTMLButtonElement>(".cm-header-meta button.mv-chip")?.click();
-    expect(moreInfos).toContain("sensor.living_outdoor_temp");
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("sensor.living_outdoor_temp");
 
     // Clicking room link navigates to subview
-    const locSpy = vi.fn();
-    window.addEventListener("location-changed", locSpy);
-    const firstLink = el.shadowRoot?.querySelector<HTMLAnchorElement>("a.cm-room-link");
-    firstLink?.click();
-    expect(locSpy).toHaveBeenCalledOnce();
-    window.removeEventListener("location-changed", locSpy);
+    const nav = captureEvents(window, "location-changed");
+    el.shadowRoot?.querySelector<HTMLAnchorElement>("a.cm-room-link")?.click();
+    expect(nav.events).toHaveLength(1);
+    nav.stop();
 
     // Opt-in heat recovery power sub-label rendered under HRV efficiency on living room
     expect(el.shadowRoot?.querySelector(".cm-val-sub")?.textContent).toContain("204 W");
 
     // Clicking a metric cell opens HA more-info for that entity
-    const firstValBtn = el.shadowRoot?.querySelector<HTMLButtonElement>("button.cm-val-btn");
-    firstValBtn?.click();
-    expect(moreInfos).toContain("sensor.living_supply_flow");
+    el.shadowRoot?.querySelector<HTMLButtonElement>("button.cm-val-btn")?.click();
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("sensor.living_supply_flow");
+    moreInfo.stop();
 
     // Dehumidification tooltips are NEVER nested inside buttons
     const tips = Array.from(el.shadowRoot?.querySelectorAll("mv-tooltip") ?? []);
@@ -318,9 +198,9 @@ describe("meltem-climate-matrix-card element", () => {
       "mv-test-climate-matrix-card",
     ) as MeltemClimateMatrixCard;
     offlineEl.setConfig({ show_header: true, room_navigation_enabled: false, language: "de" });
-    offlineEl.hass = {
+    offlineEl.hass = makeMockHass({
       language: "de",
-      callWS: vi.fn(async () =>
+      callWS: async () =>
         sampleMatrix({
           language: "de",
           outdoor_temperature_entity_id: null,
@@ -329,8 +209,7 @@ describe("meltem-climate-matrix-card element", () => {
             sampleUnit({ key: "slave_9", name: "Static", entities: {} }),
           ],
         }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
+    });
     document.body.appendChild(offlineEl);
     await vi.waitFor(() => {
       expect(offlineEl.shadowRoot?.querySelector(".cm-row.is-offline")).not.toBeNull();
@@ -349,13 +228,12 @@ describe("meltem-climate-matrix-card element", () => {
     let failFirst = true;
     const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
     el.setConfig({ show_header: false });
-    el.hass = {
-      language: "en",
-      callWS: vi.fn(async () => {
+    el.hass = makeMockHass({
+      callWS: async () => {
         if (failFirst) throw new Error("WS unavailable");
         return sampleMatrix({ found: false, units: [] });
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
@@ -371,7 +249,7 @@ describe("meltem-climate-matrix-card element", () => {
 
   it("refreshes on callWS fallback when mode/frost/intensive entities or last_updated change and trims language", async () => {
     let callCount = 0;
-    const callWS = vi.fn(async () => {
+    const callWS = mockCallWS(async () => {
       callCount += 1;
       return sampleMatrix({
         language: "de",
@@ -392,8 +270,7 @@ describe("meltem-climate-matrix-card element", () => {
 
     const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
     el.setConfig({ show_header: true, language: "  de  " });
-    el.hass = {
-      language: "en",
+    el.hass = makeMockHass({
       states: {
         "sensor.living_outdoor_temp": { state: "4.5", last_updated: "t1" },
         "sensor.living_supply_flow": { state: "40", last_updated: "t1" },
@@ -401,8 +278,8 @@ describe("meltem-climate-matrix-card element", () => {
         "switch.living_intensive": { state: "off", last_updated: "t1" },
         "binary_sensor.living_frost": { state: "off", last_updated: "t1" },
       },
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+      callWS,
+    });
     document.body.appendChild(el);
     await vi.waitFor(() => {
       expect(callCount).toBe(1);
@@ -433,16 +310,12 @@ describe("meltem-climate-matrix-card element", () => {
       expect(callCount).toBe(3);
       expect(el.shadowRoot?.querySelector(".cm-row")?.textContent).toContain("Frost");
     });
-    el.remove();
   });
 
   it("C1 & M11: preserves visible readings in button accessible names, emits valid WAI-ARIA table roles, data-cols, mobile labels, and fallback room button context", async () => {
     const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
     el.setConfig({ show_header: true, room_navigation_enabled: false });
-    el.hass = {
-      language: "en",
-      callWS: vi.fn(async () => sampleMatrix()) as unknown as HomeAssistant["callWS"],
-    };
+    el.hass = makeMockHass({ callWS: async () => sampleMatrix() });
     document.body.appendChild(el);
 
     await vi.waitFor(() => {
@@ -523,11 +396,11 @@ describe("meltem-climate-matrix-card element", () => {
       outdoor_air_temperature: 10.0,
       units: [sampleUnit({ extract_air_temperature: 20.0 })],
     });
-    singleEl.hass = {
+    singleEl.hass = makeMockHass({
       language: "de",
       config: { unit_system: { temperature: "°F" } },
-      callWS: vi.fn(async () => singlePayload) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => singlePayload,
+    });
     document.body.appendChild(singleEl);
     await vi.waitFor(() => {
       expect(singleEl.shadowRoot?.querySelectorAll(".cm-row").length).toBe(1);

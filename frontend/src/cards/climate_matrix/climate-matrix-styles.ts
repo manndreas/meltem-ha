@@ -1,4 +1,56 @@
-import { css } from "lit";
+import { type CSSResult, css, unsafeCSS } from "lit";
+
+function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
+  const p = scope ? `${scope} ` : "";
+  return unsafeCSS(`
+    @container (max-width: ${maxWidth}px) {
+      ${p}.cm-head-group,
+      ${p}.cm-head {
+        display: none;
+      }
+
+      ${p}.cm-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        padding: 9px 10px;
+      }
+
+      ${p}.cm-room-cell {
+        flex: 1 1 160px;
+        min-width: 0;
+      }
+
+      ${p}.cm-cell-airflow {
+        margin-inline-start: auto;
+        flex-shrink: 0;
+      }
+
+      ${p}.cm-cell:not(.cm-cell-airflow),
+      ${p}.cm-cell-dehum {
+        justify-content: flex-start;
+      }
+
+      ${p}.cm-val-btn,
+      ${p}.cm-val-static {
+        margin-block: 0;
+        text-align: start;
+        font-size: var(--mv-font-xs);
+      }
+
+      ${p}.cm-val-inner {
+        flex-direction: row;
+        align-items: baseline;
+        gap: 4px;
+      }
+
+      ${p}.cm-cell-lbl {
+        display: inline;
+      }
+    }
+  `);
+}
 
 export const CLIMATE_MATRIX_CARD_STYLES = css`
   .cm-title {
@@ -273,182 +325,9 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   /* Compact stacked 2-line room layout matched to actual column-count track minima */
-  @container (max-width: 619px) {
-    .cm-table[data-cols="8"] .cm-head-group,
-    .cm-table[data-cols="8"] .cm-head {
-      display: none;
-    }
-
-    .cm-table[data-cols="8"] .cm-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px 12px;
-      padding: 9px 10px;
-    }
-
-    .cm-table[data-cols="8"] .cm-room-cell {
-      flex: 1 1 160px;
-      min-width: 0;
-    }
-
-    .cm-table[data-cols="8"] .cm-cell-airflow {
-      margin-inline-start: auto;
-      flex-shrink: 0;
-    }
-
-    .cm-table[data-cols="8"] .cm-cell:not(.cm-cell-airflow),
-    .cm-table[data-cols="8"] .cm-cell-dehum {
-      justify-content: flex-start;
-    }
-
-    .cm-table[data-cols="8"] .cm-val-btn,
-    .cm-table[data-cols="8"] .cm-val-static {
-      margin-block: 0;
-      text-align: start;
-      font-size: var(--mv-font-xs);
-    }
-
-    .cm-table[data-cols="8"] .cm-val-inner {
-      flex-direction: row;
-      align-items: baseline;
-      gap: 4px;
-    }
-
-    .cm-table[data-cols="8"] .cm-cell-lbl {
-      display: inline;
-    }
-
-    .cm-table[data-cols="8"] .cm-cell-lbl.is-mobile-sr {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-      border: 0;
-    }
-  }
-
-  @container (max-width: 579px) {
-    .cm-table[data-cols="7"] .cm-head-group,
-    .cm-table[data-cols="7"] .cm-head {
-      display: none;
-    }
-
-    .cm-table[data-cols="7"] .cm-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px 12px;
-      padding: 9px 10px;
-    }
-
-    .cm-table[data-cols="7"] .cm-room-cell {
-      flex: 1 1 160px;
-      min-width: 0;
-    }
-
-    .cm-table[data-cols="7"] .cm-cell-airflow {
-      margin-inline-start: auto;
-      flex-shrink: 0;
-    }
-
-    .cm-table[data-cols="7"] .cm-cell:not(.cm-cell-airflow),
-    .cm-table[data-cols="7"] .cm-cell-dehum {
-      justify-content: flex-start;
-    }
-
-    .cm-table[data-cols="7"] .cm-val-btn,
-    .cm-table[data-cols="7"] .cm-val-static {
-      margin-block: 0;
-      text-align: start;
-      font-size: var(--mv-font-xs);
-    }
-
-    .cm-table[data-cols="7"] .cm-val-inner {
-      flex-direction: row;
-      align-items: baseline;
-      gap: 4px;
-    }
-
-    .cm-table[data-cols="7"] .cm-cell-lbl {
-      display: inline;
-    }
-
-    .cm-table[data-cols="7"] .cm-cell-lbl.is-mobile-sr {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-      border: 0;
-    }
-  }
-
-  @container (max-width: 559px) {
-    .cm-head-group,
-    .cm-head {
-      display: none;
-    }
-
-    .cm-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px 12px;
-      padding: 9px 10px;
-    }
-
-    .cm-room-cell {
-      flex: 1 1 160px;
-      min-width: 0;
-    }
-
-    .cm-cell-airflow {
-      margin-inline-start: auto;
-      flex-shrink: 0;
-    }
-
-    .cm-cell:not(.cm-cell-airflow),
-    .cm-cell-dehum {
-      justify-content: flex-start;
-    }
-
-    .cm-val-btn,
-    .cm-val-static {
-      margin-block: 0;
-      text-align: start;
-      font-size: var(--mv-font-xs);
-    }
-
-    .cm-val-inner {
-      flex-direction: row;
-      align-items: baseline;
-      gap: 4px;
-    }
-
-    .cm-cell-lbl {
-      display: inline;
-    }
-
-    .cm-cell-lbl.is-mobile-sr {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-      border: 0;
-    }
-  }
+  ${_compactMatrixRules(619, '.cm-table[data-cols="8"]')}
+  ${_compactMatrixRules(579, '.cm-table[data-cols="7"]')}
+  ${_compactMatrixRules(559)}
 
   @media (prefers-reduced-motion: reduce) {
     .cm-row,

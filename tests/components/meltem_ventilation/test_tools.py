@@ -44,9 +44,9 @@ from custom_components.meltem_ventilation.const import (
 from custom_components.meltem_ventilation.gateway_connection import (
     ModbusTcpGatewayConnection,
     RtuTcpGatewayConnection,
+    SerialGatewayConnection,
 )
 from custom_components.meltem_ventilation.modbus_helpers import (
-    build_serial_params,
     supported_entity_keys_for_profile,
 )
 from custom_components.meltem_ventilation.models import (
@@ -59,18 +59,18 @@ from custom_components.meltem_ventilation.models import (
 from tools import (
     _link,
     benchmark_gateway,
+    capture_screenshots,
     capture_setting_family,
+    check_changed,
     count_requests,
-    probe_airios_bridge,
-    profile_register_reads,
+    generate_ws_types,
     raw_requests,
     scan_register_windows,
+    sync_translations,
     watch_register_changes,
     write_registers,
 )
 from tools import benchmark_integration_like as bil
-from tools._pymodbus_compat import install_pymodbus_unit_keyword_compat
-from tools.profile_register_reads import SPECS as PROFILE_READ_SPECS
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _MANUAL_80_SEQUENCE = ((REGISTER_MODE, 3), (REGISTER_CURRENT_LEVEL, 80), (REGISTER_APPLY, 0))
@@ -83,8 +83,9 @@ def _benchmark_connection(link: MockModbusConnection) -> ModbusConnection:
 def test_link_settings_match_the_integration() -> None:
     """The tools keep their own copy, so it must not drift from the integration."""
 
-    assert _link.serial_params("/dev/ttyX") == build_serial_params("/dev/ttyX")
-    assert _link.link_params("/dev/ttyX") == (build_serial_params("/dev/ttyX"), FIXED_TIMEOUT)
+    serial = SerialGatewayConnection("/dev/ttyX").modbus_params()
+    assert _link.serial_params("/dev/ttyX") == serial
+    assert _link.link_params("/dev/ttyX") == (serial, FIXED_TIMEOUT)
     assert _link.link_params("socket://192.168.1.50") == (
         RtuTcpGatewayConnection("192.168.1.50", DEFAULT_NETWORK_PORT).modbus_params(),
         NETWORK_TIMEOUT,
@@ -236,7 +237,7 @@ class TestGatewaySetupBlockGuard:
 
 
 def test_register_profile_scan_includes_mode_status_and_single_reads() -> None:
-    assert {(spec.address, spec.count) for spec in PROFILE_READ_SPECS} >= {
+    assert {(address, count) for address, count, _label in benchmark_gateway.PROFILE_SPECS} >= {
         (41100, 3),
         (41100, 1),
         (41101, 1),
@@ -244,84 +245,154 @@ def test_register_profile_scan_includes_mode_status_and_single_reads() -> None:
     }
 
 
-class _DeviceIdPymodbusClient:
-    def read_holding_registers(
-        self, address: int, *, count: int = 1, device_id: int = 1
-    ) -> tuple[int, int, int]:
-        return address, count, device_id
+class TestCheckChangedAndHygiene:
+    def test_classify_changes_handles_non_pr_empty_global_and_scoped_paths(self) -> None:
+        all_true = {
+            "ha_meta": True,
+            "python": True,
+            "frontend": True,
+            "frontend_browser": True,
+            "docs": True,
+        }
+        assert check_changed.classify_changes([], event_name="pull_request") == all_true
+        assert check_changed.classify_changes(["README.md"], event_name="push") == all_true
+        assert check_changed.classify_changes(["Makefile"]) == all_true
+        assert check_changed.classify_changes(["tools/check_changed.py"]) == all_true
 
-    def write_register(
-        self, address: int, value: int, *, device_id: int = 1
-    ) -> tuple[int, int, int]:
-        return address, value, device_id
+        docs_only = check_changed.classify_changes(["docs/DIAGNOSTICS.md"])
+        assert docs_only == {
+            "ha_meta": False,
+            "python": False,
+            "frontend": False,
+            "frontend_browser": False,
+            "docs": True,
+        }
+        assert check_changed.select_targets(
+            ["docs/DIAGNOSTICS.md"], include_browser=True, quiet=True
+        ) == ["hygiene", "docs-lint"]
+        assert check_changed.select_targets(["Makefile"], include_browser=False, quiet=True) == [
+            "check-ai"
+        ]
+        assert check_changed.select_targets(["Makefile"], include_browser=True, quiet=False) == [
+            "check-full"
+        ]
+        assert check_changed.select_targets([], include_browser=True, quiet=True) == []
+
+    def test_stale_screenshot_files_respects_screenshot_updates(self) -> None:
+        ui_file = "frontend/src/cards/room/room-card.ts"
+        assert check_changed.stale_screenshot_files([ui_file, "README.md"]) == [ui_file]
+        assert (
+            check_changed.stale_screenshot_files(
+                [ui_file, "docs/images/screenshots/dashboard-room-light.webp"]
+            )
+            == []
+        )
+
+    def test_cli_github_outputs_and_screenshot_staleness(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        gh_out = tmp_path / "github_output.txt"
+        gh_summary = tmp_path / "github_summary.md"
+        monkeypatch.setenv("GITHUB_OUTPUT", str(gh_out))
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gh_summary))
+
+        with patch.object(
+            check_changed,
+            "collect_pr_files",
+            return_value=["frontend/src/cards/room/room-card.ts"],
+        ):
+            assert (
+                check_changed.main(
+                    [
+                        "--github-outputs",
+                        "--event-name",
+                        "pull_request",
+                        "--base-sha",
+                        "aaa",
+                        "--head-sha",
+                        "bbb",
+                    ]
+                )
+                == 0
+            )
+            assert (
+                check_changed.main(
+                    [
+                        "--screenshot-staleness",
+                        "--event-name",
+                        "pull_request",
+                        "--base-sha",
+                        "aaa",
+                        "--head-sha",
+                        "bbb",
+                    ]
+                )
+                == 0
+            )
+
+        outputs = dict(line.split("=", 1) for line in gh_out.read_text().splitlines())
+        assert outputs == {
+            "ha_meta": "false",
+            "python": "false",
+            "frontend": "true",
+            "frontend_browser": "true",
+            "docs": "false",
+        }
+        assert "Screenshots May Be Stale" in gh_summary.read_text()
+
+    def test_check_hygiene_reports_missing_codeql_and_bad_executable_bit(
+        self, tmp_path: Path
+    ) -> None:
+        bad_file = tmp_path / "notes.txt"
+        bad_file.write_text("plain text\n", encoding="utf-8")
+        ls_output = "100755 deadbeef 0\tnotes.txt\n"
+        with patch.object(subprocess, "check_output", return_value=ls_output):
+            errors = check_changed.check_hygiene(tmp_path)
+        assert any("CodeQL" in err for err in errors)
+        assert any("notes.txt" in err for err in errors)
 
 
-class _SlavePymodbusClient:
-    def read_holding_registers(
-        self, address: int, *, count: int = 1, slave: int = 1
-    ) -> tuple[int, int, int]:
-        return address, count, slave
-
-    def write_register(self, address: int, value: int, *, slave: int = 1) -> tuple[int, int, int]:
-        return address, value, slave
-
-
-def _install_legacy_baseline_keyword_shim(client_class: type[object]) -> None:
-    """Mirror the alias conversion used by the pinned benchmark script."""
-
-    original_read = getattr(client_class, "read_holding_registers")
-    original_write = getattr(client_class, "write_register")
-
-    def compat_read(self: object, *args: object, **kwargs: object) -> object:
-        if "device_id" in kwargs and "slave" not in kwargs:
-            kwargs["slave"] = kwargs.pop("device_id")
-        return original_read(self, *args, **kwargs)
-
-    def compat_write(self: object, *args: object, **kwargs: object) -> object:
-        if "device_id" in kwargs and "slave" not in kwargs:
-            kwargs["slave"] = kwargs.pop("device_id")
-        return original_write(self, *args, **kwargs)
-
-    setattr(client_class, "read_holding_registers", compat_read)
-    setattr(client_class, "write_register", compat_write)
-
-
-@pytest.mark.parametrize("client_class", [_DeviceIdPymodbusClient, _SlavePymodbusClient])
-def test_pymodbus_compat_supports_the_pinned_benchmark_shim(
-    client_class: type[object],
-) -> None:
-    isolated_client_class = type(f"Compat{client_class.__name__}", (client_class,), {})
-    install_pymodbus_unit_keyword_compat(isolated_client_class)
-    _install_legacy_baseline_keyword_shim(isolated_client_class)
-
-    client = isolated_client_class()
-    read_holding_registers = getattr(client, "read_holding_registers")
-    write_register = getattr(client, "write_register")
-    assert read_holding_registers(41020, count=2, device_id=7) == (41020, 2, 7)
-    assert write_register(41121, value=40, device_id=7) == (41121, 40, 7)
-
-
-def test_pymodbus_compat_rejects_conflicting_unit_keywords() -> None:
-    client_class = type("ConflictingClient", (_DeviceIdPymodbusClient,), {})
-    install_pymodbus_unit_keyword_compat(client_class)
-
-    with pytest.raises(TypeError, match="Pass only one unit address"):
-        getattr(client_class(), "read_holding_registers")(41020, count=2, slave=6, device_id=7)
-
-
-def test_pymodbus_compat_fails_clearly_on_unknown_api() -> None:
-    class UnsupportedClient:
-        def read_holding_registers(self, address: int, *, unit: int = 1) -> int:
-            return address + unit
-
-        def write_register(self, address: int, value: int, *, unit: int = 1) -> int:
-            return address + value + unit
-
-    with pytest.raises(
-        RuntimeError,
-        match="Unsupported pymodbus read_holding_registers signature",
-    ):
-        install_pymodbus_unit_keyword_compat(UnsupportedClient)
+def test_capture_screenshots_demo_curves_hit_expected_endpoints() -> None:
+    living = {
+        "extract_air_temperature": "sensor.living_extract",
+        "supply_air_temperature": "sensor.living_supply",
+        "outdoor_air_temperature": "sensor.living_outdoor",
+        "exhaust_temperature": "sensor.living_exhaust",
+        "heat_recovery_efficiency": "sensor.living_hrv",
+        "humidity_extract_air": "sensor.living_rh",
+        "supply_air_flow": "sensor.living_supply_flow",
+        "extract_air_flow": "sensor.living_extract_flow",
+        "co2_extract_air": "sensor.living_co2",
+        "airflow_balance": "sensor.living_balance",
+    }
+    bedroom = {
+        "extract_air_temperature": "sensor.bed_extract",
+        "supply_air_flow": "sensor.bed_supply_flow",
+        "extract_air_flow": "sensor.bed_extract_flow",
+    }
+    bathroom = {
+        "extract_air_temperature": "sensor.bath_extract",
+        "humidity_extract_air": "sensor.bath_rh",
+        "supply_air_flow": "sensor.bath_supply_flow",
+        "extract_air_flow": "sensor.bath_extract_flow",
+    }
+    gateway = {
+        "gateway_supply_air_flow": "sensor.gw_supply",
+        "gateway_extract_air_flow": "sensor.gw_extract",
+        "gateway_airflow_delta": "sensor.gw_delta",
+    }
+    curves = capture_screenshots._build_demo_history_curves(
+        living, gateway, 49, bedroom_entities=bedroom, bathroom_entities=bathroom
+    )
+    assert curves["sensor.living_extract"](48) == 21.8
+    assert curves["sensor.living_supply"](48) == 19.6
+    assert curves["sensor.living_outdoor"](48) == 7.4
+    assert curves["sensor.living_hrv"](48) == 84.7
+    assert curves["sensor.living_co2"](48) == 685
+    assert curves["sensor.bath_rh"](48) == 66
+    assert curves["sensor.gw_supply"](48) == 95
+    assert curves["sensor.gw_extract"](48) == 100
+    assert curves["sensor.gw_delta"](48) == -5
 
 
 class TestIntegrationLikeBenchmark:
@@ -439,6 +510,20 @@ class TestIntegrationLikeBenchmark:
 
         assert samples[0].ok is True
         assert samples[0].detail == ""
+
+    async def test_cycle_propagates_connection_loss(
+        self,
+        link: MockModbusConnection,
+        room: RoomConfig,
+    ) -> None:
+        client = bil.MeltemModbusClient(link.for_unit, port="mock-port")
+        with (
+            patch.object(
+                client, "read_room", new=AsyncMock(side_effect=bil.MeltemConnectionError("lost"))
+            ),
+            pytest.raises(bil.MeltemConnectionError, match="lost"),
+        ):
+            await bil.run_cycles(client, [room], 1, {"airflow": bil.AIRFLOW_PLAN})
 
     @pytest.mark.parametrize("mode", bil.SINGLE_ROOM_MODES)
     async def test_write_experiments_restore_after_success(
@@ -912,19 +997,27 @@ class TestAdditionalCliTools:
             yield link
 
         with (
-            patch.object(profile_register_reads, "open_link", _open),
-            patch.object(sys, "argv", ["profile_register_reads", "--cycles", "1", "--gap", "0"]),
+            patch.object(benchmark_gateway, "open_link", _open),
+            patch.object(
+                sys,
+                "argv",
+                ["benchmark_gateway", "--scenario", "profile", "--cycles", "1", "--gap", "0"],
+            ),
             pytest.raises(ModbusConnectionError),
         ):
-            await profile_register_reads.main()
+            await benchmark_gateway.main()
 
         link.for_unit(2).fail_requests(None)
         link.for_unit(2).fail_read(41020, IllegalDataAddressError())
         with (
-            patch.object(profile_register_reads, "open_link", _open),
-            patch.object(sys, "argv", ["profile_register_reads", "--cycles", "1", "--gap", "0"]),
+            patch.object(benchmark_gateway, "open_link", _open),
+            patch.object(
+                sys,
+                "argv",
+                ["benchmark_gateway", "--scenario", "profile", "--cycles", "1", "--gap", "0"],
+            ),
         ):
-            assert await profile_register_reads.main() == 1
+            assert await benchmark_gateway.main() == 1
 
     async def test_capture_setting_family_sanitizes_labels_and_defers_mkdir(
         self, tmp_path: Path
@@ -935,6 +1028,15 @@ class TestAdditionalCliTools:
         assert path.parent == tmp_path
         assert "/" not in path.name
         assert ".." not in path.name
+
+        family = capture_setting_family.FAMILY_SPECS["humidity"]
+        payload = capture_setting_family.build_payload(
+            Namespace(slave=2, port="/dev/ttyACM0", label="base"),
+            family,
+            {"42000": 55, "42001": None},
+        )
+        assert payload["values"] == {"42000": 55}
+        assert capture_setting_family.print_diff({"42000": 55}, {"42000": 55, "42001": 60}) == 1
 
         out_dir = tmp_path / "never-created"
 
@@ -1004,20 +1106,6 @@ class TestAdditionalCliTools:
         ):
             watch_register_changes.parse_args()
 
-        gw_link = MockModbusConnection()
-        gw_link.for_unit(1).holding[REGISTER_GATEWAY_NUMBER_OF_NODES] = 1
-        gw_link.for_unit(1).holding[REGISTER_GATEWAY_NODE_ADDRESS_1] = [2] + [0] * 15
-
-        @asynccontextmanager
-        async def _open_gw(_port: str, **_kwargs: object) -> AsyncIterator[MockModbusConnection]:
-            yield gw_link
-
-        with (
-            patch.object(probe_airios_bridge, "open_link", _open_gw),
-            patch.object(sys, "argv", ["probe_airios_bridge"]),
-        ):
-            assert await probe_airios_bridge.main() == 0
-
         with (
             patch.object(
                 sys,
@@ -1027,3 +1115,9 @@ class TestAdditionalCliTools:
             pytest.raises(SystemExit),
         ):
             bil.parse_args()
+
+
+class TestFrontendCodegenTools:
+    def test_ws_types_and_translations_scripts_are_in_sync(self) -> None:
+        assert generate_ws_types.main(["--check"]) == 0
+        assert sync_translations.main(["--check"]) == 0

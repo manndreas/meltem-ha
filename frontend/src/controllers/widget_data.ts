@@ -1,21 +1,25 @@
 /**
  * Reusable Lit `ReactiveController` for Meltem WebSocket widget cards.
+ *
+ * Uses `hass.connection.subscribeMessage(...)` when available so cards receive
+ * instant multi-client updates without polling, and falls back transparently to
+ * one-shot `hass.callWS(...)` when running against `callWS`-only connections.
  */
 
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 import { extractHaErrorMessage } from "../errors.ts";
 import type { HassConnection, HomeAssistant } from "../types.ts";
-import { WsSubscriptionController } from "./ws_subscription.ts";
 
 const _DEFAULT_RETRY_COOLDOWN_MS = 30_000;
 
+type TransportState = "idle" | "subscribing" | "subscribed" | "fallback";
+
 /**
- * Fast equality check for flat primitive WS param bags.
- * Returns `false` when any value is a non-null object/array so callers fall
- * back to `JSON.stringify` for deep stability.
+ * Equality check for flat WS param bags; compares primitives directly without
+ * allocating and falls back to `JSON.stringify` only for nested object values.
  */
-function _shallowPrimitiveParamsEqual(
+function _paramsEqual(
   prev: Record<string, unknown> | null,
   next: Record<string, unknown>,
 ): boolean {
@@ -28,8 +32,16 @@ function _shallowPrimitiveParamsEqual(
     if (!Object.hasOwn(next, key)) return false;
     const prevVal = prev[key];
     const nextVal = next[key];
-    if (prevVal !== nextVal) return false;
-    if (typeof prevVal === "object" && prevVal !== null) return false;
+    if (prevVal === nextVal) continue;
+    if (
+      typeof prevVal === "object" &&
+      prevVal !== null &&
+      typeof nextVal === "object" &&
+      nextVal !== null
+    ) {
+      if (JSON.stringify(prevVal) === JSON.stringify(nextVal)) continue;
+    }
+    return false;
   }
   return true;
 }
@@ -46,23 +58,28 @@ export interface WidgetDataOptions<T> {
 export class WidgetDataController<T> implements ReactiveController {
   private readonly _host: ReactiveControllerHost;
   private readonly _options: WidgetDataOptions<T>;
-  private readonly _wsSub: WsSubscriptionController<T>;
 
   private _hass: HomeAssistant | null = null;
+  private _connection: HassConnection | null = null;
+  private _readyConn: HassConnection | null = null;
+  private _unsub: (() => void | Promise<void>) | null = null;
   private _data: T | null = null;
   private _loading = false;
   private _error: string | null = null;
+  private _state: TransportState = "idle";
+  private _fallbackInFlight = false;
   private _retryAfterMs = 0;
   private _clockOffsetMs = 0;
   private _lastWatchKey = "";
-  private _lastSubKey = "";
   private _lastParams: Record<string, unknown> | null = null;
-  private _lastConnection: HassConnection | null = null;
-  private _readyConn: HassConnection | null = null;
+  private _gen = 0;
+  private _refreshSeq = 0;
+  private _fallbackSeq = 0;
+  private _connected: boolean;
 
   private readonly _onConnectionReady = (): void => {
-    if (!this._hass) return;
-    if (this._error || !this._wsSub.isSubscribed) {
+    if (!this._connected || !this._hass) return;
+    if (this._error || this._state === "fallback" || this._state === "idle") {
       this._retryAfterMs = 0;
       this.sync(false);
     }
@@ -71,33 +88,8 @@ export class WidgetDataController<T> implements ReactiveController {
   constructor(host: ReactiveControllerHost, options: WidgetDataOptions<T>) {
     this._host = host;
     this._options = options;
-    this._wsSub = new WsSubscriptionController<T>(host, {
-      subscribeType: options.subscribeType,
-      fallbackType: options.fallbackType,
-      onData: (payload) => {
-        const nowClient = Date.now();
-        const serverUtc =
-          payload && typeof payload === "object" && "server_now_utc" in payload
-            ? (payload as { server_now_utc?: unknown }).server_now_utc
-            : undefined;
-        const serverMs = typeof serverUtc === "string" ? Date.parse(serverUtc) : Number.NaN;
-        this._clockOffsetMs = Number.isFinite(serverMs) ? serverMs - nowClient : 0;
-        this._data = payload;
-        this._loading = false;
-        this._error = null;
-        this._retryAfterMs = 0;
-        this._options.onData?.(payload, nowClient);
-        this._lastWatchKey = this._options.getWatchKey();
-      },
-      onError: (err) => {
-        this._loading = false;
-        const lang = this._hass?.locale?.language ?? this._hass?.language;
-        this._error = extractHaErrorMessage(err, undefined, lang);
-        this._retryAfterMs =
-          Date.now() + (this._options.retryCooldownMs ?? _DEFAULT_RETRY_COOLDOWN_MS);
-        this._host.requestUpdate();
-      },
-    });
+    this._connected =
+      typeof Element !== "undefined" && host instanceof Element ? host.isConnected : true;
     host.addController(this);
   }
 
@@ -118,7 +110,7 @@ export class WidgetDataController<T> implements ReactiveController {
   }
 
   get isSubscribed(): boolean {
-    return this._wsSub.isSubscribed;
+    return this._state === "subscribed";
   }
 
   get retryAfterMs(): number {
@@ -131,6 +123,10 @@ export class WidgetDataController<T> implements ReactiveController {
 
   serverNowMs(clientNowMs = Date.now()): number {
     return clientNowMs + this._clockOffsetMs;
+  }
+
+  private _cooldownMs(): number {
+    return this._options.retryCooldownMs ?? _DEFAULT_RETRY_COOLDOWN_MS;
   }
 
   private _detachReadyListener(): void {
@@ -149,7 +145,53 @@ export class WidgetDataController<T> implements ReactiveController {
     }
   }
 
+  private _safeUnsub(unsub: (() => void | Promise<void>) | null): void {
+    if (!unsub) return;
+    try {
+      void Promise.resolve(unsub()).catch(() => undefined);
+    } catch {
+      // Ignore disconnect teardown races
+    }
+  }
+
+  private _teardown(): void {
+    this._gen += 1;
+    this._state = "idle";
+    this._connection = null;
+    this._detachReadyListener();
+    this._fallbackInFlight = false;
+    const unsub = this._unsub;
+    this._unsub = null;
+    this._safeUnsub(unsub);
+  }
+
+  private _applyData(payload: T): void {
+    const nowClient = Date.now();
+    const serverUtc =
+      payload && typeof payload === "object" && "server_now_utc" in payload
+        ? (payload as { server_now_utc?: unknown }).server_now_utc
+        : undefined;
+    const serverMs = typeof serverUtc === "string" ? Date.parse(serverUtc) : Number.NaN;
+    this._clockOffsetMs = Number.isFinite(serverMs) ? serverMs - nowClient : 0;
+    this._data = payload;
+    this._loading = false;
+    this._error = null;
+    this._retryAfterMs = this._state === "fallback" ? nowClient + this._cooldownMs() : 0;
+    this._options.onData?.(payload, nowClient);
+    this._lastWatchKey = this._options.getWatchKey();
+    this._host.requestUpdate();
+  }
+
+  private _handleError(err: unknown): void {
+    this._loading = false;
+    const lang = this._hass?.locale?.language ?? this._hass?.language;
+    this._error = extractHaErrorMessage(err, undefined, lang);
+    this._retryAfterMs = Date.now() + this._cooldownMs();
+    this._host.requestUpdate();
+  }
+
   hostConnected(): void {
+    this._connected = true;
     if (this._hass) {
       this._attachReadyListener(this._hass.connection ?? null);
       this.sync(false);
@@ -157,19 +199,20 @@ export class WidgetDataController<T> implements ReactiveController {
   }
 
   hostDisconnected(): void {
+    this._connected = false;
     this._loading = false;
-    this._detachReadyListener();
+    this._retryAfterMs = 0;
+    this._teardown();
   }
 
   setHass(hass: HomeAssistant | null | undefined): void {
     this._hass = hass || null;
     if (!this._hass) {
-      this._lastSubKey = "";
       this._lastParams = null;
-      this._lastConnection = null;
-      this._detachReadyListener();
+      this._lastWatchKey = "";
       this._loading = false;
-      this._wsSub.sync(null, "", {});
+      this._retryAfterMs = 0;
+      this._teardown();
       this._host.requestUpdate();
       return;
     }
@@ -178,11 +221,7 @@ export class WidgetDataController<T> implements ReactiveController {
       if (Date.now() < this._retryAfterMs) {
         const nextConn = this._hass.connection ?? null;
         const nextParams = this._options.getParams();
-        if (
-          nextConn === this._lastConnection &&
-          (_shallowPrimitiveParamsEqual(this._lastParams, nextParams) ||
-            JSON.stringify(nextParams) === this._lastSubKey)
-        ) {
+        if (nextConn === this._connection && _paramsEqual(this._lastParams, nextParams)) {
           return;
         }
         this._retryAfterMs = 0;
@@ -191,31 +230,28 @@ export class WidgetDataController<T> implements ReactiveController {
       return;
     }
     const paramsChanged = this.sync(false);
-    if (paramsChanged || this._loading) {
-      return;
-    }
-    if (this._wsSub.isSubscribed) {
+    if (paramsChanged || this._loading || this.isSubscribed) {
       return;
     }
     const watchKey = this._options.getWatchKey();
     if (watchKey !== this._lastWatchKey) {
       this._lastWatchKey = watchKey;
-      void this._wsSub.refresh();
+      void this.refresh();
     }
   }
 
   sync(forceRefresh = false): boolean {
     if (!this._hass) return false;
     const params = this._options.getParams();
-    let key = this._lastSubKey;
-    let keyChanged = false;
-    if (!_shallowPrimitiveParamsEqual(this._lastParams, params)) {
-      key = JSON.stringify(params);
-      keyChanged = key !== this._lastSubKey;
-      this._lastSubKey = key;
+    const paramsChanged = !_paramsEqual(this._lastParams, params);
+    if (paramsChanged) {
       this._lastParams = { ...params };
     }
-    this._lastConnection = this._hass.connection ?? null;
+    if (!this._connected) {
+      return false;
+    }
+    const nextConn = this._hass.connection ?? null;
+    const connChanged = nextConn !== this._connection;
     const canFetch =
       typeof this._hass.connection?.subscribeMessage === "function" ||
       typeof this._hass.callWS === "function";
@@ -223,25 +259,51 @@ export class WidgetDataController<T> implements ReactiveController {
       this._loading = true;
       this._host.requestUpdate();
     }
-    const started = this._wsSub.sync(this._hass, key, params);
-    if (forceRefresh && !keyChanged && !started && !this._wsSub.isSubscribed) {
-      void this._wsSub.refresh();
+    if (!paramsChanged && !connChanged) {
+      if (this._state === "subscribed" || this._state === "subscribing") {
+        return false;
+      }
+      if (
+        this._state === "fallback" &&
+        (this._fallbackInFlight || Date.now() < this._retryAfterMs)
+      ) {
+        if (forceRefresh) {
+          void this.refresh();
+        }
+        return false;
+      }
     }
-    return keyChanged || started;
+    void this._start(this._hass, params);
+    return true;
   }
 
-  refresh(): Promise<void> {
-    return this._wsSub.refresh();
+  async refresh(): Promise<void> {
+    if (!this._hass || !this._lastParams || typeof this._hass.callWS !== "function") {
+      return;
+    }
+    const gen = this._gen;
+    const refreshSeq = ++this._refreshSeq;
+    try {
+      const data = await this._hass.callWS<T>({
+        type: this._options.fallbackType,
+        ...this._lastParams,
+      });
+      if (gen === this._gen && refreshSeq === this._refreshSeq && this._connected) {
+        this._applyData(data);
+      }
+    } catch (err) {
+      if (gen === this._gen && refreshSeq === this._refreshSeq && this._connected) {
+        this._handleError(err);
+      }
+    }
   }
 
   retry = (): void => {
     this._error = null;
     this._retryAfterMs = 0;
-    this._lastSubKey = "";
     this._lastParams = null;
-    this._lastConnection = null;
     this._lastWatchKey = "";
-    this._wsSub.sync(null, "", {});
+    this._teardown();
     const wasLoading = this._loading;
     this.sync(false);
     if (wasLoading === this._loading) {
@@ -270,5 +332,68 @@ export class WidgetDataController<T> implements ReactiveController {
 
   invalidateWatchKey(): void {
     this._lastWatchKey = "";
+  }
+
+  private async _start(hass: HomeAssistant, params: Record<string, unknown>): Promise<void> {
+    this._teardown();
+    const gen = this._gen;
+    this._connection = hass.connection ?? null;
+    this._attachReadyListener(this._connection);
+
+    let subscribeErr: unknown = null;
+    const subscribeFn = hass.connection?.subscribeMessage;
+    if (typeof subscribeFn === "function") {
+      this._state = "subscribing";
+      try {
+        const unsub = await subscribeFn.call(
+          hass.connection,
+          (payload: unknown) => {
+            if (gen !== this._gen || !this._connected) return;
+            this._applyData(payload as T);
+          },
+          { type: this._options.subscribeType, ...params },
+        );
+        if (gen !== this._gen || !this._connected) {
+          this._safeUnsub(unsub);
+          return;
+        }
+        this._unsub = unsub;
+        this._state = "subscribed";
+        this._retryAfterMs = 0;
+        return;
+      } catch (err) {
+        if (gen !== this._gen || !this._connected) return;
+        subscribeErr = err;
+      }
+    }
+
+    this._state = "fallback";
+    if (typeof hass.callWS !== "function") {
+      this._retryAfterMs = Date.now() + this._cooldownMs();
+      if (subscribeErr !== null) {
+        this._handleError(subscribeErr);
+      }
+      return;
+    }
+    this._fallbackInFlight = true;
+    const fallbackSeq = ++this._fallbackSeq;
+    const refreshSeq = ++this._refreshSeq;
+    try {
+      const data = await hass.callWS<T>({
+        type: this._options.fallbackType,
+        ...params,
+      });
+      if (gen === this._gen && refreshSeq === this._refreshSeq && this._connected) {
+        this._applyData(data);
+      }
+    } catch (err) {
+      if (gen === this._gen && refreshSeq === this._refreshSeq && this._connected) {
+        this._handleError(err);
+      }
+    } finally {
+      if (gen === this._gen && fallbackSeq === this._fallbackSeq) {
+        this._fallbackInFlight = false;
+      }
+    }
   }
 }

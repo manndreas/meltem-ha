@@ -7,9 +7,11 @@ of bursty.
 
 from __future__ import annotations
 
+import logging
 import math
 import operator
-from collections.abc import Iterable, Mapping, Sequence
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from .const import (
@@ -23,6 +25,8 @@ from .const import (
     TEMPERATURE_REFRESH_SECONDS,
 )
 from .models import EMPTY_ROOM_STATE, RefreshPlan, RoomConfig, RoomState
+
+_LOGGER = logging.getLogger(__name__)
 
 AIRFLOW_REFRESH_PLAN = RefreshPlan.only(refresh_airflow=True)
 CONTROL_SETTINGS_REFRESH_PLAN = RefreshPlan.only(refresh_control_settings=True)
@@ -69,7 +73,7 @@ JOB_GROUPS: tuple[JobGroup, ...] = (
     JobGroup(
         "filter",
         FILTER_REFRESH_SECONDS,
-        RefreshPlan.only(refresh_filter_change_due=True, refresh_filter_days=True),
+        RefreshPlan.only(refresh_filter=True),
     ),
     JobGroup(
         "hours",
@@ -207,3 +211,154 @@ def backoff_seconds(consecutive_failures: int) -> float | None:
         TRANSPORT_BACKOFF_MAX_SECONDS,
         float(TRANSPORT_BACKOFF_START_SECONDS * (2**exponent)),
     )
+
+
+class PollScheduler:
+    """Own poll jobs, warmup interleaving, rate spacing, and gateway backoff."""
+
+    def __init__(
+        self,
+        rooms: Sequence[RoomConfig],
+        *,
+        max_requests_per_second: float,
+        now_fn: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._now = now_fn
+        self._started_at = self._now()
+        # Jobs are precomputed once and then executed in a due-time round robin.
+        self.jobs: list[PollJob] = build_jobs(rooms, self._started_at)
+        self.startup_jobs: list[PollJob] | None = None
+        self._startup_turn = True
+        self.last_read_started: float | None = None
+        self.tick_seconds = 1.0 / max(0.1, max_requests_per_second)
+        self.consecutive_transport_failures = 0
+        self.backoff_seconds: float | None = None
+
+    def select_job(self, now: float, *, has_data: bool) -> tuple[PollJob | None, bool]:
+        """Warm up all groups while allowing already-read groups to refresh."""
+
+        if self.startup_jobs is None and not has_data:
+            self.startup_jobs = list(self.jobs)
+        if self.read_spacing_remaining(now) > 0:
+            return None, False
+        if self.startup_jobs:
+            due = select_due_job((job for job in self.jobs if job not in self.startup_jobs), now)
+            if due is None or self._startup_turn:
+                self._startup_turn = False
+                return self.startup_jobs.pop(0), True
+            self._startup_turn = True
+            return due, False
+        return select_due_job(self.jobs, now), False
+
+    def read_spacing_remaining(self, now: float | None = None) -> float:
+        """Return how long the request-rate cap still blocks the next read."""
+
+        if self.last_read_started is None:
+            return 0.0
+        current = self._now() if now is None else now
+        return self.last_read_started + self.tick_seconds - current
+
+    def mark_read_started(self, now: float | None = None) -> None:
+        """Record when the latest read job or optional read started."""
+
+        self.last_read_started = self._now() if now is None else now
+
+    def elapsed_since_start(self) -> float:
+        """Return monotonic seconds elapsed since this scheduler was created."""
+
+        return self._now() - self._started_at
+
+    def job_interval(
+        self,
+        job: PollJob,
+        *,
+        never_read: bool = False,
+        room_silent: bool = False,
+    ) -> float:
+        """Return the job interval, stretched while its unit stays silent."""
+
+        return job.interval(
+            elapsed_since_start=self.elapsed_since_start(),
+            never_read=never_read,
+            room_silent=room_silent,
+        )
+
+    def restore_room_cadence(self, room_key: str, now: float) -> None:
+        """Clamp stretched jobs of a unit that just recovered from silence."""
+
+        for room_job in self.jobs:
+            if room_job.room_key == room_key:
+                room_job.next_due = min(room_job.next_due, now + room_job.interval_seconds)
+
+    def reschedule_readback_job(
+        self,
+        room_key: str,
+        refresh_plan: RefreshPlan,
+        delay: float,
+    ) -> bool:
+        """Move a skipped readback's poll job earlier; return whether it moved."""
+
+        due_at = self._now() + delay
+        changed = False
+        for job in self.jobs:
+            if (
+                job.room_key == room_key
+                and job.refresh_plan == refresh_plan
+                and job.next_due > due_at
+            ):
+                job.next_due = due_at
+                changed = True
+        return changed
+
+    def next_tick_delay(self, optional_due_fn: Callable[[float, float], float]) -> float | None:
+        """Return the delay until the next wake-up, or ``None`` during backoff."""
+
+        if self.backoff_seconds is not None:
+            return None
+        seconds = next_tick_seconds(
+            self.jobs,
+            startup_pending=bool(self.startup_jobs),
+            tick_seconds=self.tick_seconds,
+            now=self._now(),
+        )
+        return optional_due_fn(seconds, self.tick_seconds)
+
+    def on_transport_success(self) -> bool:
+        """Reset failure tracking; return whether an active backoff ended."""
+
+        self.consecutive_transport_failures = 0
+        if self.backoff_seconds is None:
+            return False
+        self.backoff_seconds = None
+        _LOGGER.debug("Meltem gateway reachable again, resuming normal polling rate")
+        return True
+
+    def on_transport_failure(self) -> float | None:
+        """Record a transport failure; return the new backoff delay if it changed."""
+
+        self.consecutive_transport_failures += 1
+        seconds = backoff_seconds(self.consecutive_transport_failures)
+        if seconds is None or seconds == self.backoff_seconds:
+            return None
+        if self.backoff_seconds is None:
+            _LOGGER.debug(
+                "Backing off Meltem gateway polling to %.0f s after %s consecutive "
+                "transport failures",
+                seconds,
+                self.consecutive_transport_failures,
+            )
+        else:
+            _LOGGER.debug(
+                "Increasing Meltem gateway polling backoff to %.0f s after %s "
+                "consecutive transport failures",
+                seconds,
+                self.consecutive_transport_failures,
+            )
+        self.backoff_seconds = seconds
+        return seconds
+
+    def update_request_rate(self, max_requests_per_second: float) -> bool:
+        """Update the tick spacing; return whether polling is not backed off."""
+
+        self.tick_seconds = 1.0 / max(0.1, max_requests_per_second)
+        return self.backoff_seconds is None

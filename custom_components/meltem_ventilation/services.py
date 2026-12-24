@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 import probatio as vol
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import (
     HomeAssistant,
@@ -37,7 +36,8 @@ from .frontend.const import (
 from .frontend.dashboard import build_dashboard_config, build_view_config
 from .frontend.widgets import resolve_loaded_coordinator, resolve_room
 from .i18n import available_locales, normalize_language
-from .models import EMPTY_ROOM_STATE, MeltemIntegrationConfigEntry, RoomConfig
+from .models import EMPTY_ROOM_STATE, RoomConfig
+from .units import loaded_coordinator
 
 SERVICE_SET_AIRFLOW: Final = "set_airflow"
 SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
@@ -114,24 +114,24 @@ class _ResolvedUnit:
 def _loaded_coordinators(hass: HomeAssistant) -> dict[str, MeltemDataUpdateCoordinator]:
     coordinators: dict[str, MeltemDataUpdateCoordinator] = {}
     for entry in hass.config_entries.async_entries(DOMAIN):
-        if entry.state is not ConfigEntryState.LOADED:
-            continue
-        typed_entry: MeltemIntegrationConfigEntry = entry
-        runtime_data = getattr(typed_entry, "runtime_data", None)
-        if runtime_data is not None:
-            coordinators[entry.entry_id] = runtime_data.coordinator
+        if (coordinator := loaded_coordinator(entry)) is not None:
+            coordinators[entry.entry_id] = coordinator
     return coordinators
 
 
-def _unit_for_device(
-    device: dr.DeviceEntry | dr.ChildDeviceEntry,
+def _coordinator_for_device(
+    device: dr.DeviceEntry | dr.ChildDeviceEntry | None,
     coordinators: dict[str, MeltemDataUpdateCoordinator],
+) -> MeltemDataUpdateCoordinator | None:
+    if device is None or device.config_entry_id is None:
+        return None
+    return coordinators.get(device.config_entry_id)
+
+
+def _unit_for_coordinator_device(
+    device: dr.DeviceEntry | dr.ChildDeviceEntry,
+    coordinator: MeltemDataUpdateCoordinator,
 ) -> _ResolvedUnit | None:
-    if device.config_entry_id is None:
-        return None
-    coordinator = coordinators.get(device.config_entry_id)
-    if coordinator is None:
-        return None
     for id_domain, key in device.identifiers:
         if id_domain != DOMAIN:
             continue
@@ -142,23 +142,22 @@ def _unit_for_device(
     return None
 
 
-def _resolve_target_units(hass: HomeAssistant, call: ServiceCall) -> list[_ResolvedUnit]:
-    selection = TargetSelection(call.data)
-    if not selection.has_any_target:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="no_valid_units",
-        )
+def _unit_for_device(
+    device: dr.DeviceEntry | dr.ChildDeviceEntry | None,
+    coordinators: dict[str, MeltemDataUpdateCoordinator],
+) -> _ResolvedUnit | None:
+    coordinator = _coordinator_for_device(device, coordinators)
+    if device is None or coordinator is None:
+        return None
+    return _unit_for_coordinator_device(device, coordinator)
 
+
+def _collect_target_device_ids(
+    hass: HomeAssistant,
+    selection: TargetSelection,
+    excluded_devices: set[str],
+) -> set[str]:
     selected = async_extract_referenced_entity_ids(hass, selection)
-    excluded_devices = (
-        async_extract_referenced_entity_ids(
-            hass, selection.exclude, primary_entities_only=False
-        ).referenced_devices
-        if selection.exclude is not None
-        else set()
-    )
-    dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
     device_ids = set(selected.referenced_devices)
     for entity_id in selected.referenced | selected.indirectly_referenced:
@@ -171,37 +170,58 @@ def _resolve_target_units(hass: HomeAssistant, call: ServiceCall) -> list[_Resol
             and entry.device_id not in excluded_devices
         ):
             device_ids.add(entry.device_id)
+    return device_ids
 
+
+def _add_gateway_rooms(
+    dev_reg: dr.DeviceRegistry,
+    coordinator: MeltemDataUpdateCoordinator,
+    excluded_devices: set[str],
+    resolved: dict[tuple[str, str], _ResolvedUnit],
+) -> None:
+    for room in coordinator.rooms:
+        unit_dev = dev_reg.async_get_device_by_identifier((DOMAIN, room.key), coordinator.entry_id)
+        if unit_dev is not None and unit_dev.id in excluded_devices:
+            continue
+        display_name = (
+            (unit_dev.name_by_user or unit_dev.name or room.name)
+            if unit_dev is not None
+            else room.name
+        )
+        resolved[(coordinator.entry_id, room.key)] = _ResolvedUnit(
+            coordinator=coordinator, room=room, display_name=display_name
+        )
+
+
+def _resolve_target_units(hass: HomeAssistant, call: ServiceCall) -> list[_ResolvedUnit]:
+    selection = TargetSelection(call.data)
+    if not selection.has_any_target:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_valid_units",
+        )
+
+    excluded_devices = (
+        async_extract_referenced_entity_ids(
+            hass, selection.exclude, primary_entities_only=False
+        ).referenced_devices
+        if selection.exclude is not None
+        else set()
+    )
+    dev_reg = dr.async_get(hass)
     coordinators = _loaded_coordinators(hass)
     resolved: dict[tuple[str, str], _ResolvedUnit] = {}
-    for device_id in device_ids:
+    for device_id in _collect_target_device_ids(hass, selection, excluded_devices):
         device = dev_reg.async_get(device_id)
-        if device is None or device.config_entry_id is None:
-            continue
-        coordinator = coordinators.get(device.config_entry_id)
-        if coordinator is None:
+        coordinator = _coordinator_for_device(device, coordinators)
+        if device is None or coordinator is None:
             continue
         if (
             device_id in selection.device_ids
             and (DOMAIN, coordinator.entry_id) in device.identifiers
         ):
-            for room in coordinator.rooms:
-                unit_dev = dev_reg.async_get_device_by_identifier(
-                    (DOMAIN, room.key), coordinator.entry_id
-                )
-                if unit_dev is not None and unit_dev.id in excluded_devices:
-                    continue
-                display_name = (
-                    (unit_dev.name_by_user or unit_dev.name or room.name)
-                    if unit_dev is not None
-                    else room.name
-                )
-                resolved[(coordinator.entry_id, room.key)] = _ResolvedUnit(
-                    coordinator=coordinator, room=room, display_name=display_name
-                )
-            continue
-        unit = _unit_for_device(device, coordinators)
-        if unit is not None:
+            _add_gateway_rooms(dev_reg, coordinator, excluded_devices, resolved)
+        elif (unit := _unit_for_coordinator_device(device, coordinator)) is not None:
             resolved[(unit.coordinator.entry_id, unit.room.key)] = unit
 
     if not resolved:
@@ -228,7 +248,7 @@ def _resolve_device_list(
     units: list[_ResolvedUnit] = []
     for device_id in device_ids:
         device = dev_reg.async_get(device_id)
-        unit = None if device is None else _unit_for_device(device, coordinators)
+        unit = _unit_for_device(device, coordinators)
         if unit is None:
             label = (
                 device_id if device is None else (device.name_by_user or device.name or device_id)

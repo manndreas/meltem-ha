@@ -25,62 +25,8 @@ from homeassistant.util.unit_conversion import EnergyConverter
 from .const import TEMPERATURE_REFRESH_SECONDS
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, MeltemGatewayEntity, room_has_entity
-from .environment import (
-    heat_loss_power,
-    heat_recovery_efficiency,
-    heat_recovery_efficiency_status,
-    heat_recovery_power,
-)
+from .environment import room_heat_loss_power, room_heat_recovery_power
 from .models import RoomConfig, RoomState
-
-
-def room_heat_recovery_efficiency_status(state: RoomState) -> str:
-    """Return why sensible heat recovery efficiency is available or unknown for one room."""
-
-    return heat_recovery_efficiency_status(
-        state.outdoor_air_temperature,
-        state.extract_air_temperature,
-        state.supply_air_temperature,
-        state.supply_air_flow,
-        state.extract_air_flow,
-    )
-
-
-def room_heat_recovery_efficiency(state: RoomState) -> float | None:
-    """Return sensible temperature-transfer efficiency for one room state."""
-
-    return heat_recovery_efficiency(
-        state.outdoor_air_temperature,
-        state.extract_air_temperature,
-        state.supply_air_temperature,
-        state.supply_air_flow,
-        state.extract_air_flow,
-    )
-
-
-def room_heat_recovery_power(state: RoomState) -> float | None:
-    """Return sensible heating power recovered by one room in W."""
-
-    return heat_recovery_power(
-        state.outdoor_air_temperature,
-        state.extract_air_temperature,
-        state.supply_air_temperature,
-        state.supply_air_flow,
-        state.extract_air_flow,
-    )
-
-
-def room_heat_loss_power(state: RoomState) -> float | None:
-    """Return sensible ventilation heat-loss power for one room in W."""
-
-    return heat_loss_power(
-        state.outdoor_air_temperature,
-        state.extract_air_temperature,
-        state.supply_air_temperature,
-        state.supply_air_flow,
-        state.extract_air_flow,
-    )
-
 
 # Skip integrating energy across outages or large clock jumps.
 HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS = TEMPERATURE_REFRESH_SECONDS * 3
@@ -90,20 +36,20 @@ HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS = TEMPERATURE_REFRESH_SECONDS * 3
 class MeltemThermalEnergySensorDescription(SensorEntityDescription):
     """Describe a cumulative kWh sensor integrated from a room thermal power estimate."""
 
-    room_entity_key: str
     power_fn: Callable[[RoomState], float | None]
+    room_entity_key: str | None = None
 
 
 def _thermal_energy_description(
     key: str,
     *,
-    room_entity_key: str,
     power_fn: Callable[[RoomState], float | None],
+    room_entity_key: str | None = None,
 ) -> MeltemThermalEnergySensorDescription:
     return MeltemThermalEnergySensorDescription(
         key=key,
-        room_entity_key=room_entity_key,
         power_fn=power_fn,
+        room_entity_key=room_entity_key,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -114,12 +60,10 @@ def _thermal_energy_description(
 
 HEAT_RECOVERY_ENERGY_DESCRIPTION = _thermal_energy_description(
     "heat_recovery_energy",
-    room_entity_key="heat_recovery_power",
     power_fn=room_heat_recovery_power,
 )
 HEAT_LOSS_ENERGY_DESCRIPTION = _thermal_energy_description(
     "heat_loss_energy",
-    room_entity_key="heat_loss_power",
     power_fn=room_heat_loss_power,
 )
 THERMAL_ENERGY_DESCRIPTIONS: tuple[MeltemThermalEnergySensorDescription, ...] = (
@@ -129,13 +73,13 @@ THERMAL_ENERGY_DESCRIPTIONS: tuple[MeltemThermalEnergySensorDescription, ...] = 
 
 GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION = _thermal_energy_description(
     "gateway_heat_recovery_energy",
-    room_entity_key="heat_recovery_power",
     power_fn=room_heat_recovery_power,
+    room_entity_key="heat_recovery_power",
 )
 GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION = _thermal_energy_description(
     "gateway_heat_loss_energy",
-    room_entity_key="heat_loss_power",
     power_fn=room_heat_loss_power,
+    room_entity_key="heat_loss_power",
 )
 GATEWAY_THERMAL_ENERGY_DESCRIPTIONS: tuple[MeltemThermalEnergySensorDescription, ...] = (
     GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION,
@@ -198,10 +142,32 @@ class _HeatRecoveryEnergyIntegrator:
         return delta_kwh
 
 
+def _sample_room_power(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    integrator: _HeatRecoveryEnergyIntegrator,
+    power_fn: Callable[[RoomState], float | None],
+    now: float,
+) -> float:
+    """Sample one room's fresh thermal power into ``integrator`` and return delta kWh."""
+
+    if not (
+        coordinator.last_update_success
+        and coordinator.room_available(room_key)
+        and coordinator.read_group_fresh(room_key, "temperature")
+        and coordinator.read_group_fresh(room_key, "flow")
+    ):
+        integrator.reset()
+        return 0.0
+    state = coordinator.safe_data.get(room_key)
+    return integrator.sample(None if state is None else power_fn(state), now)
+
+
 class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
     """Integrate sensible thermal power (recovered or lost) into cumulative kWh."""
 
     entity_description: MeltemThermalEnergySensorDescription
+    _extra_read_groups = ("flow",)
 
     def __init__(
         self,
@@ -209,7 +175,7 @@ class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
         room: RoomConfig,
         description: MeltemThermalEnergySensorDescription = HEAT_RECOVERY_ENERGY_DESCRIPTION,
     ) -> None:
-        super().__init__(coordinator, room, description.key, description.key)
+        super().__init__(coordinator, room, description.key)
         self.entity_description = description
         self._energy_kwh: float = 0.0
         self._integrator = _HeatRecoveryEnergyIntegrator()
@@ -220,24 +186,15 @@ class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
         await super().async_added_to_hass()
 
     @property
-    def available(self) -> bool:
-        return super().available and self.coordinator.read_group_available(self.room.key, "flow")
-
-    @property
     def native_value(self) -> float:
         return round(self._energy_kwh, 4)
 
     def _sample_power(self) -> None:
-        if not (
-            self.coordinator.last_update_success
-            and self.coordinator.room_available(self.room.key)
-            and self.coordinator.read_group_fresh(self.room.key, "temperature")
-            and self.coordinator.read_group_fresh(self.room.key, "flow")
-        ):
-            self._integrator.reset()
-            return
-        self._energy_kwh += self._integrator.sample(
-            self.entity_description.power_fn(self.room_state),
+        self._energy_kwh += _sample_room_power(
+            self.coordinator,
+            self.room.key,
+            self._integrator,
+            self.entity_description.power_fn,
             time.monotonic(),
         )
 
@@ -268,7 +225,7 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
         self._integrators: dict[str, _HeatRecoveryEnergyIntegrator] = {}
 
     def _capable_rooms(self) -> list[RoomConfig]:
-        room_key = self.entity_description.room_entity_key
+        room_key = self.entity_description.room_entity_key or self.entity_description.key
         return [room for room in self.coordinator.rooms if room_has_entity(room, room_key)]
 
     async def async_added_to_hass(self) -> None:
@@ -304,16 +261,9 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
                 continue
             updated_any = True
             integrator = self._integrators.setdefault(room.key, _HeatRecoveryEnergyIntegrator())
-            if not (
-                self.coordinator.room_available(room.key)
-                and self.coordinator.read_group_fresh(room.key, "temperature")
-                and self.coordinator.read_group_fresh(room.key, "flow")
-            ):
-                integrator.reset()
-                continue
-            state = self.coordinator.safe_data.get(room.key)
-            power_w = None if state is None else power_fn(state)
-            self._energy_kwh += integrator.sample(power_w, now)
+            self._energy_kwh += _sample_room_power(
+                self.coordinator, room.key, integrator, power_fn, now
+            )
         return updated_any
 
     @callback

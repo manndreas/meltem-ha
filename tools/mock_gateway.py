@@ -16,10 +16,10 @@ import random
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from tools._mock_model import (
     MAX_REGISTER_COUNT,
@@ -221,8 +221,87 @@ class _Fault:
     remaining: int
 
 
-class RtuTcpMockGateway:
+class _AsyncTcpServerBase:
+    """Shared asyncio TCP server lifecycle and single-client tracking for mock servers."""
+
+    _server_name: ClassVar[str]
+    _client_label: ClassVar[str]
+
+    def __init__(self, *, single_client: bool = False) -> None:
+        self.single_client = single_client
+        self._active_clients = 0
+        self._writers: set[asyncio.StreamWriter] = set()
+        self._server: asyncio.Server | None = None
+
+    async def _handle_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        raise NotImplementedError
+
+    def _extra_servers(self) -> list[asyncio.Server]:
+        return []
+
+    async def start(self, host: str = DEFAULT_HOST, port: int = 0) -> int:
+        """Start listening and return the bound port; port ``0`` picks a free one."""
+
+        if self._server is not None:
+            raise RuntimeError(f"{self._server_name} is already running")
+        self._server = await asyncio.start_server(self._handle_client, host, port)
+        return _bound_port(self._server)
+
+    async def close(self) -> None:
+        """Stop listening and close active client connections."""
+
+        servers = [*(s for s in (self._server,) if s), *self._extra_servers()]
+        self._server = None
+        for server in servers:
+            server.close()
+        # Waiting for the servers first would block while a client stays connected.
+        writers = tuple(self._writers)
+        for writer in writers:
+            writer.close()
+        if writers:
+            await asyncio.gather(
+                *(writer.wait_closed() for writer in writers), return_exceptions=True
+            )
+        for server in servers:
+            await server.wait_closed()
+
+    async def serve_forever(self) -> None:
+        """Wait for clients until the server is cancelled or closed."""
+
+        if self._server is None:
+            raise RuntimeError(f"{self._server_name} is not running")
+        await self._server.serve_forever()
+
+    @contextlib.asynccontextmanager
+    async def _client_session(self, writer: asyncio.StreamWriter) -> AsyncIterator[Any]:
+        if self.single_client and self._active_clients:
+            print(f"Rejecting a second {self._client_label} (--single-client).", flush=True)
+            writer.close()
+            await writer.wait_closed()
+            yield None
+            return
+        self._active_clients += 1
+        self._writers.add(writer)
+        peer = writer.get_extra_info("peername")
+        title = self._client_label[0].upper() + self._client_label[1:]
+        print(f"{title} connected: {peer}", flush=True)
+        try:
+            yield peer
+        finally:
+            self._writers.discard(writer)
+            self._active_clients -= 1
+            writer.close()
+            await writer.wait_closed()
+            print(f"{title} disconnected: {peer}", flush=True)
+
+
+class RtuTcpMockGateway(_AsyncTcpServerBase):
     """A stateful RTU-over-TCP server for Home Assistant smoke tests."""
+
+    _server_name: ClassVar[str] = "mock gateway"
+    _client_label: ClassVar[str] = "client"
 
     def __init__(
         self,
@@ -260,15 +339,12 @@ class RtuTcpMockGateway:
         self.unit_delays: dict[int, float] = {}
         for address, delay in (unit_delays or {}).items():
             self.set_delay(delay, address)
-        self.single_client = single_client
+        super().__init__(single_client=single_client)
         self.drop_rate = _validate_rate(drop_rate, "drop rate")
         self.corrupt_rate = _validate_rate(corrupt_rate, "corrupt rate")
         self._random = random.Random(seed)
         self._faults: list[_Fault] = []
         self.requests = 0
-        self._active_clients = 0
-        self._writers: set[asyncio.StreamWriter] = set()
-        self._server: asyncio.Server | None = None
         self._control_server: asyncio.Server | None = None
 
     @property
@@ -336,13 +412,10 @@ class RtuTcpMockGateway:
 
     # -- Server -----------------------------------------------------------
 
-    async def start(self, host: str = DEFAULT_HOST, port: int = 0) -> int:
-        """Start listening and return the bound port; port ``0`` picks a free one."""
-
-        if self._server is not None:
-            raise RuntimeError("mock gateway is already running")
-        self._server = await asyncio.start_server(self._handle_client, host, port)
-        return _bound_port(self._server)
+    def _extra_servers(self) -> list[asyncio.Server]:
+        control = self._control_server
+        self._control_server = None
+        return [control] if control is not None else []
 
     async def start_control(self, host: str = DEFAULT_HOST, port: int = 0) -> int:
         """Accept line-based runtime commands; return the bound port."""
@@ -351,31 +424,6 @@ class RtuTcpMockGateway:
             raise RuntimeError("the control port is already open")
         self._control_server = await asyncio.start_server(self._handle_control, host, port)
         return _bound_port(self._control_server)
-
-    async def close(self) -> None:
-        """Stop listening and close active client connections."""
-
-        servers = [server for server in (self._server, self._control_server) if server]
-        self._server = self._control_server = None
-        for server in servers:
-            server.close()
-        # Waiting for the servers first would block while a client stays connected.
-        writers = tuple(self._writers)
-        for writer in writers:
-            writer.close()
-        if writers:
-            await asyncio.gather(
-                *(writer.wait_closed() for writer in writers), return_exceptions=True
-            )
-        for server in servers:
-            await server.wait_closed()
-
-    async def serve_forever(self) -> None:
-        """Wait for clients until the server is cancelled or closed."""
-
-        if self._server is None:
-            raise RuntimeError("mock gateway is not running")
-        await self._server.serve_forever()
 
     async def _send_reply(
         self,
@@ -405,68 +453,56 @@ class RtuTcpMockGateway:
     async def _handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        if self.single_client and self._active_clients:
-            print("Rejecting a second client (--single-client).", flush=True)
-            writer.close()
-            await writer.wait_closed()
-            return
-        self._active_clients += 1
-        self._writers.add(writer)
-        peer = writer.get_extra_info("peername")
-        print(f"Client connected: {peer}", flush=True)
-        late_reply: bytes | None = None
-        try:
-            while True:
-                try:
-                    prefix = await reader.readexactly(2)
-                except asyncio.IncompleteReadError:
-                    return
-                unit_id, function = prefix
-                if function not in (3, 6):
-                    print(
-                        f"Closing client after unsupported function 0x{function:02X}.",
-                        flush=True,
-                    )
-                    return
-                request = prefix + await reader.readexactly(6)
-                if rtu_frame(request[:-2]) != request:
-                    print(f"Invalid RTU CRC from {peer}; closing client.", flush=True)
-                    return
-                self.requests += 1
-                address = int.from_bytes(request[2:4], "big")
-                value = int.from_bytes(request[4:6], "big")
-                if not self.model.answers(unit_id):
-                    print(f"DROP unit={unit_id} function=0x{function:02X} address={address}")
-                    continue
-                fault = self._take_fault(unit_id)
-                if fault is not None:
-                    print(
-                        f"FAULT {fault} unit={unit_id} function=0x{function:02X} address={address}",
-                        flush=True,
-                    )
-                if fault == "timeout":
-                    continue
-                if fault in EXCEPTION_FAULTS:
-                    response = _exception_frame(unit_id, function, EXCEPTION_FAULTS[fault])
-                else:
-                    response = self._respond(unit_id, function, address, value)
-                    if fault == "lost-reply":
+        async with self._client_session(writer) as peer:
+            if peer is None:
+                return
+            late_reply: bytes | None = None
+            try:
+                while True:
+                    try:
+                        prefix = await reader.readexactly(2)
+                    except asyncio.IncompleteReadError:
+                        return
+                    unit_id, function = prefix
+                    if function not in (3, 6):
+                        print(
+                            f"Closing client after unsupported function 0x{function:02X}.",
+                            flush=True,
+                        )
+                        return
+                    request = prefix + await reader.readexactly(6)
+                    if rtu_frame(request[:-2]) != request:
+                        print(f"Invalid RTU CRC from {peer}; closing client.", flush=True)
+                        return
+                    self.requests += 1
+                    address = int.from_bytes(request[2:4], "big")
+                    value = int.from_bytes(request[4:6], "big")
+                    if not self.model.answers(unit_id):
+                        print(f"DROP unit={unit_id} function=0x{function:02X} address={address}")
                         continue
-                    response = _distort(fault, response, address, value)
-                delay = self.response_delay + self.unit_delays.get(unit_id, 0)
-                if delay:
-                    await asyncio.sleep(delay)
-                late_reply = await self._send_reply(
-                    writer, response, fault=fault, late_reply=late_reply
-                )
-        except (ConnectionError, OSError) as err:
-            print(f"Client {peer} disconnected: {err}", flush=True)
-        finally:
-            self._writers.discard(writer)
-            self._active_clients -= 1
-            writer.close()
-            await writer.wait_closed()
-            print(f"Client disconnected: {peer}", flush=True)
+                    fault = self._take_fault(unit_id)
+                    if fault is not None:
+                        print(
+                            f"FAULT {fault} unit={unit_id} function=0x{function:02X} address={address}",
+                            flush=True,
+                        )
+                    if fault == "timeout":
+                        continue
+                    if fault in EXCEPTION_FAULTS:
+                        response = _exception_frame(unit_id, function, EXCEPTION_FAULTS[fault])
+                    else:
+                        response = self._respond(unit_id, function, address, value)
+                        if fault == "lost-reply":
+                            continue
+                        response = _distort(fault, response, address, value)
+                    delay = self.response_delay + self.unit_delays.get(unit_id, 0)
+                    if delay:
+                        await asyncio.sleep(delay)
+                    late_reply = await self._send_reply(
+                        writer, response, fault=fault, late_reply=late_reply
+                    )
+            except (ConnectionError, OSError) as err:
+                print(f"Client {peer} disconnected: {err}", flush=True)
 
     def _respond(self, unit_id: int, function: int, address: int, value: int) -> bytes:
         if function == 3:
@@ -511,37 +547,16 @@ class RtuTcpMockGateway:
         if not words or words[0].startswith("#"):
             return ""
         command, args = words[0].lower(), words[1:]
-        handler = self._commands().get(command)
+        handler = self._COMMANDS.get(command)
         if handler is None:
             return f"error: unknown command {command!r}; type 'help' for the list"
         try:
-            return handler(args)
+            return handler(self, args)
         except ValueError as err:
             return f"error: {err}"
 
-    def _commands(self) -> dict[str, Callable[[list[str]], str]]:
-        return {
-            "help": lambda args: HELP,
-            "status": self._cmd_status,
-            "pair": self._cmd_pair,
-            "unpair": self._cmd_unpair,
-            "silent": self._cmd_silent,
-            "set": self._cmd_set,
-            "get": self._cmd_get,
-            "refuse": self._cmd_refuse,
-            "allow": self._cmd_allow,
-            "flag": self._cmd_flag,
-            "app": self._cmd_app,
-            "reboot": self._cmd_reboot,
-            "warmup": self._cmd_warmup,
-            "clock": self._cmd_clock,
-            "settle": self._cmd_settle,
-            "delay": self._cmd_delay,
-            "drop-rate": self._cmd_drop_rate,
-            "corrupt-rate": self._cmd_corrupt_rate,
-            "fault": self._cmd_fault,
-            "dump": self._cmd_dump,
-        }
+    def _cmd_help(self, _args: list[str]) -> str:
+        return HELP
 
     def _cmd_status(self, args: list[str]) -> str:
         _expect(args, 0, 0, "status")
@@ -674,6 +689,29 @@ class RtuTcpMockGateway:
             raise ValueError(f"cannot write {args[0]}: {err}") from err
         return f"register map written to {args[0]}"
 
+    _COMMANDS: ClassVar[dict[str, Callable[[RtuTcpMockGateway, list[str]], str]]] = {
+        "help": _cmd_help,
+        "status": _cmd_status,
+        "pair": _cmd_pair,
+        "unpair": _cmd_unpair,
+        "silent": _cmd_silent,
+        "set": _cmd_set,
+        "get": _cmd_get,
+        "refuse": _cmd_refuse,
+        "allow": _cmd_allow,
+        "flag": _cmd_flag,
+        "app": _cmd_app,
+        "reboot": _cmd_reboot,
+        "warmup": _cmd_warmup,
+        "clock": _cmd_clock,
+        "settle": _cmd_settle,
+        "delay": _cmd_delay,
+        "drop-rate": _cmd_drop_rate,
+        "corrupt-rate": _cmd_corrupt_rate,
+        "fault": _cmd_fault,
+        "dump": _cmd_dump,
+    }
+
 
 def _connect_host(host: str) -> str:
     """Map a wildcard listen address to loopback so a local client can connect."""
@@ -686,7 +724,7 @@ def _connect_host(host: str) -> str:
     return host
 
 
-class MbapRtuTcpMockBridge:
+class MbapRtuTcpMockBridge(_AsyncTcpServerBase):
     """Translate Modbus TCP/MBAP requests to a raw RTU-over-TCP mock gateway.
 
     By default a missing RTU reply leaves the MBAP request unanswered. With
@@ -696,6 +734,9 @@ class MbapRtuTcpMockBridge:
     ``backend_timeout``, it waits 6 s for the RTU reply, or 1 s with
     ``bridge_exceptions``.
     """
+
+    _server_name: ClassVar[str] = "MBAP bridge"
+    _client_label: ClassVar[str] = "MBAP client"
 
     def __init__(
         self,
@@ -717,15 +758,12 @@ class MbapRtuTcpMockBridge:
             )
         if backend_timeout <= 0:
             raise ValueError("backend timeout must be positive")
+        super().__init__(single_client=single_client)
         self.backend_host = _connect_host(backend_host)
         self.backend_port = backend_port
         self.backend_timeout = backend_timeout
-        self.single_client = single_client
         self.bridge_exceptions = bridge_exceptions
         self._gateway = gateway
-        self._server: asyncio.Server | None = None
-        self._writers: set[asyncio.StreamWriter] = set()
-        self._active_clients = 0
         self._late_replies = 0
 
     def inject_late_reply(self, count: int = 1) -> None:
@@ -734,38 +772,6 @@ class MbapRtuTcpMockBridge:
         if count < 1:
             raise ValueError("the late reply count must be at least 1")
         self._late_replies += count
-
-    async def start(self, host: str = DEFAULT_HOST, port: int = 0) -> int:
-        """Start the MBAP endpoint and return its bound port."""
-
-        if self._server is not None:
-            raise RuntimeError("MBAP bridge is already running")
-        self._server = await asyncio.start_server(self._handle_client, host, port)
-        return _bound_port(self._server)
-
-    async def close(self) -> None:
-        """Stop the MBAP endpoint and its active client connections."""
-
-        server = self._server
-        self._server = None
-        if server is not None:
-            server.close()
-        writers = tuple(self._writers)
-        for writer in writers:
-            writer.close()
-        if writers:
-            await asyncio.gather(
-                *(writer.wait_closed() for writer in writers), return_exceptions=True
-            )
-        if server is not None:
-            await server.wait_closed()
-
-    async def serve_forever(self) -> None:
-        """Wait for clients until the server is cancelled or closed."""
-
-        if self._server is None:
-            raise RuntimeError("MBAP bridge is not running")
-        await self._server.serve_forever()
 
     async def _send_mbap_response(
         self,
@@ -834,56 +840,45 @@ class MbapRtuTcpMockBridge:
     async def _handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        if self.single_client and self._active_clients:
-            print("Rejecting a second MBAP client (--single-client).", flush=True)
-            writer.close()
-            await writer.wait_closed()
-            return
-        self._active_clients += 1
-        self._writers.add(writer)
-        peer = writer.get_extra_info("peername")
-        print(f"MBAP client connected: {peer}", flush=True)
-        late_response: bytes | None = None
-        backend: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
-        try:
-            while True:
-                try:
-                    header = await reader.readexactly(7)
-                except asyncio.IncompleteReadError:
-                    return
-                transaction_id = header[:2]
-                protocol_id = int.from_bytes(header[2:4], "big")
-                length = int.from_bytes(header[4:6], "big")
-                unit_id = header[6]
-                if protocol_id != 0 or not 2 <= length <= 254:
-                    print(f"Closing malformed MBAP client {peer}.", flush=True)
-                    return
-                pdu = await reader.readexactly(length - 1)
-                if len(pdu) != 5 or pdu[0] not in (3, 6):
-                    raise ValueError("mock MBAP bridge supports 5-byte 0x03 and 0x06 requests")
-                hold_late = self._gateway is not None and self._gateway.take_late_fault(unit_id)
-                backend, response_pdu = await self._exchange_backend(backend, unit_id, pdu)
-                if response_pdu is None:
-                    continue
-                response = (
-                    transaction_id
-                    + b"\x00\x00"
-                    + (len(response_pdu) + 1).to_bytes(2, "big")
-                    + bytes((unit_id,))
-                    + response_pdu
-                )
-                late_response = await self._send_mbap_response(
-                    writer, response, hold_late=hold_late, late_response=late_response
-                )
-        except (ConnectionError, OSError, ValueError, asyncio.IncompleteReadError) as err:
-            print(f"MBAP bridge request from {peer} failed: {err}", flush=True)
-        finally:
-            await self._close_backend(backend)
-            self._writers.discard(writer)
-            self._active_clients -= 1
-            writer.close()
-            await writer.wait_closed()
-            print(f"MBAP client disconnected: {peer}", flush=True)
+        async with self._client_session(writer) as peer:
+            if peer is None:
+                return
+            late_response: bytes | None = None
+            backend: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+            try:
+                while True:
+                    try:
+                        header = await reader.readexactly(7)
+                    except asyncio.IncompleteReadError:
+                        return
+                    transaction_id = header[:2]
+                    protocol_id = int.from_bytes(header[2:4], "big")
+                    length = int.from_bytes(header[4:6], "big")
+                    unit_id = header[6]
+                    if protocol_id != 0 or not 2 <= length <= 254:
+                        print(f"Closing malformed MBAP client {peer}.", flush=True)
+                        return
+                    pdu = await reader.readexactly(length - 1)
+                    if len(pdu) != 5 or pdu[0] not in (3, 6):
+                        raise ValueError("mock MBAP bridge supports 5-byte 0x03 and 0x06 requests")
+                    hold_late = self._gateway is not None and self._gateway.take_late_fault(unit_id)
+                    backend, response_pdu = await self._exchange_backend(backend, unit_id, pdu)
+                    if response_pdu is None:
+                        continue
+                    response = (
+                        transaction_id
+                        + b"\x00\x00"
+                        + (len(response_pdu) + 1).to_bytes(2, "big")
+                        + bytes((unit_id,))
+                        + response_pdu
+                    )
+                    late_response = await self._send_mbap_response(
+                        writer, response, hold_late=hold_late, late_response=late_response
+                    )
+            except (ConnectionError, OSError, ValueError, asyncio.IncompleteReadError) as err:
+                print(f"MBAP bridge request from {peer} failed: {err}", flush=True)
+            finally:
+                await self._close_backend(backend)
 
     async def _open_backend(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         return await asyncio.open_connection(self.backend_host, self.backend_port)

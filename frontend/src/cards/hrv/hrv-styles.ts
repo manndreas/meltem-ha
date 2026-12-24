@@ -10,31 +10,6 @@
 import { css } from "lit";
 
 export const HRV_CARD_STYLES = css`
-  :host {
-    /* Contrast-safe icon/accent mixes (>= 3:1 graphical contrast in Light & Dark) */
-    --hrv-icon-outdoor: color-mix(
-      in srgb,
-      var(--mv-outdoor-color, #26a69a) 78%,
-      var(--primary-text-color, #1f2933)
-    );
-    --hrv-icon-supply: var(--mv-supply-color, #0288d1);
-    --hrv-icon-extract: color-mix(
-      in srgb,
-      var(--mv-extract-color, #f57c00) 78%,
-      var(--primary-text-color, #1f2933)
-    );
-    --hrv-icon-exhaust: color-mix(
-      in srgb,
-      var(--mv-exhaust-color, #78909c) 76%,
-      var(--primary-text-color, #1f2933)
-    );
-    --hrv-icon-recovery: color-mix(
-      in srgb,
-      var(--mv-recovery-color, #10b981) 74%,
-      var(--primary-text-color, #1f2933)
-    );
-  }
-
   .mv-hrv-unit-pill {
     color: var(--mv-subtle-muted);
     max-width: 165px;
@@ -62,14 +37,6 @@ export const HRV_CARD_STYLES = css`
     height: 26px;
     border-radius: var(--mv-radius-pill);
     --mdc-icon-size: 15px;
-  }
-
-  /* Keep the alert live region mounted so screen readers observe insertions while taking 0px when empty. */
-  .mv-alert-stack.is-empty {
-    height: 0;
-    overflow: hidden;
-    margin-block-end: calc(-1 * var(--mv-stack-gap, 12px));
-    pointer-events: none;
   }
 
   .mv-hrv-body {
@@ -113,25 +80,25 @@ export const HRV_CARD_STYLES = css`
   .mv-hrv-node-outdoor {
     grid-area: outdoor;
     --mv-stream-color: var(--mv-outdoor-color);
-    --mv-stream-icon-color: var(--hrv-icon-outdoor);
+    --mv-stream-icon-color: var(--mv-outdoor-accent);
   }
 
   .mv-hrv-node-exhaust {
     grid-area: exhaust;
     --mv-stream-color: var(--mv-exhaust-color);
-    --mv-stream-icon-color: var(--hrv-icon-exhaust);
+    --mv-stream-icon-color: var(--mv-exhaust-accent);
   }
 
   .mv-hrv-node-extract {
     grid-area: extract;
     --mv-stream-color: var(--mv-extract-color);
-    --mv-stream-icon-color: var(--hrv-icon-extract);
+    --mv-stream-icon-color: var(--mv-extract-accent);
   }
 
   .mv-hrv-node-supply {
     grid-area: supply;
     --mv-stream-color: var(--mv-supply-color);
-    --mv-stream-icon-color: var(--hrv-icon-supply);
+    --mv-stream-icon-color: var(--mv-supply-accent);
   }
 
   :host(:dir(rtl)) .mv-hrv-node-exhaust .mv-hrv-node-head ha-icon {
@@ -316,15 +283,15 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-hrv-arrow.is-extract.is-entry {
-    stroke: var(--hrv-icon-extract);
+    stroke: var(--mv-extract-accent);
   }
 
   .mv-hrv-arrow.is-supply {
-    stroke: var(--mv-supply-color, #0288d1);
+    stroke: var(--mv-supply-accent);
   }
 
   .mv-hrv-arrow.is-supply.is-entry {
-    stroke: var(--hrv-icon-outdoor);
+    stroke: var(--mv-outdoor-accent);
   }
 
   .mv-hrv-arrow.is-idle {
@@ -445,7 +412,7 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-kpi-tile.is-dehum-yes .mv-hrv-kpi-head-main ha-icon {
-    color: var(--hrv-icon-recovery);
+    color: var(--mv-recovery-accent);
   }
 
   .mv-hrv-kpis {

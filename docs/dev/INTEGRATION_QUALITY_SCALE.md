@@ -89,7 +89,7 @@ checks the descriptions for every config and options flow field.
 | ✅ | [`docs-installation-parameters`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/docs-installation-parameters) | The [README.md](../../README.md) explains the gateway, USB connection, requirements, port, and profile selection. |
 | ✅ | [`entity-unavailable`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/entity-unavailable) | Entities are marked unavailable when rooms are unavailable or read groups are stale. [entity.py](../../custom_components/meltem_ventilation/entity.py) |
 | ✅ | [`integration-owner`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/integration-owner) | `codeowners` is set in [manifest.json](../../custom_components/meltem_ventilation/manifest.json). |
-| ✅ | [`log-when-unavailable`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/log-when-unavailable) | Each room is logged once at Info level when it reaches the failure threshold or has been silent too long, and once when it recovers. The check runs after every read job of the room, so availability queries from entities, diagnostics, and system health have no side effects. Single failed read jobs and gateway backoff changes are logged at Debug level. [coordinator.py](../../custom_components/meltem_ventilation/coordinator.py), [test_coordinator_and_config_helpers.py](../../tests/components/meltem_ventilation/test_coordinator_and_config_helpers.py) |
+| ✅ | [`log-when-unavailable`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/log-when-unavailable) | Each room is logged once at Info level when it reaches the failure threshold or has been silent too long, and once when it recovers. The check runs after every read job of the room, so availability queries from entities, diagnostics, and system health have no side effects. Single failed read jobs and gateway backoff changes are logged at Debug level. [coordinator.py](../../custom_components/meltem_ventilation/coordinator.py), [test_coordinator_resilience.py](../../tests/components/meltem_ventilation/test_coordinator_resilience.py) |
 | ✅ | [`parallel-updates`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/parallel-updates) | Entity platforms set `PARALLEL_UPDATES = 0`; serialization is handled centrally by the coordinator. Examples: [fan.py](../../custom_components/meltem_ventilation/fan.py), [sensor.py](../../custom_components/meltem_ventilation/sensor.py). |
 | ➖ | [`reauthentication-flow`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/reauthentication-flow) | There are no credentials or authentication to renew. |
 | ✅ | [`test-coverage`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/test-coverage) | The CI test run fails below 98% statement and branch coverage ([ci.yml](../../.github/workflows/ci.yml), threshold in [pyproject.toml](../../pyproject.toml)). The full POSIX test run reaches 99.14% total statement and branch coverage (30 of 47 modules at 100%, including [config_flow.py](../../custom_components/meltem_ventilation/config_flow.py), [options_flow.py](../../custom_components/meltem_ventilation/options_flow.py), [migration.py](../../custom_components/meltem_ventilation/migration.py), [modbus_helpers.py](../../custom_components/meltem_ventilation/modbus_helpers.py), and [services.py](../../custom_components/meltem_ventilation/services.py)). |
@@ -148,14 +148,9 @@ with Python 3.14.8 and the test dependencies pinned by the repository:
 - **mypy --strict:** no findings in 47 source files; the Home Assistant
   executor's `Any` return value is treated as `str` at the call boundary based
   on the annotated worker result.
-- **Pyright 1.1.414 (standard mode):** passed locally with zero errors and
-  warnings across `custom_components`, `tests`, and `tools`. The entity modules
-  disable only `reportIncompatibleVariableOverride`, because Home Assistant
-  types entity state as `cached_property` while the integration overrides it
-  with plain properties.
-- **Markdownlint, Hassfest, and HACS validation:** `markdownlint-cli2` 0.24.0
-  passed locally; Hassfest and HACS validation are configured in
-  [ci.yml](../../.github/workflows/ci.yml).
+- **Markdownlint, Hassfest, and Marketplace validation:** `markdownlint-cli2`
+  0.25.0 runs locally via `make docs-lint`; Hassfest and Marketplace validation
+  are configured in [ci.yml](../../.github/workflows/ci.yml).
 
 The coverage figures come from `pytest --cov --cov-report=term`, the command
 CI runs; the measured source and the threshold are configured in

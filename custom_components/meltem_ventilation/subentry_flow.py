@@ -8,7 +8,6 @@ from typing import Any, Literal
 import probatio as vol
 from homeassistant import data_entry_flow
 from homeassistant.config_entries import (
-    ConfigEntryState,
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
@@ -18,7 +17,6 @@ from .const import (
     CONF_PROFILE,
     CONF_SLAVE,
 )
-from .coordinator import MeltemDataUpdateCoordinator
 from .flow_helpers import (
     PROFILE_MISMATCH_SCHEMA,
     PROFILE_SELECTOR,
@@ -26,7 +24,6 @@ from .flow_helpers import (
     detected_profile_default,
     device_names_by_slave,
     new_unit,
-    probe_profiles,
     profile_field_key,
     profile_mismatches,
     stored_unit_probe,
@@ -36,8 +33,8 @@ from .flow_helpers import (
     unit_detected_sensors,
 )
 from .modbus_helpers import MeltemModbusError
-from .models import MeltemRuntimeData, UnitProbeResult
-from .units import unit_data, unit_rooms
+from .models import UnitProbeResult
+from .units import loaded_coordinator, unit_data, unit_rooms
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,18 +46,9 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
         self._slaves: list[int] = []
         self._slave = 0
         self._probe_results_by_slave: dict[int, UnitProbeResult] = {}
-        self._selected_profile: str | None = None
+        self._selected_profile = ""
         self._profile_mismatches = ""
-        self._profile_source: Literal["user", "profile", "reconfigure"] | None = None
-
-    def _coordinator(self) -> MeltemDataUpdateCoordinator | None:
-        """Return the running coordinator; scans go through its gateway link."""
-
-        entry = self._get_entry()
-        if entry.state is not ConfigEntryState.LOADED:
-            return None
-        runtime_data: MeltemRuntimeData | None = getattr(entry, "runtime_data", None)
-        return runtime_data.coordinator if runtime_data is not None else None
+        self._profile_source: Literal["user", "profile", "reconfigure"] = "user"
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """Choose an unconfigured unit and its profile."""
@@ -71,7 +59,7 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
                 slave, str(user_input[profile_field_key(slave)]), "user"
             )
 
-        if (coordinator := self._coordinator()) is None:
+        if (coordinator := loaded_coordinator(self._get_entry())) is None:
             return self.async_abort(reason="entry_not_loaded")
         try:
             slaves = await coordinator.async_discover_gateway_units()
@@ -90,7 +78,6 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
         return self._show_user_form()
 
     def _show_user_form(self) -> SubentryFlowResult:
-        detected_profiles = probe_profiles(self._probe_results_by_slave)
         slave_field = (
             vol.Required(CONF_SLAVE, default=str(self._slave))
             if self._slave
@@ -117,9 +104,9 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
                             profile_field_key(slave),
                             default=(
                                 self._selected_profile
-                                if slave == self._slave and self._selected_profile is not None
+                                if slave == self._slave and self._selected_profile
                                 else detected_profile_default(
-                                    slave, detected_profiles, self._probe_results_by_slave
+                                    self._probe_results_by_slave.get(slave)
                                 )
                             ),
                             visible={"field": CONF_SLAVE, "value": str(slave)},
@@ -151,11 +138,7 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
                     vol.Required(
                         CONF_PROFILE,
                         default=self._selected_profile
-                        or detected_profile_default(
-                            slave,
-                            probe_profiles(self._probe_results_by_slave),
-                            self._probe_results_by_slave,
-                        ),
+                        or detected_profile_default(self._probe_results_by_slave.get(slave)),
                     ): PROFILE_SELECTOR
                 }
             ),
@@ -181,8 +164,6 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
         return self._finish_profile()
 
     def _finish_profile(self) -> SubentryFlowResult:
-        if self._selected_profile is None or self._profile_source is None:
-            raise RuntimeError("No profile selected")
         if self._profile_source == "reconfigure":
             entry = self._get_entry()
             subentry = self._get_reconfigure_subentry()
@@ -214,9 +195,7 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
                     return self._show_user_form()
                 if self._profile_source == "profile":
                     return await self.async_step_profile()
-                if self._profile_source == "reconfigure":
-                    return await self.async_step_reconfigure()
-                raise RuntimeError("No profile selection to correct")
+                return await self.async_step_reconfigure()
             return self._finish_profile()
         return self.async_show_form(
             step_id="confirm_profile_mismatch",

@@ -5,14 +5,6 @@
 import { css } from "lit";
 
 export const HOUSE_CARD_STYLES = css`
-  :host {
-    --mv-house-extract-accent: color-mix(
-      in srgb,
-      var(--mv-extract-color, #f57c00) 84%,
-      var(--primary-text-color, #1f2933)
-    );
-  }
-
   ha-card {
     container-name: mv-house-card;
   }
@@ -110,10 +102,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-house-error-live.is-empty {
-    height: 0;
-    overflow: hidden;
     margin-block-start: -10px;
-    pointer-events: none;
   }
 
   .mv-house-main {
@@ -221,7 +210,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-flow-head.is-extract ha-icon {
-    color: var(--mv-house-extract-accent);
+    color: var(--mv-extract-accent);
   }
 
   .mv-flow-head.is-balance ha-icon {
@@ -297,7 +286,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-flow-fill.is-extract {
-    background: var(--mv-house-extract-accent);
+    background: var(--mv-extract-accent);
   }
 
   .mv-balance-center {
@@ -326,7 +315,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-balance-fill.dir-negative {
-    background: var(--mv-house-extract-accent);
+    background: var(--mv-extract-accent);
   }
 
   .mv-incomplete-wrap {
@@ -547,8 +536,6 @@ export const HOUSE_CARD_STYLES = css`
     }
 
     .mv-actions-block {
-      container-type: inline-size;
-      container-name: mv-house-actions;
       padding-top: 0;
       border-top: none;
       padding-inline-start: 16px;

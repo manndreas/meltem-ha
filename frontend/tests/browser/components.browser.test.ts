@@ -11,10 +11,11 @@ import { commands, userEvent } from "vitest/browser";
 
 import "../../src/components/airflow_slider.ts";
 import "../../src/components/tooltip.ts";
+import { MV_SELECT_STYLES } from "../../src/cards/climate_chart/climate-chart-styles.ts";
 import type { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
 import type { MeltemTooltip } from "../../src/components/tooltip.ts";
 import { defineElementOnce } from "../../src/registry.ts";
-import { MV_SELECT_STYLES, MV_TOKENS } from "../../src/styles/tokens.ts";
+import { MV_TOKENS } from "../../src/styles/tokens.ts";
 
 class MvBrowserSelectFixture extends LitElement {
   static override styles = [MV_TOKENS, MV_SELECT_STYLES];

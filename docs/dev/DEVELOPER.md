@@ -112,12 +112,14 @@ external-input retry) is moved to the end of the pause instead of recording a
 false unconfirmed write.
 
 Everything else the coordinator tracks for one unit between reads and writes
-is a `RoomRuntime` (`room_runtime.py`, `coordinator.room_runtime(key)`): the
+is a `RoomRuntime` (`models.py`, `coordinator.room_runtime(key)`): the
 run of failed read jobs, the last read error, whether its unavailability was
 logged, the target-read failure streak, the mode-group health of an interrupted
-flow write, and the fallback of the last fan write. Pending display values stay
-in the `OptimisticOverlay` instances and write outcomes in
-`WriteConfirmations`.
+flow write, the fallback of the last fan write, and whether directional airflow
+is linked. Pending display values stay in the `OptimisticOverlay` instances and
+write outcomes in `WriteConfirmations` (coordinated by `WriteController` in
+`write_controller.py`, while `PollScheduler` in `polling.py` owns poll jobs and
+gateway backoff).
 
 Gateway measured flow totals use room and read-group
 availability. Missing contributors make the native total unknown, with
@@ -236,7 +238,7 @@ Assistant's `modbus` integration for one `ModbusUnit` per Modbus address:
   `modbus-connection` `4.12.7`. Version `4.12.3` first added `require_timeout`
   and the device-modelling framework used here; the integration's minimum
   dependency is aligned with the supported HA baseline
-- serial parameters from `build_serial_params` are fixed at 19200 baud, 8E1,
+- serial parameters from `SerialGatewayConnection` are fixed at 19200 baud, 8E1,
   RTU; raw RTU-over-TCP uses `socket://host:port` with RTU framing; MBAP uses
   `ModbusTcpParams` with the host and TCP port
 - another integration that uses the same endpoint with incompatible link
@@ -262,7 +264,7 @@ Register blocks are `Component`s in `device/components.py`. Each one pins
 `register_ranges` to a block read on the gateway. `Temperatures` reads
 `41000..41005` and `SupplyTemperature` reads `41009..41010`. `-F` and `-FC`
 units read their air-quality sensors with `ExtractAirQuality` (`41006`, or
-`41006..41007` with CO2) and `SupplyAirQuality` (`41011`). Only `O/VOC-AUL`
+`41006..41007` with CO2) and `supply_air_quality` (`Register` at `41011`). Only `O/VOC-AUL`
 reads the merged `AirQuality` block `41006..41013`. 5.0.0 had merged the `-F`
 and `-FC` reads into `41006..41011` as well, until an `M-WRG-S/Z-T-F` refused
 that block, see
@@ -1111,8 +1113,9 @@ The integration ships a self-contained **Thin-JS / Fat-Python** Lovelace
 frontend (`custom_components/meltem_ventilation/frontend/` + `frontend/`),
 requiring no external HACS frontend resources:
 
-- **Strict Modbus-bus protection:** Every WebSocket payload builder in
-  `frontend/widgets.py` and every dashboard/export builder in
+- **Strict Modbus-bus protection:** Every WebSocket payload builder under
+  `frontend/widgets.py` (`widgets_overview.py`, `widgets_climate.py`,
+  `widgets_maintenance.py`) and every dashboard/export builder in
   `frontend/dashboard.py` reads strictly from in-memory coordinator state
   (`safe_data`, `rooms`, `write_confirmations`, `transport_diagnostics()`,
   `cumulative_diagnostics`) and Home Assistant registries. Builders never issue
@@ -1145,7 +1148,7 @@ requiring no external HACS frontend resources:
   as editable YAML or JSON.
 - **Bilingual (`en` / `de`) parity & verification:** Integration translations
   (`strings.json`, `translations/{en,de}.json`) and card catalogs
-  (`locale/{en,de}.json` → `frontend/src/generated/card_i18n.ts`) are kept in
+  (`locale/{en,de}.json` → `frontend/src/generated/i18n/*.ts`) are kept in
   strict key and placeholder parity by `tools/sync_translations.py`
   (`make i18n-check`). Frontend checks (`make js-check` and `make test-browser`)
   run Biome, `tsc --noEmit`, esbuild, Vitest (`>= 95 %` statements / `>= 88 %`
@@ -1265,18 +1268,16 @@ If something breaks:
 Useful local tools in this repo (async, on `modbus-connection` with tmodbus
 since `4.0.0`; any earlier commit has the pymodbus versions):
 
-- `tools/probe_airios_bridge.py`
-  confirms whether the bridge path on `device_id=1` responds and returns the
-  configured unit list
 - `tools/benchmark_gateway.py`
-  compares different request patterns, gaps, and block-read candidates against
-  a locally attached gateway; the gap is slept outside the measured latency
+  compares different request patterns, gaps, block-read candidates, and
+  per-register read profiles (`--scenario profile`) against a locally attached
+  gateway; the gap is slept outside the measured latency
 - `tools/benchmark_integration_like.py`
   drives the integration's own client through scheduler-like loops and write
   experiments
 - `tools/raw_requests.py`
-  sends single requests to one unit and prints the answer or exception class
-  with its latency
+  sends single requests to one unit (or bridge registers on `--slave 1`) and
+  prints the answer or exception class with its latency
 - `tools/count_requests.py`
   runs the integration's client with refresh plans and counts the requests per
   unit, including retries
@@ -1296,7 +1297,5 @@ activates a half-written sequence.
 - Use `41100..41102`, not the write-side `41120..41122`, for current mode state.
 - Keep `M-WRG-S` and `M-WRG-II` airflow scaling separate.
 - Compute entity state in plain `@property` overrides, as Home Assistant Core
-  does. Home Assistant types these attributes as `cached_property`, so the
-  entity modules disable Pyright's `reportIncompatibleVariableOverride`; a
-  `cached_property` override would freeze the value between coordinator
+  does; a `cached_property` override would freeze the value between coordinator
   updates.

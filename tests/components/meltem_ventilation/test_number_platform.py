@@ -29,12 +29,7 @@ _HUMIDITY_MIN_LEVEL = next(
 
 
 def _number(state: RoomState | None = None) -> MeltemControlSettingNumber:
-    coordinator = mock_coordinator()
-    coordinator.last_update_success = True
-    coordinator.room_available.return_value = True
-    coordinator.read_group_for_entity.return_value = "control_settings"
-    coordinator.read_group_available.return_value = True
-    coordinator.safe_data = {"unit_1": state or RoomState()}
+    coordinator = mock_coordinator(data={"unit_1": state or RoomState()})
     return MeltemControlSettingNumber(coordinator, _ROOM, _HUMIDITY_MIN_LEVEL)
 
 

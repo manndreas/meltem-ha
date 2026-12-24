@@ -13,18 +13,17 @@
  * - Collapsible 230 V External Input section that never auto-enables disabled entities.
  */
 
-import { html, LitElement, nothing, svg, type TemplateResult } from "lit";
+import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
 import "../../components/tooltip.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
+import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
-  COMMON_UI_I18N,
-  type CommonUiI18nKey,
   UNIT_SETTINGS_CARD_I18N,
   type UnitSettingsCardI18nKey,
-} from "../../generated/card_i18n.ts";
+} from "../../generated/i18n/unit_settings.ts";
 import { formatDashSep, formatPercent, isGermanLang } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
@@ -32,6 +31,7 @@ import {
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
+  MV_DISCLOSURE_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
@@ -42,20 +42,25 @@ import type {
   WriteStatusKind,
 } from "../../types.ts";
 import {
-  renderCardSkeleton,
+  renderAlertRow,
+  renderCardChromeState,
+  renderCardHeader,
   renderEmptyState,
-  renderErrorBox,
+  renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta } from "../meta.ts";
+import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
+  buildEntityWatchKey,
   callHaService,
   dispatchMoreInfo,
   navigateToLovelacePath,
+  normalizeTargetRef,
   resolveCardLang,
   tCard,
   unrefTimer,
 } from "../shared.ts";
+import { renderControlCurveSvg } from "./unit-settings-curve-svg.ts";
 import {
   allSettingFields,
   buildControlCurveGeometry,
@@ -79,28 +84,44 @@ import { UNIT_SETTINGS_STYLES } from "./unit-settings-styles.ts";
 
 export type { UnitSettingsCardConfig };
 
+const _META = cardMeta("meltem-unit-settings-card");
 const _APPLIED_EXPIRY_MS = 20_000;
 
 let _curveInstanceCounter = 0;
 
-function _normalizeTargetRef(raw: unknown): string | undefined {
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    return trimmed || undefined;
-  }
-  if (typeof raw === "number" && Number.isFinite(raw)) {
-    return String(raw);
-  }
-  return undefined;
+interface AppliedSettingEntry {
+  value: number;
+  preValue: number | null;
+  at: number;
+}
+
+interface DisclosureHeaderOptions {
+  icon: string;
+  iconClass?: string;
+  title: string;
+  titleBadge?: TemplateResult | typeof nothing;
+  subtitle?: string;
+  trailingBadge?: TemplateResult | typeof nothing;
+  expanded: boolean;
+  bodyId: string;
+  dataCurve?: CurveKind;
+  dataSection?: string;
+  hasDirty: boolean;
+  hasInvalid: boolean;
+  worstWriteIssue: TerminalWriteIssue | null;
+  onToggle: () => void;
 }
 
 const _FIELD_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
-  humidity_starting_point: "field_humidity_starting_point",
-  humidity_min_level: "field_humidity_min_level",
-  humidity_max_level: "field_humidity_max_level",
-  co2_starting_point: "field_co2_starting_point",
-  co2_min_level: "field_co2_min_level",
-  co2_max_level: "field_co2_max_level",
+  humidity_starting_point: "field_starting_point",
+  humidity_min_level: "field_min_level",
+  humidity_max_level: "field_max_level",
+  co2_starting_point: "field_starting_point",
+  co2_min_level: "field_min_level",
+  co2_max_level: "field_max_level",
+};
+
+const _FIELD_COMMON_LABEL_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
   external_input_level: "field_external_input_level",
   external_input_on_delay: "field_external_input_on_delay",
   external_input_run_on: "field_external_input_run_on",
@@ -122,6 +143,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
     MV_CONFIRM_BAR_STYLES,
+    MV_DISCLOSURE_STYLES,
     UNIT_SETTINGS_STYLES,
   ];
 
@@ -129,7 +151,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     _config: { state: true },
     _drafts: { state: true },
     _editingRaw: { state: true },
-    _applied: { state: true },
+    _appliedState: { state: true },
     _expandedCurves: { state: true },
     _extExpanded: { state: true },
     _saving: { state: true },
@@ -139,11 +161,11 @@ export class MeltemUnitSettingsCard extends LitElement {
   };
 
   static getStubConfig(): UnitSettingsCardConfig {
-    return cardMeta("meltem-unit-settings-card").stubConfig() as UnitSettingsCardConfig;
+    return _META.stubConfig() as UnitSettingsCardConfig;
   }
 
   static getConfigForm(): Record<string, unknown> {
-    return cardMeta("meltem-unit-settings-card").configForm?.() ?? {};
+    return _META.configForm?.() ?? {};
   }
 
   private readonly _uid = `us${++_curveInstanceCounter}`;
@@ -152,11 +174,12 @@ export class MeltemUnitSettingsCard extends LitElement {
   private _lastDefaultExpandCurves: boolean | undefined;
   private _extUserToggled = false;
   private _appliedExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+  private _saveGen = 0;
 
   declare private _config: UnitSettingsCardConfig;
   declare private _drafts: Record<string, number>;
   declare private _editingRaw: Record<string, string>;
-  declare private _applied: Record<string, number>;
+  declare private _appliedState: Record<string, AppliedSettingEntry>;
   declare private _expandedCurves: ReadonlySet<CurveKind>;
   declare private _extExpanded: boolean;
   declare private _saving: boolean;
@@ -169,7 +192,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._config = {};
     this._drafts = {};
     this._editingRaw = {};
-    this._applied = {};
+    this._appliedState = {};
     this._expandedCurves = new Set();
     this._extExpanded = false;
     this._saving = false;
@@ -188,22 +211,22 @@ export class MeltemUnitSettingsCard extends LitElement {
       },
       getWatchKey: () => this._computeWatchKey(),
       onData: (payload) => {
-        if (payload.found && Object.keys(this._applied).length > 0) {
+        if (payload.found && Object.keys(this._appliedState).length > 0) {
           const now = Date.now();
-          const nextApplied = { ...this._applied };
+          const toDelete: string[] = [];
           for (const f of allSettingFields(payload)) {
-            if (!(f.key in nextApplied)) continue;
+            const entry = this._appliedState[f.key];
+            if (!entry) continue;
             const terminalError = isTerminalWriteIssue(f.write_status);
-            const preVal = this._appliedPreValue[f.key];
-            const changedFromPre = preVal !== undefined && f.value !== preVal;
-            const expired = now - (this._appliedAt[f.key] ?? 0) > _APPLIED_EXPIRY_MS;
-            if (f.value === nextApplied[f.key] || changedFromPre || terminalError || expired) {
-              delete nextApplied[f.key];
-              delete this._appliedPreValue[f.key];
-              delete this._appliedAt[f.key];
+            const changedFromPre = f.value !== entry.preValue;
+            const expired = now - entry.at > _APPLIED_EXPIRY_MS;
+            if (f.value === entry.value || changedFromPre || terminalError || expired) {
+              toDelete.push(f.key);
             }
           }
-          this._applied = nextApplied;
+          if (toDelete.length > 0) {
+            this._deleteAppliedKeys(toDelete);
+          }
           this._syncAppliedExpiryTimer();
         }
         if (
@@ -219,9 +242,31 @@ export class MeltemUnitSettingsCard extends LitElement {
     });
   }
 
-  private _saveGen = 0;
-  private _appliedPreValue: Record<string, number | null> = {};
-  private _appliedAt: Record<string, number> = {};
+  private _appliedValues(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [key, entry] of Object.entries(this._appliedState)) {
+      out[key] = entry.value;
+    }
+    return out;
+  }
+
+  private _setApplied(key: string, value: number, preValue: number | null, at: number): void {
+    this._appliedState = { ...this._appliedState, [key]: { value, preValue, at } };
+  }
+
+  private _deleteAppliedKeys(keys: Iterable<string>): void {
+    const next = { ...this._appliedState };
+    let changed = false;
+    for (const key of keys) {
+      if (key in next) {
+        delete next[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      this._appliedState = next;
+    }
+  }
 
   private _clearAppliedExpiryTimer(): void {
     if (this._appliedExpiryTimer !== null) {
@@ -232,12 +277,12 @@ export class MeltemUnitSettingsCard extends LitElement {
 
   private _syncAppliedExpiryTimer(): void {
     this._clearAppliedExpiryTimer();
-    const keys = Object.keys(this._applied);
-    if (keys.length === 0 || !this.isConnected) return;
+    const entries = Object.values(this._appliedState);
+    if (entries.length === 0 || !this.isConnected) return;
     const now = Date.now();
     let minRemaining = _APPLIED_EXPIRY_MS;
-    for (const key of keys) {
-      const elapsed = now - (this._appliedAt[key] ?? now);
+    for (const entry of entries) {
+      const elapsed = now - entry.at;
       minRemaining = Math.min(minRemaining, Math.max(0, _APPLIED_EXPIRY_MS - elapsed));
     }
     this._appliedExpiryTimer = setTimeout(() => {
@@ -248,21 +293,14 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   private _pruneExpiredApplied(): void {
-    const keys = Object.keys(this._applied);
-    if (keys.length === 0) return;
+    const entries = Object.entries(this._appliedState);
+    if (entries.length === 0) return;
     const now = Date.now();
-    const nextApplied = { ...this._applied };
-    let changed = false;
-    for (const key of keys) {
-      if (now - (this._appliedAt[key] ?? 0) >= _APPLIED_EXPIRY_MS) {
-        delete nextApplied[key];
-        delete this._appliedPreValue[key];
-        delete this._appliedAt[key];
-        changed = true;
-      }
-    }
-    if (changed) {
-      this._applied = nextApplied;
+    const expired = entries
+      .filter(([, entry]) => now - entry.at >= _APPLIED_EXPIRY_MS)
+      .map(([key]) => key);
+    if (expired.length > 0) {
+      this._deleteAppliedKeys(expired);
     }
     this._syncAppliedExpiryTimer();
   }
@@ -280,9 +318,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._clearAppliedExpiryTimer();
     if (clearDrafts) {
       this._drafts = {};
-      this._applied = {};
-      this._appliedPreValue = {};
-      this._appliedAt = {};
+      this._appliedState = {};
       this._actionError = null;
       this._curvesUserToggled = false;
       this._expandedCurves = this._defaultExpandedCurves(
@@ -301,8 +337,8 @@ export class MeltemUnitSettingsCard extends LitElement {
   setConfig(config: UnitSettingsCardConfig): void {
     const prev = this._config;
     const raw = (config || {}) as Record<string, unknown>;
-    const normalizedUnit = _normalizeTargetRef(raw.unit);
-    const normalizedEntity = _normalizeTargetRef(raw.entity);
+    const normalizedUnit = normalizeTargetRef(raw.unit);
+    const normalizedEntity = normalizeTargetRef(raw.entity);
     const defaultExpand =
       typeof raw.default_expand_curves === "boolean" ? raw.default_expand_curves : undefined;
     const showUnitBadge =
@@ -337,9 +373,7 @@ export class MeltemUnitSettingsCard extends LitElement {
   getCardSize(): number {
     const data = this._ctrl.data;
     if (!data?.found) {
-      return this._config.default_expand_curves
-        ? 6
-        : cardMeta("meltem-unit-settings-card").cardSize;
+      return resolveCardSize(_META, this._config);
     }
     const humSupported = data.supports_humidity_control;
     const co2Supported = data.supports_co2_control;
@@ -355,7 +389,7 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   getGridOptions(): Record<string, unknown> {
-    return { ...cardMeta("meltem-unit-settings-card").gridOptions };
+    return resolveGridOptions(_META);
   }
 
   private _lang(): string {
@@ -374,33 +408,28 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   private _fieldLabel(key: string): string {
+    const commonKey = _FIELD_COMMON_LABEL_MAP[key];
+    if (commonKey) return this._common(commonKey);
     const labelKey = _FIELD_LABEL_MAP[key];
     return labelKey ? this._t(labelKey) : key;
   }
 
   private _scopedFieldLabel(key: string): string {
     const label = this._fieldLabel(key);
-    if (key.startsWith("humidity_")) {
-      return `${this._t("humidity_curve_title")}: ${label}`;
-    }
-    if (key.startsWith("co2_")) {
-      return `${this._t("co2_curve_title")}: ${label}`;
-    }
-    if (key.startsWith("external_input_")) {
-      return `${this._t("external_input_title")}: ${label}`;
-    }
+    if (key.startsWith("humidity_")) return `${this._t("humidity_curve_title")}: ${label}`;
+    if (key.startsWith("co2_")) return `${this._t("co2_curve_title")}: ${label}`;
+    if (key.startsWith("external_input_")) return `${this._t("external_input_title")}: ${label}`;
     return label;
   }
 
   private _computeWatchKey(): string {
-    const states = this._ctrl.hass?.states;
     const data = this._ctrl.data;
-    if (!states || !data?.found) return "";
-    const ids = [
+    if (!data?.found) return "";
+    const ids: Array<string | null | undefined> = [
       ...allSettingFields(data).map((f) => f.entity_id),
       ...Object.values(data.entities ?? {}),
-    ].filter((id): id is string => Boolean(id));
-    return ids.map((id) => states[id]?.state ?? "").join("|");
+    ];
+    return buildEntityWatchKey(this._ctrl.hass?.states, ids);
   }
 
   private _clearEditingKey(key: string): void {
@@ -413,7 +442,8 @@ export class MeltemUnitSettingsCard extends LitElement {
   private _setDraft(field: SettingFieldPayload, nextValue: number): void {
     this._actionError = null;
     const nextDrafts = { ...this._drafts };
-    const baseline = field.key in this._applied ? this._applied[field.key] : field.value;
+    const baseline =
+      field.key in this._appliedState ? this._appliedState[field.key].value : field.value;
     if (nextValue === baseline) {
       delete nextDrafts[field.key];
     } else {
@@ -424,7 +454,7 @@ export class MeltemUnitSettingsCard extends LitElement {
 
   private _onStep(field: SettingFieldPayload, direction: -1 | 1): void {
     this._clearEditingKey(field.key);
-    const current = effectiveSettingValue(field, this._drafts, this._applied);
+    const current = effectiveSettingValue(field, this._drafts, this._appliedValues());
     const next = stepSettingValue(field, current, direction);
     this._setDraft(field, next);
   }
@@ -447,7 +477,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     const parsed = Number(raw);
     if (!Number.isFinite(parsed) || raw.trim() === "") {
       if (inputEl) {
-        const current = effectiveSettingValue(field, this._drafts, this._applied);
+        const current = effectiveSettingValue(field, this._drafts, this._appliedValues());
         inputEl.value = current !== null ? String(current) : "";
       }
       return;
@@ -519,21 +549,22 @@ export class MeltemUnitSettingsCard extends LitElement {
     const data = this._ctrl.data;
     if (!hass || !data?.found || !data.available || this._saving) return;
 
-    const issues = validateSettingDrafts(data, this._drafts, this._applied);
+    const applied = this._appliedValues();
+    const issues = validateSettingDrafts(data, this._drafts, applied);
     if (issues.length > 0) return;
 
-    const dirtyKeys = computeDirtyKeys(data, this._drafts, this._applied);
+    const dirtyKeys = computeDirtyKeys(data, this._drafts, applied);
     if (
       dirtyKeys.length === 0 ||
       dirtyKeys.some((key) => {
         const f = findField(data, key);
-        return !f || !isSettingFieldWritable(data, f, this._drafts, this._applied);
+        return !f || !isSettingFieldWritable(data, f, this._drafts, applied);
       })
     ) {
       return;
     }
 
-    const writes = buildOrderedSettingWrites(data, this._drafts, this._applied);
+    const writes = buildOrderedSettingWrites(data, this._drafts, applied);
     if (writes.length === 0) return;
 
     const saveGen = ++this._saveGen;
@@ -557,7 +588,7 @@ export class MeltemUnitSettingsCard extends LitElement {
         if (
           !currentData?.found ||
           !currentField ||
-          !isSettingFieldWritable(currentData, currentField, this._drafts, this._applied)
+          !isSettingFieldWritable(currentData, currentField, this._drafts, this._appliedValues())
         ) {
           this._actionError = this._t("save_aborted_offline");
           return;
@@ -585,17 +616,9 @@ export class MeltemUnitSettingsCard extends LitElement {
             liveField.value === write.value ||
             (preVal !== null && liveField.value !== preVal));
         if (readbackAlreadySettled) {
-          if (write.key in this._applied) {
-            const nextApplied = { ...this._applied };
-            delete nextApplied[write.key];
-            delete this._appliedPreValue[write.key];
-            delete this._appliedAt[write.key];
-            this._applied = nextApplied;
-          }
+          this._deleteAppliedKeys([write.key]);
         } else {
-          this._appliedPreValue[write.key] = preVal;
-          this._appliedAt[write.key] = Date.now();
-          this._applied = { ...this._applied, [write.key]: write.value };
+          this._setApplied(write.key, write.value, preVal, Date.now());
         }
         this._syncAppliedExpiryTimer();
       }
@@ -695,16 +718,92 @@ export class MeltemUnitSettingsCard extends LitElement {
     `;
   }
 
+  private _renderDisclosureHeader(opts: DisclosureHeaderOptions): TemplateResult {
+    const stateClass = opts.hasInvalid ? "is-invalid" : opts.hasDirty ? "is-dirty" : "";
+    const titleRow = html`
+      <span class="us-disclosure-title-row">
+        <span class="us-disclosure-title">${opts.title}</span>
+        ${opts.titleBadge ?? nothing}
+        ${opts.hasDirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
+        ${
+          opts.hasInvalid
+            ? html`
+                <ha-icon
+                  class="us-row-issue-icon is-error"
+                  icon="mdi:alert-circle-outline"
+                  aria-hidden="true"
+                ></ha-icon>
+              `
+            : !opts.expanded && opts.worstWriteIssue
+              ? html`
+                  <ha-icon
+                    class="us-row-issue-icon ${
+                      opts.worstWriteIssue === "failed" ? "is-error" : "is-warn"
+                    }"
+                    icon=${
+                      opts.worstWriteIssue === "failed"
+                        ? "mdi:alert-circle-outline"
+                        : "mdi:alert-outline"
+                    }
+                    aria-hidden="true"
+                  ></ha-icon>
+                  <span class="mv-sr-only">${this._common(opts.worstWriteIssue)}</span>
+                `
+              : nothing
+        }
+      </span>
+    `;
+
+    return html`
+      <button
+        type="button"
+        class="mv-disclosure-btn us-disclosure-btn ${stateClass}"
+        data-curve=${opts.dataCurve ?? nothing}
+        data-section=${opts.dataSection ?? nothing}
+        aria-expanded=${opts.expanded ? "true" : "false"}
+        aria-controls=${opts.expanded ? opts.bodyId : nothing}
+        @click=${opts.onToggle}
+      >
+        <span class="mv-disclosure-left us-disclosure-left">
+          <ha-icon
+            class=${opts.iconClass ?? nothing}
+            icon=${opts.icon}
+            aria-hidden="true"
+          ></ha-icon>
+          ${
+            opts.subtitle !== undefined
+              ? html`
+                  <span class="us-disclosure-text">
+                    ${titleRow}
+                    ${opts.subtitle ? html`<span class="us-disclosure-sub">${opts.subtitle}</span>` : nothing}
+                  </span>
+                `
+              : titleRow
+          }
+        </span>
+        <span class="mv-disclosure-right">
+          ${opts.trailingBadge ?? nothing}
+          <ha-icon
+            class="us-chevron"
+            icon=${opts.expanded ? "mdi:chevron-up" : "mdi:chevron-down"}
+            aria-hidden="true"
+          ></ha-icon>
+        </span>
+      </button>
+    `;
+  }
+
   private _renderFieldControl(
     field: SettingFieldPayload,
     maxAirflow: number,
+    applied: Readonly<Record<string, number>>,
     dirtyKeySet: ReadonlySet<string>,
     invalidKeys: ReadonlySet<string>,
     disabled: boolean,
     alertId: string,
   ): TemplateResult {
     const lang = this._lang();
-    const val = effectiveSettingValue(field, this._drafts, this._applied);
+    const val = effectiveSettingValue(field, this._drafts, applied);
     const displayValue =
       field.key in this._editingRaw ? this._editingRaw[field.key] : val !== null ? String(val) : "";
     const dirty = dirtyKeySet.has(field.key);
@@ -735,7 +834,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                   <button
                     type="button"
                     class="us-field-label-btn"
-                    aria-label=${`${scopedLabel}${formatDashSep(this._lang())}${this._common("open_details")}`}
+                    aria-label=${`${scopedLabel}${formatDashSep(lang)}${this._common("open_details")}`}
                     title=${label}
                     @click=${() => dispatchMoreInfo(this, entityId)}
                   >
@@ -812,6 +911,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     fields: readonly SettingFieldPayload[],
     liveValue: number | null,
     data: UnitSettingsPayload,
+    applied: Readonly<Record<string, number>>,
     dirtyKeySet: ReadonlySet<string>,
     invalidKeys: ReadonlySet<string>,
     alertId: string,
@@ -826,18 +926,12 @@ export class MeltemUnitSettingsCard extends LitElement {
     const minField = fields.find((f) => f.key === `${kind}_min_level`);
     const maxField = fields.find((f) => f.key === `${kind}_max_level`);
 
-    const startVal = startField
-      ? effectiveSettingValue(startField, this._drafts, this._applied)
-      : null;
-    const minVal = minField ? effectiveSettingValue(minField, this._drafts, this._applied) : null;
-    const maxVal = maxField ? effectiveSettingValue(maxField, this._drafts, this._applied) : null;
+    const startVal = startField ? effectiveSettingValue(startField, this._drafts, applied) : null;
+    const minVal = minField ? effectiveSettingValue(minField, this._drafts, applied) : null;
+    const maxVal = maxField ? effectiveSettingValue(maxField, this._drafts, applied) : null;
     const geom = buildControlCurveGeometry(kind, startVal, minVal, maxVal, liveValue);
 
     const curveActive = data.available && isCurveModeActive(kind, data.operation_mode);
-    const hasDirty = fields.some((f) => dirtyKeySet.has(f.key));
-    const hasInvalid = fields.some((f) => invalidKeys.has(f.key));
-    const worstWriteIssue = this._worstSectionWriteIssue(fields);
-    const stateClass = hasInvalid ? "is-invalid" : hasDirty ? "is-dirty" : "";
     const summaryText = this._formatCurveSummary(kind, startVal, minVal, maxVal);
     const liveShortText =
       liveValue !== null
@@ -856,99 +950,41 @@ export class MeltemUnitSettingsCard extends LitElement {
       min: minVal ?? "—",
       max: maxVal ?? "—",
     });
-    const startText =
-      startVal !== null ? (isCo2 ? `${startVal} ppm` : formatPercent(startVal, 0, lang)) : "—";
-    const minAxisText = isCo2 ? `${geom.xDomainMin}` : formatPercent(geom.xDomainMin, 0, lang);
-    const maxAxisText = isCo2 ? `${geom.xDomainMax} ppm` : formatPercent(geom.xDomainMax, 0, lang);
-    const plotRight = geom.width - geom.padRight;
-    const showMinAxis = geom.xStart - geom.padLeft > (isCo2 ? 62 : 48);
-    const showMaxAxis = plotRight - geom.xStart > (isCo2 ? 88 : 56);
-    const showBothLevels = Math.abs(geom.yMin - geom.yMax) >= 13;
     const liveStroke = geom.liveActive
       ? "var(--warning-color, #f59e0b)"
       : "var(--mv-outdoor-color, #26a69a)";
 
     return html`
       <div class="us-section" style="--us-accent:${accent}">
-        <button
-          type="button"
-          class="us-disclosure-btn ${stateClass}"
-          data-curve=${kind}
-          aria-expanded=${expanded ? "true" : "false"}
-          aria-controls=${expanded ? bodyId : nothing}
-          @click=${() => this._toggleCurve(kind)}
-        >
-          <span class="us-disclosure-left">
-            <ha-icon
-              class="us-curve-icon"
-              icon=${isCo2 ? "mdi:molecule-co2" : "mdi:water-percent"}
-              aria-hidden="true"
-            ></ha-icon>
-            <span class="us-disclosure-text">
-              <span class="us-disclosure-title-row">
-                <span class="us-disclosure-title">
-                  ${this._t(isCo2 ? "co2_curve_title" : "humidity_curve_title")}
-                </span>
-                ${
-                  curveActive
-                    ? html`<span class="mv-chip is-compact is-ok">
-                        ${this._t("curve_badge_active")}
-                      </span>`
-                    : nothing
-                }
-                ${hasDirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
-                ${
-                  hasInvalid
-                    ? html`
-                        <ha-icon
-                          class="us-row-issue-icon is-error"
-                          icon="mdi:alert-circle-outline"
-                          aria-hidden="true"
-                        ></ha-icon>
-                      `
-                    : !expanded && worstWriteIssue
-                      ? html`
-                          <ha-icon
-                            class="us-row-issue-icon ${
-                              worstWriteIssue === "failed" ? "is-error" : "is-warn"
-                            }"
-                            icon=${
-                              worstWriteIssue === "failed"
-                                ? "mdi:alert-circle-outline"
-                                : "mdi:alert-outline"
-                            }
-                            aria-hidden="true"
-                          ></ha-icon>
-                          <span class="mv-sr-only">${this._common(worstWriteIssue)}</span>
-                        `
-                      : nothing
-                }
-              </span>
-              ${summaryText ? html`<span class="us-disclosure-sub">${summaryText}</span>` : nothing}
-            </span>
-          </span>
-          <span class="us-disclosure-right">
-            ${
-              !expanded && liveShortText
-                ? html`
-                    <span class="mv-chip is-compact ${geom.liveActive ? "is-warn" : ""}">
-                      <span
-                        class="us-live-dot"
-                        style=${`background:${liveStroke}`}
-                        aria-hidden="true"
-                      ></span>
-                      <span>${liveShortText}</span>
-                    </span>
-                  `
-                : nothing
-            }
-            <ha-icon
-              class="us-chevron"
-              icon=${expanded ? "mdi:chevron-up" : "mdi:chevron-down"}
-              aria-hidden="true"
-            ></ha-icon>
-          </span>
-        </button>
+        ${this._renderDisclosureHeader({
+          icon: isCo2 ? "mdi:molecule-co2" : "mdi:water-percent",
+          iconClass: "us-curve-icon",
+          title: this._t(isCo2 ? "co2_curve_title" : "humidity_curve_title"),
+          titleBadge: curveActive
+            ? html`<span class="mv-chip is-compact is-ok">${this._common("active")}</span>`
+            : nothing,
+          subtitle: summaryText,
+          trailingBadge:
+            !expanded && liveShortText
+              ? html`
+                  <span class="mv-chip is-compact ${geom.liveActive ? "is-warn" : ""}">
+                    <span
+                      class="us-live-dot"
+                      style=${`background:${liveStroke}`}
+                      aria-hidden="true"
+                    ></span>
+                    <span>${liveShortText}</span>
+                  </span>
+                `
+              : nothing,
+          expanded,
+          bodyId,
+          dataCurve: kind,
+          hasDirty: fields.some((f) => dirtyKeySet.has(f.key)),
+          hasInvalid: fields.some((f) => invalidKeys.has(f.key)),
+          worstWriteIssue: this._worstSectionWriteIssue(fields),
+          onToggle: () => this._toggleCurve(kind),
+        })}
 
         ${
           expanded
@@ -959,204 +995,36 @@ export class MeltemUnitSettingsCard extends LitElement {
                       liveBadgeText
                         ? html`
                             <div class="us-curve-plot-head">
-                              ${
-                                liveEntityId
-                                  ? html`
-                                      <button
-                                        type="button"
-                                        class="mv-chip us-live-chip ${
-                                          geom.liveActive ? "is-warn" : ""
-                                        }"
-                                        aria-label=${`${liveBadgeText}${formatDashSep(lang)}${this._common("open_details")}`}
-                                        @click=${() => dispatchMoreInfo(this, liveEntityId)}
-                                      >
-                                        <span
-                                          class="us-live-dot"
-                                          style=${`background:${liveStroke}`}
-                                          aria-hidden="true"
-                                        ></span>
-                                        <span>${liveBadgeText}</span>
-                                      </button>
-                                    `
-                                  : html`
-                                      <span class="mv-chip ${geom.liveActive ? "is-warn" : ""}">
-                                        <span
-                                          class="us-live-dot"
-                                          style=${`background:${liveStroke}`}
-                                          aria-hidden="true"
-                                        ></span>
-                                        <span>${liveBadgeText}</span>
-                                      </span>
-                                    `
-                              }
+                              ${renderEntityChip(this, {
+                                entityId: liveEntityId,
+                                label: html`
+                                  <span
+                                    class="us-live-dot"
+                                    style=${`background:${liveStroke}`}
+                                    aria-hidden="true"
+                                  ></span>
+                                  <span>${liveBadgeText}</span>
+                                `,
+                                tone: geom.liveActive ? "warn" : undefined,
+                                extraClass: liveEntityId ? "us-live-chip" : undefined,
+                                ariaLabel: liveEntityId
+                                  ? `${liveBadgeText}${formatDashSep(lang)}${this._common("open_details")}`
+                                  : undefined,
+                              })}
                             </div>
                           `
                         : nothing
                     }
-                    <svg
-                      class="us-curve-svg"
-                      viewBox="0 0 ${geom.width} ${geom.height}"
-                      role="img"
-                      aria-label=${ariaLabel}
-                    >
-                      <defs>
-                        <linearGradient id=${gradId} x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stop-color=${accent} stop-opacity="0.24" />
-                          <stop offset="100%" stop-color=${accent} stop-opacity="0.02" />
-                        </linearGradient>
-                      </defs>
-
-                      ${[0, 50, 100].map((pct) => {
-                        const y =
-                          geom.padTop +
-                          (1 - pct / 100) * (geom.height - geom.padTop - geom.padBottom);
-                        return svg`
-                          <line
-                            x1=${geom.padLeft}
-                            x2=${geom.width - geom.padRight}
-                            y1=${y.toFixed(1)}
-                            y2=${y.toFixed(1)}
-                            stroke="var(--divider-color, rgba(127, 127, 127, 0.24))"
-                            stroke-width="1"
-                          />
-                          <text class="us-svg-label" x=${geom.padLeft - 4} y=${(y + 3.5).toFixed(1)} text-anchor="end">
-                            ${formatPercent(pct, 0, lang)}
-                          </text>
-                        `;
-                      })}
-
-                      <path d=${geom.areaPath} fill="url(#${gradId})" />
-
-                      <line
-                        x1=${geom.padLeft}
-                        x2=${plotRight}
-                        y1=${geom.yMax.toFixed(1)}
-                        y2=${geom.yMax.toFixed(1)}
-                        stroke=${accent}
-                        stroke-width="1"
-                        stroke-dasharray="2 3"
-                        opacity="0.45"
-                      />
-                      <text
-                        class="us-svg-level"
-                        x=${plotRight + 4}
-                        y=${(geom.yMax + 3.5).toFixed(1)}
-                        text-anchor="start"
-                      >
-                        ${formatPercent(Math.round(geom.hiPct), 0, lang)}
-                      </text>
-                      ${
-                        showBothLevels
-                          ? svg`
-                              <line
-                                x1=${geom.padLeft}
-                                x2=${plotRight}
-                                y1=${geom.yMin.toFixed(1)}
-                                y2=${geom.yMin.toFixed(1)}
-                                stroke=${accent}
-                                stroke-width="1"
-                                stroke-dasharray="2 3"
-                                opacity="0.35"
-                              />
-                              <text
-                                class="us-svg-level"
-                                x=${plotRight + 4}
-                                y=${(geom.yMin + 3.5).toFixed(1)}
-                                text-anchor="start"
-                              >
-                                ${formatPercent(Math.round(geom.loPct), 0, lang)}
-                              </text>
-                            `
-                          : nothing
-                      }
-
-                      <line
-                        x1=${geom.xStart.toFixed(1)}
-                        x2=${geom.xStart.toFixed(1)}
-                        y1=${geom.padTop}
-                        y2=${geom.height - geom.padBottom}
-                        stroke=${accent}
-                        stroke-width="1.2"
-                        stroke-dasharray="3 3"
-                        opacity="0.7"
-                      />
-
-                      <path
-                        d=${geom.linePath}
-                        fill="none"
-                        stroke=${accent}
-                        stroke-width="2.5"
-                        stroke-linejoin="round"
-                        stroke-linecap="round"
-                      />
-
-                      ${
-                        showMinAxis
-                          ? svg`
-                              <text
-                                class="us-svg-label"
-                                x=${geom.padLeft}
-                                y=${geom.height - 5}
-                                text-anchor="start"
-                              >
-                                ${minAxisText}
-                              </text>
-                            `
-                          : nothing
-                      }
-
-                      <text
-                        class="us-svg-trigger"
-                        x=${geom.xStart.toFixed(1)}
-                        y=${geom.height - 5}
-                        text-anchor="middle"
-                      >
-                        ${startText}
-                      </text>
-
-                      ${
-                        showMaxAxis
-                          ? svg`
-                              <text
-                                class="us-svg-label"
-                                x=${plotRight}
-                                y=${geom.height - 5}
-                                text-anchor="end"
-                              >
-                                ${maxAxisText}
-                              </text>
-                            `
-                          : nothing
-                      }
-
-                      ${
-                        geom.liveX !== null && geom.liveY !== null
-                          ? svg`
-                              <line
-                                x1=${geom.liveX.toFixed(1)}
-                                x2=${geom.liveX.toFixed(1)}
-                                y1=${geom.padTop}
-                                y2=${geom.height - geom.padBottom}
-                                stroke=${liveStroke}
-                                stroke-width="1.6"
-                                opacity="0.92"
-                              />
-                              <polygon
-                                points="${(geom.liveX - 3.5).toFixed(1)},${geom.padTop - 4} ${(geom.liveX + 3.5).toFixed(1)},${geom.padTop - 4} ${geom.liveX.toFixed(1)},${geom.padTop + 1}"
-                                fill=${liveStroke}
-                              />
-                              <circle
-                                cx=${geom.liveX.toFixed(1)}
-                                cy=${geom.liveY.toFixed(1)}
-                                r="4.5"
-                                fill=${liveStroke}
-                                stroke="var(--ha-card-background, #fff)"
-                                stroke-width="1.8"
-                              />
-                            `
-                          : nothing
-                      }
-                    </svg>
+                    ${renderControlCurveSvg({
+                      kind,
+                      geom,
+                      startVal,
+                      accent,
+                      gradId,
+                      liveStroke,
+                      ariaLabel,
+                      lang,
+                    })}
                   </div>
 
                   <div class="us-fields-grid">
@@ -1164,6 +1032,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                       this._renderFieldControl(
                         field,
                         data.max_airflow,
+                        applied,
                         dirtyKeySet,
                         invalidKeys,
                         !data.available || !data.control_settings_available,
@@ -1181,6 +1050,7 @@ export class MeltemUnitSettingsCard extends LitElement {
 
   private _renderExternalInputSection(
     data: UnitSettingsPayload,
+    applied: Readonly<Record<string, number>>,
     dirtyKeySet: ReadonlySet<string>,
     invalidKeys: ReadonlySet<string>,
     alertId: string,
@@ -1188,70 +1058,30 @@ export class MeltemUnitSettingsCard extends LitElement {
     const enabledFields = data.external_input_settings.filter((f) => f.enabled);
     const hasDisabledSome = enabledFields.length < data.external_input_settings.length;
     const allWaiting = data.external_input_enabled && enabledFields.every((f) => f.value === null);
-    const hasDirty = enabledFields.some((f) => dirtyKeySet.has(f.key));
-    const hasInvalid = enabledFields.some((f) => invalidKeys.has(f.key));
-    const worstWriteIssue = this._worstSectionWriteIssue(enabledFields);
-    const stateClass = hasInvalid ? "is-invalid" : hasDirty ? "is-dirty" : "";
     const extBodyId = `${this._uid}-ext-body`;
 
     return html`
       <div class="us-section">
-        <button
-          type="button"
-          class="us-disclosure-btn ${stateClass}"
-          data-section="external_input"
-          aria-expanded=${this._extExpanded ? "true" : "false"}
-          aria-controls=${this._extExpanded ? extBodyId : nothing}
-          @click=${this._toggleExternalInput}
-        >
-          <span class="us-disclosure-left">
-            <ha-icon icon="mdi:electric-switch" aria-hidden="true"></ha-icon>
-            <span class="us-disclosure-title-row">
-              <span class="us-disclosure-title">${this._t("external_input_title")}</span>
-              ${hasDirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
+        ${this._renderDisclosureHeader({
+          icon: "mdi:electric-switch",
+          title: this._t("external_input_title"),
+          trailingBadge: html`
+            <span class="mv-chip is-compact ${data.external_input_enabled ? "is-info" : ""}">
               ${
-                hasInvalid
-                  ? html`
-                      <ha-icon
-                        class="us-row-issue-icon is-error"
-                        icon="mdi:alert-circle-outline"
-                        aria-hidden="true"
-                      ></ha-icon>
-                    `
-                  : !this._extExpanded && worstWriteIssue
-                    ? html`
-                        <ha-icon
-                          class="us-row-issue-icon ${
-                            worstWriteIssue === "failed" ? "is-error" : "is-warn"
-                          }"
-                          icon=${
-                            worstWriteIssue === "failed"
-                              ? "mdi:alert-circle-outline"
-                              : "mdi:alert-outline"
-                          }
-                          aria-hidden="true"
-                        ></ha-icon>
-                        <span class="mv-sr-only">${this._common(worstWriteIssue)}</span>
-                      `
-                    : nothing
+                data.external_input_enabled
+                  ? this._t("external_input_badge_enabled")
+                  : this._common("optional")
               }
             </span>
-          </span>
-          <span class="us-disclosure-right">
-            <span class="mv-chip is-compact ${data.external_input_enabled ? "is-info" : ""}">
-              ${this._t(
-                data.external_input_enabled
-                  ? "external_input_badge_enabled"
-                  : "external_input_badge_optional",
-              )}
-            </span>
-            <ha-icon
-              class="us-chevron"
-              icon=${this._extExpanded ? "mdi:chevron-up" : "mdi:chevron-down"}
-              aria-hidden="true"
-            ></ha-icon>
-          </span>
-        </button>
+          `,
+          expanded: this._extExpanded,
+          bodyId: extBodyId,
+          dataSection: "external_input",
+          hasDirty: enabledFields.some((f) => dirtyKeySet.has(f.key)),
+          hasInvalid: enabledFields.some((f) => invalidKeys.has(f.key)),
+          worstWriteIssue: this._worstSectionWriteIssue(enabledFields),
+          onToggle: () => this._toggleExternalInput(),
+        })}
 
         ${
           this._extExpanded
@@ -1262,12 +1092,10 @@ export class MeltemUnitSettingsCard extends LitElement {
                       ? html`
                           ${
                             allWaiting
-                              ? html`
-                                  <div class="mv-empty-state">
-                                    <ha-icon icon="mdi:clock-outline" aria-hidden="true"></ha-icon>
-                                    <span>${this._t("external_input_waiting")}</span>
-                                  </div>
-                                `
+                              ? renderEmptyState(
+                                  this._t("external_input_waiting"),
+                                  "mdi:clock-outline",
+                                )
                               : nothing
                           }
                           <div class="us-fields-grid">
@@ -1275,6 +1103,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                               this._renderFieldControl(
                                 field,
                                 data.max_airflow,
+                                applied,
                                 dirtyKeySet,
                                 invalidKeys,
                                 !data.available || field.value === null,
@@ -1336,29 +1165,23 @@ export class MeltemUnitSettingsCard extends LitElement {
   override render(): TemplateResult {
     const data = this._ctrl.data;
     const err = this._ctrl.error;
+    const chrome = renderCardChromeState({
+      loading: !data,
+      hasData: Boolean(data),
+      error: err,
+      errorFirst: true,
+      lang: this._lang(),
+      skeletonHeights: this._config.default_expand_curves ? [18, 104, 64] : [18, 48, 48, 40],
+      onRetry: this._ctrl.retry,
+      emptyMessage: data && !data.found ? this._common("unit_not_found") : null,
+      emptyIcon: "mdi:tune-variant",
+    });
+    if (chrome || !data) return chrome!;
 
-    if (err && !data) {
-      return html`
-        <ha-card>${renderErrorBox(err, this._common("retry"), this._ctrl.retry)}</ha-card>
-      `;
-    }
-
-    if (!data) {
-      const heights = this._config.default_expand_curves ? [18, 104, 64] : [18, 48, 48, 40];
-      return html`
-        <ha-card>${renderCardSkeleton(heights, this._common("loading"))}</ha-card>
-      `;
-    }
-
-    if (!data.found) {
-      return html`
-        <ha-card>${renderEmptyState(this._common("unit_not_found"), "mdi:tune-variant")}</ha-card>
-      `;
-    }
-
-    const dirtyKeys = computeDirtyKeys(data, this._drafts, this._applied);
+    const applied = this._appliedValues();
+    const dirtyKeys = computeDirtyKeys(data, this._drafts, applied);
     const dirtyKeySet = new Set(dirtyKeys);
-    const issues = validateSettingDrafts(data, this._drafts, this._applied);
+    const issues = validateSettingDrafts(data, this._drafts, applied);
     const invalidKeys = new Set<string>();
     for (const issue of issues) {
       if (issue.fieldKey) invalidKeys.add(issue.fieldKey);
@@ -1374,7 +1197,7 @@ export class MeltemUnitSettingsCard extends LitElement {
       issues.length === 0 &&
       dirtyKeys.every((key) => {
         const field = findField(data, key);
-        return Boolean(field && isSettingFieldWritable(data, field, this._drafts, this._applied));
+        return Boolean(field && isSettingFieldWritable(data, field, this._drafts, applied));
       });
 
     const hasCurves = data.supports_humidity_control || data.supports_co2_control;
@@ -1402,48 +1225,43 @@ export class MeltemUnitSettingsCard extends LitElement {
             ? "off_mode_hint"
             : null
         : null;
+    const hasHeaderMeta = Boolean(
+      modeChipKey || (showUnitBadge && data.name) || (showProfileBadge && data.profile_label),
+    );
 
     return html`
       <ha-card>
         ${
           this._config.show_header !== false
-            ? html`
-                <div class="mv-card-header">
-                  <span class="mv-card-title">
-                    <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
-                    <span>${this._t("title")}</span>
-                  </span>
-                  ${
-                    modeChipKey ||
-                    (showUnitBadge && data.name) ||
-                    (showProfileBadge && data.profile_label)
-                      ? html`
-                          <span class="us-header-meta">
-                            ${
-                              modeChipKey
-                                ? html`<span class="mv-chip is-compact is-muted us-mode-chip"
-                                    >${this._t(modeChipKey)}</span
-                                  >`
-                                : nothing
-                            }
-                            ${
-                              showUnitBadge && data.name
-                                ? html`<span class="mv-chip is-compact us-unit-name"
-                                    ><span class="mv-chip-truncate">${data.name}</span></span
-                                  >`
-                                : nothing
-                            }
-                            ${
-                              showProfileBadge && data.profile_label
-                                ? html`<span class="mv-chip">${data.profile_label}</span>`
-                                : nothing
-                            }
-                          </span>
-                        `
-                      : nothing
-                  }
-                </div>
-              `
+            ? renderCardHeader({
+                icon: "mdi:tune-variant",
+                title: this._t("title"),
+                trailing: hasHeaderMeta
+                  ? html`
+                      <span class="us-header-meta">
+                        ${
+                          modeChipKey
+                            ? html`<span class="mv-chip is-compact is-muted us-mode-chip"
+                                >${this._t(modeChipKey)}</span
+                              >`
+                            : nothing
+                        }
+                        ${
+                          showUnitBadge && data.name
+                            ? html`<span class="mv-chip is-compact us-unit-name"
+                                ><span class="mv-chip-truncate">${data.name}</span></span
+                              >`
+                            : nothing
+                        }
+                        ${
+                          showProfileBadge && data.profile_label
+                            ? html`<span class="mv-chip">${data.profile_label}</span>`
+                            : nothing
+                        }
+                      </span>
+                    `
+                  : nothing,
+              })
             : nothing
         }
 
@@ -1453,49 +1271,34 @@ export class MeltemUnitSettingsCard extends LitElement {
             !data.available
               ? html`
                   <div class="mv-alert-stack" role="status" aria-live="polite">
-                    <div class="mv-alert-row sev-error">
-                      <ha-icon
-                        class="mv-alert-row-icon"
-                        icon="mdi:lan-disconnect"
-                        aria-hidden="true"
-                      ></ha-icon>
-                      <div class="mv-alert-row-text">
-                        <span class="mv-alert-row-title">${this._t("unit_offline")}</span>
-                      </div>
-                    </div>
+                    ${renderAlertRow({
+                      severity: "error",
+                      icon: "mdi:lan-disconnect",
+                      title: this._t("unit_offline"),
+                    })}
                   </div>
                 `
               : hasCurves && !data.control_settings_available
                 ? html`
                     <div class="mv-alert-stack" role="status" aria-live="polite">
-                      <div class="mv-alert-row sev-warning">
-                        <ha-icon
-                          class="mv-alert-row-icon"
-                          icon="mdi:clock-alert-outline"
-                          aria-hidden="true"
-                        ></ha-icon>
-                        <div class="mv-alert-row-text">
-                          <span class="mv-alert-row-title">${this._t("control_unavailable")}</span>
-                        </div>
-                      </div>
+                      ${renderAlertRow({
+                        severity: "warning",
+                        icon: "mdi:clock-alert-outline",
+                        title: this._t("control_unavailable"),
+                      })}
                     </div>
                   `
                 : nothing
           }
           ${
             modeHintKey
-              ? html`
-                  <div class="mv-alert-row sev-info" role="status">
-                    <ha-icon
-                      class="mv-alert-row-icon"
-                      icon="mdi:information-outline"
-                      aria-hidden="true"
-                    ></ha-icon>
-                    <div class="mv-alert-row-text">
-                      <span class="us-mode-hint-text">${this._t(modeHintKey)}</span>
-                    </div>
-                  </div>
-                `
+              ? renderAlertRow({
+                  severity: "info",
+                  icon: "mdi:information-outline",
+                  title: this._t(modeHintKey),
+                  titleClass: "us-mode-hint-text",
+                  role: "status",
+                })
               : nothing
           }
 
@@ -1503,19 +1306,11 @@ export class MeltemUnitSettingsCard extends LitElement {
             issues.length > 0
               ? html`
                   <div id=${alertId} class="mv-alert-stack" role="alert">
-                    ${issues.map(
-                      (issue) => html`
-                        <div class="mv-alert-row sev-error">
-                          <ha-icon
-                            class="mv-alert-row-icon"
-                            icon="mdi:alert-circle-outline"
-                            aria-hidden="true"
-                          ></ha-icon>
-                          <div class="mv-alert-row-text">
-                            <span class="mv-alert-row-title">${this._formatIssue(issue)}</span>
-                          </div>
-                        </div>
-                      `,
+                    ${issues.map((issue) =>
+                      renderAlertRow({
+                        severity: "error",
+                        title: this._formatIssue(issue),
+                      }),
                     )}
                   </div>
                 `
@@ -1578,6 +1373,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                             data.humidity_settings,
                             data.humidity_extract_air,
                             data,
+                            applied,
                             dirtyKeySet,
                             invalidKeys,
                             alertId,
@@ -1591,6 +1387,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                             data.co2_settings,
                             data.co2_extract_air,
                             data,
+                            applied,
                             dirtyKeySet,
                             invalidKeys,
                             alertId,
@@ -1601,7 +1398,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                 `
           }
 
-          ${this._renderExternalInputSection(data, dirtyKeySet, invalidKeys, alertId)}
+          ${this._renderExternalInputSection(data, applied, dirtyKeySet, invalidKeys, alertId)}
 
           ${
             dirtyKeys.length > 0 || this._saving

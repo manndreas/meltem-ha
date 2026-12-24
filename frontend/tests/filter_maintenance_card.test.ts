@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MeltemFilterMaintenanceCard } from "../src/cards/filters/filter-maintenance-card.ts";
 import {
@@ -8,67 +8,16 @@ import {
   formatEstimatedDueDate,
   summarizeFilters,
 } from "../src/cards/filters/filter-maintenance-logic.ts";
-import type {
-  FilterMaintenanceItemPayload,
-  FilterMaintenancePayload,
-} from "../src/generated/ws_types.ts";
+import type { FilterMaintenancePayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import type { HomeAssistant } from "../src/types.ts";
+import {
+  makeFilterMaintenanceItem as makeFilter,
+  makeFilterMaintenancePayload as makePayload,
+  TEST_NOW_MS as NOW_MS,
+} from "./helpers/fixtures.ts";
+import { captureEvents, makeMockHass, makeSubHass, mockCallWS } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-filter-maintenance-card", MeltemFilterMaintenanceCard);
-
-const NOW_ISO = "2026-12-22T20:00:00Z";
-const NOW_MS = Date.parse(NOW_ISO);
-
-function makeFilter(
-  overrides: Partial<FilterMaintenanceItemPayload> = {},
-): FilterMaintenanceItemPayload {
-  return {
-    unit_key: "slave_2",
-    name: "Living Room",
-    profile_label: "M-WRG-II (-FC)",
-    available: true,
-    filter_change_due: false,
-    days_until_filter_change: 142,
-    operating_hours: null,
-    fan_motor_hours: null,
-    filter_entity_id: "binary_sensor.living_filter_due",
-    days_entity_id: "sensor.living_filter_days",
-    operating_hours_entity_id: null,
-    fan_motor_hours_entity_id: null,
-    navigation_path: "room-slave-2",
-    ...overrides,
-  };
-}
-
-function makePayload(overrides: Partial<FilterMaintenancePayload> = {}): FilterMaintenancePayload {
-  return {
-    found: true,
-    language: "en",
-    server_now_utc: NOW_ISO,
-    entry_id: "e1",
-    filters: [
-      makeFilter({
-        unit_key: "slave_3",
-        name: "Bathroom",
-        filter_change_due: true,
-        days_until_filter_change: 0,
-        operating_hours: 1240,
-        fan_motor_hours: 1180,
-        operating_hours_entity_id: "sensor.bath_op",
-        fan_motor_hours_entity_id: "sensor.bath_fan",
-        navigation_path: "room-slave-3",
-      }),
-      makeFilter({
-        unit_key: "slave_2",
-        name: "Living Room",
-        filter_change_due: false,
-        days_until_filter_change: 142,
-      }),
-    ],
-    ...overrides,
-  };
-}
 
 describe("filter-maintenance-logic pure helpers", () => {
   it("classifies urgency, bar percentage, summary counts, card tones, and due dates", () => {
@@ -152,18 +101,9 @@ describe("filter-maintenance-logic pure helpers", () => {
 });
 
 describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
   it("renders skeleton, error + retry, and calm empty states", async () => {
-    expect(MeltemFilterMaintenanceCard.getStubConfig().type).toBe(
-      "custom:meltem-filter-maintenance-card",
-    );
-    expect(MeltemFilterMaintenanceCard.getConfigForm()).toBeDefined();
-
     let resolvePending!: (p: FilterMaintenancePayload) => void;
-    const pendingCall = vi.fn(
+    const pendingCall = mockCallWS(
       () =>
         new Promise<FilterMaintenancePayload>((res) => {
           resolvePending = res;
@@ -175,13 +115,8 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     ) as MeltemFilterMaintenanceCard;
     card.setConfig({ show_header: true, room_navigation_enabled: true });
     document.body.appendChild(card);
-    expect(card.getCardSize()).toBe(3);
-    expect(card.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
 
-    card.hass = {
-      language: "en",
-      callWS: pendingCall as unknown as HomeAssistant["callWS"],
-    };
+    card.hass = makeMockHass({ callWS: pendingCall });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state")).toBe(
       true,
@@ -206,13 +141,12 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     ) as MeltemFilterMaintenanceCard;
     retryCard.setConfig({ show_header: false });
     document.body.appendChild(retryCard);
-    retryCard.hass = {
-      language: "en",
-      callWS: vi.fn(async () => {
+    retryCard.hass = makeMockHass({
+      callWS: async () => {
         if (fail) throw new Error("Filter WS down");
         return makePayload();
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     await vi.waitFor(() => {
       expect(retryCard.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
         "Filter WS down",
@@ -221,14 +155,13 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     fail = false;
     retryCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-error-box .mv-retry-btn")?.click();
     await vi.waitFor(() => {
-      expect(retryCard.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      expect(retryCard.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
       expect(retryCard.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
       expect(retryCard.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-red")).toBe(
         true,
       );
     });
     expect(retryCard.hass).toBeDefined();
-    retryCard.remove();
   });
 
   it("renders filter countdowns, due dates, opt-in hours, room navigation, and zero system/admin elements", async () => {
@@ -238,24 +171,17 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     card.setConfig({ show_header: true, room_navigation_enabled: true });
     document.body.appendChild(card);
 
-    const moreInfos: string[] = [];
-    card.addEventListener("hass-more-info", (ev) => {
-      moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
-    });
-    const navEvents: number[] = [];
-    const onLoc = () => navEvents.push(1);
-    window.addEventListener("location-changed", onLoc);
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+    const nav = captureEvents(window, "location-changed");
 
-    card.hass = {
+    card.hass = makeMockHass({
       language: "de",
       states: {
         "binary_sensor.living_filter_due": { state: "off" },
         "sensor.living_filter_days": { state: "142" },
       },
-      callWS: vi.fn(async () =>
-        makePayload({ language: "de" }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
+      callWS: async () => makePayload({ language: "de" }),
+    });
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".fm-title")?.textContent?.trim()).toBe(
@@ -283,7 +209,11 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     expect(hourLinks[1]?.textContent).toContain("1.180");
     hourLinks[0]?.click();
     hourLinks[1]?.click();
-    expect(moreInfos).toEqual(["sensor.living_filter_days", "sensor.bath_op", "sensor.bath_fan"]);
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual([
+      "sensor.living_filter_days",
+      "sensor.bath_op",
+      "sensor.bath_fan",
+    ]);
 
     // Room name navigates when room_navigation_enabled=true; Cmd-click preserves native link behavior.
     const nameLink = card.shadowRoot?.querySelector<HTMLAnchorElement>(".fm-filter-name-btn");
@@ -291,7 +221,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     nameLink?.dispatchEvent(metaClick);
     expect(metaClick.defaultPrevented).toBe(false);
     nameLink?.click();
-    expect(navEvents.length).toBe(1);
+    expect(nav.events).toHaveLength(1);
 
     // Non-due item includes estimated due date (~).
     const okChip = card.shadowRoot?.querySelector<HTMLElement>(
@@ -299,69 +229,50 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     );
     expect(okChip?.textContent).toContain("ca.");
 
-    window.removeEventListener("location-changed", onLoc);
-    card.remove();
+    moreInfo.stop();
+    nav.stop();
   });
 
   it("handles standalone fallbacks, all header pill variants, _watchKey refresh, and subscribeMessage updates", async () => {
-    const moreInfos: string[] = [];
     const card = document.createElement(
       "mv-test-filter-maintenance-card",
     ) as MeltemFilterMaintenanceCard;
     // Tolerates undefined config cleanly.
     card.setConfig(undefined as unknown as Record<string, unknown>);
     document.body.appendChild(card);
-    card.addEventListener("hass-more-info", (ev) => {
-      moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
-    });
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
 
-    const pushCallbacks: Array<(msg: FilterMaintenancePayload) => void> = [];
-    const unsub = vi.fn();
-    const subscribeMessage = vi.fn(async (cb: (msg: FilterMaintenancePayload) => void) => {
-      pushCallbacks.push(cb);
-      cb(
-        makePayload({
-          filters: [
-            makeFilter({
-              unit_key: "slave_2",
-              name: "Living Room",
-              available: false,
-              filter_change_due: null,
-              days_until_filter_change: null,
-              operating_hours: 100,
-              fan_motor_hours: 90,
-              filter_entity_id: null,
-              days_entity_id: null,
-              operating_hours_entity_id: null,
-              fan_motor_hours_entity_id: null,
-            }),
-            makeFilter({
-              unit_key: "slave_3",
-              name: "Bedroom",
-              available: true,
-              filter_change_due: null,
-              days_until_filter_change: null,
-              filter_entity_id: "binary_sensor.bed_filter",
-              days_entity_id: "sensor.bed_days",
-            }),
-          ],
-        }),
-      );
-      return unsub;
-    });
+    const { hass, push, unsubscribe } = makeSubHass(
+      makePayload({
+        filters: [
+          makeFilter({
+            name: "Living Room",
+            available: false,
+            filter_change_due: null,
+            days_until_filter_change: null,
+            operating_hours: 100,
+            fan_motor_hours: 90,
+            filter_entity_id: null,
+            days_entity_id: null,
+            operating_hours_entity_id: null,
+            fan_motor_hours_entity_id: null,
+          }),
+          makeFilter({
+            name: "Bedroom",
+            available: true,
+            filter_change_due: null,
+            days_until_filter_change: null,
+            filter_entity_id: "binary_sensor.bed_filter",
+            days_entity_id: "sensor.bed_days",
+          }),
+        ],
+      }),
+    );
 
-    card.hass = {
-      language: "en",
-      callWS: vi.fn(async () => makePayload()) as unknown as HomeAssistant["callWS"],
-      connection: {
-        subscribeMessage: subscribeMessage as unknown as NonNullable<
-          HomeAssistant["connection"]
-        >["subscribeMessage"],
-      },
-    };
+    card.hass = hass;
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
     });
 
     // Mixed unavailable + unknown -> Waiting header badge (not green All OK), progressbars omit aria-valuenow.
@@ -383,10 +294,11 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     expect(card.shadowRoot?.querySelector(".fm-filter-meta")?.textContent).toContain("Fan 90 h");
     // Standalone Bedroom row opens more-info on click.
     card.shadowRoot?.querySelector<HTMLButtonElement>("button.fm-filter-name-btn")?.click();
-    expect(moreInfos).toContain("sensor.bed_days");
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("sensor.bed_days");
+    moreInfo.stop();
 
     // Push all-unavailable -> Unavailable header pill + grey card tone.
-    pushCallbacks[0]?.(
+    push(
       makePayload({
         filters: [
           makeFilter({ available: false, filter_change_due: null, days_until_filter_change: null }),
@@ -401,11 +313,11 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     });
 
     // Push partial OK (1/2 OK).
-    pushCallbacks[0]?.(
+    push(
       makePayload({
         filters: [
           makeFilter({ days_until_filter_change: 120 }),
-          makeFilter({ unit_key: "slave_3", name: "Bath", days_until_filter_change: null }),
+          makeFilter({ name: "Bath", days_until_filter_change: null }),
         ],
       }),
     );
@@ -416,7 +328,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     });
 
     // Push due soon -> amber tone.
-    pushCallbacks[0]?.(
+    push(
       makePayload({
         filters: [makeFilter({ days_until_filter_change: 18 })],
       }),
@@ -431,7 +343,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     });
 
     // Push all OK -> green tone.
-    pushCallbacks[0]?.(
+    push(
       makePayload({
         filters: [makeFilter({ days_until_filter_change: 120 })],
       }),
@@ -446,11 +358,11 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     });
 
     card.remove();
-    expect(unsub).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
 
     // Fallback callWS mode: watched filter entity change triggers refresh & post-load error banner recovers.
     let shouldFailWs = false;
-    const callWS = vi.fn(async () => {
+    const callWS = mockCallWS(async () => {
       if (shouldFailWs) throw new Error("Filter refresh timeout");
       return makePayload({
         filters: [
@@ -468,13 +380,12 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     ) as MeltemFilterMaintenanceCard;
     fallbackCard.setConfig({ show_header: true });
     document.body.appendChild(fallbackCard);
-    fallbackCard.hass = {
-      language: "en",
+    fallbackCard.hass = makeMockHass({
       states: { "sensor.living_filter_days": { state: "142" } },
-      callWS: callWS as unknown as HomeAssistant["callWS"],
-    };
+      callWS,
+    });
     await vi.waitFor(() => {
-      expect(fallbackCard.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      expect(fallbackCard.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
     });
     shouldFailWs = true;
     fallbackCard.hass = {
@@ -502,27 +413,21 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     ) as MeltemFilterMaintenanceCard;
     absNavCard.setConfig({ show_header: true, room_navigation_enabled: false });
     document.body.appendChild(absNavCard);
-    const absMoreInfos: string[] = [];
-    absNavCard.addEventListener("hass-more-info", (ev) => {
-      absMoreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
-    });
+    const absMoreInfo = captureEvents<{ entityId: string }>(absNavCard, "hass-more-info");
     const absNavEvents: string[] = [];
     const onAbsLoc = () => absNavEvents.push(window.location.pathname);
     window.addEventListener("location-changed", onAbsLoc);
 
-    absNavCard.hass = {
-      language: "en",
-      callWS: vi.fn(async () =>
+    absNavCard.hass = makeMockHass({
+      callWS: async () =>
         makePayload({
           filters: [
             makeFilter({
-              unit_key: "slave_2",
               name: "Bath",
               navigation_path: "/custom/bath",
               days_until_filter_change: 30,
             }),
             makeFilter({
-              unit_key: "slave_3",
               name: "Office",
               navigation_path: "room-slave-3",
               days_entity_id: null,
@@ -531,17 +436,16 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
             }),
           ],
         }),
-      ) as unknown as HomeAssistant["callWS"],
-    };
+    });
     await vi.waitFor(() => {
       expect(absNavCard.shadowRoot?.querySelectorAll(".fm-filter-row")).toHaveLength(2);
     });
     absNavCard.shadowRoot?.querySelector<HTMLAnchorElement>("a.fm-filter-name-btn")?.click();
     expect(absNavEvents).toEqual(["/custom/bath"]);
     absNavCard.shadowRoot?.querySelector<HTMLButtonElement>("button.fm-filter-name-btn")?.click();
-    expect(absMoreInfos).toContain("binary_sensor.office_filter_due");
+    expect(absMoreInfo.events.map((e) => e.entityId)).toContain("binary_sensor.office_filter_due");
 
+    absMoreInfo.stop();
     window.removeEventListener("location-changed", onAbsLoc);
-    absNavCard.remove();
   });
 });

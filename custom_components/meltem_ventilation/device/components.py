@@ -9,10 +9,9 @@ from __future__ import annotations
 
 from functools import partial
 
-from modbus_connection.model import Component, float32, raw_register, uint32
+from modbus_connection.model import Component, float32, integer, raw_register, uint32
 
 from ..const import (
-    REGISTER_APP_SETUP_CODE,
     REGISTER_APPLY,
     REGISTER_CO2_EXTRACT_AIR,
     REGISTER_CO2_MAX_LEVEL,
@@ -26,7 +25,6 @@ from ..const import (
     REGISTER_EXTRACT_AIR_TARGET_LEVEL,
     REGISTER_EXTRACT_AIR_TEMPERATURE,
     REGISTER_EXTRACT_MODE_STATUS,
-    REGISTER_FAN_MOTOR_HOURS,
     REGISTER_FILTER_CHANGE_DUE,
     REGISTER_FROST_PROTECTION_ACTIVE,
     REGISTER_GATEWAY_MAC_START,
@@ -34,8 +32,6 @@ from ..const import (
     REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR,
     REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR,
     REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR,
-    REGISTER_GATEWAY_UPTIME,
-    REGISTER_GATEWAY_UTC_CLOCK,
     REGISTER_HUMIDITY_EXTRACT_AIR,
     REGISTER_HUMIDITY_MAX_LEVEL,
     REGISTER_HUMIDITY_MIN_LEVEL,
@@ -43,11 +39,9 @@ from ..const import (
     REGISTER_HUMIDITY_SUPPLY_AIR,
     REGISTER_MODE,
     REGISTER_MODE_STATUS,
-    REGISTER_OPERATING_HOURS,
     REGISTER_OUTDOOR_AIR_TEMPERATURE,
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
-    REGISTER_PRODUCT_ID,
     REGISTER_SUPPLY_AIR_FLOW,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     REGISTER_SUPPLY_MODE_STATUS,
@@ -68,6 +62,22 @@ class Register(Component):
     value = raw_register(0)
 
 
+class SignedRegister(Component):
+    """One signed 16-bit register, placed with ``base_offset``."""
+
+    register_ranges = ((0, 0),)
+
+    value = integer(0, signed=True)
+
+
+class Uint32Register(Component):
+    """One low-word-first unsigned 32-bit value, placed with ``base_offset``."""
+
+    register_ranges = ((0, 1),)
+
+    value = _uint32(0)
+
+
 class WritableRegister(Component):
     """One unsigned 16-bit holding register supporting single-register reads and writes."""
 
@@ -86,22 +96,6 @@ class GatewayMac(Component):
     word_3 = raw_register(REGISTER_GATEWAY_MAC_START + 2)
 
 
-class GatewayUptime(Component):
-    """32-bit gateway uptime in seconds, with the low word at the lower address."""
-
-    register_ranges = ((REGISTER_GATEWAY_UPTIME, REGISTER_GATEWAY_UPTIME + 1),)
-
-    uptime = _uint32(REGISTER_GATEWAY_UPTIME)
-
-
-class GatewayUtcClock(Component):
-    """UTC clock as low-word-first Unix epoch seconds."""
-
-    register_ranges = ((REGISTER_GATEWAY_UTC_CLOCK, REGISTER_GATEWAY_UTC_CLOCK + 1),)
-
-    value = _uint32(REGISTER_GATEWAY_UTC_CLOCK)
-
-
 class GatewayRfStatistics(Component):
     """Hourly RF counters and low-word-first load percentages."""
 
@@ -113,14 +107,6 @@ class GatewayRfStatistics(Component):
     messages_previous_hour = raw_register(REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR)
     load_current_hour = _float32(REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR)
     load_previous_hour = _float32(REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR)
-
-
-class FanMotorHours(Component):
-    """Fan motor operating hours, separate from device operating hours."""
-
-    register_ranges = ((REGISTER_FAN_MOTOR_HOURS, REGISTER_FAN_MOTOR_HOURS + 1),)
-
-    value = _uint32(REGISTER_FAN_MOTOR_HOURS)
 
 
 class Airflow(Component):
@@ -208,28 +194,12 @@ class ExtractAirQuality(Component):
     co2_extract_air = raw_register(REGISTER_CO2_EXTRACT_AIR)
 
 
-class SupplyAirQuality(Component):
-    """Supply air humidity, the only supply-air sensor of ``-F`` and ``-FC``."""
-
-    register_ranges = ((REGISTER_HUMIDITY_SUPPLY_AIR, REGISTER_HUMIDITY_SUPPLY_AIR),)
-
-    humidity_supply_air = raw_register(REGISTER_HUMIDITY_SUPPLY_AIR)
-
-
 class SupplyTemperature(Component):
     """Supply air temperature."""
 
     register_ranges = ((REGISTER_SUPPLY_AIR_TEMPERATURE, REGISTER_SUPPLY_AIR_TEMPERATURE + 1),)
 
     supply_air_temperature = _float32(REGISTER_SUPPLY_AIR_TEMPERATURE)
-
-
-class OperatingHours(Component):
-    """Operating hours counter."""
-
-    register_ranges = ((REGISTER_OPERATING_HOURS, REGISTER_OPERATING_HOURS + 1),)
-
-    operating_hours = _uint32(REGISTER_OPERATING_HOURS)
 
 
 class ControlSettings(Component):
@@ -243,20 +213,3 @@ class ControlSettings(Component):
     co2_starting_point = raw_register(REGISTER_CO2_STARTING_POINT, writable=True)
     co2_min_level = raw_register(REGISTER_CO2_MIN_LEVEL, writable=True)
     co2_max_level = raw_register(REGISTER_CO2_MAX_LEVEL, writable=True)
-
-
-class ProductId(Component):
-    """Product identifier, read once while setting a unit up."""
-
-    register_ranges = ((REGISTER_PRODUCT_ID, REGISTER_PRODUCT_ID + 1),)
-
-    product_id = _uint32(REGISTER_PRODUCT_ID)
-
-
-class AppSetupCode(Component):
-    """Two low-word-first registers that carry the DataMatrix R-code."""
-
-    register_ranges = ((REGISTER_APP_SETUP_CODE, REGISTER_APP_SETUP_CODE + 1),)
-
-    low_word = raw_register(REGISTER_APP_SETUP_CODE)
-    high_word = raw_register(REGISTER_APP_SETUP_CODE + 1)

@@ -11,7 +11,18 @@ from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
-from .const import READ_FAILURE_THRESHOLD
+from .const import (
+    CO2_PROFILES,
+    DATA_HEALTH_ENTITY_KEY,
+    ENTITY_PROFILES,
+    GATEWAY_SILENT_AFTER_SECONDS,
+    HUMIDITY_PROFILES,
+    OPERATION_MODE_AUTOMATIC,
+    OPERATION_MODE_CO2_CONTROL,
+    OPERATION_MODE_HUMIDITY_CONTROL,
+    READ_FAILURE_THRESHOLD,
+    LevelWriteFallback,
+)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -74,6 +85,45 @@ class RoomConfig:
         return any(self.supports(key) for key in entity_keys)
 
 
+def room_has_entity(room: RoomConfig, entity_key: str) -> bool:
+    """Return whether an entity exists for one room.
+
+    This is the only rule for it: the platforms create exactly these entities,
+    and setup removes registry entries of every other one.
+    """
+
+    if entity_key == DATA_HEALTH_ENTITY_KEY:
+        return room.supports_any(("supply_air_flow", "extract_air_flow"))
+    profiles = ENTITY_PROFILES.get(entity_key)
+    if profiles is not None and room.profile not in profiles:
+        return False
+    return room.supports(entity_key)
+
+
+def sensor_control_options(room: RoomConfig) -> list[str]:
+    """Return the active sensor-control modes supported by one room."""
+
+    if not room_has_entity(room, "operation_mode"):
+        return []
+    options: list[str] = []
+    if room.profile in HUMIDITY_PROFILES:
+        options.append(OPERATION_MODE_HUMIDITY_CONTROL)
+    if room.profile in CO2_PROFILES:
+        options.extend((OPERATION_MODE_CO2_CONTROL, OPERATION_MODE_AUTOMATIC))
+    return options
+
+
+def gateway_connected(
+    transport_diagnostics: Mapping[str, float | int | None],
+) -> bool | None:
+    """Return whether the gateway answered recently based on transport diagnostics."""
+
+    age = transport_diagnostics.get("seconds_since_any_answer")
+    if not isinstance(age, (int, float)):
+        return None
+    return age <= GATEWAY_SILENT_AFTER_SECONDS
+
+
 @dataclass(slots=True, frozen=True)
 class ReadHealth:
     """Freshness and failure state for one polled data group."""
@@ -133,6 +183,33 @@ class RoomReadError:
 
     message: str
     at: datetime
+
+
+@dataclass(slots=True)
+class RoomRuntime:
+    """Per-unit state the coordinator keeps besides the polled ``RoomState``.
+
+    Pending display values live in ``OptimisticOverlay`` and write outcomes in
+    ``WriteConfirmations``; everything else the coordinator tracks for a unit is
+    here, instead of in parallel dicts keyed by the room key.
+    """
+
+    room: RoomConfig
+    # Consecutive read jobs without a usable answer from the unit.
+    read_failures: int = 0
+    # The most recent failed read job, kept after the unit recovers.
+    last_read_error: RoomReadError | None = None
+    # Whether the unit's change to unavailable has been logged.
+    unavailable_logged: bool = False
+    # Whether the set-side target read failed last time, so a streak logs once.
+    target_read_failing: bool = False
+    # Mode-group and airflow-group health when a flow write was interrupted; a
+    # later read of the group the levels come from clears it.
+    uncertain_flow: tuple[ReadHealth, ReadHealth] | None = None
+    # Fallback of the last fan write and the mode-group health it was made at.
+    level_fallback: tuple[LevelWriteFallback, ReadHealth] | None = None
+    # Whether directional fan controls write balanced airflow.
+    linked_airflow: bool = False
 
 
 @dataclass(slots=True, frozen=True)
@@ -257,8 +334,7 @@ class RefreshPlan:
     refresh_temperatures: bool = True
     refresh_environment: bool = True
     refresh_status: bool = True
-    refresh_filter_change_due: bool = True
-    refresh_filter_days: bool = True
+    refresh_filter: bool = True
     refresh_operating_hours: bool = True
     refresh_rf_diagnostics: bool = True
     refresh_control_settings: bool = True
@@ -285,7 +361,7 @@ class RefreshPlan:
             groups.append("temperature")
         if self.refresh_environment:
             groups.append("air_quality")
-        if self.refresh_filter_change_due or self.refresh_filter_days:
+        if self.refresh_filter:
             groups.append("filter")
         if self.refresh_operating_hours:
             groups.extend(("hours", "fan_hours"))

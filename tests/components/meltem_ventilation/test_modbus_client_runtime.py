@@ -58,6 +58,8 @@ from custom_components.meltem_ventilation.models import (
     RoomState,
 )
 
+from .common import read_events as _reads
+
 _PORT = "/dev/ttyACM0"
 _TEST_GATEWAY_MAC = "02:00:00:00:00:01"
 _ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
@@ -65,27 +67,6 @@ _ROOM_S = RoomConfig(key="unit_s", name="Unit S", profile="s_plain", slave=3)
 _ROOM_F = RoomConfig(key="unit_f", name="Unit F", profile="ii_f", slave=5)
 _ROOM_FC_VOC = RoomConfig(key="unit_v", name="Unit V", profile="ii_fc_voc", slave=4)
 _AIRFLOW = RefreshPlan.only(refresh_airflow=True)
-
-
-@pytest.fixture(name="sleeps")
-def sleeps_fixture(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    sleeps: list[float] = []
-
-    async def _sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-
-    monkeypatch.setattr("custom_components.meltem_ventilation.device.transport.async_sleep", _sleep)
-    return sleeps
-
-
-@pytest.fixture(name="link")
-def link_fixture(sleeps: list[float]) -> MockModbusConnection:
-    return MockModbusConnection()
-
-
-@pytest.fixture(name="client")
-def client_fixture(link: MockModbusConnection) -> MeltemModbusClient:
-    return MeltemModbusClient(link.for_unit, port=_PORT)
 
 
 def _writes(link: MockModbusConnection, room: RoomConfig) -> list[WriteEvent]:
@@ -96,10 +77,6 @@ def _writes(link: MockModbusConnection, room: RoomConfig) -> list[WriteEvent]:
 
 def _written(events: list[WriteEvent]) -> list[tuple[int, int]]:
     return [(event.address, event.values[0]) for event in events]
-
-
-def _reads(unit: MockModbusUnit) -> list[tuple[int, int]]:
-    return [(event.address, event.count) for event in unit.read_events]
 
 
 # ---------------------------------------------------------------------------

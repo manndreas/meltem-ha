@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from enum import Enum, auto
 from pathlib import Path
 from typing import cast
@@ -25,7 +25,6 @@ from modbus_connection import (
     ModbusConnectionError,
     ModbusError,
     ModbusProtocolError,
-    ModbusSerialParams,
     ModbusTimeoutError,
     ModbusUnit,
 )
@@ -52,7 +51,6 @@ from .const import (
 )
 from .device import MeltemGateway, MeltemProbe, PolicyUnit, TransportPolicy
 from .device.transport import ReadQuarantinedError, RequestOutcome
-from .gateway_connection import SerialGatewayConnection
 from .models import UnitProbeResult
 
 _LOGGER = logging.getLogger(__name__)
@@ -78,6 +76,31 @@ class MeltemConnectionError(MeltemModbusError):
 
 class MeltemReadQuarantinedError(MeltemModbusError):
     """Raised when a read is skipped because an earlier read is still quarantined."""
+
+
+def is_connection_error(err: ModbusError, unit: ModbusUnit | None) -> bool:
+    """Return whether ``err`` means the gateway link failed or could not open."""
+
+    return isinstance(err, ModbusConnectionError) or (
+        isinstance(err, ModbusTimeoutError) and unit is not None and not unit.connected
+    )
+
+
+def translate_modbus_error(
+    err: ModbusError,
+    unit: ModbusUnit | None,
+    *,
+    quarantined_message: str | None = None,
+    connection_message: str | None = None,
+    modbus_message: str | None = None,
+) -> MeltemModbusError:
+    """Map one ``ModbusError`` to the matching ``MeltemModbusError`` subclass."""
+
+    if isinstance(err, ReadQuarantinedError):
+        return MeltemReadQuarantinedError(quarantined_message or str(err))
+    if is_connection_error(err, unit):
+        return MeltemConnectionError(connection_message or str(err))
+    return MeltemModbusError(modbus_message or str(err))
 
 
 # ---------------------------------------------------------------------------
@@ -113,50 +136,38 @@ def resolve_preferred_port_path(port: str) -> str:
     return port
 
 
-def discover_serial_ports() -> list[str]:
-    """Return local USB/serial device paths, preferring stable /dev/serial/by-id links."""
-
-    ports: list[str] = []
-    seen_targets: set[Path] = set()
-
+def _iter_serial_candidates() -> Iterator[Path]:
     serial_by_id_dir = Path("/dev/serial/by-id")
     if serial_by_id_dir.is_dir():
         try:
-            candidates = sorted(serial_by_id_dir.iterdir())
+            yield from sorted(serial_by_id_dir.iterdir())
         except OSError:
-            candidates = []
-        for candidate in candidates:
-            try:
-                resolved = candidate.resolve(strict=True)
-            except OSError:
-                continue
-            ports.append(str(candidate))
-            seen_targets.add(resolved)
+            pass
 
     dev_dir = Path("/dev")
     if dev_dir.is_dir():
         for pattern in ("ttyACM*", "ttyUSB*", "cu.usb*"):
             try:
-                matches = sorted(dev_dir.glob(pattern))
+                yield from sorted(dev_dir.glob(pattern))
             except OSError:
                 continue
-            for candidate in matches:
-                try:
-                    resolved = candidate.resolve(strict=True)
-                except OSError:
-                    continue
-                if resolved in seen_targets:
-                    continue
-                ports.append(str(candidate))
-                seen_targets.add(resolved)
 
+
+def discover_serial_ports() -> list[str]:
+    """Return local USB/serial device paths, preferring stable /dev/serial/by-id links."""
+
+    ports: list[str] = []
+    seen_targets: set[Path] = set()
+    for candidate in _iter_serial_candidates():
+        try:
+            resolved = candidate.resolve(strict=True)
+        except OSError:
+            continue
+        if resolved in seen_targets:
+            continue
+        ports.append(str(candidate))
+        seen_targets.add(resolved)
     return ports
-
-
-def build_serial_params(port: str) -> ModbusSerialParams:
-    """Return the fixed serial link parameters of the Meltem gateway."""
-
-    return SerialGatewayConnection(port).modbus_params()
 
 
 def new_transport_policy(
@@ -219,16 +230,8 @@ async def read_gateway_node_count(unit: ModbusUnit) -> int:
 
     try:
         return await MeltemGateway(unit).async_read_node_count()
-    except ReadQuarantinedError as err:
-        raise MeltemReadQuarantinedError(str(err)) from err
-    except ModbusConnectionError as err:
-        raise MeltemConnectionError(str(err)) from err
-    except ModbusTimeoutError as err:
-        if not unit.connected:
-            raise MeltemConnectionError(str(err)) from err
-        raise MeltemModbusError(str(err)) from err
     except ModbusError as err:
-        raise MeltemModbusError(str(err)) from err
+        raise translate_modbus_error(err, unit) from err
 
 
 async def discover_gateway_nodes(
@@ -283,16 +286,16 @@ def _discovery_failed(
 ) -> list[int]:
     """Raise a dead or paused link; log any other error as no units."""
 
-    if isinstance(err, ReadQuarantinedError):
-        raise MeltemReadQuarantinedError(
-            f"Skipped gateway {what} read on {port} because reads are paused: {err}"
+    if strict or isinstance(err, ReadQuarantinedError) or is_connection_error(err, unit):
+        raise translate_modbus_error(
+            err,
+            unit,
+            quarantined_message=(
+                f"Skipped gateway {what} read on {port} because reads are paused: {err}"
+            ),
+            connection_message=f"Could not open connection on {port}: {err}",
+            modbus_message=f"Could not read the {what} of the gateway: {err}",
         ) from err
-    if isinstance(err, ModbusConnectionError) or (
-        isinstance(err, ModbusTimeoutError) and not unit.connected
-    ):
-        raise MeltemConnectionError(f"Could not open connection on {port}: {err}") from err
-    if strict:
-        raise MeltemModbusError(f"Could not read the {what} of the gateway: {err}") from err
     _LOGGER.warning(
         "Meltem gateway discovery on %s via device %s could not read the %s: %s",
         port,
@@ -361,20 +364,18 @@ async def _probe_read[T](
     while True:
         try:
             return _ProbeOutcome.VALUE, await read()
-        except ModbusConnectionError as err:
-            raise MeltemConnectionError(str(err)) from err
-        except ModbusTimeoutError as err:
-            # A timeout without an open link failed to connect, for example to a bridge.
-            if not unit.connected:
+        except ModbusError as err:
+            if is_connection_error(err, unit):
                 raise MeltemConnectionError(str(err)) from err
-            if retried or not answered:
-                return _ProbeOutcome.SILENT, None
-        except ModbusProtocolError:
-            # Paused after an earlier lost reply, or a garbled answer arrived.
-            if retried:
-                return _ProbeOutcome.SILENT, None
-        except ModbusError:
-            return _ProbeOutcome.ABSENT, None
+            if isinstance(err, ModbusTimeoutError):
+                if retried or not answered:
+                    return _ProbeOutcome.SILENT, None
+            elif isinstance(err, ModbusProtocolError):
+                # Paused after an earlier lost reply, or a garbled answer arrived.
+                if retried:
+                    return _ProbeOutcome.SILENT, None
+            else:
+                return _ProbeOutcome.ABSENT, None
         retried = True
         await async_sleep(TRANSPORT_READ_RECOVERY_SECONDS)
 
@@ -402,10 +403,8 @@ async def detect_slave_details(unit: ModbusUnit) -> UnitProbeResult:
             silent = True
             break
         answered = True
-        if outcome is _ProbeOutcome.VALUE:
-            value = component.product_id if name == "product_id" else component.value
-            if value is not None:
-                values[name] = int(value)
+        if outcome is _ProbeOutcome.VALUE and component.value is not None:
+            values[name] = int(component.value)
 
     app_setup_code = None
     if not silent:

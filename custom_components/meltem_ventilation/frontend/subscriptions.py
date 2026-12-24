@@ -82,18 +82,13 @@ def subscribe_widget_payload(
     *,
     build_payload: Callable[[], Mapping[str, Any]],
     topics: frozenset[FrontendUpdateTopic] = ALL_SUBSCRIPTION_TOPICS,
-    target_room_key: str | None = None,
     scope_to_room: bool = True,
 ) -> None:
     """Send initial payload and push coalesced changed updates until client unsubscribes."""
 
     initial = build_payload()
     target_entry_id = _extract_str(initial, "entry_id")
-    resolved_room_key = (
-        None
-        if not scope_to_room
-        else (target_room_key if target_room_key is not None else _extract_str(initial, "unit_key"))
-    )
+    resolved_room_key = _extract_str(initial, "unit_key") if scope_to_room else None
     last_digest = _payload_digest(initial)
 
     pending_handle: asyncio.TimerHandle | None = None
@@ -115,7 +110,7 @@ def subscribe_widget_payload(
             )
             return
         target_entry_id = _extract_str(payload, "entry_id")
-        if scope_to_room and target_room_key is None:
+        if scope_to_room:
             resolved_room_key = _extract_str(payload, "unit_key")
         digest = _payload_digest(payload)
         if digest == last_digest:

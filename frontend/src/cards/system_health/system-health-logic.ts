@@ -2,13 +2,11 @@
  * Pure formatting and health-classification helpers for `meltem-system-health-card`.
  */
 
+import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
-  COMMON_UI_I18N,
   SYSTEM_HEALTH_CARD_I18N,
   type SystemHealthCardI18nKey,
-  UNIT_SETTINGS_CARD_I18N,
-  type UnitSettingsCardI18nKey,
-} from "../../generated/card_i18n.ts";
+} from "../../generated/i18n/system_health.ts";
 import type {
   ConnectionKind,
   SystemHealthPayload,
@@ -17,7 +15,7 @@ import type {
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
 import { formatDateTime } from "../../shared/format.ts";
-import { type CardTone, tCard } from "../shared.ts";
+import { type CardTone, computeWriteStatusBadge, resolveCardLabels, tCard } from "../shared.ts";
 
 export const SUCCESS_RATE_OK_MIN = 98;
 export const SUCCESS_RATE_WARN_MIN = 90;
@@ -49,7 +47,6 @@ export interface PartitionedReadGroups {
 }
 
 const _GROUP_KEY_MAP: Readonly<Record<string, SystemHealthCardI18nKey>> = {
-  flow: "group_flow",
   flow_control: "group_flow_control",
   status: "group_status",
   temperature: "group_temperature",
@@ -58,11 +55,15 @@ const _GROUP_KEY_MAP: Readonly<Record<string, SystemHealthCardI18nKey>> = {
   hours: "group_hours",
   fan_hours: "group_fan_hours",
   control_settings: "group_control_settings",
-  intensive: "group_intensive",
   rf_last_seen: "group_rf_last_seen",
   rf_signal: "group_rf_signal",
-  device_fault: "group_device_fault",
-  value_error: "group_value_error",
+  device_fault: "device_fault",
+  value_error: "value_error",
+};
+
+const _GROUP_COMMON_KEY_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
+  flow: "airflow",
+  intensive: "intensive",
 };
 
 const _CONTROL_SETTING_LABEL_MAP: Readonly<Record<string, SystemHealthCardI18nKey>> = {
@@ -74,7 +75,7 @@ const _CONTROL_SETTING_LABEL_MAP: Readonly<Record<string, SystemHealthCardI18nKe
   co2_max_level: "write_setting_co2_max_level",
 };
 
-const _EXTERNAL_INPUT_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
+const _EXTERNAL_INPUT_LABEL_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
   external_input_level: "field_external_input_level",
   external_input_on_delay: "field_external_input_on_delay",
   external_input_run_on: "field_external_input_run_on",
@@ -204,22 +205,24 @@ export function transportLabelKey(kind: ConnectionKind): SystemHealthCardI18nKey
 }
 
 export function readGroupLabel(group: string, lang: string): string {
+  const commonKey = _GROUP_COMMON_KEY_MAP[group];
+  if (commonKey) return tCard(COMMON_UI_I18N, lang, commonKey);
   const key = _GROUP_KEY_MAP[group];
   return key ? tCard(SYSTEM_HEALTH_CARD_I18N, lang, key) : group;
 }
 
 export function formatWriteKeyLabel(writeKey: string, lang: string): string {
   if (writeKey === "airflow_levels") {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_airflow_levels");
+    return tCard(COMMON_UI_I18N, lang, "airflow");
   }
   if (writeKey === "operation_mode") {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_operation_mode");
+    return tCard(COMMON_UI_I18N, lang, "sensor_control");
   }
   if (writeKey === "preset_mode") {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_preset_mode");
+    return tCard(COMMON_UI_I18N, lang, "quick_mode");
   }
   if (writeKey === "intensive") {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_intensive");
+    return tCard(COMMON_UI_I18N, lang, "intensive");
   }
   if (writeKey.startsWith("control_setting:")) {
     const rawKey = writeKey.slice("control_setting:".length);
@@ -232,7 +235,7 @@ export function formatWriteKeyLabel(writeKey: string, lang: string): string {
   if (writeKey.startsWith("external_input:")) {
     const rawKey = writeKey.slice("external_input:".length);
     const labelKey = _EXTERNAL_INPUT_LABEL_MAP[rawKey];
-    const friendly = labelKey ? tCard(UNIT_SETTINGS_CARD_I18N, lang, labelKey) : rawKey;
+    const friendly = labelKey ? tCard(COMMON_UI_I18N, lang, labelKey) : rawKey;
     return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_external_input", {
       key: friendly,
     });
@@ -244,25 +247,21 @@ export function writeStatusBadge(
   status: WriteStatusKind,
   lang: string,
 ): { label: string; tone: BadgeTone } {
-  switch (status) {
-    case "confirmed":
-      return { label: tCard(COMMON_UI_I18N, lang, "confirmed"), tone: "ok" };
-    case "pending":
-      return { label: tCard(COMMON_UI_I18N, lang, "pending"), tone: "info" };
-    case "unverifiable":
-      return { label: tCard(COMMON_UI_I18N, lang, "unverifiable"), tone: "muted" };
-    case "superseded":
-      return {
-        label: tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_status_superseded"),
-        tone: "muted",
-      };
-    case "mismatch":
-      return { label: tCard(COMMON_UI_I18N, lang, "mismatch"), tone: "warn" };
-    case "unconfirmed":
-      return { label: tCard(COMMON_UI_I18N, lang, "unconfirmed"), tone: "warn" };
-    case "failed":
-      return { label: tCard(COMMON_UI_I18N, lang, "failed"), tone: "error" };
+  if (status === "superseded") {
+    return {
+      label: tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_status_superseded"),
+      tone: "muted",
+    };
   }
+  const badge = computeWriteStatusBadge(status, null, resolveCardLabels(COMMON_UI_I18N, lang), {
+    showConfirmed: true,
+  });
+  if (!badge) {
+    return { label: status, tone: "muted" };
+  }
+  const tone: BadgeTone =
+    status === "unverifiable" || badge.tone === "neutral" ? "muted" : badge.tone;
+  return { label: badge.label, tone };
 }
 
 export function formatRelativeAge(iso: string | null, nowMs: number, lang: string): string {

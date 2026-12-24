@@ -4,7 +4,7 @@
 
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 
-import { unrefTimer } from "../cards/shared.ts";
+import { unrefTimer } from "../shared/timer.ts";
 
 export class IntervalController implements ReactiveController {
   private _id: ReturnType<typeof setInterval> | null = null;

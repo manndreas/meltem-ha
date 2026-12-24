@@ -35,16 +35,11 @@ export interface ActiveCrossVentilationPayload {
 export interface HouseUnitSummaryPayload {
   key: string;
   name: string;
-  profile: string;
-  profile_label: string;
-  slave: number;
   device_id: string | null;
   max_airflow: number;
   available: boolean;
   supply_air_flow: number | null;
   extract_air_flow: number | null;
-  airflow_balance: number | null;
-  level_source: LevelSourceKind | null;
   operation_mode: string | null;
   operation_mode_entity_id: string | null;
   default_sensor_mode: string | null;
@@ -52,8 +47,6 @@ export interface HouseUnitSummaryPayload {
   preset_mode_entity_id: string | null;
   intensive_active: boolean | null;
   intensive_entity_id: string | null;
-  frost_protection_active: boolean | null;
-  error_status: boolean | null;
   filter_change_due: boolean | null;
   days_until_filter_change: number | null;
   write_status: WriteStatusKind | null;
@@ -97,9 +90,7 @@ export interface RoomOverviewPayload {
   entry_id: string | null;
   unit_key: string | null;
   device_id: string | null;
-  slave: number | null;
   name: string;
-  profile: string;
   profile_label: string;
   max_airflow: number;
   navigation_path: string;
@@ -114,7 +105,6 @@ export interface RoomOverviewPayload {
   preset_mode: string | null;
   intensive_active: boolean | null;
   frost_protection_active: boolean | null;
-  data_health_stale: boolean | null;
   write_status: WriteStatusKind | null;
   write_status_detail: string | null;
   write_status_at: string | null;
@@ -152,9 +142,6 @@ export interface RoomOverviewPayload {
 export interface CrossVentilationUnitPayload {
   key: string;
   name: string;
-  profile: string;
-  profile_label: string;
-  slave: number;
   device_id: string | null;
   max_airflow: number;
   available: boolean;
@@ -171,7 +158,6 @@ export interface CrossVentilationUnitPayload {
   humidity_extract_air: number | null;
   co2_extract_air: number | null;
   entities: Record<string, string>;
-  navigation_path: string;
 }
 
 export interface CrossVentilationPayload {
@@ -191,19 +177,12 @@ export interface CrossVentilationPayload {
 export interface ClimateHistoryUnitOptionPayload {
   key: string;
   name: string;
-  profile: string;
-  profile_label: string;
-  supports_humidity: boolean;
-  supports_co2: boolean;
-  supports_voc: boolean;
-  supports_hrv: boolean;
   available: boolean;
 }
 
 export interface ClimateCompareUnitPayload {
   key: string;
   name: string;
-  profile: string;
   available: boolean;
   entities: Record<string, string>;
   live: Record<string, number | null>;
@@ -217,14 +196,9 @@ export interface ClimateHistoryMetaPayload {
   scope: ClimateChartScope;
   unit_key: string | null;
   name: string;
-  profile: string;
   profile_label: string;
   available: boolean;
   operation_mode: string | null;
-  supports_humidity: boolean;
-  supports_co2: boolean;
-  supports_voc: boolean;
-  supports_hrv: boolean;
   humidity_starting_point: number | null;
   co2_starting_point: number | null;
   entities: Record<string, string>;
@@ -236,8 +210,6 @@ export interface ClimateHistoryMetaPayload {
 export interface ClimateMatrixUnitPayload {
   key: string;
   name: string;
-  profile: string;
-  profile_label: string;
   available: boolean;
   operation_mode: string | null;
   intensive_active: boolean | null;
@@ -287,10 +259,8 @@ export interface UnitSettingsPayload {
   server_now_utc: string;
   entry_id: string | null;
   unit_key: string | null;
-  device_id: string | null;
   device_url: string | null;
   name: string;
-  profile: string;
   profile_label: string;
   max_airflow: number;
   available: boolean;
@@ -308,7 +278,6 @@ export interface UnitSettingsPayload {
 }
 
 export interface FilterMaintenanceItemPayload {
-  unit_key: string;
   name: string;
   profile_label: string;
   available: boolean;
@@ -344,16 +313,13 @@ export interface SystemHealthWriteItemPayload {
   write_key: string;
   status: WriteStatusKind;
   last_error: string | null;
-  completed_at: string | null;
 }
 
 export interface SystemHealthUnitPayload {
   key: string;
   name: string;
-  profile: string;
   profile_label: string;
   slave: number;
-  device_id: string | null;
   device_url: string | null;
   navigation_path: string;
   available: boolean;
@@ -361,7 +327,6 @@ export interface SystemHealthUnitPayload {
   data_health_stale: boolean | null;
   last_successful_update: string | null;
   last_room_error: string | null;
-  last_room_error_at: string | null;
   rf_signal_strength: number | null;
   rf_last_seen_age_seconds: number | null;
   rf_comm_status: boolean | null;
@@ -381,10 +346,8 @@ export interface SystemHealthGatewayPayload {
   reported_device_count: number | null;
   mean_response_time_ms: number | null;
   request_success_rate: number | null;
-  request_sample_count: number;
   last_answer_iso: string | null;
   consecutive_timeouts: number;
-  link_recycles: number;
   backoff_seconds: number | null;
   last_job_error: string | null;
   uptime_days: number | null;

@@ -20,8 +20,6 @@ from modbus_connection import (
     IllegalDataAddressError,
     ModbusTimeoutError,
 )
-from modbus_connection.mock import MockModbusConnection
-from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.binary_sensor import (
     MeltemDataHealthBinarySensor,
@@ -44,43 +42,73 @@ from custom_components.meltem_ventilation.const import (
     TRANSPORT_READ_RECOVERY_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
 )
-from custom_components.meltem_ventilation.coordinator import (
-    TRANSPORT_BACKOFF_START_SECONDS,
-    MeltemDataUpdateCoordinator,
-)
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.missing_sensors import MISSING_SENSOR_ISSUE_AFTER_READS
-from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemModbusError,
     supported_entity_keys_for_profile,
 )
 from custom_components.meltem_ventilation.models import (
     ReadHealth,
+    ReadJobOutcome,
     RefreshPlan,
     RoomConfig,
+    RoomRead,
     RoomState,
 )
 from custom_components.meltem_ventilation.polling import (
     JOB_GROUPS,
+    TRANSPORT_BACKOFF_START_SECONDS,
     JobGroup,
 )
 
-# ---------------------------------------------------------------------------
-#  Helpers
 from ._coordinator_test_helpers import (
-    _ROOM_1,
-    _ROOM_2,
-    _build,
-    _build_with_fresh_airflow,
-    _due_job,
-    _fresh_manual_state,
-    _read_ok,
-    _skip_settle_delays,
-    _with_health,
-    clock_fixture,
+    ROOM_1 as _ROOM_1,
 )
-from .common import allow_next_read, run_job, run_tick, skip_startup
+from ._coordinator_test_helpers import (
+    ROOM_2 as _ROOM_2,
+)
+from ._coordinator_test_helpers import (
+    build_polling_coordinator as _build,
+)
+from ._coordinator_test_helpers import (
+    due_job as _due_job,
+)
+from ._coordinator_test_helpers import (
+    read_ok as _read_ok,
+)
+from ._coordinator_test_helpers import (
+    real_client_coordinator,
+)
+from ._coordinator_test_helpers import (
+    with_health as _with_health,
+)
+from .common import (
+    FakeCoordinatorClient,
+    allow_next_read,
+    confirm_pending_writes,
+    execute_job,
+    record_transport_failure,
+    run_job,
+    run_tick,
+    skip_startup,
+    transport_failure_count,
+)
+
+pytestmark = pytest.mark.usefixtures("skip_settle_delays")
+
+
+def _build_with_fresh_airflow(
+    hass: HomeAssistant,
+) -> tuple[MeltemDataUpdateCoordinator, FakeCoordinatorClient]:
+    return _build(hass, fresh_read_groups=("flow", "flow_control"))
+
+
+def _fresh_manual_state() -> RoomState:
+    return RoomState(operation_mode="manual").with_read_health(
+        "flow_control", _read_ok(dt_util.utcnow())
+    )
 
 
 class TestReadOneJob:
@@ -92,31 +120,24 @@ class TestReadOneJob:
     async def test_sensor_placeholders_raise_a_repair_issue_until_a_value_arrives(
         self, hass: HomeAssistant, device_name: str | None, unit_name: str
     ) -> None:
-        link = MockModbusConnection()
-        unit = link.for_unit(_ROOM_2.slave)
-        unit.holding.update(
-            {
-                REGISTER_EXTRACT_AIR_TEMPERATURE: [0, 0] * 3,
-                REGISTER_SUPPLY_AIR_TEMPERATURE: [0, 0],
-                REGISTER_HUMIDITY_EXTRACT_AIR: [45, 32767],
-                REGISTER_HUMIDITY_SUPPLY_AIR: [47],
-            }
-        )
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
-        entry.add_to_hass(hass)
-        if device_name is not None:
-            dr.async_get(hass).async_get_or_create(
-                config_entry_id=entry.entry_id,
-                identifiers={(DOMAIN, _ROOM_2.key)},
-                name=device_name,
-            )
-        coordinator = MeltemDataUpdateCoordinator(
-            hass, config_entry=entry, client=client, rooms=[_ROOM_2], max_requests_per_second=1000
-        )
-        issue_id = f"missing_sensors_{entry.entry_id}_unit_2"
         issues = ir.async_get(hass)
-        try:
+        async with real_client_coordinator(hass, _ROOM_2) as (coordinator, client, link, entry):
+            unit = link.for_unit(_ROOM_2.slave)
+            unit.holding.update(
+                {
+                    REGISTER_EXTRACT_AIR_TEMPERATURE: [0, 0] * 3,
+                    REGISTER_SUPPLY_AIR_TEMPERATURE: [0, 0],
+                    REGISTER_HUMIDITY_EXTRACT_AIR: [45, 32767],
+                    REGISTER_HUMIDITY_SUPPLY_AIR: [47],
+                }
+            )
+            if device_name is not None:
+                dr.async_get(hass).async_get_or_create(
+                    config_entry_id=entry.entry_id,
+                    identifiers={(DOMAIN, _ROOM_2.key)},
+                    name=device_name,
+                )
+            issue_id = f"missing_sensors_{entry.entry_id}_unit_2"
             for _ in range(MISSING_SENSOR_ISSUE_AFTER_READS):
                 coordinator.data = await run_job(
                     coordinator, coordinator.safe_data, _due_job("temperature", "unit_2")
@@ -144,9 +165,6 @@ class TestReadOneJob:
                     coordinator, coordinator.safe_data, _due_job("temperature", "unit_2")
                 )
             assert issues.async_get_issue(DOMAIN, issue_id) is not None
-        finally:
-            await coordinator.async_shutdown()
-            client.shutdown()
         # Unloading keeps the issue; the next setup drops it once the profile has no CO2.
         assert issues.async_get_issue(DOMAIN, issue_id) is not None
         reloaded = MeltemDataUpdateCoordinator(
@@ -173,23 +191,16 @@ class TestReadOneJob:
         monkeypatch.setattr(
             "custom_components.meltem_ventilation.device.transport.async_sleep", advance
         )
-        link = MockModbusConnection()
-        unit = link.for_unit(_ROOM_1.slave)
-        unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [30, 30]
-        unit.holding[REGISTER_MODE_STATUS] = [3, 60, 0]
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
-        entry.add_to_hass(hass)
-        cumulative = CumulativeDiagnostics(MagicMock(), None)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass,
-            config_entry=entry,
-            client=client,
-            rooms=[_ROOM_1],
-            max_requests_per_second=1000,
-            cumulative_diagnostics=cumulative,
-        )
-        try:
+        cumulative = CumulativeDiagnostics(MagicMock(async_save=AsyncMock()), None)
+        async with real_client_coordinator(hass, _ROOM_1, cumulative_diagnostics=cumulative) as (
+            coordinator,
+            client,
+            link,
+            _,
+        ):
+            unit = link.for_unit(_ROOM_1.slave)
+            unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [30, 30]
+            unit.holding[REGISTER_MODE_STATUS] = [3, 60, 0]
             coordinator.data = await run_job(coordinator, {}, _due_job("flow"))
             unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, ModbusTimeoutError("silent"))
             coordinator.data = await run_job(coordinator, coordinator.data, _due_job("flow"))
@@ -199,7 +210,7 @@ class TestReadOneJob:
             health = coordinator.safe_data["unit_1"].group_read_health
             reads = len(unit.read_events)
             failures = cumulative.failed_read_groups
-            result = await coordinator._async_execute_job(coordinator.data, _due_job("flow"))
+            result = await execute_job(coordinator, coordinator.data, _due_job("flow"))
             coordinator.data = result.states
             assert len(unit.read_events) == reads
             assert coordinator.safe_data["unit_1"].group_read_health == health
@@ -213,38 +224,26 @@ class TestReadOneJob:
             assert coordinator.room_available("unit_1")
             assert not client.read_quarantined(_ROOM_1.slave)
             assert coordinator.safe_data["unit_1"].read_health_for("flow").last_error is None
-        finally:
-            client.shutdown()
 
     async def test_only_gateway_rf_status_does_not_clear_a_room_failure_streak(
         self, hass: HomeAssistant
     ) -> None:
-        link = MockModbusConnection()
-        unit = link.for_unit(2)
-        unit.holding[REGISTER_RF_COMM_STATUS] = 0
         room = replace(_ROOM_1, supported_entity_keys=frozenset({"rf_comm_status"}))
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
-        entry.add_to_hass(hass)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass, config_entry=entry, client=client, rooms=[room], max_requests_per_second=1000
-        )
-        coordinator.data = {"unit_1": RoomState(target_level=20)}
-        coordinator.room_runtime("unit_1").read_failures = 2
-        skip_startup(coordinator)
-        for job in coordinator.poll_jobs:
-            job.next_due = 0.0 if job.key == "status" else float("inf")
-        allow_next_read(coordinator)
+        async with real_client_coordinator(hass, room) as (coordinator, _, link, _):
+            unit = link.for_unit(2)
+            unit.holding[REGISTER_RF_COMM_STATUS] = 0
+            coordinator.data = {"unit_1": RoomState(target_level=20)}
+            coordinator.room_runtime("unit_1").read_failures = 2
+            skip_startup(coordinator)
+            for job in coordinator.poll_jobs:
+                job.next_due = 0.0 if job.key == "status" else float("inf")
+            allow_next_read(coordinator)
 
-        try:
             coordinator.data = await run_tick(coordinator)
 
             assert [event.address for event in unit.read_events] == [REGISTER_RF_COMM_STATUS]
             assert coordinator.room_runtime("unit_1").read_failures == 2
             assert coordinator.backoff_seconds is None
-        finally:
-            await coordinator.async_shutdown()
-            client.shutdown()
 
     async def test_gateway_rf_status_does_not_make_an_unreadable_room_reachable(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
@@ -252,20 +251,13 @@ class TestReadOneJob:
         monkeypatch.setattr(
             "custom_components.meltem_ventilation.device.transport.async_sleep", AsyncMock()
         )
-        link = MockModbusConnection()
-        unit = link.for_unit(2)
-        unit.fail_read(REGISTER_ERROR_STATUS, IllegalDataAddressError())
-        unit.holding[REGISTER_RF_COMM_STATUS] = 0
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
-        entry.add_to_hass(hass)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass, config_entry=entry, client=client, rooms=[_ROOM_1], max_requests_per_second=1000
-        )
-        coordinator.data = {"unit_1": RoomState(target_level=20)}
-        skip_startup(coordinator)
+        async with real_client_coordinator(hass, _ROOM_1) as (coordinator, _, link, _):
+            unit = link.for_unit(2)
+            unit.fail_read(REGISTER_ERROR_STATUS, IllegalDataAddressError())
+            unit.holding[REGISTER_RF_COMM_STATUS] = 0
+            coordinator.data = {"unit_1": RoomState(target_level=20)}
+            skip_startup(coordinator)
 
-        try:
             for _ in range(3):
                 for job in coordinator.poll_jobs:
                     job.next_due = 0.0 if job.key == "status" else float("inf")
@@ -274,10 +266,7 @@ class TestReadOneJob:
 
             assert not coordinator.room_available("unit_1")
             assert coordinator.backoff_seconds is None
-            assert coordinator._consecutive_transport_failures == 0
-        finally:
-            await coordinator.async_shutdown()
-            client.shutdown()
+            assert transport_failure_count(coordinator) == 0
 
     async def test_bridge_rf_job_does_not_clear_room_failures_or_quarantine(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
@@ -285,27 +274,20 @@ class TestReadOneJob:
         monkeypatch.setattr(
             "custom_components.meltem_ventilation.device.transport.async_sleep", AsyncMock()
         )
-        link = MockModbusConnection()
-        unit = link.for_unit(2)
-        unit.holding.update(
-            {
-                REGISTER_RF_LAST_SEEN_AGE: [25],
-                REGISTER_DEVICE_FAULT: [0],
-                REGISTER_VALUE_ERROR_STATUS: [0],
-                REGISTER_RF_SIGNAL_STRENGTH: [65493],
-            }
-        )
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
-        entry.add_to_hass(hass)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass, config_entry=entry, client=client, rooms=[_ROOM_1], max_requests_per_second=1000
-        )
-        coordinator.data = {"unit_1": RoomState(target_level=20)}
-        coordinator.room_runtime("unit_1").read_failures = 3
-        skip_startup(coordinator)
+        async with real_client_coordinator(hass, _ROOM_1) as (coordinator, client, link, _):
+            unit = link.for_unit(2)
+            unit.holding.update(
+                {
+                    REGISTER_RF_LAST_SEEN_AGE: [25],
+                    REGISTER_DEVICE_FAULT: [0],
+                    REGISTER_VALUE_ERROR_STATUS: [0],
+                    REGISTER_RF_SIGNAL_STRENGTH: [65493],
+                }
+            )
+            coordinator.data = {"unit_1": RoomState(target_level=20)}
+            coordinator.room_runtime("unit_1").read_failures = 3
+            skip_startup(coordinator)
 
-        try:
             for job in coordinator.poll_jobs:
                 job.next_due = 0.0 if job.key == "rf" else float("inf")
             allow_next_read(coordinator)
@@ -316,9 +298,6 @@ class TestReadOneJob:
             assert coordinator.room_runtime("unit_1").read_failures == 3
             assert not coordinator.room_available("unit_1")
             assert client.seconds_since_successful_read(2) is None
-        finally:
-            await coordinator.async_shutdown()
-            client.shutdown()
 
     async def test_partial_group_skip_preserves_health_but_counts_actual_answers(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
@@ -326,10 +305,6 @@ class TestReadOneJob:
         monkeypatch.setattr(
             "custom_components.meltem_ventilation.device.transport.async_sleep", AsyncMock()
         )
-        link = MockModbusConnection()
-        unit = link.for_unit(2)
-        unit.holding[41000] = [0, 0, 0, 0, 0, 0]
-        unit.fail_read(REGISTER_SUPPLY_AIR_TEMPERATURE, AcknowledgeError())
         room = RoomConfig(
             key="unit_1",
             name="Unit 1",
@@ -337,27 +312,24 @@ class TestReadOneJob:
             slave=2,
             supported_entity_keys=frozenset(supported_entity_keys_for_profile("ii_f")),
         )
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
-        entry.add_to_hass(hass)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass, config_entry=entry, client=client, rooms=[room], max_requests_per_second=1000
-        )
-        coordinator.data = {"unit_1": RoomState(target_level=20)}
-        skip_startup(coordinator)
+        async with real_client_coordinator(hass, room) as (coordinator, _, link, _):
+            unit = link.for_unit(2)
+            unit.holding[41000] = [0, 0, 0, 0, 0, 0]
+            unit.fail_read(REGISTER_SUPPLY_AIR_TEMPERATURE, AcknowledgeError())
+            coordinator.data = {"unit_1": RoomState(target_level=20)}
+            skip_startup(coordinator)
 
-        async def _poll() -> None:
-            for job in coordinator.poll_jobs:
-                job.next_due = 0.0 if job.key == "temperature" else float("inf")
-            allow_next_read(coordinator)
-            coordinator.data = await run_tick(coordinator)
+            async def _poll() -> None:
+                for job in coordinator.poll_jobs:
+                    job.next_due = 0.0 if job.key == "temperature" else float("inf")
+                allow_next_read(coordinator)
+                coordinator.data = await run_tick(coordinator)
 
-        try:
             await _poll()
             health = coordinator.safe_data["unit_1"].read_health_for("temperature")
             reads_before = len(unit.read_events)
             for _ in range(3):
-                coordinator._on_transport_failure()
+                record_transport_failure(coordinator)
             coordinator.room_runtime("unit_1").read_failures = 2
             await _poll()
 
@@ -366,11 +338,8 @@ class TestReadOneJob:
             ]
             assert coordinator.safe_data["unit_1"].read_health_for("temperature") == health
             assert coordinator.backoff_seconds is None
-            assert coordinator._consecutive_transport_failures == 0
+            assert transport_failure_count(coordinator) == 0
             assert coordinator.room_runtime("unit_1").read_failures == 0
-        finally:
-            await coordinator.async_shutdown()
-            client.shutdown()
 
     async def test_partial_temperature_read_proves_the_gateway_and_room_answered(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
@@ -378,10 +347,6 @@ class TestReadOneJob:
         monkeypatch.setattr(
             "custom_components.meltem_ventilation.device.transport.async_sleep", AsyncMock()
         )
-        link = MockModbusConnection()
-        unit = link.for_unit(2)
-        unit.holding[41000] = [0, 0, 0, 0, 0, 0]
-        unit.fail_read(REGISTER_SUPPLY_AIR_TEMPERATURE, ModbusTimeoutError("silent"))
         outcomes: list[str] = []
         room = RoomConfig(
             key="unit_1",
@@ -390,21 +355,18 @@ class TestReadOneJob:
             slave=2,
             supported_entity_keys=frozenset(supported_entity_keys_for_profile("ii_f")),
         )
-        client = MeltemModbusClient(
-            link.for_unit,
-            port="/dev/test",
-            max_requests_per_second=1000,
-            on_request=outcomes.append,
-        )
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
-        entry.add_to_hass(hass)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass, config_entry=entry, client=client, rooms=[room], max_requests_per_second=1000
-        )
-        coordinator.data = {"unit_1": RoomState(target_level=20)}
-        skip_startup(coordinator)
+        async with real_client_coordinator(hass, room, on_request=outcomes.append) as (
+            coordinator,
+            client,
+            link,
+            _,
+        ):
+            unit = link.for_unit(2)
+            unit.holding[41000] = [0, 0, 0, 0, 0, 0]
+            unit.fail_read(REGISTER_SUPPLY_AIR_TEMPERATURE, ModbusTimeoutError("silent"))
+            coordinator.data = {"unit_1": RoomState(target_level=20)}
+            skip_startup(coordinator)
 
-        try:
             for _ in range(3):
                 for job in coordinator.poll_jobs:
                     job.next_due = 0.0 if job.key == "temperature" else float("inf")
@@ -418,7 +380,7 @@ class TestReadOneJob:
             assert state.exhaust_temperature == 0.0
             assert state.read_health_for("temperature").last_error_timed_out
             assert state.read_health_for("temperature").consecutive_failures == 1
-            assert coordinator._consecutive_transport_failures == 0
+            assert transport_failure_count(coordinator) == 0
             assert coordinator.backoff_seconds is None
             # The answered blocks keep the unit reachable despite the paused reads.
             assert client.read_quarantined(_ROOM_1.slave)
@@ -432,291 +394,234 @@ class TestReadOneJob:
             assert coordinator.safe_data["unit_1"].read_health_for("temperature") == (
                 state.read_health_for("temperature")
             )
-        finally:
-            await coordinator.async_shutdown()
-            client.shutdown()
 
     async def test_mixed_rf_failures_neither_mark_an_outage_nor_hide_the_recovery(
         self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
-        link = MockModbusConnection()
-        unit = link.for_unit(_ROOM_1.slave)
         refused_registers = (
             REGISTER_DEVICE_FAULT,
             REGISTER_VALUE_ERROR_STATUS,
             REGISTER_RF_LAST_SEEN_AGE,
         )
-        for register in refused_registers:
-            unit.holding[register] = 0
-            unit.fail_read(register, AcknowledgeError())
-        unit.holding[REGISTER_RF_SIGNAL_STRENGTH] = 42
-        unit.fail_read(REGISTER_RF_SIGNAL_STRENGTH, ModbusTimeoutError("silent"))
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", version=1, source="user")
-        entry.add_to_hass(hass)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass,
-            config_entry=entry,
-            client=client,
-            rooms=[_ROOM_1, _ROOM_2],
-            max_requests_per_second=1000,
-        )
-        coordinator.data = {
-            "unit_1": RoomState(target_level=30),
-            "unit_2": RoomState(target_level=40),
-        }
-        coordinator.room_runtime("unit_1").read_failures = 2
-        skip_startup(coordinator)
-        for job in coordinator.poll_jobs:
-            job.next_due = 0.0 if job.room_key == "unit_1" and job.key == "rf" else float("inf")
-
-        async def _poll_rf() -> None:
-            allow_next_read(coordinator)
+        async with real_client_coordinator(hass, _ROOM_1, _ROOM_2) as (
+            coordinator,
+            client,
+            link,
+            _,
+        ):
+            unit = link.for_unit(_ROOM_1.slave)
+            for register in refused_registers:
+                unit.holding[register] = 0
+                unit.fail_read(register, AcknowledgeError())
+            unit.holding[REGISTER_RF_SIGNAL_STRENGTH] = 42
+            unit.fail_read(REGISTER_RF_SIGNAL_STRENGTH, ModbusTimeoutError("silent"))
+            coordinator.data = {
+                "unit_1": RoomState(target_level=30),
+                "unit_2": RoomState(target_level=40),
+            }
+            coordinator.room_runtime("unit_1").read_failures = 2
+            skip_startup(coordinator)
             for job in coordinator.poll_jobs:
-                if job.room_key == "unit_1" and job.key == "rf":
-                    job.next_due = 0.0
-            coordinator.data = await run_tick(coordinator)
-            clock.now += 1
+                job.next_due = 0.0 if job.room_key == "unit_1" and job.key == "rf" else float("inf")
 
-        await _poll_rf()
-        first = coordinator.safe_data["unit_1"]
-        assert not first.read_health_for("rf_last_seen").last_error_timed_out
-        assert first.read_health_for("rf_signal").last_error_timed_out
-        assert coordinator.room_runtime("unit_1").read_failures == 2
-        # Bridge-local RF answers neither count as a unit answer nor end the streak.
-        assert client.seconds_since_successful_read(_ROOM_1.slave) is None
-        assert coordinator.room_available("unit_1")
-        assert coordinator.room_available("unit_2")
-        assert coordinator.backoff_seconds is None
+            async def _poll_rf() -> None:
+                allow_next_read(coordinator)
+                for job in coordinator.poll_jobs:
+                    if job.room_key == "unit_1" and job.key == "rf":
+                        job.next_due = 0.0
+                coordinator.data = await run_tick(coordinator)
+                clock.now += 1
 
-        first_reads = [event.address for event in unit.read_events]
-        await _poll_rf()
-        second = coordinator.safe_data["unit_1"]
-        assert second.read_health_for("rf_last_seen") == first.read_health_for("rf_last_seen")
-        assert second.read_health_for("device_fault") == first.read_health_for("device_fault")
-        assert second.read_health_for("value_error") == first.read_health_for("value_error")
-        assert second.read_health_for("rf_signal").consecutive_failures == 1
-        assert unit.read_events[len(first_reads) :] == []
-        assert coordinator.room_runtime("unit_1").read_failures == 2
-        assert coordinator.room_available("unit_1")
-        assert coordinator._consecutive_transport_failures == 0
-
-        for _ in range(2):
             await _poll_rf()
-        assert coordinator.room_available("unit_1")
-        assert coordinator.room_available("unit_2")
-        assert coordinator.backoff_seconds is None
+            first = coordinator.safe_data["unit_1"]
+            assert not first.read_health_for("rf_last_seen").last_error_timed_out
+            assert first.read_health_for("rf_signal").last_error_timed_out
+            assert coordinator.room_runtime("unit_1").read_failures == 2
+            # Bridge-local RF answers neither count as a unit answer nor end the streak.
+            assert client.seconds_since_successful_read(_ROOM_1.slave) is None
+            assert coordinator.room_available("unit_1")
+            assert coordinator.room_available("unit_2")
+            assert coordinator.backoff_seconds is None
 
-        for register in refused_registers:
-            unit.fail_read(register, None)
-        unit.fail_read(REGISTER_RF_SIGNAL_STRENGTH, None)
-        for key in client._component_backoff.until:
-            client._component_backoff.until[key] = time.monotonic() - 1
-        # The transport keeps its own clock; end the unit's recovery pause too.
-        client._policy._unanswered_reads[_ROOM_1.slave] = time.monotonic() - 1
-        await _poll_rf()
-        recovered = coordinator.safe_data["unit_1"]
-        for group in ("rf_last_seen", "rf_signal", "device_fault", "value_error"):
-            health = recovered.read_health_for(group)
-            assert health.consecutive_failures == 0, group
-            assert health.last_error is None, group
-            assert health.last_successful_read is not None, group
-        assert recovered.rf_signal_strength == 42
-        # Bridge-local RF answers still neither count as a unit answer nor end the streak.
-        assert coordinator.room_runtime("unit_1").read_failures == 2
-        assert client.seconds_since_successful_read(_ROOM_1.slave) is None
-        assert coordinator.room_available("unit_1")
-        assert coordinator.room_available("unit_2")
-        assert coordinator.backoff_seconds is None
-        client.shutdown()
+            first_reads = [event.address for event in unit.read_events]
+            await _poll_rf()
+            second = coordinator.safe_data["unit_1"]
+            assert second.read_health_for("rf_last_seen") == first.read_health_for("rf_last_seen")
+            assert second.read_health_for("device_fault") == first.read_health_for("device_fault")
+            assert second.read_health_for("value_error") == first.read_health_for("value_error")
+            assert second.read_health_for("rf_signal").consecutive_failures == 1
+            assert unit.read_events[len(first_reads) :] == []
+            assert coordinator.room_runtime("unit_1").read_failures == 2
+            assert coordinator.room_available("unit_1")
+            assert transport_failure_count(coordinator) == 0
+
+            for _ in range(2):
+                await _poll_rf()
+            assert coordinator.room_available("unit_1")
+            assert coordinator.room_available("unit_2")
+            assert coordinator.backoff_seconds is None
+
+            for register in refused_registers:
+                unit.fail_read(register, None)
+            unit.fail_read(REGISTER_RF_SIGNAL_STRENGTH, None)
+            for key in client._component_backoff.until:
+                client._component_backoff.until[key] = time.monotonic() - 1
+            # The transport keeps its own clock; end the unit's recovery pause too.
+            client._policy._unanswered_reads[_ROOM_1.slave] = time.monotonic() - 1
+            await _poll_rf()
+            recovered = coordinator.safe_data["unit_1"]
+            for group in ("rf_last_seen", "rf_signal", "device_fault", "value_error"):
+                health = recovered.read_health_for(group)
+                assert health.consecutive_failures == 0, group
+                assert health.last_error is None, group
+                assert health.last_successful_read is not None, group
+            assert recovered.rf_signal_strength == 42
+            # Bridge-local RF answers still neither count as a unit answer nor end the streak.
+            assert coordinator.room_runtime("unit_1").read_failures == 2
+            assert client.seconds_since_successful_read(_ROOM_1.slave) is None
+            assert coordinator.room_available("unit_1")
+            assert coordinator.room_available("unit_2")
+            assert coordinator.backoff_seconds is None
 
     async def test_backed_off_flow_job_preserves_room_failure_streak_until_success(
         self, hass: HomeAssistant
     ) -> None:
-        link = MockModbusConnection()
-        unit = link.for_unit(_ROOM_1.slave)
-        unit.holding.update(
-            {
-                REGISTER_EXTRACT_AIR_FLOW: [30, 30],
-                REGISTER_MODE_STATUS: [3, 60, 0],
-            }
-        )
-        unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, AcknowledgeError())
-        unit.fail_read(REGISTER_MODE_STATUS, AcknowledgeError())
-        client = MeltemModbusClient(link.for_unit, port="/dev/test")
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", version=1, source="user")
-        entry.add_to_hass(hass)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass,
-            config_entry=entry,
-            client=client,
-            rooms=[_ROOM_1],
-            max_requests_per_second=2.0,
-        )
-        coordinator.data = {"unit_1": RoomState(target_level=30)}
-        coordinator.room_runtime("unit_1").read_failures = 2
-        job = _due_job("flow")
+        async with real_client_coordinator(
+            hass, _ROOM_1, max_requests_per_second=2.0, client_max_requests_per_second=2.0
+        ) as (coordinator, client, link, _):
+            unit = link.for_unit(_ROOM_1.slave)
+            unit.holding.update(
+                {
+                    REGISTER_EXTRACT_AIR_FLOW: [30, 30],
+                    REGISTER_MODE_STATUS: [3, 60, 0],
+                }
+            )
+            unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, AcknowledgeError())
+            unit.fail_read(REGISTER_MODE_STATUS, AcknowledgeError())
+            coordinator.data = {"unit_1": RoomState(target_level=30)}
+            coordinator.room_runtime("unit_1").read_failures = 2
+            job = _due_job("flow")
 
-        first = await run_job(coordinator, coordinator.data, job)
-        assert coordinator.room_runtime("unit_1").read_failures == 3
-        assert not coordinator.room_available("unit_1")
-        reads_after_failure = len(unit.read_events)
+            first = await run_job(coordinator, coordinator.data, job)
+            assert coordinator.room_runtime("unit_1").read_failures == 3
+            assert not coordinator.room_available("unit_1")
+            reads_after_failure = len(unit.read_events)
 
-        second = await run_job(coordinator, first, job)
+            second = await run_job(coordinator, first, job)
 
-        assert len(unit.read_events) == reads_after_failure
-        assert coordinator.room_runtime("unit_1").read_failures == 3
-        assert not coordinator.room_available("unit_1")
+            assert len(unit.read_events) == reads_after_failure
+            assert coordinator.room_runtime("unit_1").read_failures == 3
+            assert not coordinator.room_available("unit_1")
 
-        client._component_backoff.until[(_ROOM_1.slave, "airflow")] = time.monotonic() - 1
-        client._mode_backoff.until[(_ROOM_1.slave, "mode_status")] = time.monotonic() - 1
-        unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, None)
-        unit.fail_read(REGISTER_MODE_STATUS, None)
+            client._component_backoff.until[(_ROOM_1.slave, "airflow")] = time.monotonic() - 1
+            client._mode_backoff.until[(_ROOM_1.slave, "mode_status")] = time.monotonic() - 1
+            unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, None)
+            unit.fail_read(REGISTER_MODE_STATUS, None)
 
-        recovered = await run_job(coordinator, second, job)
+            recovered = await run_job(coordinator, second, job)
 
-        assert recovered["unit_1"].read_health_for("flow").last_error is None
-        assert coordinator.room_runtime("unit_1").read_failures == 0
-        assert coordinator.room_available("unit_1")
-        client.shutdown()
+            assert recovered["unit_1"].read_health_for("flow").last_error is None
+            assert coordinator.room_runtime("unit_1").read_failures == 0
+            assert coordinator.room_available("unit_1")
 
     async def test_fully_skipped_job_does_not_clear_gateway_backoff(
         self, hass: HomeAssistant
     ) -> None:
-        link = MockModbusConnection()
-        unit = link.for_unit(_ROOM_1.slave)
-        unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, AcknowledgeError())
-        unit.fail_read(REGISTER_MODE_STATUS, AcknowledgeError())
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", version=1, source="user")
-        entry.add_to_hass(hass)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass,
-            config_entry=entry,
-            client=client,
-            rooms=[_ROOM_1],
-            max_requests_per_second=1000,
-        )
-        coordinator.data = await run_job(
-            coordinator,
-            {"unit_1": RoomState(target_level=30, supply_air_flow=30)},
-            _due_job("flow"),
-        )
-        reads_before = len(unit.read_events)
-        for _ in range(3):
-            coordinator._on_transport_failure()
-        assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
-        skip_startup(coordinator)
-        for job in coordinator.poll_jobs:
-            job.next_due = 0.0 if job.key == "flow" else float("inf")
-        allow_next_read(coordinator)
+        async with real_client_coordinator(hass, _ROOM_1) as (coordinator, _, link, _):
+            unit = link.for_unit(_ROOM_1.slave)
+            unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, AcknowledgeError())
+            unit.fail_read(REGISTER_MODE_STATUS, AcknowledgeError())
+            coordinator.data = await run_job(
+                coordinator,
+                {"unit_1": RoomState(target_level=30, supply_air_flow=30)},
+                _due_job("flow"),
+            )
+            reads_before = len(unit.read_events)
+            for _ in range(3):
+                record_transport_failure(coordinator)
+            assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
+            skip_startup(coordinator)
+            for job in coordinator.poll_jobs:
+                job.next_due = 0.0 if job.key == "flow" else float("inf")
+            allow_next_read(coordinator)
 
-        coordinator.data = await run_tick(coordinator)
+            coordinator.data = await run_tick(coordinator)
 
-        assert len(unit.read_events) == reads_before
-        assert coordinator._consecutive_transport_failures == 3
-        assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
-        client.shutdown()
+            assert len(unit.read_events) == reads_before
+            assert transport_failure_count(coordinator) == 3
+            assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
 
     @pytest.mark.parametrize("secondary_timeout", [False, True], ids=("answered", "timeout"))
     async def test_secondary_read_tracks_link_without_clearing_flow_failure(
         self, hass: HomeAssistant, secondary_timeout: bool
     ) -> None:
-        link = MockModbusConnection()
-        unit = link.for_unit(_ROOM_1.slave)
-        unit.holding[REGISTER_MODE_STATUS] = [3, 60, 0]
-        unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, AcknowledgeError())
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", version=1, source="user")
-        entry.add_to_hass(hass)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass,
-            config_entry=entry,
-            client=client,
-            rooms=[_ROOM_1],
-            max_requests_per_second=1000,
-        )
-        coordinator.data = await run_job(
-            coordinator, {"unit_1": RoomState(supply_air_flow=30)}, _due_job("flow")
-        )
-        assert coordinator.room_runtime("unit_1").read_failures == 1
-        if secondary_timeout:
-            unit.fail_read(REGISTER_MODE_STATUS, ModbusTimeoutError("silent"))
-        reads_before = len(unit.read_events)
-        for _ in range(2 if secondary_timeout else 3):
-            coordinator._on_transport_failure()
-        skip_startup(coordinator)
-        for job in coordinator.poll_jobs:
-            job.next_due = 0.0 if job.key == "flow" else float("inf")
-        allow_next_read(coordinator)
+        async with real_client_coordinator(hass, _ROOM_1) as (coordinator, _, link, _):
+            unit = link.for_unit(_ROOM_1.slave)
+            unit.holding[REGISTER_MODE_STATUS] = [3, 60, 0]
+            unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, AcknowledgeError())
+            coordinator.data = await run_job(
+                coordinator, {"unit_1": RoomState(supply_air_flow=30)}, _due_job("flow")
+            )
+            assert coordinator.room_runtime("unit_1").read_failures == 1
+            if secondary_timeout:
+                unit.fail_read(REGISTER_MODE_STATUS, ModbusTimeoutError("silent"))
+            reads_before = len(unit.read_events)
+            for _ in range(2 if secondary_timeout else 3):
+                record_transport_failure(coordinator)
+            skip_startup(coordinator)
+            for job in coordinator.poll_jobs:
+                job.next_due = 0.0 if job.key == "flow" else float("inf")
+            allow_next_read(coordinator)
 
-        coordinator.data = await run_tick(coordinator)
+            coordinator.data = await run_tick(coordinator)
 
-        assert [
-            event.address
-            for event in unit.read_events[reads_before:]
-            if event.register_type == "holding"
-        ] == [REGISTER_MODE_STATUS]
-        assert coordinator.room_runtime("unit_1").read_failures == 1
-        assert coordinator._consecutive_transport_failures == (3 if secondary_timeout else 0)
-        assert coordinator.backoff_seconds == (
-            TRANSPORT_BACKOFF_START_SECONDS if secondary_timeout else None
-        )
-        client.shutdown()
+            assert [
+                event.address
+                for event in unit.read_events[reads_before:]
+                if event.register_type == "holding"
+            ] == [REGISTER_MODE_STATUS]
+            assert coordinator.room_runtime("unit_1").read_failures == 1
+            assert transport_failure_count(coordinator) == (3 if secondary_timeout else 0)
+            assert coordinator.backoff_seconds == (
+                TRANSPORT_BACKOFF_START_SECONDS if secondary_timeout else None
+            )
 
     async def test_backed_off_component_does_not_add_failed_group_counts(
         self, hass: HomeAssistant
     ) -> None:
-        link = MockModbusConnection()
-        unit = link.for_unit(_ROOM_1.slave)
-        unit.holding[41020] = [30, 30]
-        unit.fail_read(41020, AcknowledgeError())
-        client = MeltemModbusClient(link.for_unit, port="/dev/test")
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", version=1, source="user")
-        entry.add_to_hass(hass)
-        cumulative = CumulativeDiagnostics(MagicMock(), None)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass,
-            config_entry=entry,
-            client=client,
-            rooms=[_ROOM_1],
-            max_requests_per_second=2.0,
-            cumulative_diagnostics=cumulative,
-        )
+        cumulative = CumulativeDiagnostics(MagicMock(async_save=AsyncMock()), None)
+        async with real_client_coordinator(
+            hass, _ROOM_1, max_requests_per_second=2.0, cumulative_diagnostics=cumulative
+        ) as (coordinator, _, link, _):
+            unit = link.for_unit(_ROOM_1.slave)
+            unit.holding[41020] = [30, 30]
+            unit.fail_read(41020, AcknowledgeError())
 
-        first = await run_job(coordinator, {}, _due_job("flow"))
-        first_health = first["unit_1"].read_health_for("flow")
-        assert cumulative.failed_read_groups == 1
-        failures_after_attempt = cumulative.request_failures
+            first = await run_job(coordinator, {}, _due_job("flow"))
+            first_health = first["unit_1"].read_health_for("flow")
+            assert cumulative.failed_read_groups == 1
+            failures_after_attempt = cumulative.request_failures
 
-        second = await run_job(coordinator, first, _due_job("flow"))
+            second = await run_job(coordinator, first, _due_job("flow"))
 
-        assert cumulative.failed_read_groups == 1
-        assert cumulative.request_failures == failures_after_attempt
-        assert second["unit_1"].read_health_for("flow") == first_health
-        client.shutdown()
+            assert cumulative.failed_read_groups == 1
+            assert cumulative.request_failures == failures_after_attempt
+            assert second["unit_1"].read_health_for("flow") == first_health
 
     async def test_airflow_timeouts_do_not_recount_a_backed_off_mode(
         self, hass: HomeAssistant
     ) -> None:
-        link = MockModbusConnection()
-        unit = link.for_unit(_ROOM_1.slave)
-        unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [30, 30]
-        unit.holding[REGISTER_MODE_STATUS] = [3, 60, 0]
-        unit.fail_read(REGISTER_MODE_STATUS, AcknowledgeError())
-        client = MeltemModbusClient(link.for_unit, port="/dev/test", max_requests_per_second=1000)
-        entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
-        entry.add_to_hass(hass)
-        cumulative = CumulativeDiagnostics(MagicMock(), None)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass,
-            config_entry=entry,
-            client=client,
-            rooms=[_ROOM_1],
-            max_requests_per_second=1000,
-            cumulative_diagnostics=cumulative,
-        )
-        try:
+        cumulative = CumulativeDiagnostics(MagicMock(async_save=AsyncMock()), None)
+        async with real_client_coordinator(hass, _ROOM_1, cumulative_diagnostics=cumulative) as (
+            coordinator,
+            _,
+            link,
+            _,
+        ):
+            unit = link.for_unit(_ROOM_1.slave)
+            unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [30, 30]
+            unit.holding[REGISTER_MODE_STATUS] = [3, 60, 0]
+            unit.fail_read(REGISTER_MODE_STATUS, AcknowledgeError())
             state = await run_job(coordinator, {}, _due_job("flow"))
             original = cumulative.diagnostics()["read_failures"]
             assert original == {"unit_1": {"flow_control": 1, "intensive": 1}}
@@ -726,8 +631,6 @@ class TestReadOneJob:
             assert cumulative.diagnostics()["read_failures"] == {
                 "unit_1": {"flow": 1, "flow_control": 1, "intensive": 1}
             }
-        finally:
-            client.shutdown()
 
     async def test_successful_read_merges_state(
         self,
@@ -761,7 +664,7 @@ class TestReadOneJob:
 
         assert client.target_read_calls == ["unit_1"]
         assert result["unit_1"].balanced_target_readback == 65
-        coordinator._confirm_pending_writes(result)
+        confirm_pending_writes(coordinator, result)
         assert (
             coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
             == "confirmed"
@@ -783,7 +686,7 @@ class TestReadOneJob:
         )
 
         first_result = await run_job(coordinator, {}, _due_job("flow"))
-        coordinator._confirm_pending_writes(first_result)
+        confirm_pending_writes(coordinator, first_result)
 
         confirmation = coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"]
         assert confirmation.status == "mismatch"
@@ -798,7 +701,7 @@ class TestReadOneJob:
         client.next_balanced_target_readback = 63
 
         second_result = await run_job(coordinator, first_result, _due_job("flow"))
-        coordinator._confirm_pending_writes(second_result)
+        confirm_pending_writes(coordinator, second_result)
 
         confirmation = coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"]
         assert client.target_read_calls == ["unit_1"]
@@ -864,7 +767,7 @@ class TestReadOneJob:
         coordinator.write_confirmations.record_pending("unit_1", "airflow_levels", (65, 65))
 
         result = await run_job(coordinator, {}, _due_job("flow"))
-        coordinator._confirm_pending_writes(result)
+        confirm_pending_writes(coordinator, result)
 
         assert client.target_read_calls == ["unit_1"]
         assert result["unit_1"].balanced_target_readback is None
@@ -927,7 +830,7 @@ class TestReadOneJob:
         coordinator.write_confirmations.record_pending("unit_1", "airflow_levels", (65, 65))
 
         result = await run_job(coordinator, {}, _due_job("flow"))
-        coordinator._confirm_pending_writes(result)
+        confirm_pending_writes(coordinator, result)
 
         assert client.target_read_calls == ["unit_1"]
         assert result["unit_1"].balanced_target_readback is None
@@ -943,7 +846,7 @@ class TestReadOneJob:
         client.next_read_state = replace(_fresh_manual_state(), intensive_active=True)
 
         during = await run_job(coordinator, {}, _due_job("flow"))
-        coordinator._confirm_pending_writes(during)
+        confirm_pending_writes(coordinator, during)
 
         assert client.target_read_calls == []
         assert (
@@ -954,7 +857,7 @@ class TestReadOneJob:
         client.next_read_state = _fresh_manual_state()
         client.next_balanced_target_readback = 65
         after = await run_job(coordinator, during, _due_job("flow"))
-        coordinator._confirm_pending_writes(after)
+        confirm_pending_writes(coordinator, after)
 
         assert client.target_read_calls == ["unit_1"]
         assert (
@@ -1107,19 +1010,19 @@ class TestReadOneJob:
     async def test_bridge_only_status_answer_keeps_silent_unit_unavailable(
         self, hass: HomeAssistant
     ) -> None:
-        link = MockModbusConnection()
-        unit = link.for_unit(2)
-        unit.holding[REGISTER_RF_COMM_STATUS] = 1
-        orig_read = unit.read_holding_registers
+        async with real_client_coordinator(
+            hass, _ROOM_1, max_requests_per_second=2.0, port="/dev/ttyACM0"
+        ) as (coordinator, client, link, _):
+            unit = link.for_unit(2)
+            unit.holding[REGISTER_RF_COMM_STATUS] = 1
+            orig_read = unit.read_holding_registers
 
-        async def _fail_unit_registers(address: int, count: int) -> list[int]:
-            if address != REGISTER_RF_COMM_STATUS:
-                raise AcknowledgeError()
-            return await orig_read(address, count)
+            async def _fail_unit_registers(address: int, count: int) -> list[int]:
+                if address != REGISTER_RF_COMM_STATUS:
+                    raise AcknowledgeError()
+                return await orig_read(address, count)
 
-        unit.read_holding_registers = _fail_unit_registers  # type: ignore[method-assign]
-        client = MeltemModbusClient(link.for_unit, port="/dev/ttyACM0")
-        try:
+            unit.read_holding_registers = _fail_unit_registers  # type: ignore[method-assign]
             state, outcome = await client.read_room(
                 _ROOM_1, RoomState(), RefreshPlan.only(refresh_status=True)
             )
@@ -1128,12 +1031,8 @@ class TestReadOneJob:
             assert not state.has_data
             assert not outcome.unit_success_groups
 
-            coordinator, _ = _build(hass)
             coordinator.data = {"unit_1": state}
             assert coordinator.room_available("unit_1") is False
-            await coordinator.async_shutdown()
-        finally:
-            client.shutdown()
 
     def test_failed_but_never_read_group_is_not_reported_as_healthy(
         self,
@@ -1166,8 +1065,6 @@ class TestReadOneJob:
     async def test_refused_fan_hours_while_hours_is_skipped_does_not_increment_room_failures(
         self, hass: HomeAssistant
     ) -> None:
-        from custom_components.meltem_ventilation.models import ReadJobOutcome, RoomRead
-
         coordinator, client = _build(hass)
         state = RoomState(target_level=30)
         coordinator.data = {"unit_1": state}
@@ -1182,6 +1079,3 @@ class TestReadOneJob:
 
         assert coordinator.room_runtime("unit_1").read_failures == 0
         await coordinator.async_shutdown()
-
-
-_FIXTURES = (_skip_settle_delays, clock_fixture)

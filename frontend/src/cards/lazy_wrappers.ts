@@ -8,9 +8,9 @@
  */
 
 import { defineElementOnce, registerCustomCard } from "../registry.ts";
-import { isGermanLang } from "../shared/format.ts";
-import type { CustomCardRegistration, HomeAssistant } from "../types.ts";
-import { CARD_METAS } from "./meta.ts";
+import { detectLang, isGermanLang } from "../shared/format.ts";
+import type { HomeAssistant } from "../types.ts";
+import { CARD_METAS, type CardMeta, resolveCardSize, resolveGridOptions } from "./meta.ts";
 
 export interface LovelaceCardElement extends HTMLElement {
   hass?: HomeAssistant;
@@ -19,13 +19,7 @@ export interface LovelaceCardElement extends HTMLElement {
   getGridOptions?(): Record<string, unknown>;
 }
 
-export interface LazyCardSpec {
-  tagName: string;
-  card: CustomCardRegistration;
-  stubConfig: () => Record<string, unknown>;
-  configForm?: () => Record<string, unknown>;
-  cardSize: number;
-  gridOptions: Record<string, unknown>;
+export interface LazyCardSpec extends CardMeta {
   load: () => Promise<CustomElementConstructor>;
 }
 
@@ -98,27 +92,14 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
       if (this._inner?.getCardSize) {
         return this._inner.getCardSize();
       }
-      if (spec.tagName === "meltem-room-card") {
-        if (this._config?.layout === "tile") return 2;
-        if (this._config?.layout === "compact") return 3;
-      }
-      if (
-        spec.tagName === "meltem-unit-settings-card" &&
-        this._config?.default_expand_curves === true
-      ) {
-        return 6;
-      }
-      return spec.cardSize;
+      return resolveCardSize(spec, this._config);
     }
 
     getGridOptions(): Record<string, unknown> {
       if (this._inner?.getGridOptions) {
         return this._inner.getGridOptions();
       }
-      if (spec.tagName === "meltem-room-card" && this._config?.layout === "tile") {
-        return { columns: 6, min_columns: 6, rows: "auto" };
-      }
-      return { ...spec.gridOptions };
+      return resolveGridOptions(spec, this._config);
     }
 
     connectedCallback(): void {
@@ -155,11 +136,12 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
       } catch (err) {
         if (gen !== this._mountGen || !this.isConnected) return;
         this._retryAfterMs = Date.now() + _LAZY_RETRY_COOLDOWN_MS;
-        const lang =
-          (typeof this._config?.language === "string" ? this._config.language : undefined) ||
-          this._hass?.locale?.language ||
-          this._hass?.language ||
-          (typeof document !== "undefined" ? document.documentElement?.lang : undefined);
+        const lang = detectLang(
+          this._hass,
+          typeof this._config?.language === "string" ? this._config.language : undefined,
+          undefined,
+          { includeBrowser: true },
+        );
         const de = isGermanLang(lang);
         const msg = err instanceof Error ? err.message : String(err);
         const cardWrap = document.createElement("ha-card");

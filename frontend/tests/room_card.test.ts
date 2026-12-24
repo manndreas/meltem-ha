@@ -32,119 +32,13 @@ import {
   sensorOptionIcon,
   sensorOptionLabel,
 } from "../src/cards/room/room-logic.ts";
-import { COMMON_UI_I18N, ROOM_CARD_I18N } from "../src/generated/card_i18n.ts";
-import type { RoomOverviewPayload } from "../src/generated/ws_types.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
+import { ROOM_CARD_I18N } from "../src/generated/i18n/room.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import { dismissFallbackToast } from "../src/toast.ts";
-import type { HomeAssistant } from "../src/types.ts";
+import { makeRoomPayload } from "./helpers/fixtures.ts";
+import { captureEvents, makeMockHass, makeSubHass, settle } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-room-card", MeltemRoomCard);
-
-function makeRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): RoomOverviewPayload {
-  return {
-    found: true,
-    language: "en",
-    server_now_utc: "2026-12-22T20:00:00Z",
-    entry_id: "entry_1",
-    unit_key: "slave_2",
-    device_id: "dev_living",
-    slave: 2,
-    name: "Living Room",
-    profile: "ii_fc",
-    profile_label: "M-WRG-II (-FC)",
-    max_airflow: 100,
-    navigation_path: "room-slave-2",
-    available: true,
-    supply_level: 40,
-    extract_level: 40,
-    supply_measured: 40,
-    extract_measured: 40,
-    level_source: "target",
-    airflow_linked: true,
-    operation_mode: "manual",
-    preset_mode: "medium",
-    intensive_active: false,
-    frost_protection_active: false,
-    data_health_stale: false,
-    write_status: null,
-    write_status_detail: null,
-    write_status_at: null,
-    sensor_control_options: ["humidity_control", "co2_control", "automatic"],
-    preset_options: ["low", "medium", "high"],
-    supports_intensive: true,
-    supports_humidity: true,
-    supports_co2: true,
-    supports_voc: false,
-    supports_hrv: true,
-    extract_air_temperature: 21.5,
-    supply_air_temperature: 19.8,
-    outdoor_air_temperature: 6.2,
-    exhaust_temperature: 8.4,
-    humidity_extract_air: 52,
-    humidity_supply_air: 38,
-    absolute_humidity_extract_air: 9.8,
-    absolute_humidity_supply_air: 6.4,
-    dehumidification_possible: true,
-    co2_extract_air: 720,
-    voc_supply_air: null,
-    voc_extract_air: null,
-    heat_recovery_efficiency: 86.2,
-    heat_recovery_status: "ok",
-    heat_recovery_power_w: null,
-    heat_recovery_energy_kwh: null,
-    heat_loss_power_w: null,
-    heat_loss_energy_kwh: null,
-    days_until_filter_change: 95,
-    filter_change_due: false,
-    entities: {
-      supply_level: "fan.living_supply",
-      extract_level: "fan.living_extract",
-      link_airflow: "switch.living_link",
-      intensive: "switch.living_intensive",
-      preset_mode: "select.living_preset",
-      operation_mode: "select.living_mode",
-      extract_air_temperature: "sensor.living_room_temp",
-      supply_air_temperature: "sensor.living_supply_temp",
-      outdoor_air_temperature: "sensor.living_outdoor_temp",
-      humidity_extract_air: "sensor.living_rh",
-      dehumidification_possible: "binary_sensor.living_dehum",
-      co2_extract_air: "sensor.living_co2",
-      heat_recovery_efficiency: "sensor.living_hrv",
-      days_until_filter_change: "sensor.living_filter_days",
-    },
-    alerts: [],
-    ...overrides,
-  };
-}
-
-function makeSubHass(
-  payload: RoomOverviewPayload,
-  callService = vi.fn(async () => {}),
-): {
-  hass: HomeAssistant;
-  push: (next: RoomOverviewPayload) => void;
-  callService: typeof callService;
-} {
-  let pushCb: ((p: unknown) => void) | null = null;
-  const hass: HomeAssistant = {
-    language: payload.language,
-    states: {},
-    connection: {
-      subscribeMessage: vi.fn(async (cb) => {
-        pushCb = cb as (p: unknown) => void;
-        pushCb(payload);
-        return () => {};
-      }),
-    },
-    callWS: vi.fn(async () => payload) as unknown as HomeAssistant["callWS"],
-    callService: callService as unknown as HomeAssistant["callService"],
-  };
-  return {
-    hass,
-    push: (next) => pushCb?.(next),
-    callService,
-  };
-}
 
 describe("room-logic pure helpers", () => {
   const enRoom = ROOM_CARD_I18N.en;
@@ -483,20 +377,20 @@ describe("room-logic pure helpers", () => {
     expect(filterChipTone(20, false)).toBe("warn");
     expect(filterChipTone(0, true)).toBe("error");
 
-    expect(hrvStatusTooltip("fans_stopped", enRoom)).toContain("stopped");
-    expect(hrvStatusTooltip("temperature_spread_too_small", enRoom)).toContain("2 °C");
-    expect(hrvStatusTooltip("missing_readings", enRoom)).toContain("Waiting");
-    expect(hrvStatusTooltip("ok", enRoom)).toBeNull();
+    expect(hrvStatusTooltip("fans_stopped", enRoom, enCommon)).toContain("stopped");
+    expect(hrvStatusTooltip("temperature_spread_too_small", enRoom, enCommon)).toContain("2 °C");
+    expect(hrvStatusTooltip("missing_readings", enRoom, enCommon)).toContain("Waiting");
+    expect(hrvStatusTooltip("ok", enRoom, enCommon)).toBeNull();
 
-    expect(sensorOptionLabel("humidity_control", enRoom)).toBe("Humidity");
-    expect(sensorOptionLabel("co2_control", enRoom)).toBe("CO₂");
-    expect(sensorOptionLabel("automatic", enRoom)).toBe("Auto");
-    expect(sensorOptionLabel("other", enRoom)).toBe("other");
+    expect(sensorOptionLabel("humidity_control", enCommon)).toBe("Humidity");
+    expect(sensorOptionLabel("co2_control", enCommon)).toBe("CO₂");
+    expect(sensorOptionLabel("automatic", enCommon)).toBe("Auto");
+    expect(sensorOptionLabel("other", enCommon)).toBe("other");
 
-    expect(presetOptionLabel("low", enRoom)).toBe("Low");
-    expect(presetOptionLabel("medium", enRoom)).toBe("Medium");
-    expect(presetOptionLabel("high", enRoom)).toBe("High");
-    expect(presetOptionLabel("other", enRoom)).toBe("other");
+    expect(presetOptionLabel("low", enCommon)).toBe("Low");
+    expect(presetOptionLabel("medium", enCommon)).toBe("Medium");
+    expect(presetOptionLabel("high", enCommon)).toBe("High");
+    expect(presetOptionLabel("other", enCommon)).toBe("other");
 
     expect(
       formatDehumidifyTooltip(makeRoomPayload(), "de", ROOM_CARD_I18N.de.dehumidify_tooltip),
@@ -522,12 +416,13 @@ describe("room-logic pure helpers", () => {
     expect(resolveRoomLayout({ layout: "tile" })).toBe("tile");
 
     // No alerts / healthy filter -> null tile alert.
-    expect(computeTileAlert(makeRoomPayload(), enRoom, null)).toBeNull();
+    expect(computeTileAlert(makeRoomPayload(), enRoom, enCommon, null)).toBeNull();
 
     // Soon-due filter without backend unit_filter alert surfaces warn filter badge.
     const soonFilter = computeTileAlert(
       makeRoomPayload({ days_until_filter_change: 18, filter_change_due: false }),
       enRoom,
+      enCommon,
       null,
     );
     expect(soonFilter).toMatchObject({
@@ -576,6 +471,7 @@ describe("room-logic pure helpers", () => {
         ],
       }),
       enRoom,
+      enCommon,
       computeWriteBadge("failed", "timeout", false, enCommon),
     );
     expect(multiAlert).toMatchObject({
@@ -613,6 +509,7 @@ describe("room-logic pure helpers", () => {
         ],
       }),
       enRoom,
+      enCommon,
       computeWriteBadge("mismatch", null, false, enCommon),
     );
     expect(errAlert).toMatchObject({
@@ -630,6 +527,7 @@ describe("room-logic pure helpers", () => {
         entities: { filter_change_due: "binary_sensor.living_filter" },
       }),
       enRoom,
+      enCommon,
       null,
     );
     expect(dueNoAlert).toMatchObject({
@@ -639,13 +537,13 @@ describe("room-logic pure helpers", () => {
     });
 
     // Tile KPI selection: max 3 core KPIs, honors kpiMode, CO₂ preferred over VOC, German formatting.
-    expect(buildTileKpis(makeRoomPayload(), enRoom, "none", "en")).toEqual([]);
+    expect(buildTileKpis(makeRoomPayload(), enCommon, "none", "en")).toEqual([]);
     const fourSensorPayload = makeRoomPayload({
       supports_voc: true,
       voc_supply_air: 260,
       co2_extract_air: 920,
     });
-    const capped = buildTileKpis(fourSensorPayload, enRoom, "all", "de");
+    const capped = buildTileKpis(fourSensorPayload, enCommon, "all", "de");
     expect(capped.map((k) => k.key)).toEqual(["room_temp", "humidity", "co2"]);
     expect(capped[0].value).toBe("21,5\u00a0°C");
     expect(capped[1].value).toBe("52\u00a0%");
@@ -661,7 +559,7 @@ describe("room-logic pure helpers", () => {
         voc_extract_air: 310,
         entities: { ...makeRoomPayload().entities, voc_extract_air: "sensor.living_voc_ex" },
       }),
-      enRoom,
+      enCommon,
       "overview",
       "en",
     );
@@ -672,36 +570,35 @@ describe("room-logic pure helpers", () => {
     });
 
     // air_quality mode omits temperature and humidity.
-    const aqOnly = buildTileKpis(fourSensorPayload, enRoom, "air_quality", "en");
+    const aqOnly = buildTileKpis(fourSensorPayload, enCommon, "air_quality", "en");
     expect(aqOnly.map((k) => k.key)).toEqual(["co2", "voc"]);
   });
 });
 
 describe("<meltem-room-card> component interactions", () => {
   afterEach(() => {
-    document.body.innerHTML = "";
     localStorage.clear();
-    dismissFallbackToast();
   });
 
   it("renders skeleton, error retry, and empty state cleanly", async () => {
     const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    expect(MeltemRoomCard.getStubConfig().type).toBe("custom:meltem-room-card");
-    expect(MeltemRoomCard.getConfigForm()).toHaveProperty("schema");
     card.setConfig({ unit: "slave_2", layout: "compact" });
     expect(card.getCardSize()).toBe(3);
     expect(card.getGridOptions()).toMatchObject({ columns: "full" });
     document.body.appendChild(card);
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector("ha-card")?.getAttribute("aria-busy")).toBe("true");
+    expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state")).toBe(
+      true,
+    );
+    expect(card.shadowRoot?.querySelector("ha-card")?.hasAttribute("aria-busy")).toBe(false);
+    expect(card.shadowRoot?.querySelector(".mv-skeleton")?.getAttribute("aria-busy")).toBe("true");
 
     // WS error renders retry box
-    const failHass: HomeAssistant = {
-      callWS: vi.fn(async () => {
+    card.hass = makeMockHass({
+      callWS: async () => {
         throw new Error("gateway down");
-      }) as unknown as HomeAssistant["callWS"],
-    };
-    card.hass = failHass;
+      },
+    });
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
         "gateway down",
@@ -709,31 +606,21 @@ describe("<meltem-room-card> component interactions", () => {
     });
 
     // Empty found=false state
-    const emptyHass = makeSubHass(makeRoomPayload({ found: false })).hass;
-    card.hass = emptyHass;
+    card.hass = makeSubHass(makeRoomPayload({ found: false })).hass;
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
   });
 
-  it("commits atomic set_airflow once on release, supports split mode, quick modes, intensive, sensor control, and drill-downs", async () => {
+  it("commits atomic set_airflow once on release and supports coupled/split mode switching", async () => {
     const callService = vi.fn(async () => {});
-    const payload = makeRoomPayload({
-      alerts: [
-        {
-          code: "unit_frost",
-          severity: "warning",
-          title: "Living Room: Frost protection active",
-          detail: "One-sided paused",
-          unit_key: "slave_2",
-          entity_id: "binary_sensor.living_frost",
-          navigation_path: "room-slave-2",
-        },
-      ],
-      write_status: "mismatch",
-      write_status_detail: "Expected 40, got 30",
-    });
-    const { hass, push } = makeSubHass(payload, callService);
+    const { hass } = makeSubHass(
+      makeRoomPayload({
+        write_status: "mismatch",
+        write_status_detail: "Expected 40, got 30",
+      }),
+      { callService },
+    );
     const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
     card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
     card.hass = hass;
@@ -750,12 +637,6 @@ describe("<meltem-room-card> component interactions", () => {
     expect(callService).not.toHaveBeenCalled();
     expect(card.shadowRoot?.querySelector(".mv-hero-value")?.textContent?.trim()).toBe("65");
 
-    const settle = async (): Promise<void> => {
-      await Promise.resolve();
-      await Promise.resolve();
-      await card.updateComplete;
-    };
-
     slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 65 } }));
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith(
@@ -765,7 +646,7 @@ describe("<meltem-room-card> component interactions", () => {
         { device_id: "dev_living" },
       );
     });
-    await settle();
+    await settle(card);
 
     // Toggle Coupled -> Split via 2-segment icon toggle syncs link_airflow switch and shows 2 sliders
     const linkSegs = Array.from(
@@ -776,7 +657,7 @@ describe("<meltem-room-card> component interactions", () => {
     expect(linkSegs[1].getAttribute("aria-pressed")).toBe("false");
     // Clicking already-active Coupled segment is a no-op.
     linkSegs[0].click();
-    await settle();
+    await settle(card);
     expect(callService).not.toHaveBeenCalledWith("switch", "turn_on", expect.anything());
     linkSegs[1].click();
     await vi.waitFor(() => {
@@ -784,7 +665,7 @@ describe("<meltem-room-card> component interactions", () => {
         entity_id: "switch.living_link",
       });
     });
-    await settle();
+    await settle(card);
     const splitSliders = card.shadowRoot?.querySelectorAll("mv-airflow-slider");
     expect(splitSliders?.length).toBe(2);
     splitSliders?.[0].dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 55 } }));
@@ -797,7 +678,7 @@ describe("<meltem-room-card> component interactions", () => {
         { device_id: "dev_living" },
       );
     });
-    await settle();
+    await settle(card);
     splitSliders?.[1].dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 25 } }));
     splitSliders?.[1].dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 25 } }));
     await vi.waitFor(() => {
@@ -808,7 +689,32 @@ describe("<meltem-room-card> component interactions", () => {
         { device_id: "dev_living" },
       );
     });
-    await settle();
+    await settle(card);
+  });
+
+  it("supports quick modes, intensive, sensor control, power restore, and drill-down navigation", async () => {
+    const callService = vi.fn(async () => {});
+    const payload = makeRoomPayload({
+      alerts: [
+        {
+          code: "unit_frost",
+          severity: "warning",
+          title: "Living Room: Frost protection active",
+          detail: "One-sided paused",
+          unit_key: "slave_2",
+          entity_id: "binary_sensor.living_frost",
+          navigation_path: "room-slave-2",
+        },
+      ],
+    });
+    const { hass, push } = makeSubHass(payload, { callService });
+    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
+    card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
+    card.hass = hass;
+    document.body.appendChild(card);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Living Room");
+    });
 
     // Quick mode High + Intensive + Sensor control CO₂ (no redundant Off button in quick modes)
     const presetButtons = Array.from(
@@ -822,7 +728,7 @@ describe("<meltem-room-card> component interactions", () => {
         option: "high",
       });
     });
-    await settle();
+    await settle(card);
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Quick mode sent");
 
     (card.shadowRoot?.querySelector(".mv-intensive-btn") as HTMLButtonElement | null)?.click();
@@ -831,7 +737,7 @@ describe("<meltem-room-card> component interactions", () => {
         entity_id: "switch.living_intensive",
       });
     });
-    await settle();
+    await settle(card);
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Intensive start sent");
 
     const sensorButtons = Array.from(
@@ -844,7 +750,7 @@ describe("<meltem-room-card> component interactions", () => {
         option: "co2_control",
       });
     });
-    await settle();
+    await settle(card);
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Operating mode sent");
 
     // Power off & power on restores remembered airflow (aria-label advertises restore value)
@@ -859,7 +765,7 @@ describe("<meltem-room-card> component interactions", () => {
         { device_id: "dev_living" },
       );
     });
-    await settle();
+    await settle(card);
 
     push(makeRoomPayload({ supply_level: 0, extract_level: 0, airflow_linked: false }));
     await card.updateComplete;
@@ -874,13 +780,10 @@ describe("<meltem-room-card> component interactions", () => {
         { device_id: "dev_living" },
       );
     });
-    await settle();
+    await settle(card);
 
     // Clickable KPI chip & alert dispatch hass-more-info; nav button navigates
-    const moreInfos: string[] = [];
-    card.addEventListener("hass-more-info", (ev) => {
-      moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
-    });
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     (card.shadowRoot?.querySelector(".mv-kpi-chip") as HTMLButtonElement | null)?.click();
     push(
       makeRoomPayload({
@@ -900,7 +803,8 @@ describe("<meltem-room-card> component interactions", () => {
     );
     expect(presetsDuringIntensive).toHaveLength(0);
     (card.shadowRoot?.querySelector(".mv-alert-row") as HTMLElement | null)?.click();
-    expect(moreInfos).toContain("binary_sensor.living_frost");
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("binary_sensor.living_frost");
+    moreInfo.stop();
     (card.shadowRoot?.querySelector(".mv-room-title-btn") as HTMLButtonElement | null)?.click();
     (card.shadowRoot?.querySelector(".mv-nav-btn") as HTMLButtonElement | null)?.click();
 
@@ -911,7 +815,7 @@ describe("<meltem-room-card> component interactions", () => {
         entity_id: "switch.living_intensive",
       });
     });
-    await settle();
+    await settle(card);
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Intensive stop sent");
     const sensorBtnsAfter = Array.from(
       card.shadowRoot?.querySelectorAll(".mv-sensor-segmented .mv-seg-btn") ?? [],
@@ -923,9 +827,10 @@ describe("<meltem-room-card> component interactions", () => {
         option: "inactive",
       });
     });
-    await settle();
+    await settle(card);
+  });
 
-    // Non-entity chips, headerless compact layout, plain profile without sensor/preset controls
+  it("supports headerless fan fallback, unavailable plain profile, and service error toast", async () => {
     const plainFanService = vi.fn(async () => {});
     const plainSub = makeSubHass(
       makeRoomPayload({
@@ -943,8 +848,14 @@ describe("<meltem-room-card> component interactions", () => {
           extract_level: "fan.living_extract",
         },
       }),
-      plainFanService,
+      {
+        callService: plainFanService,
+        states: {
+          "fan.living_supply": { state: "on", last_updated: "2026-12-22T20:00:00Z" },
+        },
+      },
     );
+    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
     card.setConfig({
       unit: "slave_3",
       entity: "fan.living_supply",
@@ -952,10 +863,8 @@ describe("<meltem-room-card> component interactions", () => {
       show_header: false,
       language: "de",
     });
-    plainSub.hass.states = {
-      "fan.living_supply": { state: "on", last_updated: "2026-12-22T20:00:00Z" },
-    };
     card.hass = plainSub.hass;
+    document.body.appendChild(card);
     await vi.waitFor(() => {
       expect(card.shadowRoot?.textContent).toContain("Geräteautomatik");
     });
@@ -972,7 +881,7 @@ describe("<meltem-room-card> component interactions", () => {
         percentage: 50,
       });
     });
-    await settle();
+    await settle(card);
 
     // Unavailable plain unit with zero optional controls/KPIs/footer and failing service toast
     plainFanService.mockRejectedValueOnce(new Error("Modbus busy"));
@@ -1037,7 +946,6 @@ describe("<meltem-room-card> component interactions", () => {
     await vi.waitFor(() => {
       expect(document.getElementById("mv-fallback-toast")?.textContent).toContain("Modbus busy");
     });
-    card.remove();
   });
 
   it("renders clickable alerts as buttons and rolls back split override on link toggle failure", async () => {
@@ -1086,7 +994,6 @@ describe("<meltem-room-card> component interactions", () => {
     const callService = vi.fn(async () => {});
     const sub = makeSubHass(
       makeRoomPayload({
-        profile: "s_f",
         sensor_control_options: ["humidity_control"],
         operation_mode: "humidity_control",
         level_source: "measured",
@@ -1099,7 +1006,7 @@ describe("<meltem-room-card> component interactions", () => {
           airflow_balance: "sensor.living_balance",
         },
       }),
-      callService,
+      { callService },
     );
     const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
     card.setConfig({ unit: "slave_3", layout: "compact", show_profile_badge: false });
@@ -1255,7 +1162,7 @@ describe("<meltem-room-card> component interactions", () => {
         extract_measured: null,
         airflow_linked: false,
       }),
-      callService,
+      { callService },
     );
     const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
     card.setConfig({
@@ -1399,7 +1306,7 @@ describe("<meltem-room-card> component interactions", () => {
         extract_measured: 0,
         operation_mode: "off",
       }),
-      remountService,
+      { callService: remountService },
     );
     remountCard.setConfig({ unit: "slave_persist" });
     remountCard.hass = remountSub.hass;
@@ -1477,11 +1384,11 @@ describe("<meltem-room-card> component interactions", () => {
   it("handles confirmed timer cleanly, ignores stale link_airflow confirmation, surfaces mismatch toast & post-load WS errors", async () => {
     vi.useFakeTimers();
     try {
-      const sub: { push?: (p: RoomOverviewPayload) => void } = {};
+      let pushSub!: (p: ReturnType<typeof makeRoomPayload>) => void;
       let mode: "normal" | "mismatch" = "normal";
       const callService = vi.fn(async () => {
         if (mode === "mismatch") {
-          sub.push?.(
+          pushSub(
             makeRoomPayload({
               write_status: "mismatch",
               write_status_detail: "Expected 60, unit reported 40.",
@@ -1491,25 +1398,17 @@ describe("<meltem-room-card> component interactions", () => {
         }
       });
 
+      const { hass, push } = makeSubHass(
+        makeRoomPayload({
+          write_status: "confirmed",
+          write_status_at: "2026-12-22T19:59:00Z",
+        }),
+        { callService },
+      );
+      pushSub = push;
       const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
       card.setConfig({ unit: "slave_2", language: "en" });
-      card.hass = {
-        language: "en",
-        connection: {
-          subscribeMessage: vi.fn(async (cb) => {
-            sub.push = cb as (p: RoomOverviewPayload) => void;
-            sub.push(
-              makeRoomPayload({
-                write_status: "confirmed",
-                write_status_at: "2026-12-22T19:59:00Z",
-              }),
-            );
-            return () => {};
-          }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
-        },
-        callWS: vi.fn(async () => makeRoomPayload()) as unknown as HomeAssistant["callWS"],
-        callService: callService as unknown as HomeAssistant["callService"],
-      };
+      card.hass = hass;
       document.body.appendChild(card);
       await vi.advanceTimersByTimeAsync(10);
       await card.updateComplete;
@@ -1517,7 +1416,7 @@ describe("<meltem-room-card> component interactions", () => {
       // RM-6: Toggling in-memory link_airflow must NOT flash stale "Confirmed" badge!
       card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn")[1]?.click();
       await vi.advanceTimersByTimeAsync(10);
-      sub.push?.(
+      push(
         makeRoomPayload({
           airflow_linked: false,
           write_status: "confirmed",
@@ -1532,7 +1431,7 @@ describe("<meltem-room-card> component interactions", () => {
       const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
       slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 60 } }));
       await vi.advanceTimersByTimeAsync(10);
-      sub.push?.(
+      push(
         makeRoomPayload({
           supply_level: 60,
           extract_level: 60,
@@ -1570,16 +1469,13 @@ describe("<meltem-room-card> component interactions", () => {
     let failPoll = false;
     const fbCard = document.createElement("mv-test-room-card") as MeltemRoomCard;
     fbCard.setConfig({ unit: "slave_2", language: "en" });
-    fbCard.hass = {
-      language: "en",
-      states: {
-        "sensor.living_co2": { state: "720", last_updated: "t1" },
-      },
-      callWS: vi.fn(async () => {
+    fbCard.hass = makeMockHass({
+      states: { "sensor.living_co2": { state: "720", last_updated: "t1" } },
+      callWS: async () => {
         if (failPoll) throw new Error("Telemetry poll failed");
         return makeRoomPayload();
-      }) as unknown as HomeAssistant["callWS"],
-    };
+      },
+    });
     document.body.appendChild(fbCard);
     await vi.waitFor(() => {
       expect(fbCard.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Living Room");
@@ -1587,9 +1483,7 @@ describe("<meltem-room-card> component interactions", () => {
     failPoll = true;
     fbCard.hass = {
       ...fbCard.hass,
-      states: {
-        "sensor.living_co2": { state: "950", last_updated: "t2" },
-      },
+      states: { "sensor.living_co2": { state: "950", last_updated: "t2" } },
     };
     await vi.waitFor(() => {
       expect(fbCard.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
@@ -1597,10 +1491,9 @@ describe("<meltem-room-card> component interactions", () => {
       );
     });
     expect(fbCard.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Living Room");
-    fbCard.remove();
   });
 
-  it("renders native-HA tile layout with cardSize 2, compact slider without ticks, max-3 KPIs, alert indicator, and full controls", async () => {
+  it("renders native-HA tile layout with cardSize 2, compact slider, max-3 KPIs, and alert/power/slider actions", async () => {
     const callService = vi.fn(async () => {});
     const sub = makeSubHass(
       makeRoomPayload({
@@ -1622,7 +1515,7 @@ describe("<meltem-room-card> component interactions", () => {
           },
         ],
       }),
-      callService,
+      { callService },
     );
 
     const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
@@ -1674,19 +1567,16 @@ describe("<meltem-room-card> component interactions", () => {
     expect(kpiItems[0].getAttribute("aria-label")).toBe("Room: 21.8\u00a0°C");
 
     // Clicking KPI and alert dispatches hass-more-info; clicking tile main navigates to navigation_path.
-    const moreInfos: string[] = [];
-    card.addEventListener("hass-more-info", (ev) => {
-      moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
-    });
-    const locSpy = vi.fn();
-    window.addEventListener("location-changed", locSpy);
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+    const nav = captureEvents(window, "location-changed");
     kpiItems[0].click();
-    expect(moreInfos).toContain("sensor.living_room_temp");
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("sensor.living_room_temp");
     alertBtn?.click();
-    expect(moreInfos).toContain("binary_sensor.living_frost");
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("binary_sensor.living_frost");
     card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-tile-main-btn")?.click();
-    expect(locSpy).toHaveBeenCalledOnce();
-    window.removeEventListener("location-changed", locSpy);
+    expect(nav.events).toHaveLength(1);
+    moreInfo.stop();
+    nav.stop();
 
     // Slider preview updates readout without Modbus call; cancel clears; commit sends atomic set_airflow once.
     slider?.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 65 } }));
@@ -1697,12 +1587,6 @@ describe("<meltem-room-card> component interactions", () => {
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-tile-flow")?.textContent).toContain("40");
 
-    const settle = async (): Promise<void> => {
-      await Promise.resolve();
-      await Promise.resolve();
-      await card.updateComplete;
-    };
-
     slider?.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 60 } }));
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith(
@@ -1712,7 +1596,7 @@ describe("<meltem-room-card> component interactions", () => {
         { device_id: "dev_living" },
       );
     });
-    await settle();
+    await settle(card);
 
     // Power button turns room off cleanly and restores remembered airflow when turned back on.
     card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-tile-power")?.click();
@@ -1724,7 +1608,7 @@ describe("<meltem-room-card> component interactions", () => {
         { device_id: "dev_living" },
       );
     });
-    await settle();
+    await settle(card);
 
     sub.push(makeRoomPayload({ supply_level: 0, extract_level: 0, operation_mode: "off" }));
     await card.updateComplete;
@@ -1737,10 +1621,11 @@ describe("<meltem-room-card> component interactions", () => {
         { device_id: "dev_living" },
       );
     });
-    await settle();
+    await settle(card);
+  });
 
-    // Unbalanced split flow shows ↑/↓ readout & Unbalanced pill + measured actual divergence.
-    sub.push(
+  it("handles split flow, write/offline badges, static fallbacks, headerless mode, and YAML sanitization in tile layout", async () => {
+    const sub = makeSubHass(
       makeRoomPayload({
         airflow_linked: false,
         supply_level: 55,
@@ -1751,8 +1636,15 @@ describe("<meltem-room-card> component interactions", () => {
         alerts: [],
       }),
     );
-    await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-tile-flow.is-split")).not.toBeNull();
+    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
+    card.setConfig({ unit: "slave_2", layout: "tile", navigation_path: "room-slave-2" });
+    card.hass = sub.hass;
+    document.body.appendChild(card);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-tile-flow.is-split")).not.toBeNull();
+    });
+
+    // Unbalanced split flow shows ↑/↓ readout & Unbalanced pill + measured actual divergence.
     expect(card.shadowRoot?.querySelector(".mv-tile-flow.is-split")?.textContent).toContain("55");
     expect(card.shadowRoot?.querySelector(".mv-tile-flow.is-split")?.textContent).toContain("30");
     expect(card.shadowRoot?.querySelector(".mv-tile-actual")?.textContent).toContain(
@@ -1777,6 +1669,7 @@ describe("<meltem-room-card> component interactions", () => {
     );
 
     // Without navigation_path, clicking tile header opens more-info on supply entity; static alert & KPI spans work without entities.
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     sub.push(
       makeRoomPayload({
         available: true,
@@ -1799,7 +1692,8 @@ describe("<meltem-room-card> component interactions", () => {
     card.setConfig({ unit: "slave_2", layout: "tile", kpi_mode: "overview" });
     await card.updateComplete;
     card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-tile-main-btn")?.click();
-    expect(moreInfos).toContain("fan.living_supply");
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("fan.living_supply");
+    moreInfo.stop();
     expect(card.shadowRoot?.querySelector("span.mv-tile-alert")).not.toBeNull();
     expect(card.shadowRoot?.querySelector("span.mv-tile-kpi-item")).not.toBeNull();
 
@@ -1818,11 +1712,10 @@ describe("<meltem-room-card> component interactions", () => {
       navigation_path: "room-slave-2",
     });
     await card.updateComplete;
-    const navAlertSpy = vi.fn();
-    window.addEventListener("location-changed", navAlertSpy);
+    const nav = captureEvents(window, "location-changed");
     card.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tile-alert")?.click();
-    expect(navAlertSpy).toHaveBeenCalledOnce();
-    window.removeEventListener("location-changed", navAlertSpy);
+    expect(nav.events).toHaveLength(1);
+    nav.stop();
 
     // Non-string navigation_path and language values in YAML config are sanitized safely.
     card.setConfig({
@@ -1844,8 +1737,6 @@ describe("<meltem-room-card> component interactions", () => {
     });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-tile-main-btn")).not.toBeNull();
-
-    card.remove();
   });
 
   it("M15, Minor #13 & Nit #5: mounts persistent .mv-alert-stack.is-empty on full/compact layouts and uses .mv-sr-only instead of role=text or aria-label on generic spans", async () => {
@@ -1853,28 +1744,19 @@ describe("<meltem-room-card> component interactions", () => {
     card.setConfig({ unit: "slave_2", layout: "compact", show_header: true });
     document.body.appendChild(card);
 
-    let push!: (p: RoomOverviewPayload) => void;
-    const splitPayload = makeRoomPayload({
-      alerts: [],
-      airflow_linked: false,
-      supply_level: 55,
-      extract_level: 30,
-      supply_measured: 55,
-      extract_measured: 30,
-      write_status: null,
-      entities: { supply_level: "fan.living_supply", extract_level: "fan.living_extract" },
-    });
-    card.hass = {
-      language: "en",
-      callWS: vi.fn(async () => splitPayload) as unknown as HomeAssistant["callWS"],
-      connection: {
-        subscribeMessage: vi.fn(async (cb: (p: RoomOverviewPayload) => void) => {
-          push = cb;
-          cb(splitPayload);
-          return () => {};
-        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
-      },
-    };
+    const { hass, push } = makeSubHass(
+      makeRoomPayload({
+        alerts: [],
+        airflow_linked: false,
+        supply_level: 55,
+        extract_level: 30,
+        supply_measured: 55,
+        extract_measured: 30,
+        write_status: null,
+        entities: { supply_level: "fan.living_supply", extract_level: "fan.living_extract" },
+      }),
+    );
+    card.hass = hass;
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-split-readout")).not.toBeNull();

@@ -12,8 +12,8 @@
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
-import { unrefTimer } from "../cards/shared.ts";
 import { defineElementOnce } from "../registry.ts";
+import { unrefTimer } from "../shared/timer.ts";
 import { MV_TOKENS } from "../styles/tokens.ts";
 
 const _KEYBOARD_COMMIT_DELAY_MS = 400;
@@ -305,18 +305,6 @@ export class MeltemAirflowSlider extends LitElement {
 
       :host(:dir(rtl)) .mv-tick.is-end {
         transform: translateX(100%);
-      }
-
-      .mv-sr-only {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-        border: 0;
       }
 
       @media (prefers-reduced-motion: reduce) {

@@ -91,16 +91,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   button.us-live-chip {
-    appearance: none;
-    font-family: inherit;
     min-height: 24px;
-    cursor: pointer;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
-  }
-
-  button.us-live-chip:hover {
-    border-color: var(--primary-color, #03a9f4);
-    background: var(--mv-hover-bg);
   }
 
   .us-live-dot {
@@ -357,14 +348,6 @@ export const UNIT_SETTINGS_STYLES = css`
     color: var(--info-color, #0288d1);
   }
 
-  .us-write-tag.is-warn {
-    color: var(--mv-warn-accent);
-  }
-
-  .us-write-tag.is-error {
-    color: var(--error-color, #e53935);
-  }
-
   .us-write-tip {
     --mv-tip-size: 20px;
     --mv-tip-gap: 0px;
@@ -389,26 +372,14 @@ export const UNIT_SETTINGS_STYLES = css`
     color: var(--error-color, #e53935);
   }
 
-  /* ── Collapsible Curve & 230V Disclosure Rows ───────────────────────────── */
+  /* ── Collapsible Curve & 230V Disclosure Rows (layered onto MV_DISCLOSURE_STYLES) ── */
   .us-disclosure-btn {
-    appearance: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
     gap: 6px 8px;
-    width: 100%;
     padding: 9px 11px;
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
-    color: var(--primary-text-color);
-    font-family: inherit;
-    font-size: var(--mv-font-s);
-    font-weight: 600;
-    cursor: pointer;
-    text-align: start;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
   .us-disclosure-btn.is-dirty {
@@ -423,7 +394,6 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-disclosure-btn:hover {
     border-color: var(--primary-color, #03a9f4);
-    background: var(--mv-hover-bg);
   }
 
   .us-disclosure-btn .mv-chip:not(.is-ok):not(.is-warn):not(.is-info):not(.is-error) {
@@ -431,17 +401,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-disclosure-left {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
     flex: 1 1 140px;
-  }
-
-  .us-disclosure-left > ha-icon {
-    --mdc-icon-size: 18px;
-    color: var(--secondary-text-color);
-    flex-shrink: 0;
   }
 
   .us-disclosure-left > ha-icon.us-curve-icon {
@@ -495,14 +455,6 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-row-issue-icon.is-warn {
     color: var(--mv-warn-accent);
-  }
-
-  .us-disclosure-right {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-    margin-inline-start: auto;
   }
 
   .us-chevron {
@@ -596,9 +548,7 @@ export const UNIT_SETTINGS_STYLES = css`
   @media (prefers-reduced-motion: reduce) {
     .us-field,
     .us-step-btn,
-    .us-disclosure-btn,
-    .us-field-label-btn,
-    button.us-live-chip {
+    .us-field-label-btn {
       transition: none;
     }
   }

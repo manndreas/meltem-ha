@@ -27,12 +27,8 @@ def _switch(
     *,
     optimistic: bool | None = None,
 ) -> MeltemIntensiveSwitch:
-    coordinator = mock_coordinator()
-    coordinator.last_update_success = True
-    coordinator.room_available.return_value = True
-    coordinator.read_group_fresh.return_value = True
+    coordinator = mock_coordinator(data={"unit_1": state or RoomState()})
     coordinator.optimistic_intensive.return_value = optimistic
-    coordinator.safe_data = {"unit_1": state or RoomState()}
     return MeltemIntensiveSwitch(coordinator, _ROOM)
 
 

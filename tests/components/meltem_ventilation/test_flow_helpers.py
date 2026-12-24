@@ -21,11 +21,12 @@ from custom_components.meltem_ventilation.models import (
 
 class TestConfigFlowHelpers:
     def test_detected_profile_defaults_map_capabilities_to_ii_profiles(self) -> None:
-        assert detected_profile_default(2, {2: "plain"}) == "ii_plain"
-        assert detected_profile_default(2, {2: "f"}) == "ii_f"
-        assert detected_profile_default(2, {2: "fc"}) == "ii_fc"
-        assert detected_profile_default(2, {2: "fc_voc"}) == "ii_fc_voc"
-        assert detected_profile_default(2, {}) == "ii_plain"
+        assert detected_profile_default(UnitProbeResult("plain", None)) == "ii_plain"
+        assert detected_profile_default(UnitProbeResult("f", None)) == "ii_f"
+        assert detected_profile_default(UnitProbeResult("fc", None)) == "ii_fc"
+        assert detected_profile_default(UnitProbeResult("fc_voc", None)) == "ii_fc_voc"
+        assert detected_profile_default(None) == "ii_plain"
+        assert detected_profile_default(UnitProbeResult("f", None, product_id=116819)) == "s_f"
 
     def test_profile_field_keys_are_stable_per_modbus_address(self) -> None:
         assert profile_field_key(2) == "slave_2"

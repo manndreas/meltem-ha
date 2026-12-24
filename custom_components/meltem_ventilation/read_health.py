@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
-from typing import NamedTuple, cast
+from collections.abc import Callable, Mapping
+from typing import NamedTuple
 
 from homeassistant.util import dt as dt_util
 
@@ -241,7 +241,7 @@ def data_health_stale(
 def data_health_attributes(
     room: RoomConfig,
     state: RoomState,
-    write_attributes: dict[str, object],
+    write_attributes: Mapping[str, object],
     *,
     redact_error: Callable[[str | None], str | None] | None = None,
 ) -> dict[str, dict[str, object]]:
@@ -262,18 +262,5 @@ def data_health_attributes(
             "last_error": last_error,
             "stale": group_stale(state, group_key),
         }
-    if redact_error is None:
-        attributes["writes"] = write_attributes
-    else:
-        attributes["writes"] = {
-            write_key: (
-                {
-                    **details,
-                    "last_error": redact_error(cast(str | None, details.get("last_error"))),
-                }
-                if isinstance(details, dict)
-                else details
-            )
-            for write_key, details in write_attributes.items()
-        }
+    attributes["writes"] = dict(write_attributes)
     return attributes

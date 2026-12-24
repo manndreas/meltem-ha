@@ -25,10 +25,6 @@ npm ci                             # Frontend TypeScript + Lit toolchain & Vites
 source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
 ```
 
-For an existing environment, first uninstall
-`pytest-homeassistant-custom-component`; the old and new test plugins must not
-be installed together.
-
 The official `pytest-homeassistant` test helpers are pinned to the Home
 Assistant Core `2026.12.3` source tag.
 They do not install the requirements of Home Assistant's Modbus integration, so
@@ -41,8 +37,9 @@ also open a local pseudo-terminal pair; they never access a physical serial port
 Those tests are skipped on Windows.
 
 Run tests, formatting, lint, hygiene, type checks, and frontend checks with
-`make check` (or `make check-full` to also run real-Chromium browser tests), or
-individually:
+`make check` (`make check-ai` for compact output, `make check-changed` for
+affected scopes only, `make check-full` to include real-Chromium browser tests,
+or `make pre-push` for the fast 2–3 s sanity gate), or run targets individually:
 
 ```bash
 pytest -n auto --dist worksteal
@@ -57,8 +54,8 @@ make test-browser
 ```
 
 After changing `frontend/src/`, `frontend/schemas.py`, or `locale/*.json` /
-`strings.json`, regenerate derived artifacts with `make ws-types`,
-`make i18n-sync`, and `make frontend-build`.
+`strings.json`, regenerate all derived artifacts and auto-format with
+`make sync` (runs `ws-types`, `i18n-sync`, `frontend-build`, and `format`).
 
 CI runs the tests as `uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term`,
 which fails below the coverage threshold configured in `pyproject.toml`. CI
