@@ -56,14 +56,17 @@ from custom_components.meltem_ventilation.number import (
 from custom_components.meltem_ventilation.sensor import (
     APP_SETUP_CODE_DESCRIPTION,
     CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
+    GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
     GATEWAY_SENSOR_DESCRIPTIONS,
-    GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
     MODBUS_DEVICE_PATH_DESCRIPTION,
     MODBUS_SLAVE_ID_DESCRIPTION,
     ROOM_DIAGNOSTIC_DESCRIPTIONS,
     SENSOR_DESCRIPTIONS,
 )
-from custom_components.meltem_ventilation.thermal_energy import THERMAL_ENERGY_DESCRIPTIONS
+from custom_components.meltem_ventilation.thermal_energy import (
+    GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
+    THERMAL_ENERGY_DESCRIPTIONS,
+)
 from custom_components.meltem_ventilation.trigger import (
     FilterChangeDueTrigger,
     async_get_triggers,
@@ -704,6 +707,7 @@ class TestTranslations:
             *_keys(THERMAL_ENERGY_DESCRIPTIONS),
             *_keys(GATEWAY_THERMAL_ENERGY_DESCRIPTIONS),
             *_keys(GATEWAY_SENSOR_DESCRIPTIONS),
+            *_keys(GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS),
             *_keys(CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS),
             *_keys(ROOM_DIAGNOSTIC_DESCRIPTIONS),
             MODBUS_DEVICE_PATH_DESCRIPTION.key,
@@ -852,6 +856,7 @@ class TestTranslations:
             *THERMAL_ENERGY_DESCRIPTIONS,
             *GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
             *GATEWAY_SENSOR_DESCRIPTIONS,
+            *GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
             *CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
             *ROOM_DIAGNOSTIC_DESCRIPTIONS,
             MODBUS_DEVICE_PATH_DESCRIPTION,

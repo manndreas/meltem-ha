@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from typing import Any
 
 from homeassistant.const import Platform
 from homeassistant.core import callback
@@ -17,8 +18,6 @@ from homeassistant.helpers.typing import Undefined
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    DATA_HEALTH_ENTITY_KEY,
-    ENTITY_PROFILES,
     GATEWAY_NAME,
     GATEWAY_REQUIRED_ROOM_ENTITY,
     INTEGRATION_NAME,
@@ -32,7 +31,12 @@ from .identifiers import (
     room_entity_unique_id,
     room_identifiers,
 )
-from .models import EMPTY_ROOM_STATE, RoomConfig, RoomState
+from .models import (
+    EMPTY_ROOM_STATE,
+    RoomConfig,
+    RoomState,
+)
+from .models import room_has_entity as room_has_entity
 from .platforms import ENTITY_PLATFORM_BY_KEY, GATEWAY_ENTITY_PLATFORM_BY_KEY
 
 
@@ -60,21 +64,6 @@ def gateway_device_info(entry_id: str, gateway_mac: str | None = None) -> Device
     if gateway_mac is not None:
         info.connections = {(dr.CONNECTION_NETWORK_MAC, gateway_mac)}
     return info
-
-
-def room_has_entity(room: RoomConfig, entity_key: str) -> bool:
-    """Return whether an entity exists for one room.
-
-    This is the only rule for it: the platforms create exactly these entities,
-    and setup removes registry entries of every other one.
-    """
-
-    if entity_key == DATA_HEALTH_ENTITY_KEY:
-        return room.supports_any(("supply_air_flow", "extract_air_flow"))
-    profiles = ENTITY_PROFILES.get(entity_key)
-    if profiles is not None and room.profile not in profiles:
-        return False
-    return room.supports(entity_key)
 
 
 def room_entity_platforms(room: RoomConfig) -> dict[str, Platform]:
@@ -107,8 +96,10 @@ def gateway_entity_platforms(rooms: Iterable[RoomConfig]) -> dict[str, Platform]
     }
 
 
-class MeltemLocalDiagnosticEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
+class MeltemLocalDiagnosticEntity(Entity):
     """Refresh time-dependent diagnostics locally, including during outages."""
+
+    coordinator: MeltemDataUpdateCoordinator
 
     @property
     def available(self) -> bool:
@@ -128,19 +119,22 @@ class MeltemGatewayBaseEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False
 
-    def __init__(self, entry_id: str, key: str) -> None:
-        super().__init__()
+    def __init__(self, entry_id: str, key: str, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
         self._attr_unique_id = gateway_entity_unique_id(entry_id, key)
         self._attr_translation_key = key
         self._attr_device_info = gateway_device_info(entry_id)
 
 
-class MeltemGatewayEntity(MeltemLocalDiagnosticEntity, MeltemGatewayBaseEntity):
+class MeltemGatewayEntity(
+    MeltemLocalDiagnosticEntity,
+    MeltemGatewayBaseEntity,
+    CoordinatorEntity[MeltemDataUpdateCoordinator],
+):
     """Gateway diagnostics that remain visible when communication fails."""
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, entry_id: str, key: str) -> None:
-        MeltemLocalDiagnosticEntity.__init__(self, coordinator)
-        MeltemGatewayBaseEntity.__init__(self, entry_id, key)
+        super().__init__(entry_id, key, coordinator)
 
 
 class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
@@ -153,19 +147,19 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
     _attr_has_entity_name = True
     _requires_fresh_read_group = True
     _requires_room_available = True
+    _extra_read_groups: tuple[str, ...] = ()
 
     def __init__(
         self,
         coordinator: MeltemDataUpdateCoordinator,
         room: RoomConfig,
         object_key: str,
-        translation_key: str | None = None,
     ) -> None:
         super().__init__(coordinator)
         self.room = room
         self._entity_key = object_key
         self._attr_unique_id = room_entity_unique_id(coordinator.entry_id, room.key, object_key)
-        self._attr_translation_key = translation_key or object_key
+        self._attr_translation_key = object_key
         self._hw_version = str(room.product_id) if room.product_id is not None else None
         self._exported_versions: tuple[str | None, str | None] = (None, None)
 
@@ -207,8 +201,13 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
         if not self._requires_fresh_read_group:
             return True
         read_group = self.coordinator.read_group_for_entity(self._entity_key)
-        return read_group is None or self.coordinator.read_group_available(
+        if read_group is not None and not self.coordinator.read_group_available(
             self.room.key, read_group
+        ):
+            return False
+        return all(
+            self.coordinator.read_group_available(self.room.key, group)
+            for group in self._extra_read_groups
         )
 
     @callback
@@ -242,9 +241,5 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
         )
 
 
-class MeltemRoomDiagnosticEntity(MeltemEntity, MeltemLocalDiagnosticEntity):
+class MeltemRoomDiagnosticEntity(MeltemLocalDiagnosticEntity, MeltemEntity):
     """Keep one room's local diagnostics visible when its data goes stale."""
-
-    @property
-    def available(self) -> bool:
-        return True

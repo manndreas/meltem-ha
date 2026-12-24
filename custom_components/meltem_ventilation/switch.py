@@ -15,7 +15,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
-from .models import MeltemIntegrationConfigEntry, MeltemRuntimeData, RoomConfig
+from .models import MeltemIntegrationConfigEntry, RoomConfig
 
 # The coordinator serializes all gateway access itself.
 PARALLEL_UPDATES = 0
@@ -28,8 +28,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Meltem switch entities."""
 
-    runtime_data: MeltemRuntimeData = entry.runtime_data
-    coordinator = runtime_data.coordinator
+    coordinator = entry.runtime_data.coordinator
 
     def entities_of(room: RoomConfig) -> list[SwitchEntity]:
         entities: list[SwitchEntity] = []
@@ -52,7 +51,7 @@ class MeltemIntensiveSwitch(MeltemEntity, SwitchEntity):
     _requires_fresh_read_group = False
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
-        super().__init__(coordinator, room, "intensive", "intensive")
+        super().__init__(coordinator, room, "intensive")
 
     @property
     def is_on(self) -> bool | None:
@@ -73,11 +72,8 @@ class MeltemIntensiveSwitch(MeltemEntity, SwitchEntity):
 class MeltemLinkAirflowSwitch(MeltemEntity, RestoreEntity, SwitchEntity):
     """Couple supply and extract fan controls so either slider writes balanced airflow."""
 
-    _requires_fresh_read_group = False
-    _requires_room_available = False
-
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
-        super().__init__(coordinator, room, "link_airflow", "link_airflow")
+        super().__init__(coordinator, room, "link_airflow")
 
     @property
     def available(self) -> bool:

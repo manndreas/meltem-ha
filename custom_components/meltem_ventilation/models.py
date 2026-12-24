@@ -11,7 +11,17 @@ from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
-from .const import READ_FAILURE_THRESHOLD
+from .const import (
+    CO2_PROFILES,
+    DATA_HEALTH_ENTITY_KEY,
+    ENTITY_PROFILES,
+    GATEWAY_SILENT_AFTER_SECONDS,
+    HUMIDITY_PROFILES,
+    OPERATION_MODE_AUTOMATIC,
+    OPERATION_MODE_CO2_CONTROL,
+    OPERATION_MODE_HUMIDITY_CONTROL,
+    READ_FAILURE_THRESHOLD,
+)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -72,6 +82,45 @@ class RoomConfig:
         """Return whether this unit has any of these entities."""
 
         return any(self.supports(key) for key in entity_keys)
+
+
+def room_has_entity(room: RoomConfig, entity_key: str) -> bool:
+    """Return whether an entity exists for one room.
+
+    This is the only rule for it: the platforms create exactly these entities,
+    and setup removes registry entries of every other one.
+    """
+
+    if entity_key == DATA_HEALTH_ENTITY_KEY:
+        return room.supports_any(("supply_air_flow", "extract_air_flow"))
+    profiles = ENTITY_PROFILES.get(entity_key)
+    if profiles is not None and room.profile not in profiles:
+        return False
+    return room.supports(entity_key)
+
+
+def sensor_control_options(room: RoomConfig) -> list[str]:
+    """Return the active sensor-control modes supported by one room."""
+
+    if not room_has_entity(room, "operation_mode"):
+        return []
+    options: list[str] = []
+    if room.profile in HUMIDITY_PROFILES:
+        options.append(OPERATION_MODE_HUMIDITY_CONTROL)
+    if room.profile in CO2_PROFILES:
+        options.extend((OPERATION_MODE_CO2_CONTROL, OPERATION_MODE_AUTOMATIC))
+    return options
+
+
+def gateway_connected(
+    transport_diagnostics: Mapping[str, float | int | None],
+) -> bool | None:
+    """Return whether the gateway answered recently based on transport diagnostics."""
+
+    age = transport_diagnostics.get("seconds_since_any_answer")
+    if not isinstance(age, (int, float)):
+        return None
+    return age <= GATEWAY_SILENT_AFTER_SECONDS
 
 
 @dataclass(slots=True, frozen=True)

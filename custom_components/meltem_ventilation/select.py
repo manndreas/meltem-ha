@@ -10,19 +10,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
-    CO2_PROFILES,
     DIRECT_OPERATION_MODES,
-    HUMIDITY_PROFILES,
-    OPERATION_MODE_AUTOMATIC,
-    OPERATION_MODE_CO2_CONTROL,
-    OPERATION_MODE_HUMIDITY_CONTROL,
     OPERATION_MODE_INACTIVE,
     PRESET_MODE_INACTIVE,
     PRESET_MODE_OPTIONS,
 )
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
-from .models import MeltemIntegrationConfigEntry, MeltemRuntimeData, RoomConfig
+from .models import MeltemIntegrationConfigEntry, RoomConfig, sensor_control_options
 
 # The coordinator serializes all gateway access itself.
 PARALLEL_UPDATES = 0
@@ -35,8 +30,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Meltem select entities."""
 
-    runtime_data: MeltemRuntimeData = entry.runtime_data
-    coordinator = runtime_data.coordinator
+    coordinator = entry.runtime_data.coordinator
 
     def entities_of(room: RoomConfig) -> list[SelectEntity]:
         entities: list[SelectEntity] = []
@@ -59,13 +53,8 @@ class MeltemOperationModeSelect(MeltemEntity, SelectEntity):
     _requires_fresh_read_group = False
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
-        super().__init__(coordinator, room, "operation_mode", "operation_mode")
-        options = [OPERATION_MODE_INACTIVE]
-        if room.profile in HUMIDITY_PROFILES:
-            options.append(OPERATION_MODE_HUMIDITY_CONTROL)
-        if room.profile in CO2_PROFILES:
-            options.extend([OPERATION_MODE_CO2_CONTROL, OPERATION_MODE_AUTOMATIC])
-        self._attr_options = options
+        super().__init__(coordinator, room, "operation_mode")
+        self._attr_options = [OPERATION_MODE_INACTIVE, *sensor_control_options(room)]
 
     @property
     def current_option(self) -> str | None:
@@ -90,7 +79,7 @@ class MeltemPresetModeSelect(MeltemEntity, SelectEntity):
     _attr_options = list(PRESET_MODE_OPTIONS)
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
-        super().__init__(coordinator, room, "preset_mode", "preset_mode")
+        super().__init__(coordinator, room, "preset_mode")
 
     @property
     def current_option(self) -> str | None:

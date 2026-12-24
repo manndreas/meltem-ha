@@ -10,9 +10,6 @@ entity shows the value the unit actually stored after step normalization.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
-from dataclasses import dataclass
-from operator import attrgetter
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -37,30 +34,20 @@ from .entity import MeltemEntity, async_add_room_entities, room_has_entity
 from .models import (
     MeltemIntegrationConfigEntry,
     RoomConfig,
-    RoomState,
 )
 
 
-@dataclass(frozen=True, kw_only=True)
-class MeltemControlSettingNumberDescription(NumberEntityDescription):
-    """Describe one writable humidity/CO2 control setting."""
-
-    value_fn: Callable[[RoomState], int | None]
-
-
-def _control_setting(key: str, unit: str = PERCENTAGE) -> MeltemControlSettingNumberDescription:
+def _control_setting(key: str, unit: str = PERCENTAGE) -> NumberEntityDescription:
     """Describe one control setting within the manufacturer's limits."""
 
     minimum, maximum, step = CONTROL_SETTING_LIMITS[key]
-    return MeltemControlSettingNumberDescription(
+    return NumberEntityDescription(
         key=key,
         native_min_value=minimum,
         native_max_value=maximum,
         native_step=step,
         native_unit_of_measurement=unit,
         entity_category=EntityCategory.CONFIG,
-        # Setting keys double as RoomState field names.
-        value_fn=attrgetter(key),
     )
 
 
@@ -85,7 +72,7 @@ def _external_input_setting(
     )
 
 
-CONTROL_SETTING_DESCRIPTIONS: tuple[MeltemControlSettingNumberDescription, ...] = (
+CONTROL_SETTING_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
     _control_setting("humidity_starting_point"),
     _control_setting("humidity_min_level"),
     _control_setting("humidity_max_level"),
@@ -166,13 +153,13 @@ def _number_mode(description: NumberEntityDescription) -> NumberMode:
 class MeltemControlSettingNumber(MeltemEntity, NumberEntity):
     """Writable config number for humidity/CO2 automation thresholds."""
 
-    entity_description: MeltemControlSettingNumberDescription
+    entity_description: NumberEntityDescription
 
     def __init__(
         self,
         coordinator: MeltemDataUpdateCoordinator,
         room: RoomConfig,
-        description: MeltemControlSettingNumberDescription,
+        description: NumberEntityDescription,
     ) -> None:
         super().__init__(coordinator, room, description.key)
         self.entity_description = description
@@ -180,7 +167,7 @@ class MeltemControlSettingNumber(MeltemEntity, NumberEntity):
 
     @property
     def native_value(self) -> float | None:
-        value = self.entity_description.value_fn(self.room_state)
+        value: int | None = getattr(self.room_state, self.entity_description.key)
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:

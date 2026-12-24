@@ -9,7 +9,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from custom_components.meltem_ventilation.const import PRESET_MODE_INACTIVE
-from custom_components.meltem_ventilation.models import RoomConfig, RoomState
+from custom_components.meltem_ventilation.models import (
+    RoomConfig,
+    RoomState,
+    sensor_control_options,
+)
 from custom_components.meltem_ventilation.select import (
     MeltemOperationModeSelect,
     MeltemPresetModeSelect,
@@ -83,6 +87,10 @@ class TestMeltemOperationModeSelect:
         self, profile: str, options: list[str]
     ) -> None:
         assert _operation_mode_select(profile=profile).options == options
+
+    def test_sensor_control_options_empty_when_unsupported(self) -> None:
+        assert sensor_control_options(replace(_ROOM, profile="ii_plain")) == []
+        assert sensor_control_options(replace(_ROOM, supported_entity_keys=frozenset())) == []
 
     @pytest.mark.parametrize(
         ("operation_mode", "current_option"),
