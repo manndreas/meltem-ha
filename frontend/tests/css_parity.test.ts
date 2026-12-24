@@ -18,7 +18,7 @@ const CARDS_DIR = path.join(SRC_ROOT, "cards");
 const COMPONENTS_DIR = path.join(SRC_ROOT, "components");
 
 /** Prefixes that must always map to a loaded CSS selector (or explicit JS/test hook). */
-const CHECKED_CLASS_PREFIX_RE = /^(?:mv|fm|sh|mc|us)-/;
+const CHECKED_CLASS_PREFIX_RE = /^(?:mv|cm|fm|sh|mc|us)-/;
 
 /**
  * Minimal allowlist of semantic classes intentionally attached purely as stable
@@ -535,9 +535,10 @@ function discoverCardTargets(): {
 describe("Static CSS-class parity across Meltem cards and components", () => {
   const cardTargets = discoverCardTargets();
 
-  it("discovers all 8 Meltem card directories", () => {
+  it("discovers all 9 Meltem card directories", () => {
     expect(cardTargets.map((t) => t.name)).toEqual([
       "climate_chart",
+      "climate_matrix",
       "cross_vent",
       "filters",
       "house",

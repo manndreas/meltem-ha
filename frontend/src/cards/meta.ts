@@ -277,7 +277,7 @@ export const CARD_METAS: readonly CardMeta[] = [
       type: "meltem-climate-chart-card",
       name: "Meltem Climate & Ventilation History",
       description:
-        "Interactive 6h, 24h, 7d, and 30d Recorder trend charts for airflow, HRV temperatures (with shaded ΔT gain/cooling), CO₂, VOC, humidity, and HRV efficiency with threshold lines, series toggles, and keyboard scrubbing.",
+        "Interactive 6h, 24h, 7d, and 30d Recorder trend charts for airflow, HRV temperatures, multi-room climate comparison, CO₂, VOC, humidity (% RH & g/m³), HRV efficiency, and opt-in thermal power.",
       preview: true,
       documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
     },
@@ -319,6 +319,10 @@ export const CARD_METAS: readonly CardMeta[] = [
                 { value: "voc", label: "VOC" },
                 { value: "humidity", label: _isEditorGerman() ? "Feuchte" : "Humidity" },
                 { value: "hrv", label: _isEditorGerman() ? "WRG-Effizienz" : "HRV Efficiency" },
+                {
+                  value: "thermal",
+                  label: _isEditorGerman() ? "Wärmeleistung (opt-in)" : "Thermal power (opt-in)",
+                },
               ],
             },
           },
@@ -367,6 +371,41 @@ export const CARD_METAS: readonly CardMeta[] = [
         ),
     }),
     cardSize: 4,
+    gridOptions: { columns: "full", rows: "auto" },
+  },
+  {
+    tagName: "meltem-climate-matrix-card",
+    card: {
+      type: "meltem-climate-matrix-card",
+      name: "Meltem Room Climate Matrix",
+      description:
+        "Compact live room-by-room comparison table showing airflow, temperature, relative humidity, CO₂/VOC, HRV efficiency, and dehumidification status across all configured Meltem M-WRG units.",
+      preview: true,
+      documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
+    },
+    stubConfig: () => ({
+      type: "custom:meltem-climate-matrix-card",
+      show_header: true,
+    }),
+    configForm: () => ({
+      schema: [
+        { name: "show_header", selector: { boolean: {} } },
+        { name: "room_navigation_enabled", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        _localizedLabel(
+          schema.name,
+          {
+            show_header: "Show card header",
+            room_navigation_enabled: "Enable room subview links",
+          },
+          {
+            show_header: "Kartenkopf anzeigen",
+            room_navigation_enabled: "Raum-Detailansichts-Links aktivieren",
+          },
+        ),
+    }),
+    cardSize: 3,
     gridOptions: { columns: "full", rows: "auto" },
   },
   {

@@ -257,7 +257,40 @@ def _system_health_section(
     }
 
 
+def _climate_matrix_card_config(
+    *,
+    include_room_navigation: bool = False,
+) -> dict[str, Any]:
+    card: dict[str, Any] = {
+        "type": "custom:meltem-climate-matrix-card",
+        "show_header": True,
+        "grid_options": {"columns": "full", "rows": "auto"},
+    }
+    if include_room_navigation:
+        card["room_navigation_enabled"] = True
+    return card
+
+
+def _climate_matrix_section(
+    *,
+    include_room_navigation: bool = False,
+    column_span: int | None = None,
+) -> dict[str, Any]:
+    section: dict[str, Any] = {
+        "type": "grid",
+        "cards": [
+            _climate_matrix_card_config(
+                include_room_navigation=include_room_navigation,
+            )
+        ],
+    }
+    if column_span is not None and column_span > 1:
+        section["column_span"] = column_span
+    return section
+
+
 _OVERVIEW_TILE_THRESHOLD = 7
+_CLIMATE_MATRIX_THRESHOLD = 4
 
 _MAINTENANCE_LOGBOOK_ROOM_KEYS: tuple[str, ...] = (
     "connectivity",
@@ -439,15 +472,23 @@ def _cross_ventilation_view(
 ) -> dict[str, Any]:
     if coordinator is not None and len(coordinator.rooms) >= 2:
         climate_rooms = [room for room in coordinator.rooms if room.profile in HUMIDITY_PROFILES]
-        chart_room = climate_rooms[0] if climate_rooms else coordinator.rooms[0]
-        sections = [
-            _cross_ventilation_section(),
-            _climate_chart_section(
+        if len(climate_rooms) >= 2:
+            chart_section = _climate_chart_section(
+                scope="house",
+                default_metric="temp",
+                show_unit_selector=True,
+            )
+        else:
+            chart_room = climate_rooms[0] if climate_rooms else coordinator.rooms[0]
+            chart_section = _climate_chart_section(
                 scope="room",
                 unit=chart_room.key,
                 default_metric="temp" if climate_rooms else "airflow",
                 show_unit_selector=True,
-            ),
+            )
+        sections = [
+            _cross_ventilation_section(),
+            chart_section,
         ]
     else:
         sections = [_empty_section(lang)]
@@ -504,21 +545,27 @@ def _climate_view(
             max_columns = 3 if len(climate_rooms) >= 3 else 2
             sections = [
                 _climate_chart_section(
-                    scope="room",
-                    unit=climate_rooms[0].key,
+                    scope="house",
                     default_metric="temp",
                     show_unit_selector=True,
                     column_span=max_columns,
                 ),
-                *(
-                    _hrv_section(
-                        room,
-                        room_navigation_enabled=True,
-                        chart_sync_enabled=True,
-                    )
-                    for room in climate_rooms
-                ),
             ]
+            if len(climate_rooms) >= _CLIMATE_MATRIX_THRESHOLD:
+                sections.append(
+                    _climate_matrix_section(
+                        include_room_navigation=True,
+                        column_span=max_columns,
+                    )
+                )
+            sections.extend(
+                _hrv_section(
+                    room,
+                    room_navigation_enabled=True,
+                    chart_sync_enabled=True,
+                )
+                for room in climate_rooms
+            )
     return {
         "title": title,
         "path": CLIMATE_VIEW_PATH,
@@ -656,6 +703,8 @@ def build_section_config(
                 scope="house", default_metric="airflow", show_unit_selector=True
             )
         return _empty_section(lang)
+    if section == "climate_matrix":
+        return _climate_matrix_section()
     if section == "unit_settings":
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:

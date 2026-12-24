@@ -200,6 +200,15 @@ export interface ClimateHistoryUnitOptionPayload {
   available: boolean;
 }
 
+export interface ClimateCompareUnitPayload {
+  key: string;
+  name: string;
+  profile: string;
+  available: boolean;
+  entities: Record<string, string>;
+  live: Record<string, number | null>;
+}
+
 export interface ClimateHistoryMetaPayload {
   found: boolean;
   language: string;
@@ -221,6 +230,42 @@ export interface ClimateHistoryMetaPayload {
   entities: Record<string, string>;
   live: Record<string, number | null>;
   available_units: ClimateHistoryUnitOptionPayload[];
+  compare_units: ClimateCompareUnitPayload[];
+}
+
+export interface ClimateMatrixUnitPayload {
+  key: string;
+  name: string;
+  profile: string;
+  profile_label: string;
+  available: boolean;
+  operation_mode: string | null;
+  intensive_active: boolean | null;
+  frost_protection_active: boolean | null;
+  supply_air_flow: number | null;
+  extract_air_flow: number | null;
+  extract_air_temperature: number | null;
+  humidity_extract_air: number | null;
+  absolute_humidity_extract_air: number | null;
+  absolute_humidity_supply_air: number | null;
+  dehumidification_possible: boolean | null;
+  co2_extract_air: number | null;
+  voc_supply_air: number | null;
+  voc_extract_air: number | null;
+  heat_recovery_efficiency: number | null;
+  heat_recovery_power_w: number | null;
+  navigation_path: string;
+  entities: Record<string, string>;
+}
+
+export interface ClimateMatrixPayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  outdoor_air_temperature: number | null;
+  outdoor_temperature_entity_id: string | null;
+  units: ClimateMatrixUnitPayload[];
 }
 
 export interface SettingFieldPayload {

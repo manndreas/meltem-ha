@@ -39,6 +39,15 @@ export const CLIMATE_CHART_STYLES = css`
       var(--warning-color, #f59e0b) 74%,
       var(--primary-text-color, #1f2933)
     );
+    /* WCAG AA multi-room comparison palette (>= 3:1 in Light & Dark) */
+    --mc-room-0: var(--mc-color-supply);
+    --mc-room-1: var(--mc-color-extract);
+    --mc-room-2: var(--mc-color-recovery);
+    --mc-room-3: var(--mc-color-co2);
+    --mc-room-4: var(--mc-color-voc);
+    --mc-room-5: var(--mc-color-outdoor);
+    --mc-room-6: color-mix(in srgb, #d97706 78%, var(--primary-text-color, #1f2933));
+    --mc-room-7: var(--mc-color-exhaust);
     --mc-plot-height: 168px;
   }
 
@@ -263,7 +272,8 @@ export const CLIMATE_CHART_STYLES = css`
     flex-shrink: 0;
   }
 
-  .mc-ranges .mv-seg-btn {
+  .mc-ranges .mv-seg-btn,
+  .mc-hum-mode .mv-seg-btn {
     min-height: 30px;
     padding-inline: 8px;
   }
@@ -565,7 +575,7 @@ export const CLIMATE_CHART_STYLES = css`
     box-sizing: border-box;
     pointer-events: none;
     min-width: min(156px, calc(100% - 16px));
-    max-width: min(216px, calc(100% - 16px));
+    max-width: min(236px, calc(100% - 16px));
     padding: 8px 10px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);
@@ -620,6 +630,12 @@ export const CLIMATE_CHART_STYLES = css`
     gap: 5px;
     min-width: 0;
     color: var(--secondary-text-color);
+  }
+
+  .mc-tt-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .mc-tt-dot {
@@ -798,13 +814,16 @@ export const CLIMATE_CHART_STYLES = css`
 
   /* Balanced 2-row tab grids on narrow cards (zero empty orphan holes for 5/6 tabs). */
   @container (max-width: 520px) {
-    .mc-tabs[data-count="5"] {
+    .mc-tabs[data-count="5"],
+    .mc-tabs[data-count="7"] {
       grid-template-columns: repeat(6, minmax(0, 1fr));
     }
-    .mc-tabs[data-count="5"] > .mc-tab:nth-child(-n + 3) {
+    .mc-tabs[data-count="5"] > .mc-tab:nth-child(-n + 3),
+    .mc-tabs[data-count="7"] > .mc-tab:nth-child(-n + 3) {
       grid-column: span 2;
     }
-    .mc-tabs[data-count="5"] > .mc-tab:nth-child(n + 4) {
+    .mc-tabs[data-count="5"] > .mc-tab:nth-child(n + 4),
+    .mc-tabs[data-count="7"] > .mc-tab:nth-child(n + 4) {
       grid-column: span 3;
     }
     .mc-tabs[data-count="6"] {
@@ -831,11 +850,14 @@ export const CLIMATE_CHART_STYLES = css`
       display: none;
     }
     .mc-tabs[data-count="5"],
-    .mc-tabs[data-count="6"] {
+    .mc-tabs[data-count="6"],
+    .mc-tabs[data-count="7"] {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .mc-tabs[data-count="5"] > .mc-tab:nth-child(-n + 3),
-    .mc-tabs[data-count="5"] > .mc-tab:nth-child(n + 4) {
+    .mc-tabs[data-count="5"] > .mc-tab:nth-child(n + 4),
+    .mc-tabs[data-count="7"] > .mc-tab:nth-child(-n + 3),
+    .mc-tabs[data-count="7"] > .mc-tab:nth-child(n + 4) {
       grid-column: auto;
     }
   }

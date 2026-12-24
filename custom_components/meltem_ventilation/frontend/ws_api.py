@@ -12,12 +12,14 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import (
     WS_TYPE_CLIMATE_HISTORY_META,
+    WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+    WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
@@ -36,6 +38,7 @@ from .subscriptions import (
 )
 from .widgets import (
     build_climate_history_meta_response,
+    build_climate_matrix_response,
     build_cross_ventilation_response,
     build_filter_maintenance_response,
     build_house_overview_response,
@@ -89,6 +92,13 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         include_unit=True,
         include_entity_id=True,
         include_scope=True,
+        scope_to_room=False,
+        topics=frozenset({FRONTEND_TOPIC_ROOM}),
+    ),
+    WidgetCommandSpec(
+        ws_type=WS_TYPE_CLIMATE_MATRIX,
+        subscribe_type=WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
+        builder=build_climate_matrix_response,
         scope_to_room=False,
         topics=frozenset({FRONTEND_TOPIC_ROOM}),
     ),

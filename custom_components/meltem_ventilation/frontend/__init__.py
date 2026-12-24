@@ -26,6 +26,7 @@ from .panel import (
 from .subscriptions import async_notify_frontend_update
 from .widgets import (
     build_climate_history_meta_response,
+    build_climate_matrix_response,
     build_cross_ventilation_response,
     build_filter_maintenance_response,
     build_house_overview_response,
@@ -41,6 +42,7 @@ __all__ = [
     "async_setup_frontend",
     "async_sync_sidebar_dashboard",
     "build_climate_history_meta_response",
+    "build_climate_matrix_response",
     "build_cross_ventilation_response",
     "build_dashboard_config",
     "build_filter_maintenance_response",

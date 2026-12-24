@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 
 import { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
+import { MeltemClimateMatrixCard } from "../../src/cards/climate_matrix/climate-matrix-card.ts";
 import { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
@@ -11,6 +12,7 @@ import { MeltemSystemHealthCard } from "../../src/cards/system_health/system-hea
 import { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type {
   ClimateHistoryMetaPayload,
+  ClimateMatrixPayload,
   CrossVentilationPayload,
   FilterMaintenancePayload,
   HouseOverviewPayload,
@@ -26,6 +28,7 @@ defineElementOnce("mv-browser-house-card", MeltemHouseControlCard);
 defineElementOnce("mv-browser-cross-vent-card", MeltemCrossVentilationCard);
 defineElementOnce("mv-browser-hrv-card", MeltemHeatRecoveryCard);
 defineElementOnce("mv-browser-climate-chart-card", MeltemClimateChartCard);
+defineElementOnce("mv-browser-climate-matrix-card", MeltemClimateMatrixCard);
 defineElementOnce("mv-browser-unit-settings-card", MeltemUnitSettingsCard);
 defineElementOnce("mv-browser-filter-maintenance-card", MeltemFilterMaintenanceCard);
 defineElementOnce("mv-browser-system-health-card", MeltemSystemHealthCard);
@@ -1414,6 +1417,7 @@ describe("Meltem custom cards in real Chromium", () => {
           available: true,
         },
       ],
+      compare_units: [],
     };
 
     for (const [width, dark, rtl] of [
@@ -2528,6 +2532,7 @@ describe("Meltem custom cards in real Chromium", () => {
         co2_extract_air: "sensor.living_co2",
         heat_recovery_efficiency: "sensor.living_hrv",
       },
+      compare_units: [],
     };
     const sampleUnitSettings: UnitSettingsPayload = {
       found: true,
@@ -2919,6 +2924,459 @@ describe("Meltem custom cards in real Chromium", () => {
       const usHaCard = usCard.shadowRoot?.querySelector<HTMLElement>("ha-card");
       expect((usHaCard?.scrollWidth ?? 0) <= (usHaCard?.clientWidth ?? 0) + 1).toBe(true);
       usWrap.remove();
+    }
+  });
+
+  it("AP 6: multi-room meltem-climate-chart-card (compare, abs humidity toggle, thermal) & meltem-climate-matrix-card render cleanly across 360px, 680px & 1280px (Light/Dark/RTL)", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const t0 = nowMs - 4 * 3_600_000;
+    const t1 = nowMs - 2 * 3_600_000;
+    const t2 = nowMs - 1_800_000;
+
+    const multiRoomMeta: ClimateHistoryMetaPayload = {
+      found: true,
+      language: "de",
+      server_now_utc: "2026-12-22T20:00:00Z",
+      entry_id: "e1",
+      scope: "house",
+      unit_key: null,
+      name: "Gesamte Lüftung",
+      profile: "",
+      profile_label: "",
+      available: true,
+      operation_mode: null,
+      supports_humidity: true,
+      supports_co2: true,
+      supports_voc: true,
+      supports_hrv: true,
+      humidity_starting_point: null,
+      co2_starting_point: null,
+      entities: {
+        supply_air_flow: "sensor.gw_supply",
+        extract_air_flow: "sensor.gw_extract",
+        heat_recovery_power: "sensor.gw_hrv_power",
+        heat_loss_power: "sensor.gw_loss_power",
+      },
+      live: {
+        supply_air_flow: 155,
+        extract_air_flow: 155,
+        heat_recovery_power: 610,
+        heat_loss_power: 82,
+      },
+      available_units: [
+        {
+          key: "slave_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          profile_label: "M-WRG-II (-FC)",
+          supports_humidity: true,
+          supports_co2: true,
+          supports_voc: false,
+          supports_hrv: true,
+          available: true,
+        },
+        {
+          key: "slave_3",
+          name: "Schlafzimmer",
+          profile: "ii_f",
+          profile_label: "M-WRG-II (-F)",
+          supports_humidity: true,
+          supports_co2: false,
+          supports_voc: false,
+          supports_hrv: true,
+          available: true,
+        },
+        {
+          key: "slave_4",
+          name: "Arbeitszimmer",
+          profile: "ii_fc_voc",
+          profile_label: "M-WRG-II (O/VOC-AUL)",
+          supports_humidity: true,
+          supports_co2: true,
+          supports_voc: true,
+          supports_hrv: true,
+          available: true,
+        },
+        {
+          key: "slave_5",
+          name: "Kinderzimmer",
+          profile: "ii_f",
+          profile_label: "M-WRG-II (-F)",
+          supports_humidity: true,
+          supports_co2: false,
+          supports_voc: false,
+          supports_hrv: true,
+          available: true,
+        },
+        {
+          key: "slave_6",
+          name: "Gästezimmer",
+          profile: "ii_f",
+          profile_label: "M-WRG-II (-F)",
+          supports_humidity: true,
+          supports_co2: false,
+          supports_voc: false,
+          supports_hrv: true,
+          available: true,
+        },
+      ],
+      compare_units: [
+        {
+          key: "slave_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.living_t",
+            humidity_extract_air: "sensor.living_rh",
+            absolute_humidity_extract_air: "sensor.living_ah",
+            co2_extract_air: "sensor.living_co2",
+            heat_recovery_efficiency: "sensor.living_hrv",
+          },
+          live: {
+            extract_air_temperature: 21.8,
+            humidity_extract_air: 54,
+            absolute_humidity_extract_air: 10.3,
+            co2_extract_air: 840,
+            heat_recovery_efficiency: 87.3,
+          },
+        },
+        {
+          key: "slave_3",
+          name: "Schlafzimmer",
+          profile: "ii_f",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.bed_t",
+            humidity_extract_air: "sensor.bed_rh",
+            absolute_humidity_extract_air: "sensor.bed_ah",
+            heat_recovery_efficiency: "sensor.bed_hrv",
+          },
+          live: {
+            extract_air_temperature: 19.2,
+            humidity_extract_air: 50,
+            absolute_humidity_extract_air: 8.3,
+            heat_recovery_efficiency: 85.1,
+          },
+        },
+        {
+          key: "slave_4",
+          name: "Arbeitszimmer",
+          profile: "ii_fc_voc",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.office_t",
+            humidity_extract_air: "sensor.office_rh",
+            absolute_humidity_extract_air: "sensor.office_ah",
+            co2_extract_air: "sensor.office_co2",
+            voc_supply_air: "sensor.office_voc",
+            heat_recovery_efficiency: "sensor.office_hrv",
+          },
+          live: {
+            extract_air_temperature: 22.9,
+            humidity_extract_air: 47,
+            absolute_humidity_extract_air: 9.6,
+            co2_extract_air: 1240,
+            voc_supply_air: 490,
+            heat_recovery_efficiency: 88.2,
+          },
+        },
+        {
+          key: "slave_5",
+          name: "Kinderzimmer",
+          profile: "ii_f",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.kids_t",
+            humidity_extract_air: "sensor.kids_rh",
+            absolute_humidity_extract_air: "sensor.kids_ah",
+            heat_recovery_efficiency: "sensor.kids_hrv",
+          },
+          live: {
+            extract_air_temperature: 20.6,
+            humidity_extract_air: 52,
+            absolute_humidity_extract_air: 9.2,
+            heat_recovery_efficiency: 86.0,
+          },
+        },
+        {
+          key: "slave_6",
+          name: "Gästezimmer",
+          profile: "ii_f",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.guest_t",
+            humidity_extract_air: "sensor.guest_rh",
+            absolute_humidity_extract_air: "sensor.guest_ah",
+            heat_recovery_efficiency: "sensor.guest_hrv",
+          },
+          live: {
+            extract_air_temperature: 18.7,
+            humidity_extract_air: 48,
+            absolute_humidity_extract_air: 7.7,
+            heat_recovery_efficiency: 84.5,
+          },
+        },
+      ],
+    };
+
+    const sampleMatrixPayload: ClimateMatrixPayload = {
+      found: true,
+      language: "de",
+      server_now_utc: "2026-12-22T20:00:00Z",
+      entry_id: "e1",
+      outdoor_air_temperature: 4.5,
+      outdoor_temperature_entity_id: "sensor.outdoor_t",
+      units: [
+        {
+          key: "slave_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          profile_label: "M-WRG-II (-FC)",
+          available: true,
+          operation_mode: "automatic",
+          intensive_active: false,
+          frost_protection_active: false,
+          supply_air_flow: 40,
+          extract_air_flow: 40,
+          extract_air_temperature: 21.8,
+          humidity_extract_air: 54,
+          absolute_humidity_extract_air: 10.3,
+          absolute_humidity_supply_air: 7.5,
+          dehumidification_possible: true,
+          co2_extract_air: 840,
+          voc_supply_air: null,
+          voc_extract_air: null,
+          heat_recovery_efficiency: 87.3,
+          heat_recovery_power_w: 204,
+          navigation_path: "room-slave-2",
+          entities: {
+            supply_air_flow: "sensor.living_flow",
+            extract_air_temperature: "sensor.living_t",
+            humidity_extract_air: "sensor.living_rh",
+            co2_extract_air: "sensor.living_co2",
+            heat_recovery_efficiency: "sensor.living_hrv",
+          },
+        },
+        {
+          key: "slave_4",
+          name: "Arbeitszimmer",
+          profile: "ii_fc_voc",
+          profile_label: "M-WRG-II (O/VOC-AUL)",
+          available: true,
+          operation_mode: "co2_control",
+          intensive_active: true,
+          frost_protection_active: false,
+          supply_air_flow: 60,
+          extract_air_flow: 40,
+          extract_air_temperature: 22.9,
+          humidity_extract_air: 67,
+          absolute_humidity_extract_air: 13.4,
+          absolute_humidity_supply_air: 13.8,
+          dehumidification_possible: false,
+          co2_extract_air: 1290,
+          voc_supply_air: 560,
+          voc_extract_air: null,
+          heat_recovery_efficiency: 88.1,
+          heat_recovery_power_w: null,
+          navigation_path: "room-slave-4",
+          entities: {
+            supply_air_flow: "sensor.office_flow",
+            extract_air_temperature: "sensor.office_t",
+            humidity_extract_air: "sensor.office_rh",
+            co2_extract_air: "sensor.office_co2",
+            voc_supply_air: "sensor.office_voc",
+            heat_recovery_efficiency: "sensor.office_hrv",
+          },
+        },
+        {
+          key: "slave_3",
+          name: "Schlafzimmer",
+          profile: "ii_f",
+          profile_label: "M-WRG-II (-F)",
+          available: true,
+          operation_mode: "humidity_control",
+          intensive_active: false,
+          frost_protection_active: true,
+          supply_air_flow: 25,
+          extract_air_flow: 35,
+          extract_air_temperature: 19.2,
+          humidity_extract_air: 50,
+          absolute_humidity_extract_air: 8.3,
+          absolute_humidity_supply_air: 6.9,
+          dehumidification_possible: true,
+          co2_extract_air: null,
+          voc_supply_air: null,
+          voc_extract_air: null,
+          heat_recovery_efficiency: 85.1,
+          heat_recovery_power_w: null,
+          navigation_path: "room-slave-3",
+          entities: {
+            supply_air_flow: "sensor.bed_flow",
+            extract_air_temperature: "sensor.bed_t",
+            humidity_extract_air: "sensor.bed_rh",
+            heat_recovery_efficiency: "sensor.bed_hrv",
+          },
+        },
+        {
+          key: "slave_6",
+          name: "Badezimmer",
+          profile: "s_plain",
+          profile_label: "M-WRG-S",
+          available: false,
+          operation_mode: null,
+          intensive_active: null,
+          frost_protection_active: null,
+          supply_air_flow: null,
+          extract_air_flow: null,
+          extract_air_temperature: null,
+          humidity_extract_air: null,
+          absolute_humidity_extract_air: null,
+          absolute_humidity_supply_air: null,
+          dehumidification_possible: null,
+          co2_extract_air: null,
+          voc_supply_air: null,
+          voc_extract_air: null,
+          heat_recovery_efficiency: null,
+          heat_recovery_power_w: null,
+          navigation_path: "room-slave-6",
+          entities: { connectivity: "binary_sensor.bath_conn" },
+        },
+      ],
+    };
+
+    for (const [width, dark, rtl] of [
+      [360, false, false],
+      [360, true, false],
+      [360, false, true],
+      [680, false, false],
+      [1280, false, false],
+      [1280, true, false],
+      [1280, false, true],
+    ] as const) {
+      await page.viewport(width, 960);
+      applyTheme(dark);
+
+      // 1. Multi-room Climate Chart Card (7 tabs: airflow + temp + co2 + voc + humidity + hrv + thermal)
+      const chartWrap = document.createElement("div");
+      chartWrap.style.width = `${width - 16}px`;
+      chartWrap.style.margin = "8px";
+      if (rtl) chartWrap.dir = "rtl";
+      const chartCard = document.createElement(
+        "mv-browser-climate-chart-card",
+      ) as MeltemClimateChartCard;
+      chartCard.setConfig({
+        scope: "house",
+        default_metric: "temp",
+        show_unit_selector: true,
+        show_header: true,
+      });
+      chartCard.hass = {
+        language: "de",
+        callWS: vi.fn(async (msg: Record<string, unknown>) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return multiRoomMeta;
+          if (msg.type === "history/history_during_period") {
+            const res: Record<string, unknown[]> = {};
+            const ids = (msg.entity_ids as string[]) ?? [];
+            ids.forEach((id, idx) => {
+              const base = id.endsWith("_t")
+                ? 18.5 + idx * 1.1
+                : id.endsWith("_ah")
+                  ? 7.5 + idx * 0.7
+                  : id.includes("power")
+                    ? 400 - idx * 250
+                    : 50 + idx * 3;
+              res[id] = [
+                { s: String(base - 0.5), lu: t0 / 1000 },
+                { s: String(base), lu: t1 / 1000 },
+                { s: String(base + 0.3), lu: t2 / 1000 },
+              ];
+            });
+            return res;
+          }
+          return {};
+        }) as unknown as HomeAssistant["callWS"],
+      };
+      chartWrap.appendChild(chartCard);
+      document.body.appendChild(chartWrap);
+      await vi.waitFor(() => {
+        expect(chartCard.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(5);
+      });
+      await chartCard.updateComplete;
+      const chartHa = chartCard.shadowRoot!.querySelector<HTMLElement>("ha-card")!;
+      expect(chartHa.scrollWidth).toBeLessThanOrEqual(chartHa.clientWidth + 1);
+      expect(chartCard.shadowRoot?.querySelector(".mc-tabs")?.getAttribute("data-count")).toBe("7");
+
+      // Switch to Humidity and toggle g/m³
+      chartCard.shadowRoot?.getElementById("mc-tab-humidity")?.click();
+      await vi.waitFor(() => {
+        expect(chartCard.shadowRoot?.querySelector(".mc-hum-mode")).not.toBeNull();
+      });
+      const humBtns = Array.from(
+        chartCard.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mc-hum-mode .mv-seg-btn") ?? [],
+      );
+      humBtns[1].click();
+      await vi.waitFor(() => {
+        expect(chartCard.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("g/m³");
+      });
+      expect(chartHa.scrollWidth).toBeLessThanOrEqual(chartHa.clientWidth + 1);
+
+      // Switch to opt-in Thermal tab (W)
+      chartCard.shadowRoot?.getElementById("mc-tab-thermal")?.click();
+      await vi.waitFor(() => {
+        expect(chartCard.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("W");
+      });
+      expect(chartHa.scrollWidth).toBeLessThanOrEqual(chartHa.clientWidth + 1);
+      chartWrap.remove();
+
+      // 2. Climate Matrix Card (360px 2-line mobile, 680px & 1280px aligned table)
+      const matWrap = document.createElement("div");
+      matWrap.style.width = `${width - 16}px`;
+      matWrap.style.margin = "8px";
+      if (rtl) matWrap.dir = "rtl";
+      const matCard = document.createElement(
+        "mv-browser-climate-matrix-card",
+      ) as MeltemClimateMatrixCard;
+      matCard.setConfig({ show_header: true, room_navigation_enabled: true });
+      matCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleMatrixPayload) as unknown as HomeAssistant["callWS"],
+      };
+      matWrap.appendChild(matCard);
+      document.body.appendChild(matWrap);
+      await vi.waitFor(() => {
+        expect(matCard.shadowRoot?.querySelectorAll(".cm-row").length).toBe(4);
+      });
+      await matCard.updateComplete;
+
+      const matHa = matCard.shadowRoot!.querySelector<HTMLElement>("ha-card")!;
+      expect(matHa.scrollWidth).toBeLessThanOrEqual(matHa.clientWidth + 1);
+
+      // Desktop/tablet (>= 680px) shows aligned header; mobile (360px) hides desktop header
+      const headStyle = getComputedStyle(matCard.shadowRoot!.querySelector(".cm-head")!);
+      if (width >= 680) {
+        expect(headStyle.display).toBe("grid");
+      } else {
+        expect(headStyle.display).toBe("none");
+      }
+
+      // WCAG 2.5.8 >= 24px target floor on all interactive buttons & links
+      for (const btn of Array.from(
+        matCard.shadowRoot?.querySelectorAll<HTMLElement>("a.cm-room-link, button.cm-val-btn") ??
+          [],
+      )) {
+        expect(btn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      }
+
+      // RTL mirroring: on desktop RTL, room column sits on the right of airflow column
+      if (rtl && width >= 680) {
+        const firstRow = matCard.shadowRoot!.querySelector(".cm-row")!;
+        const roomRect = firstRow.querySelector(".cm-room-cell")!.getBoundingClientRect();
+        const flowRect = firstRow.querySelector(".cm-cell-airflow")!.getBoundingClientRect();
+        expect(roomRect.left).toBeGreaterThan(flowRect.right - 2);
+      }
+
+      matWrap.remove();
     }
   });
 });

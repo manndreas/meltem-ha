@@ -226,6 +226,17 @@ class ClimateHistoryUnitOptionPayload(TypedDict):
     available: bool
 
 
+class ClimateCompareUnitPayload(TypedDict):
+    """Per-room enabled entities and live readings for whole-house multi-room comparison curves."""
+
+    key: str
+    name: str
+    profile: str
+    available: bool
+    entities: dict[str, str]
+    live: dict[str, float | None]
+
+
 class ClimateHistoryMetaPayload(TypedDict):
     """In-memory entity IDs, thresholds, and live readings for the climate history chart."""
 
@@ -249,6 +260,46 @@ class ClimateHistoryMetaPayload(TypedDict):
     entities: dict[str, str]
     live: dict[str, float | None]
     available_units: list[ClimateHistoryUnitOptionPayload]
+    compare_units: list[ClimateCompareUnitPayload]
+
+
+class ClimateMatrixUnitPayload(TypedDict):
+    """Compact live climate, air quality, and airflow row for one configured unit."""
+
+    key: str
+    name: str
+    profile: str
+    profile_label: str
+    available: bool
+    operation_mode: str | None
+    intensive_active: bool | None
+    frost_protection_active: bool | None
+    supply_air_flow: int | None
+    extract_air_flow: int | None
+    extract_air_temperature: float | None
+    humidity_extract_air: int | None
+    absolute_humidity_extract_air: float | None
+    absolute_humidity_supply_air: float | None
+    dehumidification_possible: bool | None
+    co2_extract_air: int | None
+    voc_supply_air: int | None
+    voc_extract_air: int | None
+    heat_recovery_efficiency: float | None
+    heat_recovery_power_w: float | None
+    navigation_path: str
+    entities: dict[str, str]
+
+
+class ClimateMatrixPayload(TypedDict):
+    """Whole-house multi-room climate comparison table payload."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    outdoor_air_temperature: float | None
+    outdoor_temperature_entity_id: str | None
+    units: list[ClimateMatrixUnitPayload]
 
 
 class SettingFieldPayload(TypedDict):

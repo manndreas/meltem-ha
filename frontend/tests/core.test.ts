@@ -290,6 +290,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(customElements.get("meltem-cross-ventilation-card")).toBeDefined();
     expect(customElements.get("meltem-heat-recovery-card")).toBeDefined();
     expect(customElements.get("meltem-climate-chart-card")).toBeDefined();
+    expect(customElements.get("meltem-climate-matrix-card")).toBeDefined();
     expect(customElements.get("meltem-unit-settings-card")).toBeDefined();
     expect(customElements.get("meltem-filter-maintenance-card")).toBeDefined();
     expect(customElements.get("meltem-system-health-card")).toBeDefined();
@@ -308,6 +309,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     const cvCtor = customElements.get("meltem-cross-ventilation-card") as PickerCtor;
     const hrvCtor = customElements.get("meltem-heat-recovery-card") as PickerCtor;
     const chartCtor = customElements.get("meltem-climate-chart-card") as PickerCtor;
+    const matrixCtor = customElements.get("meltem-climate-matrix-card") as PickerCtor;
     const settingsCtor = customElements.get("meltem-unit-settings-card") as PickerCtor;
     const filterCtor = customElements.get("meltem-filter-maintenance-card") as PickerCtor;
     const healthCtor = customElements.get("meltem-system-health-card") as PickerCtor;
@@ -325,6 +327,10 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(chartCtor.getStubConfig()).toMatchObject({
       type: "custom:meltem-climate-chart-card",
       show_profile_badge: true,
+    });
+    expect(matrixCtor.getStubConfig()).toMatchObject({
+      type: "custom:meltem-climate-matrix-card",
+      show_header: true,
     });
     expect(settingsCtor.getStubConfig()).toMatchObject({
       type: "custom:meltem-unit-settings-card",
@@ -379,6 +385,17 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       "unit badge",
     );
     expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Chart scope");
+    const metricFieldEn = chartCtor.getConfigForm().schema.find((f) => f.name === "default_metric");
+    expect(
+      (
+        metricFieldEn?.selector as {
+          select?: { options?: Array<{ value: string; label: string }> };
+        }
+      )?.select?.options?.some((o) => o.value === "thermal"),
+    ).toBe(true);
+    expect(matrixCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
+      "room subview",
+    );
     expect(settingsCtor.getConfigForm().computeLabel({ name: "unit" })).toContain(
       "Ventilation unit",
     );
@@ -432,6 +449,9 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       "Geräte-Badge",
     );
     expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Diagramm-Bereich");
+    expect(matrixCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
+      "Raum-Detailansichts-Links",
+    );
     expect(settingsCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
       "Kartenkopf anzeigen",
     );
@@ -482,6 +502,12 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     };
     filterSizeEl.setConfig({ show_header: true });
     expect(filterSizeEl.getCardSize()).toBe(3);
+    const matrixSizeEl = document.createElement("meltem-climate-matrix-card") as HTMLElement & {
+      setConfig: (c: Record<string, unknown>) => void;
+      getCardSize: () => number;
+    };
+    matrixSizeEl.setConfig({ show_header: true });
+    expect(matrixSizeEl.getCardSize()).toBe(3);
     const healthSizeEl = document.createElement("meltem-system-health-card") as HTMLElement & {
       setConfig: (c: Record<string, unknown>) => void;
       getCardSize: () => number;
@@ -495,6 +521,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     const lazyCv = document.createElement("meltem-cross-ventilation-card");
     const lazyHrv = document.createElement("meltem-heat-recovery-card");
     const lazyChart = document.createElement("meltem-climate-chart-card");
+    const lazyMatrix = document.createElement("meltem-climate-matrix-card");
     const lazySettings = document.createElement("meltem-unit-settings-card");
     const lazyFilter = document.createElement("meltem-filter-maintenance-card");
     const lazyHealth = document.createElement("meltem-system-health-card");
@@ -504,6 +531,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       lazyCv,
       lazyHrv,
       lazyChart,
+      lazyMatrix,
       lazySettings,
       lazyFilter,
       lazyHealth,
@@ -514,6 +542,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       expect(lazyCv.querySelector("meltem-cross-ventilation-card-impl")).not.toBeNull();
       expect(lazyHrv.querySelector("meltem-heat-recovery-card-impl")).not.toBeNull();
       expect(lazyChart.querySelector("meltem-climate-chart-card-impl")).not.toBeNull();
+      expect(lazyMatrix.querySelector("meltem-climate-matrix-card-impl")).not.toBeNull();
       expect(lazySettings.querySelector("meltem-unit-settings-card-impl")).not.toBeNull();
       expect(lazyFilter.querySelector("meltem-filter-maintenance-card-impl")).not.toBeNull();
       expect(lazyHealth.querySelector("meltem-system-health-card-impl")).not.toBeNull();
@@ -523,6 +552,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     lazyCv.remove();
     lazyHrv.remove();
     lazyChart.remove();
+    lazyMatrix.remove();
     lazySettings.remove();
     lazyFilter.remove();
     lazyHealth.remove();

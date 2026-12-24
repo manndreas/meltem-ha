@@ -221,6 +221,8 @@ const _LOADERS: Readonly<Record<string, () => Promise<CustomElementConstructor>>
     (await import("./hrv/hrv-card.ts")).MeltemHeatRecoveryCard,
   "meltem-climate-chart-card": async () =>
     (await import("./climate_chart/climate-chart-card.ts")).MeltemClimateChartCard,
+  "meltem-climate-matrix-card": async () =>
+    (await import("./climate_matrix/climate-matrix-card.ts")).MeltemClimateMatrixCard,
   "meltem-unit-settings-card": async () =>
     (await import("./unit_settings/unit-settings-card.ts")).MeltemUnitSettingsCard,
   "meltem-filter-maintenance-card": async () =>

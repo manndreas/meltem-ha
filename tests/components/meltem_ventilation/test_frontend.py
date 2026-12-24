@@ -31,6 +31,7 @@ from custom_components.meltem_ventilation.frontend import (
     async_setup_frontend,
     async_sync_sidebar_dashboard,
     build_climate_history_meta_response,
+    build_climate_matrix_response,
     build_cross_ventilation_response,
     build_dashboard_config,
     build_filter_maintenance_response,
@@ -49,12 +50,14 @@ from custom_components.meltem_ventilation.frontend.const import (
     FRONTEND_STATIC_URL,
     MAINTENANCE_VIEW_PATH,
     WS_TYPE_CLIMATE_HISTORY_META,
+    WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+    WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
@@ -691,8 +694,8 @@ class TestSubscriptionsAndWebSockets:
         )
         cv_chart = full_dash["views"][3]["sections"][1]["cards"][0]
         assert cv_chart["type"] == "custom:meltem-climate-chart-card"
-        assert cv_chart["scope"] == "room"
-        assert cv_chart["unit"] == "slave_2"
+        assert cv_chart["scope"] == "house"
+        assert "unit" not in cv_chart
         assert cv_chart["default_metric"] == "temp"
         assert cv_chart["show_unit_selector"] is True
         assert (
@@ -745,6 +748,9 @@ class TestSubscriptionsAndWebSockets:
         assert build_section_config(hass, section="climate_chart", unit="nope")["cards"][0][
             "type"
         ] == ("markdown")
+        assert build_section_config(hass, section="climate_matrix")["cards"][0]["type"] == (
+            "custom:meltem-climate-matrix-card"
+        )
         assert build_section_config(hass, section="unit_settings", unit="slave_2")["cards"][0][
             "type"
         ] == ("custom:meltem-unit-settings-card")
@@ -2447,6 +2453,331 @@ class TestSubscriptionsAndWebSockets:
         assert all(c["layout"] == "tile" for c in seven_cards)
         assert all(c["kpi_mode"] == "overview" for c in seven_cards)
         assert all("navigation_path" in c for c in seven_cards)
+
+    async def test_ap6_multi_room_chart_thermal_abs_humidity_and_climate_matrix(
+        self, hass: HomeAssistant
+    ) -> None:
+        from dataclasses import replace
+
+        from homeassistant.util import dt as dt_util
+
+        # Unloaded integration returns clean found=False for climate_matrix and empty compare_units.
+        empty_matrix = build_climate_matrix_response(hass, language="de")
+        assert empty_matrix["found"] is False
+        assert empty_matrix["units"] == []
+        assert build_climate_history_meta_response(hass, scope="house")["compare_units"] == []
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bedroom = RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3)
+        office = RoomConfig(key="slave_4", name="Office", profile="ii_fc_voc", slave=4)
+        kids = RoomConfig(key="slave_5", name="Kids", profile="ii_f", slave=5)
+        bath = RoomConfig(key="slave_6", name="Bath", profile="s_plain", slave=6)
+
+        living_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            operation_mode="automatic",
+            outdoor_air_temperature=4.0,
+            extract_air_temperature=21.6,
+            supply_air_temperature=19.4,
+            exhaust_temperature=6.5,
+            humidity_extract_air=55,
+            humidity_supply_air=38,
+            absolute_humidity_extract_air=10.4,
+            absolute_humidity_supply_air=6.4,
+            co2_extract_air=840,
+            frost_protection_active=False,
+        )
+        bedroom_state = RoomState(
+            supply_air_flow=35,
+            extract_air_flow=25,
+            operation_mode="unbalanced",
+            outdoor_air_temperature=4.4,
+            extract_air_temperature=19.8,
+            supply_air_temperature=17.9,
+            humidity_extract_air=50,
+            humidity_supply_air=39,
+            absolute_humidity_extract_air=8.5,
+            absolute_humidity_supply_air=6.0,
+            frost_protection_active=True,
+        )
+        office_state = RoomState(
+            supply_air_flow=50,
+            extract_air_flow=50,
+            operation_mode="co2_control",
+            intensive_active=True,
+            outdoor_air_temperature=4.0,
+            extract_air_temperature=22.4,
+            supply_air_temperature=20.1,
+            humidity_extract_air=48,
+            humidity_supply_air=37,
+            co2_extract_air=1280,
+            voc_supply_air=420,
+            voc_extract_air=390,
+        )
+        kids_state = RoomState(
+            supply_air_flow=30,
+            extract_air_flow=30,
+            operation_mode="humidity_control",
+            outdoor_air_temperature=4.0,
+            extract_air_temperature=20.5,
+            supply_air_temperature=18.6,
+            humidity_extract_air=52,
+            humidity_supply_air=40,
+        )
+        bath_state = RoomState(supply_air_flow=30, extract_air_flow=30, operation_mode="manual")
+
+        for grp in ("flow", "flow_control", "status", "temperature", "air_quality", "intensive"):
+            living_state = living_state.with_read_health(grp, fresh)
+            bedroom_state = bedroom_state.with_read_health(grp, fresh)
+            office_state = office_state.with_read_health(grp, fresh)
+            kids_state = kids_state.with_read_health(grp, fresh)
+        bath_state = bath_state.with_read_health("flow", fresh).with_read_health(
+            "flow_control", fresh
+        )
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, bedroom, office, kids, bath],
+            states={
+                "slave_2": living_state,
+                "slave_3": bedroom_state,
+                "slave_4": office_state,
+                "slave_5": kids_state,
+                "slave_6": bath_state,
+            },
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        gw_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        assert gw_dev is not None
+
+        for room_key, extra_keys in (
+            (
+                "slave_2",
+                (
+                    "supply_air_flow",
+                    "extract_air_flow",
+                    "outdoor_air_temperature",
+                    "humidity_extract_air",
+                    "absolute_humidity_extract_air",
+                    "absolute_humidity_supply_air",
+                    "dehumidification_possible",
+                    "co2_extract_air",
+                    "heat_recovery_efficiency",
+                ),
+            ),
+            (
+                "slave_3",
+                (
+                    "humidity_extract_air",
+                    "absolute_humidity_extract_air",
+                    "heat_recovery_efficiency",
+                ),
+            ),
+            (
+                "slave_4",
+                (
+                    "humidity_extract_air",
+                    "co2_extract_air",
+                    "voc_supply_air",
+                    "voc_extract_air",
+                    "heat_recovery_efficiency",
+                ),
+            ),
+            (
+                "slave_5",
+                ("humidity_extract_air",),
+            ),
+        ):
+            dev = dev_reg.async_get_device_by_identifier((DOMAIN, room_key), entry.entry_id)
+            assert dev is not None
+            for key in extra_keys:
+                domain_name = "binary_sensor" if key == "dehumidification_possible" else "sensor"
+                ent_reg.async_get_or_create(
+                    domain_name,
+                    DOMAIN,
+                    f"{DOMAIN}_{entry.entry_id}_{room_key}_{key}",
+                    config_entry=entry,
+                    device_id=dev.id,
+                )
+
+        # 1. House chart metadata exposes compare_units (only climate rooms, skipping s_plain)
+        #    and keeps opt-in gateway thermal power strictly hidden until enabled.
+        house_meta = build_climate_history_meta_response(hass, scope="house", language="en")
+        assert house_meta["found"] is True
+        assert house_meta["scope"] == "house"
+        assert [u["key"] for u in house_meta["compare_units"]] == [
+            "slave_2",
+            "slave_3",
+            "slave_4",
+            "slave_5",
+        ]
+        assert house_meta["supports_humidity"] is True
+        assert house_meta["supports_co2"] is True
+        assert house_meta["supports_voc"] is True
+        assert house_meta["supports_hrv"] is True
+        assert "heat_recovery_power" not in house_meta["entities"]
+        assert "heat_loss_power" not in house_meta["entities"]
+
+        living_cmp = house_meta["compare_units"][0]
+        assert living_cmp["live"]["extract_air_temperature"] == 21.6
+        assert living_cmp["live"]["humidity_extract_air"] == 55.0
+        assert living_cmp["live"]["absolute_humidity_extract_air"] is not None
+        assert living_cmp["live"]["co2_extract_air"] == 840.0
+        assert living_cmp["live"]["heat_recovery_efficiency"] is not None
+        office_cmp = house_meta["compare_units"][2]
+        assert office_cmp["live"]["voc_supply_air"] == 420.0
+        assert office_cmp["live"]["voc_extract_air"] == 390.0
+
+        # Disable all compare entities on kids -> kids omitted from compare_units cleanly.
+        for key in ("extract_air_temperature", "humidity_extract_air"):
+            eid = ent_reg.async_get_entity_id(
+                "sensor", DOMAIN, f"{DOMAIN}_{entry.entry_id}_slave_5_{key}"
+            )
+            assert eid is not None
+            ent_reg.async_update_entity(eid, disabled_by=er.RegistryEntryDisabler.USER)
+        house_after_disable = build_climate_history_meta_response(hass, scope="house")
+        assert [u["key"] for u in house_after_disable["compare_units"]] == [
+            "slave_2",
+            "slave_3",
+            "slave_4",
+        ]
+        for key in ("extract_air_temperature", "humidity_extract_air"):
+            eid = ent_reg.async_get_entity_id(
+                "sensor", DOMAIN, f"{DOMAIN}_{entry.entry_id}_slave_5_{key}"
+            )
+            assert eid is not None
+            ent_reg.async_update_entity(eid, disabled_by=None)
+
+        # 2. Room scope exposes absolute_humidity_* when enabled and keeps thermal power opt-in.
+        room_meta = build_climate_history_meta_response(
+            hass, scope="room", unit="slave_2", language="en"
+        )
+        assert room_meta["compare_units"] == []
+        assert "absolute_humidity_extract_air" in room_meta["entities"]
+        assert "absolute_humidity_supply_air" in room_meta["entities"]
+        assert room_meta["live"]["absolute_humidity_extract_air"] is not None
+        assert room_meta["live"]["absolute_humidity_supply_air"] is not None
+        assert "heat_recovery_power" not in room_meta["entities"]
+        assert "heat_loss_power" not in room_meta["entities"]
+
+        # Enable opt-in room & gateway thermal power entities -> automatically surfaced!
+        living_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        assert living_dev is not None
+        for key in ("heat_recovery_power", "heat_loss_power"):
+            ent_reg.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_slave_2_{key}",
+                config_entry=entry,
+                device_id=living_dev.id,
+            )
+        for gw_key in ("gateway_heat_recovery_power", "gateway_heat_loss_power"):
+            ent = ent_reg.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{DOMAIN}_{entry.entry_id}_{gw_key}",
+                config_entry=entry,
+                device_id=gw_dev.id,
+            )
+            hass.states.async_set(ent.entity_id, "480.0" if "recovery" in gw_key else "62.0")
+
+        room_thermal = build_climate_history_meta_response(hass, scope="room", unit="slave_2")
+        assert "heat_recovery_power" in room_thermal["entities"]
+        assert "heat_loss_power" in room_thermal["entities"]
+        assert room_thermal["live"]["heat_recovery_power"] is not None
+        assert room_thermal["live"]["heat_loss_power"] is not None
+
+        house_thermal = build_climate_history_meta_response(hass, scope="house")
+        assert "heat_recovery_power" in house_thermal["entities"]
+        assert "heat_loss_power" in house_thermal["entities"]
+        assert house_thermal["live"]["heat_recovery_power"] == 480.0
+        assert house_thermal["live"]["heat_loss_power"] == 62.0
+
+        # 3. Climate matrix payload & WS commands (one-shot + room-topic push subscription).
+        matrix = build_climate_matrix_response(hass, language="de")
+        assert matrix["found"] is True
+        assert matrix["outdoor_air_temperature"] == 4.1
+        assert matrix["outdoor_temperature_entity_id"] is not None
+        assert [u["key"] for u in matrix["units"]] == [
+            "slave_2",
+            "slave_3",
+            "slave_4",
+            "slave_5",
+            "slave_6",
+        ]
+        m_living = matrix["units"][0]
+        assert m_living["extract_air_temperature"] == 21.6
+        assert m_living["humidity_extract_air"] == 55
+        assert m_living["dehumidification_possible"] is True
+        assert m_living["co2_extract_air"] == 840
+        assert m_living["heat_recovery_efficiency"] is not None
+        assert m_living["heat_recovery_power_w"] is not None
+        m_office = matrix["units"][2]
+        assert m_office["intensive_active"] is True
+        assert m_office["voc_supply_air"] == 420
+        assert m_office["voc_extract_air"] == 390
+        assert m_office["heat_recovery_power_w"] is None
+        m_bath = matrix["units"][4]
+        assert m_bath["extract_air_temperature"] is None
+        assert m_bath["dehumidification_possible"] is None
+
+        register_ws_commands(hass)
+        ws_handlers = hass.data["websocket_api"]
+        conn = _FakeWsConnection(is_admin=True)
+        ws_handlers[WS_TYPE_CLIMATE_MATRIX][0](
+            hass, conn, {"id": 60, "type": WS_TYPE_CLIMATE_MATRIX, "language": "en"}
+        )
+        assert conn.results[-1][1]["found"] is True
+        assert len(conn.results[-1][1]["units"]) == 5
+
+        ws_handlers[WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX][0](
+            hass, conn, {"id": 61, "type": WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX}
+        )
+        assert len(conn.events) == 1
+        coord.data["slave_2"] = replace(living_state, co2_extract_air=920)
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_DIAGNOSTICS
+        )
+        await asyncio.sleep(0.08)
+        assert len(conn.events) == 1
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_ROOM
+        )
+        await asyncio.sleep(0.08)
+        assert len(conn.events) == 2
+        conn.subscriptions[61]()
+
+        # 4. Dashboard: 4+ climate rooms include climate-matrix-card below house multi-room chart;
+        #    cross-vent with 1 climate + 1 plain uses single-room temp chart.
+        climate_4 = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        assert climate_4["max_columns"] == 3
+        assert climate_4["sections"][0]["column_span"] == 3
+        top_chart = climate_4["sections"][0]["cards"][0]
+        assert top_chart["type"] == "custom:meltem-climate-chart-card"
+        assert top_chart["scope"] == "house"
+        assert top_chart["default_metric"] == "temp"
+        assert top_chart["show_unit_selector"] is True
+        matrix_sec = climate_4["sections"][1]
+        assert matrix_sec["column_span"] == 3
+        assert matrix_sec["cards"][0]["type"] == "custom:meltem-climate-matrix-card"
+        assert matrix_sec["cards"][0]["room_navigation_enabled"] is True
+        hrv_secs = climate_4["sections"][2:]
+        assert len(hrv_secs) == 4
+        assert all(s["cards"][0]["type"] == "custom:meltem-heat-recovery-card" for s in hrv_secs)
+
+        # With 1 climate + 1 plain room, cross-vent uses single-room temp chart (not house compare).
+        coord.rooms = [living, bath]
+        coord._rooms_by_key = {r.key: r for r in coord.rooms}
+        cv_one_climate = build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH, language="en")
+        cv_one_chart = cv_one_climate["sections"][1]["cards"][0]
+        assert cv_one_chart["scope"] == "room"
+        assert cv_one_chart["unit"] == "slave_2"
+        assert cv_one_chart["default_metric"] == "temp"
 
 
 class TestFrontendCodegenTools:

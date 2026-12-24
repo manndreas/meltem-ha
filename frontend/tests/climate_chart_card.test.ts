@@ -26,20 +26,25 @@ import {
   formatTooltipTime,
   HISTORY_REFRESH_MS,
   interpolateSeriesAtTimestamp,
+  isMultiRoomComparison,
   isRecorderUnavailableError,
   isThresholdControlActive,
   mergeAnchorTimeline,
+  metricYAxisUnit,
   parseFiniteState,
   parseHistorySeries,
   parseStatisticsSeries,
   resolveLiveEntityValue,
   resolveMetricDisplayUnit,
+  resolveSeriesLiveValue,
   resolveYTickDecimals,
   STATS_GAP_MS_DAY,
+  seriesEntityId,
   seriesForMetric,
   seriesStepMode,
   splitSeriesSegments,
   statisticsUnitsForMetric,
+  supportsAbsoluteHumidity,
   thresholdForMetric,
   toEpochMs,
 } from "../src/cards/climate_chart/climate-chart-logic.ts";
@@ -118,6 +123,7 @@ function sampleMeta(overrides: Partial<ClimateHistoryMetaPayload> = {}): Climate
         available: true,
       },
     ],
+    compare_units: [],
     ...overrides,
   };
 }
@@ -1875,5 +1881,290 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     await narrowEl.updateComplete;
     expect(narrowEl.shadowRoot?.querySelector(".mc-scrub-dock")).not.toBeNull();
     expect(narrowEl.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+  });
+
+  it("supports AP 6 house multi-room comparison, humidity % RH <-> g/m³ toggle, and opt-in thermal power curves", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const t0 = nowMs - 7_200_000;
+    const t1 = nowMs - 3_600_000;
+
+    const houseCompareMeta: ClimateHistoryMetaPayload = sampleMeta({
+      scope: "house",
+      unit_key: null,
+      name: "Whole-house ventilation",
+      profile: "",
+      profile_label: "",
+      supports_humidity: true,
+      supports_co2: true,
+      supports_voc: true,
+      supports_hrv: true,
+      humidity_starting_point: null,
+      co2_starting_point: null,
+      entities: {
+        supply_air_flow: "sensor.gw_supply",
+        extract_air_flow: "sensor.gw_extract",
+        heat_recovery_power: "sensor.gw_hrv_power",
+        heat_loss_power: "sensor.gw_loss_power",
+      },
+      live: {
+        supply_air_flow: 110,
+        extract_air_flow: 110,
+        heat_recovery_power: 420,
+        heat_loss_power: 68,
+      },
+      compare_units: [
+        {
+          key: "slave_2",
+          name: "Living room",
+          profile: "ii_fc",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.living_temp",
+            humidity_extract_air: "sensor.living_rh",
+            absolute_humidity_extract_air: "sensor.living_abs_hum",
+            co2_extract_air: "sensor.living_co2",
+            heat_recovery_efficiency: "sensor.living_hrv",
+          },
+          live: {
+            extract_air_temperature: 21.6,
+            humidity_extract_air: 55,
+            absolute_humidity_extract_air: 10.4,
+            co2_extract_air: 840,
+            heat_recovery_efficiency: 87.3,
+          },
+        },
+        {
+          key: "slave_3",
+          name: "Bedroom",
+          profile: "ii_f",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.bed_temp",
+            humidity_extract_air: "sensor.bed_rh",
+            absolute_humidity_extract_air: "sensor.bed_abs_hum",
+            heat_recovery_efficiency: "sensor.bed_hrv",
+          },
+          live: {
+            extract_air_temperature: 19.4,
+            humidity_extract_air: 51,
+            absolute_humidity_extract_air: 8.6,
+            heat_recovery_efficiency: 85.0,
+          },
+        },
+        {
+          key: "slave_4",
+          name: "Office",
+          profile: "ii_fc_voc",
+          available: true,
+          entities: {
+            extract_air_temperature: "sensor.office_temp",
+            humidity_extract_air: "sensor.office_rh",
+            co2_extract_air: "sensor.office_co2",
+            voc_supply_air: "sensor.office_voc",
+            heat_recovery_efficiency: "sensor.office_hrv",
+          },
+          live: {
+            extract_air_temperature: 22.8,
+            humidity_extract_air: 47,
+            co2_extract_air: 1120,
+            voc_supply_air: 430,
+            heat_recovery_efficiency: 88.1,
+          },
+        },
+      ],
+    });
+
+    // Pure logic verification for multi-room, thermal, and abs humidity
+    expect(isMultiRoomComparison("temp", houseCompareMeta)).toBe(true);
+    expect(isMultiRoomComparison("airflow", houseCompareMeta)).toBe(false);
+    expect(isMultiRoomComparison("thermal", houseCompareMeta)).toBe(false);
+    expect(supportsAbsoluteHumidity(houseCompareMeta)).toBe(true);
+    expect(availableMetricsForMeta(houseCompareMeta)).toEqual([
+      "airflow",
+      "temp",
+      "co2",
+      "voc",
+      "humidity",
+      "hrv",
+      "thermal",
+    ]);
+    const tempSeries = seriesForMetric("temp", houseCompareMeta);
+    expect(tempSeries).toHaveLength(3);
+    expect(tempSeries.map((s) => s.labelText)).toEqual(["Living room", "Bedroom", "Office"]);
+    expect(seriesEntityId(tempSeries[0], houseCompareMeta)).toBe("sensor.living_temp");
+    expect(seriesForMetric("humidity", houseCompareMeta, "abs")).toHaveLength(2);
+    expect(seriesForMetric("voc", houseCompareMeta)).toHaveLength(1);
+    expect(thresholdForMetric("co2", houseCompareMeta)).toBeNull();
+    expect(thresholdForMetric("humidity", sampleMeta(), "abs")).toBeNull();
+
+    expect(metricYAxisUnit("thermal")).toBe("W");
+    expect(metricYAxisUnit("humidity", "abs")).toBe("g/m³");
+    expect(convertNativeToDisplayUnit("thermal", 500, "kW")).toBe(0.5);
+    expect(formatChartValue("thermal", 420, "en")).toBe("420 W");
+    expect(formatChartValue("thermal", 0.42, "de", "kW")).toBe("0,42 kW");
+    expect(formatChartValue("humidity", 9.8, "de", "g/m³", "abs")).toBe("9,8 g/m³");
+    expect(formatSignedChartDelta("abs_humidity", -2.1, "en")).toBe("−2.1 g/m³");
+    expect(computeMultiSeriesYDomain("thermal", {}).max).toBe(500);
+    expect(computeMultiSeriesYDomain("thermal", {}, null, true, "kW").max).toBe(1);
+    expect(computeMultiSeriesYDomain("humidity", {}, null, true, "g/m³", "abs").max).toBe(16);
+    expect(resolveYTickDecimals("humidity", [0, 4.5, 9], "abs")).toBe(1);
+    expect(
+      statisticsUnitsForMetric("thermal", houseCompareMeta, {
+        "sensor.gw_hrv_power": { state: "0.42", attributes: { unit_of_measurement: "kW" } },
+      }),
+    ).toEqual({ power: "kW" });
+    expect(
+      resolveSeriesLiveValue(tempSeries[0], undefined, houseCompareMeta, "temp", "°C"),
+    ).toEqual({ value: 21.6, unavailable: false });
+
+    // Rendered house multi-room comparison card: single batched Recorder call + sorted tooltip + thermal tab
+    const wsCalls: Array<Record<string, unknown>> = [];
+    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
+      wsCalls.push(msg);
+      if (msg.type === "meltem_ventilation/climate_history_meta") {
+        return houseCompareMeta;
+      }
+      if (msg.type === "history/history_during_period") {
+        const ids = (msg.entity_ids as string[]) ?? [];
+        const res: Record<string, unknown[]> = {};
+        for (const id of ids) {
+          const val = id.includes("office_temp")
+            ? 22.8
+            : id.includes("living_temp")
+              ? 21.6
+              : id.includes("bed_temp")
+                ? 19.4
+                : id.includes("hrv_power")
+                  ? 420
+                  : id.includes("loss_power")
+                    ? 68
+                    : 50;
+          res[id] = [
+            { s: String(val - 0.4), lu: t0 / 1000 },
+            { s: String(val), lu: t1 / 1000 },
+          ];
+        }
+        return res;
+      }
+      return {};
+    });
+
+    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    Object.defineProperty(el, "clientWidth", { value: 760, configurable: true });
+    el.setConfig({ scope: "house", default_metric: "temp", show_unit_selector: true });
+    el.hass = {
+      language: "en",
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(3);
+    });
+    await el.updateComplete;
+
+    // All 3 rooms' temperature sensors were fetched in ONE single batched history WS call!
+    const tempHistoryCall = wsCalls.find(
+      (c) =>
+        c.type === "history/history_during_period" &&
+        Array.isArray(c.entity_ids) &&
+        c.entity_ids.includes("sensor.living_temp"),
+    );
+    expect(tempHistoryCall?.entity_ids).toEqual([
+      "sensor.living_temp",
+      "sensor.bed_temp",
+      "sensor.office_temp",
+    ]);
+
+    // Tab live summary displays min–max range across rooms & summary shows room count.
+    expect(el.shadowRoot?.getElementById("mc-tab-temp")?.textContent).toContain("19.4–22.8 °C");
+    expect(el.shadowRoot?.querySelector(".mc-summary-row")?.textContent).toContain("3 rooms");
+
+    // Keyboard scrub shows rooms sorted descending (Office 22.8 > Living 21.6 > Bedroom 19.4) + Spread line.
+    const plot = el.shadowRoot?.querySelector<HTMLElement>(".mc-plot-wrap");
+    plot?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await el.updateComplete;
+    const ttNames = Array.from(el.shadowRoot?.querySelectorAll(".mc-tt-name") ?? []).map((n) =>
+      n.textContent?.trim(),
+    );
+    expect(ttNames).toEqual(["Office", "Living room", "Bedroom"]);
+    expect(el.shadowRoot?.querySelector(".mc-tt-meta")?.textContent).toContain("Spread:");
+
+    // Switch to opt-in Thermal tab -> fetches gateway thermal entities and renders W unit.
+    el.shadowRoot?.getElementById("mc-tab-thermal")?.click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("W");
+    });
+    expect(el.shadowRoot?.getElementById("mc-tab-thermal")?.textContent).toContain("420 W");
+    el.remove();
+
+    // Room scope humidity % RH <-> g/m³ switch + thermal tab hidden when disabled
+    const roomWithAbsMeta = sampleMeta({
+      entities: {
+        ...sampleMeta().entities,
+        absolute_humidity_extract_air: "sensor.living_abs_ext",
+        absolute_humidity_supply_air: "sensor.living_abs_sup",
+      },
+      live: {
+        ...sampleMeta().live,
+        absolute_humidity_extract_air: 10.2,
+        absolute_humidity_supply_air: 7.9,
+      },
+    });
+    const roomWsCalls: Array<Record<string, unknown>> = [];
+    const roomEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
+    Object.defineProperty(roomEl, "clientWidth", { value: 760, configurable: true });
+    roomEl.setConfig({ unit: "slave_2", default_metric: "humidity" });
+    roomEl.hass = {
+      language: "en",
+      callWS: vi.fn(async (msg: Record<string, unknown>) => {
+        roomWsCalls.push(msg);
+        if (msg.type === "meltem_ventilation/climate_history_meta") return roomWithAbsMeta;
+        if (msg.type === "history/history_during_period") {
+          const res: Record<string, unknown[]> = {};
+          for (const id of (msg.entity_ids as string[]) ?? []) {
+            const v = id.includes("abs_ext")
+              ? 10.2
+              : id.includes("abs_sup")
+                ? 7.9
+                : id.includes("rh_extract")
+                  ? 55
+                  : 40;
+            res[id] = [
+              { s: String(v), lu: t0 / 1000 },
+              { s: String(v), lu: t1 / 1000 },
+            ];
+          }
+          return res;
+        }
+        return {};
+      }) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(roomEl);
+    await vi.waitFor(() => {
+      expect(roomEl.shadowRoot?.querySelector(".mc-hum-mode")).not.toBeNull();
+    });
+    // Thermal tab is NOT rendered when thermal entities are disabled.
+    expect(roomEl.shadowRoot?.getElementById("mc-tab-thermal")).toBeNull();
+    // RH mode shows humidity starting-point threshold badge.
+    expect(roomEl.shadowRoot?.querySelector(".mc-threshold-badge")).not.toBeNull();
+
+    // Toggle to g/m³ -> fetches absolute_humidity entities, hides RH threshold, shows supply-vs-room delta on scrub.
+    const humBtns = Array.from(
+      roomEl.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mc-hum-mode .mv-seg-btn") ?? [],
+    );
+    expect(humBtns).toHaveLength(2);
+    humBtns[1].click();
+    await vi.waitFor(() => {
+      expect(roomEl.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("g/m³");
+    });
+    expect(roomEl.shadowRoot?.querySelector(".mc-threshold-badge")).toBeNull();
+    const roomPlot = roomEl.shadowRoot?.querySelector<HTMLElement>(".mc-plot-wrap");
+    roomPlot?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await roomEl.updateComplete;
+    expect(roomEl.shadowRoot?.querySelector(".mc-tt-meta")?.textContent).toContain(
+      "Supply vs. room: −2.3 g/m³",
+    );
+    roomEl.remove();
   });
 });
