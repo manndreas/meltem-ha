@@ -2430,4 +2430,137 @@ describe("Meltem custom cards in real Chromium", () => {
       usWrap.remove();
     }
   });
+
+  it("renders AP 1 compact overview KPIs, house filter-soon chip, and hidden unit-settings badge cleanly across 360px and 1280px", async () => {
+    applyTheme(false);
+    for (const width of [360, 1280]) {
+      await page.viewport(width, 900);
+
+      // 1. Room card with layout="compact" + kpi_mode="overview"
+      const roomWrap = document.createElement("div");
+      roomWrap.style.width = `${width - 16}px`;
+      const roomCard = document.createElement("mv-browser-room-card") as MeltemRoomCard;
+      roomCard.setConfig({ unit: "slave_2", layout: "compact", kpi_mode: "overview" });
+      roomCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          ...SAMPLE_ROOM,
+          days_until_filter_change: 22,
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      roomWrap.appendChild(roomCard);
+      document.body.appendChild(roomWrap);
+      await vi.waitFor(() =>
+        expect(roomCard.shadowRoot?.querySelector(".mv-metrics-grid")).not.toBeNull(),
+      );
+      await roomCard.updateComplete;
+      const roomHaCard = roomCard.shadowRoot?.querySelector<HTMLElement>("ha-card");
+      expect(roomHaCard).not.toBeNull();
+      expect((roomHaCard?.scrollWidth ?? 0) <= (roomHaCard?.clientWidth ?? 0) + 1).toBe(true);
+      const roomKpiText = roomCard.shadowRoot?.querySelector(".mv-metrics-grid")?.textContent ?? "";
+      expect(roomKpiText).toContain("21,8");
+      expect(roomKpiText).toContain("840");
+      expect(roomKpiText).toContain("Filter: 22");
+      expect(roomKpiText).not.toContain("19,6");
+      expect(roomKpiText).not.toContain("Entfeuchtung");
+      roomWrap.remove();
+
+      // 2. House card with subtle filter-soon chip in header
+      const houseWrap = document.createElement("div");
+      houseWrap.style.width = `${width - 16}px`;
+      const houseCard = document.createElement("mv-browser-house-card") as MeltemHouseControlCard;
+      houseCard.setConfig({ show_header: true, room_navigation_enabled: true });
+      houseCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          ...SAMPLE_HOUSE,
+          alerts: [],
+          units: SAMPLE_HOUSE.units.map((u) =>
+            u.key === "slave_4"
+              ? { ...u, filter_change_due: false, days_until_filter_change: 22 }
+              : u,
+          ),
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      houseWrap.appendChild(houseCard);
+      document.body.appendChild(houseWrap);
+      await vi.waitFor(() =>
+        expect(
+          houseCard.shadowRoot?.querySelector(".mv-house-header-end button.mv-chip.is-warn"),
+        ).not.toBeNull(),
+      );
+      await houseCard.updateComplete;
+      const houseHaCard = houseCard.shadowRoot?.querySelector<HTMLElement>("ha-card");
+      expect((houseHaCard?.scrollWidth ?? 0) <= (houseHaCard?.clientWidth ?? 0) + 1).toBe(true);
+      const filterSoonBtn = houseCard.shadowRoot?.querySelector<HTMLButtonElement>(
+        ".mv-house-header-end button.mv-chip.is-warn",
+      );
+      expect(filterSoonBtn?.getBoundingClientRect().height ?? 0).toBeGreaterThanOrEqual(24);
+      houseWrap.remove();
+
+      // 3. Unit settings card with show_unit_badge=false and show_profile_badge=false
+      const usWrap = document.createElement("div");
+      usWrap.style.width = `${width - 16}px`;
+      const usCard = document.createElement(
+        "mv-browser-unit-settings-card",
+      ) as MeltemUnitSettingsCard;
+      usCard.setConfig({
+        unit: "slave_2",
+        show_header: true,
+        show_unit_badge: false,
+        show_profile_badge: false,
+      });
+      usCard.hass = {
+        language: "de",
+        callWS: vi.fn(async () => ({
+          found: true,
+          language: "de",
+          server_now_utc: "2026-12-22T20:00:00Z",
+          entry_id: "e1",
+          unit_key: "slave_2",
+          device_id: "dev_2",
+          device_url: "/config/devices/device/dev_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          profile_label: "M-WRG-II (-FC)",
+          max_airflow: 100,
+          available: true,
+          operation_mode: "manual",
+          control_settings_available: true,
+          supports_humidity_control: true,
+          supports_co2_control: false,
+          humidity_extract_air: 52,
+          co2_extract_air: null,
+          humidity_settings: [
+            {
+              key: "humidity_starting_point",
+              entity_id: "number.living_h_start",
+              enabled: true,
+              value: 60,
+              min_value: 40,
+              max_value: 80,
+              step: 1,
+              unit: "%",
+              write_status: null,
+              write_status_detail: null,
+            },
+          ],
+          co2_settings: [],
+          external_input_enabled: false,
+          external_input_settings: [],
+          entities: {},
+        })) as unknown as HomeAssistant["callWS"],
+      };
+      usWrap.appendChild(usCard);
+      document.body.appendChild(usWrap);
+      await vi.waitFor(() =>
+        expect(usCard.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull(),
+      );
+      await usCard.updateComplete;
+      expect(usCard.shadowRoot?.querySelector(".us-unit-name")).toBeNull();
+      const usHaCard = usCard.shadowRoot?.querySelector<HTMLElement>("ha-card");
+      expect((usHaCard?.scrollWidth ?? 0) <= (usHaCard?.clientWidth ?? 0) + 1).toBe(true);
+      usWrap.remove();
+    }
+  });
 });

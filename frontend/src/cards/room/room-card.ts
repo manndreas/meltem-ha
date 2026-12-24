@@ -1219,12 +1219,13 @@ export class MeltemRoomCard extends LitElement {
   ): TemplateResult | typeof nothing {
     const lang = this._lang();
     const compact = this._config.layout === "compact";
-    const showClimateKpis = kpiMode === "all";
-    const showAqKpis = kpiMode === "all" || kpiMode === "air_quality";
+    const showCoreClimate = kpiMode === "all" || kpiMode === "overview";
+    const showHrvKpis = kpiMode === "all";
+    const showAqKpis = kpiMode === "all" || kpiMode === "overview" || kpiMode === "air_quality";
     const metrics: TemplateResult[] = [];
     const callouts: TemplateResult[] = [];
 
-    if (showClimateKpis && data.extract_air_temperature !== null) {
+    if (showCoreClimate && data.extract_air_temperature !== null) {
       metrics.push(
         this._renderMetricItem(
           "mdi:home-thermometer-outline",
@@ -1235,7 +1236,7 @@ export class MeltemRoomCard extends LitElement {
       );
     }
 
-    if (showClimateKpis && data.supply_air_temperature !== null) {
+    if (showHrvKpis && data.supply_air_temperature !== null) {
       metrics.push(
         this._renderMetricItem(
           "mdi:thermometer-lines",
@@ -1246,7 +1247,7 @@ export class MeltemRoomCard extends LitElement {
       );
     }
 
-    if (showClimateKpis && data.supports_humidity && data.humidity_extract_air !== null) {
+    if (showCoreClimate && data.supports_humidity && data.humidity_extract_air !== null) {
       metrics.push(
         this._renderMetricItem(
           "mdi:water-percent",
@@ -1278,7 +1279,7 @@ export class MeltemRoomCard extends LitElement {
       );
     }
 
-    if (showClimateKpis && data.heat_recovery_efficiency !== null) {
+    if (showHrvKpis && data.heat_recovery_efficiency !== null) {
       metrics.push(
         this._renderMetricItem(
           "mdi:swap-horizontal-circle-outline",
@@ -1288,7 +1289,7 @@ export class MeltemRoomCard extends LitElement {
           data.heat_recovery_efficiency >= 75 ? "ok" : "neutral",
         ),
       );
-    } else if (showClimateKpis && !compact && data.heat_recovery_status !== null) {
+    } else if (showHrvKpis && !compact && data.heat_recovery_status !== null) {
       const hrvTip = hrvStatusTooltip(data.heat_recovery_status, room);
       if (hrvTip) {
         callouts.push(html`
@@ -1306,7 +1307,7 @@ export class MeltemRoomCard extends LitElement {
       }
     }
 
-    if (showClimateKpis && data.supports_humidity && data.dehumidification_possible === true) {
+    if (showHrvKpis && data.supports_humidity && data.dehumidification_possible === true) {
       const tipText = formatDehumidifyTooltip(data, lang, room.dehumidify_tooltip);
       if (compact) {
         metrics.push(html`
@@ -1350,7 +1351,7 @@ export class MeltemRoomCard extends LitElement {
       );
     }
 
-    const hasOutdoor = showClimateKpis && data.outdoor_air_temperature !== null;
+    const hasOutdoor = showHrvKpis && data.outdoor_air_temperature !== null;
     const inlineFilterInKpiRow =
       !compact && !hasOutdoor && hasFilter && (metrics.length > 0 || callouts.length > 0);
     if (inlineFilterInKpiRow) {

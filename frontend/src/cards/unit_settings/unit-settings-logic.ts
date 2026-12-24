@@ -12,6 +12,7 @@ export interface UnitSettingsCardConfig {
   unit?: string;
   entity?: string;
   show_header?: boolean;
+  show_unit_badge?: boolean;
   show_profile_badge?: boolean;
   default_expand_curves?: boolean;
   language?: string;

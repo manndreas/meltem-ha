@@ -179,6 +179,7 @@ def _unit_settings_card_config(
     room: RoomConfig,
     *,
     show_profile_badge: bool = True,
+    show_unit_badge: bool = True,
 ) -> dict[str, Any]:
     card: dict[str, Any] = {
         "type": "custom:meltem-unit-settings-card",
@@ -188,6 +189,8 @@ def _unit_settings_card_config(
     }
     if not show_profile_badge:
         card["show_profile_badge"] = False
+    if not show_unit_badge:
+        card["show_unit_badge"] = False
     return card
 
 
@@ -269,38 +272,6 @@ def _maintenance_logbook_card_config(
     }
 
 
-_ROOM_LOGBOOK_ENTITY_KEYS: tuple[str, ...] = (
-    "operation_mode",
-    "preset_mode",
-    "intensive",
-    "link_airflow",
-    "error_status",
-    "frost_protection_active",
-    "filter_change_due",
-    "connectivity",
-)
-
-
-def _room_logbook_card_config(
-    hass: HomeAssistant,
-    coordinator: MeltemDataUpdateCoordinator,
-    room: RoomConfig,
-    lang: str,
-) -> dict[str, Any] | None:
-    entities = resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
-    tracked = [entities[key] for key in _ROOM_LOGBOOK_ENTITY_KEYS if key in entities]
-    if not tracked:
-        return None
-    return {
-        "type": "logbook",
-        "title": t(lang, "dashboard.logbook_room_title"),
-        "hours_to_show": 24,
-        "name_detail": "entity",
-        "entities": tracked,
-        "grid_options": {"columns": "full", "rows": "auto"},
-    }
-
-
 def _room_card_config(
     room: RoomConfig,
     *,
@@ -329,6 +300,7 @@ def _room_section(
     rooms: Sequence[RoomConfig] | None = None,
     layout: str = "compact",
     include_navigation: bool = True,
+    kpi_mode: str | None = None,
 ) -> dict[str, Any]:
     return {
         "type": "grid",
@@ -338,6 +310,7 @@ def _room_section(
                 rooms=rooms,
                 layout=layout,
                 include_navigation=include_navigation,
+                kpi_mode=kpi_mode,
             )
         ],
     }
@@ -383,7 +356,13 @@ def _overview_view(
         )
     ]
     sections.extend(
-        _room_section(room, rooms=coordinator.rooms, layout="compact", include_navigation=True)
+        _room_section(
+            room,
+            rooms=coordinator.rooms,
+            layout="compact",
+            include_navigation=True,
+            kpi_mode="overview",
+        )
         for room in coordinator.rooms
     )
     return {
@@ -515,7 +494,6 @@ def _room_subview(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     room: RoomConfig,
-    lang: str,
 ) -> dict[str, Any]:
     has_hrv = room.profile in HUMIDITY_PROFILES
     primary_cards: list[dict[str, Any]] = [
@@ -527,7 +505,9 @@ def _room_subview(
         ),
     ]
     if has_hrv or has_enabled_external_input_entities(hass, coordinator.entry_id, room.key):
-        primary_cards.append(_unit_settings_card_config(room, show_profile_badge=False))
+        primary_cards.append(
+            _unit_settings_card_config(room, show_profile_badge=False, show_unit_badge=False)
+        )
 
     secondary_cards: list[dict[str, Any]] = []
     if has_hrv:
@@ -541,11 +521,6 @@ def _room_subview(
             compact_title=True,
         )
     )
-    if (logbook_card := _room_logbook_card_config(hass, coordinator, room, lang)) is not None:
-        if has_hrv:
-            primary_cards.append(logbook_card)
-        else:
-            secondary_cards.append(logbook_card)
 
     sections: list[dict[str, Any]] = [
         {"type": "grid", "cards": primary_cards},
@@ -578,7 +553,7 @@ def build_dashboard_config(
         if any(room.profile in HUMIDITY_PROFILES for room in coordinator.rooms):
             views.append(_climate_view(coordinator, lang))
         views.append(_maintenance_view(hass, coordinator, lang))
-        views.extend(_room_subview(hass, coordinator, room, lang) for room in coordinator.rooms)
+        views.extend(_room_subview(hass, coordinator, room) for room in coordinator.rooms)
     return {
         "title": t(lang, "dashboard.title"),
         "views": views,
@@ -605,7 +580,7 @@ def build_view_config(
     if view == "room" and coordinator is not None:
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:
-            return _room_subview(hass, coordinator, room, lang)
+            return _room_subview(hass, coordinator, room)
     return _overview_view(coordinator, lang)
 
 

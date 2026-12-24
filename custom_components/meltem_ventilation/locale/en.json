@@ -6,7 +6,6 @@
     "view_cross_ventilation": "Cross-ventilation",
     "view_climate": "Climate & HRV",
     "view_maintenance": "Maintenance & System",
-    "logbook_room_title": "Recent activity",
     "logbook_maintenance_title": "System & fault log",
     "empty_title": "No Meltem units configured",
     "empty_body": "Configure your Meltem M-WRG-GW gateway and units under Settings → Devices & services → Meltem Modbus."
@@ -118,6 +117,10 @@
     "units_online": "{available}/{total} online",
     "gateway_offline": "Gateway offline",
     "outdoor_temp_chip": "Outdoor {temp}",
+    "filter_soon_single": "Filter: {days} d",
+    "filter_soon_multi": "{count} filters soon",
+    "filter_soon_tooltip": "Filter replacement due soon: {details}",
+    "capacity_tooltip": "{pct} of {max} m³/h total installed capacity",
     "total_supply": "Total supply",
     "total_extract": "Total extract",
     "total_balance": "House balance",

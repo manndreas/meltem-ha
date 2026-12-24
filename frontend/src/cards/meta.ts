@@ -37,6 +37,13 @@ function _localizedLabel(
   return table[name] ?? name;
 }
 
+const _UNIT_DEVICE_SELECTOR = {
+  device: {
+    integration: "meltem_ventilation",
+    entity: { integration: "meltem_ventilation", domain: "fan" },
+  },
+};
+
 export interface CardMeta {
   tagName: string;
   card: CustomCardRegistration;
@@ -66,7 +73,7 @@ export const CARD_METAS: readonly CardMeta[] = [
     }),
     configForm: () => ({
       schema: [
-        { name: "unit", selector: { text: {} } },
+        { name: "unit", selector: _UNIT_DEVICE_SELECTOR },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         {
           name: "layout",
@@ -90,6 +97,12 @@ export const CARD_METAS: readonly CardMeta[] = [
               options: [
                 { value: "all", label: _isEditorGerman() ? "Alle Werte" : "All KPIs" },
                 {
+                  value: "overview",
+                  label: _isEditorGerman()
+                    ? "Übersicht (Raum, Feuchte, CO₂/VOC)"
+                    : "Overview (Room, humidity, CO₂/VOC)",
+                },
+                {
                   value: "air_quality",
                   label: _isEditorGerman()
                     ? "Nur Luftqualität (CO₂/VOC)"
@@ -106,7 +119,7 @@ export const CARD_METAS: readonly CardMeta[] = [
         _localizedLabel(
           schema.name,
           {
-            unit: "Unit key or name (optional)",
+            unit: "Ventilation unit (optional)",
             entity: "Unit entity (optional)",
             layout: "Card layout",
             show_header: "Show card header",
@@ -115,7 +128,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             navigation_path: "Detail view path (optional)",
           },
           {
-            unit: "Geräteschlüssel oder Name (optional)",
+            unit: "Lüftungsgerät (optional)",
             entity: "Geräte-Entität (optional)",
             layout: "Karten-Layout",
             show_header: "Kartenkopf anzeigen",
@@ -226,7 +239,7 @@ export const CARD_METAS: readonly CardMeta[] = [
     }),
     configForm: () => ({
       schema: [
-        { name: "unit", selector: { text: {} } },
+        { name: "unit", selector: _UNIT_DEVICE_SELECTOR },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         { name: "show_header", selector: { boolean: {} } },
         { name: "show_unit_badge", selector: { boolean: {} } },
@@ -237,7 +250,7 @@ export const CARD_METAS: readonly CardMeta[] = [
         _localizedLabel(
           schema.name,
           {
-            unit: "Unit key or name (optional)",
+            unit: "Ventilation unit (optional)",
             entity: "Unit entity (optional)",
             show_header: "Show card header",
             show_unit_badge: "Show unit badge",
@@ -245,7 +258,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             chart_sync_enabled: "Show shortcut to focus climate history chart",
           },
           {
-            unit: "Geräteschlüssel oder Name (optional)",
+            unit: "Lüftungsgerät (optional)",
             entity: "Geräte-Entität (optional)",
             show_header: "Kartenkopf anzeigen",
             show_unit_badge: "Geräte-Badge anzeigen",
@@ -288,7 +301,7 @@ export const CARD_METAS: readonly CardMeta[] = [
             },
           },
         },
-        { name: "unit", selector: { text: {} } },
+        { name: "unit", selector: _UNIT_DEVICE_SELECTOR },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         {
           name: "default_metric",
@@ -332,7 +345,7 @@ export const CARD_METAS: readonly CardMeta[] = [
           schema.name,
           {
             scope: "Chart scope",
-            unit: "Unit key or name (optional)",
+            unit: "Ventilation unit (optional)",
             entity: "Unit entity (optional)",
             default_metric: "Default metric tab",
             default_range: "Default time range",
@@ -342,7 +355,7 @@ export const CARD_METAS: readonly CardMeta[] = [
           },
           {
             scope: "Diagramm-Bereich",
-            unit: "Geräteschlüssel oder Name (optional)",
+            unit: "Lüftungsgerät (optional)",
             entity: "Geräte-Entität (optional)",
             default_metric: "Standard-Metrik",
             default_range: "Standard-Zeitraum",
@@ -368,13 +381,15 @@ export const CARD_METAS: readonly CardMeta[] = [
     stubConfig: () => ({
       type: "custom:meltem-unit-settings-card",
       show_header: true,
+      show_unit_badge: true,
       show_profile_badge: true,
     }),
     configForm: () => ({
       schema: [
-        { name: "unit", selector: { text: {} } },
+        { name: "unit", selector: _UNIT_DEVICE_SELECTOR },
         { name: "entity", selector: { entity: { integration: "meltem_ventilation" } } },
         { name: "show_header", selector: { boolean: {} } },
+        { name: "show_unit_badge", selector: { boolean: {} } },
         { name: "show_profile_badge", selector: { boolean: {} } },
         { name: "default_expand_curves", selector: { boolean: {} } },
       ],
@@ -382,16 +397,18 @@ export const CARD_METAS: readonly CardMeta[] = [
         _localizedLabel(
           schema.name,
           {
-            unit: "Unit key or name (optional)",
+            unit: "Ventilation unit (optional)",
             entity: "Unit entity (optional)",
             show_header: "Show card header",
+            show_unit_badge: "Show unit badge",
             show_profile_badge: "Show unit profile badge",
             default_expand_curves: "Expand control curves by default",
           },
           {
-            unit: "Geräteschlüssel oder Name (optional)",
+            unit: "Lüftungsgerät (optional)",
             entity: "Geräte-Entität (optional)",
             show_header: "Kartenkopf anzeigen",
+            show_unit_badge: "Geräte-Badge anzeigen",
             show_profile_badge: "Geräteprofil-Badge anzeigen",
             default_expand_curves: "Regelkurven standardmäßig aufklappen",
           },

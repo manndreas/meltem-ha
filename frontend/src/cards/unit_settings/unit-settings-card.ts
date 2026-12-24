@@ -305,10 +305,13 @@ export class MeltemUnitSettingsCard extends LitElement {
     const normalizedEntity = _normalizeTargetRef(raw.entity);
     const defaultExpand =
       typeof raw.default_expand_curves === "boolean" ? raw.default_expand_curves : undefined;
+    const showUnitBadge =
+      typeof raw.show_unit_badge === "boolean" ? raw.show_unit_badge : undefined;
     this._config = {
       ...(config || {}),
       unit: normalizedUnit,
       entity: normalizedEntity,
+      show_unit_badge: showUnitBadge,
       default_expand_curves: defaultExpand,
     };
     const targetChanged = prev.unit !== this._config.unit || prev.entity !== this._config.entity;
@@ -1378,6 +1381,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     const anyCurveExpanded =
       (data.supports_humidity_control && this._expandedCurves.has("humidity")) ||
       (data.supports_co2_control && this._expandedCurves.has("co2"));
+    const showUnitBadge = this._config.show_unit_badge !== false;
     const showProfileBadge = this._config.show_profile_badge !== false;
     const alertId = `${this._uid}-validation-alert`;
     const isManualMode = data.operation_mode === "manual" || data.operation_mode === "unbalanced";
@@ -1410,7 +1414,9 @@ export class MeltemUnitSettingsCard extends LitElement {
                     <span>${this._t("title")}</span>
                   </span>
                   ${
-                    modeChipKey || data.name || (showProfileBadge && data.profile_label)
+                    modeChipKey ||
+                    (showUnitBadge && data.name) ||
+                    (showProfileBadge && data.profile_label)
                       ? html`
                           <span class="us-header-meta">
                             ${
@@ -1421,7 +1427,7 @@ export class MeltemUnitSettingsCard extends LitElement {
                                 : nothing
                             }
                             ${
-                              data.name
+                              showUnitBadge && data.name
                                 ? html`<span class="mv-chip is-compact us-unit-name"
                                     ><span class="mv-chip-truncate">${data.name}</span></span
                                   >`

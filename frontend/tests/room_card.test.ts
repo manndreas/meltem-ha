@@ -314,6 +314,7 @@ describe("room-logic pure helpers", () => {
     // KPI mode resolution & localStorage persistence helpers
     expect(resolveRoomKpiMode({})).toBe("all");
     expect(resolveRoomKpiMode({ show_kpis: false })).toBe("none");
+    expect(resolveRoomKpiMode({ kpi_mode: "overview", show_kpis: false })).toBe("overview");
     expect(resolveRoomKpiMode({ kpi_mode: "air_quality", show_kpis: false })).toBe("air_quality");
     expect(resolveRoomKpiMode({ kpi_mode: "none" })).toBe("none");
     expect(resolveRoomKpiMode({ kpi_mode: "all" })).toBe("all");
@@ -1002,6 +1003,31 @@ describe("<meltem-room-card> component interactions", () => {
         option: "inactive",
       });
     });
+
+    // kpi_mode="overview" in compact mode keeps Room temp, Humidity, CO₂/VOC, and Filter warnings,
+    // while omitting HRV-detail KPIs (Supply temp, HRV %, Drying possible).
+    card.setConfig({ unit: "slave_3", layout: "compact", kpi_mode: "overview" });
+    sub.push(
+      makeRoomPayload({
+        extract_air_temperature: 21.5,
+        supply_air_temperature: 19.4,
+        humidity_extract_air: 52,
+        supports_co2: true,
+        co2_extract_air: 685,
+        heat_recovery_efficiency: 86,
+        dehumidification_possible: true,
+        days_until_filter_change: 22,
+      }),
+    );
+    await card.updateComplete;
+    const overviewKpiText = card.shadowRoot?.querySelector(".mv-metrics-grid")?.textContent ?? "";
+    expect(overviewKpiText).toContain("21.5");
+    expect(overviewKpiText).toContain("52%");
+    expect(overviewKpiText).toContain("685\u00a0ppm");
+    expect(overviewKpiText).toContain("Filter: 22 d");
+    expect(overviewKpiText).not.toContain("19.4");
+    expect(overviewKpiText).not.toContain("86%");
+    expect(overviewKpiText).not.toContain("Drying possible");
 
     // kpi_mode="air_quality" in full mode keeps CO₂/VOC and combines Filter inline (no duplicate footer divider).
     card.setConfig({ unit: "slave_3", layout: "full", kpi_mode: "air_quality" });

@@ -4,6 +4,7 @@
 
 import type { CommonUiI18nKey, HouseCardI18nKey } from "../../generated/card_i18n.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
+import { isGermanLang } from "../../shared/format.ts";
 import { type CardTone, type ChipTone, DEFAULT_BALANCED_RETURN_AIRFLOW } from "../shared.ts";
 
 export interface HouseCardConfig {
@@ -70,6 +71,16 @@ export interface HouseAirflowCapacity {
   supplyFillPct: number;
   extractFillPct: number;
 }
+
+export interface HouseFilterSoonInfo {
+  count: number;
+  minDays: number;
+  label: string;
+  tooltip: string;
+  navigationPath: string;
+}
+
+export const HOUSE_FILTER_SOON_DAYS = 30;
 
 export type HouseLabels = Readonly<Record<HouseCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
@@ -374,6 +385,53 @@ export function computeHouseAirflowCapacity(data: HouseOverviewPayload): HouseAi
     extractPct: extract.pct,
     supplyFillPct: supply.fillPct,
     extractFillPct: extract.fillPct,
+  };
+}
+
+/**
+ * Summarize units whose filter change is due soon (`<= 30 d`) without yet being
+ * overdue (`filter_change_due === true`, which already produces a full alert row).
+ */
+export function computeHouseFilterSoon(
+  data: HouseOverviewPayload,
+  labels: HouseLabels,
+  lang: string,
+): HouseFilterSoonInfo | null {
+  const soonUnits = data.units
+    .filter(
+      (u): u is typeof u & { days_until_filter_change: number } =>
+        u.filter_change_due !== true &&
+        typeof u.days_until_filter_change === "number" &&
+        Number.isFinite(u.days_until_filter_change) &&
+        u.days_until_filter_change <= HOUSE_FILTER_SOON_DAYS,
+    )
+    .sort(
+      (a, b) =>
+        a.days_until_filter_change - b.days_until_filter_change || a.name.localeCompare(b.name),
+    );
+  if (soonUnits.length === 0) {
+    return null;
+  }
+  const minDays = Math.max(0, Math.round(soonUnits[0].days_until_filter_change));
+  const label =
+    soonUnits.length === 1
+      ? labels.filter_soon_single.replaceAll("{days}", String(minDays))
+      : labels.filter_soon_multi.replaceAll("{count}", String(soonUnits.length));
+  const de = isGermanLang(lang);
+  const details = soonUnits
+    .map((u) => {
+      const days = Math.max(0, Math.round(u.days_until_filter_change));
+      return de ? `${u.name} (${days}\u00a0T.)` : `${u.name} (${days} d)`;
+    })
+    .join(", ");
+  const tooltip = labels.filter_soon_tooltip.replaceAll("{details}", details);
+  const navigationPath = soonUnits.length === 1 ? soonUnits[0].navigation_path : "maintenance";
+  return {
+    count: soonUnits.length,
+    minDays,
+    label,
+    tooltip,
+    navigationPath,
   };
 }
 

@@ -665,6 +665,7 @@ class TestSubscriptionsAndWebSockets:
             "custom:meltem-room-card"
         )
         assert full_dash["views"][0]["sections"][1]["cards"][0]["layout"] == "compact"
+        assert full_dash["views"][0]["sections"][1]["cards"][0]["kpi_mode"] == "overview"
         assert full_dash["views"][1]["path"] == CROSS_VENTILATION_VIEW_PATH
         assert full_dash["views"][1]["sections"][0]["cards"][0]["type"] == (
             "custom:meltem-cross-ventilation-card"
@@ -689,9 +690,8 @@ class TestSubscriptionsAndWebSockets:
         assert "show_kpis" not in room_view["sections"][0]["cards"][0]
         assert room_view["sections"][0]["cards"][1]["type"] == "custom:meltem-unit-settings-card"
         assert room_view["sections"][0]["cards"][1]["show_profile_badge"] is False
-        assert room_view["sections"][0]["cards"][2]["type"] == "logbook"
-        assert room_view["sections"][0]["cards"][2]["title"] == "Recent activity"
-        assert room_view["sections"][0]["cards"][2]["name_detail"] == "entity"
+        assert room_view["sections"][0]["cards"][1]["show_unit_badge"] is False
+        assert len(room_view["sections"][0]["cards"]) == 2
         assert room_view["sections"][1]["cards"][0]["type"] == "custom:meltem-heat-recovery-card"
         assert room_view["sections"][1]["cards"][0]["show_unit_badge"] is False
         assert room_view["sections"][1]["cards"][1]["type"] == "custom:meltem-climate-chart-card"
@@ -704,10 +704,9 @@ class TestSubscriptionsAndWebSockets:
         ]
         assert "show_kpis" not in plain_room_view["sections"][0]["cards"][0]
         assert "kpi_mode" not in plain_room_view["sections"][0]["cards"][0]
-        assert plain_room_view["sections"][1]["cards"][0]["type"] == (
+        assert [c["type"] for c in plain_room_view["sections"][1]["cards"]] == [
             "custom:meltem-climate-chart-card"
-        )
-        assert plain_room_view["sections"][1]["cards"][1]["type"] == "logbook"
+        ]
         assert build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH)["path"] == (
             CROSS_VENTILATION_VIEW_PATH
         )

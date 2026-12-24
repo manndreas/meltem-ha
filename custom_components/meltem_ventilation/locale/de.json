@@ -6,7 +6,6 @@
     "view_cross_ventilation": "Querlüftung",
     "view_climate": "Klima & WRG",
     "view_maintenance": "Wartung & System",
-    "logbook_room_title": "Letzte Aktivitäten",
     "logbook_maintenance_title": "System- & Störungsprotokoll",
     "empty_title": "Keine Meltem-Geräte eingerichtet",
     "empty_body": "Richte dein Meltem M-WRG-GW-Gateway und deine Geräte unter Einstellungen → Geräte & Dienste → Meltem Modbus ein."
@@ -118,6 +117,10 @@
     "units_online": "{available}/{total} online",
     "gateway_offline": "Gateway getrennt",
     "outdoor_temp_chip": "Außen {temp}",
+    "filter_soon_single": "Filter: {days}\u00a0T.",
+    "filter_soon_multi": "{count} Filter bald fällig",
+    "filter_soon_tooltip": "Filterwechsel bald fällig: {details}",
+    "capacity_tooltip": "{pct} von {max}\u00a0m³/h installierter Gesamtkapazität",
     "total_supply": "Gesamt-Zuluft",
     "total_extract": "Gesamt-Abluft",
     "total_balance": "Haus-Bilanz",

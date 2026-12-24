@@ -297,7 +297,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     type PickerCtor = CustomElementConstructor & {
       getStubConfig: () => Record<string, unknown>;
       getConfigForm: () => {
-        schema: Array<{ name: string }>;
+        schema: Array<{ name: string; selector?: Record<string, unknown> }>;
         computeLabel: (s: { name: string }) => string;
       };
     };
@@ -325,14 +325,26 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     });
     expect(settingsCtor.getStubConfig()).toMatchObject({
       type: "custom:meltem-unit-settings-card",
+      show_unit_badge: true,
       show_profile_badge: true,
     });
     expect(maintCtor.getStubConfig()).toMatchObject({
       type: "custom:meltem-health-maintenance-card",
       sections: "all",
     });
+    // All unit-scoped cards use the native HA device selector scoped to fan-bearing Meltem units.
+    for (const ctor of [roomCtor, hrvCtor, chartCtor, settingsCtor]) {
+      const unitField = ctor.getConfigForm().schema.find((f) => f.name === "unit");
+      expect(unitField?.selector).toEqual({
+        device: {
+          integration: "meltem_ventilation",
+          entity: { integration: "meltem_ventilation", domain: "fan" },
+        },
+      });
+    }
     document.documentElement.lang = "en";
     expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Card layout");
+    expect(roomCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Ventilation unit");
     expect(roomCtor.getConfigForm().computeLabel({ name: "show_profile_badge" })).toContain(
       "profile badge",
     );
@@ -343,12 +355,17 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       "room subview",
     );
     expect(cvCtor.getConfigForm().computeLabel({ name: "default_airflow" })).toContain("m³/h");
-    expect(hrvCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Unit key");
+    expect(hrvCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Ventilation unit");
     expect(hrvCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
       "unit badge",
     );
     expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Chart scope");
-    expect(settingsCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Unit key");
+    expect(settingsCtor.getConfigForm().computeLabel({ name: "unit" })).toContain(
+      "Ventilation unit",
+    );
+    expect(settingsCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
+      "unit badge",
+    );
     expect(
       maintCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
     ).toContain("cumulative");
@@ -363,6 +380,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
 
     document.documentElement.lang = "de";
     expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Karten-Layout");
+    expect(roomCtor.getConfigForm().computeLabel({ name: "unit" })).toContain("Lüftungsgerät");
     expect(roomCtor.getConfigForm().computeLabel({ name: "show_profile_badge" })).toContain(
       "Geräteprofil-Badge",
     );
@@ -382,6 +400,9 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(chartCtor.getConfigForm().computeLabel({ name: "scope" })).toBe("Diagramm-Bereich");
     expect(settingsCtor.getConfigForm().computeLabel({ name: "show_header" })).toBe(
       "Kartenkopf anzeigen",
+    );
+    expect(settingsCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
+      "Geräte-Badge",
     );
     expect(settingsCtor.getConfigForm().computeLabel({ name: "default_expand_curves" })).toContain(
       "Regelkurven",

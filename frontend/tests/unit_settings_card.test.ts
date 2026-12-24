@@ -1296,6 +1296,16 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       expect(
         plainEl.shadowRoot?.querySelector(".mv-card-header .mv-chip:not(.us-unit-name)"),
       ).toBeNull();
+      // show_unit_badge=false suppresses redundant unit name chip in room subviews.
+      plainEl.setConfig({
+        unit: "slave_3",
+        show_unit_badge: false,
+        show_profile_badge: false,
+        language: "en",
+      });
+      await plainEl.updateComplete;
+      expect(plainEl.shadowRoot?.querySelector(".us-unit-name")).toBeNull();
+      expect(plainEl.shadowRoot?.querySelector(".us-header-meta")).toBeNull();
       plainEl.remove();
     } finally {
       window.removeEventListener("hass-more-info", onMoreInfo);

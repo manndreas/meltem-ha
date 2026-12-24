@@ -8,6 +8,7 @@ import {
   computeBalanceGauge,
   computeHouseAirflowCapacity,
   computeHouseCardTone,
+  computeHouseFilterSoon,
   computeHouseIntensiveState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
@@ -1330,6 +1331,144 @@ describe("<meltem-house-control-card> component interactions", () => {
       ".mv-cross-banner .mv-btn-tonal",
     ) as HTMLButtonElement;
     expect(returnBtn.disabled).toBe(true);
+    card.remove();
+  });
+
+  it("summarizes filters due soon and exposes capacity utilization tooltips cleanly", async () => {
+    const enHouse = HOUSE_CARD_I18N.en;
+    const deHouse = HOUSE_CARD_I18N.de;
+
+    // Pure helper: none when all filters > 30 d or already overdue (covered by alert).
+    expect(computeHouseFilterSoon(makeHousePayload(), enHouse, "en")).toBeNull();
+    expect(
+      computeHouseFilterSoon(
+        makeHousePayload({
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Bath",
+              filter_change_due: true,
+              days_until_filter_change: 0,
+            }),
+          ],
+        }),
+        enHouse,
+        "en",
+      ),
+    ).toBeNull();
+
+    // Single unit due soon links to its room view; multi-unit links to maintenance (sorted by urgency).
+    const singleSoon = computeHouseFilterSoon(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Living", days_until_filter_change: 95 }),
+          makeHouseUnit({ key: "slave_4", name: "Bath", days_until_filter_change: 22 }),
+        ],
+      }),
+      enHouse,
+      "en",
+    );
+    expect(singleSoon).toMatchObject({
+      count: 1,
+      minDays: 22,
+      label: "Filter: 22 d",
+      navigationPath: "room-slave_4",
+    });
+    expect(singleSoon?.tooltip).toContain("Bath (22 d)");
+
+    const multiSoonDe = computeHouseFilterSoon(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Wohnzimmer", days_until_filter_change: 28 }),
+          makeHouseUnit({ key: "slave_4", name: "Bad", days_until_filter_change: 14 }),
+        ],
+      }),
+      deHouse,
+      "de",
+    );
+    expect(multiSoonDe).toMatchObject({
+      count: 2,
+      minDays: 14,
+      label: "2 Filter bald fällig",
+      navigationPath: "maintenance",
+    });
+    expect(multiSoonDe?.tooltip).toContain("Bad (14\u00a0T.), Wohnzimmer (28\u00a0T.)");
+
+    // Standalone dashboard renders filter-soon chip as static span (no dead relative navigation)
+    // and exposes capacity tooltip + sr-only description on supply/extract cells.
+    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
+    card.setConfig({ show_header: true });
+    const { hass, push } = makeHouseHass(
+      makeHousePayload({
+        total_supply_air_flow: 95,
+        total_extract_air_flow: 100,
+        total_airflow_balance: -5,
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Living", max_airflow: 100 }),
+          makeHouseUnit({ key: "slave_3", name: "Bedroom", max_airflow: 100 }),
+          makeHouseUnit({
+            key: "slave_4",
+            name: "Bath",
+            max_airflow: 97,
+            days_until_filter_change: 22,
+          }),
+        ],
+      }),
+    );
+    card.hass = hass;
+    document.body.appendChild(card);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-house-kpis")).not.toBeNull();
+    });
+    const flowCells = Array.from(
+      card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-flow-cell") ?? [],
+    );
+    expect(flowCells[0].getAttribute("title")).toBe("32% of 297 m³/h total installed capacity");
+    expect(flowCells[1].getAttribute("title")).toBe("34% of 297 m³/h total installed capacity");
+    expect(flowCells[0].querySelector(".mv-sr-only")?.textContent).toBe(
+      "32% of 297 m³/h total installed capacity",
+    );
+
+    const staticFilterChip = card.shadowRoot?.querySelector(
+      ".mv-house-header-end span.mv-chip.is-warn",
+    );
+    expect(staticFilterChip?.textContent).toContain("Filter: 22 d");
+    expect(staticFilterChip?.getAttribute("title")).toContain("Bath (22 d)");
+
+    // Enabling room_navigation_enabled turns the filter-soon chip into a working navigation button.
+    card.setConfig({ show_header: true, room_navigation_enabled: true });
+    await card.updateComplete;
+    const navEvents: string[] = [];
+    const onLoc = () => {
+      navEvents.push(window.location.pathname);
+    };
+    window.addEventListener("location-changed", onLoc);
+    const navFilterBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".mv-house-header-end button.mv-chip.is-warn",
+    );
+    expect(navFilterBtn?.textContent).toContain("Filter: 22 d");
+    navFilterBtn?.click();
+    expect(navEvents.length).toBe(1);
+    expect(navEvents[0]).toContain("room-slave_4");
+
+    // Multi-unit due soon navigates to maintenance.
+    push(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Living", days_until_filter_change: 18 }),
+          makeHouseUnit({ key: "slave_4", name: "Bath", days_until_filter_change: 22 }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    const multiBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".mv-house-header-end button.mv-chip.is-warn",
+    );
+    expect(multiBtn?.textContent).toContain("2 filters soon");
+    multiBtn?.click();
+    expect(navEvents[1]).toContain("maintenance");
+    window.removeEventListener("location-changed", onLoc);
     card.remove();
   });
 });

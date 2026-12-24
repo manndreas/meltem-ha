@@ -43,7 +43,7 @@ export interface RoomWriteBadge {
   detail: string | null;
 }
 
-export type RoomKpiMode = "all" | "air_quality" | "none";
+export type RoomKpiMode = "all" | "overview" | "air_quality" | "none";
 
 export interface RoomCardConfig {
   type?: string;
@@ -68,6 +68,7 @@ const _LAST_AIRFLOW_STORAGE_PREFIX = "meltem_room_last_airflow:";
 export function resolveRoomKpiMode(config: RoomCardConfig): RoomKpiMode {
   if (
     config.kpi_mode === "all" ||
+    config.kpi_mode === "overview" ||
     config.kpi_mode === "air_quality" ||
     config.kpi_mode === "none"
   ) {

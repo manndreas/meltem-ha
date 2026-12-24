@@ -52,6 +52,7 @@ import {
   computeBalanceGauge,
   computeHouseAirflowCapacity,
   computeHouseCardTone,
+  computeHouseFilterSoon,
   computeHouseIntensiveState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
@@ -447,6 +448,8 @@ export class MeltemHouseControlCard extends LitElement {
   ): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
     const statusPill = computeHouseStatusPill(data, house);
+    const filterSoon = computeHouseFilterSoon(data, house, lang);
+    const allowRoomNav = this._config.room_navigation_enabled === true;
     const gwConn = data.gateway_entities.gateway_connectivity;
     const outdoorTemp = data.outdoor_air_temperature;
     const outdoorEntity = data.outdoor_temperature_entity_id;
@@ -484,6 +487,28 @@ export class MeltemHouseControlCard extends LitElement {
                     <span class="mv-chip">
                       <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
                       <span>${outdoorLabel}</span>
+                    </span>
+                  `
+              : nothing
+          }
+          ${
+            filterSoon !== null
+              ? allowRoomNav && filterSoon.navigationPath
+                ? html`
+                    <button
+                      type="button"
+                      class="mv-chip is-warn"
+                      title=${filterSoon.tooltip}
+                      @click=${() => navigateToLovelacePath(filterSoon.navigationPath)}
+                    >
+                      <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
+                      <span>${filterSoon.label}</span>
+                    </button>
+                  `
+                : html`
+                    <span class="mv-chip is-warn" title=${filterSoon.tooltip}>
+                      <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
+                      <span>${filterSoon.label}</span>
                     </span>
                   `
               : nothing
@@ -675,6 +700,22 @@ export class MeltemHouseControlCard extends LitElement {
     );
     const supplyKnown = data.totals_complete && data.total_supply_air_flow !== null;
     const extractKnown = data.totals_complete && data.total_extract_air_flow !== null;
+    const supplyPctText =
+      capacity.supplyPct !== null ? formatPercent(capacity.supplyPct, 0, lang) : null;
+    const extractPctText =
+      capacity.extractPct !== null ? formatPercent(capacity.extractPct, 0, lang) : null;
+    const supplyCapTip =
+      supplyPctText !== null && capacity.maxTotalAirflow > 0
+        ? house.capacity_tooltip
+            .replaceAll("{pct}", supplyPctText)
+            .replaceAll("{max}", String(capacity.maxTotalAirflow))
+        : null;
+    const extractCapTip =
+      extractPctText !== null && capacity.maxTotalAirflow > 0
+        ? house.capacity_tooltip
+            .replaceAll("{pct}", extractPctText)
+            .replaceAll("{max}", String(capacity.maxTotalAirflow))
+        : null;
 
     const supplyContent = html`
       <span class="mv-flow-head is-supply">
@@ -693,8 +734,11 @@ export class MeltemHouseControlCard extends LitElement {
           }
         </span>
         ${
-          capacity.supplyPct !== null
-            ? html`<span class="mv-flow-meta">${formatPercent(capacity.supplyPct, 0, lang)}</span>`
+          supplyPctText !== null
+            ? html`
+                <span class="mv-flow-meta" aria-hidden="true">${supplyPctText}</span>
+                ${supplyCapTip ? html`<span class="mv-sr-only">${supplyCapTip}</span>` : nothing}
+              `
             : nothing
         }
       </span>
@@ -729,8 +773,11 @@ export class MeltemHouseControlCard extends LitElement {
           }
         </span>
         ${
-          capacity.extractPct !== null
-            ? html`<span class="mv-flow-meta">${formatPercent(capacity.extractPct, 0, lang)}</span>`
+          extractPctText !== null
+            ? html`
+                <span class="mv-flow-meta" aria-hidden="true">${extractPctText}</span>
+                ${extractCapTip ? html`<span class="mv-sr-only">${extractCapTip}</span>` : nothing}
+              `
             : nothing
         }
       </span>
@@ -783,12 +830,13 @@ export class MeltemHouseControlCard extends LitElement {
                 <button
                   type="button"
                   class="mv-flow-cell"
+                  title=${supplyCapTip ?? nothing}
                   @click=${() => dispatchMoreInfo(this, gw.gateway_supply_air_flow!)}
                 >
                   ${supplyContent}
                 </button>
               `
-            : html`<div class="mv-flow-cell">${supplyContent}</div>`
+            : html`<div class="mv-flow-cell" title=${supplyCapTip ?? nothing}>${supplyContent}</div>`
         }
 
         ${
@@ -797,12 +845,13 @@ export class MeltemHouseControlCard extends LitElement {
                 <button
                   type="button"
                   class="mv-flow-cell"
+                  title=${extractCapTip ?? nothing}
                   @click=${() => dispatchMoreInfo(this, gw.gateway_extract_air_flow!)}
                 >
                   ${extractContent}
                 </button>
               `
-            : html`<div class="mv-flow-cell">${extractContent}</div>`
+            : html`<div class="mv-flow-cell" title=${extractCapTip ?? nothing}>${extractContent}</div>`
         }
 
         ${
