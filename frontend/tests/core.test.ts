@@ -30,8 +30,11 @@ import {
   formatInteger,
   formatPercent,
   formatSignedDecimal,
+  formatSignedTemperatureDelta,
+  formatTemperature,
   isGermanLang,
   resolveIntlLocale,
+  resolveTemperatureUnit,
 } from "../src/shared/format.ts";
 import {
   MeltemDashboardStrategy,
@@ -93,6 +96,21 @@ describe("format & shared utilities", () => {
     expect(formatAirflow(10, true)).toBe("+10\u00a0m³/h");
     expect(formatAirflow(-5, true)).toBe("−5\u00a0m³/h");
     expect(formatAirflow(null)).toBe("—");
+    expect(formatTemperature(20, 1, "en", "°C")).toBe("20.0\u00a0°C");
+    expect(formatTemperature(20, 1, "en", "°F")).toBe("68.0\u00a0°F");
+    expect(formatTemperature(20, 2, "de", "K")).toBe("293,15\u00a0K");
+    expect(formatTemperature(null, 1, "en", "°F")).toBe("—");
+    expect(formatSignedTemperatureDelta(10, 1, "en", "°F")).toBe("+18.0\u00a0°F");
+    expect(formatSignedTemperatureDelta(-2.5, 1, "de", "°C")).toBe("−2,5\u00a0°C");
+    expect(formatSignedTemperatureDelta(Number.NaN, 1, "en", "°C")).toBe("—");
+    const imperialHass: HomeAssistant = {
+      config: { unit_system: { temperature: "°F" } },
+      states: { "sensor.kelvin": { state: "295", attributes: { unit_of_measurement: "K" } } },
+      callWS: vi.fn(async () => ({})) as unknown as HomeAssistant["callWS"],
+    };
+    expect(resolveTemperatureUnit(imperialHass, "sensor.missing")).toBe("°F");
+    expect(resolveTemperatureUnit(imperialHass, "sensor.kelvin")).toBe("K");
+    expect(resolveTemperatureUnit(undefined)).toBe("°C");
     expect(formatDashSep("de")).toBe(" – ");
     expect(formatDashSep("en")).toBe(" — ");
     const ts = Date.parse("2026-12-22T15:30:00Z");

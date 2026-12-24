@@ -16,7 +16,7 @@
     narrow phones (`360 px`, zero horizontal overflow) up to full-width panel
     and wide section dashboards (2-zone desktop Whole-House command bar,
     side-by-side Humidity/CO₂ control curves, 2-column Cross-ventilation studio,
-    2-column Maintenance overview + diagnostics, side-aligned HRV KPIs, and
+    2-column Filter maintenance + System health, side-aligned HRV KPIs, and
     single-row wide Room controls).
   - **Adaptive sidebar dashboard & native device pickers:** 3-tab top-level
     navigation (**Overview**, **Climate & HRV** — adapting to **History** on
@@ -217,6 +217,22 @@
 
 ### Removed
 
+- **Breaking — Replaced combined `custom:meltem-health-maintenance-card` with
+  dedicated Filter Maintenance & System Health cards:** Removed
+  `custom:meltem-health-maintenance-card`, the `meltem_ventilation/maintenance_overview`
+  WebSocket command, and `section: "maintenance"` in the Lovelace section
+  strategy in favor of two focused standalone cards and endpoints:
+  - Replace `type: custom:meltem-health-maintenance-card` in manual dashboards
+    with `type: custom:meltem-filter-maintenance-card` (resident filter
+    countdowns & operating hours) and/or `type: custom:meltem-system-health-card`
+    (gateway Modbus telemetry, per-unit read/write health, cumulative counters,
+    and admin links).
+  - Replace `section: maintenance` in `custom:meltem-ventilation` section
+    strategies with `section: filters` and/or `section: system_health` (the
+    built-in sidebar dashboard and `view: maintenance` view strategy update
+    automatically).
+  - Replace WebSocket calls to `meltem_ventilation/maintenance_overview` with
+    `meltem_ventilation/filter_maintenance` and `meltem_ventilation/system_health`.
 - **Unused community locales:** Removed the 8 unused community translation files
   (`ar`, `es`, `fr`, `it`, `pl`, `pt`, `tr`, `uk`) to focus maintenance on
   English (`en`) and German (`de`). Home Assistant instances using other
@@ -318,16 +334,16 @@
   coverage, fixed live `hass.language` precedence and `formatPercent`/finite
   guards, deduplicated wide/narrow SVG and thermal KPI templates, and
   documented `show_unit_badge` in `docs/DASHBOARD.md`.
-- **Maintenance card CSS consolidation, localization, timer gating, and style-guide polish:**
-  Migrated `custom:meltem-health-maintenance-card` buttons, confirmation bar,
+- **Filter maintenance & System health cards CSS consolidation, localization, timer gating, and style-guide polish:**
+  Migrated `custom:meltem-filter-maintenance-card` and
+  `custom:meltem-system-health-card` buttons, confirmation bar,
   KPI grid/tiles, callouts, pills/badges, loading skeleton, error boxes, and
   empty states onto shared `MV_*` design-system primitives (`MV_BUTTON_STYLES`,
   `MV_CHIP_STYLES`, `MV_CONFIRM_BAR_STYLES`, `MV_KPI_TILE_STYLES`,
   `MV_ALERT_STYLES`, `MV_STATUS_TONE_STYLES`, and `chrome.ts`), removing ~580
   lines of duplicated CSS and duplicate `@keyframes mv-pulse`, adding semantic
   `tone-*` card accent stripes (`is-chrome-state` during loading/error/empty),
-  completing `prefers-reduced-motion` transition guards, omitting empty
-  overview containers in `sections: "diagnostics"` mode, and displaying an
+  completing `prefers-reduced-motion` transition guards, and displaying an
   explanatory hint when cumulative diagnostics are enabled with zero active
   counter sensors; disambiguated Humidity vs. CO₂ control-setting command
   labels, moved RF age duration units into `locale/{en,de}.json`, applied
@@ -337,7 +353,7 @@
   (`"{count} failed"`) and German (`"Aktuelle Gruppen ausblenden"`) copy; and
   gated the 10-second relative-timestamp timer to views with visible relative
   timestamps alongside a cleaned-up `visibilitychange` refresh on tab return.
-- **Maintenance card health accuracy, monotonic filter bar, drill-downs, accessibility, and 820 px layout:**
+- **Filter maintenance & System health accuracy, monotonic filter bar, drill-downs, accessibility, and responsive layout:**
   Included the default-enabled `error_status` flag in unit fault detection,
   overall health classification, fallback entity watching, and expanded unit
   diagnostics so active unit errors never display under a healthy status;
@@ -350,15 +366,15 @@
   scale with indeterminate ARIA attributes when unknown; aligned read-group
   row styling with issue counts (`Retrying` vs. `Unsupported` optional groups);
   added interactive `hass-more-info` drill-down chips for active fault flags
-  and all enabled unit diagnostic entities; kept `.hm-kpi-value` text at
-  `var(--primary-text-color)` with semantic dots and `3 px` accent borders for
-  WCAG AA contrast; removed overriding `aria-label` on `.hm-unit-summary` so
+  and all enabled unit diagnostic entities; kept `.sh-kpi-value` text at
+  `var(--primary-text-color)` with semantic dots and WCAG AA contrast;
+  removed overriding `aria-label` on `.sh-unit-summary` so
   screen readers announce unit status and fault badges alongside
   `aria-controls`; enforced `>= 28 px` interactive touch targets and added
   `Escape` dismissal, focus restoration, and non-wrapping `role="status"` on
   the counter-reset confirmation bar; added `container-type: inline-size` to
-  the 2-column split containers (`>= 820 px`) so nested KPI and read-group
-  grids never crush at `820–960 px`; degraded unbacked optional gateway chips
+  the card containers so nested KPI and read-group
+  grids never crush on narrow panes; degraded unbacked optional gateway chips
   to non-interactive `<span>` elements; gated relative `room-*` links behind
   opt-in `room_navigation_enabled: true` (set automatically on the Meltem
   dashboard) with native `hass-more-info` fallback on standalone dashboards;
@@ -492,16 +508,16 @@
   double `requestUpdate()` calls; added shared locale-aware integer, signed
   decimal, and cached date formatters; centralized `CardTone`, `ChipTone`,
   `DEFAULT_BALANCED_RETURN_AIRFLOW`, and Lit chrome helpers; localized lazy
-  card chunk error fallbacks with `:focus-visible` styling and split maintenance
+  card chunk error fallbacks with `:focus-visible` styling and accurate per-card
   `getCardSize()`; and aligned visual editor defaults and HA-language detection
   in `meta.ts`.
 - **Frontend WebSocket security and payload contracts:** Hardened WebSocket
   admin checks to fail closed when connection user metadata is missing, gated
   the unit settings `device_url`, raw setting write errors, and cumulative
   diagnostic counter reset handle behind Home Assistant admin permissions,
-  surfaced the default-enabled unit `error_status` flag in the Maintenance
+  surfaced the default-enabled unit `error_status` flag in the System health
   payload, added localized readback mismatch/timeout details and retention
-  expiry across room, settings, cross-ventilation, and maintenance payloads,
+  expiry across room, settings, cross-ventilation, and system health payloads,
   prevented stale quick-mode/operation-mode leaks during pending airflow writes,
   and narrowed climate history metadata subscriptions to room updates.
 

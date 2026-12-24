@@ -455,7 +455,7 @@ describe("climate chart pure logic", () => {
     ).toBeGreaterThanOrEqual(2);
     expect(formatAxisTime(tEnd, "30d", "en").length).toBeGreaterThan(0);
     expect(formatTooltipTime(tEnd, "30d", "en").length).toBeGreaterThan(0);
-    expect(formatChartValue("voc", 420.4, "en")).toBe("420 ppm");
+    expect(formatChartValue("voc", 420.4, "en")).toBe("420\u00a0ppm");
     expect(findSeriesPeak(stepPts)?.v).toBe(45);
     expect(findSeriesPeak([])).toBeNull();
     expect(isThresholdControlActive("co2", sampleMeta({ operation_mode: "co2_control" }))).toBe(
@@ -532,18 +532,18 @@ describe("climate chart pure logic", () => {
     expect(resolveYTickDecimals("airflow", [0, 50, 100])).toBe(0);
 
     expect(formatChartValue("airflow", 40, "en")).toBe("40\u00a0m³/h");
-    expect(formatChartValue("airflow", 24, "en", "ft³/min")).toBe("24 ft³/min");
-    expect(formatChartValue("airflow", 11.1, "de", "L/s")).toBe("11,1 L/s");
-    expect(formatChartValue("temp", 21.4, "de")).toBe("21,4 °C");
-    expect(formatChartValue("temp", 70.5, "en", "°F")).toBe("70.5 °F");
-    expect(formatChartValue("co2", 815, "en")).toBe("815 ppm");
+    expect(formatChartValue("airflow", 24, "en", "ft³/min")).toBe("24\u00a0ft³/min");
+    expect(formatChartValue("airflow", 11.1, "de", "L/s")).toBe("11,1\u00a0L/s");
+    expect(formatChartValue("temp", 21.4, "de")).toBe("21,4\u00a0°C");
+    expect(formatChartValue("temp", 70.5, "en", "°F")).toBe("70.5\u00a0°F");
+    expect(formatChartValue("co2", 815, "en")).toBe("815\u00a0ppm");
     expect(formatChartValue("humidity", 55, "de")).toBe("55\u00a0%");
     expect(formatChartValue("hrv", 87, "en")).toBe("87%");
     expect(formatChartValue("hrv", null, "en")).toBe("—");
     expect(formatSignedChartDelta("airflow", -5, "en")).toBe("−5\u00a0m³/h");
-    expect(formatSignedChartDelta("airflow", 5.2, "de", "L/s")).toBe("+5,2 L/s");
-    expect(formatSignedChartDelta("temp", -1.4, "de", "°C")).toBe("−1,4 °C");
-    expect(formatSignedChartDelta("temp", 3.2, "en", "°F")).toBe("+3.2 °F");
+    expect(formatSignedChartDelta("airflow", 5.2, "de", "L/s")).toBe("+5,2\u00a0L/s");
+    expect(formatSignedChartDelta("temp", -1.4, "de", "°C")).toBe("−1,4\u00a0°C");
+    expect(formatSignedChartDelta("temp", 3.2, "en", "°F")).toBe("+3.2\u00a0°F");
     expect(formatAxisTime(Date.parse("2026-12-22T15:30:00Z"), "24h", "en")).toMatch(/\d{2}:\d{2}/);
     expect(formatAxisTime(Date.parse("2026-12-22T15:30:00Z"), "7d", "de")).toBeTruthy();
     expect(formatTooltipTime(Date.parse("2026-12-22T15:30:00Z"), "7d", "en")).toBeTruthy();
@@ -1287,7 +1287,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       plotWrap.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
       await el.updateComplete;
       const ttText = el.shadowRoot?.querySelector(".mc-tooltip")?.textContent ?? "";
-      expect(ttText).toContain("70.0 °F");
+      expect(ttText).toContain("70.0\u00a0°F");
       expect(ttText).toContain("—");
       expect(ttText).not.toContain("ΔT");
 
@@ -1307,9 +1307,9 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       expect(statCall?.units).toEqual({ volume_flow_rate: "ft³/min" });
       // Toolbar span reflects rendered means (23–26 ft³/min), NOT hidden 0–60 extremes.
       const span = el.shadowRoot?.querySelector(".mc-span-text")?.textContent ?? "";
-      expect(span).toContain("23 ft³/min");
-      expect(span).toContain("26 ft³/min");
-      expect(span).not.toContain("60 ft³/min");
+      expect(span).toContain("23\u00a0ft³/min");
+      expect(span).toContain("26\u00a0ft³/min");
+      expect(span).not.toContain("60\u00a0ft³/min");
 
       // CC-7: Visibility refresh ignores < 60s returns and fires when returning visible after >= 60s.
       const beforeShortVisCalls = wsCalls.length;
@@ -2001,10 +2001,10 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(metricYAxisUnit("thermal")).toBe("W");
     expect(metricYAxisUnit("humidity", "abs")).toBe("g/m³");
     expect(convertNativeToDisplayUnit("thermal", 500, "kW")).toBe(0.5);
-    expect(formatChartValue("thermal", 420, "en")).toBe("420 W");
-    expect(formatChartValue("thermal", 0.42, "de", "kW")).toBe("0,42 kW");
-    expect(formatChartValue("humidity", 9.8, "de", "g/m³", "abs")).toBe("9,8 g/m³");
-    expect(formatSignedChartDelta("abs_humidity", -2.1, "en")).toBe("−2.1 g/m³");
+    expect(formatChartValue("thermal", 420, "en")).toBe("420\u00a0W");
+    expect(formatChartValue("thermal", 0.42, "de", "kW")).toBe("0,42\u00a0kW");
+    expect(formatChartValue("humidity", 9.8, "de", "g/m³", "abs")).toBe("9,8\u00a0g/m³");
+    expect(formatSignedChartDelta("abs_humidity", -2.1, "en")).toBe("−2.1\u00a0g/m³");
     expect(computeMultiSeriesYDomain("thermal", {}).max).toBe(500);
     expect(computeMultiSeriesYDomain("thermal", {}, null, true, "kW").max).toBe(1);
     expect(computeMultiSeriesYDomain("humidity", {}, null, true, "g/m³", "abs").max).toBe(16);
@@ -2078,8 +2078,23 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     ]);
 
     // Tab live summary displays min–max range across rooms & summary shows room count.
-    expect(el.shadowRoot?.getElementById("mc-tab-temp")?.textContent).toContain("19.4–22.8 °C");
+    expect(el.shadowRoot?.getElementById("mc-tab-temp")?.textContent).toContain(
+      "19.4–22.8\u00a0°C",
+    );
     expect(el.shadowRoot?.querySelector(".mc-summary-row")?.textContent).toContain("3 rooms");
+
+    // Hiding two of three rooms collapses the summary label to singular "1 room".
+    const legBtns = Array.from(
+      el.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.mc-leg-btn") ?? [],
+    );
+    legBtns[1].click();
+    legBtns[2].click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mc-summary-row")?.textContent).toContain("1 room");
+    expect(el.shadowRoot?.querySelector(".mc-summary-row")?.textContent).not.toContain("1 rooms");
+    legBtns[1].click();
+    legBtns[2].click();
+    await el.updateComplete;
 
     // Keyboard scrub shows rooms sorted descending (Office 22.8 > Living 21.6 > Bedroom 19.4) + Spread line.
     const plot = el.shadowRoot?.querySelector<HTMLElement>(".mc-plot-wrap");
@@ -2096,7 +2111,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("W");
     });
-    expect(el.shadowRoot?.getElementById("mc-tab-thermal")?.textContent).toContain("420 W");
+    expect(el.shadowRoot?.getElementById("mc-tab-thermal")?.textContent).toContain("420\u00a0W");
     el.remove();
 
     // Room scope humidity % RH <-> g/m³ switch + thermal tab hidden when disabled
@@ -2164,7 +2179,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     roomPlot?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
     await roomEl.updateComplete;
     expect(roomEl.shadowRoot?.querySelector(".mc-tt-meta")?.textContent).toContain(
-      "Supply vs. room: −2.3 g/m³",
+      "Supply vs. room: −2.3\u00a0g/m³",
     );
     roomEl.remove();
   });

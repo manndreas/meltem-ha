@@ -265,7 +265,7 @@ default_expand_curves: false
 
 Resident-focused filter replacement card without Modbus or admin clutter:
 header urgency summary (*All OK* / *due soon* / *due*), urgency-sorted filter
-usage bars (`0%` new → `100%` due, `< 30 d` warning, healthy) with estimated
+usage bars (`0%` new → `100%` due, `≤ 30 d` warning, healthy) with estimated
 due dates, strictly opt-in device and fan-motor operating hours, and one-tap
 `more-info` drill-down (or room subview navigation when
 `room_navigation_enabled: true`). Shown on the left column of the

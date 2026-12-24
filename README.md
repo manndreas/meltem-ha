@@ -57,7 +57,7 @@ Because the `M-WRG-GW` gateway relays Modbus requests to each room unit over Mel
 | **Psychrometrics, HRV % & `kWh`** | Derived (`0` extra reads) | Computes absolute humidity (`g/m³`), dehumidification margin, sensible HRV efficiency, and restart-safe `W`/`kWh` totals locally |
 
 > [!TIP]
-> **Bus-safe UI by design.** Opening the dashboard, scrubbing `6h` / `24h` / `7d` history charts, or calling `meltem_ventilation.export_dashboard_config` never issues extra Modbus reads. Sliders commit only on release via atomic `set_airflow` writes, and control entities stay operable as long as a unit answers even if an optional sensor group is unavailable.
+> **Bus-safe UI by design.** Opening the dashboard, scrubbing `6h` / `24h` / `7d` / `30d` history charts, or calling `meltem_ventilation.export_dashboard_config` never issues extra Modbus reads. Sliders commit only on release via atomic `set_airflow` writes, and control entities stay operable as long as a unit answers even if an optional sensor group is unavailable.
 
 ## Inside the Dashboard
 

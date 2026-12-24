@@ -1429,7 +1429,7 @@ class TestSubscriptionsAndWebSockets:
         assert all("room_navigation_enabled" not in c for c in hrv_cards)
         assert all(c["chart_sync_enabled"] is True for c in hrv_cards)
 
-    async def test_phase5_filter_maintenance_system_health_and_dashboard(
+    async def test_filter_maintenance_system_health_and_dashboard(
         self, hass: HomeAssistant
     ) -> None:
         from homeassistant.helpers.dispatcher import async_dispatcher_connect

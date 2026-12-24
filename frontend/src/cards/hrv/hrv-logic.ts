@@ -4,7 +4,13 @@
 
 import type { CommonUiI18nKey, HrvCardI18nKey } from "../../generated/card_i18n.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
-import { formatDecimal, formatPercent, formatSignedDecimal } from "../../shared/format.ts";
+import {
+  formatDecimal,
+  formatPercent,
+  formatSignedDecimal,
+  formatSignedTemperatureDelta,
+  formatTemperature,
+} from "../../shared/format.ts";
 import type { CardTone, ChipTone } from "../shared.ts";
 
 export interface HrvCardConfig {
@@ -224,10 +230,9 @@ export function hrvCoreSubLabel(
   return "";
 }
 
-/** Format a signed temperature delta (`+15.1 °C`, `−2.4 °C`, `0.0 °C`), or `—` when non-finite. */
-export function formatSignedTemp(delta: number, lang: string): string {
-  if (!Number.isFinite(delta)) return "—";
-  return `${formatSignedDecimal(delta, 1, lang)} °C`;
+/** Format a signed temperature delta (`+15.1\u00a0°C`, `−2.4\u00a0°C`, `0.0\u00a0°C`), or `—` when non-finite. */
+export function formatSignedTemp(delta: number, lang: string, unit = "°C"): string {
+  return formatSignedTemperatureDelta(delta, 1, lang, unit);
 }
 
 /** Format a signed moisture difference (`−3.5`, `+1.2`, `0.0`), or `—` when non-finite. */
@@ -253,9 +258,9 @@ export function buildSchematicAriaLabel(
   data: RoomOverviewPayload,
   labels: HrvLabels,
   lang: string,
+  tempUnit = "°C",
 ): string {
-  const fmtTemp = (val: number | null): string =>
-    typeof val === "number" && Number.isFinite(val) ? `${formatDecimal(val, 1, lang)} °C` : "—";
+  const fmtTemp = (val: number | null): string => formatTemperature(val, 1, lang, tempUnit);
   const hrv =
     typeof data.heat_recovery_efficiency === "number" &&
     Number.isFinite(data.heat_recovery_efficiency)

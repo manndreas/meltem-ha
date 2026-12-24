@@ -14,7 +14,13 @@ import {
   COMMON_UI_I18N,
 } from "../../generated/card_i18n.ts";
 import type { ClimateMatrixPayload, ClimateMatrixUnitPayload } from "../../generated/ws_types.ts";
-import { formatDecimal, formatPercent } from "../../shared/format.ts";
+import {
+  formatDashSep,
+  formatDecimal,
+  formatPercent,
+  formatTemperature,
+  resolveTemperatureUnit,
+} from "../../shared/format.ts";
 import {
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
@@ -201,9 +207,10 @@ export class MeltemClimateMatrixCard extends LitElement {
     const locale = this._locale();
     const outdoor = data.outdoor_air_temperature;
     const outdoorEid = data.outdoor_temperature_entity_id;
+    const tempUnit = resolveTemperatureUnit(this._widget.hass, outdoorEid);
     const outdoorText =
       outdoor !== null
-        ? this._t("outdoor_chip", { temp: `${formatDecimal(outdoor, 1, locale)}\u00a0°C` })
+        ? this._t("outdoor_chip", { temp: formatTemperature(outdoor, 1, locale, tempUnit) })
         : null;
 
     return html`
@@ -244,7 +251,11 @@ export class MeltemClimateMatrixCard extends LitElement {
                 `
               : html`
                   <span class="mv-chip is-compact is-muted">
-                    ${this._t("rooms_count", { count: data.units.length })}
+                    ${
+                      data.units.length === 1
+                        ? this._t("rooms_count_one")
+                        : this._t("rooms_count", { count: data.units.length })
+                    }
                   </span>
                 `
           }
@@ -274,6 +285,7 @@ export class MeltemClimateMatrixCard extends LitElement {
     const isInteractive = Boolean(entityId && !isMuted);
     const openDetailsSr = this._t("open_details", { unit: unitName, metric: metricLabel });
     const mobileLabelCls = opts?.showMobileLabel ? "cm-cell-lbl" : "cm-cell-lbl is-mobile-sr";
+    const dashSep = formatDashSep(this._lang());
     const inner = html`
       <span class="cm-val-inner">
         <span class=${mobileLabelCls}>${metricLabel} </span>
@@ -286,7 +298,7 @@ export class MeltemClimateMatrixCard extends LitElement {
             : html`<span class="cm-val-main${toneCls}${pillCls}">${valueText}</span>`
         }
         ${opts?.subText ? html` <span class="cm-val-sub">${opts.subText}</span>` : nothing}
-        ${isInteractive ? html`<span class="mv-sr-only"> — ${openDetailsSr}</span>` : nothing}
+        ${isInteractive ? html`<span class="mv-sr-only">${dashSep}${openDetailsSr}</span>` : nothing}
       </span>
     `;
 
@@ -366,9 +378,13 @@ export class MeltemClimateMatrixCard extends LitElement {
     const vocValue = unit.voc_supply_air ?? unit.voc_extract_air;
     const vocEntity = unit.entities.voc_supply_air ?? unit.entities.voc_extract_air;
 
+    const tempUnit = resolveTemperatureUnit(
+      this._widget.hass,
+      unit.entities.extract_air_temperature,
+    );
     const tempText =
       unit.extract_air_temperature !== null
-        ? `${formatDecimal(unit.extract_air_temperature, 1, locale)}\u00a0°C`
+        ? formatTemperature(unit.extract_air_temperature, 1, locale, tempUnit)
         : "—";
     const rhText =
       unit.humidity_extract_air !== null

@@ -513,6 +513,36 @@ describe("meltem-climate-matrix-card element", () => {
     expect(fallbackRoomBtn?.textContent).toContain("Living room");
     expect(fallbackRoomBtn?.querySelector(".mv-sr-only")?.textContent).toContain("Open details");
 
+    // Nit #1 & #2: Single-room matrix renders singular "1 room" / "1 Raum", German DIN 5008 dash, and imperial °F.
+    const singleEl = document.createElement(
+      "mv-test-climate-matrix-card",
+    ) as MeltemClimateMatrixCard;
+    singleEl.setConfig({ show_header: true });
+    const singlePayload = sampleMatrix({
+      language: "de",
+      outdoor_air_temperature: 10.0,
+      units: [sampleUnit({ extract_air_temperature: 20.0 })],
+    });
+    singleEl.hass = {
+      language: "de",
+      config: { unit_system: { temperature: "°F" } },
+      callWS: vi.fn(async () => singlePayload) as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(singleEl);
+    await vi.waitFor(() => {
+      expect(singleEl.shadowRoot?.querySelectorAll(".cm-row").length).toBe(1);
+    });
+    const headerMeta = singleEl.shadowRoot?.querySelector(".cm-header-meta")?.textContent ?? "";
+    expect(headerMeta).toContain("1 Raum");
+    expect(headerMeta).not.toContain("1 Räume");
+    expect(headerMeta).toContain("50,0\u00a0°F");
+    const tempBtnText =
+      singleEl.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.cm-val-btn")?.[1]
+        ?.textContent ?? "";
+    expect(tempBtnText).toContain("68,0\u00a0°F");
+    expect(tempBtnText).toContain(" – ");
+    singleEl.remove();
+
     el.remove();
   });
 });

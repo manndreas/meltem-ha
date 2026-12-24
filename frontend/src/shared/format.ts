@@ -1,5 +1,7 @@
 /** Locale-aware number & date formatters shared by all Meltem cards (EN `.`/`84.7%`, DE `,`/`84,7 %`). */
 
+import type { HomeAssistant } from "../types.ts";
+
 const _MAX_INTL_CACHE = 64;
 const _numberFmtCache = new Map<string, Intl.NumberFormat>();
 const _dateFmtCache = new Map<string, Intl.DateTimeFormat>();
@@ -100,6 +102,64 @@ export function formatAirflow(value: number | null | undefined, signed = false):
   }
   const sign = signed && rounded > 0 ? "+" : "";
   return `${sign}${rounded}\u00a0m³/h`;
+}
+
+/**
+ * Resolve the active temperature display unit (`°C`, `°F`, `K`) from an optional
+ * Home Assistant entity's `unit_of_measurement` or `hass.config.unit_system.temperature`.
+ */
+export function resolveTemperatureUnit(
+  hass?: HomeAssistant | null,
+  entityId?: string | null,
+): string {
+  if (entityId) {
+    const rawEntityUnit = hass?.states?.[entityId]?.attributes?.unit_of_measurement;
+    if (typeof rawEntityUnit === "string" && rawEntityUnit.trim()) {
+      return rawEntityUnit.trim();
+    }
+  }
+  const rawConfigUnit = hass?.config?.unit_system?.temperature;
+  if (typeof rawConfigUnit === "string" && rawConfigUnit.trim()) {
+    return rawConfigUnit.trim();
+  }
+  return "°C";
+}
+
+/**
+ * Format a native `°C` temperature in the user's active HA display unit (`°C`, `°F`, or `K`)
+ * with a DIN 5008 non-breaking space (`21.4\u00a0°C` / `70.5\u00a0°F`), or `—` when absent.
+ */
+export function formatTemperature(
+  celsius: number | null | undefined,
+  decimals: number,
+  lang: string,
+  unit = "°C",
+): string {
+  if (typeof celsius !== "number" || !Number.isFinite(celsius)) return "—";
+  const u = unit.trim() || "°C";
+  let value = celsius;
+  if (u === "°F" || u === "F") {
+    value = (celsius * 9) / 5 + 32;
+  } else if (u === "K") {
+    value = celsius + 273.15;
+  }
+  return `${formatDecimal(value, decimals, lang)}\u00a0${u}`;
+}
+
+/**
+ * Format a native `°C` temperature difference (`ΔT`) in the active display unit
+ * (`°F` scales by `9/5` without `+32` offset; `K` is `1:1`), or `—` when absent.
+ */
+export function formatSignedTemperatureDelta(
+  deltaCelsius: number | null | undefined,
+  decimals: number,
+  lang: string,
+  unit = "°C",
+): string {
+  if (typeof deltaCelsius !== "number" || !Number.isFinite(deltaCelsius)) return "—";
+  const u = unit.trim() || "°C";
+  const value = u === "°F" || u === "F" ? (deltaCelsius * 9) / 5 : deltaCelsius;
+  return `${formatSignedDecimal(value, decimals, lang)}\u00a0${u}`;
 }
 
 /** Format a date/timestamp using a cached `Intl.DateTimeFormat` instance. */

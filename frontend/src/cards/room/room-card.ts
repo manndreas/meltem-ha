@@ -16,7 +16,7 @@ import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, ROOM_CARD_I18N } from "../../generated/card_i18n.ts";
 import type { AlertItemPayload, RoomOverviewPayload } from "../../generated/ws_types.ts";
-import { formatDecimal, formatPercent } from "../../shared/format.ts";
+import { formatPercent, formatTemperature, resolveTemperatureUnit } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -1261,7 +1261,12 @@ export class MeltemRoomCard extends LitElement {
         this._renderMetricItem(
           "mdi:home-thermometer-outline",
           room.kpi_room_temp,
-          `${formatDecimal(data.extract_air_temperature, 1, lang)}\u00a0°C`,
+          formatTemperature(
+            data.extract_air_temperature,
+            1,
+            lang,
+            resolveTemperatureUnit(this._widget.hass, data.entities.extract_air_temperature),
+          ),
           data.entities.extract_air_temperature,
         ),
       );
@@ -1272,7 +1277,12 @@ export class MeltemRoomCard extends LitElement {
         this._renderMetricItem(
           "mdi:thermometer-lines",
           room.kpi_supply_temp,
-          `${formatDecimal(data.supply_air_temperature, 1, lang)}\u00a0°C`,
+          formatTemperature(
+            data.supply_air_temperature,
+            1,
+            lang,
+            resolveTemperatureUnit(this._widget.hass, data.entities.supply_air_temperature),
+          ),
           data.entities.supply_air_temperature,
         ),
       );
@@ -1415,7 +1425,15 @@ export class MeltemRoomCard extends LitElement {
                 ? this._renderKpiChip(
                     "mdi:thermometer",
                     room.kpi_outdoor_temp,
-                    `${formatDecimal(data.outdoor_air_temperature, 1, lang)}\u00a0°C`,
+                    formatTemperature(
+                      data.outdoor_air_temperature,
+                      1,
+                      lang,
+                      resolveTemperatureUnit(
+                        this._widget.hass,
+                        data.entities.outdoor_air_temperature,
+                      ),
+                    ),
                     data.entities.outdoor_air_temperature,
                   )
                 : nothing
@@ -1465,7 +1483,13 @@ export class MeltemRoomCard extends LitElement {
       ? null
       : computeActualMismatchText(data, target, false, headline.mode, isPreviewing);
     const tileAlert = computeTileAlert(data, room, writeBadge);
-    const tileKpis = buildTileKpis(data, room, kpiMode, lang);
+    const tileKpis = buildTileKpis(
+      data,
+      room,
+      kpiMode,
+      lang,
+      resolveTemperatureUnit(this._widget.hass, data.entities.extract_air_temperature),
+    );
     const splitAriaLabel =
       headline.mode === "split"
         ? `${common.supply} ${headline.supplyValue ?? "—"} ${common.m3h_unit}, ${common.extract} ${headline.extractValue ?? "—"} ${common.m3h_unit}`

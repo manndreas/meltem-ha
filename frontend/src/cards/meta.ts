@@ -2,8 +2,7 @@
  * Lit-free static metadata for Meltem Modbus Lovelace cards.
  *
  * Single source of truth shared by the eager lazy shells (`lazy_wrappers.ts`)
- * and each card class's `getStubConfig()` / `getConfigForm()`. Cards are added
- * here as they ship in Phases 2–5.
+ * and each card class's `getStubConfig()` / `getConfigForm()`.
  */
 
 import { isGermanLang } from "../shared/format.ts";
@@ -333,10 +332,10 @@ export const CARD_METAS: readonly CardMeta[] = [
             select: {
               mode: "dropdown",
               options: [
-                { value: "6h", label: _isEditorGerman() ? "6 Stunden" : "6 hours" },
-                { value: "24h", label: _isEditorGerman() ? "24 Stunden" : "24 hours" },
-                { value: "7d", label: _isEditorGerman() ? "7 Tage" : "7 days" },
-                { value: "30d", label: _isEditorGerman() ? "30 Tage" : "30 days" },
+                { value: "6h", label: _isEditorGerman() ? "6\u00a0Stunden" : "6 hours" },
+                { value: "24h", label: _isEditorGerman() ? "24\u00a0Stunden" : "24 hours" },
+                { value: "7d", label: _isEditorGerman() ? "7\u00a0Tage" : "7 days" },
+                { value: "30d", label: _isEditorGerman() ? "30\u00a0Tage" : "30 days" },
               ],
             },
           },

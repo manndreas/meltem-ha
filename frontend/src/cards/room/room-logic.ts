@@ -8,7 +8,12 @@
 
 import type { CommonUiI18nKey, RoomCardI18nKey } from "../../generated/card_i18n.ts";
 import type { RoomOverviewPayload, WriteStatusKind } from "../../generated/ws_types.ts";
-import { formatAirflow, formatDecimal, formatPercent } from "../../shared/format.ts";
+import {
+  formatAirflow,
+  formatDecimal,
+  formatPercent,
+  formatTemperature,
+} from "../../shared/format.ts";
 import type { CardTone, ChipTone } from "../shared.ts";
 
 export type { CardTone, ChipTone };
@@ -656,6 +661,7 @@ export function buildTileKpis(
   room: RoomLabels,
   kpiMode: RoomKpiMode,
   lang: string,
+  tempUnit = "°C",
 ): TileKpiItem[] {
   if (kpiMode === "none") return [];
 
@@ -667,7 +673,7 @@ export function buildTileKpis(
       key: "room_temp",
       icon: "mdi:home-thermometer-outline",
       label: room.kpi_room_temp,
-      value: `${formatDecimal(data.extract_air_temperature, 1, lang)}\u00a0°C`,
+      value: formatTemperature(data.extract_air_temperature, 1, lang, tempUnit),
       entityId: data.entities.extract_air_temperature,
       tone: "neutral",
     });

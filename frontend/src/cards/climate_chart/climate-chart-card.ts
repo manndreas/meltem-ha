@@ -568,6 +568,7 @@ export class MeltemClimateChartCard extends LitElement {
             this._ctrl.data,
             hass.states,
             effHum,
+            hass.config?.unit_system?.temperature,
           );
           if (this._lastDisplayUnit && nextUnit !== this._lastDisplayUnit) {
             this._lastDisplayUnit = nextUnit;
@@ -730,7 +731,13 @@ export class MeltemClimateChartCard extends LitElement {
       .filter((eid): eid is string => Boolean(eid));
 
     const reqTargetKey = `${meta.scope}|${meta.unit_key ?? ""}`;
-    const displayUnit = resolveMetricDisplayUnit(reqMetric, meta, hass.states, reqHumidityMode);
+    const displayUnit = resolveMetricDisplayUnit(
+      reqMetric,
+      meta,
+      hass.states,
+      reqHumidityMode,
+      hass.config?.unit_system?.temperature,
+    );
     this._lastDisplayUnit = displayUnit;
     if (entityIds.length === 0) {
       this._seriesSeq += 1;
@@ -1295,7 +1302,13 @@ export class MeltemClimateChartCard extends LitElement {
     const states = this._ctrl.hass?.states;
     const humMode: HumidityChartMode =
       metric === "humidity" ? this._effectiveHumidityMode(meta) : "rh";
-    const unit = resolveMetricDisplayUnit(metric, meta, states, humMode);
+    const unit = resolveMetricDisplayUnit(
+      metric,
+      meta,
+      states,
+      humMode,
+      this._ctrl.hass?.config?.unit_system?.temperature,
+    );
 
     if (isMultiRoomComparison(metric, meta)) {
       const defs = seriesForMetric(metric, meta, humMode);
@@ -1687,7 +1700,11 @@ export class MeltemClimateChartCard extends LitElement {
       return html`
         <div class="mc-summary-row">
           <span class="mc-span-text mc-span-strong">
-            ${this._t("compare_rooms_count", { count: geom.visibleSeries.length })}
+            ${
+              geom.visibleSeries.length === 1
+                ? this._t("compare_rooms_count_one")
+                : this._t("compare_rooms_count", { count: geom.visibleSeries.length })
+            }
           </span>
           <span class="mc-span-text" aria-hidden="true">·</span>
           <span class="mc-span-text">${spanText}${avgSuffix}</span>
@@ -2656,6 +2673,7 @@ export class MeltemClimateChartCard extends LitElement {
       meta,
       this._ctrl.hass?.states,
       renderHumidityMode,
+      this._ctrl.hass?.config?.unit_system?.temperature,
     );
     const geom = this._getPlotGeometry(
       meta,

@@ -605,13 +605,18 @@ async def _open_setup_flow_and_capture(
         )
         await _dismiss_http_confirm_if_present(page)
 
-        # Open Add Integration dialog and select Meltem Modbus
+        # Open Add Integration dialog and select Meltem Modbus. Scope strictly to
+        # `dialog-add-integration` because `ha-config-integrations-dashboard` already
+        # renders a background `<ha-input-search placeholder="Search integrations">`.
         await page.get_by_role("button", name="Add integration").first.click()
-        search_input = page.locator("input[placeholder*='Search'], ha-textfield input").first
-        await search_input.wait_for(timeout=15000)
+        add_dialog = page.locator("dialog-add-integration")
+        search_input = add_dialog.locator(
+            "input[placeholder*='Search'], ha-input-search input, ha-textfield input"
+        ).first
+        await search_input.wait_for(state="visible", timeout=15000)
         await search_input.fill("Meltem Modbus")
-        meltem_item = page.get_by_text("Meltem Modbus").first
-        await meltem_item.wait_for(timeout=15000)
+        meltem_item = add_dialog.get_by_text("Meltem Modbus", exact=False).first
+        await meltem_item.wait_for(state="visible", timeout=15000)
         await meltem_item.click()
 
         # Wait for Step 1 (connection form)
@@ -1828,11 +1833,15 @@ async def _capture_responsive_views(
     page = await context.new_page()
     await page.clock.set_fixed_time(DEMO_FIXED_NOW)
     worker = _WorkerState(page=page, mode=mode, selected=set(), submit_png=submit_png)
+    total_checked_cards = 0
+    total_views = 0
+    total_overflows = 0
     try:
         for bp_label, width in (("mobile-360", 360), ("mobile-390", 390), ("tablet-768", 768)):
             for view_slug, rel_url, wait_sel in views:
                 if bp_label == "mobile-390" and view_slug not in ("overview", "room"):
                     continue
+                total_views += 1
                 await worker.navigate(
                     rel_url,
                     width=width,
@@ -1873,24 +1882,72 @@ async def _capture_responsive_views(
                 bottom = await _wait_for_stable_selectors_bottom(page, card_selectors)
                 target_h = min(3200, max(720, math.ceil(bottom) + 24))
 
-                overflows: list[str] = await page.evaluate(
+                overflow_result: dict[str, Any] = await page.evaluate(
                     """(selectors) => {
+                        const targetTags = new Set(selectors.map((s) => s.toLowerCase()));
                         const bad = [];
+                        let checkedCards = 0;
+
                         if (document.documentElement.scrollWidth > window.innerWidth + 1) {
-                            bad.push(`document(${document.documentElement.scrollWidth}>${window.innerWidth})`);
+                            bad.push(
+                                `document(${document.documentElement.scrollWidth}>${window.innerWidth})`
+                            );
                         }
-                        for (const sel of selectors) {
-                            for (const host of document.querySelectorAll(sel)) {
-                                const card = host.shadowRoot && host.shadowRoot.querySelector('ha-card');
-                                if (card && card.scrollWidth > card.clientWidth + 1) {
-                                    bad.push(`${sel}(${card.scrollWidth}>${card.clientWidth})`);
+
+                        function checkCard(tag, host) {
+                            checkedCards += 1;
+                            const impl = host.querySelector(`${tag}-impl`);
+                            const root = (impl && impl.shadowRoot) || host.shadowRoot;
+                            if (!root) {
+                                bad.push(`${tag}(no-shadow-root)`);
+                                return;
+                            }
+                            const card = root.querySelector('ha-card');
+                            if (!card) {
+                                bad.push(`${tag}(no-ha-card)`);
+                                return;
+                            }
+                            if (card.scrollWidth > card.clientWidth + 1) {
+                                bad.push(`${tag}(${card.scrollWidth}>${card.clientWidth})`);
+                            }
+                            for (const table of root.querySelectorAll('.cm-table')) {
+                                if (table.scrollWidth > table.clientWidth + 1) {
+                                    bad.push(`${tag}.cm-table(${table.scrollWidth}>${table.clientWidth})`);
                                 }
                             }
                         }
-                        return bad;
+
+                        function walk(node) {
+                            if (!node) return;
+                            if (node.nodeType === 1) {
+                                const style = window.getComputedStyle(node);
+                                if (style.display === 'none' || style.visibility === 'hidden') return;
+                                const tag = node.tagName.toLowerCase();
+                                const r = node.getBoundingClientRect();
+                                if (r.width > 0 && r.height > 0 && targetTags.has(tag)) {
+                                    checkCard(tag, node);
+                                }
+                                if (node.shadowRoot) walk(node.shadowRoot);
+                            }
+                            const children = node.children || [];
+                            for (const child of children) walk(child);
+                        }
+
+                        walk(document);
+                        return { checkedCards, bad };
                     }""",
                     list(card_selectors[:-1]),
                 )
+                checked_cards = int(overflow_result.get("checkedCards", 0))
+                overflows: list[str] = list(overflow_result.get("bad") or [])
+                total_checked_cards += checked_cards
+                total_overflows += len(overflows)
+                if checked_cards == 0:
+                    print(
+                        f"WARNING: responsive overflow check found 0 Meltem cards on "
+                        f"{bp_label} {view_slug} ({mode})",
+                        file=sys.stderr,
+                    )
                 if overflows:
                     print(
                         f"WARNING: horizontal overflow on {bp_label} {view_slug} ({mode}): {overflows}",
@@ -1903,6 +1960,10 @@ async def _capture_responsive_views(
                     animations="disabled",
                 )
                 submit_png(png_bytes, out_path)
+        print(
+            f"Responsive overflow audit ({mode}): checked {total_checked_cards} Meltem card(s) "
+            f"across {total_views} view(s), {total_overflows} overflow(s)"
+        )
     finally:
         await page.close()
 

@@ -31,6 +31,11 @@ export interface HomeAssistant {
   locale?: {
     language?: string;
   };
+  config?: {
+    unit_system?: {
+      temperature?: string;
+    };
+  };
   user?: HassUser;
   states?: Record<string, HassEntityState | undefined>;
   connection?: HassConnection;

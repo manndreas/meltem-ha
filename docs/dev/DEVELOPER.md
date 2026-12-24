@@ -1241,8 +1241,7 @@ scheduler tests drive single steps of a real coordinator through the helpers in
 place that reaches into its internals for that.
 
 CI also runs `mypy` (configured in `pyproject.toml`) against the Home
-Assistant version the test harness installs, Pyright on `custom_components`, `tests` and `tools`,
-and Markdownlint.
+Assistant version the test harness installs, Ruff, and Markdownlint.
 
 See `CONTRIBUTING.md` for environment setup, the test commands, and the
 Windows-specific workarounds.

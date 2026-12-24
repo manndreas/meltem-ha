@@ -17,7 +17,12 @@ import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, HOUSE_CARD_I18N } from "../../generated/card_i18n.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
-import { formatDecimal, formatPercent } from "../../shared/format.ts";
+import {
+  formatDecimal,
+  formatPercent,
+  formatTemperature,
+  resolveTemperatureUnit,
+} from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -659,7 +664,12 @@ export class MeltemHouseControlCard extends LitElement {
       outdoorTemp !== null
         ? house.outdoor_temp_chip.replaceAll(
             "{temp}",
-            `${formatDecimal(outdoorTemp, 1, lang)}\u00a0°C`,
+            formatTemperature(
+              outdoorTemp,
+              1,
+              lang,
+              resolveTemperatureUnit(this._widget.hass, outdoorEntity),
+            ),
           )
         : null;
     return html`

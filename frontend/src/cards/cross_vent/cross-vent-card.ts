@@ -19,7 +19,12 @@ import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
-import { formatDecimal, formatPercent } from "../../shared/format.ts";
+import {
+  formatDashSep,
+  formatPercent,
+  formatTemperature,
+  resolveTemperatureUnit,
+} from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -836,7 +841,15 @@ export class MeltemCrossVentilationCard extends LitElement {
                 ? html`
                     <span class="mv-cv-ctx-item">
                       <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
-                      <span>${formatDecimal(unit.extract_air_temperature, 1, lang)} °C</span>
+                      <span>${formatTemperature(
+                        unit.extract_air_temperature,
+                        1,
+                        lang,
+                        resolveTemperatureUnit(
+                          this._widget.hass,
+                          unit.entities.extract_air_temperature,
+                        ),
+                      )}</span>
                     </span>
                   `
                 : nothing
@@ -856,7 +869,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                 ? html`
                     <span class="mv-cv-ctx-item">
                       <ha-icon icon="mdi:molecule-co2" aria-hidden="true"></ha-icon>
-                      <span>${unit.co2_extract_air} ppm</span>
+                      <span>${unit.co2_extract_air}\u00a0ppm</span>
                     </span>
                   `
                 : nothing
@@ -939,7 +952,16 @@ export class MeltemCrossVentilationCard extends LitElement {
                     <span>
                       ${labels.outdoor_temp_chip.replaceAll(
                         "{temp}",
-                        `${formatDecimal(data.outdoor_air_temperature, 1, lang)} °C`,
+                        formatTemperature(
+                          data.outdoor_air_temperature,
+                          1,
+                          lang,
+                          resolveTemperatureUnit(
+                            this._widget.hass,
+                            data.units.find((u) => u.entities.outdoor_air_temperature)?.entities
+                              .outdoor_air_temperature,
+                          ),
+                        ),
                       )}
                     </span>
                   </span>
@@ -1088,13 +1110,20 @@ export class MeltemCrossVentilationCard extends LitElement {
             let title = labels.suggestion_summer_cooling;
             let detail = "";
             if (suggestion.kind === "summer_cooling") {
+              const tempUnit = resolveTemperatureUnit(
+                this._widget.hass,
+                data.units.find((u) => u.entities.extract_air_temperature)?.entities
+                  .extract_air_temperature ??
+                  data.units.find((u) => u.entities.outdoor_air_temperature)?.entities
+                    .outdoor_air_temperature,
+              );
               const warmest =
                 suggestion.warmestTemp !== undefined
-                  ? `${formatDecimal(suggestion.warmestTemp, 1, lang)} °C`
+                  ? formatTemperature(suggestion.warmestTemp, 1, lang, tempUnit)
                   : "";
               const outdoor =
                 suggestion.outdoorTemp !== undefined
-                  ? `${formatDecimal(suggestion.outdoorTemp, 1, lang)} °C`
+                  ? formatTemperature(suggestion.outdoorTemp, 1, lang, tempUnit)
                   : "";
               detail = labels.suggestion_summer_detail
                 .replaceAll("{warmest}", warmest)
@@ -1130,7 +1159,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                 <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
                 <span>${title}</span>
                 ${detail ? html`<span class="mv-cv-suggestion-detail">${detail}</span>` : nothing}
-                <span class="mv-sr-only"> — ${labels.suggestion_draft_only}</span>
+                <span class="mv-sr-only">${formatDashSep(lang)}${labels.suggestion_draft_only}</span>
               </button>
             `;
           })}

@@ -681,6 +681,7 @@ export function resolveMetricDisplayUnit(
   meta: ClimateHistoryMetaPayload | null,
   states: Record<string, HassEntityState | undefined> | undefined,
   humidityMode: HumidityChartMode = "rh",
+  fallbackTempUnit?: string | null,
 ): string {
   if (meta && states) {
     const defs = seriesForMetric(metric, meta, humidityMode);
@@ -691,6 +692,9 @@ export function resolveMetricDisplayUnit(
         return rawUnit.trim();
       }
     }
+  }
+  if (metric === "temp" && typeof fallbackTempUnit === "string" && fallbackTempUnit.trim()) {
+    return fallbackTempUnit.trim();
   }
   return metricYAxisUnit(metric, humidityMode);
 }
@@ -1457,29 +1461,29 @@ export function formatChartValue(
     const u = unit?.trim() || "m³/h";
     if (u === "m³/h") return formatAirflow(value);
     const decimals = u === "L/s" || u === "l/s" || u === "m³/min" ? 1 : 0;
-    return `${formatDecimal(value, decimals, lang)} ${u}`;
+    return `${formatDecimal(value, decimals, lang)}\u00a0${u}`;
   }
   if (metric === "temp") {
     const u = unit?.trim() || "°C";
-    return `${formatDecimal(value, 1, lang)} ${u}`;
+    return `${formatDecimal(value, 1, lang)}\u00a0${u}`;
   }
   if (metric === "co2" || metric === "voc") {
     const u = unit?.trim() || "ppm";
-    return `${Math.round(value)} ${u}`;
+    return `${Math.round(value)}\u00a0${u}`;
   }
   if (metric === "thermal") {
     const u = unit?.trim() || "W";
     const decimals = u === "kW" ? 2 : 0;
-    return `${formatDecimal(value, decimals, lang)} ${u}`;
+    return `${formatDecimal(value, decimals, lang)}\u00a0${u}`;
   }
   if (metric === "humidity" && (humidityMode === "abs" || unit?.trim() === "g/m³")) {
     const u = unit?.trim() || "g/m³";
-    return `${formatDecimal(value, 1, lang)} ${u}`;
+    return `${formatDecimal(value, 1, lang)}\u00a0${u}`;
   }
   return formatPercent(value, 0, lang);
 }
 
-/** Format a signed airflow balance, temperature delta, or moisture delta (`+5 m³/h`, `−1.4 °C`, `−2.1 g/m³`). */
+/** Format a signed airflow balance, temperature delta, or moisture delta (`+5\u00a0m³/h`, `−1.4\u00a0°C`, `−2.1\u00a0g/m³`). */
 export function formatSignedChartDelta(
   metric: "airflow" | "temp" | "abs_humidity",
   value: number,
@@ -1491,14 +1495,14 @@ export function formatSignedChartDelta(
     const u = unit?.trim() || "m³/h";
     if (u === "m³/h") return formatAirflow(value, true);
     const decimals = u === "L/s" || u === "l/s" || u === "m³/min" ? 1 : 0;
-    return `${formatSignedDecimal(value, decimals, lang)} ${u}`;
+    return `${formatSignedDecimal(value, decimals, lang)}\u00a0${u}`;
   }
   if (metric === "abs_humidity") {
     const u = unit?.trim() || "g/m³";
-    return `${formatSignedDecimal(value, 1, lang)} ${u}`;
+    return `${formatSignedDecimal(value, 1, lang)}\u00a0${u}`;
   }
   const u = unit?.trim() || "°C";
-  return `${formatSignedDecimal(value, 1, lang)} ${u}`;
+  return `${formatSignedDecimal(value, 1, lang)}\u00a0${u}`;
 }
 
 export function formatAxisTime(tsMs: number, range: MeltemChartRange, lang: string): string {

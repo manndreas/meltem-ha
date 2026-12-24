@@ -1187,7 +1187,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-cv-issue-action")).toBeNull();
 
     // Outdoor temp context chip, Unchanged role label, and filled primary Start CTA when idle
-    expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).toContain("6.2 °C");
+    expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).toContain(
+      "6.2\u00a0°C",
+    );
     expect(card.shadowRoot?.querySelector(".role-neutral")?.textContent?.trim()).toBe("Unchanged");
     expect(card.shadowRoot?.querySelector(".mv-cv-start-btn")?.className).toContain(
       "mv-btn-primary",
@@ -1860,7 +1862,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       '[data-suggestion-kind="summer_cooling"]',
     );
     expect(coolingBtn?.textContent).toContain("Cool warmest rooms");
-    expect(coolingBtn?.textContent).toContain("25.4 °C vs. 17.2 °C");
+    expect(coolingBtn?.textContent).toContain("25.4\u00a0°C vs. 17.2\u00a0°C");
     coolingBtn?.click();
     await card.updateComplete;
 
