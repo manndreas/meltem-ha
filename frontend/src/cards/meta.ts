@@ -418,42 +418,57 @@ export const CARD_METAS: readonly CardMeta[] = [
     gridOptions: { columns: "full", rows: "auto" },
   },
   {
-    tagName: "meltem-health-maintenance-card",
+    tagName: "meltem-filter-maintenance-card",
     card: {
-      type: "meltem-health-maintenance-card",
-      name: "Meltem Maintenance & System Health",
+      type: "meltem-filter-maintenance-card",
+      name: "Meltem Filter Maintenance",
       description:
-        "Filter replacement countdown sorted by urgency, gateway Modbus link telemetry, expandable per-unit read-group and command health, and opt-in cumulative diagnostics with inline-confirmed reset.",
+        "Urgency-sorted filter replacement countdown with estimated due dates, usage progress bars, and opt-in operating and fan motor hours across all Meltem M-WRG units.",
       preview: true,
       documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
     },
     stubConfig: () => ({
-      type: "custom:meltem-health-maintenance-card",
+      type: "custom:meltem-filter-maintenance-card",
       show_header: true,
-      sections: "all",
     }),
     configForm: () => ({
       schema: [
         { name: "show_header", selector: { boolean: {} } },
-        {
-          name: "sections",
-          selector: {
-            select: {
-              mode: "dropdown",
-              options: [
-                { value: "all", label: _isEditorGerman() ? "Alle Bereiche" : "All sections" },
-                {
-                  value: "overview",
-                  label: _isEditorGerman() ? "Gateway & Filter" : "Gateway & Filters",
-                },
-                {
-                  value: "diagnostics",
-                  label: _isEditorGerman() ? "Geräte & Diagnose" : "Units & Diagnostics",
-                },
-              ],
-            },
+        { name: "room_navigation_enabled", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        _localizedLabel(
+          schema.name,
+          {
+            show_header: "Show card header",
+            room_navigation_enabled: "Enable room subview links",
           },
-        },
+          {
+            show_header: "Kartenkopf anzeigen",
+            room_navigation_enabled: "Raum-Detailansichts-Links aktivieren",
+          },
+        ),
+    }),
+    cardSize: 3,
+    gridOptions: { columns: "full", rows: "auto" },
+  },
+  {
+    tagName: "meltem-system-health-card",
+    card: {
+      type: "meltem-system-health-card",
+      name: "Meltem System & Modbus Health",
+      description:
+        "Gateway Modbus link telemetry, expandable per-unit read-group and command health, opt-in cumulative diagnostics with inline-confirmed reset, and admin quick links.",
+      preview: true,
+      documentationURL: "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md",
+    },
+    stubConfig: () => ({
+      type: "custom:meltem-system-health-card",
+      show_header: true,
+    }),
+    configForm: () => ({
+      schema: [
+        { name: "show_header", selector: { boolean: {} } },
         { name: "default_expand_diagnostics", selector: { boolean: {} } },
         { name: "room_navigation_enabled", selector: { boolean: {} } },
       ],
@@ -462,19 +477,17 @@ export const CARD_METAS: readonly CardMeta[] = [
           schema.name,
           {
             show_header: "Show card header",
-            sections: "Visible sections",
             default_expand_diagnostics: "Expand cumulative diagnostics by default",
             room_navigation_enabled: "Enable room subview links",
           },
           {
             show_header: "Kartenkopf anzeigen",
-            sections: "Sichtbare Bereiche",
             default_expand_diagnostics: "Kumulative Diagnosezähler standardmäßig aufklappen",
             room_navigation_enabled: "Raum-Detailansichts-Links aktivieren",
           },
         ),
     }),
-    cardSize: 6,
+    cardSize: 5,
     gridOptions: { columns: "full", rows: "auto" },
   },
 ];

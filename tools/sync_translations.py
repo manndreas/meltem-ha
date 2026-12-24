@@ -41,7 +41,8 @@ CARD_I18N_SECTIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("hrv_card", "HRV_CARD_I18N", "HrvCardI18nKey"),
     ("climate_chart_card", "CLIMATE_CHART_CARD_I18N", "ClimateChartCardI18nKey"),
     ("unit_settings_card", "UNIT_SETTINGS_CARD_I18N", "UnitSettingsCardI18nKey"),
-    ("maintenance_card", "MAINTENANCE_CARD_I18N", "MaintenanceCardI18nKey"),
+    ("filter_maintenance_card", "FILTER_MAINTENANCE_CARD_I18N", "FilterMaintenanceCardI18nKey"),
+    ("system_health_card", "SYSTEM_HEALTH_CARD_I18N", "SystemHealthCardI18nKey"),
 )
 
 

@@ -80,18 +80,19 @@ from .schemas import (
     ConnectionKind,
     CrossVentilationPayload,
     CrossVentilationUnitPayload,
+    FilterMaintenanceItemPayload,
+    FilterMaintenancePayload,
     HouseOverviewPayload,
     HouseUnitSummaryPayload,
     LevelSourceKind,
-    MaintenanceCumulativeCountersPayload,
-    MaintenanceFilterItemPayload,
-    MaintenanceGatewayPayload,
-    MaintenanceOverviewPayload,
-    MaintenanceReadGroupPayload,
-    MaintenanceUnitHealthPayload,
-    MaintenanceWriteItemPayload,
     RoomOverviewPayload,
     SettingFieldPayload,
+    SystemHealthCumulativeCountersPayload,
+    SystemHealthGatewayPayload,
+    SystemHealthPayload,
+    SystemHealthReadGroupPayload,
+    SystemHealthUnitPayload,
+    SystemHealthWriteItemPayload,
     UnitSettingsPayload,
     WriteStatusKind,
 )
@@ -1922,7 +1923,7 @@ _INTEGRATION_URL = f"/config/integrations/integration/{DOMAIN}"
 _REPAIRS_URL = "/config/repairs"
 
 
-def _empty_cumulative_payload() -> MaintenanceCumulativeCountersPayload:
+def _empty_cumulative_payload() -> SystemHealthCumulativeCountersPayload:
     return {
         "any_enabled": False,
         "period_started_at": None,
@@ -1966,7 +1967,7 @@ def _optional_room_read_available(
     return group is not None and coordinator.read_group_available(room_key, group)
 
 
-def _filter_sort_key(item: MaintenanceFilterItemPayload) -> tuple[int, int, str, str]:
+def _filter_sort_key(item: FilterMaintenanceItemPayload) -> tuple[int, int, str, str]:
     if item["filter_change_due"] is True:
         return (0, -1, item["name"].lower(), item["unit_key"])
     if item["days_until_filter_change"] is not None:
@@ -1981,10 +1982,10 @@ def _build_unit_read_groups_and_writes(
     lang: str,
     secret: str,
     include_errors: bool = True,
-) -> tuple[list[MaintenanceReadGroupPayload], list[MaintenanceWriteItemPayload]]:
+) -> tuple[list[SystemHealthReadGroupPayload], list[SystemHealthWriteItemPayload]]:
     attrs = coordinator.data_health_attributes(room_key)
-    read_groups: list[MaintenanceReadGroupPayload] = []
-    recent_writes: list[MaintenanceWriteItemPayload] = []
+    read_groups: list[SystemHealthReadGroupPayload] = []
+    recent_writes: list[SystemHealthWriteItemPayload] = []
 
     for key, details in attrs.items():
         if key == "writes":
@@ -2046,7 +2047,7 @@ def _build_cumulative_payload(
     gw_entities: dict[str, str],
     *,
     is_admin: bool = True,
-) -> MaintenanceCumulativeCountersPayload:
+) -> SystemHealthCumulativeCountersPayload:
     cumulative = getattr(coordinator, "cumulative_diagnostics", None)
     cum = cumulative if isinstance(cumulative, CumulativeDiagnostics) else None
     reset_entity = gw_entities.get("gateway_reset_diagnostics") if is_admin else None
@@ -2078,13 +2079,89 @@ def _build_cumulative_payload(
     }
 
 
-def build_maintenance_overview_response(
+def build_filter_maintenance_response(
+    hass: HomeAssistant,
+    *,
+    language: str | None = None,
+) -> FilterMaintenancePayload:
+    """Build urgency-sorted filter countdowns and opt-in hours strictly from memory."""
+
+    lang = normalize_language(language or hass.config.language)
+    now_iso = dt_util.utcnow().isoformat()
+    coordinator = resolve_loaded_coordinator(hass)
+    if coordinator is None:
+        return {
+            "found": False,
+            "language": lang,
+            "server_now_utc": now_iso,
+            "entry_id": None,
+            "filters": [],
+        }
+
+    entry_entities = er.async_entries_for_config_entry(er.async_get(hass), coordinator.entry_id)
+    filters: list[FilterMaintenanceItemPayload] = []
+
+    for room in coordinator.rooms:
+        state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
+        room_entities = resolve_unit_entity_ids(
+            hass, coordinator.entry_id, room.key, entries=entry_entities
+        )
+        nav_path = room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave)
+        display_name = coordinator.unit_display_name(room)
+        prof_label = profile_label(room.profile)
+        available = coordinator.last_update_success and coordinator.room_available(room.key)
+        filter_ok = available and coordinator.read_group_available(room.key, "filter")
+        op_hours = (
+            state.operating_hours
+            if "operating_hours" in room_entities
+            and _optional_room_read_available(
+                coordinator, room.key, "operating_hours", requires_room_available=True
+            )
+            else None
+        )
+        fan_hours = (
+            state.fan_motor_hours
+            if "fan_motor_hours" in room_entities
+            and _optional_room_read_available(
+                coordinator, room.key, "fan_motor_hours", requires_room_available=True
+            )
+            else None
+        )
+        filters.append(
+            {
+                "unit_key": room.key,
+                "name": display_name,
+                "profile_label": prof_label,
+                "available": available,
+                "filter_change_due": state.filter_change_due if filter_ok else None,
+                "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
+                "operating_hours": op_hours,
+                "fan_motor_hours": fan_hours,
+                "filter_entity_id": room_entities.get("filter_change_due"),
+                "days_entity_id": room_entities.get("days_until_filter_change"),
+                "operating_hours_entity_id": room_entities.get("operating_hours"),
+                "fan_motor_hours_entity_id": room_entities.get("fan_motor_hours"),
+                "navigation_path": nav_path,
+            }
+        )
+
+    filters.sort(key=_filter_sort_key)
+    return {
+        "found": True,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": coordinator.entry_id,
+        "filters": filters,
+    }
+
+
+def build_system_health_response(
     hass: HomeAssistant,
     *,
     language: str | None = None,
     is_admin: bool = True,
-) -> MaintenanceOverviewPayload:
-    """Build filter, gateway, and per-unit health diagnostics strictly from memory."""
+) -> SystemHealthPayload:
+    """Build gateway link telemetry, unit read/write health, and cumulative stats from memory."""
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
@@ -2096,7 +2173,6 @@ def build_maintenance_overview_response(
             "server_now_utc": now_iso,
             "entry_id": None,
             "gateway": None,
-            "filters": [],
             "units": [],
             "cumulative": _empty_cumulative_payload(),
             "integration_url": _INTEGRATION_URL if is_admin else None,
@@ -2174,8 +2250,7 @@ def build_maintenance_overview_response(
     )
 
     last_room_errors = coordinator.last_room_errors
-    filters: list[MaintenanceFilterItemPayload] = []
-    units: list[MaintenanceUnitHealthPayload] = []
+    units: list[SystemHealthUnitPayload] = []
     available_count = 0
 
     for room in coordinator.rooms:
@@ -2190,41 +2265,6 @@ def build_maintenance_overview_response(
         available = coordinator.last_update_success and coordinator.room_available(room.key)
         if available:
             available_count += 1
-
-        filter_ok = available and coordinator.read_group_available(room.key, "filter")
-        op_hours = (
-            state.operating_hours
-            if "operating_hours" in room_entities
-            and _optional_room_read_available(
-                coordinator, room.key, "operating_hours", requires_room_available=True
-            )
-            else None
-        )
-        fan_hours = (
-            state.fan_motor_hours
-            if "fan_motor_hours" in room_entities
-            and _optional_room_read_available(
-                coordinator, room.key, "fan_motor_hours", requires_room_available=True
-            )
-            else None
-        )
-        filters.append(
-            {
-                "unit_key": room.key,
-                "name": display_name,
-                "profile_label": prof_label,
-                "available": available,
-                "filter_change_due": state.filter_change_due if filter_ok else None,
-                "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
-                "operating_hours": op_hours,
-                "fan_motor_hours": fan_hours,
-                "filter_entity_id": room_entities.get("filter_change_due"),
-                "days_entity_id": room_entities.get("days_until_filter_change"),
-                "operating_hours_entity_id": room_entities.get("operating_hours"),
-                "fan_motor_hours_entity_id": room_entities.get("fan_motor_hours"),
-                "navigation_path": nav_path,
-            }
-        )
 
         read_groups, recent_writes = _build_unit_read_groups_and_writes(
             coordinator,
@@ -2329,9 +2369,7 @@ def build_maintenance_overview_response(
             }
         )
 
-    filters.sort(key=_filter_sort_key)
-
-    gateway_payload: MaintenanceGatewayPayload = {
+    gateway_payload: SystemHealthGatewayPayload = {
         "connected": _gateway_connected(coordinator),
         "connection_type": _connection_kind(hass, coordinator.entry_id),
         "configured_unit_count": len(coordinator.rooms),
@@ -2373,7 +2411,6 @@ def build_maintenance_overview_response(
         "server_now_utc": now_iso,
         "entry_id": coordinator.entry_id,
         "gateway": gateway_payload,
-        "filters": filters,
         "units": units,
         "cumulative": _build_cumulative_payload(coordinator, gw_entities, is_admin=is_admin),
         "integration_url": _INTEGRATION_URL if is_admin else None,

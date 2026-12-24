@@ -294,7 +294,7 @@ class UnitSettingsPayload(TypedDict):
     entities: dict[str, str]
 
 
-class MaintenanceFilterItemPayload(TypedDict):
+class FilterMaintenanceItemPayload(TypedDict):
     """Filter maintenance status for one unit, sorted by urgency."""
 
     unit_key: str
@@ -312,7 +312,17 @@ class MaintenanceFilterItemPayload(TypedDict):
     navigation_path: str
 
 
-class MaintenanceReadGroupPayload(TypedDict):
+class FilterMaintenancePayload(TypedDict):
+    """Dedicated filter maintenance status payload across all configured units."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    filters: list[FilterMaintenanceItemPayload]
+
+
+class SystemHealthReadGroupPayload(TypedDict):
     """Per-group read health summary with redacted error details."""
 
     group: str
@@ -323,7 +333,7 @@ class MaintenanceReadGroupPayload(TypedDict):
     last_error: str | None
 
 
-class MaintenanceWriteItemPayload(TypedDict):
+class SystemHealthWriteItemPayload(TypedDict):
     """Recent write confirmation outcome for one room write key."""
 
     write_key: str
@@ -332,7 +342,7 @@ class MaintenanceWriteItemPayload(TypedDict):
     completed_at: str | None
 
 
-class MaintenanceUnitHealthPayload(TypedDict):
+class SystemHealthUnitPayload(TypedDict):
     """Reachability, read-group health, write outcomes, and opt-in RF details for one unit."""
 
     key: str
@@ -355,12 +365,12 @@ class MaintenanceUnitHealthPayload(TypedDict):
     error_status: bool | None
     device_fault: bool | None
     value_error_status: bool | None
-    read_groups: list[MaintenanceReadGroupPayload]
-    recent_writes: list[MaintenanceWriteItemPayload]
+    read_groups: list[SystemHealthReadGroupPayload]
+    recent_writes: list[SystemHealthWriteItemPayload]
     entities: dict[str, str]
 
 
-class MaintenanceGatewayPayload(TypedDict):
+class SystemHealthGatewayPayload(TypedDict):
     """In-memory gateway transport, link, and strictly opt-in diagnostic metrics."""
 
     connected: bool | None
@@ -383,7 +393,7 @@ class MaintenanceGatewayPayload(TypedDict):
     entities: dict[str, str]
 
 
-class MaintenanceCumulativeCountersPayload(TypedDict):
+class SystemHealthCumulativeCountersPayload(TypedDict):
     """Strictly opt-in persisted cumulative communication counters and reset handle."""
 
     any_enabled: bool
@@ -397,16 +407,15 @@ class MaintenanceCumulativeCountersPayload(TypedDict):
     entities: dict[str, str]
 
 
-class MaintenanceOverviewPayload(TypedDict):
-    """Filter maintenance, gateway diagnostics, and unit health cockpit payload."""
+class SystemHealthPayload(TypedDict):
+    """Gateway diagnostics, per-unit communication health, and admin quick links payload."""
 
     found: bool
     language: str
     server_now_utc: str
     entry_id: str | None
-    gateway: MaintenanceGatewayPayload | None
-    filters: list[MaintenanceFilterItemPayload]
-    units: list[MaintenanceUnitHealthPayload]
-    cumulative: MaintenanceCumulativeCountersPayload
+    gateway: SystemHealthGatewayPayload | None
+    units: list[SystemHealthUnitPayload]
+    cumulative: SystemHealthCumulativeCountersPayload
     integration_url: str | None
     repairs_url: str | None

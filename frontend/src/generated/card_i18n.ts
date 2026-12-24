@@ -766,11 +766,43 @@ export const UNIT_SETTINGS_CARD_I18N = {
 } as const;
 export type UnitSettingsCardI18nKey = keyof typeof UNIT_SETTINGS_CARD_I18N.en;
 
-export const MAINTENANCE_CARD_I18N = {
+export const FILTER_MAINTENANCE_CARD_I18N = {
   "en": {
-    "title": "Maintenance & System",
-    "title_overview": "Gateway & Filters",
-    "title_diagnostics": "Units & Diagnostics",
+    "title": "Filter maintenance",
+    "filters_due_count": "{count} due",
+    "filters_soon_count": "{count} due soon",
+    "filters_partial_ok": "{ok}/{total} OK",
+    "filters_waiting": "Waiting",
+    "filters_all_ok": "All OK",
+    "filter_due": "Change due",
+    "filter_days_left": "{days} d left",
+    "filter_due_date": "~{date}",
+    "filter_unknown": "Unknown",
+    "filter_hours": "Unit {op} h",
+    "filter_motor_hours": "Fan {fan} h",
+    "filter_bar_aria": "{unit}: {status}"
+  },
+  "de": {
+    "title": "Filterwartung",
+    "filters_due_count": "{count} fällig",
+    "filters_soon_count": "{count} bald fällig",
+    "filters_partial_ok": "{ok}/{total} OK",
+    "filters_waiting": "Wartet",
+    "filters_all_ok": "Alle OK",
+    "filter_due": "Wechsel fällig",
+    "filter_days_left": "noch {days} T.",
+    "filter_due_date": "ca. {date}",
+    "filter_unknown": "Unbekannt",
+    "filter_hours": "Gerät {op} h",
+    "filter_motor_hours": "Lüfter {fan} h",
+    "filter_bar_aria": "{unit}: {status}"
+  }
+} as const;
+export type FilterMaintenanceCardI18nKey = keyof typeof FILTER_MAINTENANCE_CARD_I18N.en;
+
+export const SYSTEM_HEALTH_CARD_I18N = {
+  "en": {
+    "title": "System & Modbus health",
     "status_healthy": "All systems healthy",
     "status_attention": "Attention needed",
     "status_waiting": "Waiting for data",
@@ -793,19 +825,6 @@ export const MAINTENANCE_CARD_I18N = {
     "chip_backoff": "Backoff: {seconds} s",
     "chip_timeouts": "Timeouts: {count}",
     "last_job_error": "Last scheduler error: {error}",
-    "filters_heading": "Filter maintenance",
-    "filters_due_count": "{count} due",
-    "filters_soon_count": "{count} due soon",
-    "filters_partial_ok": "{ok}/{total} OK",
-    "filters_waiting": "Waiting",
-    "filters_all_ok": "All OK",
-    "filter_due": "Change due",
-    "filter_days_left": "{days} d left",
-    "filter_due_date": "~{date}",
-    "filter_unknown": "Unknown",
-    "filter_hours": "Unit {op} h",
-    "filter_motor_hours": "Fan {fan} h",
-    "filter_bar_aria": "{unit}: {status}",
     "units_heading": "Unit communication & read health",
     "unit_address": "#{slave}",
     "unit_status_ok": "Healthy",
@@ -895,9 +914,7 @@ export const MAINTENANCE_CARD_I18N = {
     "age_days": "{value} d"
   },
   "de": {
-    "title": "Wartung & System",
-    "title_overview": "Gateway & Filter",
-    "title_diagnostics": "Geräte & Diagnose",
+    "title": "System & Modbus-Status",
     "status_healthy": "Alles in Ordnung",
     "status_attention": "Prüfung erforderlich",
     "status_waiting": "Warte auf Daten",
@@ -920,19 +937,6 @@ export const MAINTENANCE_CARD_I18N = {
     "chip_backoff": "Pause: {seconds} s",
     "chip_timeouts": "Timeouts: {count}",
     "last_job_error": "Letzter Abfragefehler: {error}",
-    "filters_heading": "Filterwartung",
-    "filters_due_count": "{count} fällig",
-    "filters_soon_count": "{count} bald fällig",
-    "filters_partial_ok": "{ok}/{total} OK",
-    "filters_waiting": "Wartet",
-    "filters_all_ok": "Alle OK",
-    "filter_due": "Wechsel fällig",
-    "filter_days_left": "noch {days} T.",
-    "filter_due_date": "ca. {date}",
-    "filter_unknown": "Unbekannt",
-    "filter_hours": "Gerät {op} h",
-    "filter_motor_hours": "Lüfter {fan} h",
-    "filter_bar_aria": "{unit}: {status}",
     "units_heading": "Geräte-Status & Lesegruppen",
     "unit_address": "Nr. {slave}",
     "unit_status_ok": "OK",
@@ -1022,4 +1026,4 @@ export const MAINTENANCE_CARD_I18N = {
     "age_days": "{value} T."
   }
 } as const;
-export type MaintenanceCardI18nKey = keyof typeof MAINTENANCE_CARD_I18N.en;
+export type SystemHealthCardI18nKey = keyof typeof SYSTEM_HEALTH_CARD_I18N.en;

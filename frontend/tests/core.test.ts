@@ -291,7 +291,9 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(customElements.get("meltem-heat-recovery-card")).toBeDefined();
     expect(customElements.get("meltem-climate-chart-card")).toBeDefined();
     expect(customElements.get("meltem-unit-settings-card")).toBeDefined();
-    expect(customElements.get("meltem-health-maintenance-card")).toBeDefined();
+    expect(customElements.get("meltem-filter-maintenance-card")).toBeDefined();
+    expect(customElements.get("meltem-system-health-card")).toBeDefined();
+    expect(customElements.get("meltem-health-maintenance-card")).toBeUndefined();
 
     // Exercise localized getConfigForm labels in EN and DE.
     type PickerCtor = CustomElementConstructor & {
@@ -307,7 +309,8 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     const hrvCtor = customElements.get("meltem-heat-recovery-card") as PickerCtor;
     const chartCtor = customElements.get("meltem-climate-chart-card") as PickerCtor;
     const settingsCtor = customElements.get("meltem-unit-settings-card") as PickerCtor;
-    const maintCtor = customElements.get("meltem-health-maintenance-card") as PickerCtor;
+    const filterCtor = customElements.get("meltem-filter-maintenance-card") as PickerCtor;
+    const healthCtor = customElements.get("meltem-system-health-card") as PickerCtor;
     expect(roomCtor.getStubConfig()).toMatchObject({
       type: "custom:meltem-room-card",
       kpi_mode: "all",
@@ -328,9 +331,13 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       show_unit_badge: true,
       show_profile_badge: true,
     });
-    expect(maintCtor.getStubConfig()).toMatchObject({
-      type: "custom:meltem-health-maintenance-card",
-      sections: "all",
+    expect(filterCtor.getStubConfig()).toMatchObject({
+      type: "custom:meltem-filter-maintenance-card",
+      show_header: true,
+    });
+    expect(healthCtor.getStubConfig()).toMatchObject({
+      type: "custom:meltem-system-health-card",
+      show_header: true,
     });
     // All unit-scoped cards use the native HA device selector scoped to fan-bearing Meltem units.
     for (const ctor of [roomCtor, hrvCtor, chartCtor, settingsCtor]) {
@@ -366,8 +373,11 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(settingsCtor.getConfigForm().computeLabel({ name: "show_unit_badge" })).toContain(
       "unit badge",
     );
+    expect(filterCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
+      "room subview",
+    );
     expect(
-      maintCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
+      healthCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
     ).toContain("cumulative");
     // Home Assistant shell locale overrides document.documentElement.lang.
     const haShell = document.createElement("home-assistant") as HTMLElement & {
@@ -407,8 +417,11 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(settingsCtor.getConfigForm().computeLabel({ name: "default_expand_curves" })).toContain(
       "Regelkurven",
     );
+    expect(filterCtor.getConfigForm().computeLabel({ name: "room_navigation_enabled" })).toContain(
+      "Raum-Detailansichts-Links",
+    );
     expect(
-      maintCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
+      healthCtor.getConfigForm().computeLabel({ name: "default_expand_diagnostics" }),
     ).toContain("Diagnosezähler");
     document.documentElement.lang = "en";
 
@@ -422,17 +435,19 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     settingsSizeEl.setConfig({ unit: "slave_2", default_expand_curves: true });
     expect(settingsSizeEl.getCardSize()).toBe(6);
 
-    // Pre-hydration getCardSize returns 4 for split maintenance sections and 6 for all.
-    const maintSizeEl = document.createElement("meltem-health-maintenance-card") as HTMLElement & {
+    // Pre-hydration getCardSize returns 3 for Filter Maintenance and 5 for System Health.
+    const filterSizeEl = document.createElement("meltem-filter-maintenance-card") as HTMLElement & {
       setConfig: (c: Record<string, unknown>) => void;
       getCardSize: () => number;
     };
-    maintSizeEl.setConfig({ sections: "overview" });
-    expect(maintSizeEl.getCardSize()).toBe(4);
-    maintSizeEl.setConfig({ sections: "diagnostics" });
-    expect(maintSizeEl.getCardSize()).toBe(4);
-    maintSizeEl.setConfig({ sections: "all" });
-    expect(maintSizeEl.getCardSize()).toBe(6);
+    filterSizeEl.setConfig({ show_header: true });
+    expect(filterSizeEl.getCardSize()).toBe(3);
+    const healthSizeEl = document.createElement("meltem-system-health-card") as HTMLElement & {
+      setConfig: (c: Record<string, unknown>) => void;
+      getCardSize: () => number;
+    };
+    healthSizeEl.setConfig({ show_header: true });
+    expect(healthSizeEl.getCardSize()).toBe(5);
 
     // Mount all real lazy card shells to verify dynamic chunk loaders register their -impl tags.
     const lazyRoom = document.createElement("meltem-room-card");
@@ -441,8 +456,18 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     const lazyHrv = document.createElement("meltem-heat-recovery-card");
     const lazyChart = document.createElement("meltem-climate-chart-card");
     const lazySettings = document.createElement("meltem-unit-settings-card");
-    const lazyMaint = document.createElement("meltem-health-maintenance-card");
-    document.body.append(lazyRoom, lazyHouse, lazyCv, lazyHrv, lazyChart, lazySettings, lazyMaint);
+    const lazyFilter = document.createElement("meltem-filter-maintenance-card");
+    const lazyHealth = document.createElement("meltem-system-health-card");
+    document.body.append(
+      lazyRoom,
+      lazyHouse,
+      lazyCv,
+      lazyHrv,
+      lazyChart,
+      lazySettings,
+      lazyFilter,
+      lazyHealth,
+    );
     await vi.waitFor(() => {
       expect(lazyRoom.querySelector("meltem-room-card-impl")).not.toBeNull();
       expect(lazyHouse.querySelector("meltem-house-control-card-impl")).not.toBeNull();
@@ -450,7 +475,8 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       expect(lazyHrv.querySelector("meltem-heat-recovery-card-impl")).not.toBeNull();
       expect(lazyChart.querySelector("meltem-climate-chart-card-impl")).not.toBeNull();
       expect(lazySettings.querySelector("meltem-unit-settings-card-impl")).not.toBeNull();
-      expect(lazyMaint.querySelector("meltem-health-maintenance-card-impl")).not.toBeNull();
+      expect(lazyFilter.querySelector("meltem-filter-maintenance-card-impl")).not.toBeNull();
+      expect(lazyHealth.querySelector("meltem-system-health-card-impl")).not.toBeNull();
     });
     lazyRoom.remove();
     lazyHouse.remove();
@@ -458,7 +484,8 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     lazyHrv.remove();
     lazyChart.remove();
     lazySettings.remove();
-    lazyMaint.remove();
+    lazyFilter.remove();
+    lazyHealth.remove();
 
     let shouldFail = true;
     class LoadedCard extends HTMLElement {

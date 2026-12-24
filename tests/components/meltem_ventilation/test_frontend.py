@@ -33,10 +33,11 @@ from custom_components.meltem_ventilation.frontend import (
     build_climate_history_meta_response,
     build_cross_ventilation_response,
     build_dashboard_config,
+    build_filter_maintenance_response,
     build_house_overview_response,
-    build_maintenance_overview_response,
     build_room_overview_response,
     build_section_config,
+    build_system_health_response,
     build_unit_settings_response,
     build_view_config,
     register_entity_registry_sync,
@@ -50,15 +51,17 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
-    WS_TYPE_MAINTENANCE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+    WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
-    WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_SYSTEM_HEALTH,
     WS_TYPE_UNIT_SETTINGS,
 )
 from custom_components.meltem_ventilation.frontend.panel import (
@@ -1417,10 +1420,13 @@ class TestSubscriptionsAndWebSockets:
         )
 
         # Unloaded integration returns found=False and empty maintenance view cleanly.
-        unloaded = build_maintenance_overview_response(hass, language="de")
-        assert unloaded["found"] is False
-        assert unloaded["gateway"] is None
-        assert unloaded["cumulative"]["any_enabled"] is False
+        unloaded_filters = build_filter_maintenance_response(hass, language="de")
+        assert unloaded_filters["found"] is False
+        assert unloaded_filters["filters"] == []
+        unloaded_health = build_system_health_response(hass, language="de")
+        assert unloaded_health["found"] is False
+        assert unloaded_health["gateway"] is None
+        assert unloaded_health["cumulative"]["any_enabled"] is False
         assert (
             build_view_config(hass, view=MAINTENANCE_VIEW_PATH)["sections"][0]["cards"][0]["type"]
             == "markdown"
@@ -1523,11 +1529,23 @@ class TestSubscriptionsAndWebSockets:
         cum.record_request("no_answer")
         coord.cumulative_diagnostics = cum
 
-        # Before enabling optional entities: opt-in gateway, unit, and cumulative metrics stay None.
-        maint_default = build_maintenance_overview_response(hass, language="en")
-        assert maint_default["found"] is True
-        assert maint_default["gateway"] is not None
-        gw_default = maint_default["gateway"]
+        # Before enabling optional entities: opt-in gateway, unit, filter hours, and cumulative metrics stay None.
+        filters_default = build_filter_maintenance_response(hass, language="en")
+        assert filters_default["found"] is True
+        assert "gateway" not in filters_default
+        assert [f["unit_key"] for f in filters_default["filters"]] == [
+            "slave_3",
+            "slave_2",
+            "slave_4",
+        ]
+        assert filters_default["filters"][1]["operating_hours"] is None
+        assert filters_default["filters"][1]["fan_motor_hours"] is None
+
+        health_default = build_system_health_response(hass, language="en")
+        assert health_default["found"] is True
+        assert "filters" not in health_default
+        assert health_default["gateway"] is not None
+        gw_default = health_default["gateway"]
         assert gw_default["connected"] is True
         assert gw_default["connection_type"] == "serial"
         assert gw_default["mean_response_time_ms"] == 44.6
@@ -1540,19 +1558,11 @@ class TestSubscriptionsAndWebSockets:
         assert gw_default["rf_load_current_hour"] is None
         assert gw_default["rf_messages_current_hour"] is None
         assert gw_default["reported_device_count"] is None
-        assert maint_default["cumulative"]["any_enabled"] is False
-        assert maint_default["cumulative"]["modbus_attempts_total"] is None
-
-        # Filters are sorted by urgency: due (Bath) -> days (Living 140) -> unknown (Hall).
-        assert [f["unit_key"] for f in maint_default["filters"]] == [
-            "slave_3",
-            "slave_2",
-            "slave_4",
-        ]
-        assert maint_default["filters"][1]["operating_hours"] is None
-        assert maint_default["units"][0]["rf_signal_strength"] is None
+        assert health_default["cumulative"]["any_enabled"] is False
+        assert health_default["cumulative"]["modbus_attempts_total"] is None
+        assert health_default["units"][0]["rf_signal_strength"] is None
         # Redaction applies to room errors, read-group errors, and write errors.
-        bath_unit = next(u for u in maint_default["units"] if u["key"] == "slave_3")
+        bath_unit = next(u for u in health_default["units"] if u["key"] == "slave_3")
         assert bath_unit["last_room_error"] is not None
         assert port_path not in bath_unit["last_room_error"]
         assert "R00A003" not in bath_unit["last_room_error"]
@@ -1573,8 +1583,15 @@ class TestSubscriptionsAndWebSockets:
         ):
             no_logbook_view = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
             assert len(no_logbook_view["sections"]) == 2
-            assert no_logbook_view["sections"][0]["cards"][0]["sections"] == "overview"
-            assert no_logbook_view["sections"][1]["cards"][0]["sections"] == "diagnostics"
+            assert (
+                no_logbook_view["sections"][0]["cards"][0]["type"]
+                == "custom:meltem-filter-maintenance-card"
+            )
+            assert len(no_logbook_view["sections"][0]["cards"]) == 1
+            assert (
+                no_logbook_view["sections"][1]["cards"][0]["type"]
+                == "custom:meltem-system-health-card"
+            )
             assert len(no_logbook_view["sections"][1]["cards"]) == 1
 
         # Enable optional gateway, unit, and cumulative entities in registry -> now surfaced.
@@ -1627,20 +1644,22 @@ class TestSubscriptionsAndWebSockets:
                 device_id=living_dev.id,
             )
 
-        maint_opt = build_maintenance_overview_response(hass, language="de")
-        assert maint_opt["gateway"] is not None
-        assert maint_opt["gateway"]["reported_device_count"] == 3
-        assert maint_opt["gateway"]["uptime_days"] == 10.0
-        assert maint_opt["gateway"]["rf_load_current_hour"] == 0.35
-        assert maint_opt["gateway"]["rf_messages_current_hour"] == 25
-        assert maint_opt["cumulative"]["any_enabled"] is True
-        assert maint_opt["cumulative"]["modbus_attempts_total"] == 2
-        assert maint_opt["cumulative"]["modbus_failures_total"] == 1
-        assert maint_opt["cumulative"]["reset_button_entity_id"] is not None
-        living_filter = next(f for f in maint_opt["filters"] if f["unit_key"] == "slave_2")
+        filters_opt = build_filter_maintenance_response(hass, language="de")
+        living_filter = next(f for f in filters_opt["filters"] if f["unit_key"] == "slave_2")
         assert living_filter["operating_hours"] == 1200
         assert living_filter["fan_motor_hours"] == 1100
-        living_unit = next(u for u in maint_opt["units"] if u["key"] == "slave_2")
+
+        health_opt = build_system_health_response(hass, language="de")
+        assert health_opt["gateway"] is not None
+        assert health_opt["gateway"]["reported_device_count"] == 3
+        assert health_opt["gateway"]["uptime_days"] == 10.0
+        assert health_opt["gateway"]["rf_load_current_hour"] == 0.35
+        assert health_opt["gateway"]["rf_messages_current_hour"] == 25
+        assert health_opt["cumulative"]["any_enabled"] is True
+        assert health_opt["cumulative"]["modbus_attempts_total"] == 2
+        assert health_opt["cumulative"]["modbus_failures_total"] == 1
+        assert health_opt["cumulative"]["reset_button_entity_id"] is not None
+        living_unit = next(u for u in health_opt["units"] if u["key"] == "slave_2")
         assert living_unit["rf_signal_strength"] == -43
         assert living_unit["rf_last_seen_age_seconds"] == 12
         assert living_unit["rf_comm_status"] is False
@@ -1658,7 +1677,7 @@ class TestSubscriptionsAndWebSockets:
         await hass.async_block_till_done()
         unsub()
         assert "diagnostics" in topics
-        assert build_maintenance_overview_response(hass)["cumulative"]["modbus_attempts_total"] == 0
+        assert build_system_health_response(hass)["cumulative"]["modbus_attempts_total"] == 0
 
         # Connection type mapping covers RTU-over-TCP and Modbus TCP.
         hass.config_entries.async_update_entry(
@@ -1669,7 +1688,7 @@ class TestSubscriptionsAndWebSockets:
                 CONF_NETWORK_PORT: 5020,
             },
         )
-        gw_rtu = build_maintenance_overview_response(hass)["gateway"]
+        gw_rtu = build_system_health_response(hass)["gateway"]
         assert gw_rtu is not None and gw_rtu["connection_type"] == "rtu_over_tcp"
         hass.config_entries.async_update_entry(
             entry,
@@ -1679,51 +1698,80 @@ class TestSubscriptionsAndWebSockets:
                 CONF_NETWORK_PORT: 502,
             },
         )
-        gw_tcp = build_maintenance_overview_response(hass)["gateway"]
+        gw_tcp = build_system_health_response(hass)["gateway"]
         assert gw_tcp is not None and gw_tcp["connection_type"] == "modbus_tcp"
 
-        # Dashboard config, view, and section builders include Maintenance & System.
+        # Dashboard config, view, and section builders split filters + logbook (left) and system health (right).
         full_dash = build_dashboard_config(hass, language="en")
         view_paths = [v["path"] for v in full_dash["views"]]
         assert MAINTENANCE_VIEW_PATH in view_paths
         maint_view = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
         assert maint_view["path"] == MAINTENANCE_VIEW_PATH
         assert maint_view["sections"][0]["cards"][0]["type"] == (
-            "custom:meltem-health-maintenance-card"
+            "custom:meltem-filter-maintenance-card"
         )
-        assert maint_view["sections"][0]["cards"][0]["sections"] == "overview"
         assert maint_view["sections"][0]["cards"][0]["room_navigation_enabled"] is True
-        assert maint_view["sections"][1]["cards"][0]["type"] == (
-            "custom:meltem-health-maintenance-card"
-        )
-        assert maint_view["sections"][1]["cards"][0]["sections"] == "diagnostics"
+        assert maint_view["sections"][0]["cards"][1]["type"] == "logbook"
+        assert maint_view["sections"][0]["cards"][1]["title"] == "System & fault log"
+        assert maint_view["sections"][0]["cards"][1]["name_detail"] == "device"
+        assert maint_view["sections"][1]["cards"][0]["type"] == "custom:meltem-system-health-card"
         assert maint_view["sections"][1]["cards"][0]["room_navigation_enabled"] is True
-        assert maint_view["sections"][1]["cards"][1]["type"] == "logbook"
-        assert maint_view["sections"][1]["cards"][1]["title"] == "System & fault log"
-        assert maint_view["sections"][1]["cards"][1]["name_detail"] == "device"
-        maint_section_card = build_section_config(hass, section="maintenance")["cards"][0]
-        assert maint_section_card["type"] == "custom:meltem-health-maintenance-card"
-        assert "room_navigation_enabled" not in maint_section_card
+        filter_section_card = build_section_config(hass, section="filters")["cards"][0]
+        assert filter_section_card["type"] == "custom:meltem-filter-maintenance-card"
+        assert "room_navigation_enabled" not in filter_section_card
+        health_section_card = build_section_config(hass, section="system_health")["cards"][0]
+        assert health_section_card["type"] == "custom:meltem-system-health-card"
+        assert "room_navigation_enabled" not in health_section_card
 
-        # WS commands for maintenance_overview + subscribe_maintenance_overview.
+        # Single-unit maintenance view omits room_navigation_enabled on both cards.
+        orig_rooms = coord.rooms
+        coord.rooms = (living,)
+        single_maint = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
+        assert "room_navigation_enabled" not in single_maint["sections"][0]["cards"][0]
+        assert "room_navigation_enabled" not in single_maint["sections"][1]["cards"][0]
+        coord.rooms = orig_rooms
+
+        # WS commands for filter_maintenance & system_health (one-shot + subscribe + topic isolation).
         register_ws_commands(hass)
         ws_handlers = hass.data["websocket_api"]
         conn = _FakeWsConnection()
-        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_FILTER_MAINTENANCE][0](
             hass,
             conn,
-            {"id": 15, "type": WS_TYPE_MAINTENANCE_OVERVIEW},
+            {"id": 14, "type": WS_TYPE_FILTER_MAINTENANCE},
         )
         assert conn.results[-1][1]["found"] is True
-        ws_handlers[WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE][0](
             hass,
             conn,
-            {"id": 16, "type": WS_TYPE_SUBSCRIBE_MAINTENANCE_OVERVIEW},
+            {"id": 15, "type": WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE},
         )
-        assert 16 in conn.subscriptions
-        conn.subscriptions[16]()
+        assert 15 in conn.subscriptions
+        # Filter subscription ignores diagnostics-only signals (no unnecessary rebuilds).
+        events_before = len(conn.events)
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, topic=FRONTEND_TOPIC_DIAGNOSTICS
+        )
+        await asyncio.sleep(0.08)
+        assert len(conn.events) == events_before
+        conn.subscriptions[15]()
+        conn.subscriptions[15]()
+
+        ws_handlers[WS_TYPE_SYSTEM_HEALTH][0](
+            hass,
+            conn,
+            {"id": 16, "type": WS_TYPE_SYSTEM_HEALTH},
+        )
+        assert conn.results[-1][1]["found"] is True
+        ws_handlers[WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH][0](
+            hass,
+            conn,
+            {"id": 17, "type": WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH},
+        )
+        assert 17 in conn.subscriptions
+        conn.subscriptions[17]()
         # Unsubscribe is idempotent.
-        conn.subscriptions[16]()
+        conn.subscriptions[17]()
 
     async def test_hardening_redaction_prefix_collision_units_slugs_and_non_admin(
         self, hass: HomeAssistant
@@ -1843,22 +1891,22 @@ class TestSubscriptionsAndWebSockets:
         assert room_view_path("living_room", rooms=colliding_rooms, slave=2) == "room-living-room-2"
         assert room_view_path("living-room", rooms=colliding_rooms, slave=3) == "room-living-room-3"
 
-        # 7. Non-admin WS user receives redacted maintenance overview without admin URLs/errors.
+        # 7. Non-admin WS user receives redacted system health without admin URLs/errors.
         coord._last_job_error = secret_err
         register_ws_commands(hass)
         ws_handlers = hass.data["websocket_api"]
         non_admin_conn = _FakeWsConnection(is_admin=False)
-        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_SYSTEM_HEALTH][0](
             hass,
             non_admin_conn,
-            {"id": 21, "type": WS_TYPE_MAINTENANCE_OVERVIEW},
+            {"id": 21, "type": WS_TYPE_SYSTEM_HEALTH},
         )
-        maint_non_admin = non_admin_conn.results[-1][1]
-        assert maint_non_admin["integration_url"] is None
-        assert maint_non_admin["repairs_url"] is None
-        assert maint_non_admin["gateway"]["device_url"] is None
-        assert maint_non_admin["gateway"]["last_job_error"] is None
-        assert all(u["device_url"] is None for u in maint_non_admin["units"])
+        health_non_admin = non_admin_conn.results[-1][1]
+        assert health_non_admin["integration_url"] is None
+        assert health_non_admin["repairs_url"] is None
+        assert health_non_admin["gateway"]["device_url"] is None
+        assert health_non_admin["gateway"]["last_job_error"] is None
+        assert all(u["device_url"] is None for u in health_non_admin["units"])
 
     async def test_ap1_ws_admin_fail_closed_error_status_write_details_pending_and_topics(
         self, hass: HomeAssistant
@@ -1988,16 +2036,16 @@ class TestSubscriptionsAndWebSockets:
         # Connection with user missing is_admin attribute also fails closed.
         no_attr_conn = _FakeWsConnection()
         no_attr_conn.user = SimpleNamespace()
-        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_SYSTEM_HEALTH][0](
             hass,
             no_attr_conn,
-            {"id": 32, "type": WS_TYPE_MAINTENANCE_OVERVIEW, "language": "de"},
+            {"id": 32, "type": WS_TYPE_SYSTEM_HEALTH, "language": "de"},
         )
-        maint_anon = no_attr_conn.results[-1][1]
-        assert maint_anon["integration_url"] is None
-        assert maint_anon["cumulative"]["reset_button_entity_id"] is None
-        assert "gateway_reset_diagnostics" not in maint_anon["cumulative"]["entities"]
-        assert maint_anon["cumulative"]["any_enabled"] is False
+        health_anon = no_attr_conn.results[-1][1]
+        assert health_anon["integration_url"] is None
+        assert health_anon["cumulative"]["reset_button_entity_id"] is None
+        assert "gateway_reset_diagnostics" not in health_anon["cumulative"]["entities"]
+        assert health_anon["cumulative"]["any_enabled"] is False
 
         # Admin connection receives device_url, reset button, and error_status (MT-1).
         admin_conn = _FakeWsConnection(is_admin=True)
@@ -2015,22 +2063,22 @@ class TestSubscriptionsAndWebSockets:
         assert hum_de["write_status_detail"] == "Erwartet: 60\u00a0%, Gerät meldet: 55\u00a0%."
         assert co2_de["write_status_detail"] is not None
 
-        ws_handlers[WS_TYPE_MAINTENANCE_OVERVIEW][0](
+        ws_handlers[WS_TYPE_SYSTEM_HEALTH][0](
             hass,
             admin_conn,
-            {"id": 34, "type": WS_TYPE_MAINTENANCE_OVERVIEW, "language": "en"},
+            {"id": 34, "type": WS_TYPE_SYSTEM_HEALTH, "language": "en"},
         )
-        maint_admin = admin_conn.results[-1][1]
-        assert maint_admin["cumulative"]["reset_button_entity_id"] is not None
-        assert maint_admin["cumulative"]["any_enabled"] is True
-        living_maint = next(u for u in maint_admin["units"] if u["key"] == "slave_2")
-        bath_maint = next(u for u in maint_admin["units"] if u["key"] == "slave_3")
-        assert living_maint["error_status"] is True
-        assert "error_status" in living_maint["entities"]
-        assert bath_maint["error_status"] is None
+        health_admin = admin_conn.results[-1][1]
+        assert health_admin["cumulative"]["reset_button_entity_id"] is not None
+        assert health_admin["cumulative"]["any_enabled"] is True
+        living_health = next(u for u in health_admin["units"] if u["key"] == "slave_2")
+        bath_health = next(u for u in health_admin["units"] if u["key"] == "slave_3")
+        assert living_health["error_status"] is True
+        assert "error_status" in living_health["entities"]
+        assert bath_health["error_status"] is None
         hum_write = next(
             w
-            for w in living_maint["recent_writes"]
+            for w in living_health["recent_writes"]
             if w["write_key"] == "control_setting:humidity_starting_point"
         )
         assert hum_write["last_error"] == "Expected 60%, unit reported 55%."

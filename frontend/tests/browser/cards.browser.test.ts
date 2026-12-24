@@ -3,17 +3,19 @@ import { commands, page, userEvent } from "vitest/browser";
 
 import { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
+import { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
-import { MeltemHealthMaintenanceCard } from "../../src/cards/maintenance/maintenance-card.ts";
 import { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
+import { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type {
   ClimateHistoryMetaPayload,
   CrossVentilationPayload,
+  FilterMaintenancePayload,
   HouseOverviewPayload,
-  MaintenanceOverviewPayload,
   RoomOverviewPayload,
+  SystemHealthPayload,
   UnitSettingsPayload,
 } from "../../src/generated/ws_types.ts";
 import { defineElementOnce } from "../../src/registry.ts";
@@ -25,7 +27,8 @@ defineElementOnce("mv-browser-cross-vent-card", MeltemCrossVentilationCard);
 defineElementOnce("mv-browser-hrv-card", MeltemHeatRecoveryCard);
 defineElementOnce("mv-browser-climate-chart-card", MeltemClimateChartCard);
 defineElementOnce("mv-browser-unit-settings-card", MeltemUnitSettingsCard);
-defineElementOnce("mv-browser-maintenance-card", MeltemHealthMaintenanceCard);
+defineElementOnce("mv-browser-filter-maintenance-card", MeltemFilterMaintenanceCard);
+defineElementOnce("mv-browser-system-health-card", MeltemSystemHealthCard);
 
 function applyTheme(dark: boolean): void {
   const root = document.documentElement;
@@ -1666,35 +1669,12 @@ describe("Meltem custom cards in real Chromium", () => {
     }
   });
 
-  it("meltem-health-maintenance-card renders without overflow at 360px, 760px & 1280px in Light and Dark", async () => {
-    const sampleMaintenance: MaintenanceOverviewPayload = {
+  it("meltem-filter-maintenance-card renders without overflow at 360px, 760px & 1280px in Light, Dark, and RTL", async () => {
+    const sampleFilters: FilterMaintenancePayload = {
       found: true,
       language: "de",
       server_now_utc: "2026-12-22T20:00:00Z",
       entry_id: "e1",
-      gateway: {
-        connected: true,
-        connection_type: "rtu_over_tcp",
-        configured_unit_count: 3,
-        available_unit_count: 2,
-        reported_device_count: 3,
-        mean_response_time_ms: 48.0,
-        request_success_rate: 96.5,
-        request_sample_count: 85,
-        last_answer_iso: "2026-12-22T19:59:45Z",
-        consecutive_timeouts: 1,
-        link_recycles: 0,
-        backoff_seconds: null,
-        last_job_error: "Timeout reading slave 4",
-        uptime_days: 14.2,
-        rf_load_current_hour: 0.42,
-        rf_messages_current_hour: 38,
-        device_url: "/config/devices/device/dev_gw",
-        entities: {
-          gateway_connectivity: "binary_sensor.gw_conn",
-          gateway_connected_devices: "sensor.gw_devices",
-        },
-      },
       filters: [
         {
           unit_key: "slave_4",
@@ -1727,6 +1707,150 @@ describe("Meltem custom cards in real Chromium", () => {
           navigation_path: "room-slave-2",
         },
       ],
+    };
+
+    for (const [width, dark] of [
+      [360, false],
+      [360, true],
+      [760, false],
+      [1280, false],
+    ] as const) {
+      await page.viewport(width, 900);
+      applyTheme(dark);
+      const wrap = document.createElement("div");
+      wrap.style.width = `${width - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-filter-maintenance-card",
+      ) as MeltemFilterMaintenanceCard;
+      card.setConfig({ show_header: true, room_navigation_enabled: true });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleFilters) as unknown as HomeAssistant["callWS"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      });
+
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      expect(haCard.classList.contains("tone-red")).toBe(true);
+      expect(getComputedStyle(haCard, "::before").display).toBe("block");
+
+      if (width === 1280) {
+        // Optical vertical padding on pills (+1px top / -1px bottom => 2px delta counters Roboto's bias).
+        const firstFilterChip = card.shadowRoot?.querySelector<HTMLElement>(".fm-filter-status");
+        expect(firstFilterChip).not.toBeNull();
+        if (firstFilterChip) {
+          const chipStyle = getComputedStyle(firstFilterChip);
+          expect(
+            Number.parseFloat(chipStyle.paddingTop) - Number.parseFloat(chipStyle.paddingBottom),
+          ).toBeCloseTo(2, 1);
+        }
+
+        // Filter row: room name + profile sit on one baseline inside a vertically centered button aligned with chevron & right chip.
+        const filterTop = card.shadowRoot?.querySelector<HTMLElement>(".fm-filter-top");
+        const nameBtn = filterTop?.querySelector<HTMLElement>(".fm-filter-name-btn");
+        const nameText = nameBtn?.querySelector<HTMLElement>(".fm-filter-name-text");
+        const drillIcon = nameBtn?.querySelector<HTMLElement>(".mv-drill-icon");
+        const statusChip = filterTop?.querySelector<HTMLElement>(".fm-filter-status");
+        expect(nameBtn).not.toBeNull();
+        expect(nameText).not.toBeNull();
+        expect(drillIcon).not.toBeNull();
+        expect(statusChip).not.toBeNull();
+        if (nameBtn && nameText && drillIcon && statusChip) {
+          expect(getComputedStyle(nameBtn).alignItems).toBe("center");
+          expect(getComputedStyle(nameText).alignItems).toBe("baseline");
+          const textRect = nameText.getBoundingClientRect();
+          const iconRect = drillIcon.getBoundingClientRect();
+          const chipRect = statusChip.getBoundingClientRect();
+          const textMid = textRect.top + textRect.height / 2;
+          const iconMid = iconRect.top + iconRect.height / 2;
+          const chipMid = chipRect.top + chipRect.height / 2;
+          expect(Math.abs(textMid - iconMid)).toBeLessThanOrEqual(1.5);
+          expect(Math.abs(textMid - chipMid)).toBeLessThanOrEqual(1.5);
+        }
+      }
+
+      if (width === 360 && !dark) {
+        for (const ctrl of Array.from(
+          card.shadowRoot?.querySelectorAll<HTMLElement>(
+            "button.mv-chip, .fm-filter-name-btn, .fm-meta-link",
+          ) ?? [],
+        )) {
+          expect(ctrl.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+        }
+      }
+
+      wrap.remove();
+    }
+
+    // Verify RTL layout at 360px and 760px mirrors chevron and has zero horizontal overflow.
+    for (const rtlWidth of [360, 760] as const) {
+      await page.viewport(rtlWidth, 900);
+      applyTheme(false);
+      const wrap = document.createElement("div");
+      wrap.dir = "rtl";
+      wrap.style.width = `${rtlWidth - 16}px`;
+      wrap.style.margin = "8px";
+      const card = document.createElement(
+        "mv-browser-filter-maintenance-card",
+      ) as MeltemFilterMaintenanceCard;
+      card.setConfig({ show_header: true, room_navigation_enabled: true });
+      card.hass = {
+        language: "de",
+        callWS: vi.fn(async () => sampleFilters) as unknown as HomeAssistant["callWS"],
+      };
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      });
+      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
+      const rtlDrillIcon = card.shadowRoot?.querySelector<HTMLElement>(
+        '.fm-filter-name-btn .mv-drill-icon[icon="mdi:chevron-right"]',
+      );
+      expect(rtlDrillIcon).not.toBeNull();
+      if (rtlDrillIcon) {
+        expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+      }
+      wrap.remove();
+    }
+  });
+
+  it("meltem-system-health-card renders without overflow at 360px, 760px, 880px & 1280px in Light, Dark, and RTL", async () => {
+    const sampleHealth: SystemHealthPayload = {
+      found: true,
+      language: "de",
+      server_now_utc: "2026-12-22T20:00:00Z",
+      entry_id: "e1",
+      gateway: {
+        connected: true,
+        connection_type: "rtu_over_tcp",
+        configured_unit_count: 3,
+        available_unit_count: 2,
+        reported_device_count: 3,
+        mean_response_time_ms: 48.0,
+        request_success_rate: 96.5,
+        request_sample_count: 85,
+        last_answer_iso: "2026-12-22T19:59:45Z",
+        consecutive_timeouts: 1,
+        link_recycles: 0,
+        backoff_seconds: null,
+        last_job_error: "Timeout reading slave 4",
+        uptime_days: 14.2,
+        rf_load_current_hour: 0.42,
+        rf_messages_current_hour: 38,
+        device_url: "/config/devices/device/dev_gw",
+        entities: {
+          gateway_connectivity: "binary_sensor.gw_conn",
+          gateway_connected_devices: "sensor.gw_devices",
+        },
+      },
       units: [
         {
           key: "slave_2",
@@ -1848,8 +1972,8 @@ describe("Meltem custom cards in real Chromium", () => {
       wrap.style.width = `${width - 16}px`;
       wrap.style.margin = "8px";
       const card = document.createElement(
-        "mv-browser-maintenance-card",
-      ) as MeltemHealthMaintenanceCard;
+        "mv-browser-system-health-card",
+      ) as MeltemSystemHealthCard;
       card.setConfig({
         show_header: true,
         default_expand_diagnostics: true,
@@ -1857,33 +1981,30 @@ describe("Meltem custom cards in real Chromium", () => {
       });
       card.hass = {
         language: "de",
-        callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
+        callWS: vi.fn(async () => sampleHealth) as unknown as HomeAssistant["callWS"],
         callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
       };
       wrap.appendChild(card);
       document.body.appendChild(wrap);
 
       await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
+        expect(card.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
       });
-      // Expand unit diagnostics + open reset confirm bar for worst-case mobile layout verification.
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary")[1]?.click();
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
       await card.updateComplete;
 
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
-      // MT-17: Attention status renders visible 3px amber card accent stripe via MV_STATUS_TONE_STYLES.
       expect(haCard.classList.contains("tone-amber")).toBe(true);
       expect(getComputedStyle(haCard, "::before").display).toBe("block");
 
-      // MT-6: Right above the 820px content-box threshold (872px -> ~824px & 880px -> ~832px -> 2-col split), each column is < 440px so nested grids stay uncrushed.
       if (width === 872 || width === 880) {
-        const hmWrap = card.shadowRoot?.querySelector(".hm-wrap") as HTMLElement;
-        expect(getComputedStyle(hmWrap).display).toBe("grid");
-        const kpiGrid = card.shadowRoot?.querySelector(".hm-kpi-grid") as HTMLElement;
-        const groupGrid = card.shadowRoot?.querySelector(".hm-group-grid") as HTMLElement;
-        const cumGrid = card.shadowRoot?.querySelector(".hm-cum-grid") as HTMLElement;
+        const shWrap = card.shadowRoot?.querySelector(".sh-wrap") as HTMLElement;
+        expect(getComputedStyle(shWrap).display).toBe("grid");
+        const kpiGrid = card.shadowRoot?.querySelector(".sh-kpi-grid") as HTMLElement;
+        const groupGrid = card.shadowRoot?.querySelector(".sh-group-grid") as HTMLElement;
+        const cumGrid = card.shadowRoot?.querySelector(".sh-cum-grid") as HTMLElement;
         expect(getComputedStyle(kpiGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
         expect(getComputedStyle(groupGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(1);
         expect(getComputedStyle(cumGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
@@ -1894,12 +2015,10 @@ describe("Meltem custom cards in real Chromium", () => {
         }
       }
 
-      // At 1280px, each split column exceeds 440px so nested KPI/group/cumulative grids expand to 4/2/3 cols,
-      // all 4 Gateway KPI values (<button> + <div>) share the exact same horizontal baseline, and sibling chips match height.
       if (width === 1280) {
-        const kpiGrid = card.shadowRoot?.querySelector(".hm-kpi-grid") as HTMLElement;
-        const groupGrid = card.shadowRoot?.querySelector(".hm-group-grid") as HTMLElement;
-        const cumGrid = card.shadowRoot?.querySelector(".hm-cum-grid") as HTMLElement;
+        const kpiGrid = card.shadowRoot?.querySelector(".sh-kpi-grid") as HTMLElement;
+        const groupGrid = card.shadowRoot?.querySelector(".sh-group-grid") as HTMLElement;
+        const cumGrid = card.shadowRoot?.querySelector(".sh-cum-grid") as HTMLElement;
         expect(getComputedStyle(kpiGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(4);
         expect(getComputedStyle(groupGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
         expect(getComputedStyle(cumGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(3);
@@ -1914,7 +2033,7 @@ describe("Meltem custom cards in real Chromium", () => {
         }
 
         const gwHeadChips = Array.from(
-          card.shadowRoot?.querySelectorAll<HTMLElement>(".hm-gateway-head-badges .mv-chip") ?? [],
+          card.shadowRoot?.querySelectorAll<HTMLElement>(".sh-gateway-head-badges .mv-chip") ?? [],
         );
         expect(gwHeadChips).toHaveLength(2);
         expect(
@@ -1923,57 +2042,29 @@ describe("Meltem custom cards in real Chromium", () => {
               gwHeadChips[1].getBoundingClientRect().height,
           ),
         ).toBeLessThanOrEqual(0.75);
-
-        // Optical vertical padding on pills (+1px top / -1px bottom => 2px delta counters Roboto's bias).
-        const firstFilterChip = card.shadowRoot?.querySelector<HTMLElement>(".hm-filter-status");
-        expect(firstFilterChip).not.toBeNull();
-        if (firstFilterChip) {
-          const chipStyle = getComputedStyle(firstFilterChip);
-          expect(
-            Number.parseFloat(chipStyle.paddingTop) - Number.parseFloat(chipStyle.paddingBottom),
-          ).toBeCloseTo(2, 1);
-        }
-
-        // Filter row: room name + profile sit on one baseline inside a vertically centered button aligned with chevron & right chip.
-        const filterTop = card.shadowRoot?.querySelector<HTMLElement>(".hm-filter-top");
-        const nameBtn = filterTop?.querySelector<HTMLElement>(".hm-filter-name-btn");
-        const nameText = nameBtn?.querySelector<HTMLElement>(".hm-filter-name-text");
-        const drillIcon = nameBtn?.querySelector<HTMLElement>(".mv-drill-icon");
-        const statusChip = filterTop?.querySelector<HTMLElement>(".hm-filter-status");
-        expect(nameBtn).not.toBeNull();
-        expect(nameText).not.toBeNull();
-        expect(drillIcon).not.toBeNull();
-        expect(statusChip).not.toBeNull();
-        if (nameBtn && nameText && drillIcon && statusChip) {
-          expect(getComputedStyle(nameBtn).alignItems).toBe("center");
-          expect(getComputedStyle(nameText).alignItems).toBe("baseline");
-          const textRect = nameText.getBoundingClientRect();
-          const iconRect = drillIcon.getBoundingClientRect();
-          const chipRect = statusChip.getBoundingClientRect();
-          const textMid = textRect.top + textRect.height / 2;
-          const iconMid = iconRect.top + iconRect.height / 2;
-          const chipMid = chipRect.top + chipRect.height / 2;
-          expect(Math.abs(textMid - iconMid)).toBeLessThanOrEqual(1.5);
-          expect(Math.abs(textMid - chipMid)).toBeLessThanOrEqual(1.5);
-        }
       }
 
-      // MT-10, MT-11 & MT-16: Interactive controls meet >= 24px WCAG 2.5.8 target floor, German grouping renders, and unbacked chips are <span>.
       if (width === 360 && !dark) {
         const gwOptionalChips = Array.from(
-          card.shadowRoot?.querySelectorAll(".hm-col-overview .hm-chip-row .mv-chip") ?? [],
+          card.shadowRoot?.querySelectorAll(".sh-col-gateway .sh-chip-row .mv-chip") ?? [],
         );
         expect(gwOptionalChips.length).toBeGreaterThanOrEqual(3);
         expect(gwOptionalChips.every((el) => el.tagName === "SPAN")).toBe(true);
-        expect(card.shadowRoot?.querySelector(".hm-cum-grid")?.textContent).toContain("12.480");
+        expect(card.shadowRoot?.querySelector(".sh-cum-grid")?.textContent).toContain("12.480");
 
         for (const ctrl of Array.from(
-          card.shadowRoot?.querySelectorAll<HTMLElement>(
-            "button.mv-chip, .hm-filter-name-btn, .hm-meta-link, .hm-confirm-cancel",
-          ) ?? [],
+          card.shadowRoot?.querySelectorAll<HTMLElement>("button.mv-chip, .sh-confirm-cancel") ??
+            [],
         )) {
           expect(ctrl.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
         }
+
+        // Escape dismisses confirm bar cleanly at mobile width.
+        const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-confirm-bar");
+        expect(confirmBar).not.toBeNull();
+        confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await card.updateComplete;
+        expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
       }
 
       wrap.remove();
@@ -1988,8 +2079,8 @@ describe("Meltem custom cards in real Chromium", () => {
       wrap.style.width = `${rtlWidth - 16}px`;
       wrap.style.margin = "8px";
       const card = document.createElement(
-        "mv-browser-maintenance-card",
-      ) as MeltemHealthMaintenanceCard;
+        "mv-browser-system-health-card",
+      ) as MeltemSystemHealthCard;
       card.setConfig({
         show_header: true,
         default_expand_diagnostics: true,
@@ -1997,61 +2088,17 @@ describe("Meltem custom cards in real Chromium", () => {
       });
       card.hass = {
         language: "de",
-        callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
+        callWS: vi.fn(async () => sampleHealth) as unknown as HomeAssistant["callWS"],
         callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
       };
       wrap.appendChild(card);
       document.body.appendChild(wrap);
       await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".hm-kpi-grid")).not.toBeNull();
+        expect(card.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
       });
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary")[1]?.click();
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
       await card.updateComplete;
-      const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
-      expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
-      const rtlDrillIcon = card.shadowRoot?.querySelector<HTMLElement>(
-        '.hm-filter-name-btn .mv-drill-icon[icon="mdi:chevron-right"]',
-      );
-      expect(rtlDrillIcon).not.toBeNull();
-      if (rtlDrillIcon) {
-        expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
-      }
-      wrap.remove();
-    }
-
-    // Also verify split overview/diagnostics modes (expanded unit + Escape on confirm bar) at 360px mobile width.
-    await page.viewport(360, 1100);
-    applyTheme(false);
-    for (const sections of ["overview", "diagnostics"] as const) {
-      const wrap = document.createElement("div");
-      wrap.style.width = "344px";
-      wrap.style.margin = "8px";
-      const card = document.createElement(
-        "mv-browser-maintenance-card",
-      ) as MeltemHealthMaintenanceCard;
-      card.setConfig({ show_header: true, sections, default_expand_diagnostics: true });
-      card.hass = {
-        language: "de",
-        callWS: vi.fn(async () => sampleMaintenance) as unknown as HomeAssistant["callWS"],
-        callService: vi.fn(async () => {}) as unknown as HomeAssistant["callService"],
-      };
-      wrap.appendChild(card);
-      document.body.appendChild(wrap);
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".hm-title")).not.toBeNull();
-      });
-      if (sections === "diagnostics") {
-        expect(card.shadowRoot?.querySelector(".hm-col-overview")).toBeNull();
-        card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".hm-unit-summary")[1]?.click();
-        card.shadowRoot?.querySelector<HTMLButtonElement>(".hm-reset-trigger")?.click();
-        await card.updateComplete;
-        const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-confirm-bar");
-        expect(confirmBar).not.toBeNull();
-        confirmBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-        await card.updateComplete;
-        expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
-      }
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();

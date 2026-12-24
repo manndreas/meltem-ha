@@ -2,7 +2,7 @@
  * Static CSS-class parity guard across all Meltem Lit cards and shared components.
  *
  * Verifies that every `mv-*` design-system class and every card-prefixed
- * (`hm-*`, `mc-*`, `us-*`) class referenced in `html` / `svg` templates is
+ * (`fm-*`, `sh-*`, `mc-*`, `us-*`) class referenced in `html` / `svg` templates is
  * either defined in the component's loaded stylesheets (`static override styles`
  * + imported style modules), used as a DOM selector hook in that component's
  * TypeScript code, or explicitly listed in `DOM_TEST_HOOK_ALLOWLIST`.
@@ -18,7 +18,7 @@ const CARDS_DIR = path.join(SRC_ROOT, "cards");
 const COMPONENTS_DIR = path.join(SRC_ROOT, "components");
 
 /** Prefixes that must always map to a loaded CSS selector (or explicit JS/test hook). */
-const CHECKED_CLASS_PREFIX_RE = /^(?:mv|hm|mc|us)-/;
+const CHECKED_CLASS_PREFIX_RE = /^(?:mv|fm|sh|mc|us)-/;
 
 /**
  * Minimal allowlist of semantic classes intentionally attached purely as stable
@@ -27,10 +27,7 @@ const CHECKED_CLASS_PREFIX_RE = /^(?:mv|hm|mc|us)-/;
  * `frontend/src/` and `frontend/tests/`.
  */
 const DOM_TEST_HOOK_ALLOWLIST = new Set<string>([
-  "hm-confirm-cancel",
-  "hm-confirm-submit",
-  "hm-filter-status",
-  "hm-reset-trigger",
+  "fm-filter-status",
   "mv-cv-banner-pending",
   "mv-cv-gateway-offline",
   "mv-cv-resume-btn",
@@ -38,6 +35,7 @@ const DOM_TEST_HOOK_ALLOWLIST = new Set<string>([
   "mv-cv-start-btn",
   "mv-cv-swap-btn",
   "mv-cv-write-alert",
+  "sh-confirm-submit",
 ]);
 
 interface TemplateChunk {
@@ -537,14 +535,15 @@ function discoverCardTargets(): {
 describe("Static CSS-class parity across Meltem cards and components", () => {
   const cardTargets = discoverCardTargets();
 
-  it("discovers all 7 Meltem card directories", () => {
+  it("discovers all 8 Meltem card directories", () => {
     expect(cardTargets.map((t) => t.name)).toEqual([
       "climate_chart",
       "cross_vent",
+      "filters",
       "house",
       "hrv",
-      "maintenance",
       "room",
+      "system_health",
       "unit_settings",
     ]);
   });

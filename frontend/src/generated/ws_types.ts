@@ -262,7 +262,7 @@ export interface UnitSettingsPayload {
   entities: Record<string, string>;
 }
 
-export interface MaintenanceFilterItemPayload {
+export interface FilterMaintenanceItemPayload {
   unit_key: string;
   name: string;
   profile_label: string;
@@ -278,7 +278,15 @@ export interface MaintenanceFilterItemPayload {
   navigation_path: string;
 }
 
-export interface MaintenanceReadGroupPayload {
+export interface FilterMaintenancePayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  filters: FilterMaintenanceItemPayload[];
+}
+
+export interface SystemHealthReadGroupPayload {
   group: string;
   stale: boolean | null;
   consecutive_failures: number;
@@ -287,14 +295,14 @@ export interface MaintenanceReadGroupPayload {
   last_error: string | null;
 }
 
-export interface MaintenanceWriteItemPayload {
+export interface SystemHealthWriteItemPayload {
   write_key: string;
   status: WriteStatusKind;
   last_error: string | null;
   completed_at: string | null;
 }
 
-export interface MaintenanceUnitHealthPayload {
+export interface SystemHealthUnitPayload {
   key: string;
   name: string;
   profile: string;
@@ -315,12 +323,12 @@ export interface MaintenanceUnitHealthPayload {
   error_status: boolean | null;
   device_fault: boolean | null;
   value_error_status: boolean | null;
-  read_groups: MaintenanceReadGroupPayload[];
-  recent_writes: MaintenanceWriteItemPayload[];
+  read_groups: SystemHealthReadGroupPayload[];
+  recent_writes: SystemHealthWriteItemPayload[];
   entities: Record<string, string>;
 }
 
-export interface MaintenanceGatewayPayload {
+export interface SystemHealthGatewayPayload {
   connected: boolean | null;
   connection_type: ConnectionKind;
   configured_unit_count: number;
@@ -341,7 +349,7 @@ export interface MaintenanceGatewayPayload {
   entities: Record<string, string>;
 }
 
-export interface MaintenanceCumulativeCountersPayload {
+export interface SystemHealthCumulativeCountersPayload {
   any_enabled: boolean;
   period_started_at: string | null;
   modbus_attempts_total: number | null;
@@ -353,15 +361,14 @@ export interface MaintenanceCumulativeCountersPayload {
   entities: Record<string, string>;
 }
 
-export interface MaintenanceOverviewPayload {
+export interface SystemHealthPayload {
   found: boolean;
   language: string;
   server_now_utc: string;
   entry_id: string | null;
-  gateway: MaintenanceGatewayPayload | null;
-  filters: MaintenanceFilterItemPayload[];
-  units: MaintenanceUnitHealthPayload[];
-  cumulative: MaintenanceCumulativeCountersPayload;
+  gateway: SystemHealthGatewayPayload | null;
+  units: SystemHealthUnitPayload[];
+  cumulative: SystemHealthCumulativeCountersPayload;
   integration_url: string | null;
   repairs_url: string | null;
 }

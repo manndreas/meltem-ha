@@ -1452,9 +1452,9 @@ async def _capture_group_tabs(worker: _WorkerState) -> None:
         await worker.navigate(
             "/meltem-ventilation/maintenance",
             width=VIEWPORT_MAINTENANCE["width"],
-            required_tags=("meltem-health-maintenance-card",),
+            required_tags=("meltem-filter-maintenance-card", "meltem-system-health-card"),
         )
-        unit_toggle = worker.page.locator("meltem-health-maintenance-card .hm-unit-summary").first
+        unit_toggle = worker.page.locator("meltem-system-health-card .sh-unit-summary").first
         if await unit_toggle.count() > 0:
             await unit_toggle.click()
             await worker.page.mouse.move(0, 0)
@@ -1462,7 +1462,7 @@ async def _capture_group_tabs(worker: _WorkerState) -> None:
         await worker.capture_selectors(
             "dashboard-maintenance",
             VIEWPORT_MAINTENANCE["width"],
-            ("meltem-health-maintenance-card", "hui-logbook-card"),
+            ("meltem-filter-maintenance-card", "meltem-system-health-card", "hui-logbook-card"),
         )
 
 
@@ -1651,7 +1651,8 @@ async def _capture_responsive_views(
         "meltem-heat-recovery-card",
         "meltem-climate-chart-card",
         "meltem-unit-settings-card",
-        "meltem-health-maintenance-card",
+        "meltem-filter-maintenance-card",
+        "meltem-system-health-card",
         "hui-logbook-card",
     )
 
@@ -1659,7 +1660,7 @@ async def _capture_responsive_views(
         ("overview", "/meltem-ventilation/overview", "meltem-room-card"),
         ("cross-vent", "/meltem-ventilation/cross-ventilation", "meltem-cross-ventilation-card"),
         ("climate", "/meltem-ventilation/climate", "meltem-heat-recovery-card"),
-        ("maintenance", "/meltem-ventilation/maintenance", "meltem-health-maintenance-card"),
+        ("maintenance", "/meltem-ventilation/maintenance", "meltem-system-health-card"),
     ]
     if living_path:
         views.insert(1, ("room", f"/meltem-ventilation/{living_path}", "meltem-unit-settings-card"))
@@ -1694,7 +1695,7 @@ async def _capture_responsive_views(
                     except Exception:  # noqa: BLE001 - logbook entries are optional during mobile audit
                         pass
                 elif view_slug == "maintenance":
-                    toggle = page.locator("meltem-health-maintenance-card .hm-unit-summary").first
+                    toggle = page.locator("meltem-system-health-card .sh-unit-summary").first
                     if await toggle.count() > 0:
                         await toggle.click()
                         await page.mouse.move(0, 0)

@@ -201,41 +201,60 @@ def _unit_settings_section(room: RoomConfig) -> dict[str, Any]:
     }
 
 
-def _maintenance_card_config(
+def _filter_maintenance_card_config(
     *,
-    sections: str | None = None,
     include_room_navigation: bool = False,
 ) -> dict[str, Any]:
     card: dict[str, Any] = {
-        "type": "custom:meltem-health-maintenance-card",
+        "type": "custom:meltem-filter-maintenance-card",
         "show_header": True,
         "grid_options": {"columns": "full", "rows": "auto"},
     }
-    if sections is not None:
-        card["sections"] = sections
     if include_room_navigation:
         card["room_navigation_enabled"] = True
     return card
 
 
-def _maintenance_section(
+def _filter_maintenance_section(
     *,
-    column_span: int | None = None,
-    sections: str | None = None,
     include_room_navigation: bool = False,
 ) -> dict[str, Any]:
-    section: dict[str, Any] = {
+    return {
         "type": "grid",
         "cards": [
-            _maintenance_card_config(
-                sections=sections,
+            _filter_maintenance_card_config(
                 include_room_navigation=include_room_navigation,
             )
         ],
     }
-    if column_span is not None and column_span > 1:
-        section["column_span"] = column_span
-    return section
+
+
+def _system_health_card_config(
+    *,
+    include_room_navigation: bool = False,
+) -> dict[str, Any]:
+    card: dict[str, Any] = {
+        "type": "custom:meltem-system-health-card",
+        "show_header": True,
+        "grid_options": {"columns": "full", "rows": "auto"},
+    }
+    if include_room_navigation:
+        card["room_navigation_enabled"] = True
+    return card
+
+
+def _system_health_section(
+    *,
+    include_room_navigation: bool = False,
+) -> dict[str, Any]:
+    return {
+        "type": "grid",
+        "cards": [
+            _system_health_card_config(
+                include_room_navigation=include_room_navigation,
+            )
+        ],
+    }
 
 
 _MAINTENANCE_LOGBOOK_ROOM_KEYS: tuple[str, ...] = (
@@ -518,20 +537,18 @@ def _maintenance_view(
     else:
         has_room_subviews = len(coordinator.rooms) >= 2
         logbook_card = _maintenance_logbook_card_config(hass, coordinator, lang)
-        right_cards: list[dict[str, Any]] = [
-            _maintenance_card_config(
-                sections="diagnostics",
+        left_cards: list[dict[str, Any]] = [
+            _filter_maintenance_card_config(
                 include_room_navigation=has_room_subviews,
             )
         ]
         if logbook_card is not None:
-            right_cards.append(logbook_card)
+            left_cards.append(logbook_card)
         sections = [
-            _maintenance_section(
-                sections="overview",
+            {"type": "grid", "cards": left_cards},
+            _system_health_section(
                 include_room_navigation=has_room_subviews,
             ),
-            {"type": "grid", "cards": right_cards},
         ]
     return {
         "title": t(lang, "dashboard.view_maintenance"),
@@ -641,8 +658,10 @@ def build_section_config(
         if room is not None:
             return _unit_settings_section(room)
         return _empty_section(lang)
-    if section == "maintenance":
-        return _maintenance_section()
+    if section == "filters":
+        return _filter_maintenance_section()
+    if section == "system_health":
+        return _system_health_section()
     if section == "room":
         room = resolve_room(hass, coordinator, unit=unit)
         if room is not None:
