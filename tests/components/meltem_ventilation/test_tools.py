@@ -936,6 +936,15 @@ class TestAdditionalCliTools:
         assert "/" not in path.name
         assert ".." not in path.name
 
+        family = capture_setting_family.FAMILY_SPECS["humidity"]
+        payload = capture_setting_family.build_payload(
+            Namespace(slave=2, port="/dev/ttyACM0", label="base"),
+            family,
+            {"42000": 55, "42001": None},
+        )
+        assert payload["values"] == {"42000": 55}
+        assert capture_setting_family.print_diff({"42000": 55}, {"42000": 55, "42001": 60}) == 1
+
         out_dir = tmp_path / "never-created"
 
         @asynccontextmanager

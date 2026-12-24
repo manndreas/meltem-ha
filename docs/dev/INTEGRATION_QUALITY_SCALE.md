@@ -148,14 +148,9 @@ with Python 3.14.8 and the test dependencies pinned by the repository:
 - **mypy --strict:** no findings in 47 source files; the Home Assistant
   executor's `Any` return value is treated as `str` at the call boundary based
   on the annotated worker result.
-- **Pyright 1.1.414 (standard mode):** passed locally with zero errors and
-  warnings across `custom_components`, `tests`, and `tools`. The entity modules
-  disable only `reportIncompatibleVariableOverride`, because Home Assistant
-  types entity state as `cached_property` while the integration overrides it
-  with plain properties.
-- **Markdownlint, Hassfest, and HACS validation:** `markdownlint-cli2` 0.24.0
-  passed locally; Hassfest and HACS validation are configured in
-  [ci.yml](../../.github/workflows/ci.yml).
+- **Markdownlint, Hassfest, and Marketplace validation:** `markdownlint-cli2`
+  0.25.0 runs locally via `make docs-lint`; Hassfest and Marketplace validation
+  are configured in [ci.yml](../../.github/workflows/ci.yml).
 
 The coverage figures come from `pytest --cov --cov-report=term`, the command
 CI runs; the measured source and the threshold are configured in

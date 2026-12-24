@@ -1296,7 +1296,5 @@ activates a half-written sequence.
 - Use `41100..41102`, not the write-side `41120..41122`, for current mode state.
 - Keep `M-WRG-S` and `M-WRG-II` airflow scaling separate.
 - Compute entity state in plain `@property` overrides, as Home Assistant Core
-  does. Home Assistant types these attributes as `cached_property`, so the
-  entity modules disable Pyright's `reportIncompatibleVariableOverride`; a
-  `cached_property` override would freeze the value between coordinator
+  does; a `cached_property` override would freeze the value between coordinator
   updates.

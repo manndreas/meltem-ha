@@ -132,11 +132,13 @@ The Meltem adapter matches VID `10AC` / PID `010A`; use its `/dev/ttyACM*` or
 
 ### P-2 — Python environment
 
-The test venv from [requirements-test.txt](../../requirements-test.txt) has
-everything needed, including `pymodbus` and `pyserial` for the baseline tools.
+The development venv created from [pyproject.toml](../../pyproject.toml)
+(`uv sync --frozen --group dev`) has everything needed, including `pymodbus`
+and `pyserial`.
 
 ```powershell
-$py   = "$env:TEMP\meltem-venv-2609\Scripts\python.exe"   # or any venv with requirements-test.txt
+uv sync --frozen --group dev
+$py   = (Resolve-Path ".venv\Scripts\python.exe").Path
 $port = "COM5"                                             # from P-1
 $out  = Join-Path (Get-Location) "tmp\live-tests\$(Get-Date -Format yyyy-MM-dd)"
 New-Item -ItemType Directory -Force "$out\captures", "$out\scripts" | Out-Null
@@ -152,8 +154,7 @@ file.
 Linux setup equivalent:
 
 ```bash
-python3.14 -m venv .venv
-.venv/bin/python -m pip install -r requirements-test.txt
+uv sync --frozen --group dev
 export PYTHONPATH="$PWD"
 port=/dev/ttyACM0
 out="$HOME/.local/share/meltem-ha/live-tests/$(date +%F)"

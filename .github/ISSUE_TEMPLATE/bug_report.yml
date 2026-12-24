@@ -50,8 +50,8 @@ body:
       label: Versions and connection
       description: Add what you know; it is fine to leave unknown details out.
       placeholder: |
-        Home Assistant: 2026.11.0
-        Meltem Modbus: 6.0.0
+        Home Assistant: 2026.12.3
+        Meltem Modbus: 6.0.2
         Gateway connection: USB, RTU-over-TCP bridge, or Modbus TCP (MBAP)
     validations:
       required: false
