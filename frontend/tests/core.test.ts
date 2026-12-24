@@ -350,7 +350,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       const unitField = ctor.getConfigForm().schema.find((f) => f.name === "unit");
       expect(unitField?.selector).toEqual({
         device: {
-          integration: "meltem_ventilation",
+          filter: { integration: "meltem_ventilation" },
           entity: { integration: "meltem_ventilation", domain: "fan" },
         },
       });

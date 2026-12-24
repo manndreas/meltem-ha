@@ -33,9 +33,9 @@ import {
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../climate_chart/climate-chart-card.ts";
 import { cardMeta } from "../meta.ts";
 import {
+  CLIMATE_CHART_SELECT_UNIT_EVENT,
   dispatchMoreInfo,
   navigateToLovelacePath,
   resolveCardLabels,

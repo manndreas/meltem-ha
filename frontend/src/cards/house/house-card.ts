@@ -296,7 +296,7 @@ export class MeltemHouseControlCard extends LitElement {
       return true;
     } catch (err: unknown) {
       if (gen !== this._actionGen) return false;
-      const msg = extractHaErrorMessage(err);
+      const msg = extractHaErrorMessage(err, undefined, this._lang());
       this._actionError = msg;
       showToast(msg, { host: this, kind: "error" });
       return false;
@@ -333,7 +333,7 @@ export class MeltemHouseControlCard extends LitElement {
           });
         } catch (err: unknown) {
           if (gen !== this._actionGen) return;
-          const reason = extractHaErrorMessage(err);
+          const reason = extractHaErrorMessage(err, undefined, this._lang());
           const msg =
             updated.length > 0
               ? house.error_partial_write
@@ -375,8 +375,15 @@ export class MeltemHouseControlCard extends LitElement {
     house: HouseLabels,
   ): Promise<void> {
     const hass = this._widget.hass;
+    if (!hass || this._busy || data.gateway_connected === false) return;
     const targets = collectSensorModeTargets(data);
-    if (!hass || this._busy || data.gateway_connected === false || targets.length === 0) return;
+    if (targets.length === 0) {
+      this._actionError = null;
+      this._confirmAllOff = false;
+      this._customOpen = false;
+      showToast(house.toast_house_sensor_already_active, { host: this, kind: "info" });
+      return;
+    }
     const gen = ++this._actionGen;
     this._busy = true;
     this._busyTargetCount = targets.length;
@@ -393,7 +400,7 @@ export class MeltemHouseControlCard extends LitElement {
           });
         } catch (err: unknown) {
           if (gen !== this._actionGen) return;
-          const reason = extractHaErrorMessage(err);
+          const reason = extractHaErrorMessage(err, undefined, this._lang());
           const msg =
             updated.length > 0
               ? house.error_partial_write
@@ -435,9 +442,16 @@ export class MeltemHouseControlCard extends LitElement {
     house: HouseLabels,
   ): Promise<void> {
     const hass = this._widget.hass;
+    if (!hass || this._busy || data.gateway_connected === false) return;
     const { sensorTargets, plainBalancedTargets } = planSensorReturn(data.units, returnFlow);
     const totalTargets = sensorTargets.length + plainBalancedTargets.length;
-    if (!hass || this._busy || data.gateway_connected === false || totalTargets === 0) return;
+    if (totalTargets === 0) {
+      this._actionError = null;
+      this._confirmAllOff = false;
+      this._customOpen = false;
+      showToast(house.toast_house_sensor_already_active, { host: this, kind: "info" });
+      return;
+    }
     const gen = ++this._actionGen;
     this._busy = true;
     this._busyTargetCount = totalTargets;
@@ -447,7 +461,7 @@ export class MeltemHouseControlCard extends LitElement {
     const updated: string[] = [];
     const reportPartialError = (unitName: string, err: unknown): void => {
       if (gen !== this._actionGen) return;
-      const reason = extractHaErrorMessage(err);
+      const reason = extractHaErrorMessage(err, undefined, this._lang());
       const msg =
         updated.length > 0
           ? house.error_partial_write
@@ -550,7 +564,7 @@ export class MeltemHouseControlCard extends LitElement {
           });
         } catch (err: unknown) {
           if (gen !== this._actionGen) return;
-          const reason = extractHaErrorMessage(err);
+          const reason = extractHaErrorMessage(err, undefined, this._lang());
           const msg =
             updated.length > 0
               ? house.error_partial_write

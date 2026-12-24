@@ -1871,4 +1871,125 @@ describe("<meltem-house-control-card> component interactions", () => {
     window.removeEventListener("location-changed", onLoc);
     card.remove();
   });
+
+  it("preserves explicit co2_control/humidity_control on -FC units, supports ii_fc_voc, toasts when already active, and localizes errors", async () => {
+    // M5: Units already in co2_control or humidity_control are skipped by both collectSensorModeTargets & planSensorReturn.
+    const explicitModesHouse = makeHousePayload({
+      configured_unit_count: 4,
+      available_unit_count: 4,
+      units: [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          profile: "ii_fc",
+          operation_mode: "co2_control",
+          default_sensor_mode: "automatic",
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          profile: "ii_fc",
+          operation_mode: "humidity_control",
+          default_sensor_mode: "automatic",
+        }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Office",
+          profile: "ii_fc_voc",
+          profile_label: "M-WRG-II (O/VOC-AUL)",
+          operation_mode: "manual",
+          default_sensor_mode: "humidity_control",
+        }),
+        makeHouseUnit({
+          key: "slave_5",
+          name: "Kitchen",
+          profile: "ii_fc_voc",
+          profile_label: "M-WRG-II (O/VOC-AUL)",
+          operation_mode: "humidity_control",
+          default_sensor_mode: "humidity_control",
+        }),
+      ],
+    });
+    expect(collectSensorModeTargets(explicitModesHouse)).toEqual([
+      {
+        entityId: "select.slave_4_operation_mode",
+        unitName: "Office",
+        option: "humidity_control",
+      },
+    ]);
+    expect(planSensorReturn(explicitModesHouse.units, 35)).toEqual({
+      sensorTargets: [
+        {
+          entityId: "select.slave_4_operation_mode",
+          unitName: "Office",
+          option: "humidity_control",
+        },
+      ],
+      plainBalancedTargets: [],
+    });
+
+    // When all sensor-capable units are already in any sensor mode, clicking Auto shows info toast & sends 0 commands.
+    const allSensorActive = makeHousePayload({
+      language: "de",
+      configured_unit_count: 2,
+      available_unit_count: 2,
+      units: [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Wohnzimmer",
+          profile: "ii_fc",
+          operation_mode: "co2_control",
+          default_sensor_mode: "automatic",
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Büro",
+          profile: "ii_fc_voc",
+          operation_mode: "humidity_control",
+          default_sensor_mode: "humidity_control",
+        }),
+      ],
+    });
+    const toasts: string[] = [];
+    const onToast = (ev: Event) => {
+      toasts.push((ev as CustomEvent<{ message: string }>).detail.message);
+    };
+    window.addEventListener("hass-notification", onToast);
+
+    const callService = vi.fn(async () => {
+      throw {};
+    });
+    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
+    card.setConfig({ show_header: true, language: "de" });
+    const { hass } = makeHouseHass(allSensorActive, callService);
+    card.hass = hass;
+    document.body.appendChild(card);
+
+    try {
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-preset-sensor")).not.toBeNull();
+      });
+      // First trigger a German fallback error via Low preset to populate _actionError.
+      card.shadowRoot
+        ?.querySelector<HTMLButtonElement>(".mv-house-presets-seg .mv-preset-btn")
+        ?.click();
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
+      });
+      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
+        "Unbekannter Fehler",
+      );
+
+      // Clicking Auto when already active sends 0 additional service calls, clears _actionError, and shows DE info toast.
+      callService.mockClear();
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-preset-sensor")?.click();
+      await card.updateComplete;
+      expect(callService).not.toHaveBeenCalled();
+      expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+      expect(toasts).toContain("Sensorregelung ist bereits aktiv");
+    } finally {
+      window.removeEventListener("hass-notification", onToast);
+      card.remove();
+    }
+  });
 });

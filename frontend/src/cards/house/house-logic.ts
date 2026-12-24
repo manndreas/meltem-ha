@@ -10,6 +10,7 @@ import {
   type ChipTone,
   DEFAULT_BALANCED_RETURN_AIRFLOW,
   isSensorCapableUnit,
+  isSensorControlledOperationMode,
   type PlainBalancedTarget,
   planSensorReturn,
   type SensorModeTarget,
@@ -105,18 +106,12 @@ export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export {
   DEFAULT_BALANCED_RETURN_AIRFLOW,
+  isSensorControlledOperationMode,
   type PlainBalancedTarget,
   planSensorReturn,
   type SensorModeTarget,
   type SensorReturnPlan,
 };
-
-const _SENSOR_CONTROL_MODES = new Set(["humidity_control", "co2_control", "automatic"]);
-
-/** Return true when `operation_mode` is an active sensor-driven control mode. */
-export function isSensorControlledOperationMode(mode: string | null | undefined): boolean {
-  return typeof mode === "string" && _SENSOR_CONTROL_MODES.has(mode);
-}
 
 /** Return the sanitized whole-house maximum airflow cap (`> 0`, fallback `100`). */
 export function resolveHouseAirflowCap(data: HouseOverviewPayload): number {
@@ -151,7 +146,8 @@ export function hasSensorCapableUnits(data: HouseOverviewPayload): boolean {
 
 /**
  * Collect online sensor-capable unit `operation_mode` targets, skipping units
- * that are already running in their default target sensor mode.
+ * that are already running any active sensor-driven control mode
+ * (`humidity_control`, `co2_control`, `automatic`).
  */
 export function collectSensorModeTargets(data: HouseOverviewPayload): SensorModeTarget[] {
   const targets: SensorModeTarget[] = [];
@@ -159,7 +155,7 @@ export function collectSensorModeTargets(data: HouseOverviewPayload): SensorMode
     if (!unit.available || !unit.operation_mode_entity_id || !unit.default_sensor_mode) {
       continue;
     }
-    if (unit.operation_mode === unit.default_sensor_mode) continue;
+    if (isSensorControlledOperationMode(unit.operation_mode)) continue;
     targets.push({
       entityId: unit.operation_mode_entity_id,
       unitName: unit.name,

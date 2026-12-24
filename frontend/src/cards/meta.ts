@@ -39,7 +39,7 @@ function _localizedLabel(
 
 const _UNIT_DEVICE_SELECTOR = {
   device: {
-    integration: "meltem_ventilation",
+    filter: { integration: "meltem_ventilation" },
     entity: { integration: "meltem_ventilation", domain: "fan" },
   },
 };

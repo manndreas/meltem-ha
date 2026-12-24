@@ -14,6 +14,16 @@ export type ChipTone = "neutral" | "ok" | "warn" | "error" | "info";
 /** Default airflow (m³/h) restored when returning from cross-ventilation to balanced mode. */
 export const DEFAULT_BALANCED_RETURN_AIRFLOW = 35;
 
+/** Window CustomEvent dispatched by HRV cards to focus the top climate chart on a specific unit. */
+export const CLIMATE_CHART_SELECT_UNIT_EVENT = "meltem-climate-chart-select-unit";
+
+const _SENSOR_CONTROL_MODES = new Set(["humidity_control", "co2_control", "automatic"]);
+
+/** Return true when `operation_mode` is an active sensor-driven control mode. */
+export function isSensorControlledOperationMode(mode: string | null | undefined): boolean {
+  return typeof mode === "string" && _SENSOR_CONTROL_MODES.has(mode);
+}
+
 export interface SensorCapableUnitLike {
   name: string;
   device_id: string | null;
@@ -52,7 +62,8 @@ export function isSensorCapableUnit(
 
 /**
  * Plan sequential targets to leave cross-ventilation and return to sensor control:
- * - Online sensor-capable units not already in `default_sensor_mode` switch to `default_sensor_mode`.
+ * - Online sensor-capable units not already in any sensor-driven mode (`humidity_control`,
+ *   `co2_control`, `automatic`) switch to `default_sensor_mode`.
  * - Online plain units currently unbalanced (or with unknown live flows) restore to balanced
  *   `returnFlow` so no plain unit is stranded in one-sided airflow.
  */
@@ -67,7 +78,7 @@ export function planSensorReturn(
   for (const unit of units) {
     if (!unit.available) continue;
     if (unit.operation_mode_entity_id && unit.default_sensor_mode) {
-      if (unit.operation_mode !== unit.default_sensor_mode) {
+      if (!isSensorControlledOperationMode(unit.operation_mode)) {
         sensorTargets.push({
           entityId: unit.operation_mode_entity_id,
           unitName: unit.name,

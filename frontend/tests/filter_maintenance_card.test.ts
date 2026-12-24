@@ -73,8 +73,14 @@ function makePayload(overrides: Partial<FilterMaintenancePayload> = {}): FilterM
 describe("filter-maintenance-logic pure helpers", () => {
   it("classifies urgency, bar percentage, summary counts, card tones, and due dates", () => {
     expect(filterUrgency(makeFilter({ filter_change_due: true }))).toBe("due");
+    expect(
+      filterUrgency(makeFilter({ filter_change_due: true, days_until_filter_change: 45 })),
+    ).toBe("due");
+    expect(filterUrgency(makeFilter({ days_until_filter_change: -5 }))).toBe("due");
     expect(filterUrgency(makeFilter({ days_until_filter_change: 0 }))).toBe("due");
     expect(filterUrgency(makeFilter({ days_until_filter_change: 15 }))).toBe("soon");
+    expect(filterUrgency(makeFilter({ days_until_filter_change: 30 }))).toBe("soon");
+    expect(filterUrgency(makeFilter({ days_until_filter_change: 31 }))).toBe("ok");
     expect(filterUrgency(makeFilter({ days_until_filter_change: 90 }))).toBe("ok");
     expect(
       filterUrgency(
@@ -488,5 +494,54 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       expect(fallbackCard.shadowRoot?.querySelector(".fm-post-error")).toBeNull();
     });
     fallbackCard.remove();
+
+    // Absolute navigation_path navigates even when room_navigation_enabled is false,
+    // and rows without days_entity_id fall back to filter_entity_id for more-info.
+    const absNavCard = document.createElement(
+      "mv-test-filter-maintenance-card",
+    ) as MeltemFilterMaintenanceCard;
+    absNavCard.setConfig({ show_header: true, room_navigation_enabled: false });
+    document.body.appendChild(absNavCard);
+    const absMoreInfos: string[] = [];
+    absNavCard.addEventListener("hass-more-info", (ev) => {
+      absMoreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
+    });
+    const absNavEvents: string[] = [];
+    const onAbsLoc = () => absNavEvents.push(window.location.pathname);
+    window.addEventListener("location-changed", onAbsLoc);
+
+    absNavCard.hass = {
+      language: "en",
+      callWS: vi.fn(async () =>
+        makePayload({
+          filters: [
+            makeFilter({
+              unit_key: "slave_2",
+              name: "Bath",
+              navigation_path: "/custom/bath",
+              days_until_filter_change: 30,
+            }),
+            makeFilter({
+              unit_key: "slave_3",
+              name: "Office",
+              navigation_path: "room-slave-3",
+              days_entity_id: null,
+              filter_entity_id: "binary_sensor.office_filter_due",
+              days_until_filter_change: 31,
+            }),
+          ],
+        }),
+      ) as unknown as HomeAssistant["callWS"],
+    };
+    await vi.waitFor(() => {
+      expect(absNavCard.shadowRoot?.querySelectorAll(".fm-filter-row")).toHaveLength(2);
+    });
+    absNavCard.shadowRoot?.querySelector<HTMLAnchorElement>("a.fm-filter-name-btn")?.click();
+    expect(absNavEvents).toEqual(["/custom/bath"]);
+    absNavCard.shadowRoot?.querySelector<HTMLButtonElement>("button.fm-filter-name-btn")?.click();
+    expect(absMoreInfos).toContain("binary_sensor.office_filter_due");
+
+    window.removeEventListener("location-changed", onAbsLoc);
+    absNavCard.remove();
   });
 });

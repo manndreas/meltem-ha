@@ -133,6 +133,7 @@ export class MeltemSystemHealthCard extends LitElement {
   private readonly _clock: IntervalController;
   private _cumulativeUserToggled = false;
   private _lastDefaultExpandDiag: boolean | undefined;
+  private _resetGen = 0;
 
   private readonly _onVisibilityChange = (): void => {
     if (
@@ -160,8 +161,11 @@ export class MeltemSystemHealthCard extends LitElement {
         language: resolveCardLang(this._widget.hass, this._config.language),
       }),
       getWatchKey: () => this._watchKey(),
-      onData: () => {
+      onData: (payload) => {
         this._nowMs = Date.now();
+        if (!payload.cumulative?.reset_button_entity_id) {
+          this._confirmReset = false;
+        }
       },
     });
     this._clock = new IntervalController(this);
@@ -195,6 +199,8 @@ export class MeltemSystemHealthCard extends LitElement {
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this._onVisibilityChange);
     }
+    this._resetGen += 1;
+    this._resetting = false;
   }
 
   public setConfig(config: SystemHealthCardConfig | null | undefined): void {
@@ -330,9 +336,11 @@ export class MeltemSystemHealthCard extends LitElement {
   private async _confirmResetCounters(resetEntityId: string): Promise<void> {
     const hass = this._widget.hass;
     if (!hass || this._resetting) return;
+    const gen = ++this._resetGen;
     this._resetting = true;
     try {
       await callHaService(hass, "button", "press", {}, { entity_id: resetEntityId });
+      if (gen !== this._resetGen || !this.isConnected) return;
       this._confirmReset = false;
       showToast(this._t("reset_toast"), { kind: "success", host: this });
       if (!this._widget.isSubscribed) {
@@ -341,9 +349,15 @@ export class MeltemSystemHealthCard extends LitElement {
       }
       this._focusElement(".sh-reset-trigger");
     } catch (err) {
-      showToast(extractHaErrorMessage(err), { kind: "error", host: this });
+      if (gen !== this._resetGen || !this.isConnected) return;
+      showToast(extractHaErrorMessage(err, undefined, this._lang()), {
+        kind: "error",
+        host: this,
+      });
     } finally {
-      this._resetting = false;
+      if (gen === this._resetGen) {
+        this._resetting = false;
+      }
     }
   }
 
@@ -1055,11 +1069,12 @@ export class MeltemSystemHealthCard extends LitElement {
     `;
   }
 
-  private _renderCumulativeSection(data: SystemHealthPayload): TemplateResult {
+  private _renderCumulativeSection(data: SystemHealthPayload): TemplateResult | typeof nothing {
     const lang = this._lang();
     const locale = this._locale();
     const cum = data.cumulative;
     const gwUrl = data.gateway?.device_url ?? null;
+    if (!cum.any_enabled && !gwUrl) return nothing;
     const resetEntity = cum.reset_button_entity_id;
 
     const tiles: Array<{ label: string; value: number; entityId?: string }> = [];

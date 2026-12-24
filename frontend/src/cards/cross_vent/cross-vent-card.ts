@@ -59,6 +59,7 @@ import {
   computeCrossVentStatusPill,
   computeSmartCrossVentSuggestions,
   computeUnitWriteBadge,
+  countMissingUnitRefs,
   createLocalFavorite,
   DEFAULT_CROSS_VENT_AIRFLOW,
   DEFAULT_RESUME_BALANCED_AIRFLOW,
@@ -66,6 +67,7 @@ import {
   hasCrossVentSensorUnits,
   hasOnlineCrossVentSensorUnits,
   loadLocalFavorites,
+  localFavoritesStorageKey,
   MAX_FAVORITE_NAME_LENGTH,
   MAX_LOCAL_FAVORITES,
   normalizeCrossVentConfig,
@@ -73,6 +75,7 @@ import {
   removeLocalFavorite,
   rolesFromPreset,
   rolesFromSuggestion,
+  rolesMatchSuggestion,
   saveLocalFavorites,
   summarizeCrossVentWriteState,
   swapRoles,
@@ -125,6 +128,17 @@ export class MeltemCrossVentilationCard extends LitElement {
   private _loadedFavoritesEntryId: string | null = null;
   private readonly _widget: WidgetDataController<CrossVentilationPayload>;
 
+  private readonly _onStorage = (ev: StorageEvent): void => {
+    if (!this._loadedFavoritesEntryId) return;
+    const expectedKey = localFavoritesStorageKey(this._loadedFavoritesEntryId);
+    if (ev.key !== null && ev.key !== expectedKey) return;
+    const fresh = loadLocalFavorites(this._loadedFavoritesEntryId);
+    this._favorites = fresh;
+    if (this._activeFavoriteId && !fresh.some((f) => f.id === this._activeFavoriteId)) {
+      this._activeFavoriteId = null;
+    }
+  };
+
   constructor() {
     super();
     this._config = {};
@@ -162,6 +176,8 @@ export class MeltemCrossVentilationCard extends LitElement {
     const normalized = normalizeCrossVentConfig(config);
     this._config = normalized;
 
+    const prevAirflow = this._airflow;
+    const prevBalance = this._balanceAirflow;
     const unitMax = this._loadedUnitMaxAirflow();
     const defaultFlow = normalized.default_airflow ?? DEFAULT_CROSS_VENT_AIRFLOW;
     this._airflow = unitMax !== null ? Math.min(unitMax, defaultFlow) : defaultFlow;
@@ -170,6 +186,10 @@ export class MeltemCrossVentilationCard extends LitElement {
     const presets = normalized.presets ?? [];
     if (this._activePreset && !presets.some((p) => p.name === this._activePreset)) {
       this._activePreset = null;
+    }
+    if (this._airflow !== prevAirflow || this._balanceAirflow !== prevBalance) {
+      this._activeFavoriteId = null;
+      this._activeSuggestion = null;
     }
     this._widget.resetForConfig(false);
   }
@@ -190,10 +210,32 @@ export class MeltemCrossVentilationCard extends LitElement {
     return { ...cardMeta("meltem-cross-ventilation-card").gridOptions };
   }
 
+  override connectedCallback(): void {
+    super.connectedCallback();
+    if (typeof window !== "undefined") {
+      window.addEventListener("storage", this._onStorage);
+    }
+    const existingData = this._widget.data;
+    if (existingData?.found) {
+      const favScope = existingData.entry_id?.trim() || "default";
+      this._loadedFavoritesEntryId = favScope;
+      this._favorites = loadLocalFavorites(existingData.entry_id);
+      if (this._activeFavoriteId && !this._favorites.some((f) => f.id === this._activeFavoriteId)) {
+        this._activeFavoriteId = null;
+      }
+    }
+  }
+
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", this._onStorage);
+    }
     this._actionGen += 1;
     this._busyAction = null;
+    this._loadedFavoritesEntryId = null;
+    this._saveOpen = false;
+    this._saveName = "";
   }
 
   private _loadedUnitMaxAirflow(): number | null {
@@ -306,6 +348,16 @@ export class MeltemCrossVentilationCard extends LitElement {
     this._activeSuggestion = null;
     this._saveOpen = false;
     this._actionError = null;
+    const missingCount = countMissingUnitRefs(units, favorite);
+    if (missingCount > 0) {
+      const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+      showToast(
+        labels.toast_favorite_missing_units
+          .replaceAll("{name}", favorite.name)
+          .replaceAll("{count}", String(missingCount)),
+        { host: this, kind: "warning" },
+      );
+    }
   }
 
   private _applySuggestion(
@@ -327,8 +379,10 @@ export class MeltemCrossVentilationCard extends LitElement {
   }
 
   private _openSaveFavorite(data: CrossVentilationPayload): void {
-    if (this._favorites.length >= MAX_LOCAL_FAVORITES) return;
-    this._saveName = buildDefaultFavoriteName(data.units, this._roles);
+    const latest = loadLocalFavorites(data.entry_id);
+    this._favorites = latest;
+    if (latest.length >= MAX_LOCAL_FAVORITES) return;
+    this._saveName = buildDefaultFavoriteName(data.units, this._roles, latest);
     this._saveOpen = true;
     void this.updateComplete.then(() => {
       const input = this.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
@@ -344,15 +398,23 @@ export class MeltemCrossVentilationCard extends LitElement {
 
   private _confirmSaveFavorite(data: CrossVentilationPayload): void {
     const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+    const latest = loadLocalFavorites(data.entry_id);
     const created = createLocalFavorite(
       this._saveName,
       data.units,
       this._roles,
       this._airflow,
       this._balanceAirflow,
-      this._favorites,
+      latest,
     );
-    if (!created) return;
+    if (!created) {
+      this._favorites = latest;
+      if (latest.length >= MAX_LOCAL_FAVORITES) {
+        this._saveOpen = false;
+        this._saveName = "";
+      }
+      return;
+    }
     if (!saveLocalFavorites(data.entry_id, created.next)) {
       showToast(labels.toast_favorite_storage_error, { host: this, kind: "error" });
       return;
@@ -371,7 +433,8 @@ export class MeltemCrossVentilationCard extends LitElement {
 
   private _deleteFavorite(data: CrossVentilationPayload, favorite: CrossVentLocalFavorite): void {
     const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
-    const next = removeLocalFavorite(this._favorites, favorite.id);
+    const latest = loadLocalFavorites(data.entry_id);
+    const next = removeLocalFavorite(latest, favorite.id);
     if (!saveLocalFavorites(data.entry_id, next)) {
       showToast(labels.toast_favorite_storage_error, { host: this, kind: "error" });
       return;
@@ -445,7 +508,7 @@ export class MeltemCrossVentilationCard extends LitElement {
       }
     } catch (err: unknown) {
       if (gen !== this._actionGen || !this.isConnected) return;
-      const msg = extractHaErrorMessage(err);
+      const msg = extractHaErrorMessage(err, undefined, this._lang());
       this._actionError = msg;
       showToast(msg, { host: this, kind: "error" });
     } finally {
@@ -485,7 +548,7 @@ export class MeltemCrossVentilationCard extends LitElement {
       }
     } catch (err: unknown) {
       if (gen !== this._actionGen || !this.isConnected) return;
-      const msg = extractHaErrorMessage(err);
+      const msg = extractHaErrorMessage(err, undefined, this._lang());
       this._actionError = msg;
       showToast(msg, { host: this, kind: "error" });
     } finally {
@@ -503,6 +566,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
     const { sensorTargets, plainBalancedTargets } = planSensorReturn(data.units, returnFlow);
     if (sensorTargets.length === 0 && plainBalancedTargets.length === 0) {
+      this._actionError = null;
       showToast(labels.toast_sensor_already_active, { host: this, kind: "info" });
       return;
     }
@@ -513,7 +577,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     const updated: string[] = [];
     const reportPartialError = (unitName: string, err: unknown): void => {
       if (gen !== this._actionGen || !this.isConnected) return;
-      const reason = extractHaErrorMessage(err);
+      const reason = extractHaErrorMessage(err, undefined, this._lang());
       const msg =
         updated.length > 0
           ? labels.error_partial_write
@@ -962,7 +1026,9 @@ export class MeltemCrossVentilationCard extends LitElement {
           aria-label=${labels.suggestions_label}
         >
           ${suggestions.map((suggestion) => {
-            const selected = this._activeSuggestion === suggestion.kind;
+            const selected =
+              this._activeSuggestion === suggestion.kind &&
+              rolesMatchSuggestion(data.units, this._roles, suggestion);
             let icon = "mdi:weather-windy";
             let title = labels.suggestion_summer_cooling;
             let detail = "";

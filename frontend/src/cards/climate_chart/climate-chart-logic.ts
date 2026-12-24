@@ -548,6 +548,15 @@ export function downsampleSeries(
   return out;
 }
 
+/** Return whether relative humidity (`% RH`) history sensors are enabled for `meta`. */
+export function supportsRelativeHumidity(meta: ClimateHistoryMetaPayload | null): boolean {
+  if (!meta?.found) return false;
+  if (meta.scope === "house") {
+    return (meta.compare_units ?? []).some((u) => Boolean(u.entities.humidity_extract_air));
+  }
+  return Boolean(meta.entities.humidity_extract_air || meta.entities.humidity_supply_air);
+}
+
 /** Return whether absolute humidity (`g/m³`) history sensors are enabled for `meta`. */
 export function supportsAbsoluteHumidity(meta: ClimateHistoryMetaPayload | null): boolean {
   if (!meta?.found) return false;
@@ -622,6 +631,7 @@ export function seriesForMetric(
       const eid = unit.entities[entityKey];
       if (!eid) continue;
       const pal = MULTI_ROOM_PALETTE[idx % MULTI_ROOM_PALETTE.length];
+      const dash = idx >= MULTI_ROOM_PALETTE.length ? (pal.dash ? "2 2 6 2" : "5 3") : pal.dash;
       out.push({
         key: `room_${unit.key}`,
         labelText: unit.name,
@@ -629,7 +639,7 @@ export function seriesForMetric(
         unitKey: unit.key,
         liveFallback: unit.live[entityKey] ?? null,
         color: pal.color,
-        dash: pal.dash,
+        dash,
         strokeWidth: 2.2,
       });
     }
@@ -855,7 +865,8 @@ function _buildCandidateTicks(
     : Math.ceil(hi / step) * step;
   const ticks: number[] = [];
   for (let tick = niceMin; tick <= niceMax + step * 0.001; tick += step) {
-    const rounded = Number(tick.toFixed(1));
+    const raw = Number(tick.toFixed(4));
+    const rounded = raw === 0 ? 0 : raw;
     if (ticks.length === 0 || ticks[ticks.length - 1] !== rounded) {
       ticks.push(rounded);
     }
@@ -1400,17 +1411,15 @@ export function isRecorderUnavailableError(err: unknown): boolean {
 }
 
 export function resolveYTickDecimals(
-  metric: MeltemChartMetric,
+  _metric: MeltemChartMetric,
   ticks: readonly number[],
-  humidityMode: HumidityChartMode = "rh",
+  _humidityMode: HumidityChartMode = "rh",
 ): number {
-  if (
-    metric === "temp" ||
-    metric === "thermal" ||
-    (metric === "humidity" && humidityMode === "abs")
-  ) {
-    const hasFraction = ticks.some((t) => Math.abs(Math.round(t) - t) > 1e-4);
-    return hasFraction ? 1 : 0;
+  if (ticks.some((t) => Math.abs(Math.round(t * 10) - t * 10) > 1e-4)) {
+    return 2;
+  }
+  if (ticks.some((t) => Math.abs(Math.round(t) - t) > 1e-4)) {
+    return 1;
   }
   return 0;
 }

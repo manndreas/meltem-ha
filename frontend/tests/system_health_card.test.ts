@@ -1106,4 +1106,246 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     card.remove();
     expect(unsub).toHaveBeenCalledTimes(1);
   });
+
+  it("hides disabled cumulative disclosure for non-admins, keeps read-only counters, preserves setConfig toggle, handles >4 mixed groups & dual badges, and guards reset lifecycle", async () => {
+    // Minor #6: Non-admin (device_url: null) with any_enabled=false hides cumulative disclosure completely.
+    const nonAdminHidden = document.createElement(
+      "mv-test-system-health-card",
+    ) as MeltemSystemHealthCard;
+    nonAdminHidden.setConfig({ show_header: true });
+    document.body.appendChild(nonAdminHidden);
+    nonAdminHidden.hass = {
+      language: "en",
+      callWS: vi.fn(async () =>
+        makePayload({
+          integration_url: null,
+          repairs_url: null,
+          gateway: { ...makePayload().gateway!, device_url: null },
+          cumulative: {
+            any_enabled: false,
+            period_started_at: null,
+            modbus_attempts_total: null,
+            modbus_failures_total: null,
+            link_recycles_total: null,
+            failed_read_groups_total: null,
+            write_issues_total: null,
+            reset_button_entity_id: null,
+            entities: {},
+          },
+        }),
+      ) as unknown as HomeAssistant["callWS"],
+    };
+    await vi.waitFor(() => {
+      expect(nonAdminHidden.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
+    });
+    expect(nonAdminHidden.shadowRoot?.querySelector(".sh-disclosure")).toBeNull();
+    nonAdminHidden.remove();
+
+    // Restored AP-4 regression: Non-admin with any_enabled=true sees read-only counters without reset button,
+    // plus >4 mixed read groups (issues shown + healthy collapsed) and offline/unknown/dual badges.
+    const mixedGroups = [
+      {
+        group: "flow",
+        stale: true,
+        consecutive_failures: 3,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: "Timeout",
+      },
+      {
+        group: "temperature",
+        stale: false,
+        consecutive_failures: 2,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: "Retry",
+      },
+      ...["flow_control", "status", "air_quality", "filter"].map((group) => ({
+        group,
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      })),
+    ];
+
+    const nonAdminCounters = document.createElement(
+      "mv-test-system-health-card",
+    ) as MeltemSystemHealthCard;
+    nonAdminCounters.setConfig({ show_header: true, default_expand_diagnostics: false });
+    document.body.appendChild(nonAdminCounters);
+    nonAdminCounters.hass = {
+      language: "en",
+      callWS: vi.fn(async () =>
+        makePayload({
+          integration_url: null,
+          repairs_url: null,
+          gateway: { ...makePayload().gateway!, device_url: null },
+          units: [
+            makeUnit({
+              key: "slave_2",
+              name: "Dual Fault Stale",
+              error_status: true,
+              data_health_stale: true,
+              read_groups: mixedGroups,
+            }),
+            makeUnit({
+              key: "slave_3",
+              name: "Offline Unit",
+              available: false,
+              connectivity: false,
+            }),
+            makeUnit({
+              key: "slave_4",
+              name: "Unknown Unit",
+              available: false,
+              connectivity: null,
+            }),
+          ],
+          cumulative: {
+            any_enabled: true,
+            period_started_at: "2026-12-01T00:00:00Z",
+            modbus_attempts_total: 1200,
+            modbus_failures_total: 3,
+            link_recycles_total: 1,
+            failed_read_groups_total: 2,
+            write_issues_total: 0,
+            reset_button_entity_id: null,
+            entities: {},
+          },
+        }),
+      ) as unknown as HomeAssistant["callWS"],
+    };
+    await vi.waitFor(() => {
+      expect(nonAdminCounters.shadowRoot?.querySelectorAll(".sh-unit-summary")).toHaveLength(3);
+    });
+
+    // Offline, Unknown, and Dual (Fault + Stale) badges rendered accurately.
+    const summaryEls = Array.from(
+      nonAdminCounters.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary") ?? [],
+    );
+    expect(
+      Array.from(summaryEls[0].querySelectorAll(".mv-chip.is-compact")).map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(["Stale", "Fault"]);
+    expect(summaryEls[1].textContent).toContain("Offline");
+    expect(summaryEls[2].textContent).toContain("Unknown");
+
+    // >4 mixed groups: 2 issue groups shown immediately; 4 healthy groups behind toggle button.
+    summaryEls[0].click();
+    await nonAdminCounters.updateComplete;
+    expect(nonAdminCounters.shadowRoot?.querySelectorAll(".sh-group-row")).toHaveLength(2);
+    expect(nonAdminCounters.shadowRoot?.querySelector(".sh-groups-toggle")?.textContent).toContain(
+      "Show all 6 groups",
+    );
+
+    // Non-admin cumulative disclosure opens with counters & NO reset button, and setConfig preserves manual toggle.
+    nonAdminCounters.shadowRoot?.querySelector<HTMLButtonElement>(".sh-disclosure-btn")?.click();
+    await nonAdminCounters.updateComplete;
+    expect(nonAdminCounters.shadowRoot?.querySelector(".sh-cum-grid")).not.toBeNull();
+    expect(nonAdminCounters.shadowRoot?.querySelector(".sh-reset-trigger")).toBeNull();
+
+    // Display-only setConfig preserves expanded state; changing default_expand_diagnostics updates it.
+    nonAdminCounters.setConfig({ show_header: false, default_expand_diagnostics: false });
+    await nonAdminCounters.updateComplete;
+    expect(nonAdminCounters.shadowRoot?.querySelector(".sh-disclosure-body")).not.toBeNull();
+    nonAdminCounters.setConfig({ show_header: false, default_expand_diagnostics: true });
+    await nonAdminCounters.updateComplete;
+    expect(nonAdminCounters.shadowRoot?.querySelector(".sh-disclosure-body")).not.toBeNull();
+    nonAdminCounters.remove();
+
+    // Minor #7: _confirmReset clears when reset_button_entity_id disappears, German error fallback, and disconnect guard.
+    const toasts: string[] = [];
+    const onToast = (ev: Event) => {
+      toasts.push((ev as CustomEvent<{ message: string }>).detail.message);
+    };
+    window.addEventListener("hass-notification", onToast);
+
+    let pushHealth!: (p: SystemHealthPayload) => void;
+    let rejectPendingReset!: (err: unknown) => void;
+    let resetAttempt = 0;
+    const callService = vi.fn(() => {
+      resetAttempt += 1;
+      if (resetAttempt === 1) {
+        return Promise.reject({});
+      }
+      return new Promise<void>((_, rej) => {
+        rejectPendingReset = rej;
+      });
+    });
+
+    const resetCard = document.createElement(
+      "mv-test-system-health-card",
+    ) as MeltemSystemHealthCard;
+    resetCard.setConfig({ show_header: true, default_expand_diagnostics: true, language: "de" });
+    document.body.appendChild(resetCard);
+
+    const withResetPayload = makePayload({
+      language: "de",
+      cumulative: {
+        any_enabled: true,
+        period_started_at: null,
+        modbus_attempts_total: 10,
+        modbus_failures_total: 0,
+        link_recycles_total: 0,
+        failed_read_groups_total: 0,
+        write_issues_total: 0,
+        reset_button_entity_id: "button.gw_reset",
+        entities: { gateway_reset_diagnostics: "button.gw_reset" },
+      },
+    });
+    resetCard.hass = {
+      language: "de",
+      callWS: vi.fn(async () => withResetPayload) as unknown as HomeAssistant["callWS"],
+      callService: callService as unknown as HomeAssistant["callService"],
+      connection: {
+        subscribeMessage: vi.fn(async (cb: (p: SystemHealthPayload) => void) => {
+          pushHealth = cb;
+          cb(withResetPayload);
+          return () => {};
+        }) as unknown as NonNullable<HomeAssistant["connection"]>["subscribeMessage"],
+      },
+    };
+
+    try {
+      await vi.waitFor(() => {
+        expect(resetCard.shadowRoot?.querySelector(".sh-reset-trigger")).not.toBeNull();
+      });
+
+      // Open confirm bar, then push payload without reset_button_entity_id -> _confirmReset clears!
+      resetCard.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+      await resetCard.updateComplete;
+      expect(resetCard.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+      pushHealth({
+        ...withResetPayload,
+        cumulative: { ...withResetPayload.cumulative, reset_button_entity_id: null },
+      });
+      await resetCard.updateComplete;
+      expect(resetCard.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+
+      // Restore reset button; failing reset with empty object produces German fallback toast.
+      pushHealth(withResetPayload);
+      await resetCard.updateComplete;
+      resetCard.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+      await resetCard.updateComplete;
+      resetCard.shadowRoot?.querySelector<HTMLButtonElement>(".sh-confirm-submit")?.click();
+      await vi.waitFor(() => {
+        expect(toasts).toContain("Unbekannter Fehler");
+      });
+
+      // Disconnect mid-flight reset -> late rejection suppressed and _resetting cleared.
+      toasts.length = 0;
+      resetCard.shadowRoot?.querySelector<HTMLButtonElement>(".sh-confirm-submit")?.click();
+      await resetCard.updateComplete;
+      resetCard.remove();
+      rejectPendingReset(new Error("late failure"));
+      await Promise.resolve();
+      expect(toasts).toEqual([]);
+    } finally {
+      window.removeEventListener("hass-notification", onToast);
+      resetCard.remove();
+    }
+  });
 });

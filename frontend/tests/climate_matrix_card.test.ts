@@ -365,4 +365,71 @@ describe("meltem-climate-matrix-card element", () => {
     });
     expect(el.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
   });
+
+  it("refreshes on callWS fallback when mode/frost/intensive entities or last_updated change and trims language", async () => {
+    let callCount = 0;
+    const callWS = vi.fn(async () => {
+      callCount += 1;
+      return sampleMatrix({
+        language: "de",
+        units: [
+          sampleUnit({
+            operation_mode: callCount === 1 ? "automatic" : "manual",
+            frost_protection_active: callCount >= 3,
+            entities: {
+              supply_air_flow: "sensor.living_supply_flow",
+              operation_mode: "select.living_operation_mode",
+              intensive: "switch.living_intensive",
+              frost_protection_active: "binary_sensor.living_frost",
+            },
+          }),
+        ],
+      });
+    });
+
+    const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
+    el.setConfig({ show_header: true, language: "  de  " });
+    el.hass = {
+      language: "en",
+      states: {
+        "sensor.living_outdoor_temp": { state: "4.5", last_updated: "t1" },
+        "sensor.living_supply_flow": { state: "40", last_updated: "t1" },
+        "select.living_operation_mode": { state: "automatic", last_updated: "t1" },
+        "switch.living_intensive": { state: "off", last_updated: "t1" },
+        "binary_sensor.living_frost": { state: "off", last_updated: "t1" },
+      },
+      callWS: callWS as unknown as HomeAssistant["callWS"],
+    };
+    document.body.appendChild(el);
+    await vi.waitFor(() => {
+      expect(callCount).toBe(1);
+      expect(el.shadowRoot?.querySelector(".mv-card-title")?.textContent).toContain("Raumklima");
+    });
+
+    // Mode entity state change triggers callWS refresh.
+    el.hass = {
+      ...el.hass,
+      states: {
+        ...el.hass.states,
+        "select.living_operation_mode": { state: "manual", last_updated: "t2" },
+      },
+    };
+    await vi.waitFor(() => {
+      expect(callCount).toBe(2);
+    });
+
+    // Same state value with newer last_updated on frost entity also triggers refresh.
+    el.hass = {
+      ...el.hass,
+      states: {
+        ...el.hass.states,
+        "binary_sensor.living_frost": { state: "off", last_updated: "t3" },
+      },
+    };
+    await vi.waitFor(() => {
+      expect(callCount).toBe(3);
+      expect(el.shadowRoot?.querySelector(".cm-row")?.textContent).toContain("Frost");
+    });
+    el.remove();
+  });
 });

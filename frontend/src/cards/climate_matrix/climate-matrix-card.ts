@@ -114,11 +114,12 @@ export class MeltemClimateMatrixCard extends LitElement {
   }
 
   public setConfig(config: ClimateMatrixCardConfig | null | undefined): void {
-    const raw = (config && typeof config === "object" ? config : {}) as ClimateMatrixCardConfig;
+    const raw = (config && typeof config === "object" ? config : {}) as Record<string, unknown>;
     this._config = {
-      ...raw,
+      ...(raw as ClimateMatrixCardConfig),
       room_navigation_enabled:
         typeof raw.room_navigation_enabled === "boolean" ? raw.room_navigation_enabled : undefined,
+      language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
     };
     this._widget.resetForConfig(false);
   }
@@ -140,21 +141,22 @@ export class MeltemClimateMatrixCard extends LitElement {
   }
 
   private _watchKey(): string {
-    const hass = this._widget.hass;
+    const states = this._widget.hass?.states;
     const data = this._widget.data;
-    if (!hass?.states || !data) return "";
-    const parts: string[] = [];
+    if (!states || !data?.found) return "";
+    const idSet = new Set<string>();
     if (data.outdoor_temperature_entity_id) {
-      parts.push(
-        `${data.outdoor_temperature_entity_id}=${hass.states[data.outdoor_temperature_entity_id]?.state ?? ""}`,
-      );
+      idSet.add(data.outdoor_temperature_entity_id);
     }
     for (const unit of data.units) {
-      for (const eid of Object.values(unit.entities)) {
-        if (eid) parts.push(`${eid}=${hass.states[eid]?.state ?? ""}`);
+      for (const eid of Object.values(unit.entities ?? {})) {
+        if (eid) idSet.add(eid);
       }
     }
-    return parts.join("|");
+    return Array.from(idSet)
+      .sort()
+      .map((id) => `${id}:${states[id]?.state ?? ""}:${states[id]?.last_updated ?? ""}`)
+      .join("|");
   }
 
   private _locale(): string {

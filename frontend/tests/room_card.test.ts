@@ -1824,6 +1824,27 @@ describe("<meltem-room-card> component interactions", () => {
     expect(navAlertSpy).toHaveBeenCalledOnce();
     window.removeEventListener("location-changed", navAlertSpy);
 
+    // Non-string navigation_path and language values in YAML config are sanitized safely.
+    card.setConfig({
+      unit: "slave_2",
+      layout: "tile",
+      show_header: true,
+      navigation_path: 123 as unknown as string,
+      language: 456 as unknown as string,
+    });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-tile-main-btn")).not.toBeNull();
+
+    card.setConfig({
+      unit: "slave_2",
+      layout: "tile",
+      show_header: true,
+      navigation_path: "  room-slave-2  ",
+      language: "  de  ",
+    });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-tile-main-btn")).not.toBeNull();
+
     card.remove();
   });
 });

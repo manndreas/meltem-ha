@@ -172,6 +172,11 @@ export class MeltemRoomCard extends LitElement {
       ...(config || {}),
       unit: _normalizeTargetRef(raw.unit),
       entity: _normalizeTargetRef(raw.entity),
+      navigation_path:
+        typeof raw.navigation_path === "string"
+          ? raw.navigation_path.trim() || undefined
+          : undefined,
+      language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
     };
     const targetChanged = this._config.unit !== prevUnit || this._config.entity !== prevEntity;
     if (targetChanged) {

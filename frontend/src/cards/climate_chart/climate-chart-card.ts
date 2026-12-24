@@ -37,7 +37,13 @@ import {
 import type { ClimateHistoryMetaPayload, HomeAssistant } from "../../types.ts";
 import { renderEmptyState, renderErrorBox, renderPostLoadErrorBanner } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
-import { dispatchMoreInfo, isGermanLang, resolveCardLang, tCard } from "../shared.ts";
+import {
+  CLIMATE_CHART_SELECT_UNIT_EVENT,
+  dispatchMoreInfo,
+  isGermanLang,
+  resolveCardLang,
+  tCard,
+} from "../shared.ts";
 import {
   availableMetricsForMeta,
   buildAreaPath,
@@ -89,6 +95,7 @@ import {
   seriesStepMode,
   statisticsUnitsForMetric,
   supportsAbsoluteHumidity,
+  supportsRelativeHumidity,
   type TempDeltaPolygons,
   thresholdForMetric,
   type XAxisTick,
@@ -106,8 +113,7 @@ export type {
   MeltemChartRange,
 };
 
-/** Window CustomEvent dispatched by HRV cards to focus the top climate chart on a specific unit. */
-export const CLIMATE_CHART_SELECT_UNIT_EVENT = "meltem-climate-chart-select-unit";
+export { CLIMATE_CHART_SELECT_UNIT_EVENT };
 
 const _RANGES: readonly MeltemChartRange[] = ["6h", "24h", "7d", "30d"];
 const _HOUSE_SELECTOR_VALUE = "__house__";
@@ -619,7 +625,10 @@ export class MeltemClimateChartCard extends LitElement {
   }
 
   private _effectiveHumidityMode(meta: ClimateHistoryMetaPayload | null): HumidityChartMode {
-    if (this._humidityMode === "abs" && supportsAbsoluteHumidity(meta)) {
+    if (
+      supportsAbsoluteHumidity(meta) &&
+      (this._humidityMode === "abs" || !supportsRelativeHumidity(meta))
+    ) {
       return "abs";
     }
     return "rh";
@@ -702,6 +711,7 @@ export class MeltemClimateChartCard extends LitElement {
     }
     if (this._humidityMode === "abs" && !supportsAbsoluteHumidity(payload)) {
       this._humidityMode = "rh";
+      this._hiddenSeries = [];
     }
     void this._fetchSeries(false);
   }
@@ -739,8 +749,21 @@ export class MeltemClimateChartCard extends LitElement {
     }
 
     const seriesKey = `${reqTargetKey}|${reqMetric}|${reqHumidityMode}|${reqRange}|${entityIds.join(",")}|${displayUnit}`;
-    if (!force && (seriesKey === this._fetchedSeriesKey || seriesKey === this._inFlightSeriesKey)) {
+    if (!force && seriesKey === this._fetchedSeriesKey) {
+      if (this._inFlightSeriesKey !== "" || this._loadingSeries) {
+        this._seriesSeq += 1;
+        this._inFlightSeriesKey = "";
+        this._loadingSeries = false;
+        this._windowStartMs = this._seriesWindowStartMs;
+        this._windowEndMs = this._seriesWindowEndMs;
+      }
       return;
+    }
+    if (!force && seriesKey === this._inFlightSeriesKey) {
+      return;
+    }
+    if (this._seriesError !== null || this._recorderUnavailable) {
+      this._fetchedSeriesKey = "";
     }
     this._inFlightSeriesKey = seriesKey;
 
@@ -1286,11 +1309,19 @@ export class MeltemClimateChartCard extends LitElement {
       if (vals.length === 0) return { text: "—" };
       const lo = Math.min(...vals);
       const hi = Math.max(...vals);
+      const loFmt = formatChartValue(metric, lo, lang, unit, humMode);
       const hiFmt = formatChartValue(metric, hi, lang, unit, humMode);
-      if (vals.length === 1 || Math.abs(hi - lo) < 0.05) {
+      if (vals.length === 1 || Math.abs(hi - lo) < 0.05 || loFmt === hiFmt) {
         return { text: hiFmt };
       }
-      const loDecimals = metric === "temp" || (metric === "humidity" && humMode === "abs") ? 1 : 0;
+      const loDecimals =
+        metric === "temp" ||
+        (metric === "humidity" && humMode === "abs") ||
+        (metric === "airflow" && (unit === "L/s" || unit === "l/s" || unit === "m³/min"))
+          ? 1
+          : metric === "thermal" && unit === "kW"
+            ? 2
+            : 0;
       const loStr = formatDecimal(lo, loDecimals, lang);
       return { text: `${loStr}–${hiFmt}` };
     }
@@ -1510,7 +1541,8 @@ export class MeltemClimateChartCard extends LitElement {
     displayUnit: string,
     lang: string,
   ): string {
-    if (isMultiRoomComparison(renderMetric, meta) && visibleSeries.length >= 2) {
+    const multiRoom = isMultiRoomComparison(renderMetric, meta);
+    if (multiRoom && visibleSeries.length >= 2) {
       const vals: number[] = [];
       for (const s of visibleSeries) {
         const v = interpolateSeriesAtTimestamp(effectiveMap[s.key] ?? [], hoverTimeMs, false);
@@ -1524,59 +1556,69 @@ export class MeltemClimateChartCard extends LitElement {
       }
       return "";
     }
-    if (renderMetric === "airflow") {
-      const sup = interpolateSeriesAtTimestamp(
-        effectiveMap.supply_air_flow ?? [],
-        hoverTimeMs,
-        false,
-        stepMode,
-      );
-      const ext = interpolateSeriesAtTimestamp(
-        effectiveMap.extract_air_flow ?? [],
-        hoverTimeMs,
-        false,
-        stepMode,
-      );
-      if (sup !== null && ext !== null) {
-        return `${this._t("series_balance")}: ${formatSignedChartDelta("airflow", sup - ext, lang, displayUnit)}`;
+
+    const visibleKeys = new Set(visibleSeries.map((s) => s.key));
+
+    if (!multiRoom && renderMetric === "airflow") {
+      if (visibleKeys.has("supply_air_flow") && visibleKeys.has("extract_air_flow")) {
+        const sup = interpolateSeriesAtTimestamp(
+          effectiveMap.supply_air_flow ?? [],
+          hoverTimeMs,
+          false,
+          stepMode,
+        );
+        const ext = interpolateSeriesAtTimestamp(
+          effectiveMap.extract_air_flow ?? [],
+          hoverTimeMs,
+          false,
+          stepMode,
+        );
+        if (sup !== null && ext !== null) {
+          return `${this._t("series_balance")}: ${formatSignedChartDelta("airflow", sup - ext, lang, displayUnit)}`;
+        }
       }
-    } else if (renderMetric === "temp") {
-      const sup = interpolateSeriesAtTimestamp(
-        effectiveMap.supply_air_temperature ?? [],
-        hoverTimeMs,
-        false,
-      );
-      const out = interpolateSeriesAtTimestamp(
-        effectiveMap.outdoor_air_temperature ?? [],
-        hoverTimeMs,
-        false,
-      );
-      if (sup !== null && out !== null) {
-        const delta = sup - out;
-        const label = delta < -0.2 ? this._t("series_temp_cooling") : this._t("series_temp_gain");
-        return `${label}: ${formatSignedChartDelta("temp", delta, lang, displayUnit)}`;
+    } else if (!multiRoom && renderMetric === "temp") {
+      if (visibleKeys.has("supply_air_temperature") && visibleKeys.has("outdoor_air_temperature")) {
+        const sup = interpolateSeriesAtTimestamp(
+          effectiveMap.supply_air_temperature ?? [],
+          hoverTimeMs,
+          false,
+        );
+        const out = interpolateSeriesAtTimestamp(
+          effectiveMap.outdoor_air_temperature ?? [],
+          hoverTimeMs,
+          false,
+        );
+        if (sup !== null && out !== null) {
+          const delta = sup - out;
+          const label = delta < -0.2 ? this._t("series_temp_cooling") : this._t("series_temp_gain");
+          return `${label}: ${formatSignedChartDelta("temp", delta, lang, displayUnit)}`;
+        }
       }
-    } else if (renderMetric === "humidity" && renderHumidityMode === "abs") {
-      const sup = interpolateSeriesAtTimestamp(
-        effectiveMap.absolute_humidity_supply_air ?? [],
-        hoverTimeMs,
-        false,
-      );
-      const ext = interpolateSeriesAtTimestamp(
-        effectiveMap.absolute_humidity_extract_air ?? [],
-        hoverTimeMs,
-        false,
-      );
-      if (sup !== null && ext !== null) {
-        return this._t("tooltip_dehum_delta", {
-          delta: formatSignedChartDelta("abs_humidity", sup - ext, lang, displayUnit),
-        });
+    } else if (!multiRoom && renderMetric === "humidity" && renderHumidityMode === "abs") {
+      if (
+        visibleKeys.has("absolute_humidity_supply_air") &&
+        visibleKeys.has("absolute_humidity_extract_air")
+      ) {
+        const sup = interpolateSeriesAtTimestamp(
+          effectiveMap.absolute_humidity_supply_air ?? [],
+          hoverTimeMs,
+          false,
+        );
+        const ext = interpolateSeriesAtTimestamp(
+          effectiveMap.absolute_humidity_extract_air ?? [],
+          hoverTimeMs,
+          false,
+        );
+        if (sup !== null && ext !== null) {
+          return this._t("tooltip_dehum_delta", {
+            delta: formatSignedChartDelta("abs_humidity", sup - ext, lang, displayUnit),
+          });
+        }
       }
-    } else if (
-      isStatisticsRange(this._seriesRange) &&
-      visibleSeries.length === 1 &&
-      hoverIdx !== null
-    ) {
+    }
+
+    if (isStatisticsRange(this._seriesRange) && visibleSeries.length === 1 && hoverIdx !== null) {
       const pt = effectiveMap[visibleSeries[0].key]?.[hoverIdx];
       if (pt && pt.min !== undefined && pt.max !== undefined) {
         return this._t("tooltip_minmax", {
@@ -2618,7 +2660,10 @@ export class MeltemClimateChartCard extends LitElement {
       ? this._t("open_history_series", { series: this._seriesLabel(primaryDescriptor) })
       : this._t("open_history");
     const selectedThreshold = thresholdForMetric(this._metric, meta, effHumMode);
-    const showHumiditySwitch = this._metric === "humidity" && supportsAbsoluteHumidity(meta);
+    const showHumiditySwitch =
+      this._metric === "humidity" &&
+      supportsAbsoluteHumidity(meta) &&
+      supportsRelativeHumidity(meta);
     const hasTabs = availMetrics.length > 1;
     const showToolbarSelector =
       this._config.show_header === false &&
