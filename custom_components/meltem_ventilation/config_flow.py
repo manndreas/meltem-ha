@@ -244,7 +244,7 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         endpoint = connection.unique_id
         try:
             slaves, probe_results = await async_discover_units(self.hass, connection)
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - mapped to HA form error key
             return connection_error(err, "scanning", endpoint)
 
         _LOGGER.info(
@@ -370,7 +370,7 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             )
                         else:
                             await async_validate_port(self.hass, connection)
-                    except Exception as err:
+                    except Exception as err:  # noqa: BLE001 - mapped to HA form error key
                         errors["base"] = connection_error(err, "opening", connection.unique_id)
                 if not errors:
                     data = {

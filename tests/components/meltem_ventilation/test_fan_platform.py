@@ -7,11 +7,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from custom_components.meltem_ventilation.fan import (
-    DIRECTION_EXTRACT,
-    DIRECTION_SUPPLY,
-    MeltemDirectionalFanEntity,
-)
+from custom_components.meltem_ventilation.const import DIRECTION_EXTRACT, DIRECTION_SUPPLY
+from custom_components.meltem_ventilation.fan import MeltemDirectionalFanEntity
 from custom_components.meltem_ventilation.models import RoomConfig, RoomState
 
 from .common import mock_coordinator

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import time
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -127,11 +128,11 @@ async def test_network_allows_slow_tcp_connection(
     getaddrinfo = loop.getaddrinfo
     resolved_hosts: list[str] = []
 
-    async def slow_connect(*args, **kwargs):
+    async def slow_connect(*args: Any, **kwargs: Any) -> Any:
         await asyncio.sleep(0.9)
         return await create_connection(*args, **kwargs)
 
-    async def resolve_absolute(host, *args, **kwargs):
+    async def resolve_absolute(host: str, *args: Any, **kwargs: Any) -> Any:
         resolved_hosts.append(host)
         return await getaddrinfo("127.0.0.1" if host == "localhost." else host, *args, **kwargs)
 
@@ -206,7 +207,7 @@ async def test_reconfigure_single_client_bridge_and_restore_on_failure(
     loop = asyncio.get_running_loop()
     getaddrinfo = loop.getaddrinfo
 
-    async def resolve_localhost(host, *args, **kwargs):
+    async def resolve_localhost(host: str, *args: Any, **kwargs: Any) -> Any:
         return await getaddrinfo("127.0.0.1" if host == "localhost" else host, *args, **kwargs)
 
     try:

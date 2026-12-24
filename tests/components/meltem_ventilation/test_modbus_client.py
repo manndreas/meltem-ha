@@ -11,6 +11,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -152,7 +153,7 @@ async def test_gateway_clock_recovers_after_an_uptime_timeout(
             raise ModbusTimeoutError("silent")
         return await original_read(address, count)
 
-    gateway.read_holding_registers = read
+    gateway.read_holding_registers = read  # type: ignore[method-assign]
     with pytest.raises(MeltemModbusError, match="silent"):
         await client.async_read_gateway_uptime()
     with pytest.raises(MeltemModbusError, match="quarantined"):
@@ -590,7 +591,7 @@ class TestRequestShapes:
     async def test_plain_profile_keeps_previous_extended_measurements(
         self, client: MeltemModbusClient, unit: MockModbusUnit
     ) -> None:
-        extended = {
+        extended: dict[str, Any] = {
             "outdoor_air_temperature": 5.5,
             "extract_air_temperature": 22.0,
             "supply_air_temperature": 18.5,
@@ -1092,7 +1093,7 @@ class TestReadHealth:
                 raise AcknowledgeError()
             return await original_read(address, count)
 
-        unit.read_holding_registers = slow_read
+        unit.read_holding_registers = slow_read  # type: ignore[method-assign]
         _seed(unit, mode=[MODE_MANUAL, 60, 0, 0, 0])
 
         await _read_flow(client)
@@ -1322,7 +1323,7 @@ class TestReadHealth:
         self, client: MeltemModbusClient, unit: MockModbusUnit
     ) -> None:
         room = replace(_F, supported_entity_keys=frozenset({"exhaust_temperature"}))
-        unit.read_holding_registers = AsyncMock(
+        unit.read_holding_registers = AsyncMock(  # type: ignore[method-assign]
             side_effect=[GatewayTargetError(), ModbusTimeoutError("silent")]
         )
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import types
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -39,7 +40,7 @@ def _issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
     return ir.async_get(hass).async_get_issue(DOMAIN, f"new_units_{entry.entry_id}")
 
 
-def _setup_repairs(hass: HomeAssistant):
+def _setup_repairs(hass: HomeAssistant) -> Any:
     hass.config.components.add(DOMAIN)
     hass.data["repairs"] = {}
     issue_handler.async_setup(hass)
@@ -282,7 +283,7 @@ async def test_new_units_repair_flow_handles_profile_mismatch(
     manager = _setup_repairs(hass)
     entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user", entry_id="mismatch_new")
     entry.add_to_hass(hass)
-    entry.add_update_listener(lambda _hass, _entry: asyncio.sleep(0))  # type: ignore[arg-type]
+    entry.add_update_listener(lambda _hass, _entry: asyncio.sleep(0))
     _attach_loaded_coordinator(
         hass,
         entry,
@@ -354,7 +355,7 @@ async def test_new_units_repair_flow_abort_paths(hass: HomeAssistant) -> None:
     # Same address appearing later re-raises cleanly.
     tracker.update([3], configured=[])
     assert _issue(hass, entry) is not None
-    assert tracker.new_units == (3,)
+    assert tracker.new_units == (3,)  # type: ignore[comparison-overlap]
 
 
 async def test_new_units_repair_flow_handles_entry_or_unit_changed_mid_flow(
@@ -394,7 +395,7 @@ async def test_new_units_repair_flow_handles_entry_or_unit_changed_mid_flow(
     assert aborted.get("reason") == "entry_not_loaded"
 
 
-def _subentry_obj(slave: int):
+def _subentry_obj(slave: int) -> Any:
     from types import MappingProxyType
 
     from homeassistant.config_entries import ConfigSubentry

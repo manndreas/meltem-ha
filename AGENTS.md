@@ -55,12 +55,17 @@
 - Keep the `register_ranges` of the components unchanged unless a gateway benchmark backs the change; the parity test in `tests/components/meltem_ventilation/test_modbus_client.py` guards them
 - Do not remove or rewrite observed hardware quirks without checking `docs/dev/MELTEM.md` and `docs/dev/DEVELOPER.md`
 - Keep the link settings in `tools/_link.py` in line with `const.py`; `tests/components/meltem_ventilation/test_tools.py` checks them
-- When changing versioned release metadata, update `manifest.json`, `pyproject.toml`, and `CHANGELOG.md`; the release workflow rejects a tag that differs from the first two (see Git, PR & release workflow)
+- When changing versioned release metadata, update `custom_components/meltem_ventilation/manifest.json` (single source of truth; `pyproject.toml` declares `dynamic = ["version"]`) and `CHANGELOG.md`; the release workflow rejects a tag that differs from `manifest.json` (see Git, PR & release workflow)
 
 ## Validation
 
-- Tests need Python 3.14; see `CONTRIBUTING.md` for the setup and the Windows workarounds
-- Run everything CI runs with `make check`. Run tests with `pytest -n auto --dist worksteal`, lint with `ruff check custom_components tests tools`, type-check with `mypy`, and check the TypeScript + Lit frontend with `make js-check` and `make test-browser`; CI runs all of these plus `ruff format --check`, Pyright on `custom_components`, `tests` and `tools`, Markdownlint, hassfest, and HACS validation, gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
+- Tests need Python `>= 3.14.2` (`uv sync --frozen --group dev && npm ci`); see `CONTRIBUTING.md` for the setup and the Windows workarounds
+- **Fast iteration commands:**
+  - `make sync`: regenerate all derived artifacts (`ws-types`, `i18n-sync`, `frontend-build`) and auto-format Python + TypeScript in one command
+  - `make check-changed` (or `QUIET=1 make check-changed`): run only checks affected by branch and working-tree changes
+  - `make check-ai`: parallel full local CI mirror with compact, low-noise output (`QUIET=1`) ideal for AI agents (`make check` for full interactive output; `make check-full` to include real-Chromium browser tests)
+  - `make pre-push`: 2–3 s sanity gate (Ruff, hygiene, i18n, `ws-types`, Biome, bundle check); run `make install-hooks` once to wire it into `.git/hooks/pre-push`
+- CI runs `ruff format --check`, `ruff check`, repository hygiene, `mypy --strict` across `custom_components/meltem_ventilation`, `tests`, and `tools`, `pytest -n auto --dist worksteal --cov`, Frontend JS (`ws-types`, `i18n-check`, Biome, `tsc`, `build:check`, parallel `node --check`, Vitest coverage, Markdownlint), Frontend Browser (Chromium), Hassfest, and Marketplace Validation (with PR path filtering and `.mypy_cache` / Playwright caching), gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
 - Focused runs are usually enough while iterating, for example:
   - `pytest tests/components/meltem_ventilation/test_modbus_client.py`
   - `pytest tests/components/meltem_ventilation/test_transport.py`
@@ -80,21 +85,26 @@
 - **Standard PR flow (end-to-end):**
   1. Ensure `main` is up to date (`git checkout main && git pull --ff-only`)
      and create a topic branch (`git checkout -b <type>/<topic>`).
-  2. Implement the change, update `CHANGELOG.md` and affected docs, and pass
-     the full local validation suite (`make check`).
+  2. Implement the change, update `CHANGELOG.md` and affected docs, run
+     `make sync` to keep derived artifacts and formatting aligned, and pass
+     validation (`make check-ai`, or `make check-full` when UI/browser layout
+     changed).
   3. Commit using Conventional Commits (`feat(scope): …`, `fix(scope): …`,
-     `docs: …`, `chore(scope): …`) and push the branch (`git push -u origin <branch>`).
-  4. Open a pull request (`gh pr create`) with a clear summary and validation
-     checklist.
-  5. Wait for all required GitHub Actions checks (including `CI Gate`) to pass
-     (`gh pr checks --watch`) — never merge with red or pending checks.
-  6. Merge cleanly via squash-merge and delete the remote/local branch
-     (`gh pr merge --squash --delete-branch`), then return to `main` and fast-forward
+     `docs: …`, `chore(scope): …`), push (`git push -u origin <branch>`), open
+     a PR (`gh pr create`), and arm GitHub auto-merge
+     (`gh pr merge --auto --squash`) — or run `python -m tools.ship_pr`
+     (`make ship`) to validate, push, open the PR, and arm auto-merge in one
+     step. GitHub squash-merges and deletes the branch automatically once
+     `CI Gate` turns green (use `gh pr checks --watch` only when actively
+     babysitting a run).
+  4. After merge, return to `main` and fast-forward
      (`git checkout main && git pull --ff-only`).
-- **Versioning & releases:** Change the version in
-  `custom_components/meltem_ventilation/manifest.json`, `pyproject.toml`, and
-  `CHANGELOG.md` together via a release PR (`chore(release): …`). After the
-  release PR is merged and the `CI` run on `main` is green
-  (`gh run list --branch main --limit 3`), tag and push `vX.Y.Z` on `main`;
-  `release.yml` rejects tags that disagree with both version files or whose
-  `main` CI run has not passed.
+- **Versioning & releases:** `custom_components/meltem_ventilation/manifest.json`
+  is the single source of truth for the version (`pyproject.toml` declares it as
+  `dynamic`, `package.json` has none; `test_entity_descriptions.py` enforces
+  this). Bump it together with `CHANGELOG.md` via a release PR
+  (`chore(release): …`). After the release PR is merged and the `CI` run on
+  `main` is green (`gh run list --branch main --limit 3`), tag and push `vX.Y.Z`
+  on `main`; `release.yml` rejects tags that disagree with `manifest.json` or
+  whose `main` CI run has not passed, and extracts release notes directly from
+  `CHANGELOG.md`.

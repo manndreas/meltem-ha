@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import math
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
@@ -206,7 +208,7 @@ class TestSensorEntityCreation:
         coordinator.cumulative_diagnostics = diagnostics
         callbacks: list[object] = []
 
-        def _register(cb):
+        def _register(cb: Callable[[], None]) -> Callable[[], None]:
             callbacks.append(cb)
             remove_reset = diagnostics.add_reset_listener(cb)
 
@@ -758,8 +760,8 @@ class TestGatewayDiagnostics:
     def test_aggregates_ignore_bool_airflow_values(self, key: str) -> None:
         coordinator = _coordinator(
             RoomState(
-                supply_air_flow=True,  # type: ignore[arg-type]
-                extract_air_flow=False,  # type: ignore[arg-type]
+                supply_air_flow=True,
+                extract_air_flow=False,
             )
         )
         coordinator.rooms = [_ROOM]
@@ -950,7 +952,7 @@ class TestHeatRecoverySensors:
         ],
     )
     async def test_thermal_energy_restores_and_integrates_fresh_samples(
-        self, hass: HomeAssistant, freezer, description, expected_delta: float
+        self, hass: HomeAssistant, freezer: Any, description: Any, expected_delta: float
     ) -> None:
         freezer.move_to("2026-11-02T12:00:00+00:00")
         state = RoomState(
@@ -1027,7 +1029,7 @@ class TestHeatRecoverySensors:
                 None
                 if invalid is None
                 else SensorExtraStoredData(
-                    native_value=invalid[0],  # type: ignore[arg-type]
+                    native_value=invalid[0],
                     native_unit_of_measurement=invalid[1],
                 )
             )
@@ -1077,9 +1079,12 @@ class TestHeatRecoverySensors:
         room_sensor = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM)
         room_sensor.hass = hass
         observed_room_value: list[float] = []
-        coordinator.async_add_listener.side_effect = lambda *_args, **_kwargs: (
-            observed_room_value.append(room_sensor.native_value) or (lambda: None)
-        )
+
+        def _record_room(*_args: Any, **_kwargs: Any) -> Callable[[], None]:
+            observed_room_value.append(room_sensor.native_value)
+            return lambda: None
+
+        coordinator.async_add_listener.side_effect = _record_room
         with patch.object(
             room_sensor,
             "async_get_last_sensor_data",
@@ -1093,12 +1098,13 @@ class TestHeatRecoverySensors:
         gateway_sensor = MeltemGatewayHeatRecoveryEnergySensor(coordinator, "gateway-entry")
         gateway_sensor.hass = hass
         observed_gateway_values: list[float] = []
-        coordinator.async_add_listener.side_effect = lambda *_args, **_kwargs: (
-            observed_gateway_values.append(gateway_sensor.native_value) or (lambda: None)
-        )
-        coordinator.async_add_diagnostic_listener.side_effect = lambda *_args, **_kwargs: (
-            observed_gateway_values.append(gateway_sensor.native_value) or (lambda: None)
-        )
+
+        def _record_gateway(*_args: Any, **_kwargs: Any) -> Callable[[], None]:
+            observed_gateway_values.append(gateway_sensor.native_value)
+            return lambda: None
+
+        coordinator.async_add_listener.side_effect = _record_gateway
+        coordinator.async_add_diagnostic_listener.side_effect = _record_gateway
         with patch.object(
             gateway_sensor,
             "async_get_last_sensor_data",
@@ -1148,7 +1154,7 @@ class TestHeatRecoverySensors:
 
             # Negative, NaN, inf, and bool power samples reset the integrator without decreasing.
             for bad_power in (-50.0, math.nan, math.inf, True):
-                power_value[0] = bad_power  # type: ignore[assignment]
+                power_value[0] = bad_power
                 monotonic_now[0] += 30.0
                 sensor._handle_coordinator_update()
                 assert sensor.native_value == pytest.approx(1.0034, abs=1e-4)
@@ -1243,8 +1249,8 @@ class TestHeatRecoverySensors:
     async def test_gateway_thermal_energy_integrates_staggered_capable_units(
         self,
         hass: HomeAssistant,
-        freezer,
-        description,
+        freezer: Any,
+        description: Any,
         first_delta: float,
         both_delta: float,
     ) -> None:

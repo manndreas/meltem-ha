@@ -16,16 +16,13 @@ Thanks for helping improve the Meltem Home Assistant integration.
 
 ## Development setup
 
-The integration targets the Python version shipped with Home Assistant
-`2026.12`, which is why `pyproject.toml` declares `requires-python = ">=3.14"`.
-Home Assistant's test helpers currently require Python `>=3.14.2`, so use a
-suitable 3.14 interpreter for the virtual environment.
+The integration targets Python `>= 3.14.2` and Home Assistant `2026.12.3`
+(lockfile-pinned in `uv.lock` via `pyproject.toml` `[dependency-groups]`):
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
-pip install -r requirements-test.txt
+uv sync --frozen --group dev
 npm ci                             # Frontend TypeScript + Lit toolchain & Vitest
+source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
 ```
 
 For an existing environment, first uninstall
@@ -35,7 +32,7 @@ be installed together.
 The official `pytest-homeassistant` test helpers are pinned to the Home
 Assistant Core `2026.12.3` source tag.
 They do not install the requirements of Home Assistant's Modbus integration, so
-`requirements-test.txt` adds the
+`pyproject.toml` (`[dependency-groups] dev`) adds the
 `modbus-connection`, `tmodbus` and `pymodbus` versions pinned in
 `homeassistant/components/modbus/manifest.json`. Compare them again when
 updating Home Assistant. Most tests use
@@ -43,15 +40,19 @@ updating Home Assistant. Most tests use
 also open a local pseudo-terminal pair; they never access a physical serial port.
 Those tests are skipped on Windows.
 
-Run tests, formatting, lint, type checks, and frontend checks with `make check`
-(plus `make test-browser` for real-Chromium browser tests), or individually:
+Run tests, formatting, lint, hygiene, type checks, and frontend checks with
+`make check` (or `make check-full` to also run real-Chromium browser tests), or
+individually:
 
 ```bash
 pytest -n auto --dist worksteal
 ruff format --check custom_components tests tools
 ruff check custom_components tests tools
 mypy
+make hygiene
+make i18n-check
 make js-check
+make docs-lint
 make test-browser
 ```
 
@@ -59,11 +60,12 @@ After changing `frontend/src/`, `frontend/schemas.py`, or `locale/*.json` /
 `strings.json`, regenerate derived artifacts with `make ws-types`,
 `make i18n-sync`, and `make frontend-build`.
 
-CI runs the tests as `pytest -n auto --dist worksteal --cov --cov-report=term`,
+CI runs the tests as `uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term`,
 which fails below the coverage threshold configured in `pyproject.toml`. CI
-also runs Pyright on `custom_components`, `tests` and `tools`, `Frontend JS`
-(Biome, TypeScript, bundle sync, Vitest coverage), `Frontend Browser (Chromium)`,
-Markdownlint, hassfest, and the HACS validation, gathered in `CI Gate`.
+also runs Ruff, repository hygiene, `mypy --strict` across `custom_components`,
+`tests` and `tools`, `Frontend JS` (ws_types, i18n sync, Biome, TypeScript,
+non-mutating `build:check`, Vitest coverage, and Markdownlint), `Frontend Browser (Chromium)`,
+Hassfest, and Marketplace validation, gathered in `CI Gate`.
 
 Useful focused test runs:
 
@@ -137,29 +139,30 @@ python -m tools.raw_requests --help
   `docs/dev/HARDWARE_BACKLOG.md` or, without an HW item, in `docs/dev/MELTEM.md`;
   other documents summarise it and link there. See "Recording results" in
   [docs/dev/LIVE_GATEWAY_TESTS.md](./docs/dev/LIVE_GATEWAY_TESTS.md#recording-results).
-- If you change release metadata, keep `custom_components/meltem_ventilation/manifest.json`, `pyproject.toml`, and `CHANGELOG.md` in sync.
+- If you change release metadata, keep `custom_components/meltem_ventilation/manifest.json` (single source of truth for the version) and `CHANGELOG.md` in sync.
 
 ## Pull request expectations
 
 - **Never push directly to `main`.** Work on a dedicated topic branch based on
   the latest `main`, open a pull request, wait for `CI Gate` to turn green, and
-  squash-merge (deleting the branch afterward). CI (Ruff, mypy, Pyright,
-  pytest with coverage gate, Frontend JS, Frontend Browser (Chromium),
-  Markdownlint, **Hassfest**, and **HACS validation**) runs on every pull
-  request and every push to `main`.
+  squash-merge (deleting the branch afterward). CI (repository hygiene, Ruff,
+  strict `mypy`, pytest with coverage gate, Frontend JS & Markdownlint,
+  Frontend Browser (Chromium), **Hassfest**, and **Marketplace validation**) runs on
+  every pull request and every push to `main`.
 - **One topic per pull request**, based on the latest `main`.
 - **Conventional Commits** for commit messages, for example
   `feat(fan): add airflow preset` or `fix(coordinator): respect request cap`.
-- **Local check:** run `make check` and `make test-browser` before opening the
-  pull request; together they mirror CI.
+- **Local check:** run `make check-full` (or `make check` plus
+  `make test-browser`) before opening the pull request; together they mirror CI.
 - **Tests:** Add or update tests for behavior changes; the coverage gate is in
   `pyproject.toml`. Review changed snapshots line by line.
 - **Changelog & docs:** Add a user-facing entry to [CHANGELOG.md](./CHANGELOG.md)
   and update the affected docs.
 - Fill in the pull request template: summary, why, hardware assumptions or
   test setup, and logs or screenshots if setup, discovery, or entities change.
-- **Releases** are handled by the maintainer: versions are bumped in
-  `manifest.json`, `pyproject.toml`, and `CHANGELOG.md` via a
-  `chore(release): …` pull request; after `CI` is green on `main`, the tag
-  `vX.Y.Z` triggers `release.yml`, which verifies the CI run and the versions
-  and publishes the GitHub release.
+- **Releases** are handled by the maintainer: the version lives only in
+  `custom_components/meltem_ventilation/manifest.json` and is bumped together
+  with `CHANGELOG.md` via a `chore(release): …` pull request; after `CI` is
+  green on `main`, the tag `vX.Y.Z` triggers `release.yml`, which verifies the
+  CI run and version, extracts notes from `CHANGELOG.md`, and publishes the
+  GitHub release.

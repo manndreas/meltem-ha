@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -74,7 +76,7 @@ class TestConfigFlowUser:
         params_seen = []
 
         @asynccontextmanager
-        async def record_unit(hass, params, unit_id):
+        async def record_unit(hass: Any, params: Any, unit_id: int) -> AsyncIterator[Any]:
             params_seen.append(params)
             yield gateway_link.for_unit(unit_id)
 
@@ -114,7 +116,7 @@ class TestConfigFlowUser:
         params_seen = []
 
         @asynccontextmanager
-        async def record_unit(hass, params, unit_id):
+        async def record_unit(hass: Any, params: Any, unit_id: int) -> AsyncIterator[Any]:
             params_seen.append(params)
             yield gateway_link.for_unit(unit_id)
 
@@ -382,7 +384,7 @@ class TestConfigFlowUser:
         holds: list[str] = []
 
         @asynccontextmanager
-        async def _recording_unit(hass, params, unit_id):
+        async def _recording_unit(hass: Any, params: Any, unit_id: int) -> AsyncIterator[Any]:
             holds.append(f"take {unit_id}")
             try:
                 yield gateway_link.for_unit(unit_id)
@@ -868,7 +870,7 @@ class TestReconfigureFlow:
         entry.mock_state(hass, ConfigEntryState.LOADED)
         validated = False
 
-        async def _validate_replacement(validate) -> None:
+        async def _validate_replacement(validate: Callable[[], Awaitable[Any]]) -> None:
             nonlocal validated
             validated = True
             await validate()

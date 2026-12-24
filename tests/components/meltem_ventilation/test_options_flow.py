@@ -186,7 +186,7 @@ class TestOptionsFlow:
                 unique_id="3",
             ),
         )
-        probes = {
+        probes: dict[int, UnitProbeResult | Exception] = {
             # The unit now at address 2 cannot be probed and would keep its old code.
             2: MeltemConnectionError("probe failed"),
             3: UnitProbeResult("plain", "R-Code R0000AA", app_setup_code="R0000AA"),
@@ -237,7 +237,7 @@ class TestOptionsFlow:
                 unique_id="3",
             ),
         )
-        probes = {
+        probes: dict[int, UnitProbeResult | Exception] = {
             2: MeltemConnectionError("probe failed"),
             3: UnitProbeResult("plain", "R-Code R0000AA", app_setup_code="R0000AA"),
         }
@@ -928,7 +928,7 @@ class TestOptionsFlowDirect:
         hass: HomeAssistant,
     ) -> None:
         flow = self._build_flow(hass)
-        flow._coordinator.client.probe_slave_details = AsyncMock(  # type: ignore[union-attr]
+        flow._coordinator.client.probe_slave_details = AsyncMock(  # type: ignore[union-attr, method-assign]
             side_effect=lambda slave: UnitProbeResult("f", f"ID {slave}")
         )
 
@@ -963,7 +963,7 @@ class TestOptionsFlowDirect:
         error: str,
     ) -> None:
         flow = self._build_flow(hass)
-        flow._coordinator.client.discover_gateway_units = discover  # type: ignore[union-attr]
+        flow._coordinator.client.discover_gateway_units = discover  # type: ignore[union-attr, method-assign]
 
         result = await flow.async_step_rescan_units({})
 

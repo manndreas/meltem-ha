@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    pool: "forks",
+    pool: "threads",
     testTimeout: 15000,
     environment: "happy-dom",
     include: ["frontend/tests/**/*.test.ts"],

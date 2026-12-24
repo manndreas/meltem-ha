@@ -165,7 +165,7 @@ async def run_job(
         state, outcome = await client.read_room(room, previous, plan)
     except bil.MeltemConnectionError:
         raise
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001 - report per-room errors and continue sweep
         state, result = previous, f"{type(err).__name__}: {err}"
     else:
         failures = [

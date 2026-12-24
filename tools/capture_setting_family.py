@@ -151,7 +151,7 @@ def load_values(path: Path) -> dict[str, int | None]:
 
     data = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(data, dict) and isinstance(data.get("values"), dict):
-        return data["values"]
+        return {str(key): value for key, value in data["values"].items()}
     if isinstance(data, dict):
         return {str(key): value for key, value in data.items()}
     raise ValueError(f"unsupported snapshot format: {path}")

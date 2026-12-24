@@ -216,7 +216,7 @@ async def async_get_config_entry_diagnostics(
     try:
         async with asyncio.timeout(DIAGNOSTICS_PROBE_TIMEOUT_SECONDS):
             coordinator_snapshot["gateway_units"] = await coordinator.async_discover_gateway_units()
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001 - diagnostics must degrade gracefully
         # A gateway that is down must not break the diagnostics download.
         detail = str(err)
         error_message = f"{type(err).__name__}: {detail}" if detail else type(err).__name__

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -48,14 +49,18 @@ def _preset_select(
 @pytest.mark.parametrize(
     "build", [_operation_mode_select, _preset_select], ids=("operation-mode", "preset")
 )
-def test_select_entities_are_primary_controls(build) -> None:
+def test_select_entities_are_primary_controls(
+    build: Callable[[], MeltemOperationModeSelect | MeltemPresetModeSelect],
+) -> None:
     assert build().entity_category is None
 
 
 @pytest.mark.parametrize(
     "build", [_operation_mode_select, _preset_select], ids=("operation-mode", "preset")
 )
-def test_available_while_flow_control_is_stale(build) -> None:
+def test_available_while_flow_control_is_stale(
+    build: Callable[[], MeltemOperationModeSelect | MeltemPresetModeSelect],
+) -> None:
     select = build()
     with (
         patch.object(select.coordinator, "read_group_available", return_value=False) as available,

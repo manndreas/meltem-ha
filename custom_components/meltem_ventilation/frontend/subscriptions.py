@@ -62,6 +62,19 @@ def async_notify_frontend_update(
     async_dispatcher_send(hass, SIGNAL_FRONTEND_UPDATE, entry_id, room_key, topic)
 
 
+def _extract_str(payload: Mapping[str, Any], key: str) -> str | None:
+    """Return a string field from ``payload``, or ``None`` if absent or non-string."""
+
+    value = payload.get(key)
+    return value if isinstance(value, str) else None
+
+
+def _matches_scope(expected: str | None, actual: str | None) -> bool:
+    """Return True when an optional broadcast scope matches the subscription scope."""
+
+    return expected is None or actual is None or actual == expected
+
+
 def subscribe_widget_payload(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -75,15 +88,11 @@ def subscribe_widget_payload(
     """Send initial payload and push coalesced changed updates until client unsubscribes."""
 
     initial = build_payload()
-    target_entry_id = initial["entry_id"] if isinstance(initial.get("entry_id"), str) else None
+    target_entry_id = _extract_str(initial, "entry_id")
     resolved_room_key = (
         None
         if not scope_to_room
-        else (
-            target_room_key
-            if target_room_key is not None
-            else (initial["unit_key"] if isinstance(initial.get("unit_key"), str) else None)
-        )
+        else (target_room_key if target_room_key is not None else _extract_str(initial, "unit_key"))
     )
     last_digest = _payload_digest(initial)
 
@@ -105,11 +114,9 @@ def subscribe_widget_payload(
                 exc_info=True,
             )
             return
-        target_entry_id = payload["entry_id"] if isinstance(payload.get("entry_id"), str) else None
+        target_entry_id = _extract_str(payload, "entry_id")
         if scope_to_room and target_room_key is None:
-            resolved_room_key = (
-                payload["unit_key"] if isinstance(payload.get("unit_key"), str) else None
-            )
+            resolved_room_key = _extract_str(payload, "unit_key")
         digest = _payload_digest(payload)
         if digest == last_digest:
             return
@@ -131,20 +138,11 @@ def subscribe_widget_payload(
         topic: str = FRONTEND_TOPIC_ALL,
     ) -> None:
         nonlocal pending_handle
-        if not active:
-            return
-        if not _topic_matches(topic, topics):
-            return
         if (
-            target_entry_id is not None
-            and updated_entry_id is not None
-            and updated_entry_id != target_entry_id
-        ):
-            return
-        if (
-            resolved_room_key is not None
-            and updated_room_key is not None
-            and updated_room_key != resolved_room_key
+            not active
+            or not _topic_matches(topic, topics)
+            or not _matches_scope(target_entry_id, updated_entry_id)
+            or not _matches_scope(resolved_room_key, updated_room_key)
         ):
             return
         if pending_handle is None:

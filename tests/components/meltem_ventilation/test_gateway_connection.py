@@ -13,6 +13,7 @@ from custom_components.meltem_ventilation.const import (
     CONNECTION_SERIAL,
 )
 from custom_components.meltem_ventilation.gateway_connection import (
+    GatewayConnection,
     ModbusTcpGatewayConnection,
     RtuTcpGatewayConnection,
     SerialGatewayConnection,
@@ -115,8 +116,8 @@ def test_network_connections_reject_a_non_string_host(
 
 
 def test_network_connection_types_with_the_same_endpoint_differ() -> None:
-    rtu = RtuTcpGatewayConnection("bridge.local", 502)
-    mbap = ModbusTcpGatewayConnection("bridge.local", 502)
+    rtu: GatewayConnection = RtuTcpGatewayConnection("bridge.local", 502)
+    mbap: GatewayConnection = ModbusTcpGatewayConnection("bridge.local", 502)
 
     assert rtu != mbap
     assert rtu.unique_id != mbap.unique_id

@@ -1506,7 +1506,7 @@ class TestPollScheduler:
         async def _crash(*_args: object) -> RoomRead:
             raise RuntimeError("bug")
 
-        client.read_room = _crash  # type: ignore[method-assign]
+        client.read_room = _crash  # type: ignore[method-assign, assignment]
 
         await coordinator.async_poll()
 

@@ -198,7 +198,7 @@ class TestRetry:
         def _jumping_monotonic() -> float:
             nonlocal calls
             calls += 1
-            return original_monotonic + calls * (TRANSPORT_READ_RECOVERY_SECONDS + 1.0)
+            return float(original_monotonic + calls * (TRANSPORT_READ_RECOVERY_SECONDS + 1.0))
 
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(

@@ -9,6 +9,7 @@
     "format:check": "biome check",
     "typecheck": "tsc --noEmit",
     "build": "node frontend/build.mjs",
+    "build:check": "node frontend/build.mjs --check",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",

@@ -104,6 +104,68 @@ class _RtuGateway:
             },
         }
 
+    def _build_response(
+        self,
+        request: bytes,
+        *,
+        unit: int,
+        function: int,
+        address: int,
+        value: int,
+        action: str,
+    ) -> bytes | None:
+        registers = self.registers.get(unit, {})
+        if action == "exception":
+            return _frame(bytes((unit, function | 0x80, 2)))
+        if function == 3:
+            addresses = range(address, address + value)
+            if not all(register in registers for register in addresses):
+                return _frame(bytes((unit, function | 0x80, 2)))
+            values = b"".join(registers[register].to_bytes(2, "big") for register in addresses)
+            return _frame(bytes((unit, function, len(values))) + values)
+        if function == 6:
+            if address not in registers:
+                os.write(self.master, _frame(bytes((unit, function | 0x80, 2))))
+                return None
+            registers[address] = value
+            if action == "lost_write_response":
+                return None
+            return request
+        self.errors.append(f"Unexpected function: {function}")
+        return None
+
+    def _dispatch_action(
+        self, response: bytes, *, unit: int, address: int, value: int, action: str
+    ) -> None:
+        if action == "bad_crc":
+            response = response[:-1] + bytes((response[-1] ^ 0xFF,))
+        elif action == "short":
+            response = response[:-2]
+        elif action == "wrong_unit":
+            response = _frame(bytes((unit + 1,)) + response[1:-2])
+        elif action == "wrong_function":
+            response = _frame(response[:1] + bytes((4,)) + response[2:-2])
+        elif action == "wrong_length":
+            response = _frame(response[:2] + bytes((4,)) + response[3:-2] + b"\x00\x01")
+        elif action == "wrong_write_address":
+            response = _frame(response[:2] + (address + 1).to_bytes(2, "big") + response[4:-2])
+        elif action == "wrong_write_value":
+            response = _frame(response[:4] + (value + 1).to_bytes(2, "big"))
+        elif action == "fragmented":
+            os.write(self.master, response[:3])
+            self.pending.append(self.loop.call_later(0.02, os.write, self.master, response[3:]))
+            return
+        elif action == "delayed":
+            self.pending.append(self.loop.call_later(0.05, os.write, self.master, response))
+            return
+        elif action == "late":
+            self.late_response = response
+            return
+        elif action not in ("normal", "exception", "lost_write_response"):
+            self.errors.append(f"Unexpected action: {action}")
+            return
+        os.write(self.master, response)
+
     def _read(self) -> None:
         try:
             data = os.read(self.master, 4096)
@@ -126,57 +188,18 @@ class _RtuGateway:
                 action = self.actions.popleft() if self.actions else "normal"
             if action == "timeout":
                 continue
-            registers = self.registers.get(unit, {})
-            if action == "exception":
-                response = _frame(bytes((unit, function | 0x80, 2)))
-            elif function == 3:
-                addresses = range(address, address + value)
-                if not all(register in registers for register in addresses):
-                    response = _frame(bytes((unit, function | 0x80, 2)))
-                else:
-                    values = b"".join(
-                        registers[register].to_bytes(2, "big") for register in addresses
-                    )
-                    response = _frame(bytes((unit, function, len(values))) + values)
-            elif function == 6:
-                if address not in registers:
-                    os.write(self.master, _frame(bytes((unit, function | 0x80, 2))))
-                    continue
-                registers[address] = value
-                if action == "lost_write_response":
-                    continue
-                response = request
-            else:
-                self.errors.append(f"Unexpected function: {function}")
-                continue
-            if action == "bad_crc":
-                response = response[:-1] + bytes((response[-1] ^ 0xFF,))
-            elif action == "short":
-                response = response[:-2]
-            elif action == "wrong_unit":
-                response = _frame(bytes((unit + 1,)) + response[1:-2])
-            elif action == "wrong_function":
-                response = _frame(response[:1] + bytes((4,)) + response[2:-2])
-            elif action == "wrong_length":
-                response = _frame(response[:2] + bytes((4,)) + response[3:-2] + b"\x00\x01")
-            elif action == "wrong_write_address":
-                response = _frame(response[:2] + (address + 1).to_bytes(2, "big") + response[4:-2])
-            elif action == "wrong_write_value":
-                response = _frame(response[:4] + (value + 1).to_bytes(2, "big"))
-            elif action == "fragmented":
-                os.write(self.master, response[:3])
-                self.pending.append(self.loop.call_later(0.02, os.write, self.master, response[3:]))
-                continue
-            elif action == "delayed":
-                self.pending.append(self.loop.call_later(0.05, os.write, self.master, response))
-                continue
-            elif action == "late":
-                self.late_response = response
-                continue
-            elif action not in ("normal", "exception", "lost_write_response"):
-                self.errors.append(f"Unexpected action: {action}")
-                continue
-            os.write(self.master, response)
+            response = self._build_response(
+                request,
+                unit=unit,
+                function=function,
+                address=address,
+                value=value,
+                action=action,
+            )
+            if response is not None:
+                self._dispatch_action(
+                    response, unit=unit, address=address, value=value, action=action
+                )
 
     def close(self) -> None:
         self.loop.remove_reader(self.master)

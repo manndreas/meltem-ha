@@ -119,7 +119,7 @@ class TestResolvePreferredPortPath:
         sys.platform == "win32",
         reason="creating symlinks requires elevated rights on Windows",
     )
-    def test_resolves_symlink_to_by_id(self, tmp_path) -> None:
+    def test_resolves_symlink_to_by_id(self, tmp_path: Path) -> None:
         serial_dir = tmp_path / "dev" / "serial" / "by-id"
         serial_dir.mkdir(parents=True)
         real_device = tmp_path / "dev" / "ttyACM0"
@@ -134,7 +134,7 @@ class TestResolvePreferredPortPath:
             "/dev/ttyACM0": real_device,
         }
 
-        def _redirected_path(argument):
+        def _redirected_path(argument: str | Path) -> Path:
             return real_path_cls(redirects.get(str(argument), argument))
 
         with patch(

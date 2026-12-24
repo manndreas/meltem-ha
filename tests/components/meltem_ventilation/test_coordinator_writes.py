@@ -392,7 +392,7 @@ class TestEffectiveLevels:
             coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status == "pending"
         )
 
-        client.write_unbalanced_levels = _failing()
+        client.write_unbalanced_levels = _failing()  # type: ignore[method-assign]
         client.next_read_state = RoomState(operation_mode="manual", target_level=40)
         with pytest.raises(HomeAssistantError) as err:
             await coordinator.async_set_airflow("unit_1", 10, 90)
@@ -402,7 +402,7 @@ class TestEffectiveLevels:
         assert coordinator.effective_levels("unit_1") == (40, 40)
         assert client.read_calls[-1][1] == RefreshPlan.only(refresh_airflow=True)
         assert (
-            coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status == "failed"
+            coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status == "failed"  # type: ignore[comparison-overlap]
         )
 
     async def test_failed_write_and_refresh_during_outage_keep_last_update_failed(
@@ -411,7 +411,7 @@ class TestEffectiveLevels:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(operation_mode="manual", target_level=40)}
         coordinator.last_update_success = False
-        client.write_unbalanced_levels = _failing("write offline")
+        client.write_unbalanced_levels = _failing("write offline")  # type: ignore[method-assign]
         client.read_room = _failing("read offline")  # type: ignore[method-assign]
 
         with pytest.raises(HomeAssistantError):
@@ -431,7 +431,7 @@ class TestEffectiveLevels:
             )
         }
         error = TypeError("bad argument")
-        client.write_unbalanced_levels = AsyncMock(side_effect=error)
+        client.write_unbalanced_levels = AsyncMock(side_effect=error)  # type: ignore[method-assign]
         reads_before = len(client.read_calls)
 
         with pytest.raises(TypeError) as err:
@@ -857,7 +857,7 @@ class TestDirectionalWrites:
             second_started.set()
             await extract.async_set_percentage(40)
 
-        client.write_unbalanced_levels = blocked_write
+        client.write_unbalanced_levels = blocked_write  # type: ignore[method-assign]
         first = asyncio.create_task(supply.async_set_percentage(40))
         second: asyncio.Task[None] | None = None
         try:
@@ -978,7 +978,7 @@ class TestDirectionalWrites:
             await asyncio.sleep(0)
             await write_level(room, level)
 
-        client.write_level = _yielding_write_level
+        client.write_level = _yielding_write_level  # type: ignore[method-assign]
         if concurrent:
             await asyncio.wait_for(
                 asyncio.gather(
@@ -1035,7 +1035,7 @@ class TestCancelledWrites:
         coordinator.async_set_updated_data({"unit_1": state})
         read_at = state.read_health_for("flow_control").last_successful_read
         assert read_at is not None
-        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
 
         with patch(
             "custom_components.meltem_ventilation.coordinator.dt_util.utcnow", return_value=read_at
@@ -1058,7 +1058,7 @@ class TestCancelledWrites:
                 )
             }
         )
-        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
         with (
             patch(
                 "custom_components.meltem_ventilation.coordinator.dt_util.utcnow",
@@ -1075,7 +1075,7 @@ class TestCancelledWrites:
         )
 
         assert coordinator.effective_levels("unit_1") == (80, 80)
-        client.write_level = AsyncMock()
+        client.write_level = AsyncMock()  # type: ignore[method-assign]
         await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 40)
         assert client.write_unbalanced_calls == [("unit_1", 40, 80)]
 
@@ -1089,7 +1089,7 @@ class TestCancelledWrites:
         )
         if previous_write:
             await coordinator.async_set_airflow("unit_1", 60, 60)
-        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
 
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_airflow("unit_1", 80, 80)
@@ -1120,7 +1120,7 @@ class TestCancelledWrites:
                 )
             }
         )
-        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_airflow("unit_1", 80, 80)
         with pytest.raises(HomeAssistantError):
@@ -1135,7 +1135,7 @@ class TestCancelledWrites:
         )
 
         assert coordinator.effective_levels("unit_1") == (80, 80)
-        client.write_level = AsyncMock()
+        client.write_level = AsyncMock()  # type: ignore[method-assign]
         await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 40)
         assert client.write_unbalanced_calls == [("unit_1", 40, 80)]
 
@@ -1145,7 +1145,7 @@ class TestCancelledWrites:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         state = _fresh(RoomState(operation_mode="manual", target_level=30))["unit_1"]
         coordinator.async_set_updated_data({"unit_1": state})
-        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_airflow("unit_1", 80, 80)
 
@@ -1184,7 +1184,7 @@ class TestCancelledWrites:
 
     async def test_cancelled_control_setting_is_unconfirmed(self, hass: HomeAssistant) -> None:
         coordinator, client = _build_coordinator(hass, [_UNIT_F])
-        client.write_control_setting = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_control_setting = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
 
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_control_setting("unit_1", "humidity_starting_point", 60)
@@ -1258,8 +1258,8 @@ class TestAirflowWriteConfirmation:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
         await coordinator.async_set_airflow("unit_1", 70, 70)
-        client.write_operating_mode = _failing("write failed")
-        client.read_room = _failing("readback failed")
+        client.write_operating_mode = _failing("write failed")  # type: ignore[method-assign]
+        client.read_room = _failing("readback failed")  # type: ignore[method-assign]
 
         with pytest.raises(HomeAssistantError):
             await coordinator.async_set_operation_mode("unit_1", "automatic")
@@ -1312,7 +1312,7 @@ class TestAirflowWriteConfirmation:
             )
         )
 
-        assert confirmations["airflow_levels"].status == "confirmed"
+        assert confirmations["airflow_levels"].status == "confirmed"  # type: ignore[comparison-overlap]
 
     async def test_poll_after_a_fan_write_confirms_it_without_failing_the_update(
         self,
@@ -1549,7 +1549,7 @@ class TestOptimisticPresetOverlay:
     ) -> None:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(preset_mode="low")}
-        client.write_preset_mode = _failing()
+        client.write_preset_mode = _failing()  # type: ignore[method-assign]
 
         with pytest.raises(HomeAssistantError):
             await coordinator.async_set_preset_mode("unit_1", "high")
@@ -1640,7 +1640,7 @@ class TestOptimisticIntensiveOverlay:
     ) -> None:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = {"unit_1": RoomState(intensive_active=False)}
-        client.write_preset_mode = _failing()
+        client.write_preset_mode = _failing()  # type: ignore[method-assign]
 
         with pytest.raises(HomeAssistantError):
             await coordinator.async_activate_intensive("unit_1")
@@ -1695,7 +1695,7 @@ class TestPhase04WriteEdgeCases:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
         await coordinator.async_set_airflow("unit_1", 70, 70)
-        client.write_operating_mode = AsyncMock(side_effect=MeltemConnectionError("offline"))
+        client.write_operating_mode = AsyncMock(side_effect=MeltemConnectionError("offline"))  # type: ignore[method-assign]
 
         with pytest.raises(HomeAssistantError):
             await coordinator.async_set_operation_mode("unit_1", "co2_control")
@@ -1709,7 +1709,7 @@ class TestPhase04WriteEdgeCases:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
         original_write_level = client.write_level
-        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_airflow("unit_1", 80, 80)
         assert coordinator.flow_write_uncertain("unit_1") is True
@@ -1721,19 +1721,19 @@ class TestPhase04WriteEdgeCases:
         assert client.write_operating_mode_calls == [("unit_1", "co2_control")]
 
         # Explicit full-airflow write clears uncertain_flow and exposes the new pending levels.
-        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_airflow("unit_1", 80, 80)
         assert coordinator.flow_write_uncertain("unit_1") is True
         assert coordinator.effective_levels("unit_1") == (None, None)
 
-        client.write_level = original_write_level
+        client.write_level = original_write_level  # type: ignore[method-assign]
         await coordinator.async_set_airflow("unit_1", 55, 55)
         assert coordinator.effective_levels("unit_1") == (55, 55)
         assert coordinator.level_source("unit_1") == "pending"
 
         # Switching OFF during uncertain_flow is also allowed and clears uncertainty.
-        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_airflow("unit_1", 80, 80)
         client.next_read_state = RoomState(operation_mode="off")
@@ -1758,7 +1758,7 @@ class TestPhase04WriteEdgeCases:
         control_job = next(job for job in coordinator.poll_jobs if job.key == "control_settings")
         control_job.next_due = time.monotonic() + 300.0
 
-        client.write_control_setting = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_control_setting = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_control_setting("unit_1", "humidity_min_level", 54)
 
@@ -1770,7 +1770,7 @@ class TestPhase04WriteEdgeCases:
             ].expected_value
             == 50
         )
-        client.write_control_setting = AsyncMock(return_value=50)
+        client.write_control_setting = AsyncMock(return_value=50)  # type: ignore[method-assign]
         client.next_read_state = RoomState(humidity_min_level=50, humidity_max_level=50)
         await coordinator.async_set_control_setting("unit_1", "humidity_max_level", 50)
         assert (
@@ -1882,12 +1882,12 @@ class TestPhase04WriteEdgeCases:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.set_airflow_linked("unit_1", True)
         coordinator.data = {"unit_1": RoomState(operation_mode=None)}
-        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)
+        client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_airflow("unit_1", 50, 50)
         assert coordinator.flow_write_uncertain("unit_1")
 
-        client.write_level = AsyncMock()
+        client.write_level = AsyncMock()  # type: ignore[method-assign]
         await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
         client.write_level.assert_awaited_once_with(_UNIT_1, 60)
         assert not coordinator.flow_write_uncertain("unit_1")

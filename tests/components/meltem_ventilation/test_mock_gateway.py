@@ -62,7 +62,6 @@ from custom_components.meltem_ventilation.const import (
 from custom_components.meltem_ventilation.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.meltem_ventilation.flow_helpers import detect_slave_details
 from custom_components.meltem_ventilation.gateway_connection import (
     ModbusTcpGatewayConnection,
     RtuTcpGatewayConnection,
@@ -70,6 +69,7 @@ from custom_components.meltem_ventilation.gateway_connection import (
 from custom_components.meltem_ventilation.identifiers import room_entity_unique_id
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
+    detect_slave_details,
     discover_gateway_nodes,
     read_gateway_node_count,
 )
@@ -95,6 +95,33 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _MOCK_READY = "Mock Meltem gateway listening on 127.0.0.1:"
 
 
+@pytest.fixture(autouse=True)
+def _fast_loopback_modbus_timing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Disable production bus-pacing sleeps in loopback mock-gateway smoke tests.
+
+    Production timing values are covered by dedicated unit tests in
+    ``test_transport.py``, ``test_modbus_client_runtime.py``, and
+    ``test_coordinator_and_config_helpers.py``.
+    """
+    import custom_components.meltem_ventilation as integration_init
+    from custom_components.meltem_ventilation import coordinator as coordinator_mod
+    from custom_components.meltem_ventilation import flow_helpers as flow_helpers_mod
+    from custom_components.meltem_ventilation import modbus_client as modbus_client_mod
+    from custom_components.meltem_ventilation import modbus_helpers as modbus_helpers_mod
+
+    orig_prepare_unit = modbus_helpers_mod.prepare_unit
+
+    def _fast_prepare_unit(*args: Any, **kwargs: Any) -> Any:
+        kwargs["message_spacing"] = 0.0
+        return orig_prepare_unit(*args, **kwargs)
+
+    monkeypatch.setattr(integration_init, "DEFAULT_MAX_REQUESTS_PER_SECOND", 1000.0)
+    monkeypatch.setattr(coordinator_mod, "WRITE_SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr(modbus_helpers_mod, "prepare_unit", _fast_prepare_unit)
+    monkeypatch.setattr(modbus_client_mod, "prepare_unit", _fast_prepare_unit)
+    monkeypatch.setattr(flow_helpers_mod, "prepare_unit", _fast_prepare_unit)
+
+
 async def _start_cli_gateway(
     *options: str, port: int = 0
 ) -> tuple[asyncio.subprocess.Process, int]:
@@ -112,7 +139,7 @@ async def _start_cli_gateway(
     )
     try:
         assert process.stdout is not None
-        ready = (await asyncio.wait_for(process.stdout.readline(), 5)).decode().strip()
+        ready = (await asyncio.wait_for(process.stdout.readline(), 15)).decode().strip()
         assert ready.startswith(_MOCK_READY), ready
         return process, int(ready.removeprefix(_MOCK_READY))
     except BaseException:
@@ -130,14 +157,14 @@ async def _stop_cli_gateway(process: asyncio.subprocess.Process) -> bytes:
 
 
 async def _wait_for_entities(hass: HomeAssistant, entity_ids: tuple[str, ...]) -> None:
-    for _ in range(60):
+    for _ in range(300):
         await hass.async_block_till_done()
         if all(
             (state := hass.states.get(entity_id)) is not None and state.state != STATE_UNAVAILABLE
             for entity_id in entity_ids
         ):
             return
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.02)
     states = {entity_id: hass.states.get(entity_id) for entity_id in entity_ids}
     raise AssertionError(f"Smoke-test entities did not become available: {states}")
 

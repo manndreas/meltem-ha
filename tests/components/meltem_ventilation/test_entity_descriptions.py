@@ -9,6 +9,7 @@ import sys
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -61,8 +62,8 @@ from custom_components.meltem_ventilation.sensor import (
     MODBUS_SLAVE_ID_DESCRIPTION,
     ROOM_DIAGNOSTIC_DESCRIPTIONS,
     SENSOR_DESCRIPTIONS,
-    THERMAL_ENERGY_DESCRIPTIONS,
 )
+from custom_components.meltem_ventilation.thermal_energy import THERMAL_ENERGY_DESCRIPTIONS
 from custom_components.meltem_ventilation.trigger import (
     FilterChangeDueTrigger,
     async_get_triggers,
@@ -87,7 +88,7 @@ _ALL_DESCRIPTIONS = (
 _DESCRIPTIONS = {description.key: description for description in _ALL_DESCRIPTIONS}
 
 
-def _keys(descriptions) -> set[str]:
+def _keys(descriptions: Any) -> set[str]:
     return {description.key for description in descriptions}
 
 
@@ -106,8 +107,9 @@ def _supports(room: RoomConfig, key: str) -> bool:
     return room_has_entity(room, key)
 
 
-def _load_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+def _load_json(path: Path) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
 
 
 def _flatten_keys(payload: object, prefix: str = "") -> set[str]:
@@ -360,7 +362,9 @@ class TestDescriptionMetadata:
 
 
 class TestPurposeSpecificAutomation:
-    async def test_filter_change_platforms_register_the_expected_key(self, hass) -> None:
+    async def test_filter_change_platforms_register_the_expected_key(
+        self, hass: HomeAssistant
+    ) -> None:
         assert set(await async_get_triggers(hass)) == {"filter_change_due"}
         assert set(await async_get_conditions(hass)) == {"filter_change_due"}
 
@@ -392,7 +396,7 @@ class TestPurposeSpecificAutomation:
         state_on = State(entity_id, STATE_ON, {"device_class": "problem"})
         state_off = State(entity_id, STATE_OFF, {"device_class": "problem"})
 
-        def ignore_reason(_reason: str, **_data: object) -> None:
+        def ignore_reason(_reason: str, /, **_data: Any) -> None:
             return None
 
         assert trigger.is_valid_state(state_on, ignore_reason)
@@ -600,8 +604,10 @@ class TestTranslations:
         assert init_bolds == [subentry_actions["reconfigure"]], language
 
     def test_yaml_files_have_no_duplicate_keys(self) -> None:
-        class UniqueKeyLoader(yaml.SafeLoader):
-            def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        class UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
+            def construct_mapping(
+                self, node: yaml.MappingNode, deep: bool = False
+            ) -> dict[Any, Any]:
                 seen: set[object] = set()
                 for key_node, _ in node.value:
                     key = self.construct_object(key_node, deep=deep)
@@ -609,7 +615,8 @@ class TestTranslations:
                         f"Duplicate YAML key {key!r} at line {key_node.start_mark.line + 1}"
                     )
                     seen.add(key)
-                return super().construct_mapping(node, deep=deep)
+                mapping: dict[Any, Any] = super().construct_mapping(node, deep=deep)
+                return mapping
 
         repo_root = _COMPONENT_DIR.parents[1]
         yaml_files = [
@@ -855,12 +862,14 @@ class TestTranslations:
             if desc.device_class is None:
                 assert desc.key in entity_icons["sensor"], f"Missing icon for sensor.{desc.key}"
 
-        for desc in (
+        for num_desc in (
             *CONTROL_SETTING_DESCRIPTIONS,
             *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
         ):
-            if desc.device_class is None:
-                assert desc.key in entity_icons["number"], f"Missing icon for number.{desc.key}"
+            if num_desc.device_class is None:
+                assert num_desc.key in entity_icons["number"], (
+                    f"Missing icon for number.{num_desc.key}"
+                )
 
         # Generic CONNECTIVITY and PROBLEM binary sensors use HA's state-aware defaults;
         # domain-specific PROBLEM sensors with custom icons must provide state-aware mappings.
@@ -877,34 +886,40 @@ class TestTranslations:
         )
         for key in ("data_health", "rf_comm_status"):
             assert bs_icons[key]["default"] != bs_icons[key]["state"]["on"], key
-        for desc in (
+        for bs_desc in (
             *BINARY_SENSOR_DESCRIPTIONS,
             GATEWAY_CONNECTIVITY_DESCRIPTION,
             ROOM_CONNECTIVITY_DESCRIPTION,
         ):
-            if desc.device_class is None:
-                assert desc.key in bs_icons, f"Missing icon for binary_sensor.{desc.key}"
+            if bs_desc.device_class is None:
+                assert bs_desc.key in bs_icons, f"Missing icon for binary_sensor.{bs_desc.key}"
 
 
 class TestReleaseAndTestHarnessMetadata:
     def test_release_versions_match_across_manifest_pyproject_and_changelog(self) -> None:
         repo_root = _COMPONENT_DIR.parents[1]
         manifest_version = _load_json(_COMPONENT_DIR / "manifest.json")["version"]
-        pyproject_version = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))[
-            "project"
-        ]["version"]
+        pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))
+        package_json = _load_json(repo_root / "package.json")
         changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
-        heading_match = re.search(r"^## (\S+)\s+-\s+\d{4}-\d{2}-\d{2}$", changelog, re.MULTILINE)
+        heading_match = re.search(
+            r"^## \[?(\S+?)\]?\s+-\s+\d{4}-\d{2}-\d{2}$", changelog, re.MULTILINE
+        )
 
+        # manifest.json is the single source of truth for the release version.
+        assert re.fullmatch(r"\d+\.\d+\.\d+", manifest_version)
+        assert "version" not in pyproject["project"]
+        assert "version" in pyproject["project"]["dynamic"]
+        assert "version" not in package_json
         assert heading_match is not None
-        assert manifest_version == pyproject_version
         assert heading_match.group(1) == manifest_version
 
     def test_manifest_and_hacs_metadata_follow_hassfest_and_hacs_rules(self) -> None:
         repo_root = _COMPONENT_DIR.parents[1]
         manifest = _load_json(_COMPONENT_DIR / "manifest.json")
         hacs = _load_json(repo_root / "hacs.json")
-        requirements_test = (repo_root / "requirements-test.txt").read_text(encoding="utf-8")
+        pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+        dev_deps: list[str] = pyproject["dependency-groups"]["dev"]
 
         keys = list(manifest)
         assert keys[:2] == ["domain", "name"]
@@ -921,9 +936,8 @@ class TestReleaseAndTestHarnessMetadata:
             assert re.fullmatch(r"[0-9A-F]{4}", matcher["vid"])
             assert re.fullmatch(r"[0-9A-F]{4}", matcher["pid"])
 
-        ha_pin_match = re.search(r"^homeassistant==(\S+)$", requirements_test, re.MULTILINE)
-        assert ha_pin_match is not None
-        assert hacs["homeassistant"] == ha_pin_match.group(1)
+        ha_dep = next(dep for dep in dev_deps if dep.startswith("homeassistant=="))
+        assert hacs["homeassistant"] == ha_dep.removeprefix("homeassistant==")
 
     def test_gateway_heat_recovery_entities_follow_unit_capabilities(self) -> None:
         plain_rooms = [_room("ii_plain")]

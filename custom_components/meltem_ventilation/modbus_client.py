@@ -570,6 +570,36 @@ class MeltemModbusClient:
             return None
         return scale_raw_level_to_airflow(room, int(raw_level))
 
+    def _record_component_poll_outcome(
+        self,
+        *,
+        slave: int,
+        component: str,
+        groups: tuple[str, ...],
+        error: Exception | None,
+        updated: bool,
+        job: _ReadJob,
+        finished_at: float,
+    ) -> None:
+        if error is None:
+            if updated:
+                self._component_backoff.clear((slave, component))
+                if component not in _BRIDGE_RF_COMPONENTS:
+                    job.unit_success_groups.update(groups)
+            return
+        if isinstance(error, ReadQuarantinedError):
+            job.skip(groups)
+            return
+        job.record_error(groups, error)
+        if isinstance(error, NO_ANSWER_ERRORS):
+            job.silent_error = error
+        if isinstance(error, AcknowledgeError) or (
+            component in _OPTIONAL_DIAGNOSTIC_COMPONENTS and isinstance(error, ModbusExceptionError)
+        ):
+            self._component_backoff.mark_failure((slave, component), now=finished_at)
+        else:
+            self._component_backoff.clear((slave, component))
+
     async def _poll(
         self,
         device: MeltemRoomDevice,
@@ -590,8 +620,7 @@ class MeltemModbusClient:
             return set()
         active_reads: dict[str, tuple[str, ...]] = {}
         for component, groups in reads.items():
-            key = (slave, component)
-            if self._component_backoff.is_active(key):
+            if self._component_backoff.is_active((slave, component)):
                 job.skip(groups)
                 continue
             active_reads[component] = groups
@@ -614,26 +643,15 @@ class MeltemModbusClient:
             return set()
         finished_at = time.monotonic()
         for component, groups in active_reads.items():
-            error = report.failed.get(component)
-            if error is None:
-                if component in report.updated:
-                    self._component_backoff.clear((slave, component))
-                    if component not in _BRIDGE_RF_COMPONENTS:
-                        job.unit_success_groups.update(groups)
-                continue
-            if isinstance(error, ReadQuarantinedError):
-                job.skip(groups)
-                continue
-            job.record_error(groups, error)
-            if isinstance(error, NO_ANSWER_ERRORS):
-                job.silent_error = error
-            if isinstance(error, AcknowledgeError) or (
-                component in _OPTIONAL_DIAGNOSTIC_COMPONENTS
-                and isinstance(error, ModbusExceptionError)
-            ):
-                self._component_backoff.mark_failure((slave, component), now=finished_at)
-            else:
-                self._component_backoff.clear((slave, component))
+            self._record_component_poll_outcome(
+                slave=slave,
+                component=component,
+                groups=groups,
+                error=report.failed.get(component),
+                updated=component in report.updated,
+                job=job,
+                finished_at=finished_at,
+            )
         return report.updated
 
     # ------------------------------------------------------------------

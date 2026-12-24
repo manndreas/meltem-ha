@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from typing import cast
 from unittest.mock import MagicMock, create_autospec
 
 from homeassistant.util import dt as dt_util
@@ -308,7 +309,7 @@ def mock_coordinator() -> MagicMock:
     coordinator.last_update_success = True
     coordinator.airflow_linked.return_value = False
     coordinator.unit_display_name.side_effect = lambda room: room.name
-    return coordinator
+    return cast(MagicMock, coordinator)
 
 
 # The scheduler tests drive single steps of a real coordinator. These helpers

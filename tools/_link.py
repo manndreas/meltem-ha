@@ -440,6 +440,10 @@ def run(
     ``lost_link_errors`` names further exceptions that mean the link went down.
     """
 
+    connection_errors: tuple[type[BaseException], ...] = (
+        ModbusConnectionError,
+        *lost_link_errors,
+    )
     try:
         exit_code = asyncio.run(main())
     except KeyboardInterrupt:
@@ -450,7 +454,7 @@ def run(
     except (ForbiddenReadError, ForbiddenWriteError) as err:
         print(f"ERROR: {err}")
         exit_code = 1
-    except (ModbusConnectionError, *lost_link_errors) as err:
+    except connection_errors as err:
         print(f"ERROR: lost the gateway connection: {err}")
         exit_code = 2
     except ModbusError as err:

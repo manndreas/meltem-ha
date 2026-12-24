@@ -239,7 +239,7 @@ def setup_profile_fixture(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) 
 
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        return entry.entry_id
+        return str(entry.entry_id)
 
     return _setup
 

@@ -476,7 +476,7 @@ class TestWriteLevel:
                 raise ModbusTimeoutError("lost")
             await write_register(address, value)
 
-        unit.write_register = _lose_the_first_apply
+        unit.write_register = _lose_the_first_apply  # type: ignore[method-assign]
 
         await client.write_level(_ROOM, 50)
 
@@ -543,7 +543,7 @@ class TestWriteUnbalancedLevels:
                 raise ModbusTimeoutError("write response lost")
             await original_write(address, value)
 
-        unit.write_register = interrupted_write
+        unit.write_register = interrupted_write  # type: ignore[method-assign]
         sequence = [
             (REGISTER_MODE, MODE_UNBALANCED),
             (REGISTER_CURRENT_LEVEL, 120),
