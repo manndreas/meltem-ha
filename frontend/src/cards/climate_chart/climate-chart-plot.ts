@@ -579,7 +579,7 @@ function _renderLegendSwatch(color: string, dash?: string): TemplateResult {
   `;
 }
 
-export function renderLegend(opts: {
+function renderLegend(opts: {
   meta: ClimateHistoryMetaPayload;
   states: Record<string, HassEntityState | undefined> | undefined;
   renderMetric: MeltemChartMetric;

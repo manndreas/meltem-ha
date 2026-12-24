@@ -36,7 +36,8 @@ _BROWSER_RE = re.compile(
 _DOCS_RE = re.compile(r"(\.md$|^\.markdownlint-cli2\.jsonc$)")
 _UI_SCREENSHOT_RE = re.compile(
     r"^(frontend/src/|"
-    r"custom_components/meltem_ventilation/frontend/(dashboard|panel|widgets)\.py$|"
+    r"custom_components/meltem_ventilation/frontend/"
+    r"(dashboard|panel|_widget_common|widgets(?:_[a-z]+)?)\.py$|"
     r"custom_components/meltem_ventilation/locale/|"
     r"custom_components/meltem_ventilation/strings\.json$)"
 )

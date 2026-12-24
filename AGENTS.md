@@ -13,10 +13,10 @@
 - `custom_components/meltem_ventilation/mode_codec.py`: mode and quick-mode register writes, airflow scaling, and decoding of the mode status map
 - `custom_components/meltem_ventilation/modbus_helpers.py`: link parameters, unit preparation, discovery, setup probes
 - `custom_components/meltem_ventilation/device/`: register blocks as `modbus-connection` components (`components.py`), room/probe/gateway devices (`device.py`), and the shared retry policy (`transport.py`)
-- `custom_components/meltem_ventilation/coordinator.py`: own poll scheduler, gateway lock, request-rate cap, backoff, and write orchestration
-- `custom_components/meltem_ventilation/room_runtime.py`: the coordinator's bookkeeping per unit between reads and writes
+- `custom_components/meltem_ventilation/coordinator.py`: coordinator lifecycle, gateway lock, request-rate cap, and state dispatch; delegates poll scheduling to `polling.py` (`PollScheduler`) and write orchestration to `write_controller.py` (`WriteController`)
+- `custom_components/meltem_ventilation/models.py`: room configuration/state snapshots, read health, and per-unit `RoomRuntime` bookkeeping between reads and writes
 - `custom_components/meltem_ventilation/gateway_reads.py`: on-demand gateway and room values (`OnDemandReads`), read only while an entity or check needs them
-- `custom_components/meltem_ventilation/polling.py`, `read_health.py`, `levels.py`, `overlay.py`, `write_confirmation.py`: job planning, read freshness, airflow targets, pending values, and write outcomes used by the coordinator
+- `custom_components/meltem_ventilation/polling.py`, `read_health.py`, `levels.py`, `overlay.py`, `write_confirmation.py`, `write_controller.py`: job planning, read freshness, airflow targets, pending values, write outcomes, and serialized write orchestration used by the coordinator
 - `custom_components/meltem_ventilation/diagnostics.py`, `cumulative_diagnostics.py`, `button.py`, `system_health.py`: diagnostics download, persisted communication counters and their reset button, and Home Assistant System Health
 - `custom_components/meltem_ventilation/missing_sensors.py`, `repairs.py`, `new_units.py`: repair issues and fix flows for sensors that report no value and for units the gateway reports but that are not set up
 - `custom_components/meltem_ventilation/units.py`, `identifiers.py`: units as config subentries, and the unique IDs and device identifiers derived from them
@@ -31,7 +31,7 @@
 - `custom_components/meltem_ventilation/strings.json`: English entity/config strings
 - `custom_components/meltem_ventilation/translations/`: localized entity/config strings (`en`, `de`)
 - `custom_components/meltem_ventilation/i18n.py`, `locale/{en,de}.json`: zero-dependency runtime localization for dashboard headings and frontend cards (synced into per-card `frontend/src/generated/i18n/*.ts`)
-- `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/`: TypeScript + Lit Lovelace strategies, design system, and custom cards compiled via `esbuild` into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python Lovelace builders (`dashboard.py`), sidebar panel (`panel.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), and coalesced push subscriptions (`subscriptions.py`)
+- `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/`: TypeScript + Lit Lovelace strategies, design system, and custom cards compiled via `esbuild` into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python Lovelace builders (`dashboard.py`), widget payload builders (`widgets.py` facade over `widgets_overview.py`, `widgets_climate.py`, `widgets_maintenance.py`, `_widget_common.py`), sidebar panel (`panel.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), and coalesced push subscriptions (`subscriptions.py`)
 - `docs/dev/UI_STYLE_GUIDE.md`: Home Assistant–first visual, accessibility, and Modbus-safe UX guide for all custom cards and dashboard views
 - `tools/`: scripts for a live gateway, run as modules from the repository root (`python -m tools.<name>`); their link settings are in `tools/_link.py`
 - `docs/`: user-facing integration and automation documentation

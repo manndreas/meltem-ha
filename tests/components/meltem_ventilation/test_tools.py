@@ -280,10 +280,12 @@ class TestCheckChangedAndHygiene:
 
     def test_stale_screenshot_files_respects_screenshot_updates(self) -> None:
         ui_file = "frontend/src/cards/room/room-card.ts"
+        widget_file = "custom_components/meltem_ventilation/frontend/widgets_overview.py"
         assert check_changed.stale_screenshot_files([ui_file, "README.md"]) == [ui_file]
+        assert check_changed.stale_screenshot_files([widget_file]) == [widget_file]
         assert (
             check_changed.stale_screenshot_files(
-                [ui_file, "docs/images/screenshots/dashboard-room-light.webp"]
+                [ui_file, widget_file, "docs/images/screenshots/dashboard-room-light.webp"]
             )
             == []
         )

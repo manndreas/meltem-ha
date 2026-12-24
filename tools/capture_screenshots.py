@@ -777,23 +777,30 @@ async def _configure_demo_devices_and_dashboard(client: _DemoClient) -> dict[str
         dev_map = by_device.setdefault(str(ent_dev_id), {})
         dev_map[str(ent.get("translation_key") or ent["entity_id"])] = str(ent["entity_id"])
 
-    house_res = await client.ws_command(
-        {"type": "meltem_ventilation/house_overview", "language": "en"}
-    )
-    house_units: list[dict[str, Any]] = (house_res.get("result") or {}).get("units") or []
-    living_unit = next((u for u in house_units if u.get("slave") == 2), None)
-    metadata: dict[str, Any] = {
-        "gatewayId": gateway_id,
-        "unitBySlave": unit_by_slave,
-        "byDevice": by_device,
-        "livingPath": living_unit.get("navigation_path") if living_unit else None,
-    }
-
     living_id, bedroom_id, bathroom_id = (
         unit_by_slave["2"],
         unit_by_slave["3"],
         unit_by_slave["4"],
     )
+    house_res = await client.ws_command(
+        {"type": "meltem_ventilation/house_overview", "language": "en"}
+    )
+    house_units: list[dict[str, Any]] = (house_res.get("result") or {}).get("units") or []
+    living_unit = next(
+        (u for u in house_units if u.get("device_id") == living_id or u.get("key") == "slave_2"),
+        None,
+    )
+    living_path = living_unit.get("navigation_path") if living_unit else None
+    if not living_path:
+        raise RuntimeError(
+            f"Could not resolve livingPath from house_overview units: {house_units!r}"
+        )
+    metadata: dict[str, Any] = {
+        "gatewayId": gateway_id,
+        "unitBySlave": unit_by_slave,
+        "byDevice": by_device,
+        "livingPath": living_path,
+    }
     await client.http_json(
         "POST",
         "/api/services/switch/turn_on",
