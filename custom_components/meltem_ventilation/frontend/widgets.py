@@ -499,6 +499,7 @@ def _latest_write_status(
     room_key: str,
     *,
     lang: str,
+    include_errors: bool = True,
 ) -> tuple[WriteStatusKind | None, str | None, str | None]:
     attrs = coordinator.write_confirmations.attributes(room_key)
     secret = _entry_secret(hass, coordinator.entry_id)
@@ -529,7 +530,9 @@ def _latest_write_status(
         if best_key is None or candidate_key < best_key:
             best_key = candidate_key
             best_status = mapped
-            best_detail = _write_status_detail(entry, mapped, lang=lang, secret=secret)
+            best_detail = _write_status_detail(
+                entry, mapped, lang=lang, secret=secret, include_errors=include_errors
+            )
             raw_started = entry.get("started_at")
             best_started_at = raw_started if isinstance(raw_started, str) and raw_started else None
     return best_status, best_detail, best_started_at
@@ -687,10 +690,10 @@ def _optional_house_thermal_power(
     entity_id = gw_entities.get(entity_key)
     if entity_id is None:
         return None
-    if (from_state := _state_float(hass, entity_id, power_unit=True)) is not None:
-        return round(from_state, 1)
     if not coordinator.last_update_success:
         return None
+    if (from_state := _state_float(hass, entity_id, power_unit=True)) is not None:
+        return round(from_state, 1)
     room_key_needed = "heat_loss_power" if is_loss else "heat_recovery_power"
     fn = heat_loss_power if is_loss else heat_recovery_power
     total = 0.0
@@ -723,10 +726,73 @@ def _optional_house_thermal_power(
     return round(total, 1) if count > 0 else None
 
 
+_HOUSE_GATEWAY_ENTITY_KEYS: tuple[str, ...] = (
+    "gateway_connectivity",
+    "gateway_supply_air_flow",
+    "gateway_extract_air_flow",
+    "gateway_airflow_delta",
+    "gateway_heat_recovery_power",
+    "gateway_heat_recovery_energy",
+    "gateway_heat_loss_power",
+    "gateway_heat_loss_energy",
+)
+
+_ROOM_OVERVIEW_ENTITY_KEYS: tuple[str, ...] = (
+    "supply_level",
+    "extract_level",
+    "link_airflow",
+    "operation_mode",
+    "preset_mode",
+    "intensive",
+    "connectivity",
+    "error_status",
+    "device_fault",
+    "value_error_status",
+    "data_health",
+    "frost_protection_active",
+    "days_until_filter_change",
+    "filter_change_due",
+    "supply_air_flow",
+    "extract_air_flow",
+    "airflow_balance",
+    "extract_air_temperature",
+    "supply_air_temperature",
+    "outdoor_air_temperature",
+    "exhaust_temperature",
+    "humidity_extract_air",
+    "humidity_supply_air",
+    "absolute_humidity_extract_air",
+    "absolute_humidity_supply_air",
+    "dehumidification_possible",
+    "co2_extract_air",
+    "voc_supply_air",
+    "voc_extract_air",
+    "heat_recovery_efficiency",
+    "heat_recovery_power",
+    "heat_recovery_energy",
+    "heat_loss_power",
+    "heat_loss_energy",
+)
+
+_CROSS_VENT_UNIT_ENTITY_KEYS: tuple[str, ...] = (
+    "supply_level",
+    "extract_level",
+    "supply_air_flow",
+    "extract_air_flow",
+    "frost_protection_active",
+    "connectivity",
+    "extract_air_temperature",
+    "outdoor_air_temperature",
+    "humidity_extract_air",
+    "co2_extract_air",
+)
+
+
 def build_house_overview_response(
     hass: HomeAssistant,
     *,
     language: str | None = None,
+    is_admin: bool = True,
 ) -> HouseOverviewPayload:
     """Build the whole-house overview payload strictly from in-memory coordinator data."""
 
@@ -820,7 +886,7 @@ def build_house_overview_response(
             level_source=level_source,
         )
         write_status, write_status_detail, _write_at = _latest_write_status(
-            hass, coordinator, room.key, lang=lang
+            hass, coordinator, room.key, lang=lang, include_errors=is_admin
         )
         if level_source == LEVEL_SOURCE_PENDING or write_status == "pending":
             pending_unit_count += 1
@@ -910,7 +976,9 @@ def build_house_overview_response(
             hass, gw_entities.get("gateway_heat_loss_energy"), energy_unit=True
         ),
         "active_cross_ventilation": _detect_active_cross_ventilation(coordinator),
-        "gateway_entities": gw_entities,
+        "gateway_entities": {
+            key: gw_entities[key] for key in _HOUSE_GATEWAY_ENTITY_KEYS if key in gw_entities
+        },
         "alerts": alerts,
         "units": units,
     }
@@ -953,6 +1021,7 @@ def build_room_overview_response(
     unit: str | None = None,
     entity_id: str | None = None,
     language: str | None = None,
+    is_admin: bool = True,
 ) -> RoomOverviewPayload:
     """Build the single-room overview payload strictly from in-memory coordinator data."""
 
@@ -1046,7 +1115,7 @@ def build_room_overview_response(
         level_source=level_source,
     )
     write_status, write_status_detail, write_status_at = _latest_write_status(
-        hass, coordinator, room.key, lang=lang
+        hass, coordinator, room.key, lang=lang, include_errors=is_admin
     )
 
     supports_humidity = room.profile in HUMIDITY_PROFILES
@@ -1198,7 +1267,7 @@ def build_room_overview_response(
         ),
         "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
         "filter_change_due": state.filter_change_due if filter_ok else None,
-        "entities": entities,
+        "entities": {key: entities[key] for key in _ROOM_OVERVIEW_ENTITY_KEYS if key in entities},
         "alerts": _unit_alerts(hass, coordinator, room, lang, entities=entities),
     }
 
@@ -1207,6 +1276,7 @@ def build_cross_ventilation_response(
     hass: HomeAssistant,
     *,
     language: str | None = None,
+    is_admin: bool = True,
 ) -> CrossVentilationPayload:
     """Build the cross-ventilation studio payload strictly from in-memory data."""
 
@@ -1252,7 +1322,7 @@ def build_cross_ventilation_response(
             level_source=level_source,
         )
         write_status, write_status_detail, _write_at = _latest_write_status(
-            hass, coordinator, room.key, lang=lang
+            hass, coordinator, room.key, lang=lang, include_errors=is_admin
         )
         room_entities = resolve_unit_entity_ids(
             hass, coordinator.entry_id, room.key, entries=entry_entities
@@ -1297,12 +1367,7 @@ def build_cross_ventilation_response(
                 "co2_extract_air": state.co2_extract_air if aq_ok and supports_co2 else None,
                 "entities": {
                     key: room_entities[key]
-                    for key in (
-                        "supply_level",
-                        "extract_level",
-                        "frost_protection_active",
-                        "connectivity",
-                    )
+                    for key in _CROSS_VENT_UNIT_ENTITY_KEYS
                     if key in room_entities
                 },
                 "navigation_path": room_view_path(
@@ -1360,8 +1425,16 @@ _HOUSE_CHART_ENTITY_MAP: tuple[tuple[str, str], ...] = (
 _MATRIX_ENTITY_KEYS: tuple[str, ...] = (
     "supply_air_flow",
     "extract_air_flow",
+    "supply_level",
+    "extract_level",
+    "operation_mode",
+    "intensive",
+    "frost_protection_active",
     "extract_air_temperature",
+    "supply_air_temperature",
+    "outdoor_air_temperature",
     "humidity_extract_air",
+    "humidity_supply_air",
     "absolute_humidity_extract_air",
     "absolute_humidity_supply_air",
     "dehumidification_possible",
@@ -1619,7 +1692,8 @@ def _build_house_climate_history_meta(
         "available": any_available,
         "operation_mode": None,
         "supports_humidity": any(
-            "humidity_extract_air" in u["entities"] or "extract_air_temperature" in u["entities"]
+            "humidity_extract_air" in u["entities"]
+            or "absolute_humidity_extract_air" in u["entities"]
             for u in compare_units
         ),
         "supports_co2": any("co2_extract_air" in u["entities"] for u in compare_units),
@@ -2341,10 +2415,11 @@ def _optional_room_read_available(
 
 
 def _filter_sort_key(item: FilterMaintenanceItemPayload) -> tuple[int, int, str, str]:
-    if item["filter_change_due"] is True:
-        return (0, -1, item["name"].lower(), item["unit_key"])
-    if item["days_until_filter_change"] is not None:
-        return (1, item["days_until_filter_change"], item["name"].lower(), item["unit_key"])
+    days = item["days_until_filter_change"]
+    if item["filter_change_due"] is True or (days is not None and days <= 0):
+        return (0, 0, item["name"].lower(), item["unit_key"])
+    if days is not None:
+        return (1, days, item["name"].lower(), item["unit_key"])
     return (2, 0, item["name"].lower(), item["unit_key"])
 
 

@@ -69,6 +69,7 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         ws_type=WS_TYPE_HOUSE_OVERVIEW,
         subscribe_type=WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
         builder=build_house_overview_response,
+        pass_is_admin=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
@@ -77,12 +78,14 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         builder=build_room_overview_response,
         include_unit=True,
         include_entity_id=True,
+        pass_is_admin=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CROSS_VENTILATION,
         subscribe_type=WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
         builder=build_cross_ventilation_response,
+        pass_is_admin=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
