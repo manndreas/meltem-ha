@@ -46,6 +46,8 @@ export interface HouseUnitSummaryPayload {
   airflow_balance: number | null;
   level_source: LevelSourceKind | null;
   operation_mode: string | null;
+  operation_mode_entity_id: string | null;
+  default_sensor_mode: string | null;
   preset_mode: string | null;
   preset_mode_entity_id: string | null;
   intensive_active: boolean | null;
@@ -160,6 +162,9 @@ export interface CrossVentilationUnitPayload {
   supply_air_flow: number | null;
   extract_air_flow: number | null;
   level_source: LevelSourceKind | null;
+  operation_mode: string | null;
+  operation_mode_entity_id: string | null;
+  default_sensor_mode: string | null;
   write_status: WriteStatusKind | null;
   write_status_detail: string | null;
   extract_air_temperature: number | null;

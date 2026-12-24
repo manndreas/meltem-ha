@@ -188,6 +188,8 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
       airflow_balance: 0,
       level_source: "measured",
       operation_mode: "manual",
+      operation_mode_entity_id: "select.living_operation_mode",
+      default_sensor_mode: "automatic",
       preset_mode: "medium",
       preset_mode_entity_id: "select.living_preset",
       intensive_active: false,
@@ -214,6 +216,8 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
       airflow_balance: 30,
       level_source: "measured",
       operation_mode: "manual",
+      operation_mode_entity_id: "select.bedroom_operation_mode",
+      default_sensor_mode: "humidity_control",
       preset_mode: "medium",
       preset_mode_entity_id: "select.bedroom_preset",
       intensive_active: false,
@@ -240,6 +244,8 @@ const SAMPLE_HOUSE: HouseOverviewPayload = {
       airflow_balance: -5,
       level_source: "measured",
       operation_mode: "humidity_control",
+      operation_mode_entity_id: "select.bath_operation_mode",
+      default_sensor_mode: "humidity_control",
       preset_mode: "medium",
       preset_mode_entity_id: "select.bath_preset",
       intensive_active: false,
@@ -286,6 +292,9 @@ const SAMPLE_CROSS_VENT: CrossVentilationPayload = {
       supply_air_flow: 30,
       extract_air_flow: 0,
       level_source: "measured",
+      operation_mode: "unbalanced",
+      operation_mode_entity_id: "select.living_operation_mode",
+      default_sensor_mode: "automatic",
       write_status: null,
       write_status_detail: null,
       extract_air_temperature: 21.8,
@@ -307,6 +316,9 @@ const SAMPLE_CROSS_VENT: CrossVentilationPayload = {
       supply_air_flow: 30,
       extract_air_flow: 0,
       level_source: "measured",
+      operation_mode: "unbalanced",
+      operation_mode_entity_id: "select.bedroom_operation_mode",
+      default_sensor_mode: "humidity_control",
       write_status: null,
       write_status_detail: null,
       extract_air_temperature: 19.4,
@@ -328,6 +340,9 @@ const SAMPLE_CROSS_VENT: CrossVentilationPayload = {
       supply_air_flow: 0,
       extract_air_flow: 60,
       level_source: "measured",
+      operation_mode: "unbalanced",
+      operation_mode_entity_id: null,
+      default_sensor_mode: null,
       write_status: null,
       write_status_detail: null,
       extract_air_temperature: null,
@@ -623,6 +638,14 @@ describe("Meltem custom cards in real Chromium", () => {
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
 
+      // AP 3: Auto / Sensor quick-action button (partial state on 1/3 sensor units) & banner Sensor auto button
+      const autoBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-preset-sensor");
+      expect(autoBtn).not.toBeNull();
+      expect(autoBtn?.getAttribute("aria-pressed")).toBe("mixed");
+      expect(
+        card.shadowRoot?.querySelector('.mv-cross-banner [data-action="return-sensor"]'),
+      ).not.toBeNull();
+
       // Outdoor temperature chip renders in header beside online status pill
       expect(card.shadowRoot?.querySelector(".mv-house-header-end")?.textContent).toContain(
         "Außen 7,4",
@@ -855,6 +878,7 @@ describe("Meltem custom cards in real Chromium", () => {
       }
 
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
+      expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).not.toBeNull();
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);
       wrap.remove();
     }

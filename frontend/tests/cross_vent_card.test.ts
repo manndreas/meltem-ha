@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MeltemCrossVentilationCard } from "../src/cards/cross_vent/cross-vent-card.ts";
 import {
+  allCrossVentUnitsSensorCapable,
   type CrossVentCardConfig,
   type CrossVentRole,
   computeCrossVentCardTone,
@@ -11,6 +12,8 @@ import {
   computeUnitWriteBadge,
   distributeAirflow,
   draftFromActiveCrossVent,
+  hasCrossVentSensorUnits,
+  hasOnlineCrossVentSensorUnits,
   matchUnitReference,
   normalizeCrossVentConfig,
   rolesFromActiveCrossVent,
@@ -32,8 +35,11 @@ defineElementOnce("mv-test-cross-vent-card", MeltemCrossVentilationCard);
 function makeUnit(
   overrides: Partial<CrossVentilationUnitPayload> & { key: string; name: string },
 ): CrossVentilationUnitPayload {
+  const profile = overrides.profile ?? "ii_fc";
+  const isPlain = profile.endsWith("_plain");
+  const isCo2 = profile.includes("_fc");
   return {
-    profile: "ii_fc",
+    profile,
     profile_label: "M-WRG-II (-FC)",
     slave: 2,
     device_id: `dev_${overrides.key}`,
@@ -43,6 +49,9 @@ function makeUnit(
     supply_air_flow: 35,
     extract_air_flow: 35,
     level_source: "measured",
+    operation_mode: "manual",
+    operation_mode_entity_id: isPlain ? null : `select.${overrides.key}_operation_mode`,
+    default_sensor_mode: isPlain ? null : isCo2 ? "automatic" : "humidity_control",
     write_status: null,
     write_status_detail: null,
     extract_air_temperature: 21.6,
@@ -1170,5 +1179,269 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-cv-slider-head")?.textContent).toContain(
       "auto-balanced",
     );
+  });
+
+  it("supports Sensor auto return in cross-vent footer across pure-sensor, mixed, plain-only, already-active, and partial-failure flows", async () => {
+    const plainPayload = makePayload({
+      units: [
+        makeUnit({ key: "slave_2", name: "Hall", profile: "ii_plain" }),
+        makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
+      ],
+    });
+    expect(hasCrossVentSensorUnits(plainPayload)).toBe(false);
+    expect(allCrossVentUnitsSensorCapable(plainPayload)).toBe(false);
+    expect(hasOnlineCrossVentSensorUnits(plainPayload)).toBe(false);
+
+    const mixedActivePayload = makePayload({
+      active_cross_ventilation: {
+        active: true,
+        supply_units: ["Living Room", "Bedroom"],
+        extract_units: ["Bath"],
+        supply_flow: 60,
+        extract_flow: 60,
+      },
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living Room",
+          profile: "ii_fc",
+          supply_air_flow: 30,
+          extract_air_flow: 0,
+          operation_mode: "unbalanced",
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          profile: "s_f",
+          supply_air_flow: 30,
+          extract_air_flow: 0,
+          operation_mode: "unbalanced",
+        }),
+        makeUnit({
+          key: "slave_4",
+          name: "Bath",
+          profile: "s_plain",
+          max_airflow: 97,
+          supply_air_flow: 0,
+          extract_air_flow: 60,
+          operation_mode: "unbalanced",
+        }),
+      ],
+    });
+    expect(hasCrossVentSensorUnits(mixedActivePayload)).toBe(true);
+    expect(allCrossVentUnitsSensorCapable(mixedActivePayload)).toBe(false);
+    expect(hasOnlineCrossVentSensorUnits(mixedActivePayload)).toBe(true);
+
+    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
+    card.setConfig({ show_header: true });
+    const callService = vi.fn(async () => {});
+    const { hass, push } = makeSubHass(plainPayload, callService);
+    card.hass = hass;
+    document.body.appendChild(card);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-cv-resume-btn")).not.toBeNull();
+    });
+    // Plain-only hides Sensor auto button.
+    expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).toBeNull();
+
+    // Mixed active setup shows Balanced (primary) + Sensor auto (tonal) and executes sensor + plain balanced sequentially.
+    push(mixedActivePayload);
+    await card.updateComplete;
+    const getSensorBtn = () =>
+      card.shadowRoot?.querySelector(".mv-cv-sensor-btn") as HTMLButtonElement;
+    const getResumeBtn = () =>
+      card.shadowRoot?.querySelector(".mv-cv-resume-btn") as HTMLButtonElement;
+    expect(getSensorBtn()).not.toBeNull();
+    expect(getSensorBtn().classList.contains("mv-btn-tonal")).toBe(true);
+    expect(getResumeBtn().classList.contains("mv-btn-primary")).toBe(true);
+
+    getSensorBtn().click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(3);
+    });
+    expect(callService.mock.calls).toEqual([
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_2_operation_mode", option: "automatic" },
+      ],
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_3_operation_mode", option: "humidity_control" },
+      ],
+      [
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 35, extract_airflow: 35 },
+        { device_id: "dev_slave_4" },
+      ],
+    ]);
+    await settle(card);
+
+    // Pure sensor active setup promotes Sensor auto to primary and Balanced to secondary.
+    const pureSensorActive = makePayload({
+      active_cross_ventilation: {
+        active: true,
+        supply_units: ["Living Room"],
+        extract_units: ["Bedroom"],
+        supply_flow: 40,
+        extract_flow: 40,
+      },
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living Room",
+          profile: "ii_fc",
+          supply_air_flow: 40,
+          extract_air_flow: 0,
+          operation_mode: "unbalanced",
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          profile: "s_f",
+          supply_air_flow: 0,
+          extract_air_flow: 40,
+          operation_mode: "unbalanced",
+        }),
+      ],
+    });
+    expect(allCrossVentUnitsSensorCapable(pureSensorActive)).toBe(true);
+    push(pureSensorActive);
+    await card.updateComplete;
+    expect(getSensorBtn().classList.contains("mv-btn-primary")).toBe(true);
+    expect(getResumeBtn().classList.contains("mv-btn-secondary")).toBe(true);
+
+    callService.mockClear();
+    getSensorBtn().click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(2);
+    });
+    expect(callService.mock.calls).toEqual([
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_2_operation_mode", option: "automatic" },
+      ],
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_3_operation_mode", option: "humidity_control" },
+      ],
+    ]);
+    await settle(card);
+
+    // When all sensor units are already in target sensor mode and plain units are balanced, 0 service calls are sent.
+    push(
+      makePayload({
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            profile: "ii_fc",
+            operation_mode: "automatic",
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            profile: "s_f",
+            operation_mode: "humidity_control",
+          }),
+          makeUnit({
+            key: "slave_4",
+            name: "Bath",
+            profile: "s_plain",
+            supply_air_flow: 35,
+            extract_air_flow: 35,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    callService.mockClear();
+    getSensorBtn().click();
+    await card.updateComplete;
+    expect(callService).not.toHaveBeenCalled();
+
+    // When sensor units are already in Auto while plain Bath is unbalanced, restores Bath cleanly.
+    push(
+      makePayload({
+        active_cross_ventilation: {
+          active: true,
+          supply_units: ["Living Room"],
+          extract_units: ["Bath"],
+          supply_flow: 40,
+          extract_flow: 40,
+        },
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            profile: "ii_fc",
+            operation_mode: "automatic",
+          }),
+          makeUnit({
+            key: "slave_4",
+            name: "Bath",
+            profile: "s_plain",
+            supply_air_flow: 0,
+            extract_air_flow: 40,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    callService.mockClear();
+    getSensorBtn().click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(1);
+    });
+    expect(callService).toHaveBeenCalledWith(
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 35, extract_airflow: 35 },
+      { device_id: "dev_slave_4" },
+    );
+    await settle(card);
+
+    // Partial failure on 2nd sensor unit stops and reports already-updated 1st unit.
+    push(mixedActivePayload);
+    await card.updateComplete;
+    callService.mockReset();
+    callService.mockResolvedValueOnce(undefined);
+    callService.mockRejectedValueOnce(new Error("timeout"));
+    getSensorBtn().click();
+    await vi.waitFor(() => {
+      const errText = card.shadowRoot?.querySelector(".mv-error-box")?.textContent ?? "";
+      expect(errText).toContain("Bedroom failed (timeout). Already updated: Living Room.");
+    });
+
+    // Partial failure on plain unit restores error reporting with previously updated sensor units.
+    callService.mockReset();
+    callService.mockResolvedValueOnce(undefined);
+    callService.mockResolvedValueOnce(undefined);
+    callService.mockRejectedValueOnce(new Error("bath bus error"));
+    getSensorBtn().click();
+    await vi.waitFor(() => {
+      const errText = card.shadowRoot?.querySelector(".mv-error-box")?.textContent ?? "";
+      expect(errText).toContain(
+        "Bath failed (bath bus error). Already updated: Living Room, Bedroom.",
+      );
+    });
+
+    // Offline sensor units disable the Sensor auto button cleanly.
+    push(
+      makePayload({
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", profile: "ii_fc", available: false }),
+          makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain", available: true }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(getSensorBtn().disabled).toBe(true);
+    card.remove();
   });
 });

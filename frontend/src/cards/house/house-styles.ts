@@ -93,11 +93,12 @@ export const HOUSE_CARD_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-    flex-shrink: 0;
+    min-width: 0;
+    max-width: 100%;
     margin-inline-start: auto;
   }
 
-  .mv-cross-banner-actions .mv-btn-tonal,
+  .mv-cross-banner-actions button,
   .mv-custom-actions .mv-btn-tonal {
     font-variant-numeric: tabular-nums;
   }
@@ -442,6 +443,27 @@ export const HOUSE_CARD_STYLES = css`
     --mdc-icon-size: 16px;
     margin-inline-start: -1px;
     opacity: 0.78;
+  }
+
+  .mv-preset-sensor.is-active {
+    border-color: color-mix(in srgb, var(--info-color, #0288d1) 55%, transparent);
+    background: color-mix(in srgb, var(--info-color, #0288d1) 14%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-preset-sensor.is-active ha-icon {
+    color: var(--mv-supply-color);
+  }
+
+  .mv-preset-sensor.is-partial {
+    border-color: color-mix(in srgb, var(--info-color, #0288d1) 55%, transparent);
+    border-style: dashed;
+    background: color-mix(in srgb, var(--info-color, #0288d1) 9%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-preset-sensor.is-partial ha-icon {
+    color: var(--mv-supply-color);
   }
 
   .mv-preset-intensive.is-active {

@@ -41,6 +41,7 @@ import {
 import { cardMeta } from "../meta.ts";
 import { callHaService, resolveCardLabels, resolveCardLang } from "../shared.ts";
 import {
+  allCrossVentUnitsSensorCapable,
   type CrossVentCardConfig,
   type CrossVentCommonLabels,
   type CrossVentIssue,
@@ -56,7 +57,10 @@ import {
   DEFAULT_CROSS_VENT_AIRFLOW,
   DEFAULT_RESUME_BALANCED_AIRFLOW,
   draftFromActiveCrossVent,
+  hasCrossVentSensorUnits,
+  hasOnlineCrossVentSensorUnits,
   normalizeCrossVentConfig,
+  planSensorReturn,
   rolesFromPreset,
   summarizeCrossVentWriteState,
   swapRoles,
@@ -91,7 +95,7 @@ export class MeltemCrossVentilationCard extends LitElement {
   declare private _airflow: number;
   declare private _balanceAirflow: boolean;
   declare private _activePreset: string | null;
-  declare private _busyAction: "start" | "resume" | null;
+  declare private _busyAction: "start" | "resume" | "sensor" | null;
   declare private _actionError: string | null;
 
   private _userDirty = false;
@@ -179,6 +183,7 @@ export class MeltemCrossVentilationCard extends LitElement {
       if (id) idSet.add(id);
     }
     for (const unit of data.units) {
+      if (unit.operation_mode_entity_id) idSet.add(unit.operation_mode_entity_id);
       for (const id of Object.values(unit.entities ?? {})) {
         if (id) idSet.add(id);
       }
@@ -335,6 +340,97 @@ export class MeltemCrossVentilationCard extends LitElement {
       const msg = extractHaErrorMessage(err);
       this._actionError = msg;
       showToast(msg, { host: this, kind: "error" });
+    } finally {
+      if (gen === this._actionGen) {
+        this._busyAction = null;
+      }
+    }
+  }
+
+  private async _resumeSensorAuto(data: CrossVentilationPayload): Promise<void> {
+    const hass = this._widget.hass;
+    if (!hass || this._busyAction !== null || data.gateway_connected === false) return;
+    const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
+    const returnFlow = Math.min(cap, DEFAULT_RESUME_BALANCED_AIRFLOW);
+    const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+    const { sensorTargets, plainBalancedTargets } = planSensorReturn(data.units, returnFlow);
+    if (sensorTargets.length === 0 && plainBalancedTargets.length === 0) {
+      showToast(labels.toast_sensor_already_active, { host: this, kind: "info" });
+      return;
+    }
+
+    const gen = ++this._actionGen;
+    this._busyAction = "sensor";
+    this._actionError = null;
+    const updated: string[] = [];
+    const reportPartialError = (unitName: string, err: unknown): void => {
+      if (gen !== this._actionGen || !this.isConnected) return;
+      const reason = extractHaErrorMessage(err);
+      const msg =
+        updated.length > 0
+          ? labels.error_partial_write
+              .replaceAll("{unit}", unitName)
+              .replaceAll("{reason}", reason)
+              .replaceAll("{updated_units}", updated.join(", "))
+          : reason;
+      this._actionError = msg;
+      showToast(msg, { host: this, kind: "error" });
+      if (updated.length > 0 && !this._widget.isSubscribed) {
+        void this._widget.refresh();
+      }
+    };
+    try {
+      for (const target of sensorTargets) {
+        try {
+          await callHaService(hass, "select", "select_option", {
+            entity_id: target.entityId,
+            option: target.option,
+          });
+        } catch (err: unknown) {
+          reportPartialError(target.unitName, err);
+          return;
+        }
+        updated.push(target.unitName);
+      }
+      for (const target of plainBalancedTargets) {
+        try {
+          await callHaService(
+            hass,
+            "meltem_ventilation",
+            "set_airflow",
+            {
+              supply_airflow: target.airflow,
+              extract_airflow: target.airflow,
+            },
+            { device_id: target.deviceId },
+          );
+        } catch (err: unknown) {
+          reportPartialError(target.unitName, err);
+          return;
+        }
+        updated.push(target.unitName);
+      }
+      if (gen !== this._actionGen || !this.isConnected) return;
+      let toast: string;
+      if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
+        toast = labels.toast_resumed_sensor_mixed
+          .replaceAll("{sensor_count}", String(sensorTargets.length))
+          .replaceAll("{plain_count}", String(plainBalancedTargets.length))
+          .replaceAll("{value}", String(returnFlow));
+      } else if (sensorTargets.length > 0) {
+        toast =
+          sensorTargets.length < data.units.length
+            ? labels.toast_resumed_sensor_partial
+                .replaceAll("{count}", String(sensorTargets.length))
+                .replaceAll("{total}", String(data.units.length))
+            : labels.toast_resumed_sensor;
+      } else {
+        toast = labels.toast_resumed.replaceAll("{value}", String(returnFlow));
+      }
+      showToast(toast, { host: this, kind: "info" });
+      if (!this._widget.isSubscribed) {
+        void this._widget.refresh();
+      }
     } finally {
       if (gen === this._actionGen) {
         this._busyAction = null;
@@ -959,6 +1055,11 @@ export class MeltemCrossVentilationCard extends LitElement {
     const active = data.active_cross_ventilation.active;
     const startingBusy = this._busyAction === "start";
     const resumingBusy = this._busyAction === "resume";
+    const sensorBusy = this._busyAction === "sensor";
+    const showSensor = hasCrossVentSensorUnits(data);
+    const allSensor = showSensor && allCrossVentUnitsSensorCapable(data);
+    const sensorDisabled =
+      controlsBusy || data.gateway_connected === false || !hasOnlineCrossVentSensorUnits(data);
     const startLabel = startingBusy
       ? active
         ? labels.updating
@@ -966,6 +1067,57 @@ export class MeltemCrossVentilationCard extends LitElement {
       : active
         ? labels.update_btn
         : labels.start_btn;
+
+    const balancedBtnClass = active
+      ? allSensor
+        ? "mv-btn-secondary"
+        : "mv-btn-primary"
+      : "mv-btn-secondary";
+    const sensorBtnClass = active
+      ? allSensor
+        ? "mv-btn-primary"
+        : "mv-btn-tonal"
+      : "mv-btn-secondary";
+
+    const balancedBtn = html`
+      <button
+        type="button"
+        class="${balancedBtnClass} mv-cv-resume-btn"
+        aria-busy=${resumingBusy ? "true" : "false"}
+        ?disabled=${controlsBusy || !data.gateway_device_id || data.gateway_connected === false}
+        @click=${() => void this._resumeBalanced(data)}
+      >
+        <ha-icon
+          icon=${resumingBusy ? "mdi:progress-clock" : "mdi:scale-balance"}
+          aria-hidden="true"
+        ></ha-icon>
+        <span>
+          ${
+            resumingBusy
+              ? labels.resuming
+              : labels.resume_balanced_btn.replaceAll("{value}", String(returnFlow))
+          }
+        </span>
+      </button>
+    `;
+
+    const sensorBtn = showSensor
+      ? html`
+          <button
+            type="button"
+            class="${sensorBtnClass} mv-cv-sensor-btn"
+            aria-busy=${sensorBusy ? "true" : "false"}
+            ?disabled=${sensorDisabled}
+            @click=${() => void this._resumeSensorAuto(data)}
+          >
+            <ha-icon
+              icon=${sensorBusy ? "mdi:progress-clock" : "mdi:fan-auto"}
+              aria-hidden="true"
+            ></ha-icon>
+            <span>${sensorBusy ? labels.resuming_sensor : labels.resume_sensor_btn}</span>
+          </button>
+        `
+      : nothing;
 
     return html`
       <div class="mv-cv-footer-actions">
@@ -983,25 +1135,9 @@ export class MeltemCrossVentilationCard extends LitElement {
           <span>${startLabel}</span>
         </button>
 
-        <button
-          type="button"
-          class="${active ? "mv-btn-primary" : "mv-btn-secondary"} mv-cv-resume-btn"
-          aria-busy=${resumingBusy ? "true" : "false"}
-          ?disabled=${controlsBusy || !data.gateway_device_id || data.gateway_connected === false}
-          @click=${() => void this._resumeBalanced(data)}
-        >
-          <ha-icon
-            icon=${resumingBusy ? "mdi:progress-clock" : "mdi:scale-balance"}
-            aria-hidden="true"
-          ></ha-icon>
-          <span>
-            ${
-              resumingBusy
-                ? labels.resuming
-                : labels.resume_balanced_btn.replaceAll("{value}", String(returnFlow))
-            }
-          </span>
-        </button>
+        <div class="mv-cv-footer-returns">
+          ${allSensor ? html`${balancedBtn}${sensorBtn}` : html`${sensorBtn}${balancedBtn}`}
+        </div>
       </div>
     `;
   }

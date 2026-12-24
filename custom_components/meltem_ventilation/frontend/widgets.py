@@ -825,6 +825,9 @@ def build_house_overview_response(
         room_entities = resolve_unit_entity_ids(
             hass, coordinator.entry_id, room.key, entries=entry_entities
         )
+        operation_mode_entity_id, default_sensor_mode = _unit_sensor_mode_target(
+            room, room_entities
+        )
         if (
             temp_ok
             and room.profile in HUMIDITY_PROFILES
@@ -849,6 +852,8 @@ def build_house_overview_response(
                 "airflow_balance": balance,
                 "level_source": level_source,
                 "operation_mode": operation_mode,
+                "operation_mode_entity_id": operation_mode_entity_id,
+                "default_sensor_mode": default_sensor_mode,
                 "preset_mode": preset_mode,
                 "preset_mode_entity_id": room_entities.get("preset_mode"),
                 "intensive_active": intensive_active,
@@ -916,6 +921,26 @@ def _sensor_control_options(room: RoomConfig) -> list[str]:
     if room.profile in CO2_PROFILES:
         options.extend((OPERATION_MODE_CO2_CONTROL, OPERATION_MODE_AUTOMATIC))
     return options
+
+
+def _unit_sensor_mode_target(
+    room: RoomConfig,
+    room_entities: dict[str, str],
+) -> tuple[str | None, str | None]:
+    """Return ``(operation_mode_entity_id, default_sensor_mode)`` for sensor-capable units."""
+
+    options = _sensor_control_options(room)
+    if not options:
+        return None, None
+    entity_id = room_entities.get("operation_mode")
+    if not entity_id:
+        return None, None
+    default_mode = (
+        OPERATION_MODE_AUTOMATIC
+        if OPERATION_MODE_AUTOMATIC in options
+        else OPERATION_MODE_HUMIDITY_CONTROL
+    )
+    return entity_id, default_mode
 
 
 def build_room_overview_response(
@@ -1213,11 +1238,23 @@ def build_cross_ventilation_response(
             coordinator.level_source(room.key) if available else None
         )
         supply, extract = _unit_live_flows(coordinator, room.key, available)
+        operation_mode, _preset_mode, _intensive_active = _resolved_live_mode(
+            coordinator,
+            room.key,
+            state,
+            available=available,
+            supply=supply,
+            extract=extract,
+            level_source=level_source,
+        )
         write_status, write_status_detail, _write_at = _latest_write_status(
             hass, coordinator, room.key, lang=lang
         )
         room_entities = resolve_unit_entity_ids(
             hass, coordinator.entry_id, room.key, entries=entry_entities
+        )
+        operation_mode_entity_id, default_sensor_mode = _unit_sensor_mode_target(
+            room, room_entities
         )
         status_ok = available and coordinator.read_group_available(room.key, "status")
         temp_ok = available and coordinator.read_group_available(room.key, "temperature")
@@ -1240,6 +1277,9 @@ def build_cross_ventilation_response(
                 "supply_air_flow": supply,
                 "extract_air_flow": extract,
                 "level_source": level_source,
+                "operation_mode": operation_mode,
+                "operation_mode_entity_id": operation_mode_entity_id,
+                "default_sensor_mode": default_sensor_mode,
                 "write_status": write_status,
                 "write_status_detail": write_status_detail,
                 "extract_air_temperature": (

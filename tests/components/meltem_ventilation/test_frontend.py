@@ -2285,6 +2285,92 @@ class TestSubscriptionsAndWebSockets:
         assert all(c["room_navigation_enabled"] is True for c in hrv_cards)
         assert all(c["chart_sync_enabled"] is True for c in hrv_cards)
 
+    async def test_ap3_house_and_cross_vent_sensor_mode_targets(self, hass: HomeAssistant) -> None:
+        from homeassistant.util import dt as dt_util
+
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        office = RoomConfig(key="slave_3", name="Office", profile="ii_fc_voc", slave=3)
+        bedroom = RoomConfig(key="slave_4", name="Bedroom", profile="ii_f", slave=4)
+        bath = RoomConfig(key="slave_5", name="Bath", profile="s_plain", slave=5)
+
+        living_state = (
+            RoomState(supply_air_flow=35, extract_air_flow=35, operation_mode="automatic")
+            .with_read_health("flow", fresh)
+            .with_read_health("flow_control", fresh)
+        )
+        office_state = (
+            RoomState(supply_air_flow=35, extract_air_flow=35, operation_mode="manual")
+            .with_read_health("flow", fresh)
+            .with_read_health("flow_control", fresh)
+        )
+        bedroom_state = (
+            RoomState(supply_air_flow=30, extract_air_flow=0, operation_mode="unbalanced")
+            .with_read_health("flow", fresh)
+            .with_read_health("flow_control", fresh)
+        )
+        bath_state = (
+            RoomState(supply_air_flow=0, extract_air_flow=30, operation_mode="unbalanced")
+            .with_read_health("flow", fresh)
+            .with_read_health("flow_control", fresh)
+        )
+
+        entry, coord = _attach_loaded_entry(
+            hass,
+            rooms=[living, office, bedroom, bath],
+            states={
+                "slave_2": living_state,
+                "slave_3": office_state,
+                "slave_4": bedroom_state,
+                "slave_5": bath_state,
+            },
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        # Disable operation_mode on office to confirm disabled entities are excluded cleanly.
+        ent_reg = er.async_get(hass)
+        office_mode_eid = ent_reg.async_get_entity_id(
+            "select", DOMAIN, f"{DOMAIN}_{entry.entry_id}_slave_3_operation_mode"
+        )
+        assert office_mode_eid is not None
+        ent_reg.async_update_entity(office_mode_eid, disabled_by=er.RegistryEntryDisabler.USER)
+
+        house = build_house_overview_response(hass, language="en")
+        house_by_key = {u["key"]: u for u in house["units"]}
+        assert house_by_key["slave_2"]["default_sensor_mode"] == "automatic"
+        assert house_by_key["slave_2"]["operation_mode_entity_id"] is not None
+        assert house_by_key["slave_3"]["default_sensor_mode"] is None
+        assert house_by_key["slave_3"]["operation_mode_entity_id"] is None
+        assert house_by_key["slave_4"]["default_sensor_mode"] == "humidity_control"
+        assert house_by_key["slave_4"]["operation_mode_entity_id"] is not None
+        # Plain unit exposes neither operation_mode_entity_id nor default_sensor_mode.
+        assert house_by_key["slave_5"]["default_sensor_mode"] is None
+        assert house_by_key["slave_5"]["operation_mode_entity_id"] is None
+
+        # Re-enable office operation_mode -> ii_fc_voc maps to automatic.
+        ent_reg.async_update_entity(office_mode_eid, disabled_by=None)
+        cv = build_cross_ventilation_response(hass, language="en")
+        cv_by_key = {u["key"]: u for u in cv["units"]}
+        assert cv_by_key["slave_2"]["operation_mode"] == "automatic"
+        assert cv_by_key["slave_2"]["default_sensor_mode"] == "automatic"
+        assert cv_by_key["slave_2"]["operation_mode_entity_id"] is not None
+        assert cv_by_key["slave_3"]["operation_mode"] == "manual"
+        assert cv_by_key["slave_3"]["default_sensor_mode"] == "automatic"
+        assert cv_by_key["slave_3"]["operation_mode_entity_id"] == office_mode_eid
+        assert cv_by_key["slave_4"]["operation_mode"] == "unbalanced"
+        assert cv_by_key["slave_4"]["default_sensor_mode"] == "humidity_control"
+        assert cv_by_key["slave_5"]["operation_mode"] == "unbalanced"
+        assert cv_by_key["slave_5"]["default_sensor_mode"] is None
+        assert cv_by_key["slave_5"]["operation_mode_entity_id"] is None
+
+        # Pending optimistic unbalanced write derives operation_mode="unbalanced" in cross-vent too.
+        coord._optimistic_levels.set("slave_2", (40, 0))
+        cv_pending = build_cross_ventilation_response(hass, language="en")
+        assert next(u for u in cv_pending["units"] if u["key"] == "slave_2")["operation_mode"] == (
+            "unbalanced"
+        )
+        coord._optimistic_levels.clear("slave_2")
+
 
 class TestFrontendCodegenTools:
     def test_ws_types_and_translations_scripts_are_in_sync(self) -> None:

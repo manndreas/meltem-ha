@@ -11,7 +11,14 @@ import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
-import { type CardTone, type ChipTone, DEFAULT_BALANCED_RETURN_AIRFLOW } from "../shared.ts";
+import {
+  type CardTone,
+  type ChipTone,
+  DEFAULT_BALANCED_RETURN_AIRFLOW,
+  isSensorCapableUnit,
+  planSensorReturn,
+  type SensorReturnPlan,
+} from "../shared.ts";
 
 export type CrossVentRole = "supply" | "neutral" | "extract";
 
@@ -89,6 +96,23 @@ export type CrossVentCommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export const DEFAULT_CROSS_VENT_AIRFLOW = 30;
 export const DEFAULT_RESUME_BALANCED_AIRFLOW = DEFAULT_BALANCED_RETURN_AIRFLOW;
+
+export { planSensorReturn, type SensorReturnPlan };
+
+/** Return true when at least one configured unit supports automatic sensor control. */
+export function hasCrossVentSensorUnits(data: CrossVentilationPayload): boolean {
+  return data.units.some((u) => isSensorCapableUnit(u));
+}
+
+/** Return true when every configured unit supports automatic sensor control. */
+export function allCrossVentUnitsSensorCapable(data: CrossVentilationPayload): boolean {
+  return data.units.length > 0 && data.units.every((u) => isSensorCapableUnit(u));
+}
+
+/** Return true when at least one online unit supports automatic sensor control. */
+export function hasOnlineCrossVentSensorUnits(data: CrossVentilationPayload): boolean {
+  return data.units.some((u) => u.available && isSensorCapableUnit(u));
+}
 
 function _normalizeStringRefList(raw: unknown): string[] | undefined {
   if (typeof raw === "string") {

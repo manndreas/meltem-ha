@@ -48,12 +48,14 @@ import {
   type CommonLabels,
   collectIntensiveTargets,
   collectPresetModeTargets,
+  collectSensorModeTargets,
   computeActiveHousePreset,
   computeBalanceGauge,
   computeHouseAirflowCapacity,
   computeHouseCardTone,
   computeHouseFilterSoon,
   computeHouseIntensiveState,
+  computeHouseSensorState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
   DEFAULT_BALANCED_RETURN_AIRFLOW,
@@ -63,7 +65,9 @@ import {
   type HouseLabels,
   type HouseQuickPresetSpec,
   hasIntensiveCapableUnits,
+  hasSensorCapableUnits,
   housePresetLabel,
+  planSensorReturn,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   sortHouseAlerts,
@@ -208,6 +212,7 @@ export class MeltemHouseControlCard extends LitElement {
     }
     for (const unit of data.units) {
       if (unit.preset_mode_entity_id) idSet.add(unit.preset_mode_entity_id);
+      if (unit.operation_mode_entity_id) idSet.add(unit.operation_mode_entity_id);
       if (unit.intensive_entity_id) idSet.add(unit.intensive_entity_id);
     }
     for (const alert of data.alerts) {
@@ -353,6 +358,163 @@ export class MeltemHouseControlCard extends LitElement {
         data.configured_unit_count,
         { preset: presetLabel },
       );
+      showToast(message, { host: this, kind: "info" });
+      if (!this._widget.isSubscribed) {
+        void this._widget.refresh();
+      }
+    } finally {
+      if (gen === this._actionGen) {
+        this._busy = false;
+        this._busyTargetCount = 0;
+      }
+    }
+  }
+
+  private async _applyHouseSensorMode(
+    data: HouseOverviewPayload,
+    house: HouseLabels,
+  ): Promise<void> {
+    const hass = this._widget.hass;
+    const targets = collectSensorModeTargets(data);
+    if (!hass || this._busy || data.gateway_connected === false || targets.length === 0) return;
+    const gen = ++this._actionGen;
+    this._busy = true;
+    this._busyTargetCount = targets.length;
+    this._actionError = null;
+    this._confirmAllOff = false;
+    this._customOpen = false;
+    const updated: string[] = [];
+    try {
+      for (const target of targets) {
+        try {
+          await callHaService(hass, "select", "select_option", {
+            entity_id: target.entityId,
+            option: target.option,
+          });
+        } catch (err: unknown) {
+          if (gen !== this._actionGen) return;
+          const reason = extractHaErrorMessage(err);
+          const msg =
+            updated.length > 0
+              ? house.error_partial_write
+                  .replaceAll("{unit}", target.unitName)
+                  .replaceAll("{reason}", reason)
+                  .replaceAll("{updated_units}", updated.join(", "))
+              : reason;
+          this._actionError = msg;
+          showToast(msg, { host: this, kind: "error" });
+          if (updated.length > 0 && !this._widget.isSubscribed) {
+            void this._widget.refresh();
+          }
+          return;
+        }
+        updated.push(target.unitName);
+      }
+      if (gen !== this._actionGen) return;
+      const message = _formatTargetToast(
+        house.toast_house_sensor_sent,
+        house.toast_house_sensor_sent_partial,
+        targets.length,
+        data.configured_unit_count,
+      );
+      showToast(message, { host: this, kind: "info" });
+      if (!this._widget.isSubscribed) {
+        void this._widget.refresh();
+      }
+    } finally {
+      if (gen === this._actionGen) {
+        this._busy = false;
+        this._busyTargetCount = 0;
+      }
+    }
+  }
+
+  private async _returnCrossVentToSensor(
+    data: HouseOverviewPayload,
+    returnFlow: number,
+    house: HouseLabels,
+  ): Promise<void> {
+    const hass = this._widget.hass;
+    const { sensorTargets, plainBalancedTargets } = planSensorReturn(data.units, returnFlow);
+    const totalTargets = sensorTargets.length + plainBalancedTargets.length;
+    if (!hass || this._busy || data.gateway_connected === false || totalTargets === 0) return;
+    const gen = ++this._actionGen;
+    this._busy = true;
+    this._busyTargetCount = totalTargets;
+    this._actionError = null;
+    this._confirmAllOff = false;
+    this._customOpen = false;
+    const updated: string[] = [];
+    const reportPartialError = (unitName: string, err: unknown): void => {
+      if (gen !== this._actionGen) return;
+      const reason = extractHaErrorMessage(err);
+      const msg =
+        updated.length > 0
+          ? house.error_partial_write
+              .replaceAll("{unit}", unitName)
+              .replaceAll("{reason}", reason)
+              .replaceAll("{updated_units}", updated.join(", "))
+          : reason;
+      this._actionError = msg;
+      showToast(msg, { host: this, kind: "error" });
+      if (updated.length > 0 && !this._widget.isSubscribed) {
+        void this._widget.refresh();
+      }
+    };
+    try {
+      for (const target of sensorTargets) {
+        try {
+          await callHaService(hass, "select", "select_option", {
+            entity_id: target.entityId,
+            option: target.option,
+          });
+        } catch (err: unknown) {
+          reportPartialError(target.unitName, err);
+          return;
+        }
+        updated.push(target.unitName);
+      }
+      for (const target of plainBalancedTargets) {
+        try {
+          await callHaService(
+            hass,
+            "meltem_ventilation",
+            "set_airflow",
+            {
+              supply_airflow: target.airflow,
+              extract_airflow: target.airflow,
+            },
+            { device_id: target.deviceId },
+          );
+        } catch (err: unknown) {
+          reportPartialError(target.unitName, err);
+          return;
+        }
+        updated.push(target.unitName);
+      }
+      if (gen !== this._actionGen) return;
+      let message: string;
+      if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
+        message = house.toast_cross_vent_sensor_mixed
+          .replaceAll("{sensor_count}", String(sensorTargets.length))
+          .replaceAll("{plain_count}", String(plainBalancedTargets.length))
+          .replaceAll("{value}", String(returnFlow));
+      } else if (sensorTargets.length > 0) {
+        message = _formatTargetToast(
+          house.toast_house_sensor_sent,
+          house.toast_house_sensor_sent_partial,
+          sensorTargets.length,
+          data.configured_unit_count,
+        );
+      } else {
+        message = _formatTargetToast(
+          house.toast_balanced_restored,
+          house.toast_balanced_restored_partial,
+          plainBalancedTargets.length,
+          data.configured_unit_count,
+          { value: returnFlow },
+        );
+      }
       showToast(message, { host: this, kind: "info" });
       if (!this._widget.isSubscribed) {
         void this._widget.refresh();
@@ -637,6 +799,48 @@ export class MeltemHouseControlCard extends LitElement {
     const cap = resolveHouseAirflowCap(data);
     const returnFlow = Math.min(cap, DEFAULT_BALANCED_RETURN_AIRFLOW);
     const cvPath = this._config.cross_ventilation_path;
+    const showSensor = hasSensorCapableUnits(data);
+    const sensorState = computeHouseSensorState(data);
+    const promoteSensor = showSensor && sensorState.allUnitsCapable;
+    const sensorBannerDisabled =
+      this._busy || data.gateway_connected === false || sensorState.onlineCapableCount === 0;
+
+    const balancedBtn = html`
+      <button
+        type="button"
+        class=${promoteSensor ? "mv-btn-secondary" : "mv-btn-tonal"}
+        data-action="return-balanced"
+        ?disabled=${controlsDisabled}
+        @click=${() =>
+          void this._applyHouseAirflow(
+            data,
+            returnFlow,
+            {
+              full: house.toast_balanced_restored,
+              partial: house.toast_balanced_restored_partial,
+            },
+            { closeCustomOnStart: true },
+          )}
+      >
+        <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
+        <span>${house.cross_vent_return.replaceAll("{value}", String(returnFlow))}</span>
+      </button>
+    `;
+
+    const sensorBtn = showSensor
+      ? html`
+          <button
+            type="button"
+            class=${promoteSensor ? "mv-btn-tonal" : "mv-btn-secondary"}
+            data-action="return-sensor"
+            ?disabled=${sensorBannerDisabled}
+            @click=${() => void this._returnCrossVentToSensor(data, returnFlow, house)}
+          >
+            <ha-icon icon="mdi:fan-auto" aria-hidden="true"></ha-icon>
+            <span>${house.cross_vent_return_sensor}</span>
+          </button>
+        `
+      : nothing;
 
     return html`
       <div class="mv-cross-banner" role="status">
@@ -654,6 +858,7 @@ export class MeltemHouseControlCard extends LitElement {
                   <button
                     type="button"
                     class="mv-btn-secondary"
+                    data-action="open-studio"
                     @click=${() => navigateToLovelacePath(cvPath)}
                   >
                     <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
@@ -662,24 +867,7 @@ export class MeltemHouseControlCard extends LitElement {
                 `
               : nothing
           }
-          <button
-            type="button"
-            class="mv-btn-tonal"
-            ?disabled=${controlsDisabled}
-            @click=${() =>
-              void this._applyHouseAirflow(
-                data,
-                returnFlow,
-                {
-                  full: house.toast_balanced_restored,
-                  partial: house.toast_balanced_restored_partial,
-                },
-                { closeCustomOnStart: true },
-              )}
-          >
-            <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-            <span>${house.cross_vent_return.replaceAll("{value}", String(returnFlow))}</span>
-          </button>
+          ${promoteSensor ? html`${balancedBtn}${sensorBtn}` : html`${sensorBtn}${balancedBtn}`}
         </div>
       </div>
     `;
@@ -984,6 +1172,8 @@ export class MeltemHouseControlCard extends LitElement {
   ): TemplateResult {
     const activePreset = computeActiveHousePreset(data);
     const presetTargets = collectPresetModeTargets(data);
+    const showSensor = hasSensorCapableUnits(data);
+    const sensorState = computeHouseSensorState(data);
     const showIntensive = hasIntensiveCapableUnits(data);
     const intensiveState = computeHouseIntensiveState(data);
     const intensiveTargets = collectIntensiveTargets(data, !intensiveState.allOnlineActive);
@@ -992,6 +1182,11 @@ export class MeltemHouseControlCard extends LitElement {
       data.gateway_connected === false ||
       data.available_unit_count === 0 ||
       presetTargets.length === 0;
+    const sensorDisabled =
+      this._busy ||
+      data.gateway_connected === false ||
+      data.available_unit_count === 0 ||
+      sensorState.onlineCapableCount === 0;
     const intensiveDisabled =
       this._busy ||
       data.gateway_connected === false ||
@@ -1001,6 +1196,16 @@ export class MeltemHouseControlCard extends LitElement {
     const writeStatus = computeHouseWriteStatus(data, house);
 
     const hintParts: string[] = [house.preset_all_hint];
+    if (showSensor) {
+      hintParts.push(house.preset_sensor_tooltip);
+      if (sensorState.state === "partial") {
+        hintParts.push(
+          house.preset_sensor_partial_hint
+            .replaceAll("{active}", String(sensorState.activeCount))
+            .replaceAll("{total}", String(sensorState.onlineCapableCount)),
+        );
+      }
+    }
     if (showIntensive) {
       hintParts.push(house.preset_intensive_tooltip);
       if (intensiveState.state === "partial") {
@@ -1012,6 +1217,15 @@ export class MeltemHouseControlCard extends LitElement {
       }
     }
     const actionsHint = hintParts.join(" ");
+
+    const sensorPressed =
+      sensorState.state === "all" ? "true" : sensorState.state === "partial" ? "mixed" : "false";
+    const sensorClass =
+      sensorState.state === "all"
+        ? "is-active"
+        : sensorState.state === "partial"
+          ? "is-partial"
+          : "";
 
     const intensivePressed =
       intensiveState.state === "all"
@@ -1102,6 +1316,22 @@ export class MeltemHouseControlCard extends LitElement {
               `;
             })}
           </div>
+          ${
+            showSensor
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-btn-secondary mv-preset-btn mv-preset-sensor ${sensorClass}"
+                    aria-pressed=${sensorPressed}
+                    ?disabled=${sensorDisabled}
+                    @click=${() => void this._applyHouseSensorMode(data, house)}
+                  >
+                    <ha-icon icon="mdi:fan-auto" aria-hidden="true"></ha-icon>
+                    <span>${house.preset_sensor}</span>
+                  </button>
+                `
+              : nothing
+          }
           ${
             showIntensive
               ? html`

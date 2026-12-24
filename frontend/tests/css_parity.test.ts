@@ -34,6 +34,7 @@ const DOM_TEST_HOOK_ALLOWLIST = new Set<string>([
   "mv-cv-banner-pending",
   "mv-cv-gateway-offline",
   "mv-cv-resume-btn",
+  "mv-cv-sensor-btn",
   "mv-cv-start-btn",
   "mv-cv-swap-btn",
   "mv-cv-write-alert",

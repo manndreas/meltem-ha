@@ -4,20 +4,24 @@ import { MeltemHouseControlCard } from "../src/cards/house/house-card.ts";
 import {
   collectIntensiveTargets,
   collectPresetModeTargets,
+  collectSensorModeTargets,
   computeActiveHousePreset,
   computeBalanceGauge,
   computeHouseAirflowCapacity,
   computeHouseCardTone,
   computeHouseFilterSoon,
   computeHouseIntensiveState,
+  computeHouseSensorState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
   defaultHouseCustomAirflow,
   HOUSE_QUICK_PRESETS,
   hasAnyHouseIntensive,
   hasIntensiveCapableUnits,
+  hasSensorCapableUnits,
   housePresetLabel,
   isSensorControlledOperationMode,
+  planSensorReturn,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   sortHouseAlerts,
@@ -45,6 +49,8 @@ function makeHouseUnit(
     airflow_balance: 0,
     level_source: "measured",
     operation_mode: "manual",
+    operation_mode_entity_id: `select.${overrides.key}_operation_mode`,
+    default_sensor_mode: "automatic",
     preset_mode: "medium",
     preset_mode_entity_id: `select.${overrides.key}_preset_mode`,
     intensive_active: false,
@@ -750,7 +756,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-custom-panel")).not.toBeNull();
     const returnBtn = card.shadowRoot?.querySelector(
-      ".mv-cross-banner .mv-btn-tonal",
+      '.mv-cross-banner [data-action="return-balanced"]',
     ) as HTMLButtonElement;
     expect(returnBtn.textContent).toContain("35 m³/h");
     returnBtn.click();
@@ -972,7 +978,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     (card.shadowRoot?.querySelector(".mv-house-cv-link") as HTMLButtonElement | null)?.click();
     (
       card.shadowRoot?.querySelector(
-        ".mv-cross-banner .mv-btn-secondary",
+        '.mv-cross-banner [data-action="open-studio"]',
       ) as HTMLButtonElement | null
     )?.click();
     window.removeEventListener("location-changed", onLoc);
@@ -1328,9 +1334,403 @@ describe("<meltem-house-control-card> component interactions", () => {
       expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
     });
     const returnBtn = card.shadowRoot?.querySelector(
-      ".mv-cross-banner .mv-btn-tonal",
+      '.mv-cross-banner [data-action="return-balanced"]',
     ) as HTMLButtonElement;
     expect(returnBtn.disabled).toBe(true);
+    const sensorReturnBtn = card.shadowRoot?.querySelector(
+      '.mv-cross-banner [data-action="return-sensor"]',
+    ) as HTMLButtonElement;
+    expect(sensorReturnBtn.disabled).toBe(true);
+    card.remove();
+  });
+
+  it("supports whole-house Auto / Sensor control and smart cross-ventilation sensor return across pure and mixed setups", async () => {
+    // Pure logic helpers: plain-only, mixed, partial, already-active, offline, and sensor return planning.
+    const plainOnly = makeHousePayload({
+      configured_unit_count: 2,
+      available_unit_count: 2,
+      units: [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Hall",
+          profile: "ii_plain",
+          operation_mode_entity_id: null,
+          default_sensor_mode: null,
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bath",
+          profile: "s_plain",
+          operation_mode_entity_id: null,
+          default_sensor_mode: null,
+        }),
+      ],
+    });
+    expect(hasSensorCapableUnits(plainOnly)).toBe(false);
+    expect(computeHouseSensorState(plainOnly)).toEqual({
+      state: "none",
+      activeCount: 0,
+      onlineCapableCount: 0,
+      configuredCapableCount: 0,
+      allOnlineActive: false,
+      allUnitsCapable: false,
+    });
+    expect(collectSensorModeTargets(plainOnly)).toEqual([]);
+
+    const mixedHouse = makeHousePayload({
+      configured_unit_count: 3,
+      available_unit_count: 3,
+      units: [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          profile: "ii_fc",
+          operation_mode: "manual",
+          default_sensor_mode: "automatic",
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          profile: "ii_f",
+          operation_mode: "humidity_control",
+          default_sensor_mode: "humidity_control",
+        }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Bath",
+          profile: "s_plain",
+          max_airflow: 97,
+          operation_mode: "unbalanced",
+          supply_air_flow: 0,
+          extract_air_flow: 60,
+          operation_mode_entity_id: null,
+          default_sensor_mode: null,
+        }),
+      ],
+    });
+    expect(hasSensorCapableUnits(mixedHouse)).toBe(true);
+    expect(computeHouseSensorState(mixedHouse)).toEqual({
+      state: "partial",
+      activeCount: 1,
+      onlineCapableCount: 2,
+      configuredCapableCount: 2,
+      allOnlineActive: false,
+      allUnitsCapable: false,
+    });
+    // Skips Bedroom (already in humidity_control) and Bath (plain).
+    expect(collectSensorModeTargets(mixedHouse)).toEqual([
+      { entityId: "select.slave_2_operation_mode", unitName: "Living", option: "automatic" },
+    ]);
+    // Plan sensor return also restores unbalanced plain Bath to balanced 35 m³/h.
+    expect(planSensorReturn(mixedHouse.units, 35)).toEqual({
+      sensorTargets: [
+        { entityId: "select.slave_2_operation_mode", unitName: "Living", option: "automatic" },
+      ],
+      plainBalancedTargets: [{ deviceId: "dev_slave_4", unitName: "Bath", airflow: 35 }],
+    });
+    // Already-balanced plain unit, offline units, and missing device_id are skipped safely.
+    expect(
+      planSensorReturn(
+        [
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            available: false,
+            operation_mode: "manual",
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Hall",
+            operation_mode_entity_id: null,
+            default_sensor_mode: null,
+            supply_air_flow: 30,
+            extract_air_flow: 30,
+          }),
+          makeHouseUnit({
+            key: "slave_4",
+            name: "Storage",
+            device_id: null,
+            operation_mode_entity_id: null,
+            default_sensor_mode: null,
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+          makeHouseUnit({
+            key: "slave_5",
+            name: "WC",
+            max_airflow: 0,
+            operation_mode_entity_id: null,
+            default_sensor_mode: null,
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+        ],
+        0,
+      ),
+    ).toEqual({
+      sensorTargets: [],
+      plainBalancedTargets: [{ deviceId: "dev_slave_5", unitName: "WC", airflow: 1 }],
+    });
+
+    // Quick preset is never highlighted when units are in sensor control mode.
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          configured_unit_count: 2,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "automatic",
+              preset_mode: "medium",
+            }),
+            makeHouseUnit({
+              key: "slave_3",
+              name: "Bedroom",
+              operation_mode: "humidity_control",
+              preset_mode: "medium",
+            }),
+          ],
+        }),
+      ),
+    ).toBeNull();
+
+    // DOM: plain-only house hides Auto button and banner Sensor auto button.
+    const callService = vi.fn(async () => {});
+    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
+    card.setConfig({ show_header: true, cross_ventilation_path: "cross-ventilation" });
+    const { hass, push } = makeHouseHass(
+      {
+        ...plainOnly,
+        active_cross_ventilation: {
+          active: true,
+          supply_units: ["Hall"],
+          extract_units: ["Bath"],
+          supply_flow: 40,
+          extract_flow: 40,
+        },
+      },
+      callService,
+    );
+    card.hass = hass;
+    document.body.appendChild(card);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
+    });
+    expect(card.shadowRoot?.querySelector(".mv-preset-sensor")).toBeNull();
+    expect(card.shadowRoot?.querySelector('[data-action="return-sensor"]')).toBeNull();
+    expect(
+      card.shadowRoot
+        ?.querySelector('[data-action="return-balanced"]')
+        ?.classList.contains("mv-btn-tonal"),
+    ).toBe(true);
+
+    // Mixed house: Auto button shows partial state, clicking sends only to non-target Living,
+    // and cross-vent banner promotes Balanced (tonal) + offers Sensor auto (secondary).
+    push({
+      ...mixedHouse,
+      active_cross_ventilation: {
+        active: true,
+        supply_units: ["Living"],
+        extract_units: ["Bath"],
+        supply_flow: 60,
+        extract_flow: 60,
+      },
+    });
+    await card.updateComplete;
+    const autoBtn = card.shadowRoot?.querySelector(".mv-preset-sensor") as HTMLButtonElement;
+    expect(autoBtn).not.toBeNull();
+    expect(autoBtn.getAttribute("aria-pressed")).toBe("mixed");
+    expect(autoBtn.classList.contains("is-partial")).toBe(true);
+    autoBtn.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(1);
+    });
+    expect(callService).toHaveBeenCalledWith("select", "select_option", {
+      entity_id: "select.slave_2_operation_mode",
+      option: "automatic",
+    });
+
+    // Clicking banner Sensor auto on mixed house switches Living -> automatic AND restores Bath -> 35/35!
+    await vi.waitFor(() => {
+      expect(autoBtn.disabled).toBe(false);
+    });
+    callService.mockClear();
+    const bannerSensorBtn = card.shadowRoot?.querySelector(
+      '.mv-cross-banner [data-action="return-sensor"]',
+    ) as HTMLButtonElement;
+    expect(bannerSensorBtn.classList.contains("mv-btn-secondary")).toBe(true);
+    bannerSensorBtn.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(2);
+    });
+    expect(callService.mock.calls).toEqual([
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_2_operation_mode", option: "automatic" },
+      ],
+      [
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 35, extract_airflow: 35 },
+        { device_id: "dev_slave_4" },
+      ],
+    ]);
+
+    // When all sensor units are already in Auto while plain Bath is unbalanced, banner Sensor auto restores Bath.
+    await vi.waitFor(() => {
+      expect(bannerSensorBtn.disabled).toBe(false);
+    });
+    push({
+      ...mixedHouse,
+      active_cross_ventilation: {
+        active: true,
+        supply_units: ["Living"],
+        extract_units: ["Bath"],
+        supply_flow: 60,
+        extract_flow: 60,
+      },
+      units: [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          operation_mode: "automatic",
+          default_sensor_mode: "automatic",
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          profile: "ii_f",
+          operation_mode: "humidity_control",
+          default_sensor_mode: "humidity_control",
+        }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Bath",
+          profile: "s_plain",
+          supply_air_flow: 0,
+          extract_air_flow: 60,
+          operation_mode_entity_id: null,
+          default_sensor_mode: null,
+        }),
+      ],
+    });
+    await card.updateComplete;
+    // Both sensor-capable units are in sensor mode -> Auto button shows active & clicking it sends 0 writes!
+    expect(autoBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(autoBtn.classList.contains("is-active")).toBe(true);
+    callService.mockClear();
+    autoBtn.click();
+    await card.updateComplete;
+    expect(callService).not.toHaveBeenCalled();
+
+    // Banner Sensor auto still restores unbalanced plain Bath cleanly.
+    bannerSensorBtn.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(1);
+    });
+    expect(callService).toHaveBeenCalledWith(
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 35, extract_airflow: 35 },
+      { device_id: "dev_slave_4" },
+    );
+
+    // Pure sensor house promotes Sensor auto (mv-btn-tonal) in cross-vent banner and switches -FC + -F sequentially.
+    await vi.waitFor(() => {
+      expect(bannerSensorBtn.disabled).toBe(false);
+    });
+    push(
+      makeHousePayload({
+        configured_unit_count: 2,
+        available_unit_count: 2,
+        active_cross_ventilation: {
+          active: true,
+          supply_units: ["Living"],
+          extract_units: ["Bedroom"],
+          supply_flow: 40,
+          extract_flow: 40,
+        },
+        units: [
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            profile: "ii_fc",
+            operation_mode: "unbalanced",
+            default_sensor_mode: "automatic",
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            profile: "ii_f",
+            operation_mode: "unbalanced",
+            default_sensor_mode: "humidity_control",
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    const promotedSensorBtn = card.shadowRoot?.querySelector(
+      '.mv-cross-banner [data-action="return-sensor"]',
+    ) as HTMLButtonElement;
+    expect(promotedSensorBtn.classList.contains("mv-btn-tonal")).toBe(true);
+    callService.mockClear();
+    promotedSensorBtn.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(2);
+    });
+    expect(callService.mock.calls).toEqual([
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_2_operation_mode", option: "automatic" },
+      ],
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_3_operation_mode", option: "humidity_control" },
+      ],
+    ]);
+
+    // Sequential failure mid-batch on Auto button reports already-updated unit.
+    await vi.waitFor(() => {
+      expect(autoBtn.disabled).toBe(false);
+    });
+    callService.mockReset();
+    callService.mockResolvedValueOnce(undefined);
+    callService.mockRejectedValueOnce(new Error("bus timeout"));
+    autoBtn.click();
+    await vi.waitFor(() => {
+      const errText = card.shadowRoot?.querySelector(".mv-error-box")?.textContent ?? "";
+      expect(errText).toContain("Bedroom failed (bus timeout). Already updated: Living.");
+    });
+
+    // Sequential failure on plain unit during banner Sensor auto also reports already-updated sensor unit.
+    push({
+      ...mixedHouse,
+      active_cross_ventilation: {
+        active: true,
+        supply_units: ["Living"],
+        extract_units: ["Bath"],
+        supply_flow: 60,
+        extract_flow: 60,
+      },
+    });
+    await card.updateComplete;
+    callService.mockReset();
+    callService.mockResolvedValueOnce(undefined);
+    callService.mockRejectedValueOnce(new Error("bath timeout"));
+    (
+      card.shadowRoot?.querySelector(
+        '.mv-cross-banner [data-action="return-sensor"]',
+      ) as HTMLButtonElement | null
+    )?.click();
+    await vi.waitFor(() => {
+      const errText = card.shadowRoot?.querySelector(".mv-error-box")?.textContent ?? "";
+      expect(errText).toContain("Bath failed (bath timeout). Already updated: Living.");
+    });
     card.remove();
   });
 

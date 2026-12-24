@@ -62,6 +62,8 @@ class HouseUnitSummaryPayload(TypedDict):
     airflow_balance: int | None
     level_source: LevelSourceKind | None
     operation_mode: str | None
+    operation_mode_entity_id: str | None
+    default_sensor_mode: str | None
     preset_mode: str | None
     preset_mode_entity_id: str | None
     intensive_active: bool | None
@@ -182,6 +184,9 @@ class CrossVentilationUnitPayload(TypedDict):
     supply_air_flow: int | None
     extract_air_flow: int | None
     level_source: LevelSourceKind | None
+    operation_mode: str | None
+    operation_mode_entity_id: str | None
+    default_sensor_mode: str | None
     write_status: WriteStatusKind | None
     write_status_detail: str | None
     extract_air_temperature: float | None
