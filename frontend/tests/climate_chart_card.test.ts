@@ -64,14 +64,9 @@ function sampleMeta(overrides: Partial<ClimateHistoryMetaPayload> = {}): Climate
     scope: "room",
     unit_key: "slave_2",
     name: "Living room",
-    profile: "ii_fc",
     profile_label: "M-WRG-II (-FC)",
     available: true,
     operation_mode: "automatic",
-    supports_humidity: true,
-    supports_co2: true,
-    supports_voc: false,
-    supports_hrv: true,
     humidity_starting_point: 60,
     co2_starting_point: 800,
     entities: {
@@ -104,23 +99,11 @@ function sampleMeta(overrides: Partial<ClimateHistoryMetaPayload> = {}): Climate
       {
         key: "slave_2",
         name: "Living room",
-        profile: "ii_fc",
-        profile_label: "M-WRG-II (-FC)",
-        supports_humidity: true,
-        supports_co2: true,
-        supports_voc: false,
-        supports_hrv: true,
         available: true,
       },
       {
         key: "slave_3",
         name: "Bath",
-        profile: "s_plain",
-        profile_label: "M-WRG-S",
-        supports_humidity: false,
-        supports_co2: false,
-        supports_voc: false,
-        supports_hrv: false,
         available: true,
       },
     ],
@@ -580,11 +563,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
             scope: "house",
             unit_key: null,
             name: "Whole-house ventilation",
-            profile: "",
             profile_label: "",
-            supports_humidity: false,
-            supports_co2: false,
-            supports_hrv: false,
             humidity_starting_point: null,
             co2_starting_point: null,
             entities: {
@@ -1068,11 +1047,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
           return sampleMeta({
             unit_key: "slave_3",
             name: "Bath",
-            profile: "s_plain",
             profile_label: "M-WRG-S",
-            supports_humidity: false,
-            supports_co2: false,
-            supports_hrv: false,
             entities: {
               supply_air_flow: "sensor.bath_supply_flow",
               extract_air_flow: "sensor.bath_extract_flow",
@@ -1135,7 +1110,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         metaCalls.push(msg);
         return sampleMeta({
           unit_key: "2",
-          supports_co2: false,
           entities: {
             supply_air_flow: "sensor.u2_supply",
             extract_air_flow: "sensor.u2_extract",
@@ -1636,9 +1610,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
             unit_key: null,
             name: "Whole-house ventilation",
             available: false,
-            supports_humidity: false,
-            supports_co2: false,
-            supports_hrv: false,
             entities: {
               supply_air_flow: "sensor.gw_supply",
               extract_air_flow: "sensor.gw_extract",
@@ -1650,11 +1621,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
           return sampleMeta({
             unit_key: "slave_3",
             name: "Bath",
-            profile: "s_plain",
             profile_label: "M-WRG-S",
-            supports_humidity: false,
-            supports_co2: false,
-            supports_hrv: false,
             entities: {
               exhaust_temperature: "sensor.bath_exhaust_temp",
             },
@@ -1731,8 +1698,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const wsCalls: Array<Record<string, unknown>> = [];
     const vocMeta = sampleMeta({
-      profile: "ii_fc_voc",
-      supports_voc: true,
       operation_mode: "manual",
       entities: {
         ...sampleMeta().entities,
@@ -1893,12 +1858,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       scope: "house",
       unit_key: null,
       name: "Whole-house ventilation",
-      profile: "",
       profile_label: "",
-      supports_humidity: true,
-      supports_co2: true,
-      supports_voc: true,
-      supports_hrv: true,
       humidity_starting_point: null,
       co2_starting_point: null,
       entities: {
@@ -1917,7 +1877,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         {
           key: "slave_2",
           name: "Living room",
-          profile: "ii_fc",
           available: true,
           entities: {
             extract_air_temperature: "sensor.living_temp",
@@ -1937,7 +1896,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         {
           key: "slave_3",
           name: "Bedroom",
-          profile: "ii_f",
           available: true,
           entities: {
             extract_air_temperature: "sensor.bed_temp",
@@ -1955,7 +1913,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         {
           key: "slave_4",
           name: "Office",
-          profile: "ii_fc_voc",
           available: true,
           entities: {
             extract_air_temperature: "sensor.office_temp",
@@ -2220,7 +2177,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     const thirteenUnits = Array.from({ length: 13 }, (_, idx) => ({
       key: `slave_${idx + 2}`,
       name: `Room ${idx + 1}`,
-      profile: "ii_fc",
       available: true,
       entities: { extract_air_temperature: `sensor.r${idx + 1}_temp` },
       live: { extract_air_temperature: 20 + idx * 0.2 },
@@ -2425,7 +2381,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         {
           key: "slave_2",
           name: "Living",
-          profile: "ii_fc",
           available: true,
           entities: { heat_recovery_efficiency: "sensor.living_hrv" },
           live: { heat_recovery_efficiency: 87.1 },
@@ -2433,7 +2388,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         {
           key: "slave_3",
           name: "Bedroom",
-          profile: "ii_fc",
           available: true,
           entities: { heat_recovery_efficiency: "sensor.bed_hrv" },
           live: { heat_recovery_efficiency: 87.4 },
@@ -2465,7 +2419,6 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       compare_units: Array.from({ length: 8 }, (_, idx) => ({
         key: `slave_${idx + 2}`,
         name: `Room ${idx + 1}`,
-        profile: "ii_fc" as const,
         available: true,
         entities: { extract_air_temperature: `sensor.r${idx + 1}_t` },
         live: { extract_air_temperature: 20 + idx * 0.5 },

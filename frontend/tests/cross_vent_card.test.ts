@@ -48,16 +48,13 @@ import type { HomeAssistant } from "../src/types.ts";
 defineElementOnce("mv-test-cross-vent-card", MeltemCrossVentilationCard);
 
 function makeUnit(
-  overrides: Partial<CrossVentilationUnitPayload> & { key: string; name: string },
+  overrides: Partial<CrossVentilationUnitPayload> & { key: string; name: string; profile?: string },
 ): CrossVentilationUnitPayload {
-  const profile = overrides.profile ?? "ii_fc";
+  const { profile = "ii_fc", ...unitOverrides } = overrides;
   const isPlain = profile.endsWith("_plain");
   const isCo2 = profile.includes("_fc");
   return {
-    profile,
-    profile_label: "M-WRG-II (-FC)",
-    slave: 2,
-    device_id: `dev_${overrides.key}`,
+    device_id: `dev_${unitOverrides.key}`,
     max_airflow: 100,
     available: true,
     frost_protection_active: false,
@@ -65,7 +62,7 @@ function makeUnit(
     extract_air_flow: 35,
     level_source: "measured",
     operation_mode: "manual",
-    operation_mode_entity_id: isPlain ? null : `select.${overrides.key}_operation_mode`,
+    operation_mode_entity_id: isPlain ? null : `select.${unitOverrides.key}_operation_mode`,
     default_sensor_mode: isPlain ? null : isCo2 ? "automatic" : "humidity_control",
     write_status: null,
     write_status_detail: null,
@@ -73,13 +70,12 @@ function makeUnit(
     humidity_extract_air: 52,
     co2_extract_air: 780,
     entities: {
-      supply_level: `number.${overrides.key}_supply`,
-      extract_level: `number.${overrides.key}_extract`,
-      frost_protection_active: `binary_sensor.${overrides.key}_frost`,
-      connectivity: `binary_sensor.${overrides.key}_conn`,
+      supply_level: `number.${unitOverrides.key}_supply`,
+      extract_level: `number.${unitOverrides.key}_extract`,
+      frost_protection_active: `binary_sensor.${unitOverrides.key}_frost`,
+      connectivity: `binary_sensor.${unitOverrides.key}_conn`,
     },
-    navigation_path: `room-${overrides.key}`,
-    ...overrides,
+    ...unitOverrides,
   };
 }
 
@@ -104,14 +100,13 @@ function makePayload(overrides: Partial<CrossVentilationPayload> = {}): CrossVen
       gateway_connectivity: "binary_sensor.meltem_gateway_conn",
     },
     units: [
-      makeUnit({ key: "slave_2", name: "Living Room", max_airflow: 100, slave: 2 }),
-      makeUnit({ key: "slave_3", name: "Bedroom", max_airflow: 97, profile: "s_f", slave: 3 }),
+      makeUnit({ key: "slave_2", name: "Living Room", max_airflow: 100 }),
+      makeUnit({ key: "slave_3", name: "Bedroom", max_airflow: 97, profile: "s_f" }),
       makeUnit({
         key: "slave_4",
         name: "Bath",
         max_airflow: 97,
         profile: "s_plain",
-        slave: 4,
         extract_air_temperature: null,
         humidity_extract_air: null,
         co2_extract_air: null,

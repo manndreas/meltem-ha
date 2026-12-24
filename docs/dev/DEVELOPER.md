@@ -1113,8 +1113,9 @@ The integration ships a self-contained **Thin-JS / Fat-Python** Lovelace
 frontend (`custom_components/meltem_ventilation/frontend/` + `frontend/`),
 requiring no external HACS frontend resources:
 
-- **Strict Modbus-bus protection:** Every WebSocket payload builder in
-  `frontend/widgets.py` and every dashboard/export builder in
+- **Strict Modbus-bus protection:** Every WebSocket payload builder under
+  `frontend/widgets.py` (`widgets_overview.py`, `widgets_climate.py`,
+  `widgets_maintenance.py`) and every dashboard/export builder in
   `frontend/dashboard.py` reads strictly from in-memory coordinator state
   (`safe_data`, `rooms`, `write_confirmations`, `transport_diagnostics()`,
   `cumulative_diagnostics`) and Home Assistant registries. Builders never issue

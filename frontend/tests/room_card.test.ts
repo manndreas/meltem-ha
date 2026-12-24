@@ -48,9 +48,7 @@ function makeRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): RoomOver
     entry_id: "entry_1",
     unit_key: "slave_2",
     device_id: "dev_living",
-    slave: 2,
     name: "Living Room",
-    profile: "ii_fc",
     profile_label: "M-WRG-II (-FC)",
     max_airflow: 100,
     navigation_path: "room-slave-2",
@@ -65,7 +63,6 @@ function makeRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): RoomOver
     preset_mode: "medium",
     intensive_active: false,
     frost_protection_active: false,
-    data_health_stale: false,
     write_status: null,
     write_status_detail: null,
     write_status_at: null,
@@ -1086,7 +1083,6 @@ describe("<meltem-room-card> component interactions", () => {
     const callService = vi.fn(async () => {});
     const sub = makeSubHass(
       makeRoomPayload({
-        profile: "s_f",
         sensor_control_options: ["humidity_control"],
         operation_mode: "humidity_control",
         level_source: "measured",

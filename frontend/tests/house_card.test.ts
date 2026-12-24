@@ -38,16 +38,11 @@ function makeHouseUnit(
   overrides: Partial<HouseUnitSummaryPayload> & { key: string; name: string },
 ): HouseUnitSummaryPayload {
   return {
-    profile: "ii_fc",
-    profile_label: "M-WRG-II (-FC)",
-    slave: 2,
     device_id: `dev_${overrides.key}`,
     max_airflow: 100,
     available: true,
     supply_air_flow: 35,
     extract_air_flow: 35,
-    airflow_balance: 0,
-    level_source: "measured",
     operation_mode: "manual",
     operation_mode_entity_id: `select.${overrides.key}_operation_mode`,
     default_sensor_mode: "automatic",
@@ -55,8 +50,6 @@ function makeHouseUnit(
     preset_mode_entity_id: `select.${overrides.key}_preset_mode`,
     intensive_active: false,
     intensive_entity_id: `switch.${overrides.key}_intensive`,
-    frost_protection_active: false,
-    error_status: false,
     filter_change_due: false,
     days_until_filter_change: 90,
     write_status: null,
@@ -109,9 +102,9 @@ function makeHousePayload(overrides: Partial<HouseOverviewPayload> = {}): HouseO
     },
     alerts: [],
     units: [
-      makeHouseUnit({ key: "slave_2", name: "Living", slave: 2 }),
-      makeHouseUnit({ key: "slave_3", name: "Bedroom", slave: 3 }),
-      makeHouseUnit({ key: "slave_4", name: "Bath", slave: 4 }),
+      makeHouseUnit({ key: "slave_2", name: "Living" }),
+      makeHouseUnit({ key: "slave_3", name: "Bedroom" }),
+      makeHouseUnit({ key: "slave_4", name: "Bath" }),
     ],
     ...overrides,
   };
@@ -542,9 +535,9 @@ describe("house-logic pure helpers", () => {
           total_supply_air_flow: 95,
           total_extract_air_flow: 100,
           units: [
-            makeHouseUnit({ key: "slave_2", name: "Living", slave: 2, max_airflow: 100 }),
-            makeHouseUnit({ key: "slave_3", name: "Bedroom", slave: 3, max_airflow: 100 }),
-            makeHouseUnit({ key: "slave_4", name: "Bath", slave: 4, max_airflow: 97 }),
+            makeHouseUnit({ key: "slave_2", name: "Living", max_airflow: 100 }),
+            makeHouseUnit({ key: "slave_3", name: "Bedroom", max_airflow: 100 }),
+            makeHouseUnit({ key: "slave_4", name: "Bath", max_airflow: 97 }),
           ],
         }),
       ),
@@ -839,9 +832,9 @@ describe("<meltem-house-control-card> component interactions", () => {
     push(
       makeHousePayload({
         units: [
-          makeHouseUnit({ key: "slave_2", name: "Living", slave: 2, intensive_active: true }),
-          makeHouseUnit({ key: "slave_3", name: "Bedroom", slave: 3, intensive_active: true }),
-          makeHouseUnit({ key: "slave_4", name: "Bath", slave: 4, intensive_active: true }),
+          makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
+          makeHouseUnit({ key: "slave_3", name: "Bedroom", intensive_active: true }),
+          makeHouseUnit({ key: "slave_4", name: "Bath", intensive_active: true }),
         ],
       }),
     );
@@ -1353,14 +1346,12 @@ describe("<meltem-house-control-card> component interactions", () => {
         makeHouseUnit({
           key: "slave_2",
           name: "Hall",
-          profile: "ii_plain",
           operation_mode_entity_id: null,
           default_sensor_mode: null,
         }),
         makeHouseUnit({
           key: "slave_3",
           name: "Bath",
-          profile: "s_plain",
           operation_mode_entity_id: null,
           default_sensor_mode: null,
         }),
@@ -1384,21 +1375,18 @@ describe("<meltem-house-control-card> component interactions", () => {
         makeHouseUnit({
           key: "slave_2",
           name: "Living",
-          profile: "ii_fc",
           operation_mode: "manual",
           default_sensor_mode: "automatic",
         }),
         makeHouseUnit({
           key: "slave_3",
           name: "Bedroom",
-          profile: "ii_f",
           operation_mode: "humidity_control",
           default_sensor_mode: "humidity_control",
         }),
         makeHouseUnit({
           key: "slave_4",
           name: "Bath",
-          profile: "s_plain",
           max_airflow: 97,
           operation_mode: "unbalanced",
           supply_air_flow: 0,
@@ -1602,14 +1590,12 @@ describe("<meltem-house-control-card> component interactions", () => {
         makeHouseUnit({
           key: "slave_3",
           name: "Bedroom",
-          profile: "ii_f",
           operation_mode: "humidity_control",
           default_sensor_mode: "humidity_control",
         }),
         makeHouseUnit({
           key: "slave_4",
           name: "Bath",
-          profile: "s_plain",
           supply_air_flow: 0,
           extract_air_flow: 60,
           operation_mode_entity_id: null,
@@ -1657,14 +1643,12 @@ describe("<meltem-house-control-card> component interactions", () => {
           makeHouseUnit({
             key: "slave_2",
             name: "Living",
-            profile: "ii_fc",
             operation_mode: "unbalanced",
             default_sensor_mode: "automatic",
           }),
           makeHouseUnit({
             key: "slave_3",
             name: "Bedroom",
-            profile: "ii_f",
             operation_mode: "unbalanced",
             default_sensor_mode: "humidity_control",
           }),
@@ -1881,30 +1865,24 @@ describe("<meltem-house-control-card> component interactions", () => {
         makeHouseUnit({
           key: "slave_2",
           name: "Living",
-          profile: "ii_fc",
           operation_mode: "co2_control",
           default_sensor_mode: "automatic",
         }),
         makeHouseUnit({
           key: "slave_3",
           name: "Bedroom",
-          profile: "ii_fc",
           operation_mode: "humidity_control",
           default_sensor_mode: "automatic",
         }),
         makeHouseUnit({
           key: "slave_4",
           name: "Office",
-          profile: "ii_fc_voc",
-          profile_label: "M-WRG-II (O/VOC-AUL)",
           operation_mode: "manual",
           default_sensor_mode: "humidity_control",
         }),
         makeHouseUnit({
           key: "slave_5",
           name: "Kitchen",
-          profile: "ii_fc_voc",
-          profile_label: "M-WRG-II (O/VOC-AUL)",
           operation_mode: "humidity_control",
           default_sensor_mode: "humidity_control",
         }),
@@ -1937,14 +1915,12 @@ describe("<meltem-house-control-card> component interactions", () => {
         makeHouseUnit({
           key: "slave_2",
           name: "Wohnzimmer",
-          profile: "ii_fc",
           operation_mode: "co2_control",
           default_sensor_mode: "automatic",
         }),
         makeHouseUnit({
           key: "slave_3",
           name: "Büro",
-          profile: "ii_fc_voc",
           operation_mode: "humidity_control",
           default_sensor_mode: "humidity_control",
         }),

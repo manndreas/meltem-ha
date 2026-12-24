@@ -28,10 +28,8 @@ function sampleSettings(overrides: Partial<UnitSettingsPayload> = {}): UnitSetti
     server_now_utc: "2026-12-22T20:00:00Z",
     entry_id: "e1",
     unit_key: "slave_2",
-    device_id: "dev_living",
     device_url: "/config/devices/device/dev_living",
     name: "Living room",
-    profile: "ii_fc",
     profile_label: "M-WRG-II (-FC)",
     max_airflow: 100,
     available: true,
@@ -483,7 +481,6 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
 
     // 2) Plain unit with 1 enabled external-input entity auto-expands external input & shows partial hint
     const plainWithExt = sampleSettings({
-      profile: "s_plain",
       profile_label: "M-WRG-S",
       supports_humidity_control: false,
       supports_co2_control: false,
@@ -1331,8 +1328,8 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         language: "en",
         callWS: vi.fn(async (msg: Record<string, unknown>) =>
           msg.unit === "dev_bedroom"
-            ? sampleSettings({ unit_key: "slave_3", name: "Bedroom", device_id: "dev_bedroom" })
-            : sampleSettings({ unit_key: "slave_2", name: "Living", device_id: "dev_living" }),
+            ? sampleSettings({ unit_key: "slave_3", name: "Bedroom" })
+            : sampleSettings({ unit_key: "slave_2", name: "Living" }),
         ) as unknown as HomeAssistant["callWS"],
       };
       document.body.appendChild(switchEl);

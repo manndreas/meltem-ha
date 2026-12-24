@@ -24,7 +24,6 @@ function makeFilter(
   overrides: Partial<FilterMaintenanceItemPayload> = {},
 ): FilterMaintenanceItemPayload {
   return {
-    unit_key: "slave_2",
     name: "Living Room",
     profile_label: "M-WRG-II (-FC)",
     available: true,
@@ -49,7 +48,6 @@ function makePayload(overrides: Partial<FilterMaintenancePayload> = {}): FilterM
     entry_id: "e1",
     filters: [
       makeFilter({
-        unit_key: "slave_3",
         name: "Bathroom",
         filter_change_due: true,
         days_until_filter_change: 0,
@@ -60,7 +58,6 @@ function makePayload(overrides: Partial<FilterMaintenancePayload> = {}): FilterM
         navigation_path: "room-slave-3",
       }),
       makeFilter({
-        unit_key: "slave_2",
         name: "Living Room",
         filter_change_due: false,
         days_until_filter_change: 142,
@@ -323,7 +320,6 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
         makePayload({
           filters: [
             makeFilter({
-              unit_key: "slave_2",
               name: "Living Room",
               available: false,
               filter_change_due: null,
@@ -336,7 +332,6 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
               fan_motor_hours_entity_id: null,
             }),
             makeFilter({
-              unit_key: "slave_3",
               name: "Bedroom",
               available: true,
               filter_change_due: null,
@@ -405,7 +400,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       makePayload({
         filters: [
           makeFilter({ days_until_filter_change: 120 }),
-          makeFilter({ unit_key: "slave_3", name: "Bath", days_until_filter_change: null }),
+          makeFilter({ name: "Bath", days_until_filter_change: null }),
         ],
       }),
     );
@@ -516,13 +511,11 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
         makePayload({
           filters: [
             makeFilter({
-              unit_key: "slave_2",
               name: "Bath",
               navigation_path: "/custom/bath",
               days_until_filter_change: 30,
             }),
             makeFilter({
-              unit_key: "slave_3",
               name: "Office",
               navigation_path: "room-slave-3",
               days_entity_id: null,

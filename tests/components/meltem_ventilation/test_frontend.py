@@ -79,6 +79,7 @@ from custom_components.meltem_ventilation.frontend.subscriptions import (
     subscribe_widget_payload,
 )
 from custom_components.meltem_ventilation.frontend.widgets import (
+    EntryEntityIndex,
     opt_str,
     resolve_room,
     resolve_unit_entity_ids,
@@ -1384,7 +1385,6 @@ class TestSubscriptionsAndWebSockets:
         voc_meta = build_climate_history_meta_response(
             hass, scope="room", unit="slave_5", language="en"
         )
-        assert voc_meta["supports_voc"] is True
         assert voc_meta["operation_mode"] == "co2_control"
         assert voc_meta["live"]["voc_supply_air"] == 420.0
         # Disabled-by-default voc_extract_air stays strictly opt-in until registered/enabled.
@@ -1566,10 +1566,10 @@ class TestSubscriptionsAndWebSockets:
         filters_default = build_filter_maintenance_response(hass, language="en")
         assert filters_default["found"] is True
         assert "gateway" not in filters_default
-        assert [f["unit_key"] for f in filters_default["filters"]] == [
-            "slave_3",
-            "slave_2",
-            "slave_4",
+        assert [f["name"] for f in filters_default["filters"]] == [
+            "Bath",
+            "Living",
+            "Hall",
         ]
         assert filters_default["filters"][1]["operating_hours"] is None
         assert filters_default["filters"][1]["fan_motor_hours"] is None
@@ -1604,14 +1604,12 @@ class TestSubscriptionsAndWebSockets:
         assert port_path not in bath_unit["recent_writes"][0]["last_error"]
 
         # Without logbook entities registered, maintenance view keeps balanced 2-column split.
-        with (
-            patch(
-                "custom_components.meltem_ventilation.frontend.dashboard.resolve_gateway_entity_ids",
-                return_value={},
-            ),
-            patch(
-                "custom_components.meltem_ventilation.frontend.dashboard.resolve_unit_entity_ids",
-                return_value={},
+        with patch(
+            "custom_components.meltem_ventilation.frontend.dashboard.resolve_entry_entity_index",
+            return_value=EntryEntityIndex(
+                gateway={},
+                units={room.key: {} for room in coord.rooms},
+                unit_device_ids={room.key: None for room in coord.rooms},
             ),
         ):
             no_logbook_view = build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="en")
@@ -1678,7 +1676,7 @@ class TestSubscriptionsAndWebSockets:
             )
 
         filters_opt = build_filter_maintenance_response(hass, language="de")
-        living_filter = next(f for f in filters_opt["filters"] if f["unit_key"] == "slave_2")
+        living_filter = next(f for f in filters_opt["filters"] if f["name"] == "Living")
         assert living_filter["operating_hours"] == 1200
         assert living_filter["fan_motor_hours"] == 1100
 
@@ -2222,13 +2220,13 @@ class TestSubscriptionsAndWebSockets:
         assert house_off["total_supply_air_flow"] == 30
         assert house_off["total_extract_air_flow"] == 30
         living_house = next(u for u in house_off["units"] if u["key"] == "slave_2")
-        assert living_house["level_source"] == "pending"
         assert living_house["operation_mode"] == "off"
         assert living_house["preset_mode"] is None
         assert living_house["intensive_active"] is False
         assert living_house["write_status"] == "pending"
 
         room_off = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_off["level_source"] == "pending"
         assert room_off["operation_mode"] == "off"
         assert room_off["preset_mode"] is None
         assert room_off["intensive_active"] is False
@@ -2669,10 +2667,13 @@ class TestSubscriptionsAndWebSockets:
             "slave_4",
             "slave_5",
         ]
-        assert house_meta["supports_humidity"] is True
-        assert house_meta["supports_co2"] is True
-        assert house_meta["supports_voc"] is True
-        assert house_meta["supports_hrv"] is True
+        compare_keys = {key for u in house_meta["compare_units"] for key in u["entities"]}
+        assert {
+            "humidity_extract_air",
+            "co2_extract_air",
+            "voc_supply_air",
+            "heat_recovery_efficiency",
+        } <= compare_keys
         assert "heat_recovery_power" not in house_meta["entities"]
         assert "heat_loss_power" not in house_meta["entities"]
 
@@ -3168,9 +3169,7 @@ class TestSubscriptionsAndWebSockets:
         assert health_disabled["cumulative"]["reset_button_entity_id"] is None
 
         filters_disabled = build_filter_maintenance_response(hass)
-        living_filter_dis = next(
-            f for f in filters_disabled["filters"] if f["unit_key"] == "slave_2"
-        )
+        living_filter_dis = next(f for f in filters_disabled["filters"] if f["name"] == "Living")
         assert living_filter_dis["operating_hours"] is None
         assert living_filter_dis["fan_motor_hours"] is None
 
@@ -3181,9 +3180,13 @@ class TestSubscriptionsAndWebSockets:
         settings_disabled = build_unit_settings_response(hass, unit="slave_2")
         assert settings_disabled["external_input_enabled"] is False
 
-        # Minor #9: house climate meta must NOT claim supports_humidity when only extract_air_temperature is enabled.
+        # Minor #9: disabled absolute_humidity_extract_air stays absent from house compare entities.
         house_meta_temp_only = build_climate_history_meta_response(hass, scope="house")
-        assert house_meta_temp_only["supports_humidity"] is False
+        assert all(
+            "humidity_extract_air" not in u["entities"]
+            and "absolute_humidity_extract_air" not in u["entities"]
+            for u in house_meta_temp_only["compare_units"]
+        )
 
         # Re-enable every opt-in entity and verify live visibility.
         for reg_entry in (*opt_gw_entries.values(), *opt_unit_entries.values()):
@@ -3210,7 +3213,7 @@ class TestSubscriptionsAndWebSockets:
         assert health_enabled["cumulative"]["reset_button_entity_id"] is not None
 
         filters_enabled = build_filter_maintenance_response(hass)
-        living_filter_en = next(f for f in filters_enabled["filters"] if f["unit_key"] == "slave_2")
+        living_filter_en = next(f for f in filters_enabled["filters"] if f["name"] == "Living")
         assert living_filter_en["operating_hours"] == 1234
         assert living_filter_en["fan_motor_hours"] == 456
 
@@ -3220,9 +3223,12 @@ class TestSubscriptionsAndWebSockets:
         settings_enabled = build_unit_settings_response(hass, unit="slave_2")
         assert settings_enabled["external_input_enabled"] is True
 
-        # Minor #9: enabling absolute_humidity_extract_air sets supports_humidity=True in house meta.
+        # Minor #9: enabling absolute_humidity_extract_air surfaces it in house compare entities.
         house_meta_abs = build_climate_history_meta_response(hass, scope="house")
-        assert house_meta_abs["supports_humidity"] is True
+        assert any(
+            "absolute_humidity_extract_air" in u["entities"]
+            for u in house_meta_abs["compare_units"]
+        )
 
     async def test_fix_a_strategies_boundaries_ws_schemas_and_edge_cases(
         self, hass: HomeAssistant

@@ -24,8 +24,6 @@ function sampleUnit(overrides: Partial<ClimateMatrixUnitPayload> = {}): ClimateM
   return {
     key: "slave_2",
     name: "Living room",
-    profile: "ii_fc",
-    profile_label: "M-WRG-II (-FC)",
     available: true,
     operation_mode: "automatic",
     intensive_active: false,
@@ -71,8 +69,6 @@ function sampleMatrix(overrides: Partial<ClimateMatrixPayload> = {}): ClimateMat
       sampleUnit({
         key: "slave_3",
         name: "Office",
-        profile: "ii_fc_voc",
-        profile_label: "M-WRG-II (O/VOC-AUL)",
         operation_mode: "co2_control",
         intensive_active: true,
         supply_air_flow: 60,
@@ -99,8 +95,6 @@ function sampleMatrix(overrides: Partial<ClimateMatrixPayload> = {}): ClimateMat
       sampleUnit({
         key: "slave_4",
         name: "Bath",
-        profile: "s_plain",
-        profile_label: "M-WRG-S",
         operation_mode: "manual",
         supply_air_flow: 30,
         extract_air_flow: 30,
