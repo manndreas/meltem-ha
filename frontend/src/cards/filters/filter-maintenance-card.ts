@@ -17,6 +17,7 @@ import type {
 } from "../../generated/ws_types.ts";
 import { formatInteger } from "../../shared/format.ts";
 import {
+  MV_BORDERED_LIST_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_STATUS_TONE_STYLES,
@@ -24,17 +25,21 @@ import {
 } from "../../styles/tokens.ts";
 import type { HomeAssistant } from "../../types.ts";
 import {
-  renderCardSkeleton,
-  renderEmptyState,
-  renderErrorBox,
+  chipToneClass,
+  renderCardChromeState,
+  renderCardHeader,
+  renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
+  buildEntityWatchKey,
+  type ChipTone,
+  canNavigateRoom,
   dispatchMoreInfo,
-  navigateToLovelacePath,
+  handleSpaLinkClick,
   resolveCardLang,
-  resolveNavigationPath,
+  resolveRoomHref,
   tCard,
 } from "../shared.ts";
 import {
@@ -59,29 +64,19 @@ const _META = cardMeta("meltem-filter-maintenance-card");
 const _WS_TYPE = "meltem_ventilation/filter_maintenance";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_filter_maintenance";
 
-function _chipToneClass(
-  tone: FilterUrgencyKind | "ok" | "warn" | "error" | "info" | "muted",
-): string {
-  switch (tone) {
-    case "ok":
-      return " is-ok";
-    case "warn":
-    case "soon":
-      return " is-warn";
-    case "error":
-    case "due":
-      return " is-error";
-    case "info":
-      return " is-info";
-    default:
-      return "";
-  }
-}
+const _URGENCY_TONE: Readonly<Record<FilterUrgencyKind, ChipTone>> = {
+  ok: "ok",
+  soon: "warn",
+  due: "error",
+  unavailable: "neutral",
+  unknown: "neutral",
+};
 
 export class MeltemFilterMaintenanceCard extends LitElement {
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
+    MV_BORDERED_LIST_STYLES,
     MV_CHIP_STYLES,
     MV_STATUS_TONE_STYLES,
     FILTER_MAINTENANCE_CARD_STYLES,
@@ -143,29 +138,22 @@ export class MeltemFilterMaintenanceCard extends LitElement {
   }
 
   private _watchKey(): string {
-    const hass = this._widget.hass;
     const data = this._widget.data;
-    if (!hass?.states || !data) return "";
-    const parts: string[] = [];
+    if (!data) return "";
+    const ids: Array<string | null | undefined> = [];
     for (const flt of data.filters) {
-      for (const eid of [
+      ids.push(
         flt.filter_entity_id,
         flt.days_entity_id,
         flt.operating_hours_entity_id,
         flt.fan_motor_hours_entity_id,
-      ]) {
-        if (eid) parts.push(`${eid}=${hass.states[eid]?.state ?? ""}`);
-      }
+      );
     }
-    return parts.join("|");
-  }
-
-  private _locale(): string {
-    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
+    return buildEntityWatchKey(this._widget.hass?.states, ids);
   }
 
   private _lang(): string {
-    return this._locale();
+    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private _t(key: FilterMaintenanceCardI18nKey, vars?: Record<string, string | number>): string {
@@ -176,27 +164,10 @@ export class MeltemFilterMaintenanceCard extends LitElement {
     return tCard(COMMON_UI_I18N, this._lang(), key, vars);
   }
 
-  private _canNavigateRoom(path: string | null | undefined): path is string {
-    if (!path) return false;
-    return this._config.room_navigation_enabled === true || path.startsWith("/");
-  }
-
-  private _roomHref(path: string): string {
-    const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
-    return resolveNavigationPath(pathname, path);
-  }
-
-  private _navigateLink(ev: MouseEvent, path: string | null): void {
-    if (!path) return;
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
-    ev.preventDefault();
-    navigateToLovelacePath(path);
-  }
-
   private _renderHeader(summary: FilterSummaryCounts): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
     const missing = summary.unavailable + summary.unknown;
-    let badgeTone: "ok" | "warn" | "error" | "info" | "muted" = "muted";
+    let badgeTone: ChipTone = "neutral";
     let badgeIcon = "mdi:check-circle-outline";
     let badgeText: string;
 
@@ -209,7 +180,7 @@ export class MeltemFilterMaintenanceCard extends LitElement {
       badgeIcon = "mdi:alert-outline";
       badgeText = this._t("filters_soon_count", { count: summary.soon });
     } else if (summary.total > 0 && missing === summary.total) {
-      badgeTone = summary.unavailable === summary.total ? "muted" : "info";
+      badgeTone = summary.unavailable === summary.total ? "neutral" : "info";
       badgeIcon =
         summary.unavailable === summary.total ? "mdi:alert-circle-outline" : "mdi:clock-outline";
       badgeText =
@@ -217,7 +188,7 @@ export class MeltemFilterMaintenanceCard extends LitElement {
           ? this._common("unavailable")
           : this._common("waiting");
     } else if (missing > 0) {
-      badgeTone = "muted";
+      badgeTone = "neutral";
       badgeIcon = "mdi:clock-outline";
       badgeText = this._t("filters_partial_ok", { ok: summary.ok, total: summary.total });
     } else {
@@ -226,66 +197,78 @@ export class MeltemFilterMaintenanceCard extends LitElement {
       badgeText = this._t("filters_all_ok");
     }
 
-    return html`
-      <div class="mv-card-header">
-        <h2 class="mv-card-title fm-title">
-          <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
-          <span>${this._t("title")}</span>
-        </h2>
-        <span class="mv-chip${_chipToneClass(badgeTone)}">
-          <ha-icon icon=${badgeIcon} aria-hidden="true"></ha-icon>
-          <span>${badgeText}</span>
-        </span>
-      </div>
-    `;
+    return renderCardHeader({
+      icon: "mdi:air-filter",
+      title: this._t("title"),
+      titleClass: "fm-title",
+      heading: true,
+      trailing: renderEntityChip(this, {
+        icon: badgeIcon,
+        label: badgeText,
+        tone: badgeTone,
+      }),
+    });
+  }
+
+  private _renderMetaHour(text: string, entityId: string | null): TemplateResult {
+    if (entityId) {
+      return html`
+        <button
+          type="button"
+          class="fm-meta-link"
+          @click=${() => dispatchMoreInfo(this, entityId)}
+        >
+          ${text}
+        </button>
+      `;
+    }
+    return html`<span>${text}</span>`;
   }
 
   private _renderFilterRow(item: FilterMaintenanceItemPayload, nowMs: number): TemplateResult {
     const lang = this._lang();
-    const locale = this._locale();
     const urgency = filterUrgency(item);
     const pct = filterBarPercent(item);
     const estDate =
-      urgency !== "due"
-        ? formatEstimatedDueDate(item.days_until_filter_change, nowMs, locale)
-        : null;
+      urgency !== "due" ? formatEstimatedDueDate(item.days_until_filter_change, nowMs, lang) : null;
     const baseStatus =
       urgency === "due"
         ? this._t("filter_due")
         : urgency === "unavailable"
-          ? tCard(COMMON_UI_I18N, lang, "unavailable")
+          ? this._common("unavailable")
           : item.days_until_filter_change !== null
             ? this._t("filter_days_left", {
-                days: formatInteger(item.days_until_filter_change, locale),
+                days: formatInteger(item.days_until_filter_change, lang),
               })
             : this._common("unknown");
     const statusText = estDate
       ? `${baseStatus} · ${this._t("filter_due_date", { date: estDate })}`
       : baseStatus;
-    const statusChipClass = `mv-chip fm-filter-status${_chipToneClass(urgency)}`;
+    const statusChipClass = `mv-chip fm-filter-status${chipToneClass(_URGENCY_TONE[urgency])}`;
     const targetEntity = item.days_entity_id ?? item.filter_entity_id;
     const fallbackNameEntity =
       targetEntity ?? item.operating_hours_entity_id ?? item.fan_motor_hours_entity_id;
     const hasHours = item.operating_hours !== null || item.fan_motor_hours !== null;
-    const opEntity = item.operating_hours_entity_id;
-    const fanEntity = item.fan_motor_hours_entity_id;
-    const canNav = this._canNavigateRoom(item.navigation_path);
+    const canNav = canNavigateRoom(item.navigation_path, this._config.room_navigation_enabled);
+    const nameText = html`
+      <span class="fm-filter-name-text">
+        <span>${item.name}</span>
+        <span class="fm-profile-tag">${item.profile_label}</span>
+      </span>
+    `;
 
     return html`
-      <div class="fm-filter-row">
+      <div class="mv-bordered-row fm-filter-row">
         <div class="fm-filter-top">
           ${
             canNav
               ? html`
                   <a
                     class="fm-filter-name-btn"
-                    href=${this._roomHref(item.navigation_path)}
-                    @click=${(ev: MouseEvent) => this._navigateLink(ev, item.navigation_path)}
+                    href=${resolveRoomHref(item.navigation_path)}
+                    @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, item.navigation_path)}
                   >
-                    <span class="fm-filter-name-text">
-                      <span>${item.name}</span>
-                      <span class="fm-profile-tag">${item.profile_label}</span>
-                    </span>
+                    ${nameText}
                     <ha-icon
                       class="mv-drill-icon"
                       icon="mdi:chevron-right"
@@ -300,10 +283,7 @@ export class MeltemFilterMaintenanceCard extends LitElement {
                       class="fm-filter-name-btn"
                       @click=${() => dispatchMoreInfo(this, fallbackNameEntity)}
                     >
-                      <span class="fm-filter-name-text">
-                        <span>${item.name}</span>
-                        <span class="fm-profile-tag">${item.profile_label}</span>
-                      </span>
+                      ${nameText}
                       <ha-icon
                         class="mv-drill-icon"
                         icon="mdi:information-outline"
@@ -311,14 +291,7 @@ export class MeltemFilterMaintenanceCard extends LitElement {
                       ></ha-icon>
                     </button>
                   `
-                : html`
-                    <span class="fm-filter-name-static">
-                      <span class="fm-filter-name-text">
-                        <span>${item.name}</span>
-                        <span class="fm-profile-tag">${item.profile_label}</span>
-                      </span>
-                    </span>
-                  `
+                : html`<span class="fm-filter-name-static">${nameText}</span>`
           }
           ${
             targetEntity
@@ -352,48 +325,22 @@ export class MeltemFilterMaintenanceCard extends LitElement {
                 <div class="fm-filter-meta">
                   ${
                     item.operating_hours !== null
-                      ? opEntity
-                        ? html`
-                            <button
-                              type="button"
-                              class="fm-meta-link"
-                              @click=${() => dispatchMoreInfo(this, opEntity)}
-                            >
-                              ${this._t("filter_hours", {
-                                op: formatInteger(item.operating_hours, locale),
-                              })}
-                            </button>
-                          `
-                        : html`
-                            <span>
-                              ${this._t("filter_hours", {
-                                op: formatInteger(item.operating_hours, locale),
-                              })}
-                            </span>
-                          `
+                      ? this._renderMetaHour(
+                          this._t("filter_hours", {
+                            op: formatInteger(item.operating_hours, lang),
+                          }),
+                          item.operating_hours_entity_id,
+                        )
                       : nothing
                   }
                   ${
                     item.fan_motor_hours !== null
-                      ? fanEntity
-                        ? html`
-                            <button
-                              type="button"
-                              class="fm-meta-link"
-                              @click=${() => dispatchMoreInfo(this, fanEntity)}
-                            >
-                              ${this._t("filter_motor_hours", {
-                                fan: formatInteger(item.fan_motor_hours, locale),
-                              })}
-                            </button>
-                          `
-                        : html`
-                            <span>
-                              ${this._t("filter_motor_hours", {
-                                fan: formatInteger(item.fan_motor_hours, locale),
-                              })}
-                            </span>
-                          `
+                      ? this._renderMetaHour(
+                          this._t("filter_motor_hours", {
+                            fan: formatInteger(item.fan_motor_hours, lang),
+                          }),
+                          item.fan_motor_hours_entity_id,
+                        )
                       : nothing
                   }
                 </div>
@@ -407,30 +354,18 @@ export class MeltemFilterMaintenanceCard extends LitElement {
   protected override render(): TemplateResult {
     const lang = this._lang();
     const { data, loading, error } = this._widget;
-
-    if (loading && !data) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderCardSkeleton([24, 54, 54], tCard(COMMON_UI_I18N, lang, "loading"))}
-        </ha-card>
-      `;
-    }
-
-    if (error && !data) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderErrorBox(error, tCard(COMMON_UI_I18N, lang, "retry"), () => this._widget.retry())}
-        </ha-card>
-      `;
-    }
-
-    if (!data?.found || data.filters.length === 0) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderEmptyState(tCard(COMMON_UI_I18N, lang, "no_units"), "mdi:air-filter")}
-        </ha-card>
-      `;
-    }
+    const chrome = renderCardChromeState({
+      loading,
+      hasData: Boolean(data),
+      error,
+      lang,
+      skeletonHeights: [24, 54, 54],
+      onRetry: () => this._widget.retry(),
+      emptyMessage:
+        data && (!data.found || data.filters.length === 0) ? this._common("no_units") : null,
+      emptyIcon: "mdi:air-filter",
+    });
+    if (chrome || !data) return chrome!;
 
     const summary = summarizeFilters(data.filters);
     const tone = filterCardTone(summary);
@@ -443,14 +378,14 @@ export class MeltemFilterMaintenanceCard extends LitElement {
           error
             ? html`
                 <div class="fm-post-error">
-                  ${renderPostLoadErrorBanner(error, tCard(COMMON_UI_I18N, lang, "retry"), () =>
+                  ${renderPostLoadErrorBanner(error, this._common("retry"), () =>
                     this._widget.retry(),
                   )}
                 </div>
               `
             : nothing
         }
-        <div class="fm-list">
+        <div class="mv-bordered-list">
           ${data.filters.map((item) => this._renderFilterRow(item, nowMs))}
         </div>
       </ha-card>

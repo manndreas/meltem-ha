@@ -58,7 +58,7 @@ is shared by two or more cards, promote it into
 | `--mv-hover-bg` / `--mv-focus-ring` | `MV_TOKENS` | Unified hover tint & accessible `:focus-visible` outline |
 | `--mv-warn-accent` | `MV_TOKENS` | WCAG 2.1 AA amber warning icon/accent (`64%` `--warning-color` mixed with `--primary-text-color`) |
 | `--mv-primary-accent` / `--mv-primary-ink` | `MV_TOKENS` | WCAG 2.1 AA primary accent for icons (`68%`) and hover/link text (`60%`) mixed toward `--primary-text-color` |
-| `MV_CARD_CHROME_STYLES` | `tokens.ts` | Standard `<ha-card>` shell, optional header bar (`.mv-card-header`), utilities (`.mv-stack`, `.mv-drill-icon`, `.mv-live-region.is-empty`, `.mv-card-footer`), pulsing skeleton, empty states, and error-with-retry box (`.mv-sr-only` lives in `MV_TOKENS`) |
+| `MV_CARD_CHROME_STYLES` | `tokens.ts` | Standard `<ha-card>` shell, optional header bar (`.mv-card-header`), utilities (`.mv-stack`, `.mv-drill-icon`, `.mv-live-region.is-empty`), pulsing skeleton, empty states, and error-with-retry box (`.mv-sr-only` lives in `MV_TOKENS`) |
 | `MV_STATUS_TONE_STYLES` | `tokens.ts` | Shared `3px` start status accent strip (`ha-card::before`) and `.tone-*` accent variables (suppressed on `.tone-green` and `.is-chrome-state`) |
 | `MV_BUTTON_STYLES` | `tokens.ts` | HA-native buttons: `.mv-btn-primary` (single CTA), `.mv-btn-tonal`, `.mv-btn-secondary` (incl. `a.mv-btn-secondary`), `.mv-icon-btn` |
 | `MV_SEGMENTED_STYLES` | `tokens.ts` | Recessed segmented tab/filter track (`.mv-segmented` / `.mv-seg-btn`) for metric, range, and mode switchers |

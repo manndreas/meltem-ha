@@ -2054,7 +2054,7 @@ describe("Meltem custom cards in real Chromium", () => {
       document.body.appendChild(wrap);
 
       await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+        expect(card.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
       });
 
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
@@ -2129,7 +2129,7 @@ describe("Meltem custom cards in real Chromium", () => {
       wrap.appendChild(card);
       document.body.appendChild(wrap);
       await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+        expect(card.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
       });
       const haCard = card.shadowRoot?.querySelector("ha-card") as HTMLElement;
       expect(haCard.scrollWidth).toBeLessThanOrEqual(haCard.clientWidth + 1);

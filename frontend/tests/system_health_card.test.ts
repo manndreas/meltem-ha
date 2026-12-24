@@ -604,12 +604,12 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     expect(card.shadowRoot?.querySelectorAll(".sh-unit-details").length).toBe(1);
 
     // Expand cumulative disclosure when disabled -> calm opt-in hint + gateway link.
-    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-disclosure-btn")?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-disclosure-btn")?.click();
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".sh-disclosure-body .sh-hint")?.textContent).toContain(
+    expect(card.shadowRoot?.querySelector(".mv-disclosure-body .sh-hint")?.textContent).toContain(
       "standardmäßig deaktiviert",
     );
-    card.shadowRoot?.querySelector<HTMLAnchorElement>(".sh-disclosure-body a")?.click();
+    card.shadowRoot?.querySelector<HTMLAnchorElement>(".mv-disclosure-body a")?.click();
 
     window.removeEventListener("location-changed", onLoc);
     card.remove();
@@ -969,7 +969,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       expect(card.shadowRoot?.querySelector(".sh-reset-trigger")).not.toBeNull();
     });
     expect(wsCalls).toBe(1);
-    expect(card.shadowRoot?.querySelector(".sh-disclosure-body .sh-hint")?.textContent).toContain(
+    expect(card.shadowRoot?.querySelector(".mv-disclosure-body .sh-hint")?.textContent).toContain(
       "No cumulative counter sensors",
     );
 
@@ -1041,9 +1041,9 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     // Closing cumulative disclosure clears open confirm bar and honors user toggle.
     card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
     await card.updateComplete;
-    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-disclosure-btn")?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-disclosure-btn")?.click();
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".sh-disclosure-body")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-disclosure-body")).toBeNull();
 
     card.remove();
     Object.defineProperty(document, "hidden", { value: false, configurable: true });
@@ -1129,7 +1129,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     await vi.waitFor(() => {
       expect(nonAdminHidden.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
     });
-    expect(nonAdminHidden.shadowRoot?.querySelector(".sh-disclosure")).toBeNull();
+    expect(nonAdminHidden.shadowRoot?.querySelector(".mv-disclosure")).toBeNull();
     nonAdminHidden.remove();
 
     // Restored AP-4 regression: Non-admin with any_enabled=true sees read-only counters without reset button,
@@ -1233,7 +1233,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     );
 
     // Non-admin cumulative disclosure opens with counters & NO reset button, and setConfig preserves manual toggle.
-    nonAdminCounters.shadowRoot?.querySelector<HTMLButtonElement>(".sh-disclosure-btn")?.click();
+    nonAdminCounters.shadowRoot?.querySelector<HTMLButtonElement>(".mv-disclosure-btn")?.click();
     await nonAdminCounters.updateComplete;
     expect(nonAdminCounters.shadowRoot?.querySelector(".sh-cum-grid")).not.toBeNull();
     expect(nonAdminCounters.shadowRoot?.querySelector(".sh-reset-trigger")).toBeNull();
@@ -1241,10 +1241,10 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     // Display-only setConfig preserves expanded state; changing default_expand_diagnostics updates it.
     nonAdminCounters.setConfig({ show_header: false, default_expand_diagnostics: false });
     await nonAdminCounters.updateComplete;
-    expect(nonAdminCounters.shadowRoot?.querySelector(".sh-disclosure-body")).not.toBeNull();
+    expect(nonAdminCounters.shadowRoot?.querySelector(".mv-disclosure-body")).not.toBeNull();
     nonAdminCounters.setConfig({ show_header: false, default_expand_diagnostics: true });
     await nonAdminCounters.updateComplete;
-    expect(nonAdminCounters.shadowRoot?.querySelector(".sh-disclosure-body")).not.toBeNull();
+    expect(nonAdminCounters.shadowRoot?.querySelector(".mv-disclosure-body")).not.toBeNull();
     nonAdminCounters.remove();
 
     // Minor #7: _confirmReset clears when reset_button_entity_id disappears, German error fallback, and disconnect guard.

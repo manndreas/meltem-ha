@@ -9,25 +9,12 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     margin-bottom: 10px;
   }
 
-  .fm-list {
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--mv-divider);
-    border-radius: var(--mv-radius-m);
-    overflow: hidden;
-  }
-
   .fm-filter-row {
     display: flex;
     flex-direction: column;
     gap: 5px;
     padding: 10px 12px;
     background: transparent;
-    border-bottom: 1px solid var(--mv-divider);
-  }
-
-  .fm-filter-row:last-child {
-    border-bottom: none;
   }
 
   .fm-filter-top {

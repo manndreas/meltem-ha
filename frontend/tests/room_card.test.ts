@@ -695,7 +695,11 @@ describe("<meltem-room-card> component interactions", () => {
     expect(card.getGridOptions()).toMatchObject({ columns: "full" });
     document.body.appendChild(card);
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector("ha-card")?.getAttribute("aria-busy")).toBe("true");
+    expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state")).toBe(
+      true,
+    );
+    expect(card.shadowRoot?.querySelector("ha-card")?.hasAttribute("aria-busy")).toBe(false);
+    expect(card.shadowRoot?.querySelector(".mv-skeleton")?.getAttribute("aria-busy")).toBe("true");
 
     // WS error renders retry box
     const failHass: HomeAssistant = {

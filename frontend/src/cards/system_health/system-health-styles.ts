@@ -134,22 +134,6 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
-  .mv-kpi-tile.is-warn {
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 48%, transparent);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 10%, var(--mv-surface-subtle));
-  }
-
-  .mv-kpi-tile.is-error {
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 48%, transparent);
-    background: color-mix(in srgb, var(--error-color, #e53935) 10%, var(--mv-surface-subtle));
-  }
-
-  .sh-callout-live.is-empty {
-    height: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-
   .sh-callout-live.is-empty.is-start {
     margin-block-end: -10px;
   }
@@ -164,30 +148,10 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     gap: 6px;
   }
 
-  .sh-callout {
+  .sh-callout .mv-alert-row-title {
     font-size: var(--mv-font-xs);
-  }
-
-  .sh-callout-text {
-    min-width: 0;
-    flex: 1 1 140px;
-    overflow-wrap: anywhere;
-  }
-
-  .sh-list {
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--mv-divider);
-    border-radius: var(--mv-radius-m);
-    overflow: hidden;
-  }
-
-  .sh-unit-item {
-    border-bottom: 1px solid var(--mv-divider);
-  }
-
-  .sh-unit-item:last-child {
-    border-bottom: none;
+    font-weight: 400;
+    line-height: var(--mv-lh-normal);
   }
 
   .sh-unit-summary {
@@ -210,8 +174,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     background: var(--mv-hover-bg);
   }
 
-  .sh-unit-summary:focus-visible,
-  .sh-disclosure-btn:focus-visible {
+  .sh-unit-summary:focus-visible {
     outline: var(--mv-focus-ring);
     outline-offset: -2px;
   }
@@ -436,61 +399,6 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     transform: translateY(-1px) scaleX(-1);
   }
 
-  .sh-disclosure {
-    border: 1px solid var(--mv-divider);
-    border-radius: var(--mv-radius-m);
-    overflow: hidden;
-  }
-
-  .sh-disclosure-btn {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    padding: 10px 12px;
-    border: none;
-    background: transparent;
-    color: var(--primary-text-color);
-    font: inherit;
-    font-size: var(--mv-font-s);
-    font-weight: 600;
-    cursor: pointer;
-    text-align: start;
-    transition: background-color 120ms ease;
-  }
-
-  .sh-disclosure-btn:hover {
-    background: var(--mv-hover-bg);
-  }
-
-  .sh-disclosure-left {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .sh-disclosure-left ha-icon {
-    --mdc-icon-size: 18px;
-    color: var(--secondary-text-color);
-  }
-
-  .sh-disclosure-right {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .sh-disclosure-body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 10px 12px 12px;
-    border-top: 1px solid var(--mv-divider);
-    background: var(--mv-surface-subtle);
-  }
-
   .sh-hint {
     margin: 0;
     font-size: var(--mv-font-xs);
@@ -508,8 +416,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   @media (prefers-reduced-motion: reduce) {
     .sh-chevron,
-    .sh-unit-summary,
-    .sh-disclosure-btn {
+    .sh-unit-summary {
       transition: none;
     }
   }

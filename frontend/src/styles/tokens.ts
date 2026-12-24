@@ -343,19 +343,6 @@ export const MV_CARD_CHROME_STYLES = css`
     flex-shrink: 0;
   }
 
-  .mv-card-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px 10px;
-    padding-top: 11px;
-    margin-bottom: -3px;
-    border-top: 1px solid var(--mv-divider);
-    font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
-  }
-
   .mv-skeleton {
     display: flex;
     flex-direction: column;
@@ -973,6 +960,11 @@ export const MV_DISCLOSURE_STYLES = css`
 
   .mv-disclosure-btn:hover {
     background: var(--mv-hover-bg);
+  }
+
+  .mv-disclosure-btn:focus-visible {
+    outline: var(--mv-focus-ring);
+    outline-offset: -2px;
   }
 
   .mv-disclosure-left {

@@ -30,16 +30,20 @@ import {
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
 import {
-  renderCardSkeleton,
-  renderEmptyState,
-  renderErrorBox,
+  chipToneClass,
+  renderAlertRow,
+  renderCardChromeState,
+  renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
+  buildEntityWatchKey,
   callHaService,
   dispatchMoreInfo,
+  isTerminalWriteIssue,
   navigateToLovelacePath,
+  normalizeTargetRef,
   resolveCardLabels,
   resolveCardLang,
   unrefTimer,
@@ -48,6 +52,8 @@ import {
   airflowToFanPercentage,
   averageMeasuredAirflow,
   buildTileKpis,
+  type CardTone,
+  type ChipTone,
   type CommonLabels,
   clampAirflow,
   co2ChipTone,
@@ -73,6 +79,7 @@ import {
   presetOptionIcon,
   presetOptionLabel,
   type RoomCardConfig,
+  type RoomCardLayout,
   type RoomHeadline,
   type RoomKpiMode,
   type RoomLabels,
@@ -86,21 +93,44 @@ import {
 } from "./room-logic.ts";
 import { ROOM_CARD_STYLES } from "./room-styles.ts";
 
+const _META = cardMeta("meltem-room-card");
 const _CONFIRMED_FLASH_MS = 4_000;
 
-function _normalizeTargetRef(raw: unknown): string | undefined {
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    return trimmed || undefined;
-  }
-  if (typeof raw === "number" && Number.isFinite(raw)) {
-    return String(raw);
-  }
-  return undefined;
-}
-
-function _isTerminalWriteIssue(status: RoomOverviewPayload["write_status"]): boolean {
-  return status === "failed" || status === "mismatch" || status === "unconfirmed";
+interface RoomRenderView {
+  data: RoomOverviewPayload;
+  room: RoomLabels;
+  common: CommonLabels;
+  lang: string;
+  layout: RoomCardLayout;
+  compact: boolean;
+  tone: CardTone;
+  headerIcon: string;
+  modeBadge: ModeBadgeInfo;
+  splitMode: boolean;
+  target: EffectiveTargetPair;
+  headline: RoomHeadline;
+  writeBadge: RoomWriteBadge | null;
+  inlineWriteBadge: RoomWriteBadge | null;
+  actualMismatch: string | null;
+  isSensorControlled: boolean;
+  isStopped: boolean;
+  isRunning: boolean;
+  powerAriaLabel: string;
+  splitAriaLabel: string | undefined;
+  controlsDisabled: boolean;
+  canControlAirflow: boolean;
+  canTogglePower: boolean;
+  isPending: boolean;
+  sliderTone: "balanced" | "intensive";
+  showHeader: boolean;
+  showProfileBadge: boolean;
+  navPath: string | undefined;
+  kpiMode: RoomKpiMode;
+  isPreviewing: boolean;
+  isAutoModulated: boolean;
+  isPreviewingOverride: boolean;
+  err: string | null;
+  writeAnnouncement: string;
 }
 
 export class MeltemRoomCard extends LitElement {
@@ -158,11 +188,11 @@ export class MeltemRoomCard extends LitElement {
   }
 
   static getStubConfig(): Record<string, unknown> {
-    return cardMeta("meltem-room-card").stubConfig();
+    return _META.stubConfig();
   }
 
   static getConfigForm(): Record<string, unknown> {
-    return cardMeta("meltem-room-card").configForm?.() ?? {};
+    return _META.configForm?.() ?? {};
   }
 
   setConfig(config: RoomCardConfig): void {
@@ -171,8 +201,8 @@ export class MeltemRoomCard extends LitElement {
     const raw = (config || {}) as Record<string, unknown>;
     this._config = {
       ...(config || {}),
-      unit: _normalizeTargetRef(raw.unit),
-      entity: _normalizeTargetRef(raw.entity),
+      unit: normalizeTargetRef(raw.unit),
+      entity: normalizeTargetRef(raw.entity),
       navigation_path:
         typeof raw.navigation_path === "string"
           ? raw.navigation_path.trim() || undefined
@@ -205,15 +235,11 @@ export class MeltemRoomCard extends LitElement {
   }
 
   getCardSize(): number {
-    return resolveCardSize(cardMeta("meltem-room-card"), {
-      layout: resolveRoomLayout(this._config),
-    });
+    return resolveCardSize(_META, { layout: resolveRoomLayout(this._config) });
   }
 
   getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(cardMeta("meltem-room-card"), {
-      layout: resolveRoomLayout(this._config),
-    });
+    return resolveGridOptions(_META, { layout: resolveRoomLayout(this._config) });
   }
 
   override disconnectedCallback(): void {
@@ -239,30 +265,19 @@ export class MeltemRoomCard extends LitElement {
     const params: Record<string, unknown> = {
       language: resolveCardLang(this._widget.hass, this._config.language),
     };
-    if (this._config.unit) {
-      params.unit = this._config.unit;
-    }
-    if (this._config.entity) {
-      params.entity_id = this._config.entity;
-    }
+    if (this._config.unit) params.unit = this._config.unit;
+    if (this._config.entity) params.entity_id = this._config.entity;
     return params;
   }
 
   private _watchKey(): string {
-    const states = this._widget.hass?.states;
     const data = this._widget.data;
-    if (!states || !data?.found) return "";
-    const idSet = new Set<string>();
-    for (const id of Object.values(data.entities ?? {})) {
-      if (id) idSet.add(id);
-    }
-    for (const alert of data.alerts) {
-      if (alert.entity_id) idSet.add(alert.entity_id);
-    }
-    return Array.from(idSet)
-      .sort()
-      .map((id) => `${id}:${states[id]?.state ?? ""}:${states[id]?.last_updated ?? ""}`)
-      .join("|");
+    if (!data?.found) return "";
+    const ids: Array<string | null | undefined> = [
+      ...Object.values(data.entities ?? {}),
+      ...data.alerts.map((a) => a.entity_id),
+    ];
+    return buildEntityWatchKey(this._widget.hass?.states, ids);
   }
 
   private _onPayload(payload: RoomOverviewPayload): void {
@@ -297,7 +312,7 @@ export class MeltemRoomCard extends LitElement {
         this._awaitingConfirmSince = null;
         this._armConfirmedTimer();
       }
-    } else if (_isTerminalWriteIssue(payload.write_status)) {
+    } else if (isTerminalWriteIssue(payload.write_status)) {
       this._awaitingConfirm = false;
       this._awaitingConfirmSince = null;
     }
@@ -345,15 +360,17 @@ export class MeltemRoomCard extends LitElement {
         expectConfirm &&
         postData !== preData &&
         Boolean(postData?.found) &&
-        _isTerminalWriteIssue(postData?.write_status ?? null);
-      if (settledWithIssue && postData?.write_status) {
+        isTerminalWriteIssue(postData?.write_status ?? null);
+      if (
+        settledWithIssue &&
+        postData?.write_status &&
+        isTerminalWriteIssue(postData.write_status)
+      ) {
         const common = resolveCardLabels(COMMON_UI_I18N, this._lang());
-        const statusKey = postData.write_status;
-        const fallbackLabel =
-          statusKey === "mismatch" || statusKey === "unconfirmed" || statusKey === "failed"
-            ? common[statusKey]
-            : common.failed;
-        showToast(postData.write_status_detail || fallbackLabel, { host: this, kind: "warning" });
+        showToast(postData.write_status_detail || common[postData.write_status], {
+          host: this,
+          kind: "warning",
+        });
       } else if (options.successToast) {
         showToast(options.successToast, { host: this, kind: "info" });
       }
@@ -401,10 +418,7 @@ export class MeltemRoomCard extends LitElement {
               hass,
               "meltem_ventilation",
               "set_airflow",
-              {
-                supply_airflow: clampedSupply,
-                extract_airflow: clampedExtract,
-              },
+              { supply_airflow: clampedSupply, extract_airflow: clampedExtract },
               { device_id: data.device_id },
             );
             return;
@@ -534,14 +548,153 @@ export class MeltemRoomCard extends LitElement {
     );
   }
 
-  private _renderHeader(
-    data: RoomOverviewPayload,
-    common: CommonLabels,
-    modeBadge: ModeBadgeInfo,
-    headerIcon: string,
-    showProfileBadge: boolean,
-    navPath: string | undefined,
+  private _renderSplitReadout(view: RoomRenderView, variant: "hero" | "tile"): TemplateResult {
+    const { headline, splitAriaLabel } = view;
+    const wrapClass = variant === "tile" ? "mv-tile-flow is-split" : "mv-split-readout";
+    const supplyClass = variant === "tile" ? "mv-tile-split-num" : "mv-supply-val";
+    const extractClass = variant === "tile" ? "mv-tile-split-num" : "mv-extract-val";
+    const sepClass = variant === "tile" ? "mv-tile-split-sep" : "mv-hero-sep";
+    const unitClass = variant === "tile" ? "mv-tile-unit" : "mv-hero-unit";
+    return html`
+      <span class=${wrapClass}>
+        ${splitAriaLabel ? html`<span class="mv-sr-only">${splitAriaLabel}</span>` : nothing}
+        <span class=${supplyClass} aria-hidden="true">
+          <span>${headline.supplyValue ?? "—"}</span>
+          <span class="mv-supply-arrow">↑</span>
+        </span>
+        <span class=${sepClass} aria-hidden="true">/</span>
+        <span class=${extractClass} aria-hidden="true">
+          <span>${headline.extractValue ?? "—"}</span>
+          <span class="mv-extract-arrow">↓</span>
+        </span>
+        ${
+          headline.secondary
+            ? html`<span class=${unitClass} aria-hidden="true">${headline.secondary}</span>`
+            : nothing
+        }
+      </span>
+    `;
+  }
+
+  private _renderPowerButton(view: RoomRenderView, extraClass = ""): TemplateResult {
+    const cls = `mv-icon-btn mv-power-btn ${extraClass} ${view.isRunning ? "is-on" : ""}`.trim();
+    return html`
+      <button
+        type="button"
+        class=${cls}
+        aria-label=${view.powerAriaLabel}
+        ?disabled=${view.controlsDisabled || !view.canTogglePower}
+        @click=${() => void this._onTogglePower(view.data)}
+      >
+        <ha-icon icon="mdi:power" aria-hidden="true"></ha-icon>
+      </button>
+    `;
+  }
+
+  private _renderInlineWriteChip(
+    view: RoomRenderView,
+    variant: "hero" | "tile",
+  ): TemplateResult | typeof nothing {
+    const badge = view.inlineWriteBadge;
+    if (!badge) return nothing;
+    const baseCls =
+      variant === "tile"
+        ? "mv-chip is-compact mv-tile-mode-chip is-write"
+        : "mv-chip is-compact mv-hero-write-chip";
+    const labelCls = variant === "tile" ? "mv-tile-mode-label" : "mv-hero-write-label";
+    const pulseCls = view.data.write_status === "pending" ? " mv-pending-pulse" : "";
+    return html`
+      <span class="${baseCls}${chipToneClass(badge.tone)}${pulseCls}">
+        <ha-icon icon=${badge.icon} aria-hidden="true"></ha-icon>
+        <span class=${labelCls}>${badge.label}</span>
+      </span>
+    `;
+  }
+
+  private _renderCoupledSlider(
+    view: RoomRenderView,
+    opts: { className: string; showTicks: boolean },
   ): TemplateResult {
+    const { data, room, common } = view;
+    return html`
+      <mv-airflow-slider
+        class=${opts.className}
+        .value=${live(this._previewSupply ?? coupledSliderValue(view.target))}
+        .measured=${averageMeasuredAirflow(data)}
+        .max=${data.max_airflow}
+        .tone=${view.sliderTone}
+        .disabled=${view.controlsDisabled || !view.canControlAirflow}
+        .pending=${view.isPending}
+        .autoModulated=${view.isAutoModulated}
+        .overrideHint=${view.isSensorControlled ? room.manual_override_preview : ""}
+        .showTicks=${opts.showTicks}
+        .label=${`${data.name} ${common.balanced}`}
+        .unitLabel=${common.m3h_unit}
+        @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
+          this._previewSupply = ev.detail.value;
+          this._previewExtract = ev.detail.value;
+        }}
+        @airflow-cancel=${() => {
+          this._previewSupply = null;
+          this._previewExtract = null;
+        }}
+        @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
+          if (this._busy) {
+            ev.preventDefault();
+            this._previewSupply = null;
+            this._previewExtract = null;
+            return;
+          }
+          void this._sendAirflow(data, ev.detail.value, ev.detail.value);
+        }}
+      ></mv-airflow-slider>
+    `;
+  }
+
+  private _renderEntityMetric(opts: {
+    baseClass: string;
+    icon: string;
+    label?: string;
+    srLabel?: boolean;
+    value?: string;
+    entityId?: string;
+    tone?: ChipTone;
+    title?: string;
+    ariaLabel?: string;
+  }): TemplateResult {
+    const cls = `${opts.baseClass}${chipToneClass(opts.tone)}`;
+    const content = html`
+      <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
+      ${
+        opts.label
+          ? opts.srLabel
+            ? opts.entityId
+              ? nothing
+              : html`<span class="mv-sr-only">${opts.label}: </span>`
+            : html`<span class="mv-kpi-chip-label">${opts.label}</span>`
+          : nothing
+      }
+      ${opts.value ? html`<span class="mv-kpi-chip-val">${opts.value}</span>` : nothing}
+    `;
+    if (opts.entityId) {
+      const entityId = opts.entityId;
+      return html`
+        <button
+          type="button"
+          class=${cls}
+          aria-label=${opts.ariaLabel ?? nothing}
+          title=${opts.title ?? nothing}
+          @click=${() => dispatchMoreInfo(this, entityId)}
+        >
+          ${content}
+        </button>
+      `;
+    }
+    return html`<span class=${cls} title=${opts.title ?? nothing}>${content}</span>`;
+  }
+
+  private _renderHeader(view: RoomRenderView): TemplateResult {
+    const { data, common, modeBadge, headerIcon, showProfileBadge, navPath } = view;
     return html`
       <div class="mv-card-header">
         <div class="mv-room-header-main">
@@ -571,10 +724,11 @@ export class MeltemRoomCard extends LitElement {
           }
         </div>
         <div class="mv-room-header-end">
-          <span class="mv-chip ${modeBadge.tone === "neutral" ? "" : `is-${modeBadge.tone}`}">
-            <ha-icon icon=${modeBadge.icon} aria-hidden="true"></ha-icon>
-            <span>${modeBadge.label}</span>
-          </span>
+          ${renderEntityChip(this, {
+            icon: modeBadge.icon,
+            label: modeBadge.label,
+            tone: modeBadge.tone,
+          })}
           ${
             navPath
               ? html`
@@ -594,32 +748,21 @@ export class MeltemRoomCard extends LitElement {
     `;
   }
 
-  private _renderHero(
-    data: RoomOverviewPayload,
-    room: RoomLabels,
-    common: CommonLabels,
-    headline: RoomHeadline,
-    target: EffectiveTargetPair,
-    writeBadge: RoomWriteBadge | null,
-    splitMode: boolean,
-    isStopped: boolean,
-    isPreviewing: boolean,
-    canControlAirflow: boolean,
-    canTogglePower: boolean,
-    controlsDisabled: boolean,
-    compact: boolean,
-  ): TemplateResult {
-    const isRunning = !isStopped && headline.mode !== "unknown";
-    const restoreValue = clampAirflow(this._lastNonZero, data.max_airflow);
-    const powerAriaLabel = isRunning
-      ? room.power_off
-      : room.power_on_restore.replaceAll("{value}", String(restoreValue));
-    const splitAriaLabel =
-      headline.mode === "split"
-        ? `${common.supply} ${headline.supplyValue ?? "—"} ${common.m3h_unit}, ${common.extract} ${headline.extractValue ?? "—"} ${common.m3h_unit}`
-        : undefined;
-    const inlineWriteBadge =
-      writeBadge && isTransientWriteStatus(data.write_status) ? writeBadge : null;
+  private _renderHero(view: RoomRenderView): TemplateResult {
+    const {
+      data,
+      room,
+      common,
+      headline,
+      target,
+      inlineWriteBadge,
+      actualMismatch,
+      splitMode,
+      isPreviewing,
+      canControlAirflow,
+      controlsDisabled,
+      compact,
+    } = view;
     const coupledTarget = coupledSliderValue(target);
     const showBalanceApply =
       !inlineWriteBadge &&
@@ -634,9 +777,6 @@ export class MeltemRoomCard extends LitElement {
       !showBalanceApply &&
       headline.mode === "split" &&
       Boolean(headline.balanceDelta);
-    const actualMismatch = inlineWriteBadge
-      ? null
-      : computeActualMismatchText(data, target, splitMode, headline.mode, isPreviewing);
     const balanceEntity = data.entities.airflow_balance;
     const balanceFullLabel = headline.balanceDelta
       ? common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
@@ -647,21 +787,7 @@ export class MeltemRoomCard extends LitElement {
         <div class="mv-hero-readout ${headline.mode === "split" ? "is-split" : ""}">
           ${
             headline.mode === "split"
-              ? html`
-                  <span class="mv-split-readout">
-                    ${splitAriaLabel ? html`<span class="mv-sr-only">${splitAriaLabel}</span>` : nothing}
-                    <span class="mv-supply-val" aria-hidden="true">
-                      <span>${headline.supplyValue ?? "—"}</span>
-                      <span class="mv-supply-arrow">↑</span>
-                    </span>
-                    <span class="mv-hero-sep" aria-hidden="true">/</span>
-                    <span class="mv-extract-val" aria-hidden="true">
-                      <span>${headline.extractValue ?? "—"}</span>
-                      <span class="mv-extract-arrow">↓</span>
-                    </span>
-                    <span class="mv-hero-unit" aria-hidden="true">${headline.secondary}</span>
-                  </span>
-                `
+              ? this._renderSplitReadout(view, "hero")
               : html`
                   <span class="mv-hero-primary">
                     <span
@@ -688,62 +814,38 @@ export class MeltemRoomCard extends LitElement {
                   </span>
                 `
           }
-          ${
-            inlineWriteBadge
-              ? html`
-                  <span
-                    class="mv-chip is-compact mv-hero-write-chip ${
-                      inlineWriteBadge.tone === "neutral" ? "" : `is-${inlineWriteBadge.tone}`
-                    } ${data.write_status === "pending" ? "mv-pending-pulse" : ""}"
-                  >
-                    <ha-icon icon=${inlineWriteBadge.icon} aria-hidden="true"></ha-icon>
-                    <span class="mv-hero-write-label">${inlineWriteBadge.label}</span>
-                  </span>
-                `
-              : nothing
-          }
+          ${this._renderInlineWriteChip(view, "hero")}
           ${
             showBalanceApply
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-chip is-compact is-info mv-balance-apply-btn"
-                    aria-label=${room.balance_apply_aria.replaceAll("{value}", String(coupledTarget))}
-                    @click=${() => void this._sendAirflow(data, coupledTarget, coupledTarget)}
-                  >
-                    <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-                    <span>${room.balance_apply.replaceAll("{value}", String(coupledTarget))}</span>
-                  </button>
-                `
+              ? renderEntityChip(this, {
+                  icon: "mdi:scale-balance",
+                  label: room.balance_apply.replaceAll("{value}", String(coupledTarget)),
+                  tone: "info",
+                  compact: true,
+                  extraClass: "mv-balance-apply-btn",
+                  ariaLabel: room.balance_apply_aria.replaceAll("{value}", String(coupledTarget)),
+                  onClick: () => void this._sendAirflow(data, coupledTarget, coupledTarget),
+                })
               : nothing
           }
           ${
             showBalanceDelta && headline.balanceDelta
-              ? balanceEntity
-                ? html`
-                    <button
-                      type="button"
-                      class="mv-chip is-compact mv-balance-chip"
-                      aria-label=${balanceFullLabel}
-                      @click=${() => dispatchMoreInfo(this, balanceEntity)}
-                    >
-                      <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-                      <span>${compact ? headline.balanceDelta : balanceFullLabel}</span>
-                    </button>
-                  `
-                : html`
-                    <span class="mv-chip is-compact mv-balance-chip">
-                      <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-                      ${
-                        compact
-                          ? html`
-                              <span aria-hidden="true">${headline.balanceDelta}</span>
-                              <span class="mv-sr-only">${balanceFullLabel}</span>
-                            `
-                          : html`<span>${balanceFullLabel}</span>`
-                      }
-                    </span>
-                  `
+              ? renderEntityChip(this, {
+                  icon: "mdi:scale-balance",
+                  label:
+                    compact && !balanceEntity
+                      ? html`
+                          <span aria-hidden="true">${headline.balanceDelta}</span>
+                          <span class="mv-sr-only">${balanceFullLabel}</span>
+                        `
+                      : compact
+                        ? headline.balanceDelta
+                        : balanceFullLabel,
+                  compact: true,
+                  extraClass: "mv-balance-chip",
+                  entityId: balanceEntity,
+                  ariaLabel: balanceEntity ? balanceFullLabel : undefined,
+                })
               : nothing
           }
           ${
@@ -788,28 +890,14 @@ export class MeltemRoomCard extends LitElement {
             </button>
           </div>
 
-          <button
-            type="button"
-            class="mv-icon-btn mv-power-btn ${isRunning ? "is-on" : ""}"
-            aria-label=${powerAriaLabel}
-            ?disabled=${controlsDisabled || !canTogglePower}
-            @click=${() => void this._onTogglePower(data)}
-          >
-            <ha-icon icon="mdi:power" aria-hidden="true"></ha-icon>
-          </button>
+          ${this._renderPowerButton(view)}
         </div>
       </div>
     `;
   }
 
-  private _renderStatusStrip(
-    data: RoomOverviewPayload,
-    room: RoomLabels,
-    writeBadge: RoomWriteBadge | null,
-    compact: boolean,
-    isAutoModulated: boolean,
-    isPreviewingOverride: boolean,
-  ): TemplateResult | typeof nothing {
+  private _renderStatusStrip(view: RoomRenderView): TemplateResult | typeof nothing {
+    const { data, room, writeBadge, compact, isAutoModulated, isPreviewingOverride } = view;
     const persistentWriteBadge =
       writeBadge && !isTransientWriteStatus(data.write_status) ? writeBadge : null;
     const showAutoSlot = !compact && isAutoModulated;
@@ -820,14 +908,11 @@ export class MeltemRoomCard extends LitElement {
         ${
           persistentWriteBadge
             ? html`
-                <span
-                  class="mv-chip ${
-                    persistentWriteBadge.tone === "neutral" ? "" : `is-${persistentWriteBadge.tone}`
-                  }"
-                >
-                  <ha-icon icon=${persistentWriteBadge.icon} aria-hidden="true"></ha-icon>
-                  <span>${persistentWriteBadge.label}</span>
-                </span>
+                ${renderEntityChip(this, {
+                  icon: persistentWriteBadge.icon,
+                  label: persistentWriteBadge.label,
+                  tone: persistentWriteBadge.tone,
+                })}
                 ${
                   persistentWriteBadge.detail
                     ? html`<mv-tooltip .text=${persistentWriteBadge.detail} .label=${persistentWriteBadge.label}></mv-tooltip>`
@@ -838,38 +923,31 @@ export class MeltemRoomCard extends LitElement {
         }
         ${
           showAutoSlot
-            ? html`
-                <span class="mv-chip is-info">
-                  <ha-icon
-                    icon=${isPreviewingOverride ? "mdi:hand-back-right-outline" : "mdi:fan-auto"}
-                    aria-hidden="true"
-                  ></ha-icon>
-                  <span>
-                    ${isPreviewingOverride ? room.manual_override_preview : room.source_measured}
-                  </span>
-                </span>
-              `
+            ? renderEntityChip(this, {
+                icon: isPreviewingOverride ? "mdi:hand-back-right-outline" : "mdi:fan-auto",
+                label: isPreviewingOverride ? room.manual_override_preview : room.source_measured,
+                tone: "info",
+              })
             : nothing
         }
       </div>
     `;
   }
 
-  private _renderSliders(
-    data: RoomOverviewPayload,
-    room: RoomLabels,
-    common: CommonLabels,
-    target: EffectiveTargetPair,
-    splitMode: boolean,
-    controlsDisabled: boolean,
-    canControlAirflow: boolean,
-    isPending: boolean,
-    isAutoModulated: boolean,
-    isSensorControlled: boolean,
-    sliderTone: "balanced" | "intensive",
-  ): TemplateResult {
+  private _renderSliders(view: RoomRenderView): TemplateResult {
+    const {
+      data,
+      room,
+      common,
+      target,
+      splitMode,
+      controlsDisabled,
+      canControlAirflow,
+      isPending,
+      isAutoModulated,
+      isSensorControlled,
+    } = view;
     const sliderDisabled = controlsDisabled || !canControlAirflow;
-    const singleMeasured = averageMeasuredAirflow(data);
     const overrideHint = isSensorControlled ? room.manual_override_preview : "";
 
     return html`
@@ -952,71 +1030,37 @@ export class MeltemRoomCard extends LitElement {
                   </span>
                 </div>
               `
-            : html`
-                <mv-airflow-slider
-                  class="mv-coupled-slider"
-                  .value=${live(this._previewSupply ?? coupledSliderValue(target))}
-                  .measured=${singleMeasured}
-                  .max=${data.max_airflow}
-                  .tone=${sliderTone}
-                  .disabled=${sliderDisabled}
-                  .pending=${isPending}
-                  .autoModulated=${isAutoModulated}
-                  .overrideHint=${overrideHint}
-                  .showTicks=${true}
-                  .label=${`${data.name} ${common.balanced}`}
-                  .unitLabel=${common.m3h_unit}
-                  @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
-                    this._previewSupply = ev.detail.value;
-                    this._previewExtract = ev.detail.value;
-                  }}
-                  @airflow-cancel=${() => {
-                    this._previewSupply = null;
-                    this._previewExtract = null;
-                  }}
-                  @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
-                    if (this._busy) {
-                      ev.preventDefault();
-                      this._previewSupply = null;
-                      this._previewExtract = null;
-                      return;
-                    }
-                    void this._sendAirflow(data, ev.detail.value, ev.detail.value);
-                  }}
-                ></mv-airflow-slider>
-              `
+            : this._renderCoupledSlider(view, { className: "mv-coupled-slider", showTicks: true })
         }
       </div>
     `;
   }
 
-  private _renderSensorControl(
-    data: RoomOverviewPayload,
-    room: RoomLabels,
-    common: CommonLabels,
-    controlsDisabled: boolean,
-    compact: boolean,
-  ): TemplateResult | typeof nothing {
+  private _renderSensorControl(view: RoomRenderView): TemplateResult | typeof nothing {
+    const { data, room, common, controlsDisabled, compact } = view;
     if (data.sensor_control_options.length === 0) return nothing;
     const isAnySensorActive = isSensorControlledMode(data.operation_mode);
     const tipText = isAnySensorActive
       ? `${room.sensor_tooltip} ${room.sensor_manual_hint}`
       : room.sensor_tooltip;
 
+    const labelEl = html`
+      <span class="mv-control-label">
+        <span>${compact ? room.sensor_auto_short : common.sensor_control}</span>
+        ${
+          !compact
+            ? html`<mv-tooltip .text=${tipText} .label=${common.sensor_control}></mv-tooltip>`
+            : nothing
+        }
+      </span>
+    `;
+
     if (data.sensor_control_options.length === 1) {
       const onlyOpt = data.sensor_control_options[0];
       const active = data.operation_mode === onlyOpt;
-      const optLabel = sensorOptionLabel(onlyOpt, common);
       return html`
         <div class="mv-sensor-row">
-          <span class="mv-control-label">
-            <span>${compact ? room.sensor_auto_short : common.sensor_control}</span>
-            ${
-              !compact
-                ? html`<mv-tooltip .text=${tipText} .label=${common.sensor_control}></mv-tooltip>`
-                : nothing
-            }
-          </span>
+          ${labelEl}
           <button
             type="button"
             class="mv-btn-secondary mv-sensor-toggle ${active ? "is-active" : ""}"
@@ -1026,7 +1070,7 @@ export class MeltemRoomCard extends LitElement {
             @click=${() => void this._onSelectSensorMode(data, onlyOpt)}
           >
             <ha-icon icon=${sensorOptionIcon(onlyOpt)} aria-hidden="true"></ha-icon>
-            <span>${optLabel}</span>
+            <span>${sensorOptionLabel(onlyOpt, common)}</span>
           </button>
         </div>
       `;
@@ -1034,14 +1078,7 @@ export class MeltemRoomCard extends LitElement {
 
     return html`
       <div class="mv-sensor-row">
-        <span class="mv-control-label">
-          <span>${compact ? room.sensor_auto_short : common.sensor_control}</span>
-          ${
-            !compact
-              ? html`<mv-tooltip .text=${tipText} .label=${common.sensor_control}></mv-tooltip>`
-              : nothing
-          }
-        </span>
+        ${labelEl}
         <div
           class="mv-segmented mv-sensor-segmented"
           role="group"
@@ -1068,15 +1105,8 @@ export class MeltemRoomCard extends LitElement {
     `;
   }
 
-  private _renderToolbar(
-    data: RoomOverviewPayload,
-    room: RoomLabels,
-    common: CommonLabels,
-    isStopped: boolean,
-    isSensorControlled: boolean,
-    controlsDisabled: boolean,
-    compact: boolean,
-  ): TemplateResult {
+  private _renderToolbar(view: RoomRenderView): TemplateResult {
+    const { data, room, common, isStopped, isSensorControlled, controlsDisabled } = view;
     return html`
       <div class="mv-room-toolbar">
         <div class="mv-controls-row">
@@ -1133,7 +1163,7 @@ export class MeltemRoomCard extends LitElement {
           }
         </div>
 
-        ${this._renderSensorControl(data, room, common, controlsDisabled, compact)}
+        ${this._renderSensorControl(view)}
       </div>
     `;
   }
@@ -1146,37 +1176,14 @@ export class MeltemRoomCard extends LitElement {
         aria-live="polite"
       >
         ${alerts.map((alert) => {
-          const icon =
-            alert.severity === "error"
-              ? "mdi:alert-circle-outline"
-              : alert.severity === "warning"
-                ? "mdi:alert-outline"
-                : "mdi:information-outline";
-          if (alert.entity_id) {
-            const entityId = alert.entity_id;
-            return html`
-              <button
-                type="button"
-                class="mv-alert-row mv-alert-btn sev-${alert.severity}"
-                @click=${() => dispatchMoreInfo(this, entityId)}
-              >
-                <ha-icon class="mv-alert-row-icon" icon=${icon} aria-hidden="true"></ha-icon>
-                <span class="mv-alert-row-text">
-                  <span class="mv-alert-row-title">${alert.title}</span>
-                  <span class="mv-alert-row-detail">${alert.detail}</span>
-                </span>
-              </button>
-            `;
-          }
-          return html`
-            <div class="mv-alert-row sev-${alert.severity}">
-              <ha-icon class="mv-alert-row-icon" icon=${icon} aria-hidden="true"></ha-icon>
-              <div class="mv-alert-row-text">
-                <span class="mv-alert-row-title">${alert.title}</span>
-                <span class="mv-alert-row-detail">${alert.detail}</span>
-              </div>
-            </div>
-          `;
+          const entityId = alert.entity_id;
+          return renderAlertRow({
+            severity: alert.severity,
+            title: alert.title,
+            detail: alert.detail,
+            extraClass: entityId ? "mv-alert-btn" : undefined,
+            onClick: entityId ? () => dispatchMoreInfo(this, entityId) : undefined,
+          });
         })}
       </div>
     `;
@@ -1187,29 +1194,16 @@ export class MeltemRoomCard extends LitElement {
     label: string,
     value: string,
     entityId: string | undefined,
-    tone: "neutral" | "ok" | "warn" | "error" | "info" = "neutral",
+    tone: ChipTone = "neutral",
   ): TemplateResult {
-    const toneClass = tone === "neutral" ? "" : `is-${tone}`;
-    if (entityId) {
-      return html`
-        <button
-          type="button"
-          class="mv-metric-item mv-kpi-chip ${toneClass}"
-          @click=${() => dispatchMoreInfo(this, entityId)}
-        >
-          <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
-          ${label ? html`<span class="mv-kpi-chip-label">${label}</span>` : nothing}
-          <span class="mv-kpi-chip-val">${value}</span>
-        </button>
-      `;
-    }
-    return html`
-      <span class="mv-metric-item mv-kpi-chip ${toneClass}">
-        <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
-        ${label ? html`<span class="mv-kpi-chip-label">${label}</span>` : nothing}
-        <span class="mv-kpi-chip-val">${value}</span>
-      </span>
-    `;
+    return this._renderEntityMetric({
+      baseClass: "mv-metric-item mv-kpi-chip",
+      icon,
+      label,
+      value,
+      entityId,
+      tone,
+    });
   }
 
   private _renderKpiChip(
@@ -1217,41 +1211,20 @@ export class MeltemRoomCard extends LitElement {
     label: string,
     value: string,
     entityId: string | undefined,
-    tone: "neutral" | "ok" | "warn" | "error" | "info" = "neutral",
-    title?: string,
+    tone: ChipTone = "neutral",
   ): TemplateResult {
-    const toneClass = tone === "neutral" ? "" : `is-${tone}`;
-    if (entityId) {
-      return html`
-        <button
-          type="button"
-          class="mv-chip mv-kpi-chip ${toneClass}"
-          title=${title ?? nothing}
-          @click=${() => dispatchMoreInfo(this, entityId)}
-        >
-          <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
-          ${label ? html`<span class="mv-kpi-chip-label">${label}</span>` : nothing}
-          ${value ? html`<span class="mv-kpi-chip-val">${value}</span>` : nothing}
-        </button>
-      `;
-    }
-    return html`
-      <span class="mv-chip mv-kpi-chip ${toneClass}" title=${title ?? nothing}>
-        <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
-        ${label ? html`<span class="mv-kpi-chip-label">${label}</span>` : nothing}
-        ${value ? html`<span class="mv-kpi-chip-val">${value}</span>` : nothing}
-      </span>
-    `;
+    return this._renderEntityMetric({
+      baseClass: "mv-chip mv-kpi-chip",
+      icon,
+      label,
+      value,
+      entityId,
+      tone,
+    });
   }
 
-  private _renderKpisAndFooter(
-    data: RoomOverviewPayload,
-    room: RoomLabels,
-    common: CommonLabels,
-    kpiMode: RoomKpiMode,
-  ): TemplateResult | typeof nothing {
-    const lang = this._lang();
-    const compact = this._config.layout === "compact";
+  private _renderKpisAndFooter(view: RoomRenderView): TemplateResult | typeof nothing {
+    const { data, room, common, kpiMode, lang, compact } = view;
     const showCoreClimate = kpiMode === "all" || kpiMode === "overview";
     const showHrvKpis = kpiMode === "all";
     const showAqKpis = kpiMode === "all" || kpiMode === "overview" || kpiMode === "air_quality";
@@ -1352,33 +1325,29 @@ export class MeltemRoomCard extends LitElement {
 
     if (showHrvKpis && data.supports_humidity && data.dehumidification_possible === true) {
       const tipText = formatDehumidifyTooltip(data, lang, room.dehumidify_tooltip);
-      if (compact) {
-        metrics.push(html`
-          <span class="mv-dehum-wrap">
-            ${this._renderMetricItem(
-              "mdi:water-minus-outline",
-              "",
-              common.dehumidify_possible,
-              data.entities.dehumidification_possible,
-              "ok",
-            )}
-            <mv-tooltip .text=${tipText} .label=${common.dehumidify_possible}></mv-tooltip>
-          </span>
-        `);
-      } else {
-        callouts.push(html`
-          <span class="mv-dehum-wrap">
-            ${this._renderKpiChip(
-              "mdi:water-minus-outline",
-              "",
-              common.dehumidify_possible,
-              data.entities.dehumidification_possible,
-              "ok",
-            )}
-            <mv-tooltip .text=${tipText} .label=${common.dehumidify_possible}></mv-tooltip>
-          </span>
-        `);
-      }
+      const dehumBadge = compact
+        ? this._renderMetricItem(
+            "mdi:water-minus-outline",
+            "",
+            common.dehumidify_possible,
+            data.entities.dehumidification_possible,
+            "ok",
+          )
+        : this._renderKpiChip(
+            "mdi:water-minus-outline",
+            "",
+            common.dehumidify_possible,
+            data.entities.dehumidification_possible,
+            "ok",
+          );
+      const wrapped = html`
+        <span class="mv-dehum-wrap">
+          ${dehumBadge}
+          <mv-tooltip .text=${tipText} .label=${common.dehumidify_possible}></mv-tooltip>
+        </span>
+      `;
+      if (compact) metrics.push(wrapped);
+      else callouts.push(wrapped);
     }
 
     const filterTone = filterChipTone(data.days_until_filter_change, data.filter_change_due);
@@ -1448,42 +1417,25 @@ export class MeltemRoomCard extends LitElement {
     return html`${kpiSection}${footerSection}`;
   }
 
-  private _renderTileLayout(
-    data: RoomOverviewPayload,
-    room: RoomLabels,
-    common: CommonLabels,
-    lang: string,
-    tone: string,
-    headerIcon: string,
-    modeBadge: ModeBadgeInfo,
-    headline: RoomHeadline,
-    target: EffectiveTargetPair,
-    writeBadge: RoomWriteBadge | null,
-    isStopped: boolean,
-    isPreviewing: boolean,
-    isPending: boolean,
-    isAutoModulated: boolean,
-    isSensorControlled: boolean,
-    canControlAirflow: boolean,
-    canTogglePower: boolean,
-    controlsDisabled: boolean,
-    sliderTone: "balanced" | "intensive",
-    showHeader: boolean,
-    navPath: string | undefined,
-    kpiMode: RoomKpiMode,
-    err: string | null,
-    writeAnnouncement: string,
-  ): TemplateResult {
-    const isRunning = !isStopped && headline.mode !== "unknown";
-    const restoreValue = clampAirflow(this._lastNonZero, data.max_airflow);
-    const powerAriaLabel = isRunning
-      ? room.power_off
-      : room.power_on_restore.replaceAll("{value}", String(restoreValue));
-    const inlineWriteBadge =
-      writeBadge && isTransientWriteStatus(data.write_status) ? writeBadge : null;
-    const actualMismatch = inlineWriteBadge
-      ? null
-      : computeActualMismatchText(data, target, false, headline.mode, isPreviewing);
+  private _renderTileLayout(view: RoomRenderView): TemplateResult {
+    const {
+      data,
+      room,
+      common,
+      lang,
+      tone,
+      headerIcon,
+      modeBadge,
+      headline,
+      writeBadge,
+      inlineWriteBadge,
+      actualMismatch,
+      showHeader,
+      navPath,
+      kpiMode,
+      err,
+      writeAnnouncement,
+    } = view;
     const tileAlert = computeTileAlert(data, room, common, writeBadge);
     const tileKpis = buildTileKpis(
       data,
@@ -1492,10 +1444,6 @@ export class MeltemRoomCard extends LitElement {
       lang,
       resolveTemperatureUnit(this._widget.hass, data.entities.extract_air_temperature),
     );
-    const splitAriaLabel =
-      headline.mode === "split"
-        ? `${common.supply} ${headline.supplyValue ?? "—"} ${common.m3h_unit}, ${common.extract} ${headline.extractValue ?? "—"} ${common.m3h_unit}`
-        : undefined;
     const moreInfoEntity =
       data.entities.supply_level ??
       data.entities.extract_level ??
@@ -1510,33 +1458,12 @@ export class MeltemRoomCard extends LitElement {
       }
     };
     const showModeChip = inlineWriteBadge === null && data.available;
-    const sliderDisabled = controlsDisabled || !canControlAirflow;
-    const singleMeasured = averageMeasuredAirflow(data);
-    const overrideHint = isSensorControlled ? room.manual_override_preview : "";
 
     const subRow = html`
       <span class="mv-tile-sub">
         ${
           headline.mode === "split"
-            ? html`
-                <span class="mv-tile-flow is-split">
-                  <span class="mv-sr-only">${splitAriaLabel}</span>
-                  <span class="mv-tile-split-num" aria-hidden="true">
-                    <span>${headline.supplyValue ?? "—"}</span>
-                    <span class="mv-supply-arrow">↑</span>
-                  </span>
-                  <span class="mv-tile-split-sep" aria-hidden="true">/</span>
-                  <span class="mv-tile-split-num" aria-hidden="true">
-                    <span>${headline.extractValue ?? "—"}</span>
-                    <span class="mv-extract-arrow">↓</span>
-                  </span>
-                  ${
-                    headline.secondary
-                      ? html`<span class="mv-tile-unit" aria-hidden="true">${headline.secondary}</span>`
-                      : nothing
-                  }
-                </span>
-              `
+            ? this._renderSplitReadout(view, "tile")
             : html`
                 <span
                   class="mv-tile-flow ${
@@ -1554,22 +1481,11 @@ export class MeltemRoomCard extends LitElement {
         }
         ${
           inlineWriteBadge
-            ? html`
-                <span
-                  class="mv-chip is-compact mv-tile-mode-chip is-write ${
-                    inlineWriteBadge.tone === "neutral" ? "" : `is-${inlineWriteBadge.tone}`
-                  } ${data.write_status === "pending" ? "mv-pending-pulse" : ""}"
-                >
-                  <ha-icon icon=${inlineWriteBadge.icon} aria-hidden="true"></ha-icon>
-                  <span class="mv-tile-mode-label">${inlineWriteBadge.label}</span>
-                </span>
-              `
+            ? this._renderInlineWriteChip(view, "tile")
             : showModeChip
               ? html`
                   <span
-                    class="mv-chip is-compact mv-tile-mode-chip ${
-                      modeBadge.tone === "neutral" ? "" : `is-${modeBadge.tone}`
-                    }"
+                    class="mv-chip is-compact mv-tile-mode-chip${chipToneClass(modeBadge.tone)}"
                   >
                     <ha-icon icon=${modeBadge.icon} aria-hidden="true"></ha-icon>
                     <span class="mv-tile-mode-label">${modeBadge.label}</span>
@@ -1619,6 +1535,16 @@ export class MeltemRoomCard extends LitElement {
         navigateToLovelacePath(navPath);
       }
     };
+    const alertInner = tileAlert
+      ? html`
+          <ha-icon icon=${tileAlert.icon} aria-hidden="true"></ha-icon>
+          ${
+            tileAlert.count > 1
+              ? html`<span class="mv-tile-alert-count">${tileAlert.count}</span>`
+              : nothing
+          }
+        `
+      : nothing;
 
     return html`
       <ha-card class="mv-room-card is-tile tone-${tone}">
@@ -1654,12 +1580,7 @@ export class MeltemRoomCard extends LitElement {
                           title=${tileAlert.label}
                           @click=${onAlertClick}
                         >
-                          <ha-icon icon=${tileAlert.icon} aria-hidden="true"></ha-icon>
-                          ${
-                            tileAlert.count > 1
-                              ? html`<span class="mv-tile-alert-count">${tileAlert.count}</span>`
-                              : nothing
-                          }
+                          ${alertInner}
                         </button>
                       `
                     : html`
@@ -1669,93 +1590,35 @@ export class MeltemRoomCard extends LitElement {
                           aria-label=${alertAriaLabel}
                           title=${tileAlert.label}
                         >
-                          <ha-icon icon=${tileAlert.icon} aria-hidden="true"></ha-icon>
-                          ${
-                            tileAlert.count > 1
-                              ? html`<span class="mv-tile-alert-count">${tileAlert.count}</span>`
-                              : nothing
-                          }
+                          ${alertInner}
                         </span>
                       `
                   : nothing
               }
 
-              <button
-                type="button"
-                class="mv-icon-btn mv-power-btn mv-tile-power ${isRunning ? "is-on" : ""}"
-                aria-label=${powerAriaLabel}
-                ?disabled=${controlsDisabled || !canTogglePower}
-                @click=${() => void this._onTogglePower(data)}
-              >
-                <ha-icon icon="mdi:power" aria-hidden="true"></ha-icon>
-              </button>
+              ${this._renderPowerButton(view, "mv-tile-power")}
             </div>
           </div>
 
-          <mv-airflow-slider
-            class="mv-tile-slider"
-            .value=${live(this._previewSupply ?? coupledSliderValue(target))}
-            .measured=${singleMeasured}
-            .max=${data.max_airflow}
-            .tone=${sliderTone}
-            .disabled=${sliderDisabled}
-            .pending=${isPending}
-            .autoModulated=${isAutoModulated}
-            .overrideHint=${overrideHint}
-            .showTicks=${false}
-            .label=${`${data.name} ${common.balanced}`}
-            .unitLabel=${common.m3h_unit}
-            @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
-              this._previewSupply = ev.detail.value;
-              this._previewExtract = ev.detail.value;
-            }}
-            @airflow-cancel=${() => {
-              this._previewSupply = null;
-              this._previewExtract = null;
-            }}
-            @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
-              if (this._busy) {
-                ev.preventDefault();
-                this._previewSupply = null;
-                this._previewExtract = null;
-                return;
-              }
-              void this._sendAirflow(data, ev.detail.value, ev.detail.value);
-            }}
-          ></mv-airflow-slider>
+          ${this._renderCoupledSlider(view, { className: "mv-tile-slider", showTicks: false })}
 
           ${
             tileKpis.length > 0
               ? html`
                   <div class="mv-tile-kpis">
                     ${tileKpis.map((item) => {
-                      const toneClass = item.tone === "neutral" ? "" : `is-${item.tone}`;
                       const ariaText = `${item.label}: ${item.value}`;
-                      if (item.entityId) {
-                        const entityId = item.entityId;
-                        return html`
-                          <button
-                            type="button"
-                            class="mv-metric-item mv-kpi-chip mv-tile-kpi-item ${toneClass}"
-                            aria-label=${ariaText}
-                            title=${ariaText}
-                            @click=${() => dispatchMoreInfo(this, entityId)}
-                          >
-                            <ha-icon icon=${item.icon} aria-hidden="true"></ha-icon>
-                            <span class="mv-kpi-chip-val">${item.value}</span>
-                          </button>
-                        `;
-                      }
-                      return html`
-                        <span
-                          class="mv-metric-item mv-kpi-chip mv-tile-kpi-item ${toneClass}"
-                          title=${ariaText}
-                        >
-                          <ha-icon icon=${item.icon} aria-hidden="true"></ha-icon>
-                          <span class="mv-sr-only">${item.label}: </span>
-                          <span class="mv-kpi-chip-val">${item.value}</span>
-                        </span>
-                      `;
+                      return this._renderEntityMetric({
+                        baseClass: "mv-metric-item mv-kpi-chip mv-tile-kpi-item",
+                        icon: item.icon,
+                        label: item.label,
+                        srLabel: true,
+                        value: item.value,
+                        entityId: item.entityId,
+                        tone: item.tone,
+                        title: ariaText,
+                        ariaLabel: item.entityId ? ariaText : undefined,
+                      });
                     })}
                   </div>
                 `
@@ -1766,48 +1629,16 @@ export class MeltemRoomCard extends LitElement {
     `;
   }
 
-  protected override render(): TemplateResult {
-    const lang = this._lang();
-    const common = resolveCardLabels(COMMON_UI_I18N, lang);
-    const room = resolveCardLabels(ROOM_CARD_I18N, lang);
-    const err = this._widget.error;
-    const data = this._widget.data;
-
-    if (err && !data) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderErrorBox(err, common.retry, this._widget.retry)}
-        </ha-card>
-      `;
-    }
-
-    if (!data) {
-      return html`
-        <ha-card class="is-chrome-state" aria-busy="true" aria-label=${common.loading}>
-          ${renderCardSkeleton(
-            resolveRoomLayout(this._config) === "tile" ? [24, 30] : [20, 40, 28],
-            common.loading,
-          )}
-        </ha-card>
-      `;
-    }
-
-    if (!data.found) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderEmptyState(common.unit_not_found, "mdi:air-filter")}
-        </ha-card>
-      `;
-    }
-
+  private _buildRenderView(
+    data: RoomOverviewPayload,
+    room: RoomLabels,
+    common: CommonLabels,
+    lang: string,
+    err: string | null,
+  ): RoomRenderView {
     const layout = resolveRoomLayout(this._config);
     const isTile = layout === "tile";
     const compact = layout === "compact";
-    const showHeader = this._config.show_header !== false;
-    const showProfileBadge = !compact && this._config.show_profile_badge !== false;
-    const tone = computeRoomCardTone(data);
-    const headerIcon = computeRoomHeaderIcon(data);
-    const modeBadge = computeModeBadge(data, room, common);
     const splitMode = isTile ? false : resolveSplitMode(data, this._splitOverride);
     const target = effectiveTargetPair(data);
     const headline = computeAirflowHeadline(
@@ -1822,115 +1653,110 @@ export class MeltemRoomCard extends LitElement {
       this._showConfirmed,
       common,
     );
+    const inlineWriteBadge =
+      writeBadge && isTransientWriteStatus(data.write_status) ? writeBadge : null;
     const isSensorControlled = isSensorControlledMode(data.operation_mode);
     const isStopped = isRoomStopped(data);
-    const controlsDisabled = !data.available || this._busy;
+    const isRunning = !isStopped && headline.mode !== "unknown";
+    const restoreValue = clampAirflow(this._lastNonZero, data.max_airflow);
+    const powerAriaLabel = isRunning
+      ? room.power_off
+      : room.power_on_restore.replaceAll("{value}", String(restoreValue));
+    const splitAriaLabel =
+      headline.mode === "split"
+        ? `${common.supply} ${headline.supplyValue ?? "—"} ${common.m3h_unit}, ${common.extract} ${headline.extractValue ?? "—"} ${common.m3h_unit}`
+        : undefined;
+    const isPreviewing = this._previewSupply !== null || this._previewExtract !== null;
+    const actualMismatch = inlineWriteBadge
+      ? null
+      : computeActualMismatchText(data, target, splitMode, headline.mode, isPreviewing);
     const canControlAirflow = Boolean(
       data.device_id || data.entities.supply_level || data.entities.extract_level,
     );
     const canTogglePower =
       canControlAirflow &&
       (isStopped || target.known || isSensorControlled || Boolean(data.intensive_active));
-    const isPending = data.level_source === "pending" || this._busy;
-    const sliderTone = data.intensive_active ? "intensive" : "balanced";
-    const navPath = this._config.navigation_path?.trim();
-    const kpiMode = resolveRoomKpiMode(this._config);
-    const isPreviewing = this._previewSupply !== null || this._previewExtract !== null;
-    const isAutoModulated = isSensorControlled && data.level_source === "measured";
-    const isPreviewingOverride = isSensorControlled && isPreviewing;
     const writeAnnouncement = writeBadge
       ? writeBadge.detail
         ? `${writeBadge.label}: ${writeBadge.detail}`
         : writeBadge.label
       : "";
 
-    if (isTile) {
-      return this._renderTileLayout(
-        data,
-        room,
-        common,
-        lang,
-        tone,
-        headerIcon,
-        modeBadge,
-        headline,
-        target,
-        writeBadge,
-        isStopped,
-        isPreviewing,
-        isPending,
-        isAutoModulated,
-        isSensorControlled,
-        canControlAirflow,
-        canTogglePower,
-        controlsDisabled,
-        sliderTone,
-        showHeader,
-        navPath,
-        kpiMode,
-        err,
-        writeAnnouncement,
-      );
+    return {
+      data,
+      room,
+      common,
+      lang,
+      layout,
+      compact,
+      tone: computeRoomCardTone(data),
+      headerIcon: computeRoomHeaderIcon(data),
+      modeBadge: computeModeBadge(data, room, common),
+      splitMode,
+      target,
+      headline,
+      writeBadge,
+      inlineWriteBadge,
+      actualMismatch,
+      isSensorControlled,
+      isStopped,
+      isRunning,
+      powerAriaLabel,
+      splitAriaLabel,
+      controlsDisabled: !data.available || this._busy,
+      canControlAirflow,
+      canTogglePower,
+      isPending: data.level_source === "pending" || this._busy,
+      sliderTone: data.intensive_active ? "intensive" : "balanced",
+      showHeader: this._config.show_header !== false,
+      showProfileBadge: !compact && this._config.show_profile_badge !== false,
+      navPath: this._config.navigation_path?.trim(),
+      kpiMode: resolveRoomKpiMode(this._config),
+      isPreviewing,
+      isAutoModulated: isSensorControlled && data.level_source === "measured",
+      isPreviewingOverride: isSensorControlled && isPreviewing,
+      err,
+      writeAnnouncement,
+    };
+  }
+
+  protected override render(): TemplateResult {
+    const lang = this._lang();
+    const common = resolveCardLabels(COMMON_UI_I18N, lang);
+    const room = resolveCardLabels(ROOM_CARD_I18N, lang);
+    const err = this._widget.error;
+    const data = this._widget.data;
+    const chrome = renderCardChromeState({
+      loading: !data,
+      hasData: Boolean(data),
+      error: err,
+      errorFirst: true,
+      lang,
+      skeletonHeights: resolveRoomLayout(this._config) === "tile" ? [24, 30] : [20, 40, 28],
+      onRetry: this._widget.retry,
+      emptyMessage: data && !data.found ? common.unit_not_found : null,
+      emptyIcon: "mdi:air-filter",
+    });
+    if (chrome || !data) return chrome!;
+
+    const view = this._buildRenderView(data, room, common, lang, err);
+    if (view.layout === "tile") {
+      return this._renderTileLayout(view);
     }
 
     return html`
-      <ha-card class="mv-room-card tone-${tone} ${compact ? "is-compact" : ""}">
-        ${
-          showHeader
-            ? this._renderHeader(data, common, modeBadge, headerIcon, showProfileBadge, navPath)
-            : nothing
-        }
+      <ha-card class="mv-room-card tone-${view.tone} ${view.compact ? "is-compact" : ""}">
+        ${view.showHeader ? this._renderHeader(view) : nothing}
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, common.retry, this._widget.retry)}
-          <span class="mv-sr-only" role="status" aria-live="polite">${writeAnnouncement}</span>
+          <span class="mv-sr-only" role="status" aria-live="polite">${view.writeAnnouncement}</span>
           ${this._renderAlerts(data.alerts)}
-          ${this._renderHero(
-            data,
-            room,
-            common,
-            headline,
-            target,
-            writeBadge,
-            splitMode,
-            isStopped,
-            isPreviewing,
-            canControlAirflow,
-            canTogglePower,
-            controlsDisabled,
-            compact,
-          )}
-          ${this._renderStatusStrip(
-            data,
-            room,
-            writeBadge,
-            compact,
-            isAutoModulated,
-            isPreviewingOverride,
-          )}
-          ${this._renderSliders(
-            data,
-            room,
-            common,
-            target,
-            splitMode,
-            controlsDisabled,
-            canControlAirflow,
-            isPending,
-            isAutoModulated,
-            isSensorControlled,
-            sliderTone,
-          )}
-          ${this._renderToolbar(
-            data,
-            room,
-            common,
-            isStopped,
-            isSensorControlled,
-            controlsDisabled,
-            compact,
-          )}
-          ${this._renderKpisAndFooter(data, room, common, kpiMode)}
+          ${this._renderHero(view)}
+          ${this._renderStatusStrip(view)}
+          ${this._renderSliders(view)}
+          ${this._renderToolbar(view)}
+          ${this._renderKpisAndFooter(view)}
         </div>
       </ha-card>
     `;

@@ -9,15 +9,18 @@
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { RoomCardI18nKey } from "../../generated/i18n/room.ts";
 import type { RoomOverviewPayload, WriteStatusKind } from "../../generated/ws_types.ts";
+import { formatAirflow, formatPercent, formatTemperature } from "../../shared/format.ts";
 import {
-  formatAirflow,
-  formatDecimal,
-  formatPercent,
-  formatTemperature,
-} from "../../shared/format.ts";
-import type { CardTone, ChipTone } from "../shared.ts";
+  type CardTone,
+  type ChipTone,
+  co2ChipTone,
+  computeWriteStatusBadge,
+  formatDehumTooltip,
+  isSensorControlledOperationMode as isSensorControlledMode,
+  isTerminalWriteIssue,
+} from "../shared.ts";
 
-export type { CardTone, ChipTone };
+export { type CardTone, type ChipTone, co2ChipTone, isSensorControlledMode };
 
 export interface ModeBadgeInfo {
   label: string;
@@ -164,11 +167,6 @@ export function airflowToFanPercentage(airflow: number, maxAirflow: number): num
   if (clamped <= 0) return 0;
   if (clamped >= hi) return 100;
   return Math.min(100, Math.max(1, Math.floor((clamped * 100) / hi)));
-}
-
-/** Return true when `operation_mode` delegates airflow regulation to an on-unit sensor curve. */
-export function isSensorControlledMode(mode: string | null | undefined): boolean {
-  return mode === "humidity_control" || mode === "co2_control" || mode === "automatic";
 }
 
 /** Decide whether the card should display two split sliders or one coupled slider. */
@@ -445,38 +443,10 @@ export function computeWriteBadge(
   showConfirmed: boolean,
   common: CommonLabels,
 ): RoomWriteBadge | null {
-  if (!status || status === "superseded") {
-    return null;
-  }
-  if (status === "confirmed") {
-    if (!showConfirmed) return null;
-    return { label: common.confirmed, tone: "ok", icon: "mdi:check-circle-outline", detail: null };
-  }
-  switch (status) {
-    case "pending":
-      return { label: common.pending, tone: "info", icon: "mdi:progress-clock", detail: null };
-    case "mismatch":
-      return { label: common.mismatch, tone: "warn", icon: "mdi:alert-outline", detail };
-    case "unconfirmed":
-      return { label: common.unconfirmed, tone: "warn", icon: "mdi:clock-alert-outline", detail };
-    case "unverifiable":
-      return {
-        label: common.unverifiable,
-        tone: "info",
-        icon: "mdi:information-outline",
-        detail,
-      };
-    case "failed":
-      return { label: common.failed, tone: "error", icon: "mdi:alert-circle-outline", detail };
-  }
-}
-
-/** CO₂ calm traffic-light orientation (`< 800`, `800–1200`, `> 1200 ppm`). */
-export function co2ChipTone(ppm: number | null): ChipTone {
-  if (ppm === null) return "neutral";
-  if (ppm > 1200) return "error";
-  if (ppm >= 800) return "warn";
-  return "ok";
+  const badge = computeWriteStatusBadge(status, detail, common, { showConfirmed });
+  return badge
+    ? { label: badge.label, tone: badge.tone, icon: badge.icon, detail: badge.detail }
+    : null;
 }
 
 /** Filter remaining-days tone. */
@@ -566,15 +536,13 @@ export function formatDehumidifyTooltip(
   lang: string,
   template: string,
 ): string {
-  const supply =
-    data.absolute_humidity_supply_air !== null
-      ? formatDecimal(data.absolute_humidity_supply_air, 1, lang)
-      : "—";
-  const extract =
-    data.absolute_humidity_extract_air !== null
-      ? formatDecimal(data.absolute_humidity_extract_air, 1, lang)
-      : "—";
-  return template.replaceAll("{supply}", supply).replaceAll("{extract}", extract);
+  return formatDehumTooltip(
+    data.dehumidification_possible,
+    data.absolute_humidity_supply_air,
+    data.absolute_humidity_extract_air,
+    lang,
+    template,
+  );
 }
 
 function _tileAlertSeverityRank(severity: TileAlertInfo["severity"]): number {
@@ -613,12 +581,7 @@ export function computeTileAlert(
     issues.push({ severity, icon, text: alert.title, entityId: alert.entity_id });
   }
 
-  if (
-    writeBadge &&
-    (data.write_status === "failed" ||
-      data.write_status === "mismatch" ||
-      data.write_status === "unconfirmed")
-  ) {
+  if (writeBadge && isTerminalWriteIssue(data.write_status)) {
     const severity: TileAlertInfo["severity"] = data.write_status === "failed" ? "error" : "warn";
     const text = writeBadge.detail ? `${writeBadge.label}: ${writeBadge.detail}` : writeBadge.label;
     const entityId = data.entities.supply_level ?? data.entities.extract_level ?? null;

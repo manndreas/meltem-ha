@@ -31,8 +31,12 @@ export function isSensorControlledOperationMode(mode: string | null | undefined)
   return typeof mode === "string" && _SENSOR_CONTROL_MODES.has(mode);
 }
 
+export type TerminalWriteIssueKind = "failed" | "mismatch" | "unconfirmed";
+
 /** Return true when a coordinator write status represents a terminal failure/warning issue. */
-export function isTerminalWriteIssue(status: WriteStatusKind | null | undefined): boolean {
+export function isTerminalWriteIssue(
+  status: WriteStatusKind | null | undefined,
+): status is TerminalWriteIssueKind {
   return status === "failed" || status === "mismatch" || status === "unconfirmed";
 }
 
@@ -406,7 +410,7 @@ export function handleSpaLinkClick(ev: MouseEvent, path: string | null | undefin
   navigateToLovelacePath(path);
 }
 
-/** Focus the first matching Shadow DOM element after the host's next Lit update completes. */
+/** Focus the first enabled matching Shadow DOM element after the host's next Lit update completes. */
 export function focusShadowElement(
   host: Element & { updateComplete: Promise<unknown>; shadowRoot: ShadowRoot | null },
   selectorOrSelectors: string | readonly string[],
@@ -416,7 +420,8 @@ export function focusShadowElement(
   void host.updateComplete.then(() => {
     if (!host.isConnected) return;
     for (const selector of selectors) {
-      const target = host.shadowRoot?.querySelector<HTMLElement>(selector);
+      const candidates = Array.from(host.shadowRoot?.querySelectorAll<HTMLElement>(selector) ?? []);
+      const target = candidates.find((el) => !(el as HTMLButtonElement).disabled);
       if (target) {
         target.focus();
         return;

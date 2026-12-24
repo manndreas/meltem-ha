@@ -218,7 +218,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     fail = false;
     retryCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-error-box .mv-retry-btn")?.click();
     await vi.waitFor(() => {
-      expect(retryCard.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      expect(retryCard.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
       expect(retryCard.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
       expect(retryCard.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-red")).toBe(
         true,
@@ -356,7 +356,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     };
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
     });
 
     // Mixed unavailable + unknown -> Waiting header badge (not green All OK), progressbars omit aria-valuenow.
@@ -469,7 +469,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       callWS: callWS as unknown as HomeAssistant["callWS"],
     };
     await vi.waitFor(() => {
-      expect(fallbackCard.shadowRoot?.querySelector(".fm-list")).not.toBeNull();
+      expect(fallbackCard.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
     });
     shouldFailWs = true;
     fallbackCard.hass = {

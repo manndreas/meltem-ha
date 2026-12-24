@@ -3,7 +3,10 @@
  * helpers for `custom:meltem-unit-settings-card`.
  */
 
-import type { SettingFieldPayload, UnitSettingsPayload, WriteStatusKind } from "../../types.ts";
+import type { SettingFieldPayload, UnitSettingsPayload } from "../../types.ts";
+import { isTerminalWriteIssue, type TerminalWriteIssueKind } from "../shared.ts";
+
+export { isTerminalWriteIssue, type TerminalWriteIssueKind as TerminalWriteIssue };
 
 export type CurveKind = "humidity" | "co2";
 
@@ -81,15 +84,6 @@ export function findField(
   key: string,
 ): SettingFieldPayload | undefined {
   return allSettingFields(payload).find((f) => f.key === key);
-}
-
-export type TerminalWriteIssue = "failed" | "mismatch" | "unconfirmed";
-
-/** Return true when a write status represents a terminal readback or transport issue. */
-export function isTerminalWriteIssue(
-  status: WriteStatusKind | null | undefined,
-): status is TerminalWriteIssue {
-  return status === "failed" || status === "mismatch" || status === "unconfirmed";
 }
 
 /** Return true when the unit's live operating mode actively evaluates the given curve. */
@@ -336,7 +330,7 @@ export function buildControlCurveGeometry(
   const x0 = padLeft;
   const x1 = xOf(start);
   const x3 = CURVE_W - padRight;
-  const x2 = Math.min(x3, Math.max(x1, Math.min(x3, Math.max(x1 + 10, xOf(rampEndVal)))));
+  const x2 = Math.min(x3, Math.max(x1 + 10, xOf(rampEndVal)));
   const yMin = yOf(lo);
   const yMax = yOf(hi);
   const yBase = padTop + plotH;

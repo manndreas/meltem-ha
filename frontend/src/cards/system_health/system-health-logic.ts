@@ -15,7 +15,7 @@ import type {
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
 import { formatDateTime } from "../../shared/format.ts";
-import { type CardTone, tCard } from "../shared.ts";
+import { type CardTone, computeWriteStatusBadge, resolveCardLabels, tCard } from "../shared.ts";
 
 export const SUCCESS_RATE_OK_MIN = 98;
 export const SUCCESS_RATE_WARN_MIN = 90;
@@ -247,25 +247,21 @@ export function writeStatusBadge(
   status: WriteStatusKind,
   lang: string,
 ): { label: string; tone: BadgeTone } {
-  switch (status) {
-    case "confirmed":
-      return { label: tCard(COMMON_UI_I18N, lang, "confirmed"), tone: "ok" };
-    case "pending":
-      return { label: tCard(COMMON_UI_I18N, lang, "pending"), tone: "info" };
-    case "unverifiable":
-      return { label: tCard(COMMON_UI_I18N, lang, "unverifiable"), tone: "muted" };
-    case "superseded":
-      return {
-        label: tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_status_superseded"),
-        tone: "muted",
-      };
-    case "mismatch":
-      return { label: tCard(COMMON_UI_I18N, lang, "mismatch"), tone: "warn" };
-    case "unconfirmed":
-      return { label: tCard(COMMON_UI_I18N, lang, "unconfirmed"), tone: "warn" };
-    case "failed":
-      return { label: tCard(COMMON_UI_I18N, lang, "failed"), tone: "error" };
+  if (status === "superseded") {
+    return {
+      label: tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_status_superseded"),
+      tone: "muted",
+    };
   }
+  const badge = computeWriteStatusBadge(status, null, resolveCardLabels(COMMON_UI_I18N, lang), {
+    showConfirmed: true,
+  });
+  if (!badge) {
+    return { label: status, tone: "muted" };
+  }
+  const tone: BadgeTone =
+    status === "unverifiable" || badge.tone === "neutral" ? "muted" : badge.tone;
+  return { label: badge.label, tone };
 }
 
 export function formatRelativeAge(iso: string | null, nowMs: number, lang: string): string {

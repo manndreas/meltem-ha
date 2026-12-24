@@ -41,9 +41,10 @@ export function renderDismissibleErrorBox(
   message: string,
   closeLabel: string,
   onDismiss: () => void,
+  role: string | null = "alert",
 ): TemplateResult {
   return html`
-    <div class="mv-error-box" role="alert">
+    <div class="mv-error-box" role=${role || nothing}>
       <span class="mv-error-msg">
         <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
         <span>${message}</span>
@@ -148,19 +149,22 @@ export interface CardHeaderOptions {
   trailing?: TemplateResult | typeof nothing;
   headerClass?: string;
   titleClass?: string;
+  /** Render the title wrapper as a semantic `<h2>` instead of a `<div>`. */
+  heading?: boolean;
 }
 
 /** Render a standard Tier-0 `.mv-card-header` bar. */
 export function renderCardHeader(opts: CardHeaderOptions): TemplateResult {
   const headerCls = opts.headerClass ? `mv-card-header ${opts.headerClass}` : "mv-card-header";
   const titleCls = opts.titleClass ? `mv-card-title ${opts.titleClass}` : "mv-card-title";
+  const titleBody = html`
+    <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
+    <span>${opts.title}</span>
+    ${opts.titleSuffix ?? nothing}
+  `;
   return html`
     <div class=${headerCls}>
-      <div class=${titleCls}>
-        <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
-        <span>${opts.title}</span>
-        ${opts.titleSuffix ?? nothing}
-      </div>
+      ${opts.heading ? html`<h2 class=${titleCls}>${titleBody}</h2>` : html`<div class=${titleCls}>${titleBody}</div>`}
       ${opts.trailing ?? nothing}
     </div>
   `;
@@ -179,23 +183,36 @@ export interface AlertRowOptions {
   title: string;
   detail?: string | null;
   extraClass?: string;
+  titleClass?: string;
   action?: TemplateResult | typeof nothing;
   role?: string;
+  onClick?: () => void;
 }
 
-/** Render a standard Tier-1 `.mv-alert-row` item. */
+/** Render a standard Tier-1 `.mv-alert-row` item (polymorphic `<button>` when `onClick` is set). */
 export function renderAlertRow(opts: AlertRowOptions): TemplateResult {
   const icon = opts.icon ?? alertSeverityIcon(opts.severity);
   const cls = opts.extraClass
     ? `mv-alert-row sev-${opts.severity} ${opts.extraClass}`
     : `mv-alert-row sev-${opts.severity}`;
+  const titleCls = opts.titleClass ?? "mv-alert-row-title";
+  const textContent = html`
+    <span class=${titleCls}>${opts.title}</span>
+    ${opts.detail ? html`<span class="mv-alert-row-detail">${opts.detail}</span>` : nothing}
+  `;
+  if (opts.onClick) {
+    return html`
+      <button type="button" class=${cls} @click=${opts.onClick}>
+        <ha-icon class="mv-alert-row-icon" icon=${icon} aria-hidden="true"></ha-icon>
+        <span class="mv-alert-row-text">${textContent}</span>
+        ${opts.action ?? nothing}
+      </button>
+    `;
+  }
   return html`
     <div class=${cls} role=${opts.role || nothing}>
       <ha-icon class="mv-alert-row-icon" icon=${icon} aria-hidden="true"></ha-icon>
-      <div class="mv-alert-row-text">
-        <span class="mv-alert-row-title">${opts.title}</span>
-        ${opts.detail ? html`<span class="mv-alert-row-detail">${opts.detail}</span>` : nothing}
-      </div>
+      <div class="mv-alert-row-text">${textContent}</div>
       ${opts.action ?? nothing}
     </div>
   `;

@@ -37,18 +37,25 @@ import {
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
 import {
-  renderCardSkeleton,
-  renderEmptyState,
-  renderErrorBox,
+  renderAlertRow,
+  renderCardChromeState,
+  renderCardHeader,
+  renderDismissibleErrorBox,
+  renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
+  buildEntityWatchKey,
   callHaService,
+  canNavigateRoom,
   dispatchMoreInfo,
+  focusShadowElement,
   navigateToLovelacePath,
   resolveCardLabels,
   resolveCardLang,
+  runSequentialUnitWrites,
+  type SequentialUnitWriteTarget,
 } from "../shared.ts";
 import {
   type CommonLabels,
@@ -80,6 +87,7 @@ import {
 } from "./house-logic.ts";
 import { HOUSE_CARD_STYLES } from "./house-styles.ts";
 
+const _META = cardMeta("meltem-house-control-card");
 const _COLLAPSED_ALERT_LIMIT = 2;
 
 function _formatTargetToast(
@@ -157,11 +165,11 @@ export class MeltemHouseControlCard extends LitElement {
   }
 
   static getStubConfig(): Record<string, unknown> {
-    return cardMeta("meltem-house-control-card").stubConfig();
+    return _META.stubConfig();
   }
 
   static getConfigForm(): Record<string, unknown> {
-    return cardMeta("meltem-house-control-card").configForm?.() ?? {};
+    return _META.configForm?.() ?? {};
   }
 
   setConfig(config: HouseCardConfig): void {
@@ -189,11 +197,11 @@ export class MeltemHouseControlCard extends LitElement {
   }
 
   getCardSize(): number {
-    return resolveCardSize(cardMeta("meltem-house-control-card"));
+    return resolveCardSize(_META);
   }
 
   getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(cardMeta("meltem-house-control-card"));
+    return resolveGridOptions(_META);
   }
 
   override disconnectedCallback(): void {
@@ -206,60 +214,28 @@ export class MeltemHouseControlCard extends LitElement {
   }
 
   private _watchKey(): string {
-    const states = this._widget.hass?.states;
     const data = this._widget.data;
-    if (!states || !data?.found) return "";
-    const idSet = new Set<string>();
-    for (const id of Object.values(data.gateway_entities)) {
-      if (id) idSet.add(id);
-    }
-    if (data.outdoor_temperature_entity_id) {
-      idSet.add(data.outdoor_temperature_entity_id);
-    }
+    if (!data?.found) return "";
+    const ids: Array<string | null | undefined> = [
+      ...Object.values(data.gateway_entities),
+      data.outdoor_temperature_entity_id,
+    ];
     for (const unit of data.units) {
-      if (unit.preset_mode_entity_id) idSet.add(unit.preset_mode_entity_id);
-      if (unit.operation_mode_entity_id) idSet.add(unit.operation_mode_entity_id);
-      if (unit.intensive_entity_id) idSet.add(unit.intensive_entity_id);
+      ids.push(unit.preset_mode_entity_id, unit.operation_mode_entity_id, unit.intensive_entity_id);
     }
     for (const alert of data.alerts) {
-      if (alert.entity_id) idSet.add(alert.entity_id);
+      ids.push(alert.entity_id);
     }
-    return Array.from(idSet)
-      .sort()
-      .map((id) => `${id}:${states[id]?.state ?? ""}:${states[id]?.last_updated ?? ""}`)
-      .join("|");
+    return buildEntityWatchKey(this._widget.hass?.states, ids);
   }
 
   private _lang(): string {
     return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
-  private _focusElement(selector: string): void {
-    void this.updateComplete.then(() => {
-      if (!this.isConnected) return;
-      this.shadowRoot?.querySelector<HTMLElement>(selector)?.focus();
-    });
-  }
-
-  private _focusFirstAvailable(selectors: readonly string[]): void {
-    void this.updateComplete.then(() => {
-      if (!this.isConnected) return;
-      for (const selector of selectors) {
-        const candidates = Array.from(
-          this.shadowRoot?.querySelectorAll<HTMLElement>(selector) ?? [],
-        );
-        const target = candidates.find((el) => !(el as HTMLButtonElement).disabled);
-        if (target) {
-          target.focus();
-          return;
-        }
-      }
-    });
-  }
-
   private _dismissActionError(): void {
     this._actionError = null;
-    this._focusFirstAvailable([
+    focusShadowElement(this, [
       ".mv-house-presets-seg .mv-seg-btn",
       ".mv-preset-btn",
       ".mv-house-cv-link",
@@ -272,13 +248,51 @@ export class MeltemHouseControlCard extends LitElement {
     if (this._confirmAllOff) {
       ev.preventDefault();
       this._confirmAllOff = false;
-      this._focusElement(".mv-preset-off");
+      focusShadowElement(this, ".mv-preset-off");
     } else if (this._customOpen) {
       ev.preventDefault();
       this._customOpen = false;
-      this._focusElement(".mv-preset-custom");
+      focusShadowElement(this, ".mv-preset-custom");
     }
   };
+
+  private async _runUnitWriteBatch(
+    targets: readonly SequentialUnitWriteTarget[],
+    buildSuccessToast: () => string,
+  ): Promise<void> {
+    const gen = ++this._actionGen;
+    this._busy = true;
+    this._busyTargetCount = targets.length;
+    this._actionError = null;
+    this._confirmAllOff = false;
+    this._customOpen = false;
+    try {
+      const result = await runSequentialUnitWrites(
+        targets,
+        this._lang(),
+        () => gen === this._actionGen,
+      );
+      if (result.aborted) return;
+      if (!result.ok) {
+        const msg = result.errorMessage ?? "";
+        this._actionError = msg;
+        showToast(msg, { host: this, kind: "error" });
+        if (result.updated.length > 0 && !this._widget.isSubscribed) {
+          void this._widget.refresh();
+        }
+        return;
+      }
+      showToast(buildSuccessToast(), { host: this, kind: "info" });
+      if (!this._widget.isSubscribed) {
+        void this._widget.refresh();
+      }
+    } finally {
+      if (gen === this._actionGen) {
+        this._busy = false;
+        this._busyTargetCount = 0;
+      }
+    }
+  }
 
   private async _applyHouseAirflow(
     data: HouseOverviewPayload,
@@ -349,58 +363,24 @@ export class MeltemHouseControlCard extends LitElement {
     const hass = this._widget.hass;
     const targets = collectPresetModeTargets(data);
     if (!hass || this._busy || data.gateway_connected === false || targets.length === 0) return;
-    const gen = ++this._actionGen;
-    this._busy = true;
-    this._busyTargetCount = targets.length;
-    this._actionError = null;
-    this._confirmAllOff = false;
-    this._customOpen = false;
-    const updated: string[] = [];
-    const common = resolveCardLabels(COMMON_UI_I18N, this._lang());
-    try {
-      for (const target of targets) {
-        try {
-          await callHaService(hass, "select", "select_option", {
+    await this._runUnitWriteBatch(
+      targets.map((target) => ({
+        unitName: target.unitName,
+        run: () =>
+          callHaService(hass, "select", "select_option", {
             entity_id: target.entityId,
             option: preset.option,
-          });
-        } catch (err: unknown) {
-          if (gen !== this._actionGen) return;
-          const reason = extractHaErrorMessage(err, undefined, this._lang());
-          const msg =
-            updated.length > 0
-              ? common.error_partial_write
-                  .replaceAll("{unit}", target.unitName)
-                  .replaceAll("{reason}", reason)
-                  .replaceAll("{updated_units}", updated.join(", "))
-              : reason;
-          this._actionError = msg;
-          showToast(msg, { host: this, kind: "error" });
-          if (updated.length > 0 && !this._widget.isSubscribed) {
-            void this._widget.refresh();
-          }
-          return;
-        }
-        updated.push(target.unitName);
-      }
-      if (gen !== this._actionGen) return;
-      const message = _formatTargetToast(
-        house.toast_house_preset_sent,
-        house.toast_house_preset_sent_partial,
-        targets.length,
-        data.configured_unit_count,
-        { preset: presetLabel },
-      );
-      showToast(message, { host: this, kind: "info" });
-      if (!this._widget.isSubscribed) {
-        void this._widget.refresh();
-      }
-    } finally {
-      if (gen === this._actionGen) {
-        this._busy = false;
-        this._busyTargetCount = 0;
-      }
-    }
+          }),
+      })),
+      () =>
+        _formatTargetToast(
+          house.toast_house_preset_sent,
+          house.toast_house_preset_sent_partial,
+          targets.length,
+          data.configured_unit_count,
+          { preset: presetLabel },
+        ),
+    );
   }
 
   private async _applyHouseSensorMode(
@@ -417,56 +397,23 @@ export class MeltemHouseControlCard extends LitElement {
       showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
       return;
     }
-    const gen = ++this._actionGen;
-    this._busy = true;
-    this._busyTargetCount = targets.length;
-    this._actionError = null;
-    this._confirmAllOff = false;
-    this._customOpen = false;
-    const updated: string[] = [];
-    try {
-      for (const target of targets) {
-        try {
-          await callHaService(hass, "select", "select_option", {
+    await this._runUnitWriteBatch(
+      targets.map((target) => ({
+        unitName: target.unitName,
+        run: () =>
+          callHaService(hass, "select", "select_option", {
             entity_id: target.entityId,
             option: target.option,
-          });
-        } catch (err: unknown) {
-          if (gen !== this._actionGen) return;
-          const reason = extractHaErrorMessage(err, undefined, this._lang());
-          const msg =
-            updated.length > 0
-              ? common.error_partial_write
-                  .replaceAll("{unit}", target.unitName)
-                  .replaceAll("{reason}", reason)
-                  .replaceAll("{updated_units}", updated.join(", "))
-              : reason;
-          this._actionError = msg;
-          showToast(msg, { host: this, kind: "error" });
-          if (updated.length > 0 && !this._widget.isSubscribed) {
-            void this._widget.refresh();
-          }
-          return;
-        }
-        updated.push(target.unitName);
-      }
-      if (gen !== this._actionGen) return;
-      const message = _formatTargetToast(
-        common.toast_sensor_sent,
-        common.toast_sensor_sent_partial,
-        targets.length,
-        data.configured_unit_count,
-      );
-      showToast(message, { host: this, kind: "info" });
-      if (!this._widget.isSubscribed) {
-        void this._widget.refresh();
-      }
-    } finally {
-      if (gen === this._actionGen) {
-        this._busy = false;
-        this._busyTargetCount = 0;
-      }
-    }
+          }),
+      })),
+      () =>
+        _formatTargetToast(
+          common.toast_sensor_sent,
+          common.toast_sensor_sent_partial,
+          targets.length,
+          data.configured_unit_count,
+        ),
+    );
   }
 
   private async _returnCrossVentToSensor(
@@ -478,161 +425,85 @@ export class MeltemHouseControlCard extends LitElement {
     const hass = this._widget.hass;
     if (!hass || this._busy || data.gateway_connected === false) return;
     const { sensorTargets, plainBalancedTargets } = planSensorReturn(data.units, returnFlow);
-    const totalTargets = sensorTargets.length + plainBalancedTargets.length;
-    if (totalTargets === 0) {
+    if (sensorTargets.length + plainBalancedTargets.length === 0) {
       this._actionError = null;
       this._confirmAllOff = false;
       this._customOpen = false;
       showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
       return;
     }
-    const gen = ++this._actionGen;
-    this._busy = true;
-    this._busyTargetCount = totalTargets;
-    this._actionError = null;
-    this._confirmAllOff = false;
-    this._customOpen = false;
-    const updated: string[] = [];
-    const reportPartialError = (unitName: string, err: unknown): void => {
-      if (gen !== this._actionGen) return;
-      const reason = extractHaErrorMessage(err, undefined, this._lang());
-      const msg =
-        updated.length > 0
-          ? common.error_partial_write
-              .replaceAll("{unit}", unitName)
-              .replaceAll("{reason}", reason)
-              .replaceAll("{updated_units}", updated.join(", "))
-          : reason;
-      this._actionError = msg;
-      showToast(msg, { host: this, kind: "error" });
-      if (updated.length > 0 && !this._widget.isSubscribed) {
-        void this._widget.refresh();
-      }
-    };
-    try {
-      for (const target of sensorTargets) {
-        try {
-          await callHaService(hass, "select", "select_option", {
+    const batchTargets: SequentialUnitWriteTarget[] = [
+      ...sensorTargets.map((target) => ({
+        unitName: target.unitName,
+        run: () =>
+          callHaService(hass, "select", "select_option", {
             entity_id: target.entityId,
             option: target.option,
-          });
-        } catch (err: unknown) {
-          reportPartialError(target.unitName, err);
-          return;
-        }
-        updated.push(target.unitName);
-      }
-      for (const target of plainBalancedTargets) {
-        try {
-          await callHaService(
+          }),
+      })),
+      ...plainBalancedTargets.map((target) => ({
+        unitName: target.unitName,
+        run: () =>
+          callHaService(
             hass,
             "meltem_ventilation",
             "set_airflow",
-            {
-              supply_airflow: target.airflow,
-              extract_airflow: target.airflow,
-            },
+            { supply_airflow: target.airflow, extract_airflow: target.airflow },
             { device_id: target.deviceId },
-          );
-        } catch (err: unknown) {
-          reportPartialError(target.unitName, err);
-          return;
-        }
-        updated.push(target.unitName);
-      }
-      if (gen !== this._actionGen) return;
-      let message: string;
+          ),
+      })),
+    ];
+    await this._runUnitWriteBatch(batchTargets, () => {
       if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
-        message = common.toast_sensor_mixed
+        return common.toast_sensor_mixed
           .replaceAll("{sensor_count}", String(sensorTargets.length))
           .replaceAll("{plain_count}", String(plainBalancedTargets.length))
           .replaceAll("{value}", String(returnFlow));
-      } else if (sensorTargets.length > 0) {
-        message = _formatTargetToast(
+      }
+      if (sensorTargets.length > 0) {
+        return _formatTargetToast(
           common.toast_sensor_sent,
           common.toast_sensor_sent_partial,
           sensorTargets.length,
           data.configured_unit_count,
         );
-      } else {
-        message = _formatTargetToast(
-          house.toast_balanced_restored,
-          house.toast_balanced_restored_partial,
-          plainBalancedTargets.length,
-          data.configured_unit_count,
-          { value: returnFlow },
-        );
       }
-      showToast(message, { host: this, kind: "info" });
-      if (!this._widget.isSubscribed) {
-        void this._widget.refresh();
-      }
-    } finally {
-      if (gen === this._actionGen) {
-        this._busy = false;
-        this._busyTargetCount = 0;
-      }
-    }
+      return _formatTargetToast(
+        house.toast_balanced_restored,
+        house.toast_balanced_restored_partial,
+        plainBalancedTargets.length,
+        data.configured_unit_count,
+        { value: returnFlow },
+      );
+    });
   }
 
   private async _toggleHouseIntensive(
     data: HouseOverviewPayload,
     turnOff: boolean,
     house: HouseLabels,
-    common: CommonLabels,
   ): Promise<void> {
     const hass = this._widget.hass;
     const targets = collectIntensiveTargets(data, !turnOff);
     if (!hass || this._busy || data.gateway_connected === false || targets.length === 0) return;
-    const gen = ++this._actionGen;
-    this._busy = true;
-    this._busyTargetCount = targets.length;
-    this._actionError = null;
-    this._confirmAllOff = false;
-    this._customOpen = false;
-    const updated: string[] = [];
-    try {
-      for (const target of targets) {
-        try {
-          await callHaService(hass, "switch", turnOff ? "turn_off" : "turn_on", {
+    await this._runUnitWriteBatch(
+      targets.map((target) => ({
+        unitName: target.unitName,
+        run: () =>
+          callHaService(hass, "switch", turnOff ? "turn_off" : "turn_on", {
             entity_id: target.entityId,
-          });
-        } catch (err: unknown) {
-          if (gen !== this._actionGen) return;
-          const reason = extractHaErrorMessage(err, undefined, this._lang());
-          const msg =
-            updated.length > 0
-              ? common.error_partial_write
-                  .replaceAll("{unit}", target.unitName)
-                  .replaceAll("{reason}", reason)
-                  .replaceAll("{updated_units}", updated.join(", "))
-              : reason;
-          this._actionError = msg;
-          showToast(msg, { host: this, kind: "error" });
-          if (updated.length > 0 && !this._widget.isSubscribed) {
-            void this._widget.refresh();
-          }
-          return;
-        }
-        updated.push(target.unitName);
-      }
-      if (gen !== this._actionGen) return;
-      const message = _formatTargetToast(
-        turnOff ? house.toast_house_intensive_off : house.toast_house_intensive_on,
-        turnOff ? house.toast_house_intensive_off_partial : house.toast_house_intensive_on_partial,
-        targets.length,
-        data.configured_unit_count,
-      );
-      showToast(message, { host: this, kind: "info" });
-      if (!this._widget.isSubscribed) {
-        void this._widget.refresh();
-      }
-    } finally {
-      if (gen === this._actionGen) {
-        this._busy = false;
-        this._busyTargetCount = 0;
-      }
-    }
+          }),
+      })),
+      () =>
+        _formatTargetToast(
+          turnOff ? house.toast_house_intensive_off : house.toast_house_intensive_on,
+          turnOff
+            ? house.toast_house_intensive_off_partial
+            : house.toast_house_intensive_on_partial,
+          targets.length,
+          data.configured_unit_count,
+        ),
+    );
   }
 
   private _toggleCustomSlider(data: HouseOverviewPayload): void {
@@ -648,7 +519,7 @@ export class MeltemHouseControlCard extends LitElement {
     this._confirmAllOff = next;
     this._customOpen = false;
     if (next) {
-      this._focusElement(".mv-confirm-cancel");
+      focusShadowElement(this, ".mv-confirm-cancel");
     }
   }
 
@@ -662,7 +533,6 @@ export class MeltemHouseControlCard extends LitElement {
     const statusPill = computeHouseStatusPill(data, house, common);
     const filterSoon = computeHouseFilterSoon(data, house, common, lang);
     const allowRoomNav = this._config.room_navigation_enabled === true;
-    const gwConn = data.gateway_entities.gateway_connectivity;
     const outdoorTemp = data.outdoor_air_temperature;
     const outdoorEntity = data.outdoor_temperature_entity_id;
     const outdoorLabel =
@@ -677,81 +547,45 @@ export class MeltemHouseControlCard extends LitElement {
             ),
           )
         : null;
-    return html`
-      <div class="mv-card-header">
-        <span class="mv-card-title">
-          <ha-icon
-            icon=${data.gateway_connected === false ? "mdi:lan-disconnect" : "mdi:home-thermometer-outline"}
-            aria-hidden="true"
-          ></ha-icon>
-          <span>${house.title}</span>
-        </span>
+
+    return renderCardHeader({
+      icon:
+        data.gateway_connected === false ? "mdi:lan-disconnect" : "mdi:home-thermometer-outline",
+      title: house.title,
+      trailing: html`
         <span class="mv-house-header-end">
           ${
             outdoorLabel !== null
-              ? outdoorEntity
-                ? html`
-                    <button
-                      type="button"
-                      class="mv-chip"
-                      @click=${() => dispatchMoreInfo(this, outdoorEntity)}
-                    >
-                      <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
-                      <span>${outdoorLabel}</span>
-                    </button>
-                  `
-                : html`
-                    <span class="mv-chip">
-                      <ha-icon icon="mdi:thermometer" aria-hidden="true"></ha-icon>
-                      <span>${outdoorLabel}</span>
-                    </span>
-                  `
+              ? renderEntityChip(this, {
+                  icon: "mdi:thermometer",
+                  label: outdoorLabel,
+                  entityId: outdoorEntity,
+                })
               : nothing
           }
           ${
             filterSoon !== null
-              ? allowRoomNav && filterSoon.navigationPath
-                ? html`
-                    <button
-                      type="button"
-                      class="mv-chip is-warn"
-                      title=${filterSoon.tooltip}
-                      @click=${() => navigateToLovelacePath(filterSoon.navigationPath)}
-                    >
-                      <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
-                      <span>${filterSoon.label}</span>
-                    </button>
-                  `
-                : html`
-                    <span class="mv-chip is-warn" title=${filterSoon.tooltip}>
-                      <ha-icon icon="mdi:air-filter" aria-hidden="true"></ha-icon>
-                      <span>${filterSoon.label}</span>
-                    </span>
-                  `
+              ? renderEntityChip(this, {
+                  icon: "mdi:air-filter",
+                  label: filterSoon.label,
+                  tone: "warn",
+                  title: filterSoon.tooltip,
+                  onClick:
+                    allowRoomNav && filterSoon.navigationPath
+                      ? () => navigateToLovelacePath(filterSoon.navigationPath)
+                      : undefined,
+                })
               : nothing
           }
-          ${
-            gwConn
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-chip is-${statusPill.tone}"
-                    @click=${() => dispatchMoreInfo(this, gwConn)}
-                  >
-                    <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
-                    <span>${statusPill.label}</span>
-                  </button>
-                `
-              : html`
-                  <span class="mv-chip is-${statusPill.tone}">
-                    <ha-icon icon=${statusPill.icon} aria-hidden="true"></ha-icon>
-                    <span>${statusPill.label}</span>
-                  </span>
-                `
-          }
+          ${renderEntityChip(this, {
+            icon: statusPill.icon,
+            label: statusPill.label,
+            tone: statusPill.tone,
+            entityId: data.gateway_entities.gateway_connectivity,
+          })}
         </span>
-      </div>
-    `;
+      `,
+    });
   }
 
   private _renderAlerts(
@@ -771,52 +605,39 @@ export class MeltemHouseControlCard extends LitElement {
         aria-live="polite"
       >
         ${visible.map((alert) => {
-          const icon =
-            alert.severity === "error"
-              ? "mdi:alert-circle-outline"
-              : alert.severity === "warning"
-                ? "mdi:alert-outline"
-                : "mdi:information-outline";
           const actionLabel = `${common.open_details}: ${alert.title}`;
-          const canNavigate =
-            Boolean(alert.navigation_path) &&
-            (allowRoomNav || alert.navigation_path!.startsWith("/"));
-          return html`
-            <div class="mv-alert-row sev-${alert.severity}">
-              <ha-icon class="mv-alert-row-icon" icon=${icon} aria-hidden="true"></ha-icon>
-              <div class="mv-alert-row-text">
-                <span class="mv-alert-row-title">${alert.title}</span>
-                <span class="mv-alert-row-detail">${alert.detail}</span>
-              </div>
-              ${
-                canNavigate
-                  ? html`
-                      <button
-                        type="button"
-                        class="mv-icon-btn mv-house-alert-action"
-                        aria-label=${actionLabel}
-                        @click=${() => navigateToLovelacePath(alert.navigation_path ?? undefined)}
-                      >
-                        <ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
-                      </button>
-                    `
-                  : alert.entity_id
-                    ? html`
-                        <button
-                          type="button"
-                          class="mv-icon-btn mv-house-alert-action"
-                          aria-label=${actionLabel}
-                          @click=${() => {
-                            if (alert.entity_id) dispatchMoreInfo(this, alert.entity_id);
-                          }}
-                        >
-                          <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
-                        </button>
-                      `
-                    : nothing
-              }
-            </div>
-          `;
+          const canNavigate = canNavigateRoom(alert.navigation_path, allowRoomNav);
+          const action = canNavigate
+            ? html`
+                <button
+                  type="button"
+                  class="mv-icon-btn mv-house-alert-action"
+                  aria-label=${actionLabel}
+                  @click=${() => navigateToLovelacePath(alert.navigation_path ?? undefined)}
+                >
+                  <ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
+                </button>
+              `
+            : alert.entity_id
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-icon-btn mv-house-alert-action"
+                    aria-label=${actionLabel}
+                    @click=${() => {
+                      if (alert.entity_id) dispatchMoreInfo(this, alert.entity_id);
+                    }}
+                  >
+                    <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                  </button>
+                `
+              : nothing;
+          return renderAlertRow({
+            severity: alert.severity,
+            title: alert.title,
+            detail: alert.detail,
+            action,
+          });
         })}
         ${
           sorted.length > _COLLAPSED_ALERT_LIMIT
@@ -932,6 +753,82 @@ export class MeltemHouseControlCard extends LitElement {
     `;
   }
 
+  private _renderFlowStreamCell(opts: {
+    stream: "supply" | "extract";
+    icon: string;
+    label: string;
+    flow: number | null;
+    totalsComplete: boolean;
+    pct: number | null;
+    fillPct: number;
+    maxTotalAirflow: number;
+    entityId: string | undefined;
+    lang: string;
+    house: HouseLabels;
+    common: CommonLabels;
+  }): TemplateResult {
+    const known = opts.totalsComplete && opts.flow !== null;
+    const pctText = opts.pct !== null ? formatPercent(opts.pct, 0, opts.lang) : null;
+    const capTip =
+      pctText !== null && opts.maxTotalAirflow > 0
+        ? opts.house.capacity_tooltip
+            .replaceAll("{pct}", pctText)
+            .replaceAll("{max}", String(opts.maxTotalAirflow))
+        : null;
+    const content = html`
+      <span class="mv-flow-head is-${opts.stream}">
+        <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
+        <span class="mv-flow-label">${opts.label}</span>
+      </span>
+      <span class="mv-flow-val-row">
+        <span class="mv-flow-num-group">
+          ${
+            known
+              ? html`
+                  <span class="mv-flow-num">${opts.flow}</span>
+                  <span class="mv-flow-unit">${opts.common.m3h_unit}</span>
+                `
+              : html`<span class="mv-flow-num is-muted">—</span>`
+          }
+        </span>
+        ${
+          pctText !== null
+            ? html`
+                <span class="mv-flow-meta" aria-hidden="true">${pctText}</span>
+                ${capTip ? html`<span class="mv-sr-only">${capTip}</span>` : nothing}
+              `
+            : nothing
+        }
+      </span>
+      <span class="mv-flow-track" aria-hidden="true">
+        ${
+          opts.fillPct > 0
+            ? html`
+                <span
+                  class="mv-flow-fill is-${opts.stream}"
+                  style=${`width: ${opts.fillPct}%;`}
+                ></span>
+              `
+            : nothing
+        }
+      </span>
+    `;
+    if (opts.entityId) {
+      const entityId = opts.entityId;
+      return html`
+        <button
+          type="button"
+          class="mv-flow-cell"
+          title=${capTip ?? nothing}
+          @click=${() => dispatchMoreInfo(this, entityId)}
+        >
+          ${content}
+        </button>
+      `;
+    }
+    return html`<div class="mv-flow-cell" title=${capTip ?? nothing}>${content}</div>`;
+  }
+
   private _renderKpis(
     data: HouseOverviewPayload,
     lang: string,
@@ -945,102 +842,6 @@ export class MeltemHouseControlCard extends LitElement {
       "{units}",
       data.unknown_units.join(", "),
     );
-    const supplyKnown = data.totals_complete && data.total_supply_air_flow !== null;
-    const extractKnown = data.totals_complete && data.total_extract_air_flow !== null;
-    const supplyPctText =
-      capacity.supplyPct !== null ? formatPercent(capacity.supplyPct, 0, lang) : null;
-    const extractPctText =
-      capacity.extractPct !== null ? formatPercent(capacity.extractPct, 0, lang) : null;
-    const supplyCapTip =
-      supplyPctText !== null && capacity.maxTotalAirflow > 0
-        ? house.capacity_tooltip
-            .replaceAll("{pct}", supplyPctText)
-            .replaceAll("{max}", String(capacity.maxTotalAirflow))
-        : null;
-    const extractCapTip =
-      extractPctText !== null && capacity.maxTotalAirflow > 0
-        ? house.capacity_tooltip
-            .replaceAll("{pct}", extractPctText)
-            .replaceAll("{max}", String(capacity.maxTotalAirflow))
-        : null;
-
-    const supplyContent = html`
-      <span class="mv-flow-head is-supply">
-        <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
-        <span class="mv-flow-label">${house.total_supply}</span>
-      </span>
-      <span class="mv-flow-val-row">
-        <span class="mv-flow-num-group">
-          ${
-            supplyKnown
-              ? html`
-                  <span class="mv-flow-num">${data.total_supply_air_flow}</span>
-                  <span class="mv-flow-unit">${common.m3h_unit}</span>
-                `
-              : html`<span class="mv-flow-num is-muted">—</span>`
-          }
-        </span>
-        ${
-          supplyPctText !== null
-            ? html`
-                <span class="mv-flow-meta" aria-hidden="true">${supplyPctText}</span>
-                ${supplyCapTip ? html`<span class="mv-sr-only">${supplyCapTip}</span>` : nothing}
-              `
-            : nothing
-        }
-      </span>
-      <span class="mv-flow-track" aria-hidden="true">
-        ${
-          capacity.supplyFillPct > 0
-            ? html`
-                <span
-                  class="mv-flow-fill is-supply"
-                  style=${`width: ${capacity.supplyFillPct}%;`}
-                ></span>
-              `
-            : nothing
-        }
-      </span>
-    `;
-
-    const extractContent = html`
-      <span class="mv-flow-head is-extract">
-        <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
-        <span class="mv-flow-label">${house.total_extract}</span>
-      </span>
-      <span class="mv-flow-val-row">
-        <span class="mv-flow-num-group">
-          ${
-            extractKnown
-              ? html`
-                  <span class="mv-flow-num">${data.total_extract_air_flow}</span>
-                  <span class="mv-flow-unit">${common.m3h_unit}</span>
-                `
-              : html`<span class="mv-flow-num is-muted">—</span>`
-          }
-        </span>
-        ${
-          extractPctText !== null
-            ? html`
-                <span class="mv-flow-meta" aria-hidden="true">${extractPctText}</span>
-                ${extractCapTip ? html`<span class="mv-sr-only">${extractCapTip}</span>` : nothing}
-              `
-            : nothing
-        }
-      </span>
-      <span class="mv-flow-track" aria-hidden="true">
-        ${
-          capacity.extractFillPct > 0
-            ? html`
-                <span
-                  class="mv-flow-fill is-extract"
-                  style=${`width: ${capacity.extractFillPct}%;`}
-                ></span>
-              `
-            : nothing
-        }
-      </span>
-    `;
 
     const balanceContent = html`
       <span class="mv-flow-head is-balance">
@@ -1071,35 +872,34 @@ export class MeltemHouseControlCard extends LitElement {
 
     return html`
       <div class="mv-house-kpis">
-        ${
-          gw.gateway_supply_air_flow
-            ? html`
-                <button
-                  type="button"
-                  class="mv-flow-cell"
-                  title=${supplyCapTip ?? nothing}
-                  @click=${() => dispatchMoreInfo(this, gw.gateway_supply_air_flow!)}
-                >
-                  ${supplyContent}
-                </button>
-              `
-            : html`<div class="mv-flow-cell" title=${supplyCapTip ?? nothing}>${supplyContent}</div>`
-        }
-
-        ${
-          gw.gateway_extract_air_flow
-            ? html`
-                <button
-                  type="button"
-                  class="mv-flow-cell"
-                  title=${extractCapTip ?? nothing}
-                  @click=${() => dispatchMoreInfo(this, gw.gateway_extract_air_flow!)}
-                >
-                  ${extractContent}
-                </button>
-              `
-            : html`<div class="mv-flow-cell" title=${extractCapTip ?? nothing}>${extractContent}</div>`
-        }
+        ${this._renderFlowStreamCell({
+          stream: "supply",
+          icon: "mdi:arrow-right-circle-outline",
+          label: house.total_supply,
+          flow: data.total_supply_air_flow,
+          totalsComplete: data.totals_complete,
+          pct: capacity.supplyPct,
+          fillPct: capacity.supplyFillPct,
+          maxTotalAirflow: capacity.maxTotalAirflow,
+          entityId: gw.gateway_supply_air_flow,
+          lang,
+          house,
+          common,
+        })}
+        ${this._renderFlowStreamCell({
+          stream: "extract",
+          icon: "mdi:arrow-left-circle-outline",
+          label: house.total_extract,
+          flow: data.total_extract_air_flow,
+          totalsComplete: data.totals_complete,
+          pct: capacity.extractPct,
+          fillPct: capacity.extractFillPct,
+          maxTotalAirflow: capacity.maxTotalAirflow,
+          entityId: gw.gateway_extract_air_flow,
+          lang,
+          house,
+          common,
+        })}
 
         ${
           data.totals_complete
@@ -1121,19 +921,11 @@ export class MeltemHouseControlCard extends LitElement {
                     <span class="mv-flow-label">${house.total_balance}</span>
                   </span>
                   <span class="mv-incomplete-wrap">
-                    ${
-                      gw.gateway_airflow_delta
-                        ? html`
-                            <button
-                              type="button"
-                              class="mv-chip is-warn"
-                              @click=${() => dispatchMoreInfo(this, gw.gateway_airflow_delta!)}
-                            >
-                              ${house.totals_incomplete}
-                            </button>
-                          `
-                        : html`<span class="mv-chip is-warn">${house.totals_incomplete}</span>`
-                    }
+                    ${renderEntityChip(this, {
+                      label: house.totals_incomplete,
+                      tone: "warn",
+                      entityId: gw.gateway_airflow_delta,
+                    })}
                     ${
                       data.unknown_units.length > 0
                         ? html`<mv-tooltip .text=${incompleteTip} .label=${house.totals_incomplete}></mv-tooltip>`
@@ -1152,74 +944,63 @@ export class MeltemHouseControlCard extends LitElement {
     lang: string,
     common: CommonLabels,
   ): TemplateResult | typeof nothing {
-    const chips: TemplateResult[] = [];
     const gw = data.gateway_entities;
-
-    const addChip = (
-      icon: string,
-      label: string,
-      value: string,
-      entityId: string | undefined,
-      toneClass: string,
-    ): void => {
-      if (entityId) {
-        chips.push(html`
-          <button
-            type="button"
-            class="mv-chip ${toneClass}"
-            @click=${() => dispatchMoreInfo(this, entityId)}
-          >
-            <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
-            <span>${label}: ${value}</span>
-          </button>
-        `);
-      } else {
-        chips.push(html`
-          <span class="mv-chip ${toneClass}">
-            <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
-            <span>${label}: ${value}</span>
-          </span>
-        `);
-      }
-    };
-
-    if (data.heat_recovery_power_w !== null) {
-      addChip(
-        "mdi:fire-circle",
-        common.heat_recovery,
-        `${formatDecimal(data.heat_recovery_power_w, 0, lang)} W`,
-        gw.gateway_heat_recovery_power,
-        "is-ok",
+    const specs: Array<{
+      value: number | null;
+      decimals: number;
+      unit: string;
+      icon: string;
+      label: string;
+      entityId: string | undefined;
+      tone: "ok" | "warn";
+    }> = [
+      {
+        value: data.heat_recovery_power_w,
+        decimals: 0,
+        unit: "W",
+        icon: "mdi:fire-circle",
+        label: common.heat_recovery,
+        entityId: gw.gateway_heat_recovery_power,
+        tone: "ok",
+      },
+      {
+        value: data.heat_recovery_energy_kwh,
+        decimals: 1,
+        unit: "kWh",
+        icon: "mdi:lightning-bolt-outline",
+        label: common.heat_recovery,
+        entityId: gw.gateway_heat_recovery_energy,
+        tone: "ok",
+      },
+      {
+        value: data.heat_loss_power_w,
+        decimals: 0,
+        unit: "W",
+        icon: "mdi:thermometer-minus",
+        label: common.heat_loss,
+        entityId: gw.gateway_heat_loss_power,
+        tone: "warn",
+      },
+      {
+        value: data.heat_loss_energy_kwh,
+        decimals: 1,
+        unit: "kWh",
+        icon: "mdi:chart-line-variant",
+        label: common.heat_loss,
+        entityId: gw.gateway_heat_loss_energy,
+        tone: "warn",
+      },
+    ];
+    const chips = specs
+      .filter((s) => s.value !== null)
+      .map((s) =>
+        renderEntityChip(this, {
+          icon: s.icon,
+          label: `${s.label}: ${formatDecimal(s.value as number, s.decimals, lang)} ${s.unit}`,
+          entityId: s.entityId,
+          tone: s.tone,
+        }),
       );
-    }
-    if (data.heat_recovery_energy_kwh !== null) {
-      addChip(
-        "mdi:lightning-bolt-outline",
-        common.heat_recovery,
-        `${formatDecimal(data.heat_recovery_energy_kwh, 1, lang)} kWh`,
-        gw.gateway_heat_recovery_energy,
-        "is-ok",
-      );
-    }
-    if (data.heat_loss_power_w !== null) {
-      addChip(
-        "mdi:thermometer-minus",
-        common.heat_loss,
-        `${formatDecimal(data.heat_loss_power_w, 0, lang)} W`,
-        gw.gateway_heat_loss_power,
-        "is-warn",
-      );
-    }
-    if (data.heat_loss_energy_kwh !== null) {
-      addChip(
-        "mdi:chart-line-variant",
-        common.heat_loss,
-        `${formatDecimal(data.heat_loss_energy_kwh, 1, lang)} kWh`,
-        gw.gateway_heat_loss_energy,
-        "is-warn",
-      );
-    }
-
     if (!chips.length) return nothing;
     return html`<div class="mv-thermal-row">${chips}</div>`;
   }
@@ -1278,27 +1059,12 @@ export class MeltemHouseControlCard extends LitElement {
     }
     const actionsHint = hintParts.join(" ");
 
-    const sensorPressed =
-      sensorState.state === "all" ? "true" : sensorState.state === "partial" ? "mixed" : "false";
-    const sensorClass =
-      sensorState.state === "all"
-        ? "is-active"
-        : sensorState.state === "partial"
-          ? "is-partial"
-          : "";
-
-    const intensivePressed =
-      intensiveState.state === "all"
-        ? "true"
-        : intensiveState.state === "partial"
-          ? "mixed"
-          : "false";
-    const intensiveClass =
-      intensiveState.state === "all"
-        ? "is-active"
-        : intensiveState.state === "partial"
-          ? "is-partial"
-          : "";
+    const toggleAttrs = (state: "all" | "partial" | "none") => ({
+      pressed: state === "all" ? "true" : state === "partial" ? "mixed" : "false",
+      cls: state === "all" ? "is-active" : state === "partial" ? "is-partial" : "",
+    });
+    const sensorAttrs = toggleAttrs(sensorState.state);
+    const intensiveAttrs = toggleAttrs(intensiveState.state);
 
     return html`
       <div class="mv-actions-block">
@@ -1309,20 +1075,18 @@ export class MeltemHouseControlCard extends LitElement {
             <span class="mv-house-status-live" role="status" aria-live="polite">
               ${
                 this._busy
-                  ? html`
-                      <span class="mv-chip is-info">
-                        <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
-                        <span>
-                          ${house.applying.replaceAll("{count}", String(this._busyTargetCount))}
-                        </span>
-                      </span>
-                    `
+                  ? renderEntityChip(this, {
+                      icon: "mdi:progress-clock",
+                      label: house.applying.replaceAll("{count}", String(this._busyTargetCount)),
+                      tone: "info",
+                    })
                   : writeStatus
                     ? html`
-                        <span class="mv-chip is-${writeStatus.tone}">
-                          <ha-icon icon=${writeStatus.icon} aria-hidden="true"></ha-icon>
-                          <span>${writeStatus.label}</span>
-                        </span>
+                        ${renderEntityChip(this, {
+                          icon: writeStatus.icon,
+                          label: writeStatus.label,
+                          tone: writeStatus.tone,
+                        })}
                         <mv-tooltip
                           .text=${writeStatus.tooltip}
                           .label=${writeStatus.label}
@@ -1381,8 +1145,8 @@ export class MeltemHouseControlCard extends LitElement {
               ? html`
                   <button
                     type="button"
-                    class="mv-btn-secondary mv-preset-btn mv-preset-sensor ${sensorClass}"
-                    aria-pressed=${sensorPressed}
+                    class="mv-btn-secondary mv-preset-btn mv-preset-sensor ${sensorAttrs.cls}"
+                    aria-pressed=${sensorAttrs.pressed}
                     ?disabled=${sensorDisabled}
                     @click=${() => void this._applyHouseSensorMode(data, common)}
                   >
@@ -1397,16 +1161,11 @@ export class MeltemHouseControlCard extends LitElement {
               ? html`
                   <button
                     type="button"
-                    class="mv-btn-secondary mv-preset-btn mv-preset-intensive ${intensiveClass}"
-                    aria-pressed=${intensivePressed}
+                    class="mv-btn-secondary mv-preset-btn mv-preset-intensive ${intensiveAttrs.cls}"
+                    aria-pressed=${intensiveAttrs.pressed}
                     ?disabled=${intensiveDisabled}
                     @click=${() =>
-                      void this._toggleHouseIntensive(
-                        data,
-                        intensiveState.allOnlineActive,
-                        house,
-                        common,
-                      )}
+                      void this._toggleHouseIntensive(data, intensiveState.allOnlineActive, house)}
                   >
                     <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
                     <span>${common.intensive}</span>
@@ -1481,7 +1240,7 @@ export class MeltemHouseControlCard extends LitElement {
                     class="mv-btn-secondary mv-confirm-cancel"
                     @click=${() => {
                       this._confirmAllOff = false;
-                      this._focusElement(".mv-preset-off");
+                      focusShadowElement(this, ".mv-preset-off");
                     }}
                   >
                     ${common.cancel}
@@ -1538,7 +1297,7 @@ export class MeltemHouseControlCard extends LitElement {
                     class="mv-btn-secondary"
                     @click=${() => {
                       this._customOpen = false;
-                      this._focusElement(".mv-preset-custom");
+                      focusShadowElement(this, ".mv-preset-custom");
                     }}
                   >
                     ${common.cancel}
@@ -1575,31 +1334,20 @@ export class MeltemHouseControlCard extends LitElement {
     const lang = this._lang();
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const house = resolveCardLabels(HOUSE_CARD_I18N, lang);
-
-    if (this._widget.error && !this._widget.data) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderErrorBox(this._widget.error, common.retry, this._widget.retry)}
-        </ha-card>
-      `;
-    }
-
     const data = this._widget.data;
-    if (!data) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderCardSkeleton([20, 54, 34], common.loading)}
-        </ha-card>
-      `;
-    }
-
-    if (!data.found || data.configured_unit_count === 0) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderEmptyState(common.no_units, "mdi:air-filter")}
-        </ha-card>
-      `;
-    }
+    const chrome = renderCardChromeState({
+      loading: !data,
+      hasData: Boolean(data),
+      error: this._widget.error,
+      errorFirst: true,
+      lang,
+      skeletonHeights: [20, 54, 34],
+      onRetry: this._widget.retry,
+      emptyMessage:
+        data && (!data.found || data.configured_unit_count === 0) ? common.no_units : null,
+      emptyIcon: "mdi:air-filter",
+    });
+    if (chrome || !data) return chrome!;
 
     const tone = computeHouseCardTone(data);
     const airflowTarget = resolveHouseAirflowTarget(data);
@@ -1622,26 +1370,17 @@ export class MeltemHouseControlCard extends LitElement {
             </div>
 
             <div
-              class="mv-house-error-live ${this._actionError ? "" : "is-empty"}"
+              class="mv-live-region mv-house-error-live ${this._actionError ? "" : "is-empty"}"
               role="alert"
             >
               ${
                 this._actionError
-                  ? html`
-                      <div class="mv-error-box">
-                        <span class="mv-error-msg">
-                          <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-                          <span>${this._actionError}</span>
-                        </span>
-                        <button
-                          type="button"
-                          class="mv-retry-btn"
-                          @click=${() => this._dismissActionError()}
-                        >
-                          ${common.close}
-                        </button>
-                      </div>
-                    `
+                  ? renderDismissibleErrorBox(
+                      this._actionError,
+                      common.close,
+                      () => this._dismissActionError(),
+                      null,
+                    )
                   : nothing
               }
             </div>

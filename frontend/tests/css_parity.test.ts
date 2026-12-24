@@ -507,6 +507,13 @@ function extractJsClassHooks(filePath: string): Set<string> {
       hooks.add(cm[1]);
     }
   }
+  const focusShadowRe = /focusShadowElement\s*\([^,]+,\s*(\[[\s\S]*?\]|"[^"]+"|'[^']+'|`[^`]+`)/g;
+  for (const m of src.matchAll(focusShadowRe)) {
+    const arg = m[1].replace(/\$\{[^}]*\}/g, " ");
+    for (const cm of arg.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
+      hooks.add(cm[1]);
+    }
+  }
   const classListRe = /classList\.(?:contains|add|remove|toggle)\s*\(\s*(?:"([^"]+)"|'([^']+)')/g;
   for (const m of src.matchAll(classListRe)) {
     const cls = m[1] ?? m[2] ?? "";
