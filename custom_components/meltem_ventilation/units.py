@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -13,6 +13,8 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryData,
 )
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 
 from .coercion import coerce_optional_int, is_strict_int
@@ -21,6 +23,7 @@ from .const import (
     CONF_PROFILE,
     CONF_SLAVE,
     CONF_UNIT_KEY,
+    DOMAIN,
     SUBENTRY_TYPE_UNIT,
 )
 from .environment import room_heat_loss_power, room_heat_recovery_power
@@ -139,6 +142,64 @@ def device_display_name(
     if device is not None and (name := device.name_by_user or device.name):
         return name
     return fallback
+
+
+def device_area_name(
+    hass: HomeAssistant,
+    device: dr.DeviceEntry | dr.ChildDeviceEntry | None,
+) -> str | None:
+    """Return the trimmed Home Assistant area name assigned to ``device``, or ``None``."""
+
+    if device is None or not device.area_id:
+        return None
+    area = ar.async_get(hass).async_get_area(device.area_id)
+    if area is None:
+        return None
+    return area.name.strip() or None
+
+
+def resolve_unit_display_name(
+    hass: HomeAssistant,
+    entry_id: str,
+    rooms: Sequence[RoomConfig],
+    target: RoomConfig,
+) -> str:
+    """Return the user-visible display name for ``target``, incorporating HA areas.
+
+    When a unit is assigned to a Home Assistant Area whose name does not already
+    appear in the device name:
+
+    - If multiple units on the same gateway share the same generic device name
+      (for example ``"Lüftung"`` or ``"Ventilation"``) and ``target`` is the sole
+      unit in its area, return the area name directly for a clean room label.
+    - Otherwise return ``"{area} · {device}"`` so both room context and any
+      custom device name stay visible.
+    """
+
+    dev_reg = dr.async_get(hass)
+    target_device = dev_reg.async_get_device_by_identifier((DOMAIN, target.key), entry_id)
+    base_name = device_display_name(target_device, target.name)
+    area_name = device_area_name(hass, target_device)
+    if area_name is None or area_name.casefold() in base_name.casefold():
+        return base_name
+
+    base_folded = base_name.casefold()
+    area_folded = area_name.casefold()
+    same_base = 1
+    same_area = 1
+    for room in rooms:
+        if room.key == target.key:
+            continue
+        other_dev = dev_reg.async_get_device_by_identifier((DOMAIN, room.key), entry_id)
+        if device_display_name(other_dev, room.name).casefold() == base_folded:
+            same_base += 1
+        other_area = device_area_name(hass, other_dev)
+        if other_area is not None and other_area.casefold() == area_folded:
+            same_area += 1
+
+    if same_base > 1 and same_area == 1:
+        return area_name
+    return f"{area_name} · {base_name}"
 
 
 @dataclass(frozen=True)

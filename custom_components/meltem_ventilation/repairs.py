@@ -8,7 +8,6 @@ import probatio as vol
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow, RepairsFlowResult
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 
 from .const import CONF_PROFILE, CONF_SLAVE, CONF_UNIT_KEY, DOMAIN, profile_label
@@ -33,8 +32,9 @@ from .modbus_helpers import MeltemModbusError
 from .models import UnitProbeResult
 from .new_units import NEW_UNITS_ISSUE_PREFIX
 from .units import (
-    device_display_name,
     loaded_coordinator,
+    resolve_unit_display_name,
+    room_config,
     unit_rooms,
     unit_subentries,
     unit_subentry,
@@ -160,11 +160,10 @@ class MissingSensorRepairFlow(RepairsFlow):
                     return await self.async_step_confirm_profile_mismatch()
                 return self._apply_profile(entry, subentry, selected_profile)
 
-        unit_key = str(subentry.data[CONF_UNIT_KEY])
-        device = dr.async_get(self.hass).async_get_device_by_identifier(
-            (DOMAIN, unit_key), entry.entry_id
+        rooms = [room_config(item) for item in unit_subentries(entry)]
+        unit_name = resolve_unit_display_name(
+            self.hass, entry.entry_id, rooms, room_config(subentry)
         )
-        unit_name = device_display_name(device, subentry.title)
         return self.async_show_form(
             step_id="profile",
             data_schema=vol.Schema(

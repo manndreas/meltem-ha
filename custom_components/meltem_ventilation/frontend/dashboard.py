@@ -198,7 +198,7 @@ def _maintenance_logbook_card_config(
         "type": "logbook",
         "title": t(lang, "dashboard.logbook_maintenance_title"),
         "hours_to_show": 24,
-        "name_detail": "device",
+        "name_detail": "auto",
         "entities": tracked,
         "grid_options": {"columns": "full", "rows": "auto"},
     }

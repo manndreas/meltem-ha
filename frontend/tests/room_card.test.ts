@@ -1825,4 +1825,84 @@ describe("<meltem-room-card> component interactions", () => {
 
     card.remove();
   });
+
+  it("toggles coupled/split without disabled/pending slider flicker or snap-back on balanced echo", async () => {
+    let resolveToggle!: () => void;
+    let shouldFail = false;
+    const callService = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          resolveToggle = () => {
+            if (shouldFail) reject(new Error("link switch failed"));
+            else resolve();
+          };
+        }),
+    );
+    const { hass, push } = makeSubHass(
+      makeRoomPayload({
+        airflow_linked: true,
+        supply_level: 50,
+        extract_level: 50,
+        supply_measured: 50,
+        extract_measured: 50,
+      }),
+      { callService },
+    );
+    const card = mountCard<MeltemRoomCard>("mv-test-room-card", { unit: "slave_2" }, hass);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(1);
+    });
+
+    // Click Split while balanced: switches immediately to 2 sliders and NEVER flashes disabled/pending.
+    const linkBtns = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn");
+    linkBtns?.[1]?.click();
+    await card.updateComplete;
+    const splitSliders = Array.from(
+      card.shadowRoot?.querySelectorAll<HTMLElement & { disabled: boolean; pending: boolean }>(
+        "mv-airflow-slider",
+      ) ?? [],
+    );
+    expect(splitSliders).toHaveLength(2);
+    expect(splitSliders.every((s) => !s.disabled && !s.pending)).toBe(true);
+
+    // Resolve switch.turn_off and echo airflow_linked=false with balanced 50/50: must stay in Split!
+    resolveToggle();
+    await settle(card);
+    push(
+      makeRoomPayload({
+        airflow_linked: false,
+        supply_level: 50,
+        extract_level: 50,
+        supply_measured: 50,
+        extract_measured: 50,
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(2);
+
+    // External toggle turning link_airflow ON still switches back to Coupled cleanly.
+    push(
+      makeRoomPayload({
+        airflow_linked: true,
+        supply_level: 50,
+        extract_level: 50,
+        supply_measured: 50,
+        extract_measured: 50,
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(1);
+
+    // Failed link toggle reverts back to previous mode cleanly.
+    shouldFail = true;
+    card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn")[1]?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(2);
+    resolveToggle();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(1);
+    });
+
+    card.remove();
+  });
 });

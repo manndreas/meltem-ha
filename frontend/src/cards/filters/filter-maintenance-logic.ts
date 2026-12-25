@@ -6,7 +6,8 @@ import type { FilterMaintenanceItemPayload } from "../../generated/ws_types.ts";
 import { formatDateTime } from "../../shared/format.ts";
 import type { CardTone } from "../shared.ts";
 
-const FILTER_SCALE_DAYS = 180;
+// Meltem `41027` (`days_until_filter_change`) counts down from a one-year runtime cycle.
+const FILTER_SCALE_DAYS = 365;
 const FILTER_WARN_DAYS = 30;
 
 export type FilterUrgencyKind = "due" | "soon" | "ok" | "unavailable" | "unknown";

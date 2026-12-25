@@ -42,15 +42,17 @@ describe("filter-maintenance-logic pure helpers", () => {
       ),
     ).toBe("unknown");
 
-    // Monotonic usage scale: 0% new (180d) -> 100% due (0d/due); null for unknown/unavailable.
+    // Monotonic usage scale: 0% new (365d Meltem runtime cycle) -> 100% due (0d/due); null for unknown/unavailable.
     expect(filterBarPercent(makeFilter({ filter_change_due: true }))).toBe(100);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 0 }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(99);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 15 }))).toBe(92);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 90 }))).toBe(50);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 142 }))).toBe(21);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 180 }))).toBe(0);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 240 }))).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 15 }))).toBe(96);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30 }))).toBe(92);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 90 }))).toBe(75);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 180 }))).toBe(51);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 185 }))).toBe(49);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 365 }))).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 400 }))).toBe(0);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: null }))).toBeNull();
     expect(
       filterBarPercent(makeFilter({ available: false, days_until_filter_change: null })),

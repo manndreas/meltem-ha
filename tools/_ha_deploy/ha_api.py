@@ -20,8 +20,9 @@ from .models import (
     HaInstanceInfo,
 )
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _HA_LOG_HEADER_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)?\s+"
+    r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?\s+"
     r"(DEBUG|INFO|WARNING|ERROR|CRITICAL)\b"
 )
 _MAX_HA_RESPONSE_BYTES = 10 * 1024 * 1024
@@ -200,9 +201,21 @@ class HaApiClient:
                 return True
             raise
 
-    def get_domain_error_lines(self, domain: str) -> list[str]:
-        """Return WARNING/ERROR/CRITICAL records mentioning ``domain`` from ``/api/error_log``."""
-        _status, body = self._request("GET", "/api/error_log")
+    def get_domain_error_lines(self, domain: str) -> list[str] | None:
+        """Return WARNING/ERROR/CRITICAL records mentioning ``domain`` from ``/api/error_log``.
+
+        Returns ``None`` when ``/api/error_log`` returns HTTP 404 or 410 (for example on
+        Home Assistant OS / newer Core builds that log to the journal rather than a file).
+        """
+        try:
+            _status, body = self._request("GET", "/api/error_log")
+        except DeployRuntimeError as err:
+            if isinstance(err.__cause__, urllib.error.HTTPError) and err.__cause__.code in {
+                404,
+                410,
+            }:
+                return None
+            raise
         return filter_domain_log_lines(body, domain)
 
 
@@ -210,7 +223,7 @@ def _group_ha_log_records(error_log: str) -> list[tuple[str, list[str]]]:
     records: list[tuple[str, list[str]]] = []
     current_level: str | None = None
     current_lines: list[str] = []
-    for raw_line in error_log.splitlines():
+    for raw_line in _ANSI_ESCAPE_RE.sub("", error_log).splitlines():
         match = _HA_LOG_HEADER_RE.match(raw_line)
         if match:
             if current_level is not None and current_lines:

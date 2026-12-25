@@ -138,7 +138,7 @@ def _unit_for_coordinator_device(
             return _ResolvedUnit(
                 coordinator=coordinator,
                 room=room,
-                display_name=device_display_name(device, room.name),
+                display_name=coordinator.unit_display_name(room),
             )
     return None
 
@@ -187,7 +187,7 @@ def _add_gateway_rooms(
         resolved[(coordinator.entry_id, room.key)] = _ResolvedUnit(
             coordinator=coordinator,
             room=room,
-            display_name=device_display_name(unit_dev, room.name),
+            display_name=coordinator.unit_display_name(room),
         )
 
 

@@ -15,6 +15,7 @@ from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_YAML
 from homeassistant.components.lovelace.dashboard import LovelaceConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import cached_json_fragment, json_fragment
@@ -44,7 +45,7 @@ _STATIC_PATHS_REGISTERED_KEY: HassKey[bool] = HassKey(
 )
 _EXTRA_JS_REGISTERED_KEY: HassKey[bool] = HassKey("meltem_ventilation_frontend_extra_js_registered")
 _ER_SYNC_FIELDS: Final[frozenset[str]] = frozenset({"disabled_by", "name", "entity_id"})
-_DR_SYNC_FIELDS: Final[frozenset[str]] = frozenset({"name_by_user", "name"})
+_DR_SYNC_FIELDS: Final[frozenset[str]] = frozenset({"name_by_user", "name", "area_id"})
 # Delegate sidebar dashboard rendering to `ll-strategy-dashboard-meltem-ventilation` so every
 # connected browser builds views in its own Home Assistant profile language (`hass.locale.language`).
 _SIDEBAR_STRATEGY_CONFIG: Final[dict[str, Any]] = {
@@ -196,8 +197,22 @@ def _device_sync_entry_id(hass: HomeAssistant, data: Mapping[str, Any]) -> tuple
     return True, device.config_entry_id
 
 
+def _area_sync_entry_ids(hass: HomeAssistant, data: Mapping[str, Any]) -> set[str | None]:
+    """Return matching config entry IDs when a referenced HA area is updated."""
+
+    area_id = data.get("area_id")
+    if data.get("action") != "update" or not isinstance(area_id, str):
+        return set()
+    dev_reg = dr.async_get(hass)
+    return {
+        device.config_entry_id
+        for device in dr.async_entries_for_area(dev_reg, area_id)
+        if any(dom == DOMAIN for dom, _ in device.identifiers)
+    }
+
+
 def register_entity_registry_sync(hass: HomeAssistant) -> None:
-    """Refresh the sidebar dashboard when a Meltem entity or device is enabled, disabled, or renamed."""
+    """Refresh the sidebar dashboard when Meltem entities, devices, or areas change."""
 
     pending = False
     pending_entry_ids: set[str | None] = set()
@@ -240,8 +255,16 @@ def register_entity_registry_sync(hass: HomeAssistant) -> None:
         if matched:
             _schedule_sync(entry_id)
 
+    @callback
+    def _on_area_registry_updated(
+        event: Event[ar.EventAreaRegistryUpdatedData],
+    ) -> None:
+        for entry_id in _area_sync_entry_ids(hass, event.data):
+            _schedule_sync(entry_id)
+
     hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_entity_registry_updated)
     hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _on_device_registry_updated)
+    hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, _on_area_registry_updated)
 
 
 def _sidebar_candidate_entries(

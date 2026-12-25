@@ -44,6 +44,7 @@ export class MeltemAirflowSlider extends LitElement {
         display: flex;
         flex-direction: column;
         gap: 2px;
+        --mv-thumb-w: var(--mv-thumb-width, 18px);
       }
 
       .mv-track-outer {
@@ -118,13 +119,21 @@ export class MeltemAirflowSlider extends LitElement {
       }
 
       .mv-fill {
+        box-sizing: border-box;
         position: absolute;
         inset-block: 0;
         inset-inline-start: 0;
+        width: calc(
+          (100% - var(--mv-thumb-w)) * var(--mv-fill-frac, 0) + var(--mv-thumb-w) / 2 + 1px
+        );
         background: color-mix(in srgb, var(--mv-slider-accent) 26%, transparent);
         border-inline-end: 2px solid var(--mv-slider-accent);
         pointer-events: none;
         transition: width 0.08s ease;
+      }
+
+      .mv-track-shell.is-dragging .mv-fill {
+        transition: none;
       }
 
       .mv-track-shell.is-auto .mv-fill {
@@ -216,9 +225,10 @@ export class MeltemAirflowSlider extends LitElement {
       }
 
       .mv-range-input::-webkit-slider-thumb {
+        box-sizing: border-box;
         appearance: none;
         -webkit-appearance: none;
-        width: var(--mv-thumb-width, 18px);
+        width: var(--mv-thumb-w);
         height: var(--mv-thumb-height, 26px);
         border-radius: var(--mv-thumb-radius, 6px);
         background: var(--mv-slider-accent);
@@ -227,7 +237,8 @@ export class MeltemAirflowSlider extends LitElement {
       }
 
       .mv-range-input::-moz-range-thumb {
-        width: var(--mv-thumb-width, 18px);
+        box-sizing: border-box;
+        width: var(--mv-thumb-w);
         height: var(--mv-thumb-height, 26px);
         border-radius: var(--mv-thumb-radius, 6px);
         background: var(--mv-slider-accent);
@@ -536,11 +547,12 @@ export class MeltemAirflowSlider extends LitElement {
   protected override render(): TemplateResult {
     const active = this._draft ?? this._clamp(this.value);
     const fillPct = this._percentOf(active);
+    const fillFrac = fillPct / 100;
     const showMeasured =
       typeof this.measured === "number" &&
       Number.isFinite(this.measured) &&
       Math.abs(this.measured - active) >= 2;
-    const measuredPct = showMeasured ? this._percentOf(this.measured as number) : 0;
+    const measuredFrac = showMeasured ? this._percentOf(this.measured as number) / 100 : 0;
     const ticks = this.showTicks ? this._tickValues() : [];
     const { lo, hi } = this._bounds();
     const step = Number.isFinite(this.step) && this.step > 0 ? this.step : 1;
@@ -550,6 +562,10 @@ export class MeltemAirflowSlider extends LitElement {
       this.softMax >= lo &&
       this.softMax < hi;
     const softLimitPct = showSoftLimit ? this._percentOf(this.softMax as number) : 100;
+    const softLimitStyle =
+      softLimitPct <= 0
+        ? "inset-inline-start:0.00%"
+        : `inset-inline-start:calc((100% - var(--mv-thumb-w)) * ${(softLimitPct / 100).toFixed(6)} + var(--mv-thumb-w) / 2)`;
     const isAutoVisual = this.autoModulated && this._draft === null;
     const hasDescription = this.description.trim().length > 0;
     const showBubble = this._draft !== null;
@@ -564,7 +580,7 @@ export class MeltemAirflowSlider extends LitElement {
               ? html`
                   <div
                     class="mv-drag-bubble"
-                    style="inset-inline-start:${fillPct.toFixed(2)}%;--mv-bubble-pct:${fillPct.toFixed(2)}%"
+                    style="inset-inline-start:calc((100% - var(--mv-thumb-w) - 2px) * ${fillFrac.toFixed(6)} + var(--mv-thumb-w) / 2 + 1px);--mv-bubble-pct:${fillPct.toFixed(2)}%"
                     aria-hidden="true"
                   >
                     <span>${active}\u00a0${this.unitLabel}</span>
@@ -578,14 +594,14 @@ export class MeltemAirflowSlider extends LitElement {
               : nothing
           }
           <div
-            class="mv-track-shell tone-${this.tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${isAutoVisual ? "is-auto" : ""}"
+            class="mv-track-shell tone-${this.tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${isAutoVisual ? "is-auto" : ""} ${showBubble ? "is-dragging" : ""}"
           >
-            <div class="mv-fill" style="width:${fillPct.toFixed(2)}%"></div>
+            <div class="mv-fill" style="--mv-fill-frac:${fillFrac.toFixed(6)}"></div>
             ${
               showSoftLimit
                 ? html`<span
                     class="mv-soft-limit-zone"
-                    style="inset-inline-start:${softLimitPct.toFixed(2)}%"
+                    style=${softLimitStyle}
                     aria-hidden="true"
                   ></span>`
                 : nothing
@@ -594,7 +610,7 @@ export class MeltemAirflowSlider extends LitElement {
               showMeasured
                 ? html`<span
                   class="mv-measured-marker"
-                  style="inset-inline-start:${measuredPct.toFixed(2)}%"
+                  style="inset-inline-start:calc((100% - var(--mv-thumb-w)) * ${measuredFrac.toFixed(6)} + var(--mv-thumb-w) / 2)"
                   aria-hidden="true"
                 ></span>`
                 : nothing
@@ -632,13 +648,19 @@ export class MeltemAirflowSlider extends LitElement {
                 ${ticks.map((tick, idx) => {
                   const pct = this._percentOf(tick);
                   const cls = idx === 0 ? "is-start" : idx === ticks.length - 1 ? "is-end" : "";
+                  const tickStyle =
+                    idx === 0
+                      ? "inset-inline-start:0.00%"
+                      : idx === ticks.length - 1
+                        ? "inset-inline-start:100.00%"
+                        : `inset-inline-start:calc((100% - var(--mv-thumb-w) - 2px) * ${(pct / 100).toFixed(6)} + var(--mv-thumb-w) / 2 + 1px)`;
                   return html`<button
                     type="button"
                     class="mv-tick ${cls} ${tick === active ? "is-current" : ""}"
                     tabindex="-1"
                     ?disabled=${this.disabled}
                     aria-label="${this.label}: ${tick} ${this.unitLabel}"
-                    style="inset-inline-start:${pct.toFixed(2)}%"
+                    style=${tickStyle}
                     @click=${() => this._onTickClick(tick)}
                   >
                     ${tick}
