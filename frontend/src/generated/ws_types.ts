@@ -10,7 +10,11 @@ export type ClimateChartScope = "room" | "house";
 
 export type ConnectionKind = "serial" | "rtu_over_tcp" | "modbus_tcp";
 
+export type HeatRecoveryStatusKind = "ok" | "missing_readings" | "fans_stopped" | "temperature_spread_too_small";
+
 export type LevelSourceKind = "pending" | "target" | "measured";
+
+export type SettingUnitKind = "%" | "ppm" | "min";
 
 export type WriteStatusKind = "pending" | "confirmed" | "mismatch" | "unconfirmed" | "unverifiable" | "failed" | "superseded";
 
@@ -128,7 +132,7 @@ export interface RoomOverviewPayload {
   voc_supply_air: number | null;
   voc_extract_air: number | null;
   heat_recovery_efficiency: number | null;
-  heat_recovery_status: string | null;
+  heat_recovery_status: HeatRecoveryStatusKind | null;
   heat_recovery_power_w: number | null;
   heat_recovery_energy_kwh: number | null;
   heat_loss_power_w: number | null;
@@ -248,7 +252,7 @@ export interface SettingFieldPayload {
   min_value: number;
   max_value: number;
   step: number;
-  unit: string;
+  unit: SettingUnitKind;
   write_status: WriteStatusKind | null;
   write_status_detail: string | null;
 }

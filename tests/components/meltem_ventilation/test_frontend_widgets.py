@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import patch
@@ -53,6 +54,7 @@ from custom_components.meltem_ventilation.models import (
     RoomConfig,
     RoomReadError,
     RoomState,
+    WriteConfirmation,
 )
 from custom_components.meltem_ventilation.services import _distribute_airflow
 
@@ -184,8 +186,16 @@ class TestWidgetPrimitivesAndRoomResolution:
         state = with_fresh_read_groups(RoomState(supply_air_flow=40, extract_air_flow=40), "flow")
         entry, _coord = attach_loaded_entry(hass, rooms=[room], states={"slave_2": state})
 
-        # Legacy wrong-domain entities with the same unique_id must not shadow current ones.
-        register_gateway_entities(hass, entry, [("switch", "gateway_connectivity")])
+        # Legacy wrong-domain entities with the same unique_id must not shadow current ones,
+        # and gateway-device entities must never bleed into a deviceless room keyed "gateway".
+        register_gateway_entities(
+            hass,
+            entry,
+            [
+                ("switch", "gateway_connectivity"),
+                ("binary_sensor", "gateway_error_status"),
+            ],
+        )
         unit_number = register_unit_entities(
             hass,
             entry,
@@ -212,6 +222,7 @@ class TestWidgetPrimitivesAndRoomResolution:
         )
         assert "humidity_extract_air" not in index.units["slave_2_absolute"]
         assert "supply_air_flow" not in index.units["gateway"]
+        assert "error_status" not in index.units["gateway"]
 
     async def test_multi_gateway_resolution_targets_second_entry_by_entity_unit_and_entry_id(
         self, hass: HomeAssistant
@@ -349,15 +360,47 @@ class TestWidgetPrimitivesAndRoomResolution:
         # Foreign entity_id does not resolve to a Meltem room.
         assert build_room_overview_response(hass, entity_id=foreign_ent.entity_id)["found"] is False
 
+        # Cross-entry isolation: gateway #2 entity_id / device_id must NOT match gateway #1's
+        # room even when both gateways share the same room key ("slave_2").
+        assert (
+            build_room_overview_response(
+                hass,
+                entry_id=entry1.entry_id,
+                entity_id=gw2_shared_ents["supply_level"],
+            )["found"]
+            is False
+        )
+        assert (
+            build_room_overview_response(
+                hass,
+                entry_id=entry1.entry_id,
+                unit=gw2_shared_dev.id,
+            )["found"]
+            is False
+        )
+        gw1_conn_eid = resolve_entry_entity_index(hass, entry1.entry_id, ()).gateway[
+            "gateway_connectivity"
+        ]
+        assert (
+            build_room_overview_response(hass, entry_id=entry1.entry_id, entity_id=gw1_conn_eid)[
+                "found"
+            ]
+            is False
+        )
+
     async def test_widget_common_edge_cases_for_paths_states_and_overlays(
         self, hass: HomeAssistant
     ) -> None:
         from custom_components.meltem_ventilation.frontend._widget_common import (
             _format_write_value,
+            avg_outdoor_temp,
+            float_opt,
             optional_room_read_available,
+            optional_room_thermal_power,
             room_view_path,
             state_float,
             unit_live_flows,
+            write_status_detail,
         )
 
         # Colliding room view path without explicit slave falls back to room lookup, then base.
@@ -368,21 +411,81 @@ class TestWidgetPrimitivesAndRoomResolution:
         assert room_view_path("living_room", rooms=colliding) == "room-living-room-2"
         assert room_view_path("living room", rooms=colliding) == "room-living-room"
 
-        # Non-finite state string returns None; _format_write_value falls back to str() for unknown types.
+        # Numeric helpers reject non-finite values / bools and canonicalize -0.0 to +0.0.
+        assert float_opt(None) is None
+        assert float_opt(True) is None
+        assert float_opt(float("nan")) is None
+        assert float_opt(float("inf")) is None
+        zero_opt = float_opt(-0.0)
+        assert zero_opt == 0.0 and math.copysign(1.0, zero_opt) > 0
+
+        assert avg_outdoor_temp([]) is None
+        assert avg_outdoor_temp([float("nan"), float("inf")]) is None
+        assert avg_outdoor_temp([float("nan"), 10.0, 10.2]) == 10.1
+        neg_zero_avg = avg_outdoor_temp([-0.04, -0.02])
+        assert neg_zero_avg == 0.0 and math.copysign(1.0, neg_zero_avg) > 0
+
+        # Non-finite state string returns None; -0.0 canonicalizes to +0.0.
         hass.states.async_set("sensor.nan_power", "nan")
         assert state_float(hass, "sensor.nan_power", power_unit=True) is None
+        hass.states.async_set("sensor.neg_zero_power", "-0.0")
+        sf_zero = state_float(hass, "sensor.neg_zero_power", power_unit=True)
+        assert sf_zero == 0.0 and math.copysign(1.0, sf_zero) > 0
+        hass.states.async_set("sensor.tiny_neg_power", "-0.04", {"unit_of_measurement": "W"})
+        rounded_zero = optional_room_thermal_power(
+            hass,
+            {"heat_recovery_power": "sensor.tiny_neg_power"},
+            "heat_recovery_power",
+            temp_ok=True,
+            flow_ok=True,
+            state=RoomState(),
+            is_loss=False,
+        )
+        assert rounded_zero == 0.0 and math.copysign(1.0, rounded_zero) > 0
+
+        # Write value formatting covers %, localized min/Min., plain int, and unknown fallback types.
         assert _format_write_value(42, "en") == "42"
+        assert _format_write_value(60, "en", unit="%") == "60%"
+        assert _format_write_value(60, "de", unit="%") == "60\u00a0%"
         assert _format_write_value(5, "en", unit="min") == "5\u00a0min"
         assert _format_write_value(5, "de", unit="min") == "5\u00a0Min."
+        assert _format_write_value(5, "de-AT", unit="min") == "5\u00a0Min."
         assert _format_write_value(3.5, "en") == "3.5"
 
-        room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        # Mismatch without actual_value returns None; whitespace-only last_error falls back cleanly.
+        now = dt_util.utcnow()
+        assert (
+            write_status_detail(
+                WriteConfirmation(expected_value=(40, 40), started_at=now, status="mismatch"),
+                "mismatch",
+                lang="en",
+                secret="",
+            )
+            is None
+        )
+        assert (
+            write_status_detail(
+                WriteConfirmation(
+                    expected_value=(40, 40), started_at=now, status="unconfirmed", last_error="   "
+                ),
+                "unconfirmed",
+                lang="en",
+                secret="",
+            )
+            == "No confirming readback received in time."
+        )
+
+        room = RoomConfig(key="slave_2", name="Straße", profile="ii_fc", slave=2)
         state = with_fresh_read_groups(
             RoomState(supply_air_flow=30, extract_air_flow=30, operation_mode="manual"),
             "flow_control",
             "hours",
         )
         entry, coord = attach_loaded_entry(hass, rooms=[room], states={"slave_2": state})
+
+        # Whitespace-only inputs normalize to None (single-unit fallback) and casefold handles ß/SS.
+        assert resolve_room(hass, coord, unit="   ", entity_id="   ") == room
+        assert resolve_room(hass, coord, unit="STRASSE") == room
 
         # Deviceless entity in ER still indexes cleanly; entity_id with fallback unit resolves room.
         deviceless = er.async_get(hass).async_get_or_create(
@@ -397,18 +500,25 @@ class TestWidgetPrimitivesAndRoomResolution:
         )
         assert resolve_room(hass, coord, unit="slave_2", entity_id=deviceless.entity_id) == room
 
-        # Missing flow group yields (None, None); optimistic preset/intensive overlays surface live.
+        # Missing flow group yields (None, None); optimistic preset/intensive overlays surface live
+        # only while available (never on an unavailable room).
         assert unit_live_flows(coord, "slave_2", available=True) == (None, None)
         with (
             patch.object(coord, "optimistic_preset_mode", return_value="high"),
             patch.object(coord, "optimistic_intensive", return_value=True),
         ):
             live = build_room_overview_response(hass, unit="slave_2")
-        assert live["preset_mode"] == "high"
-        assert live["intensive_active"] is True
+            assert live["preset_mode"] == "high"
+            assert live["intensive_active"] is True
+
+            coord.room_runtime("slave_2").read_failures = 3
+            offline = build_room_overview_response(hass, unit="slave_2")
+            assert offline["available"] is False
+            assert offline["operation_mode"] is None
+            assert offline["preset_mode"] is None
+            assert offline["intensive_active"] is None
 
         # optional_room_read_available handles unavailable room and failed coordinator updates.
-        coord.room_runtime("slave_2").read_failures = 3
         assert (
             optional_room_read_available(
                 coord, "slave_2", "operating_hours", requires_room_available=True
@@ -633,7 +743,11 @@ class TestHouseAndCrossVentilationWidgets:
         )
         assert build_house_overview_response(hass)["heat_recovery_power_w"] == 245.6
         coord.last_update_success = False
-        assert build_house_overview_response(hass)["heat_recovery_power_w"] is None
+        failed_house = build_house_overview_response(hass)
+        assert failed_house["heat_recovery_power_w"] is None
+        assert failed_house["heat_recovery_energy_kwh"] is None
+        assert failed_house["heat_loss_power_w"] is None
+        assert failed_house["heat_loss_energy_kwh"] is None
 
     async def test_sensor_mode_targets_cross_vent_context_and_parity(
         self, hass: HomeAssistant
@@ -845,6 +959,133 @@ class TestHouseAndCrossVentilationWidgets:
         )
         clear_optimistic_levels(coord, "slave_2")
 
+    async def test_alert_ordering_outdoor_sanitization_language_fallback_and_zero_rooms(
+        self, hass: HomeAssistant
+    ) -> None:
+        ts = dt_util.utcnow()
+        failed_health = ReadHealth(last_attempt=ts, consecutive_failures=3, last_error="timeout")
+        # Room 1 has only warnings + NaN outdoor temp; Room 2 has valid outdoor temp + error;
+        # Room 3 has humidity profile but explicit supported_entity_keys excluding outdoor temp.
+        room_warn = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        room_err = RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3)
+        room_no_outdoor = RoomConfig(
+            key="slave_4",
+            name="Studio",
+            profile="ii_f",
+            slave=4,
+            supported_entity_keys=frozenset({"supply_level", "extract_level"}),
+        )
+        states = {
+            "slave_2": with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=35,
+                    extract_air_flow=35,
+                    outdoor_air_temperature=float("nan"),
+                    frost_protection_active=True,
+                    filter_change_due=True,
+                    days_until_filter_change=0,
+                ),
+                "flow",
+                "status",
+                "filter",
+                "temperature",
+            ),
+            "slave_3": with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=40,
+                    extract_air_flow=40,
+                    outdoor_air_temperature=6.4,
+                    error_status=True,
+                ),
+                "flow",
+                "status",
+                "temperature",
+            ),
+            "slave_4": with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                    outdoor_air_temperature=25.0,
+                ),
+                "flow",
+                "temperature",
+            ),
+        }
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[room_warn, room_err, room_no_outdoor],
+            states=states,
+            transport_diag={"seconds_since_any_answer": 99.0},
+        )
+        register_unit_entities(
+            hass,
+            entry,
+            "slave_2",
+            [("sensor", "outdoor_air_temperature")],
+        )
+        bedroom_outdoor = register_unit_entities(
+            hass,
+            entry,
+            "slave_3",
+            [("sensor", "outdoor_air_temperature")],
+        )["outdoor_air_temperature"].entity_id
+
+        # Alerts sort errors before warnings while keeping gateway_offline first and room order intact.
+        house = build_house_overview_response(hass, language="en")
+        assert [(a["code"], a["severity"], a["unit_key"]) for a in house["alerts"]] == [
+            ("gateway_offline", "error", None),
+            ("unit_error", "error", "slave_3"),
+            ("unit_frost", "warning", "slave_2"),
+            ("unit_filter", "warning", "slave_2"),
+        ]
+        # Non-finite Room 1 outdoor temp does not hijack outdoor_temperature_entity_id, and
+        # Room 3 (without supported outdoor_air_temperature) does not pollute the average.
+        assert house["outdoor_air_temperature"] == 6.4
+        assert house["outdoor_temperature_entity_id"] == bedroom_outdoor
+        assert build_cross_ventilation_response(hass)["outdoor_air_temperature"] == 6.4
+
+        # Offline Room 2 + two finite rooms: keeps first valid entity ID and canonicalizes -0.0.
+        coord.data["slave_2"] = replace(coord.data["slave_2"], outdoor_air_temperature=-0.02)
+        coord.data["slave_3"] = replace(coord.data["slave_3"], outdoor_air_temperature=-0.01)
+        house_zero = build_house_overview_response(hass, language="en")
+        assert house_zero["outdoor_air_temperature"] == 0.0
+        assert math.copysign(1.0, house_zero["outdoor_air_temperature"]) > 0
+        assert house_zero["outdoor_temperature_entity_id"] == resolve_unit_entity_ids(
+            hass, entry.entry_id, "slave_2"
+        ).get("outdoor_air_temperature")
+
+        # Whitespace-only language override falls back to hass.config.language across all 3 builders.
+        hass.config.language = "de"
+        assert build_house_overview_response(hass, language="   ")["language"] == "de"
+        assert (
+            build_room_overview_response(hass, unit="slave_2", language="   ")["language"] == "de"
+        )
+        assert build_cross_ventilation_response(hass, language="   ")["language"] == "de"
+
+        # Offline Room 2 emits unit_offline error ahead of Room 1 warnings when gateway is online.
+        coord.client.transport_diagnostics = lambda: {"seconds_since_any_answer": 2.0}  # type: ignore[method-assign]
+        coord.data["slave_3"] = RoomState().with_read_health("flow", failed_health)
+        coord.room_runtime("slave_3").read_failures = 3
+        online_house = build_house_overview_response(hass, language="en")
+        assert online_house["alerts"][0]["code"] == "unit_offline"
+        assert online_house["alerts"][0]["unit_key"] == "slave_3"
+
+        # Zero configured rooms on a loaded coordinator returns calm empty lists with found=True.
+        set_coordinator_rooms(coord, [])
+        empty_house = build_house_overview_response(hass, language="en")
+        assert empty_house["found"] is True
+        assert empty_house["configured_unit_count"] == 0
+        assert empty_house["totals_complete"] is False
+        assert empty_house["max_common_airflow"] == 100
+        assert empty_house["active_cross_ventilation"]["active"] is False
+        assert empty_house["units"] == []
+
+        empty_cv = build_cross_ventilation_response(hass, language="en")
+        assert empty_cv["found"] is True
+        assert empty_cv["max_common_airflow"] == 100
+        assert empty_cv["active_cross_ventilation"]["active"] is False
+        assert empty_cv["units"] == []
+
 
 class TestRoomOverviewWidget:
     async def test_capabilities_hrv_status_and_opt_in_thermal_unit_conversion(
@@ -955,6 +1196,9 @@ class TestRoomOverviewWidget:
         missing = build_room_overview_response(hass, unit="slave_2", language="en")
         assert missing["heat_recovery_status"] == "missing_readings"
         assert missing["heat_recovery_power_w"] is None
+        assert missing["heat_recovery_energy_kwh"] is None
+        assert missing["heat_loss_power_w"] is None
+        assert missing["heat_loss_energy_kwh"] is None
 
     @pytest.mark.parametrize(
         ("write_key", "expected", "actual", "language", "expected_detail"),
@@ -1481,6 +1725,104 @@ class TestClimateChartAndMatrixWidgets:
         assert edge_office["heat_recovery_efficiency"] is None
         clear_optimistic_levels(coord, "slave_2")
 
+    async def test_climate_history_meta_whitespace_partial_flow_plain_filter_and_all_offline(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry, coord = self._setup_multi_room_climate_entry(hass)
+        # Register stale unsupported thermal power entity on s_plain room and gateway thermal entities.
+        register_unit_entities(hass, entry, "slave_6", [("sensor", "heat_recovery_power")])
+        gw_thermal = register_gateway_entities(
+            hass,
+            entry,
+            [("sensor", "gateway_heat_recovery_power"), ("sensor", "gateway_heat_loss_power")],
+        )
+        hass.states.async_set(gw_thermal["gateway_heat_recovery_power"].entity_id, "480.0")
+        hass.states.async_set(gw_thermal["gateway_heat_loss_power"].entity_id, "62.0")
+
+        # Whitespace inputs normalize cleanly and unit_display_name is computed once per room.
+        with patch.object(coord, "unit_display_name", wraps=coord.unit_display_name) as display_spy:
+            ws_house = build_climate_history_meta_response(
+                hass, scope="  ", unit="   ", entity_id="   "
+            )
+            assert ws_house["found"] is True
+            assert ws_house["scope"] == "house"
+            assert display_spy.call_count == len(coord.rooms)
+
+            display_spy.reset_mock()
+            ws_room = build_climate_history_meta_response(hass, scope="room", unit="slave_6")
+            assert ws_room["found"] is True
+            assert ws_room["scope"] == "room"
+            assert display_spy.call_count == len(coord.rooms)
+
+        # Unsupported stale ER entities never leak into plain room chart entities or live thermal power.
+        assert "extract_air_temperature" not in ws_room["entities"]
+        assert "operation_mode" not in ws_room["entities"]
+        assert "heat_recovery_power" not in ws_room["entities"]
+        assert "heat_recovery_power" not in ws_room["live"]
+
+        # Partial airflow on one room keeps house supply total while marking extract/balance None.
+        coord.data["slave_6"] = with_fresh_read_groups(
+            RoomState(supply_air_flow=30, extract_air_flow=None, operation_mode="manual"),
+            "flow",
+            "flow_control",
+        )
+        partial = build_climate_history_meta_response(hass, scope="  house  ")
+        assert partial["live"]["supply_air_flow"] == 185.0
+        assert partial["live"]["extract_air_flow"] is None
+        assert partial["live"]["airflow_balance"] is None
+
+        # When every room is offline, stale HA gateway thermal states must not surface as live.
+        for room in coord.rooms:
+            coord.room_runtime(room.key).read_failures = 3
+        all_offline = build_climate_history_meta_response(hass, scope="house")
+        assert all_offline["available"] is False
+        assert all_offline["live"]["supply_air_flow"] is None
+        assert all_offline["live"]["heat_recovery_power"] is None
+        assert all_offline["live"]["heat_loss_power"] is None
+
+    async def test_climate_matrix_non_finite_outdoor_neg_zero_and_plain_entity_filter(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry, coord = self._setup_multi_room_climate_entry(hass)
+        bedroom_outdoor = register_unit_entities(
+            hass, entry, "slave_3", [("sensor", "outdoor_air_temperature")]
+        )["outdoor_air_temperature"].entity_id
+        plain_hrv_power = register_unit_entities(
+            hass, entry, "slave_6", [("sensor", "heat_recovery_power")]
+        )["heat_recovery_power"].entity_id
+        hass.states.async_set(plain_hrv_power, "120.0", {"unit_of_measurement": "W"})
+
+        # Non-finite outdoor temperature on slave_2 must not poison average or steal outdoor entity ID.
+        coord.data["slave_2"] = replace(coord.data["slave_2"], outdoor_air_temperature=float("nan"))
+        coord.data["slave_3"] = replace(coord.data["slave_3"], outdoor_air_temperature=5.4)
+        coord.data["slave_4"] = replace(coord.data["slave_4"], outdoor_air_temperature=float("inf"))
+        coord.data["slave_5"] = replace(coord.data["slave_5"], outdoor_air_temperature=None)
+
+        matrix = build_climate_matrix_response(hass)
+        assert matrix["outdoor_air_temperature"] == 5.4
+        assert matrix["outdoor_temperature_entity_id"] == bedroom_outdoor
+        m_bath = next(u for u in matrix["units"] if u["key"] == "slave_6")
+        assert "extract_air_temperature" not in m_bath["entities"]
+        assert "operation_mode" not in m_bath["entities"]
+        assert "heat_recovery_power" not in m_bath["entities"]
+        assert m_bath["heat_recovery_power_w"] is None
+
+        # Tiny negative outdoor temps canonicalize -0.0 to +0.0.
+        coord.data["slave_2"] = replace(coord.data["slave_2"], outdoor_air_temperature=-0.04)
+        coord.data["slave_3"] = replace(coord.data["slave_3"], outdoor_air_temperature=-0.02)
+        neg_zero_matrix = build_climate_matrix_response(hass)
+        avg_temp = neg_zero_matrix["outdoor_air_temperature"]
+        assert avg_temp == 0.0 and math.copysign(1.0, avg_temp) > 0
+
+        # All non-finite outdoor temps clear both outdoor value and entity ID.
+        coord.data["slave_2"] = replace(coord.data["slave_2"], outdoor_air_temperature=float("nan"))
+        coord.data["slave_3"] = replace(
+            coord.data["slave_3"], outdoor_air_temperature=float("-inf")
+        )
+        no_outdoor = build_climate_matrix_response(hass)
+        assert no_outdoor["outdoor_air_temperature"] is None
+        assert no_outdoor["outdoor_temperature_entity_id"] is None
+
 
 class TestUnitSettingsWidget:
     async def test_curves_write_status_expiration_and_opt_in_external_input(
@@ -1607,6 +1949,87 @@ class TestUnitSettingsWidget:
         assert bath_settings["external_input_settings"][0]["value"] == 60
         assert bath_settings["external_input_settings"][0]["write_status"] == "failed"
         assert bath_settings["external_input_settings"][0]["write_status_detail"] == "bus busy"
+
+    async def test_unit_settings_respects_supported_keys_offline_gating_and_minute_units(
+        self, hass: HomeAssistant
+    ) -> None:
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        restricted = RoomConfig(
+            key="slave_2",
+            name="Restricted",
+            profile="ii_fc",
+            slave=2,
+            supported_entity_keys=frozenset(
+                {"supply_level", "extract_level", "external_input_on_delay"}
+            ),
+        )
+        state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=35,
+                extract_air_flow=35,
+                humidity_starting_point=60,
+                co2_starting_point=800,
+                humidity_extract_air=50,
+                co2_extract_air=700,
+            ),
+            "flow",
+            "air_quality",
+            "control_settings",
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[restricted],
+            states={"slave_2": state},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        register_unit_entities(hass, entry, "slave_2", [("number", "external_input_on_delay")])
+        coord.set_external_input_enabled("slave_2", "external_input_on_delay", True)
+        coord._optional_reads.store_external_input_value("slave_2", "external_input_on_delay", 10)
+        coord.write_confirmations.record_pending(
+            "slave_2", "external_input:external_input_on_delay", 10, baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2", "external_input:external_input_on_delay", "mismatch", actual_value=5
+        )
+
+        # Restricted supported_entity_keys suppresses unsupported curves and formats minute units.
+        en_payload = build_unit_settings_response(hass, unit="slave_2", language="en")
+        assert en_payload["supports_humidity_control"] is False
+        assert en_payload["supports_co2_control"] is False
+        assert en_payload["humidity_settings"] == []
+        assert en_payload["co2_settings"] == []
+        assert en_payload["humidity_extract_air"] is None
+        assert en_payload["co2_extract_air"] is None
+        delay_en = next(
+            f
+            for f in en_payload["external_input_settings"]
+            if f["key"] == "external_input_on_delay"
+        )
+        assert delay_en["value"] == 10
+        assert delay_en["write_status"] == "mismatch"
+        assert delay_en["write_status_detail"] == "Expected 10\u00a0min, unit reported 5\u00a0min."
+
+        de_payload = build_unit_settings_response(hass, unit="slave_2", language="de")
+        delay_de = next(
+            f
+            for f in de_payload["external_input_settings"]
+            if f["key"] == "external_input_on_delay"
+        )
+        assert (
+            delay_de["write_status_detail"] == "Erwartet: 10\u00a0Min., Gerät meldet: 5\u00a0Min.."
+        )
+
+        # Offline unit hides cached external-input values while preserving enabled state & write badge.
+        coord.room_runtime("slave_2").read_failures = 3
+        offline = build_unit_settings_response(hass, unit="slave_2", language="en")
+        assert offline["available"] is False
+        assert offline["external_input_enabled"] is True
+        delay_offline = next(
+            f for f in offline["external_input_settings"] if f["key"] == "external_input_on_delay"
+        )
+        assert delay_offline["value"] is None
+        assert delay_offline["write_status"] == "mismatch"
 
 
 class TestFilterMaintenanceSystemHealthAndOptInGating:
@@ -1848,6 +2271,123 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
             )
             gw = build_system_health_response(hass)["gateway"]
             assert gw is not None and gw["connection_type"] == expected_type
+
+    async def test_system_health_and_filter_edge_cases_sanitization_and_group_filtering(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.modbus_helpers import (
+            supported_entity_keys_for_profile,
+        )
+
+        ts = dt_util.utcnow()
+        plain = RoomConfig(
+            key="slave_2",
+            name="Straße",
+            profile="s_plain",
+            slave=2,
+            supported_entity_keys=frozenset(supported_entity_keys_for_profile("s_plain")),
+        )
+        second = RoomConfig(key="slave_3", name="Strasse B", profile="ii_f", slave=3)
+        blank_err_health = ReadHealth(
+            last_attempt=ts,
+            last_successful_read=None,
+            consecutive_failures=2,
+            last_error="   ",
+            last_error_timed_out=True,
+        )
+        plain_state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=35,
+                extract_air_flow=35,
+                days_until_filter_change=12,
+                filter_change_due=False,
+            ),
+            "flow",
+            "filter",
+        ).with_read_health("hours", blank_err_health)
+        second_state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=35,
+                extract_air_flow=35,
+                days_until_filter_change=12,
+                filter_change_due=False,
+            ),
+            "flow",
+            "filter",
+        )
+
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[second, plain],
+            states={"slave_2": plain_state, "slave_3": second_state},
+            transport_diag={
+                "seconds_since_any_answer": float("nan"),
+                "last_answer_timestamp": 1e20,
+                "mean_response_time_ms": -0.0,
+                "request_success_rate": float("inf"),
+                "consecutive_timeouts": -3,
+            },
+        )
+        coord._last_job_error = MeltemModbusError("   ")
+        coord._scheduler.backoff_seconds = -0.0
+        coord.room_runtime("slave_2").last_read_error = RoomReadError("   ", ts)
+        coord.cumulative_diagnostics = None
+        coord.optional_gateway_reads["uptime"].store_value(-1)
+        coord.optional_gateway_reads["rf_statistics"].store_value(
+            GatewayRfStatistics(17, 11, float("nan"), 0.0)
+        )
+        register_gateway_entities(
+            hass,
+            entry,
+            [
+                ("sensor", "gateway_uptime"),
+                ("sensor", "gateway_rf_messages_current_hour"),
+                ("sensor", "gateway_modbus_attempts_total"),
+            ],
+        )
+
+        # Filter tie-breaking uses Unicode casefold ("Straße" -> "strasse" before "strasse b").
+        filters = build_filter_maintenance_response(hass, language="de")
+        assert [item["name"] for item in filters["filters"]] == ["Straße", "Strasse B"]
+
+        health = build_system_health_response(hass, language="en", is_admin=True)
+        gw = health["gateway"]
+        assert gw is not None
+        assert gw["connected"] is None
+        assert gw["last_answer_iso"] is None
+        assert gw["request_success_rate"] is None
+        assert gw["mean_response_time_ms"] == 0.0
+        assert math.copysign(1.0, gw["mean_response_time_ms"]) > 0
+        assert gw["backoff_seconds"] == 0.0
+        assert math.copysign(1.0, gw["backoff_seconds"]) > 0
+        assert gw["consecutive_timeouts"] == 0
+        assert gw["uptime_days"] is None
+        assert gw["last_job_error"] == "MeltemModbusError"
+        # Partial RF opt-in: only messages enabled -> load remains None.
+        assert gw["rf_messages_current_hour"] == 17
+        assert gw["rf_load_current_hour"] is None
+
+        # Cumulative sensor enabled while cumulative_diagnostics is None degrades cleanly.
+        assert health["cumulative"]["any_enabled"] is True
+        assert health["cumulative"]["period_started_at"] is None
+        assert health["cumulative"]["modbus_attempts_total"] is None
+
+        # Supported-group filtering omits control_settings/air_quality on s_plain and strips blank errors.
+        plain_unit = next(u for u in health["units"] if u["key"] == "slave_2")
+        plain_groups = {g["group"]: g for g in plain_unit["read_groups"]}
+        assert "control_settings" not in plain_groups
+        assert "air_quality" not in plain_groups
+        assert plain_groups["hours"]["consecutive_failures"] == 2
+        assert plain_groups["hours"]["last_error"] is None
+        assert plain_unit["last_room_error"] is None
+
+        # Zero uptime produces canonical +0.0; non-admin hides blank-fallback last_job_error.
+        coord.optional_gateway_reads["uptime"].store_value(0)
+        health_zero = build_system_health_response(hass, language="en", is_admin=False)
+        assert health_zero["gateway"] is not None
+        assert health_zero["gateway"]["uptime_days"] == 0.0
+        assert math.copysign(1.0, health_zero["gateway"]["uptime_days"]) > 0
+        assert health_zero["gateway"]["last_job_error"] is None
 
     async def test_opt_in_entities_disabled_by_integration_stay_hidden_until_enabled(
         self, hass: HomeAssistant
