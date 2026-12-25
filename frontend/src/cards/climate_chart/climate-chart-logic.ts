@@ -15,7 +15,7 @@ import {
   formatPercent,
   formatSignedDecimal,
 } from "../../shared/format.ts";
-import type { ClimateChartScope, ClimateHistoryMetaPayload, HassEntityState } from "../../types.ts";
+import type { ClimateChartScope, ClimateHistoryMetaPayload, HassEntities } from "../../types.ts";
 
 export type MeltemChartMetric = "airflow" | "temp" | "co2" | "voc" | "humidity" | "hrv" | "thermal";
 export type HumidityChartMode = "rh" | "abs";
@@ -678,7 +678,7 @@ function _metricForEntityKey(entityKey: string): MeltemChartMetric | null {
 export function resolveMetricDisplayUnit(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
-  states: Record<string, HassEntityState | undefined> | undefined,
+  states: HassEntities | undefined,
   humidityMode: HumidityChartMode = "rh",
   fallbackTempUnit?: string | null,
 ): string {
@@ -728,7 +728,7 @@ export function convertNativeToDisplayUnit(
 export function statisticsUnitsForMetric(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
-  states: Record<string, HassEntityState | undefined> | undefined,
+  states: HassEntities | undefined,
   humidityMode: HumidityChartMode = "rh",
 ): Record<string, string> | undefined {
   if (!meta || !states) return undefined;
@@ -751,7 +751,7 @@ export function statisticsUnitsForMetric(
 
 function _resolveEntityLive(
   eid: string | undefined,
-  states: Record<string, HassEntityState | undefined> | undefined,
+  states: HassEntities | undefined,
   fallback: number | null | undefined,
   metric: MeltemChartMetric | null,
   displayUnit: string | undefined,
@@ -779,7 +779,7 @@ function _resolveEntityLive(
 /** Resolve live reading for one series descriptor (single-room or multi-room compare). */
 export function resolveSeriesLiveValue(
   descriptor: ChartSeriesDescriptor,
-  states: Record<string, HassEntityState | undefined> | undefined,
+  states: HassEntities | undefined,
   meta: ClimateHistoryMetaPayload | null,
   metric: MeltemChartMetric,
   displayUnit?: string,
@@ -803,7 +803,7 @@ export function resolveSeriesLiveValue(
 /** Resolve live reading for one chart entity key without masking `unavailable`/`unknown`. */
 export function resolveLiveEntityValue(
   entityKey: string,
-  states: Record<string, HassEntityState | undefined> | undefined,
+  states: HassEntities | undefined,
   meta: ClimateHistoryMetaPayload | null,
   displayUnit?: string,
 ): LiveValueResult {

@@ -1,19 +1,35 @@
-/** Locale-aware number & date formatters shared by all Meltem cards (EN `.`/`84.7%`, DE `,`/`84,7 %`). */
+/** Locale-aware number, temperature, and date formatters shared by all Meltem cards (EN `.`/`84.7%`, DE `,`/`84,7 %`). */
 
 import type { HomeAssistant } from "../types.ts";
 
+/** Canonical temperature display units supported by Meltem cards. */
+export type TemperatureUnit = "°C" | "°F" | "K";
+
 const _MAX_INTL_CACHE = 64;
+const _MAX_FIXED_DECIMALS = 100;
+const _MAX_DATE_MS = 8_640_000_000_000_000;
+
 const _numberFmtCache = new Map<string, Intl.NumberFormat>();
 const _dateFmtCache = new Map<string, Intl.DateTimeFormat>();
 
+function _cleanTag(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function _cacheSet<V>(cache: Map<string, V>, key: string, value: V): void {
+  if (cache.size >= _MAX_INTL_CACHE) {
+    cache.delete(cache.keys().next().value!);
+  }
+  cache.set(key, value);
+}
+
 /** Return true when a language tag targets German (`de`, `de-DE`, `de_DE`). */
 export function isGermanLang(lang: string | null | undefined): boolean {
-  const base = String(lang || "")
-    .trim()
-    .toLowerCase()
-    .replace("_", "-")
-    .split("-")[0];
-  return base === "de";
+  if (typeof lang !== "string") return false;
+  const normalized = lang.trim().toLowerCase();
+  return normalized === "de" || normalized.startsWith("de-") || normalized.startsWith("de_");
 }
 
 /**
@@ -22,94 +38,107 @@ export function isGermanLang(lang: string | null | undefined): boolean {
  */
 export function detectLang(
   hass?: HomeAssistant | null,
-  configLanguage?: string,
-  fallbackLanguage?: string,
+  configLanguage?: string | null,
+  fallbackLanguage?: string | null,
   options?: { includeBrowser?: boolean },
 ): string {
-  const explicit = typeof configLanguage === "string" ? configLanguage.trim() : "";
+  const explicit = _cleanTag(configLanguage);
   if (explicit) return explicit;
-  const haLang = hass?.locale?.language || hass?.language;
-  if (typeof haLang === "string" && haLang.trim()) return haLang.trim();
+  const haLang = _cleanTag(hass?.locale?.language) ?? _cleanTag(hass?.language);
+  if (haLang) return haLang;
   if (options?.includeBrowser) {
     if (typeof document !== "undefined") {
       const haEl = document.querySelector("home-assistant") as {
-        hass?: { locale?: { language?: string }; language?: string };
+        hass?: Pick<HomeAssistant, "language" | "locale">;
       } | null;
-      const shellLang = haEl?.hass?.locale?.language || haEl?.hass?.language;
+      const shellLang = _cleanTag(haEl?.hass?.locale?.language) ?? _cleanTag(haEl?.hass?.language);
       if (shellLang) return shellLang;
-      if (document.documentElement?.lang) return document.documentElement.lang;
+      const docLang = _cleanTag(document.documentElement?.lang);
+      if (docLang) return docLang;
     }
-    if (typeof navigator !== "undefined" && navigator.language) {
-      return navigator.language;
+    if (typeof navigator !== "undefined") {
+      const navLang = _cleanTag(navigator.language);
+      if (navLang) return navLang;
     }
   }
-  const fb = typeof fallbackLanguage === "string" ? fallbackLanguage.trim() : "";
-  return fb || "en";
-}
-
-/** Resolve a canonical BCP-47 locale tag for `Intl` formatters (`de` -> `de-DE`, `en` -> `en-GB`). */
-export function resolveIntlLocale(lang: string | null | undefined): string {
-  const raw = String(lang || "")
-    .trim()
-    .replace("_", "-");
-  if (!raw) return "en-GB";
-  if (isGermanLang(raw)) {
-    return raw.includes("-") ? raw : "de-DE";
-  }
-  if (raw.toLowerCase() === "en") return "en-GB";
-  return raw;
+  return _cleanTag(fallbackLanguage) ?? "en";
 }
 
 function _fallbackLocale(lang: string | null | undefined): string {
   return isGermanLang(lang) ? "de-DE" : "en-GB";
 }
 
-function _getIntegerFormatter(lang: string): Intl.NumberFormat {
+/** Resolve a canonical BCP-47 locale tag for `Intl` formatters (`de` -> `de-DE`, `en` -> `en-GB`). */
+export function resolveIntlLocale(lang: string | null | undefined): string {
+  const raw = typeof lang === "string" ? lang.trim().replaceAll("_", "-") : "";
+  if (!raw) return "en-GB";
+  let canonical: string;
+  try {
+    canonical = Intl.getCanonicalLocales(raw)[0];
+  } catch {
+    return _fallbackLocale(raw);
+  }
+  if (canonical === "de") return "de-DE";
+  if (canonical === "en") return "en-GB";
+  return canonical;
+}
+
+function _getIntegerFormatter(lang: string | null | undefined): Intl.NumberFormat {
   const locale = resolveIntlLocale(lang);
   const cached = _numberFmtCache.get(locale);
   if (cached) return cached;
-  if (_numberFmtCache.size >= _MAX_INTL_CACHE) {
-    _numberFmtCache.clear();
-  }
-  let fmt: Intl.NumberFormat;
-  try {
-    fmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
-  } catch {
-    fmt = new Intl.NumberFormat(_fallbackLocale(lang), { maximumFractionDigits: 0 });
-  }
-  _numberFmtCache.set(locale, fmt);
+  const fmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  _cacheSet(_numberFmtCache, locale, fmt);
   return fmt;
 }
 
-function _normalizeMinus(text: string): string {
-  return text.startsWith("-") ? `−${text.slice(1)}` : text;
+function _normalizeDecimals(decimals: number): number {
+  if (!Number.isFinite(decimals)) return 0;
+  return Math.min(_MAX_FIXED_DECIMALS, Math.max(0, Math.trunc(decimals)));
 }
 
-/** Format a numeric value with locale-appropriate decimal separator and typographic minus; `—` when not finite. */
-export function formatDecimal(value: number, decimals: number, lang: string): string {
-  if (!Number.isFinite(value)) return "—";
-  const fixed = value.toFixed(decimals);
-  const normalized = Number(fixed) === 0 ? (0).toFixed(decimals) : _normalizeMinus(fixed);
-  return isGermanLang(lang) ? normalized.replace(".", ",") : normalized;
+function _formatFixed(value: number, decimals: number, de: boolean, signed: boolean): string {
+  const digits = _normalizeDecimals(decimals);
+  const fixed = value.toFixed(digits);
+  let text: string;
+  if (Number(fixed) === 0) {
+    text = fixed.startsWith("-") ? fixed.slice(1) : fixed;
+  } else if (fixed.startsWith("-")) {
+    text = `−${fixed.slice(1)}`;
+  } else {
+    text = signed ? `+${fixed}` : fixed;
+  }
+  return de ? text.replace(".", ",") : text;
+}
+
+/** Format a numeric value with locale-appropriate decimal separator and typographic minus; `—` when absent or not finite. */
+export function formatDecimal(
+  value: number | null | undefined,
+  decimals: number,
+  lang: string | null | undefined,
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return _formatFixed(value, decimals, isGermanLang(lang), false);
 }
 
 /** Format a signed decimal (`+1.5`, `−1.5`, `0.0`) without emitting `−0.0` or `+0.0`. */
-export function formatSignedDecimal(value: number, decimals: number, lang: string): string {
-  if (!Number.isFinite(value)) return "—";
-  const fixed = value.toFixed(decimals);
-  if (Number(fixed) === 0) {
-    return formatDecimal(0, decimals, lang);
-  }
-  const formatted = formatDecimal(value, decimals, lang);
-  return value > 0 ? `+${formatted}` : formatted;
+export function formatSignedDecimal(
+  value: number | null | undefined,
+  decimals: number,
+  lang: string | null | undefined,
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return _formatFixed(value, decimals, isGermanLang(lang), true);
 }
 
 /** Format an integer with locale grouping (`12,480` EN, `12.480` DE); `—` when absent or not finite. */
-export function formatInteger(value: number | null | undefined, lang: string): string {
+export function formatInteger(
+  value: number | null | undefined,
+  lang: string | null | undefined,
+): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  const rounded = Math.round(value);
-  const safe = rounded === 0 ? 0 : rounded;
-  return _normalizeMinus(_getIntegerFormatter(lang).format(safe));
+  const rounded = Math.round(value) || 0;
+  return _getIntegerFormatter(lang).format(rounded).replace("-", "−");
 }
 
 /** Return a locale-appropriate parenthetical dash separator (` – ` in DE per DIN 5008, ` — ` in EN). */
@@ -118,21 +147,41 @@ export function formatDashSep(lang: string | null | undefined): string {
 }
 
 /** Format a percentage with locale-appropriate spacing (`84.7%` EN, `84,7\u00a0%` DE per DIN 5008). */
-export function formatPercent(value: number, decimals: number, lang: string): string {
-  if (!Number.isFinite(value)) return "—";
-  const num = formatDecimal(value, decimals, lang);
-  return isGermanLang(lang) ? `${num}\u00a0%` : `${num}%`;
+export function formatPercent(
+  value: number | null | undefined,
+  decimals: number,
+  lang: string | null | undefined,
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const de = isGermanLang(lang);
+  const num = _formatFixed(value, decimals, de, false);
+  return de ? `${num}\u00a0%` : `${num}%`;
 }
 
 /** Format an integer airflow reading in m³/h (`40\u00a0m³/h`), or `—` when absent. */
 export function formatAirflow(value: number | null | undefined, signed = false): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  const rounded = Math.round(value);
+  const rounded = Math.round(value) || 0;
   if (rounded < 0) {
     return `−${Math.abs(rounded)}\u00a0m³/h`;
   }
   const sign = signed && rounded > 0 ? "+" : "";
   return `${sign}${rounded}\u00a0m³/h`;
+}
+
+function _parseTemperatureUnit(unit: unknown): TemperatureUnit | null {
+  if (typeof unit !== "string") return null;
+  const upper = unit.trim().toUpperCase();
+  if (upper === "°C" || upper === "C" || upper === "℃") return "°C";
+  if (upper === "°F" || upper === "F" || upper === "℉") return "°F";
+  if (upper === "K") return "K";
+  return null;
+}
+
+function _convertCelsius(celsius: number, unit: TemperatureUnit): number {
+  if (unit === "°F") return (celsius * 9) / 5 + 32;
+  if (unit === "K") return celsius + 273.15;
+  return celsius;
 }
 
 /**
@@ -142,30 +191,23 @@ export function formatAirflow(value: number | null | undefined, signed = false):
 export function resolveTemperatureUnit(
   hass?: HomeAssistant | null,
   entityId?: string | null,
-): string {
+): TemperatureUnit {
   if (entityId) {
-    const rawEntityUnit = hass?.states?.[entityId]?.attributes?.unit_of_measurement;
-    if (typeof rawEntityUnit === "string" && rawEntityUnit.trim()) {
-      return rawEntityUnit.trim();
-    }
+    const entityUnit = _parseTemperatureUnit(
+      hass?.states?.[entityId]?.attributes?.unit_of_measurement,
+    );
+    if (entityUnit) return entityUnit;
   }
-  const rawConfigUnit = hass?.config?.unit_system?.temperature;
-  if (typeof rawConfigUnit === "string" && rawConfigUnit.trim()) {
-    return rawConfigUnit.trim();
-  }
-  return "°C";
+  return _parseTemperatureUnit(hass?.config?.unit_system?.temperature) ?? "°C";
 }
 
 /** Convert a native `°C` temperature to `°C`, `°F`, or `K`. */
-export function convertTemperature(celsius: number, unit = "°C"): number {
-  const u = unit.trim() || "°C";
-  if (u === "°F" || u === "F") {
-    return (celsius * 9) / 5 + 32;
-  }
-  if (u === "K") {
-    return celsius + 273.15;
-  }
-  return celsius;
+export function convertTemperature(
+  celsius: number,
+  unit: string | null | undefined = "°C",
+): number {
+  if (!Number.isFinite(celsius)) return celsius;
+  return _convertCelsius(celsius, _parseTemperatureUnit(unit) ?? "°C");
 }
 
 /**
@@ -175,12 +217,14 @@ export function convertTemperature(celsius: number, unit = "°C"): number {
 export function formatTemperature(
   celsius: number | null | undefined,
   decimals: number,
-  lang: string,
-  unit = "°C",
+  lang: string | null | undefined,
+  unit: string | null | undefined = "°C",
 ): string {
   if (typeof celsius !== "number" || !Number.isFinite(celsius)) return "—";
-  const u = unit.trim() || "°C";
-  return `${formatDecimal(convertTemperature(celsius, u), decimals, lang)}\u00a0${u}`;
+  const u = _parseTemperatureUnit(unit) ?? "°C";
+  const converted = _convertCelsius(celsius, u);
+  if (!Number.isFinite(converted)) return "—";
+  return `${_formatFixed(converted, decimals, isGermanLang(lang), false)}\u00a0${u}`;
 }
 
 /**
@@ -190,36 +234,48 @@ export function formatTemperature(
 export function formatSignedTemperatureDelta(
   deltaCelsius: number | null | undefined,
   decimals: number,
-  lang: string,
-  unit = "°C",
+  lang: string | null | undefined,
+  unit: string | null | undefined = "°C",
 ): string {
   if (typeof deltaCelsius !== "number" || !Number.isFinite(deltaCelsius)) return "—";
-  const u = unit.trim() || "°C";
-  const value = u === "°F" || u === "F" ? (deltaCelsius * 9) / 5 : deltaCelsius;
-  return `${formatSignedDecimal(value, decimals, lang)}\u00a0${u}`;
+  const u = _parseTemperatureUnit(unit) ?? "°C";
+  const scaled = u === "°F" ? (deltaCelsius * 9) / 5 : deltaCelsius;
+  if (!Number.isFinite(scaled)) return "—";
+  return `${_formatFixed(scaled, decimals, isGermanLang(lang), true)}\u00a0${u}`;
+}
+
+function _dateOptionsKey(options: Intl.DateTimeFormatOptions): string {
+  const keys = Object.keys(options).sort() as Array<keyof Intl.DateTimeFormatOptions>;
+  const parts: string[] = [];
+  for (const key of keys) {
+    const val = options[key];
+    if (val !== undefined) {
+      parts.push(`${key}:${JSON.stringify(val)}`);
+    }
+  }
+  return parts.join(",");
 }
 
 /** Format a date/timestamp using a cached `Intl.DateTimeFormat` instance. */
 export function formatDateTime(
-  value: Date | number,
+  value: Date | number | null | undefined,
   options: Intl.DateTimeFormatOptions,
-  lang: string,
+  lang: string | null | undefined,
 ): string {
   const ts = value instanceof Date ? value.getTime() : value;
-  if (!Number.isFinite(ts)) return "—";
+  if (typeof ts !== "number" || !Number.isFinite(ts) || Math.abs(ts) > _MAX_DATE_MS) {
+    return "—";
+  }
   const locale = resolveIntlLocale(lang);
-  const cacheKey = `${locale}|${JSON.stringify(options)}`;
+  const cacheKey = `${locale}|${_dateOptionsKey(options)}`;
   let fmt = _dateFmtCache.get(cacheKey);
   if (!fmt) {
-    if (_dateFmtCache.size >= _MAX_INTL_CACHE) {
-      _dateFmtCache.clear();
-    }
     try {
       fmt = new Intl.DateTimeFormat(locale, options);
     } catch {
-      fmt = new Intl.DateTimeFormat(_fallbackLocale(lang), options);
+      fmt = new Intl.DateTimeFormat(locale);
     }
-    _dateFmtCache.set(cacheKey, fmt);
+    _cacheSet(_dateFmtCache, cacheKey, fmt);
   }
-  return fmt.format(value instanceof Date ? value : new Date(ts));
+  return fmt.format(ts);
 }

@@ -63,8 +63,16 @@ test("mv-tooltip stays within viewport bounds, flips at top edge, and closes on 
   expect(bubble!.classList.contains("is-open")).toBe(true);
   const rect = bubble!.getBoundingClientRect();
   expect(rect.width).toBeGreaterThan(20);
-  expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
-  expect(rect.left).toBeGreaterThanOrEqual(0);
+  expect(rect.width).toBeLessThanOrEqual(260.5);
+  expect(rect.right).toBeLessThanOrEqual(window.innerWidth - 7.5);
+  expect(rect.left).toBeGreaterThanOrEqual(7.5);
+
+  // Modified Escape does not dismiss; unmodified Escape closes cleanly.
+  document.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", ctrlKey: true, bubbles: true }),
+  );
+  await nextFrame(tip);
+  expect(bubble!.classList.contains("is-open")).toBe(true);
 
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await nextFrame(tip);
@@ -75,6 +83,17 @@ test("mv-tooltip stays within viewport bounds, flips at top edge, and closes on 
   await nextFrame(tip);
   expect(bubble!.classList.contains("is-bottom")).toBe(true);
   expect(bubble!.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+
+  // RTL near the physical left edge stays clamped strictly within viewport margins.
+  host.dir = "rtl";
+  host.style.right = "auto";
+  host.style.left = "12px";
+  host.style.top = "80px";
+  window.dispatchEvent(new Event("resize"));
+  await nextFrame(tip);
+  const rtlRect = bubble!.getBoundingClientRect();
+  expect(rtlRect.left).toBeGreaterThanOrEqual(7.5);
+  expect(rtlRect.right).toBeLessThanOrEqual(window.innerWidth - 7.5);
 
   host.remove();
 });
@@ -170,10 +189,11 @@ test("mv-airflow-slider shows a real visible keyboard focus ring and stays withi
   expect(trackStyle.outlineStyle).not.toBe("none");
   expect(Number.parseFloat(trackStyle.outlineWidth)).toBeGreaterThanOrEqual(2);
 
-  // Verify RTL alignment of ticks and measured marker with zero horizontal overflow.
+  // Verify RTL alignment of ticks, mirrored hatch angle, and measured marker with zero horizontal overflow.
   wrap.dir = "rtl";
   await nextFrame(slider);
   expect(wrap.scrollWidth).toBeLessThanOrEqual(wrap.clientWidth + 1);
+  expect(getComputedStyle(track).getPropertyValue("--mv-hatch-angle").trim()).toBe("45deg");
   const trackRect = track.getBoundingClientRect();
   const ticks = Array.from(slider.shadowRoot?.querySelectorAll<HTMLElement>(".mv-tick") ?? []);
   expect(ticks.length).toBeGreaterThanOrEqual(2);
@@ -212,6 +232,47 @@ test("mv-airflow-slider shows a real visible keyboard focus ring and stays withi
     await nextFrame(slider);
   }
 
+  // Real keyboard stepping followed by Escape cancels the draft and hides the bubble without committing.
+  wrap.dir = "ltr";
+  await nextFrame(slider);
+  let escapedCommitCount = 0;
+  let escapedCancelCount = 0;
+  const onEscapeTestCommit = () => {
+    escapedCommitCount += 1;
+  };
+  const onEscapeTestCancel = () => {
+    escapedCancelCount += 1;
+  };
+  slider.addEventListener("airflow-commit", onEscapeTestCommit);
+  slider.addEventListener("airflow-cancel", onEscapeTestCancel);
+  input!.focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await nextFrame(slider);
+  expect(slider.shadowRoot?.querySelector(".mv-drag-bubble")).not.toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await nextFrame(slider);
+  expect(slider.shadowRoot?.querySelector(".mv-drag-bubble")).toBeNull();
+  expect(escapedCancelCount).toBe(1);
+  expect(escapedCommitCount).toBe(0);
+  expect(input!.value).toBe("40");
+
+  // Dragging away and returning to the starting value (pointerup with no change) clears draft & bubble.
+  input!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, button: 0 }));
+  input!.value = "75";
+  input!.dispatchEvent(new Event("input", { bubbles: true }));
+  input!.value = "40";
+  input!.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextFrame(slider);
+  expect(slider.shadowRoot?.querySelector(".mv-drag-bubble")).not.toBeNull();
+  window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await nextFrame(slider);
+  expect(slider.shadowRoot?.querySelector(".mv-drag-bubble")).toBeNull();
+  expect(escapedCancelCount).toBe(2);
+  expect(escapedCommitCount).toBe(0);
+  slider.removeEventListener("airflow-commit", onEscapeTestCommit);
+  slider.removeEventListener("airflow-cancel", onEscapeTestCancel);
+
   // Clickable scale tick emits airflow-commit cleanly.
   let tickCommit: number | null = null;
   slider.addEventListener("airflow-commit", (ev) => {
@@ -230,12 +291,14 @@ test("mv-airflow-slider shows a real visible keyboard focus ring and stays withi
 test("mv-tooltip dismisses pinned popover when tabbing away in Chromium", async () => {
   const host = document.createElement("div");
   host.style.cssText = "padding: 40px;";
+  const beforeBtn = document.createElement("button");
+  beforeBtn.textContent = "Before";
   const tip = document.createElement("mv-tooltip") as MeltemTooltip;
   tip.label = "Info";
   tip.text = "Tooltip text";
   const nextBtn = document.createElement("button");
   nextBtn.textContent = "Next";
-  host.append(tip, nextBtn);
+  host.append(beforeBtn, tip, nextBtn);
   document.body.appendChild(host);
   await nextFrame(tip);
 
@@ -244,10 +307,21 @@ test("mv-tooltip dismisses pinned popover when tabbing away in Chromium", async 
   expect(trigger).not.toBeNull();
   expect(bubble).not.toBeNull();
   if (!trigger || !bubble) return;
-  trigger.focus();
+
+  // Real keyboard Tab focuses the trigger with a visible focus ring and opens the tooltip.
+  beforeBtn.focus();
+  await userEvent.tab();
+  await nextFrame(tip);
+  expect(bubble.classList.contains("is-open")).toBe(true);
+  const focusStyle = getComputedStyle(trigger);
+  expect(focusStyle.outlineStyle).not.toBe("none");
+  expect(Number.parseFloat(focusStyle.outlineWidth)).toBeGreaterThanOrEqual(2);
+
+  // Expanded trigger border uses WCAG-safe --mv-primary-accent rather than raw #03a9f4.
   trigger.click();
   await nextFrame(tip);
   expect(bubble.classList.contains("is-open")).toBe(true);
+  expect(getComputedStyle(trigger).borderTopColor).not.toBe("rgb(3, 169, 244)");
 
   await userEvent.tab();
   await nextFrame(tip);

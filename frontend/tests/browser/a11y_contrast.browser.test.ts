@@ -1,3 +1,4 @@
+import { html, LitElement } from "lit";
 import { describe, expect, it } from "vitest";
 import { commands } from "vitest/browser";
 
@@ -11,6 +12,14 @@ import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
+import { defineElementOnce } from "../../src/registry.ts";
+import {
+  MV_ALERT_STYLES,
+  MV_CARD_CHROME_STYLES,
+  MV_CHIP_STYLES,
+  MV_STATUS_TONE_STYLES,
+  MV_TOKENS,
+} from "../../src/styles/tokens.ts";
 import {
   makeFilterMaintenanceItem,
   makeFilterMaintenancePayload,
@@ -21,6 +30,7 @@ import {
   makeSystemHealthUnit,
 } from "../helpers/fixtures.ts";
 import {
+  applyHaTheme,
   assertTooltipClearance,
   compositeOver,
   contrastRatio,
@@ -491,5 +501,172 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
       ).toBeGreaterThanOrEqual(3.0);
       cc.cleanup();
     }
+  });
+
+  it("resolves MV_TOKENS without HA root vars and enforces WCAG AA contrast on focus rings, status stripes, alert bars, and strong borders", async () => {
+    class MvTokenProbe extends LitElement {
+      static override styles = [
+        MV_TOKENS,
+        MV_CARD_CHROME_STYLES,
+        MV_ALERT_STYLES,
+        MV_CHIP_STYLES,
+        MV_STATUS_TONE_STYLES,
+      ];
+
+      protected override render() {
+        return html`
+          <ha-card class="tone-blue"></ha-card>
+          <ha-card class="tone-amber"></ha-card>
+          <ha-card class="tone-red"></ha-card>
+          <ha-card class="tone-grey"></ha-card>
+          <ha-card class="tone-green">
+            <div class="mv-alert-stack">
+              <button type="button" class="mv-alert-row sev-error">
+                <span class="mv-alert-row-title">Error</span>
+              </button>
+              <button type="button" class="mv-alert-row sev-warning">
+                <span class="mv-alert-row-title">Warning</span>
+              </button>
+              <button type="button" class="mv-alert-row sev-info">
+                <span class="mv-alert-row-title">Info</span>
+              </button>
+            </div>
+            <button type="button" class="mv-retry-btn">
+              <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+              <span>Retry</span>
+            </button>
+            <button type="button" class="mv-chip">
+              <span>Unit</span>
+              <ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
+            </button>
+          </ha-card>
+        `;
+      }
+    }
+
+    defineElementOnce("mv-browser-token-probe", MvTokenProbe);
+
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "width: 360px;";
+    const probe = document.createElement("mv-browser-token-probe") as LitElement;
+    wrap.appendChild(probe);
+    document.body.appendChild(wrap);
+    await probe.updateComplete;
+
+    // 1. Standalone fallback resolution (no HA theme variables set on :root)
+    wrap.style.color = "rgb(255, 0, 255)";
+    const fallbackStyle = getComputedStyle(probe);
+    for (const token of [
+      "--mv-border-strong",
+      "--mv-warn-accent",
+      "--mv-primary-accent",
+      "--mv-primary-ink",
+      "--mv-subtle-muted",
+      "--mv-supply-accent",
+      "--mv-extract-accent",
+      "--mv-outdoor-accent",
+      "--mv-exhaust-accent",
+      "--mv-recovery-accent",
+      "--mv-co2-accent",
+      "--mv-voc-accent",
+    ]) {
+      const val = fallbackStyle.getPropertyValue(token).trim();
+      expect(val, `fallback ${token}`).not.toBe("");
+      const probeEl = document.createElement("span");
+      probeEl.style.color = `var(${token})`;
+      probe.shadowRoot!.appendChild(probeEl);
+      const rgba = parseRgba(getComputedStyle(probeEl).color);
+      expect(rgba[3], `fallback ${token} alpha`).toBeGreaterThan(0);
+      expect(rgba.slice(0, 3), `fallback ${token} must not IACVT-inherit sentinel`).not.toEqual([
+        255, 0, 255,
+      ]);
+      probeEl.remove();
+    }
+    wrap.style.color = "";
+
+    // 2. Retry button icon sizing & polymorphic button.mv-alert-row width + alignment
+    const retryIcon = probe.shadowRoot!.querySelector<HTMLElement>(".mv-retry-btn ha-icon")!;
+    expect(retryIcon.getBoundingClientRect().width).toBe(15);
+    expect(retryIcon.getBoundingClientRect().height).toBe(15);
+    const alertBtn = probe.shadowRoot!.querySelector<HTMLButtonElement>("button.mv-alert-row")!;
+    const alertBtnStyle = getComputedStyle(alertBtn);
+    expect(alertBtnStyle.textAlign).toBe("start");
+    expect(alertBtnStyle.cursor).toBe("pointer");
+    expect(alertBtn.getBoundingClientRect().width).toBeGreaterThan(300);
+
+    // 3. RTL drill chevron inside .mv-chip keeps both vertical optical offset and horizontal flip
+    wrap.dir = "rtl";
+    await probe.updateComplete;
+    const chipChevron = probe.shadowRoot!.querySelector<HTMLElement>(
+      '.mv-chip .mv-drill-icon[icon="mdi:chevron-right"]',
+    )!;
+    expect(getComputedStyle(chipChevron).transform).toBe("matrix(-1, 0, 0, 1, 0, -1)");
+    wrap.dir = "ltr";
+
+    // 4. Light & Dark WCAG 2.1 SC 1.4.11 contrast for focus ring, status stripes, alert bars, and strong borders
+    for (const dark of [false, true] as const) {
+      const mode = dark ? "Dark" : "Light";
+      const cardBg = applyHaTheme(dark);
+      await probe.updateComplete;
+
+      // Focus ring >= 3.0:1 against card background
+      const focusProbe = document.createElement("button");
+      focusProbe.style.outline = "var(--mv-focus-ring)";
+      probe.shadowRoot!.appendChild(focusProbe);
+      const focusRgb = compositeOver(parseRgba(getComputedStyle(focusProbe).outlineColor), cardBg);
+      expect(contrastRatio(focusRgb, cardBg), `${mode} --mv-focus-ring`).toBeGreaterThanOrEqual(
+        3.0,
+      );
+      focusProbe.remove();
+
+      // --mv-border-strong is visibly stronger than --mv-divider in both themes
+      const dividerProbe = document.createElement("div");
+      dividerProbe.style.borderTop = "1px solid var(--mv-divider)";
+      const strongProbe = document.createElement("div");
+      strongProbe.style.borderTop = "1px solid var(--mv-border-strong)";
+      probe.shadowRoot!.append(dividerProbe, strongProbe);
+      const dividerRgb = compositeOver(
+        parseRgba(getComputedStyle(dividerProbe).borderTopColor),
+        cardBg,
+      );
+      const strongRgb = compositeOver(
+        parseRgba(getComputedStyle(strongProbe).borderTopColor),
+        cardBg,
+      );
+      expect(
+        contrastRatio(strongRgb, cardBg),
+        `${mode} --mv-border-strong > --mv-divider`,
+      ).toBeGreaterThan(contrastRatio(dividerRgb, cardBg));
+      dividerProbe.remove();
+      strongProbe.remove();
+
+      // All 4 visible ha-card::before status tone stripes >= 3.0:1 against card background
+      for (const tone of ["tone-blue", "tone-amber", "tone-red", "tone-grey"] as const) {
+        const card = probe.shadowRoot!.querySelector<HTMLElement>(`ha-card.${tone}`)!;
+        const stripeRgb = compositeOver(
+          parseRgba(getComputedStyle(card, "::before").backgroundColor),
+          cardBg,
+        );
+        expect(
+          contrastRatio(stripeRgb, cardBg),
+          `${mode} ha-card.${tone}::before`,
+        ).toBeGreaterThanOrEqual(3.0);
+      }
+
+      // All 3 .mv-alert-row severity start stripes >= 3.0:1 against card background
+      for (const sev of ["sev-error", "sev-warning", "sev-info"] as const) {
+        const row = probe.shadowRoot!.querySelector<HTMLElement>(`.mv-alert-row.${sev}`)!;
+        const stripeRgb = compositeOver(
+          parseRgba(getComputedStyle(row).borderInlineStartColor),
+          cardBg,
+        );
+        expect(
+          contrastRatio(stripeRgb, cardBg),
+          `${mode} .mv-alert-row.${sev}`,
+        ).toBeGreaterThanOrEqual(3.0);
+      }
+    }
+
+    wrap.remove();
   });
 });

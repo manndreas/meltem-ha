@@ -10,99 +10,157 @@ import { COMMON_UI_I18N } from "../generated/i18n/common.ts";
 import type { AlertSeverity } from "../types.ts";
 import { type ChipTone, dispatchMoreInfo, resolveCardLabels } from "./shared.ts";
 
-/** Map a semantic chip tone to its CSS modifier class (`""` for neutral). */
-export function chipToneClass(tone: ChipTone | "subtle" | "muted" | "" | undefined): string {
-  if (!tone || tone === "neutral") return "";
-  return ` is-${tone}`;
+export type ChipToneOption = ChipTone | "subtle" | "muted";
+
+const _CHIP_TONE_CLASSES: Readonly<Record<Exclude<ChipToneOption, "neutral">, string>> = {
+  ok: " is-ok",
+  warn: " is-warn",
+  error: " is-error",
+  info: " is-info",
+  subtle: " is-subtle",
+  muted: " is-muted",
+};
+
+const _DEFAULT_EMPTY_ICON = "mdi:information-outline";
+const _DEFAULT_SKEL_HEIGHT = 16;
+
+function _normalizeAlertSeverity(
+  severity: AlertSeverity | string | null | undefined,
+): AlertSeverity {
+  if (severity === "error" || severity === "warning") return severity;
+  return "info";
 }
 
-/** Render an accessible error box (`role="alert"`) with a retry button. */
+function _renderErrorBox(
+  message: string,
+  role: string | null,
+  action: TemplateResult | typeof nothing,
+): TemplateResult | typeof nothing {
+  const cleanMessage = message.trim();
+  if (!cleanMessage) return nothing;
+  const cleanRole = role?.trim() || "";
+  return html`
+    <div class="mv-error-box" role=${cleanRole || nothing}>
+      <span class="mv-error-msg">
+        <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
+        <span>${cleanMessage}</span>
+      </span>
+      ${action}
+    </div>
+  `;
+}
+
+/** Map a semantic chip tone to its CSS modifier class (`""` for neutral or unknown values). */
+export function chipToneClass(tone: ChipToneOption | "" | null | undefined): string {
+  if (typeof tone !== "string") return "";
+  const normalized = tone.trim();
+  if (!Object.hasOwn(_CHIP_TONE_CLASSES, normalized)) return "";
+  return _CHIP_TONE_CLASSES[normalized as Exclude<ChipToneOption, "neutral">];
+}
+
+/** Render an accessible error box (`role="alert"`) with an optional retry button. */
 export function renderErrorBox(
   message: string,
-  retryLabel: string,
-  onRetry: () => void,
-): TemplateResult {
-  return html`
-    <div class="mv-error-box" role="alert">
-      <span class="mv-error-msg">
-        <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-        <span>${message}</span>
-      </span>
-      <button type="button" class="mv-retry-btn" @click=${onRetry}>
-        <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
-        <span>${retryLabel}</span>
-      </button>
-    </div>
-  `;
+  retryLabel?: string | null,
+  onRetry?: (() => void) | null,
+): TemplateResult | typeof nothing {
+  return _renderErrorBox(
+    message,
+    "alert",
+    onRetry
+      ? html`
+          <button type="button" class="mv-retry-btn" @click=${onRetry}>
+            <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+            <span>${retryLabel?.trim() || COMMON_UI_I18N.en.retry}</span>
+          </button>
+        `
+      : nothing,
+  );
 }
 
-/** Render an accessible action error box (`role="alert"`) with a dismiss button. */
+/**
+ * Render an accessible action error box (`role="alert"` by default) with an
+ * optional dismiss button. Pass `role = null` when mounted inside an outer
+ * persistent `role="alert"` live region.
+ */
 export function renderDismissibleErrorBox(
   message: string,
-  closeLabel: string,
-  onDismiss: () => void,
+  closeLabel?: string | null,
+  onDismiss?: (() => void) | null,
   role: string | null = "alert",
-): TemplateResult {
-  return html`
-    <div class="mv-error-box" role=${role || nothing}>
-      <span class="mv-error-msg">
-        <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-        <span>${message}</span>
-      </span>
-      <button type="button" class="mv-retry-btn" @click=${onDismiss}>${closeLabel}</button>
-    </div>
-  `;
+): TemplateResult | typeof nothing {
+  const action = onDismiss
+    ? html`<button type="button" class="mv-retry-btn" @click=${onDismiss}>${
+        closeLabel?.trim() || COMMON_UI_I18N.en.close
+      }</button>`
+    : nothing;
+  return _renderErrorBox(message, role, action);
 }
 
 /** Render an inline post-load error banner when a refresh fails after initial data loaded. */
 export function renderPostLoadErrorBanner(
   error: string | null | undefined,
-  retryLabel: string,
-  onRetry: () => void,
+  retryLabel?: string | null,
+  onRetry?: (() => void) | null,
 ): TemplateResult | typeof nothing {
   if (!error) return nothing;
   return renderErrorBox(error, retryLabel, onRetry);
 }
 
-/** Render a calm empty-state message with a decorative MDI icon. */
+/** Render a calm empty-state status message with a decorative MDI icon. */
 export function renderEmptyState(
   message: string,
-  icon = "mdi:information-outline",
+  icon?: string | null,
+): TemplateResult | typeof nothing {
+  const cleanMessage = message.trim();
+  if (!cleanMessage) return nothing;
+  const cleanIcon = icon?.trim() || _DEFAULT_EMPTY_ICON;
+  return html`
+    <div class="mv-empty-state" role="status">
+      <ha-icon icon=${cleanIcon} aria-hidden="true"></ha-icon>
+      <span>${cleanMessage}</span>
+    </div>
+  `;
+}
+
+/** Render a zero-CLS pulsing loading skeleton with `role="status"` and `aria-busy="true"`. */
+export function renderCardSkeleton(
+  heights: readonly number[],
+  ariaLabel?: string | null,
 ): TemplateResult {
+  const cleanLabel = ariaLabel?.trim() || "";
   return html`
-    <div class="mv-empty-state">
-      <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
-      <span>${message}</span>
+    <div
+      class="mv-skeleton"
+      role="status"
+      aria-busy="true"
+      aria-label=${cleanLabel || nothing}
+    >
+      ${heights.map((rawHeight, idx) => {
+        const height =
+          Number.isFinite(rawHeight) && rawHeight > 0
+            ? Math.max(1, Math.round(rawHeight))
+            : _DEFAULT_SKEL_HEIGHT;
+        return html`<div
+          class="mv-skel-box"
+          style=${idx === 0 && heights.length > 1 ? `height:${height}px;width:45%` : `height:${height}px`}
+        ></div>`;
+      })}
     </div>
   `;
 }
 
-/** Render a zero-CLS pulsing loading skeleton with `aria-busy="true"`. */
-export function renderCardSkeleton(heights: readonly number[], ariaLabel?: string): TemplateResult {
-  return html`
-    <div class="mv-skeleton" aria-busy="true" aria-label=${ariaLabel || nothing}>
-      ${heights.map(
-        (height, idx) =>
-          html`<div
-            class="mv-skel-box"
-            style=${idx === 0 && heights.length > 1 ? `height:${height}px;width:45%` : `height:${height}px`}
-          ></div>`,
-      )}
-    </div>
-  `;
-}
-
-interface CardChromeStateOptions {
-  loading: boolean;
-  hasData: boolean;
-  error: string | null;
-  lang: string;
-  skeletonHeights: readonly number[];
-  onRetry: () => void;
-  emptyMessage?: string | null;
-  emptyIcon?: string;
+export interface CardChromeStateOptions {
+  readonly loading: boolean;
+  readonly hasData: boolean;
+  readonly error?: string | null;
+  readonly lang?: string | null;
+  readonly skeletonHeights: readonly number[];
+  readonly onRetry?: (() => void) | null;
+  readonly emptyMessage?: string | null;
+  readonly emptyIcon?: string | null;
   /** When true, show error state ahead of loading when both lack data. */
-  errorFirst?: boolean;
+  readonly errorFirst?: boolean;
 }
 
 /**
@@ -111,91 +169,104 @@ interface CardChromeStateOptions {
  */
 export function renderCardChromeState(opts: CardChromeStateOptions): TemplateResult | null {
   const common = resolveCardLabels(COMMON_UI_I18N, opts.lang);
-  if (opts.errorFirst && opts.error && !opts.hasData) {
-    return html`
-      <ha-card class="is-chrome-state">
-        ${renderErrorBox(opts.error, common.retry, opts.onRetry)}
-      </ha-card>
-    `;
+  const errorMessage = opts.error?.trim() || null;
+  const emptyMessage = opts.emptyMessage?.trim() || null;
+
+  if (!opts.hasData) {
+    if (opts.loading && !(opts.errorFirst && errorMessage)) {
+      return html`
+        <ha-card class="is-chrome-state">
+          ${renderCardSkeleton(opts.skeletonHeights, common.loading)}
+        </ha-card>
+      `;
+    }
+    if (errorMessage) {
+      return html`
+        <ha-card class="is-chrome-state">
+          ${renderErrorBox(errorMessage, common.retry, opts.onRetry)}
+        </ha-card>
+      `;
+    }
   }
-  if (opts.loading && !opts.hasData) {
+  if (!opts.hasData || emptyMessage) {
     return html`
       <ha-card class="is-chrome-state">
-        ${renderCardSkeleton(opts.skeletonHeights, common.loading)}
-      </ha-card>
-    `;
-  }
-  if (opts.error && !opts.hasData) {
-    return html`
-      <ha-card class="is-chrome-state">
-        ${renderErrorBox(opts.error, common.retry, opts.onRetry)}
-      </ha-card>
-    `;
-  }
-  if (!opts.hasData || opts.emptyMessage) {
-    return html`
-      <ha-card class="is-chrome-state">
-        ${renderEmptyState(opts.emptyMessage ?? common.no_units, opts.emptyIcon)}
+        ${renderEmptyState(emptyMessage ?? common.no_units, opts.emptyIcon)}
       </ha-card>
     `;
   }
   return null;
 }
 
-interface CardHeaderOptions {
-  icon: string;
-  title: string;
-  titleSuffix?: TemplateResult | typeof nothing;
-  trailing?: TemplateResult | typeof nothing;
+export interface CardHeaderOptions {
+  readonly icon?: string | null;
+  readonly title: string;
+  readonly titleSuffix?: TemplateResult | typeof nothing | null;
+  readonly trailing?: TemplateResult | typeof nothing | null;
   /** Render the title wrapper as a semantic `<h2>` instead of a `<div>`. */
-  heading?: boolean;
+  readonly heading?: boolean;
 }
 
 /** Render a standard Tier-0 `.mv-card-header` bar. */
 export function renderCardHeader(opts: CardHeaderOptions): TemplateResult {
+  const icon = opts.icon?.trim() || "";
+  const title = opts.title.trim();
+  const hasSuffix = Boolean(opts.titleSuffix && opts.titleSuffix !== nothing);
   const titleBody = html`
-    <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
-    <span>${opts.title}</span>
-    ${opts.titleSuffix ?? nothing}
+    ${icon ? html`<ha-icon icon=${icon} aria-hidden="true"></ha-icon>` : nothing}
+    ${title ? html`<span>${title}</span>` : nothing}
+    ${hasSuffix ? opts.titleSuffix : nothing}
   `;
+  const useHeading = opts.heading === true && (Boolean(title) || hasSuffix);
   return html`
     <div class="mv-card-header">
-      ${opts.heading ? html`<h2 class="mv-card-title">${titleBody}</h2>` : html`<div class="mv-card-title">${titleBody}</div>`}
+      ${useHeading ? html`<h2 class="mv-card-title">${titleBody}</h2>` : html`<div class="mv-card-title">${titleBody}</div>`}
       ${opts.trailing ?? nothing}
     </div>
   `;
 }
 
 /** Default MDI icon for a Meltem alert severity level. */
-export function alertSeverityIcon(severity: AlertSeverity): string {
-  if (severity === "error") return "mdi:alert-circle-outline";
-  if (severity === "warning") return "mdi:alert-outline";
+export function alertSeverityIcon(severity: AlertSeverity | string | null | undefined): string {
+  const normalized = _normalizeAlertSeverity(severity);
+  if (normalized === "error") return "mdi:alert-circle-outline";
+  if (normalized === "warning") return "mdi:alert-outline";
   return "mdi:information-outline";
 }
 
-interface AlertRowOptions {
-  severity: AlertSeverity;
-  icon?: string;
-  title: string;
-  detail?: string | null;
-  extraClass?: string;
-  titleClass?: string;
-  action?: TemplateResult | typeof nothing;
-  role?: string;
-  onClick?: () => void;
+export interface AlertRowOptions {
+  readonly severity: AlertSeverity;
+  readonly icon?: string | null;
+  readonly title: string;
+  readonly detail?: string | null;
+  readonly extraClass?: string | null;
+  readonly titleClass?: string | null;
+  readonly action?: TemplateResult | typeof nothing | null;
+  readonly role?: string | null;
+  readonly onClick?: ((ev: MouseEvent) => void) | null;
 }
 
-/** Render a standard Tier-1 `.mv-alert-row` item (polymorphic `<button>` when `onClick` is set). */
-export function renderAlertRow(opts: AlertRowOptions): TemplateResult {
-  const icon = opts.icon ?? alertSeverityIcon(opts.severity);
-  const cls = opts.extraClass
-    ? `mv-alert-row sev-${opts.severity} ${opts.extraClass}`
-    : `mv-alert-row sev-${opts.severity}`;
-  const titleCls = opts.titleClass ?? "mv-alert-row-title";
+/**
+ * Render a standard Tier-1 `.mv-alert-row` item (polymorphic `<button>` when
+ * `onClick` is set, non-interactive `<div>` otherwise).
+ */
+export function renderAlertRow(opts: AlertRowOptions): TemplateResult | typeof nothing {
+  const title = opts.title.trim();
+  const detail = opts.detail?.trim() || "";
+  if (!title && !detail) return nothing;
+
+  const severity = _normalizeAlertSeverity(opts.severity);
+  const icon = opts.icon?.trim() || alertSeverityIcon(severity);
+  const extraClass = opts.extraClass?.trim() || "";
+  const cls = extraClass
+    ? `mv-alert-row sev-${severity} ${extraClass}`
+    : `mv-alert-row sev-${severity}`;
+  const titleCls = opts.titleClass?.trim() || "mv-alert-row-title";
   const textContent = html`
-    <span class=${titleCls}>${opts.title}</span>
-    ${opts.detail ? html`<span class="mv-alert-row-detail">${opts.detail}</span>` : nothing}
+    ${title ? html`<span class=${titleCls}>${title}</span>` : nothing}
+    ${detail ? html`<span class="mv-alert-row-detail">${detail}</span>` : nothing}
   `;
+
   if (opts.onClick) {
     return html`
       <button type="button" class=${cls} @click=${opts.onClick}>
@@ -205,8 +276,9 @@ export function renderAlertRow(opts: AlertRowOptions): TemplateResult {
       </button>
     `;
   }
+  const role = opts.role?.trim() || "";
   return html`
-    <div class=${cls} role=${opts.role || nothing}>
+    <div class=${cls} role=${role || nothing}>
       <ha-icon class="mv-alert-row-icon" icon=${icon} aria-hidden="true"></ha-icon>
       <div class="mv-alert-row-text">${textContent}</div>
       ${opts.action ?? nothing}
@@ -214,18 +286,18 @@ export function renderAlertRow(opts: AlertRowOptions): TemplateResult {
   `;
 }
 
-interface EntityChipOptions {
-  entityId?: string | null;
-  icon?: string;
-  label: string | TemplateResult;
-  tone?: ChipTone | "subtle" | "muted";
-  compact?: boolean;
-  muted?: boolean;
-  extraClass?: string;
-  title?: string;
-  ariaLabel?: string;
-  onClick?: (ev: Event) => void;
-  trailing?: TemplateResult | typeof nothing;
+export interface EntityChipOptions {
+  readonly entityId?: string | null;
+  readonly icon?: string | null;
+  readonly label: string | TemplateResult;
+  readonly tone?: ChipToneOption | "" | null;
+  readonly compact?: boolean;
+  readonly muted?: boolean;
+  readonly extraClass?: string | null;
+  readonly title?: string | null;
+  readonly ariaLabel?: string | null;
+  readonly onClick?: ((ev: Event) => void) | null;
+  readonly trailing?: TemplateResult | typeof nothing | null;
 }
 
 /**
@@ -237,25 +309,36 @@ export function renderEntityChip(host: EventTarget, opts: EntityChipOptions): Te
   if (opts.compact) parts.push("is-compact");
   if (opts.muted) parts.push("is-muted");
   const toneCls = chipToneClass(opts.tone).trim();
-  if (toneCls) parts.push(toneCls);
-  if (opts.extraClass) parts.push(opts.extraClass);
+  if (toneCls && !parts.includes(toneCls)) parts.push(toneCls);
+  const extraClass = opts.extraClass?.trim() || "";
+  if (extraClass) parts.push(extraClass);
   const cls = parts.join(" ");
 
+  const icon = opts.icon?.trim() || "";
+  let labelContent: TemplateResult | typeof nothing;
+  if (typeof opts.label === "string") {
+    const cleanLabel = opts.label.trim();
+    labelContent = cleanLabel ? html`<span>${cleanLabel}</span>` : nothing;
+  } else {
+    labelContent = opts.label;
+  }
   const inner = html`
-    ${opts.icon ? html`<ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>` : nothing}
-    ${typeof opts.label === "string" ? html`<span>${opts.label}</span>` : opts.label}
+    ${icon ? html`<ha-icon icon=${icon} aria-hidden="true"></ha-icon>` : nothing}
+    ${labelContent}
     ${opts.trailing ?? nothing}
   `;
 
+  const title = opts.title?.trim() || "";
   const entityId = opts.entityId?.trim() || "";
   if (entityId || opts.onClick) {
+    const ariaLabel = opts.ariaLabel?.trim() || "";
     const handleClick = opts.onClick ?? (() => dispatchMoreInfo(host, entityId));
     return html`
       <button
         type="button"
         class=${cls}
-        title=${opts.title || nothing}
-        aria-label=${opts.ariaLabel || nothing}
+        title=${title || nothing}
+        aria-label=${ariaLabel || nothing}
         @click=${handleClick}
       >
         ${inner}
@@ -263,7 +346,7 @@ export function renderEntityChip(host: EventTarget, opts: EntityChipOptions): Te
     `;
   }
   return html`
-    <span class=${cls} title=${opts.title || nothing} aria-label=${opts.ariaLabel || nothing}>
+    <span class=${cls} title=${title || nothing}>
       ${inner}
     </span>
   `;

@@ -8,7 +8,11 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 import { IntervalController } from "../../controllers/interval.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
-import type { ClimateHistoryMetaPayload, HomeAssistant } from "../../types.ts";
+import type {
+  ClimateHistoryMetaPayload,
+  HassWebSocketMessage,
+  HomeAssistant,
+} from "../../types.ts";
 import {
   type ChartPoint,
   downsampleSeries,
@@ -231,7 +235,7 @@ export class ChartSeriesController implements ReactiveController {
       if (isStatisticsRange(reqRange)) {
         const period = reqRange === "30d" ? "day" : "hour";
         const gapMs = reqRange === "30d" ? STATS_GAP_MS_DAY : STATS_GAP_MS;
-        const wsMsg: Record<string, unknown> = {
+        const wsMsg: HassWebSocketMessage = {
           type: "recorder/statistics_during_period",
           start_time: new Date(startMs).toISOString(),
           end_time: new Date(endMs).toISOString(),

@@ -12,7 +12,7 @@ import {
 } from "../../generated/i18n/climate_chart.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import { formatDecimal } from "../../shared/format.ts";
-import type { ClimateHistoryMetaPayload, HassEntityState } from "../../types.ts";
+import type { ClimateHistoryMetaPayload, HassEntities } from "../../types.ts";
 import { renderCardHeader } from "../chrome.ts";
 import { tCard } from "../shared.ts";
 import {
@@ -102,7 +102,7 @@ export function createChartTextHelper(lang: string): ChartTextHelper {
 export function computeTabLiveSummary(opts: {
   metric: MeltemChartMetric;
   meta: ClimateHistoryMetaPayload;
-  states: Record<string, HassEntityState | undefined> | undefined;
+  states: HassEntities | undefined;
   fallbackTempUnit?: string | null;
   humidityMode: HumidityChartMode;
   text: ChartTextHelper;
@@ -334,7 +334,7 @@ export function renderChartHeader(opts: {
 
 export function renderAirflowBalanceChip(opts: {
   meta: ClimateHistoryMetaPayload;
-  states: Record<string, HassEntityState | undefined> | undefined;
+  states: HassEntities | undefined;
   displayUnit: string;
   text: ChartTextHelper;
 }): TemplateResult | typeof nothing {
@@ -360,7 +360,7 @@ export function renderAirflowBalanceChip(opts: {
 
 export function renderSummaryText(opts: {
   meta: ClimateHistoryMetaPayload;
-  states: Record<string, HassEntityState | undefined> | undefined;
+  states: HassEntities | undefined;
   metric: MeltemChartMetric;
   seriesRange: MeltemChartRange;
   geom: PlotGeometry;
