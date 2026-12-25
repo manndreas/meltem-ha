@@ -15,9 +15,10 @@ import sys
 import tempfile
 import time
 from collections.abc import Awaitable, Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import repeat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from zoneinfo import ZoneInfo
@@ -1598,8 +1599,36 @@ async def _capture_responsive_views(
     )
 
 
-def _image_to_webp_bytes(img: Any, *, lossless: bool) -> bytes:
-    """Encode an open Pillow image to RGB WebP bytes."""
+type _DarkAudit = tuple[str, int, int, int]
+type _EncodeResult = tuple[int, int, _DarkAudit | None]
+
+
+def _audit_dark_rgb(name: str, rgb: Any) -> _DarkAudit | None:
+    """Measure trailing uniform-color rows at the bottom of a dark-mode image using row bytes."""
+    if not name.endswith("-dark.webp"):
+        return None
+    w, h = rgb.size
+    if w <= 0 or h <= 0:
+        return None
+    raw: bytes = rgb.tobytes()
+    stride = w * 3
+    bg = raw[(h * stride) - 3 : h * stride]
+    step = max(1, w // 40)
+    sample_offsets = tuple(x * 3 for x in range(0, w, step))
+    empty_bottom = 0
+    for y in range(h - 1, -1, -1):
+        row_start = y * stride
+        if all(raw[row_start + off : row_start + off + 3] == bg for off in sample_offsets):
+            empty_bottom += 1
+        else:
+            break
+    return (name, w, h, empty_bottom)
+
+
+def _encode_rgb_webp_and_audit(
+    img: Any, name: str, *, lossless: bool = True
+) -> tuple[bytes, _DarkAudit | None]:
+    """Encode an open Pillow image to RGB WebP bytes and run the dark framing audit."""
     rgb = img.convert("RGB")
     buf = io.BytesIO()
     if lossless:
@@ -1612,55 +1641,86 @@ def _image_to_webp_bytes(img: Any, *, lossless: bool) -> bytes:
         )
     else:
         rgb.save(buf, format="WEBP", lossless=False, quality=88, method=WEBP_LOSSLESS_METHOD)
-    return buf.getvalue()
+    return buf.getvalue(), _audit_dark_rgb(name, rgb)
 
 
-def _encode_webp_bytes(png_bytes: bytes, path: Path, *, lossless: bool = True) -> tuple[int, int]:
-    """Encode raw Playwright PNG bytes directly to RGB WebP (lossless by default)."""
+def _encode_webp_and_audit_worker(
+    png_bytes: bytes, path_str: str, lossless: bool = True
+) -> _EncodeResult:
+    """Top-level picklable worker: encode raw PNG bytes to RGB WebP and audit dark framing."""
     from PIL import Image
 
+    path = Path(path_str)
     with Image.open(io.BytesIO(png_bytes)) as img:
-        data = _image_to_webp_bytes(img, lossless=lossless)
+        data, audit = _encode_rgb_webp_and_audit(img, path.name, lossless=lossless)
     path.write_bytes(data)
-    return len(png_bytes), len(data)
+    return len(png_bytes), len(data), audit
 
 
-def _reoptimize_webp_file(path: Path, *, lossless: bool = True) -> tuple[int, int]:
-    """Re-encode an existing WebP file in place if smaller."""
+def _reoptimize_webp_and_audit_worker(path_str: str, lossless: bool = True) -> _EncodeResult:
+    """Top-level picklable worker: re-encode an existing WebP in place and audit dark framing."""
     from PIL import Image
 
+    path = Path(path_str)
     before = path.stat().st_size
     with Image.open(path) as img:
-        data = _image_to_webp_bytes(img, lossless=lossless)
+        data, audit = _encode_rgb_webp_and_audit(img, path.name, lossless=lossless)
     if len(data) < before:
         path.write_bytes(data)
-    return before, path.stat().st_size
+    return before, path.stat().st_size, audit
 
 
-def _report_optimization(results: list[tuple[int, int]], *, lossless: bool = True) -> None:
+def _create_image_executor() -> ProcessPoolExecutor:
+    """Use a process pool to encode WebP across CPU cores without GIL contention."""
+    max_workers = max(1, min(os.cpu_count() or 4, 8))
+    return ProcessPoolExecutor(max_workers=max_workers)
+
+
+def _report_optimization_and_audit(results: list[_EncodeResult], *, lossless: bool = True) -> None:
     if not results:
         return
-    total_before = sum(b for b, _ in results)
-    total_after = sum(a for _, a in results)
+    total_before = sum(b for b, _, _ in results)
+    total_after = sum(a for _, a, _ in results)
     saved_pct = (100.0 * (total_before - total_after) / total_before) if total_before else 0.0
     mode_label = "lossless RGB" if lossless else "lossy q=88"
     print(
         f"Encoded {len(results)} WebPs ({mode_label}): "
         f"{total_before / 1024:.0f} KB -> {total_after / 1024:.0f} KB (-{saved_pct:.0f}%)"
     )
+    audits = sorted((a for _, _, a in results if a is not None), key=lambda item: item[0])
+    if audits:
+        print("Screenshot framing audit (dark mode):")
+        for name, w, h, empty_bottom in audits:
+            flag = " [WARN: >80px blank bottom]" if empty_bottom > 80 else ""
+            print(f"  {name:<39} {w:4d}x{h:<4d} (bottom margin ~{empty_bottom:3d}px){flag}")
 
 
 def _optimize_screenshots(directory: Path = OUTPUT_DIR, *, lossless: bool = True) -> None:
-    """Re-optimize all generated light/dark WebP screenshots in ``directory`` in parallel."""
+    """Re-optimize and audit all generated light/dark WebP screenshots in ``directory``."""
     targets = sorted(
         p for p in directory.glob("*.webp") if p.name.endswith(("-light.webp", "-dark.webp"))
     )
     if not targets:
         return
-    max_workers = max(1, min(os.cpu_count() or 4, 8))
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        results = list(executor.map(lambda p: _reoptimize_webp_file(p, lossless=lossless), targets))
-    _report_optimization(results, lossless=lossless)
+    with _create_image_executor() as executor:
+        results = list(
+            executor.map(
+                _reoptimize_webp_and_audit_worker,
+                (str(p) for p in targets),
+                repeat(lossless),
+            )
+        )
+    _report_optimization_and_audit(results, lossless=lossless)
+
+
+def _print_hass_log_tail(log_path: Path, *, lines: int = 50) -> None:
+    """Print the last ``lines`` lines of the demo HA log to stderr when non-empty."""
+    if not log_path.is_file():
+        return
+    tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+    if tail:
+        print(f"--- Last {lines} lines of {log_path.name} ---", file=sys.stderr)
+        print("\n".join(tail), file=sys.stderr)
 
 
 def _find_cached_chromium() -> Path | None:
@@ -1848,6 +1908,10 @@ async def _run_demo_session(
                 t_total_start=t_total_start,
                 async_playwright_fn=async_playwright,
             )
+        except BaseException:
+            hass_log.flush()
+            _print_hass_log_tail(hass_log_path)
+            raise
         finally:
             proc.terminate()
             try:
@@ -1880,100 +1944,104 @@ async def _drive_browser_session(
 
             print("Completing onboarding...")
             tokens = await _complete_onboarding(client)
-            encode_tasks: list[asyncio.Task[tuple[int, int]]] = []
+            encode_futures: list[Future[_EncodeResult]] = []
 
-            def _submit(png_bytes: bytes, path: Path) -> None:
-                encode_tasks.append(
-                    asyncio.create_task(
-                        asyncio.to_thread(_encode_webp_bytes, png_bytes, path, lossless=lossless)
-                    )
-                )
+            with _create_image_executor() as image_executor:
 
-            async with async_playwright_fn() as pw:
-                browser = await _launch_browser(pw)
-                contexts = {
-                    mode: await _create_theme_context(browser, tokens, dark=dark)
-                    for mode, dark in themes
-                }
-                try:
-                    t_setup_start = time.perf_counter()
-                    if selected & {"setup-connection", "setup-profiles"}:
-                        theme_modes = list(contexts.keys())
-                        print(f"Capturing {', '.join(theme_modes)} setup wizard screenshots...")
-                        for idx, (mode, ctx) in enumerate(contexts.items()):
-                            await _open_setup_flow_and_capture(
-                                ctx,
-                                mode=mode,
-                                selected=selected,
-                                submit_final=(idx == len(contexts) - 1),
-                                submit_png=_submit,
-                            )
-                    else:
-                        print("Creating Meltem Modbus demo entry via REST API...")
-                        await _create_meltem_entry_via_rest(client)
-                    t_setup_done = time.perf_counter()
-
-                    print("Waiting for Meltem entities to populate from mock gateway...")
-                    await _wait_for_populated_entities(
-                        client,
-                        (
-                            ("extract_air_temperature", 3),
-                            ("supply_air_temperature", 3),
-                            ("outdoor_air_temperature", 3),
-                            ("heat_recovery_efficiency", 3),
-                            ("total_supply_air_flow", 1),
-                        ),
-                    )
-                    metadata = await _configure_demo_devices_and_dashboard(client)
-                    await _wait_for_populated_entities(
-                        client,
-                        (
-                            ("days_until_filter_change", 3),
-                            ("humidity_starting_point", 1),
-                            ("co2_starting_point", 1),
-                        ),
-                    )
-                    print("Seeding 24h Recorder history for dashboard charts...")
-                    await asyncio.to_thread(
-                        _seed_recorder_history,
-                        demo_dir / "home-assistant_v2.db",
-                        metadata["byDevice"][metadata["unitBySlave"]["2"]],
-                        metadata["byDevice"].get(metadata["gatewayId"]),
-                        bedroom_entities=metadata["byDevice"].get(metadata["unitBySlave"]["3"]),
-                        bathroom_entities=metadata["byDevice"].get(metadata["unitBySlave"]["4"]),
-                    )
-                    t_seed_done = time.perf_counter()
-
-                    post_setup_shots = selected - {"setup-connection", "setup-profiles"}
-                    t_cap_start = time.perf_counter()
-                    if post_setup_shots or responsive_dir is not None:
-                        print(
-                            f"Capturing {len(post_setup_shots)} configured view(s) in "
-                            f"{', '.join(contexts.keys())} mode..."
+                def _submit(png_bytes: bytes, path: Path) -> None:
+                    encode_futures.append(
+                        image_executor.submit(
+                            _encode_webp_and_audit_worker, png_bytes, str(path), lossless
                         )
-                        await asyncio.gather(
-                            *(
-                                _capture_theme(
+                    )
+
+                async with async_playwright_fn() as pw:
+                    browser = await _launch_browser(pw)
+                    contexts = {
+                        mode: await _create_theme_context(browser, tokens, dark=dark)
+                        for mode, dark in themes
+                    }
+                    try:
+                        t_setup_start = time.perf_counter()
+                        if selected & {"setup-connection", "setup-profiles"}:
+                            theme_modes = list(contexts.keys())
+                            print(f"Capturing {', '.join(theme_modes)} setup wizard screenshots...")
+                            for idx, (mode, ctx) in enumerate(contexts.items()):
+                                await _open_setup_flow_and_capture(
                                     ctx,
                                     mode=mode,
-                                    metadata=metadata,
                                     selected=selected,
+                                    submit_final=(idx == len(contexts) - 1),
                                     submit_png=_submit,
-                                    responsive_dir=responsive_dir,
                                 )
-                                for mode, ctx in contexts.items()
-                            )
-                        )
-                    t_cap_done = time.perf_counter()
-                finally:
-                    for ctx in contexts.values():
-                        await ctx.close()
-                    await browser.close()
+                        else:
+                            print("Creating Meltem Modbus demo entry via REST API...")
+                            await _create_meltem_entry_via_rest(client)
+                        t_setup_done = time.perf_counter()
 
-            t_opt_start = time.perf_counter()
-            results = list(await asyncio.gather(*encode_tasks))
-            t_opt_done = time.perf_counter()
-            _report_optimization(results, lossless=lossless)
+                        print("Waiting for Meltem entities to populate from mock gateway...")
+                        await _wait_for_populated_entities(
+                            client,
+                            (
+                                ("extract_air_temperature", 3),
+                                ("supply_air_temperature", 3),
+                                ("outdoor_air_temperature", 3),
+                                ("heat_recovery_efficiency", 3),
+                                ("total_supply_air_flow", 1),
+                            ),
+                        )
+                        metadata = await _configure_demo_devices_and_dashboard(client)
+                        await _wait_for_populated_entities(
+                            client,
+                            (
+                                ("days_until_filter_change", 3),
+                                ("humidity_starting_point", 1),
+                                ("co2_starting_point", 1),
+                            ),
+                        )
+                        print("Seeding 24h Recorder history for dashboard charts...")
+                        await asyncio.to_thread(
+                            _seed_recorder_history,
+                            demo_dir / "home-assistant_v2.db",
+                            metadata["byDevice"][metadata["unitBySlave"]["2"]],
+                            metadata["byDevice"].get(metadata["gatewayId"]),
+                            bedroom_entities=metadata["byDevice"].get(metadata["unitBySlave"]["3"]),
+                            bathroom_entities=metadata["byDevice"].get(
+                                metadata["unitBySlave"]["4"]
+                            ),
+                        )
+                        t_seed_done = time.perf_counter()
+
+                        post_setup_shots = selected - {"setup-connection", "setup-profiles"}
+                        t_cap_start = time.perf_counter()
+                        if post_setup_shots or responsive_dir is not None:
+                            print(
+                                f"Capturing {len(post_setup_shots)} configured view(s) in "
+                                f"{', '.join(contexts.keys())} mode..."
+                            )
+                            await asyncio.gather(
+                                *(
+                                    _capture_theme(
+                                        ctx,
+                                        mode=mode,
+                                        metadata=metadata,
+                                        selected=selected,
+                                        submit_png=_submit,
+                                        responsive_dir=responsive_dir,
+                                    )
+                                    for mode, ctx in contexts.items()
+                                )
+                            )
+                        t_cap_done = time.perf_counter()
+                    finally:
+                        for ctx in contexts.values():
+                            await ctx.close()
+                        await browser.close()
+
+                t_opt_start = time.perf_counter()
+                results = [await asyncio.to_thread(fut.result) for fut in encode_futures]
+                t_opt_done = time.perf_counter()
+                _report_optimization_and_audit(results, lossless=lossless)
 
             total_s = time.perf_counter() - t_total_start
             print(

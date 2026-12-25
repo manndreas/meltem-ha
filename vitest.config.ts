@@ -1,5 +1,12 @@
 import { defineConfig } from "vitest/config";
 
+const STRICT_THRESHOLDS = {
+  statements: 96,
+  branches: 90,
+  functions: 95,
+  lines: 96,
+} as const;
+
 export default defineConfig({
   test: {
     pool: "threads",
@@ -18,18 +25,10 @@ export default defineConfig({
         branches: 88,
         functions: 92,
         lines: 95,
-        "frontend/src/controllers/*.ts": {
-          statements: 96,
-          branches: 90,
-          functions: 95,
-          lines: 96,
-        },
-        "frontend/src/{errors,registry,strategy,toast}.ts": {
-          statements: 96,
-          branches: 90,
-          functions: 95,
-          lines: 96,
-        },
+        "frontend/src/controllers/*.ts": STRICT_THRESHOLDS,
+        "frontend/src/{errors,registry,strategy,toast}.ts": STRICT_THRESHOLDS,
+        "frontend/src/shared/*.ts": STRICT_THRESHOLDS,
+        "frontend/src/cards/*/*-logic.ts": STRICT_THRESHOLDS,
       },
     },
   },

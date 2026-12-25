@@ -647,7 +647,7 @@ describe("house-logic pure helpers", () => {
       ),
     ).toBeNull();
 
-    // M5: Units already in co2_control or humidity_control are skipped by both helpers.
+    // Units already in co2_control or humidity_control are skipped by both helpers.
     const explicitModesHouse = makeHousePayload({
       configured_unit_count: 4,
       available_unit_count: 4,
@@ -1968,5 +1968,60 @@ describe("<meltem-house-control-card> component interactions", () => {
       expect(activeEl).not.toBeNull();
       expect(activeEl?.disabled).toBe(false);
     });
+  });
+
+  it("dismisses confirm bar and custom drawer on document-level Escape even when focus moved outside, ignoring while busy", async () => {
+    let resolveAirflow!: () => void;
+    const callService = vi.fn(
+      () =>
+        new Promise<void>((res) => {
+          resolveAirflow = res;
+        }),
+    );
+    const { hass } = makeSubHass(makeRichHousePayload(), { callService });
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-preset-off")).not.toBeNull();
+    });
+
+    // Open All Off confirm bar, move focus outside the card, and press Escape on document.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-preset-off")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+    const externalBtn = document.createElement("button");
+    document.body.appendChild(externalBtn);
+    externalBtn.focus();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+
+    // Open Custom drawer and start an in-flight apply -> document Escape must be ignored while busy.
+    const presetBtns = Array.from(
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-preset-btn") ?? [],
+    );
+    presetBtns.find((b) => b.textContent?.includes("Custom"))?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).not.toBeNull();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-custom-actions .mv-btn-tonal")?.click();
+    await card.updateComplete;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).not.toBeNull();
+
+    resolveAirflow();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
+    });
+
+    // Opening confirm bar and disconnecting cleans up the document Escape listener.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-preset-off")?.click();
+    await card.updateComplete;
+    card.remove();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    externalBtn.remove();
   });
 });

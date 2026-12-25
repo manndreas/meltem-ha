@@ -48,6 +48,10 @@ class TestI18n:
         assert i18n.t("en", "alerts.unit_error_title", unit="Living") == "Living: Device error"
         assert i18n.t("de", "house_card.title") == "Gesamtlüftung"
         assert i18n.t("en", "common_ui.mode_manual") == "Manual"
+        assert i18n.format_percent("en", 60) == "60%"
+        assert i18n.format_percent("de", 60) == "60\u00a0%"
+        assert i18n.format_percent("de-AT", 42) == "42\u00a0%"
+        assert i18n.format_percent("fr", 15) == "15%"
 
         # Runtime catalogs are deep-frozen and omit JS-only card sections.
         assert isinstance(i18n._CATALOGS, MappingProxyType)
@@ -81,6 +85,10 @@ class TestI18n:
         assert coercion.coerce_non_negative_float(2.5) == 2.5
         assert coercion.coerce_non_negative_float(-1.0) is None
         assert coercion.coerce_non_negative_float(True) is None
+        assert coercion.opt_str("  hi  ") == "hi"
+        assert coercion.opt_str("   ") is None
+        assert coercion.opt_str(123) is None
+        assert coercion.opt_str(None) is None
         assert coercion.opt_finite_round(1.26) == 1.3
         assert coercion.opt_finite_round(float("inf")) is None
 

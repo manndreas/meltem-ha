@@ -18,6 +18,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import cached_json_fragment, json_fragment
+from homeassistant.util.hass_dict import HassKey
 
 from ..const import (
     CONF_SHOW_SIDEBAR_DASHBOARD,
@@ -38,8 +39,10 @@ _FRONTEND_DIR = Path(__file__).resolve().parent
 _BUNDLE_DIR = _FRONTEND_DIR / "bundle"
 _JS_FILE = _BUNDLE_DIR / "meltem-ventilation-strategy.js"
 _CHUNKS_DIR = _BUNDLE_DIR / "chunks"
-_STATIC_PATHS_REGISTERED_KEY = "meltem_ventilation_frontend_static_paths_registered"
-_EXTRA_JS_REGISTERED_KEY = "meltem_ventilation_frontend_extra_js_registered"
+_STATIC_PATHS_REGISTERED_KEY: HassKey[bool] = HassKey(
+    "meltem_ventilation_frontend_static_paths_registered"
+)
+_EXTRA_JS_REGISTERED_KEY: HassKey[bool] = HassKey("meltem_ventilation_frontend_extra_js_registered")
 _ER_SYNC_FIELDS: Final[frozenset[str]] = frozenset({"disabled_by", "name", "entity_id"})
 _DR_SYNC_FIELDS: Final[frozenset[str]] = frozenset({"name_by_user", "name"})
 # Delegate sidebar dashboard rendering to `ll-strategy-dashboard-meltem-ventilation` so every

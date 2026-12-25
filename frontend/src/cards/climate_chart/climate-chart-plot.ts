@@ -799,7 +799,7 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
 
   if ((isLoading || isSwitching) && !geom.hasPoints) {
     return html`
-      <div class="mc-skel-stage" aria-busy="true">
+      <div class="mc-skel-stage" aria-busy="true" aria-label=${text.common("loading")}>
         <div class="mv-skel-box mc-skel-plot"></div>
         <div class="mv-skel-box mc-skel-legend"></div>
       </div>

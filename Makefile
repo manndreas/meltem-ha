@@ -16,7 +16,7 @@ VITEST_CMD := npm run --silent test:cov
 VITEST_BROWSER_CMD := npm run --silent test:browser
 endif
 
-.PHONY: help sync check check-ai check-changed check-full pre-push install-hooks ship deploy-check deploy deploy-official lint hygiene format mypy test frontend-build js-check test-browser ws-types i18n-sync i18n-check docs-lint screenshots
+.PHONY: help sync check check-ai check-changed check-full pre-push install-hooks ship deploy-check deploy deploy-official lint hygiene format mypy test frontend-build js-check test-browser ws-types ws-types-check i18n-sync i18n-check docs-lint screenshots
 
 help:
 	@echo "Meltem developer targets:"
@@ -32,14 +32,15 @@ help:
 	@echo "  make deploy          Install or update the local integration on HA and restart Core (DEPLOY_ARGS optional)"
 	@echo "  make deploy-official Restore the latest official GitHub Release on HA and restart Core (DEPLOY_ARGS optional)"
 	@echo "  make lint            Run ruff format --check and ruff check"
-	@echo "  make hygiene         Run repository hygiene checks (CodeQL workflow and executable bits)"
+	@echo "  make hygiene         Run repository hygiene checks (CodeQL workflow, workflow SHA pins, executable bits)"
 	@echo "  make format          Auto-format Python and TypeScript files"
 	@echo "  make mypy            Run strict mypy type checking across code, tests, and tools"
 	@echo "  make test            Run pytest in parallel with >= 98% branch coverage gate"
 	@echo "  make frontend-build  Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"
 	@echo "  make js-check        Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
 	@echo "  make test-browser    Run real-Chromium Vitest Browser Mode Lit component tests"
-	@echo "  make ws-types        Regenerate frontend/src/generated/ws_types.ts from frontend/schemas.py"
+	@echo "  make ws-types        Regenerate frontend/src/generated/ws_types.ts from custom_components/meltem_ventilation/frontend/schemas.py"
+	@echo "  make ws-types-check  Verify frontend/src/generated/ws_types.ts is in sync without writing"
 	@echo "  make i18n-sync       Sync translations/en.json & per-card i18n/*.ts and validate locale parity"
 	@echo "  make i18n-check      Verify translations, Hassfest rules, locale parity, and i18n/*.ts without writing"
 	@echo "  make docs-lint       Run pinned local markdownlint-cli2 on all tracked Markdown files"
@@ -73,8 +74,7 @@ check-changed:
 
 check-full: check test-browser
 
-pre-push: lint hygiene i18n-check
-	$(PYTHON) tools/generate_ws_types.py --check
+pre-push: lint hygiene i18n-check ws-types-check
 	npm run --silent format:check
 	npm run --silent build:check
 
@@ -117,8 +117,7 @@ test:
 frontend-build:
 	npm run --silent build
 
-js-check:
-	$(PYTHON) tools/generate_ws_types.py --check
+js-check: ws-types-check
 	npm run --silent format:check
 	npm run --silent typecheck
 	npm run --silent build:check
@@ -130,6 +129,9 @@ test-browser:
 
 ws-types:
 	$(PYTHON) tools/generate_ws_types.py
+
+ws-types-check:
+	$(PYTHON) tools/generate_ws_types.py --check
 
 i18n-sync:
 	$(PYTHON) tools/sync_translations.py

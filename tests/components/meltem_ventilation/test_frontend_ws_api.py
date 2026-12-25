@@ -364,6 +364,55 @@ class TestWsCommandsAndSchemas:
         assert conn.events[-1][1][expected_key] == expected_val
         unsub()
 
+    async def test_multi_gateway_ws_commands_resolve_second_gateway(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend.widgets import resolve_unit_entity_ids
+
+        gw1_room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        gw2_room = RoomConfig(key="gw2_office", name="Office", profile="ii_fc", slave=2)
+        attach_loaded_entry(
+            hass,
+            rooms=[gw1_room],
+            states={"slave_2": RoomState()},
+            entry_id="ws-gw-1",
+            port="/dev/serial/by-id/usb-ws-gw1",
+        )
+        entry2, _coord2 = attach_loaded_entry(
+            hass,
+            rooms=[gw2_room],
+            states={"gw2_office": RoomState()},
+            entry_id="ws-gw-2",
+            port="/dev/serial/by-id/usb-ws-gw2",
+        )
+        gw2_ent = resolve_unit_entity_ids(hass, entry2.entry_id, "gw2_office")["supply_level"]
+
+        assert (
+            ws_call(hass, WS_TYPE_ROOM_OVERVIEW, entity_id=gw2_ent)["entry_id"] == entry2.entry_id
+        )
+        assert (
+            ws_call(hass, WS_TYPE_UNIT_SETTINGS, unit="gw2_office")["entry_id"] == entry2.entry_id
+        )
+        assert (
+            ws_call(hass, WS_TYPE_CLIMATE_HISTORY_META, scope="room", entity_id=gw2_ent)["entry_id"]
+            == entry2.entry_id
+        )
+        assert (
+            ws_call(hass, WS_TYPE_HOUSE_OVERVIEW, entry_id=entry2.entry_id)["entry_id"]
+            == entry2.entry_id
+        )
+        assert (
+            ws_call(hass, WS_TYPE_DASHBOARD_CONFIG, view="room", unit="gw2_office")["title"]
+            == "Office"
+        )
+
+        conn, unsub = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW, msg_id=20, entity_id=gw2_ent
+        )
+        assert conn.events[-1][1]["entry_id"] == entry2.entry_id
+        assert conn.events[-1][1]["unit_key"] == "gw2_office"
+        unsub()
+
 
 class TestWsAdminGatingAndZeroModbus:
     @pytest.mark.parametrize(

@@ -103,3 +103,9 @@ def t(language: str | None, key: str, /, **params: Any) -> str:
     if not isinstance(value, str):
         raise KeyError(f"Missing i18n string key: {key}")
     return value.format(**params) if params else value
+
+
+def format_percent(language: str | None, value: int | float) -> str:
+    """Format a percentage value using the locale's spacing convention."""
+
+    return t(language, "format.percent", value=value)

@@ -186,6 +186,7 @@ def build_unit_settings_response(
     *,
     unit: str | None = None,
     entity_id: str | None = None,
+    entry_id: str | None = None,
     language: str | None = None,
     is_admin: bool = True,
 ) -> UnitSettingsPayload:
@@ -193,7 +194,9 @@ def build_unit_settings_response(
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(
+        hass, entity_id=entity_id, unit=unit, entry_id=entry_id
+    )
     room = (
         None
         if coordinator is None
@@ -330,13 +333,14 @@ def _filter_sort_key(
 def build_filter_maintenance_response(
     hass: HomeAssistant,
     *,
+    entry_id: str | None = None,
     language: str | None = None,
 ) -> FilterMaintenancePayload:
     """Build urgency-sorted filter countdowns and opt-in hours strictly from memory."""
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
         return {
             "found": False,
@@ -674,6 +678,7 @@ def _build_system_health_unit(
 def build_system_health_response(
     hass: HomeAssistant,
     *,
+    entry_id: str | None = None,
     language: str | None = None,
     is_admin: bool = True,
 ) -> SystemHealthPayload:
@@ -681,7 +686,7 @@ def build_system_health_response(
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
         return {
             "found": False,

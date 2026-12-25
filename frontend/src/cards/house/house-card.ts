@@ -13,6 +13,7 @@ import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
+import { EscapeController } from "../../controllers/escape.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
@@ -146,6 +147,7 @@ export class MeltemHouseControlCard extends LitElement {
 
   private _actionGen = 0;
   private readonly _widget: WidgetDataController<HouseOverviewPayload>;
+  private readonly _escape: EscapeController;
 
   constructor() {
     super();
@@ -165,6 +167,7 @@ export class MeltemHouseControlCard extends LitElement {
       }),
       getWatchKey: () => this._watchKey(),
     });
+    this._escape = new EscapeController(this);
   }
 
   static getStubConfig(): Record<string, unknown> {
@@ -216,6 +219,13 @@ export class MeltemHouseControlCard extends LitElement {
     this._customOpen = false;
   }
 
+  protected override updated(): void {
+    this._escape.sync(
+      this.isConnected && (this._confirmAllOff || this._customOpen),
+      this._onActionsKeyDown,
+    );
+  }
+
   private _watchKey(): string {
     const data = this._widget.data;
     if (!data?.found) return "";
@@ -247,7 +257,7 @@ export class MeltemHouseControlCard extends LitElement {
   }
 
   private _onActionsKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.key !== "Escape") return;
+    if (ev.key !== "Escape" || this._busy) return;
     if (this._confirmAllOff) {
       ev.preventDefault();
       this._confirmAllOff = false;

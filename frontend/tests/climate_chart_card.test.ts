@@ -243,7 +243,7 @@ describe("climate chart pure logic", () => {
     const co2Dom = computeMultiSeriesYDomain("co2", { a: pts }, 1000);
     expect(co2Dom.max).toBeGreaterThanOrEqual(1000);
     expect(computeMultiSeriesBounds({ a: pts })).toEqual({ min: 480, max: 940 });
-    // CC-6: includeMinMax=false ignores hidden hourly min/max extremes.
+    // includeMinMax=false ignores hidden hourly min/max extremes.
     const spikyMulti: ChartPoint[] = [
       { t: 1000, v: 40, min: 0, max: 100 },
       { t: 2000, v: 42, min: 5, max: 95 },
@@ -262,7 +262,7 @@ describe("climate chart pure logic", () => {
     });
     expect(winterDom.min).toBeLessThan(0);
 
-    // CC-3 & CC-9: interpolateSeriesAtTimestamp defaults to clampEnds=false and honors gaps.
+    // interpolateSeriesAtTimestamp defaults to clampEnds=false and honors gaps.
     expect(interpolateSeriesAtTimestamp([], 1500)).toBeNull();
     expect(interpolateSeriesAtTimestamp(pts, 500)).toBeNull();
     expect(interpolateSeriesAtTimestamp(pts, 500, true)).toBe(500);
@@ -297,7 +297,7 @@ describe("climate chart pure logic", () => {
     expect(buildMinMaxBandPath(pts, 1000, 3000, co2Dom)).toContain("Z");
     expect(buildMinMaxBandPath([{ t: 1, v: 2 }], 0, 10, co2Dom)).toBe("");
 
-    // CC-10 & CC-3: Crossing curves split cleanly at exact zero-crossing into heating gain vs cooling triangles
+    // Crossing curves split cleanly at exact zero-crossing into heating gain vs cooling triangles
     // with PLOT_PAD_Y=6 inset, and gaps split temp-gain shading into disjoint closed polygons.
     const crossDom = { min: 10, max: 30, ticks: [10, 20, 30] };
     const crossDelta = buildTempDeltaPolygons(
@@ -471,7 +471,7 @@ describe("climate chart pure logic", () => {
     expect(formatAxisTime(Date.parse("2026-12-22T15:30:00Z"), "24h", "en")).toMatch(/\d{2}:\d{2}/);
     expect(formatAxisTime(Date.parse("2026-12-22T15:30:00Z"), "7d", "de")).toBeTruthy();
     expect(formatTooltipTime(Date.parse("2026-12-22T15:30:00Z"), "7d", "en")).toBeTruthy();
-    // CC-16: Same-day 24h tooltip shows HH:MM only; cross-day 24h tooltip includes day/date.
+    // Same-day 24h tooltip shows HH:MM only; cross-day 24h tooltip includes day/date.
     const refEnd = new Date(2026, 11, 22, 20, 0).getTime();
     const sameDayTs = new Date(2026, 11, 22, 14, 30).getTime();
     const prevDayTs = new Date(2026, 11, 21, 20, 0).getTime();
@@ -618,7 +618,7 @@ describe("climate chart pure logic", () => {
       resolveSeriesLiveValue(tempSeries[0], undefined, houseCompareMeta, "temp", "°C"),
     ).toEqual({ value: 21.6, unavailable: false });
 
-    // M4: Fractional Y-axis ticks for kW and m³/min stay evenly spaced and formatted with real decimals.
+    // Fractional Y-axis ticks for kW and m³/min stay evenly spaced and formatted with real decimals.
     const kwDomain = computeMultiSeriesYDomain(
       "thermal",
       {
@@ -649,7 +649,7 @@ describe("climate chart pure logic", () => {
     expect(m3MinDomain.ticks).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25]);
     expect(resolveYTickDecimals(m3MinDomain.ticks)).toBe(2);
 
-    // Minor #11: > 8 rooms assign distinct secondary dash patterns so rooms 9-16 don't collide with rooms 1-8.
+    // > 8 rooms assign distinct secondary dash patterns so rooms 9-16 don't collide with rooms 1-8.
     const thirteenUnits = Array.from({ length: 13 }, (_, idx) => ({
       key: `slave_${idx + 2}`,
       name: `Room ${idx + 1}`,
@@ -667,7 +667,7 @@ describe("climate chart pure logic", () => {
     expect(manySeries[4].dash).toBe("6 3");
     expect(manySeries[12].dash).toBe("2 2 6 2");
 
-    // M2: abs-only humidity detection
+    // Absolute-humidity-only capability detection
     const absOnlyMeta = sampleMeta({
       entities: {
         supply_air_flow: "sensor.living_supply_flow",
@@ -1178,6 +1178,9 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     sel.dispatchEvent(new Event("change", { bubbles: true }));
     await el.updateComplete;
     expect(sel.value).toBe("slave_3");
+    const skelStage = el.shadowRoot?.querySelector(".mc-skel-stage");
+    expect(skelStage?.getAttribute("aria-busy")).toBe("true");
+    expect(skelStage?.getAttribute("aria-label")).toBe("Loading…");
     expect(el.shadowRoot?.querySelector(".mc-skel-plot")).not.toBeNull();
     expect(el.shadowRoot?.querySelector(".mc-empty-plot")).toBeNull();
 
@@ -1347,11 +1350,11 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
       });
 
-      // CC-11: °F unit shown on Y-axis and span text.
+      // °F unit shown on Y-axis and span text.
       expect(el.shadowRoot?.querySelector(".mc-y-unit")?.textContent).toBe("°F");
       expect(el.shadowRoot?.querySelector(".mc-span-text")?.textContent).toContain("°F");
 
-      // CC-9: Hovering at first point (outside outdoor_temp span) shows — for Outdoor & omits ΔT.
+      // Hovering at first point (outside outdoor_temp span) shows — for Outdoor & omits ΔT.
       const plotWrap = el.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
       plotWrap.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
       await el.updateComplete;
@@ -1380,7 +1383,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       expect(span).toContain("26\u00a0ft³/min");
       expect(span).not.toContain("60\u00a0ft³/min");
 
-      // CC-7: Visibility refresh ignores < 60s returns and fires when returning visible after >= 60s.
+      // Visibility refresh ignores < 60s returns and fires when returning visible after >= 60s.
       const beforeShortVisCalls = wsCalls.length;
       vi.advanceTimersByTime(10_000);
       Object.defineProperty(document, "hidden", { value: false, configurable: true });
@@ -1582,7 +1585,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
     });
 
-    // CC-5: Complete tablist/tab/tabpanel semantics + roving tabindex.
+    // Complete tablist/tab/tabpanel semantics + roving tabindex.
     const tablist = el.shadowRoot?.querySelector(".mc-tabs");
     expect(tablist?.getAttribute("role")).toBe("tablist");
     expect(tablist?.getAttribute("aria-label")).toBe("Chart metrics");
@@ -1595,7 +1598,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(tabpanel?.getAttribute("role")).toBe("tabpanel");
     expect(tabpanel?.getAttribute("aria-labelledby")).toBe("mc-tab-airflow");
 
-    // CC-14: Range group aria-label, interactive plot role, enriched aria-label, and sr-live gating.
+    // Range group aria-label, interactive plot role, enriched aria-label, and sr-live gating.
     const rangeGroup = el.shadowRoot?.querySelector(".mc-ranges");
     expect(rangeGroup?.getAttribute("aria-label")).toBe("Time range");
     const plotWrap = el.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
@@ -1629,7 +1632,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(srLive?.textContent).toContain("Balance");
     expect(srLive?.textContent).toContain("+5\u00a0m³/h");
 
-    // CC-5 + CC-13: ArrowRight on active tab switches to Temps, keeping previous chart dimmed under .is-stale (zero CLS).
+    // ArrowRight on active tab switches to Temps, keeping previous chart dimmed under .is-stale (zero CLS).
     deferTemp = true;
     tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     await el.updateComplete;
@@ -1741,14 +1744,14 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       makeMockHass({ callWS }),
     );
 
-    // CC-17: not_found with show_unit_selector still renders the dropdown so the user can recover.
+    // not_found with show_unit_selector still renders the dropdown so the user can recover.
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
     const recoverySel = el.shadowRoot?.querySelector<HTMLSelectElement>(".mc-unit-select");
     expect(recoverySel).not.toBeNull();
 
-    // CC-16: Recover to offline whole-house -> shows house-specific unavailable alert.
+    // Recover to offline whole-house -> shows house-specific unavailable alert.
     mode = "house_offline";
     if (recoverySel) {
       recoverySel.value = "__house__";
@@ -1760,7 +1763,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       );
     });
 
-    // CC-17: Plain M-WRG-S 7d exhaust temperature derives min-max band color from exhaust series (not orange).
+    // Plain M-WRG-S 7d exhaust temperature derives min-max band color from exhaust series (not orange).
     mode = "plain_7d";
     el.setConfig({ unit: "slave_3", default_metric: "temp", default_range: "7d", language: "en" });
     await vi.waitFor(() => {
@@ -1772,7 +1775,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       1,
     );
 
-    // CC-17: When CO2 has no plotted points (no legend), toolbar displays threshold text.
+    // When CO2 has no plotted points (no legend), toolbar displays threshold text.
     mode = "co2_empty";
     el.setConfig({ unit: "slave_2", default_metric: "co2", default_range: "24h", language: "en" });
     await vi.waitFor(() => {
@@ -2185,7 +2188,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     );
     roomEl.remove();
 
-    // M2 & M3: abs-only humidity auto-selects g/m³, hides switch, and suppresses delta when supply hidden.
+    // Absolute-humidity-only units auto-select g/m³, hide mode switch, and suppress delta when supply is hidden.
     const absOnlyMeta = sampleMeta({
       entities: {
         supply_air_flow: "sensor.living_supply_flow",
@@ -2322,7 +2325,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(raceEl.shadowRoot?.querySelector(".mc-no-data")).toBeNull();
     expect(raceEl.shadowRoot?.querySelectorAll('svg.mc-plot-svg path[fill="none"]').length).toBe(2);
 
-    // M3: Hide extract airflow on 24h -> Balance delta disappears; switch to 7d with 1 visible series -> Min/Max shown.
+    // Hiding extract airflow on 24h removes Balance delta; switching to 7d with 1 visible series shows Min/Max.
     const flowLegBtns = Array.from(
       raceEl.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.mc-leg-btn") ?? [],
     );
@@ -2362,7 +2365,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     const t0 = nowMs - 3_600_000;
     const t1 = nowMs - 1_800_000;
 
-    // Minor #10: Multi-room tab live summary collapses equal rounded bounds (87.1 & 87.4 -> "87%", never "87–87%").
+    // Multi-room tab live summary collapses equal rounded bounds (87.1 & 87.4 -> "87%", never "87–87%").
     const dupBoundsMeta = sampleMeta({
       scope: "house",
       unit_key: null,
@@ -2400,7 +2403,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(dupEl.shadowRoot?.querySelector(".mc-single-live")?.textContent).not.toContain("87–87");
     dupEl.remove();
 
-    // M14 & Nit #4: Legend renders inline SVG swatches with distinct real stroke-dasharray values per room and includes live values in aria-label.
+    // Legend renders inline SVG swatches with distinct real stroke-dasharray values per room and includes live values in aria-label.
     const eightRoomsMeta = sampleMeta({
       scope: "house",
       unit_key: null,

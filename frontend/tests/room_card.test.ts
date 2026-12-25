@@ -1184,12 +1184,12 @@ describe("<meltem-room-card> component interactions", () => {
       expect(card.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Living Room");
     });
 
-    // RM-13: Nav button aria-label includes room name.
+    // Nav button aria-label includes room name.
     expect(card.shadowRoot?.querySelector(".mv-nav-btn")?.getAttribute("aria-label")).toBe(
       "Living Room: Open details",
     );
 
-    // RM-2: In split mode with extract=null, supply slider is disabled & commit is prevented (never writes extract=0).
+    // In split mode with extract=null, supply slider is disabled & commit is prevented (never writes extract=0).
     card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn")[1]?.click();
     await card.updateComplete;
     const splitSliders = Array.from(
@@ -1205,7 +1205,7 @@ describe("<meltem-room-card> component interactions", () => {
     expect(blockedEv.defaultPrevented).toBe(true);
     expect(callService).not.toHaveBeenCalled();
 
-    // RM-9: Coupled slider shows average (25) when unit runs extract-only 0/50.
+    // Coupled slider shows average (25) when unit runs extract-only 0/50.
     sub.push(
       makeRoomPayload({
         airflow_linked: true,
@@ -1222,7 +1222,7 @@ describe("<meltem-room-card> component interactions", () => {
     };
     expect(coupledSlider.value).toBe(25);
 
-    // RM-3: While _busy is true, slider is disabled and any commit is prevented + preview cleared.
+    // While _busy is true, slider is disabled and any commit is prevented + preview cleared.
     hangNext = true;
     const highBtn = Array.from(card.shadowRoot?.querySelectorAll(".mv-seg-btn") ?? []).find(
       (b) => b.textContent?.trim() === "High",
@@ -1247,7 +1247,7 @@ describe("<meltem-room-card> component interactions", () => {
     coupledSlider.dispatchEvent(new CustomEvent("airflow-cancel"));
     await card.updateComplete;
 
-    // RM-8: Sensor-controlled idling at 0 m³/h keeps Power on and turns unit off (0,0) when clicked.
+    // Sensor-controlled idling at 0 m³/h keeps Power on and turns unit off (0,0) when clicked.
     sub.push(
       makeRoomPayload({
         operation_mode: "co2_control",
@@ -1273,7 +1273,7 @@ describe("<meltem-room-card> component interactions", () => {
     await Promise.resolve();
     await card.updateComplete;
 
-    // RM-17: Clicking already-active manual preset is a no-op (zero extra Modbus writes).
+    // Clicking already-active manual preset is a no-op (zero extra Modbus writes).
     const beforeCalls = callService.mock.calls.length;
     sub.push(
       makeRoomPayload({
@@ -1346,7 +1346,7 @@ describe("<meltem-room-card> component interactions", () => {
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-hero-actual")?.textContent).toContain("Actual 28");
 
-    // RM-10: VOC KPI drill-down opens voc_extract_air when voc_supply_air is null.
+    // VOC KPI drill-down opens voc_extract_air when voc_supply_air is null.
     const moreInfos: string[] = [];
     card.addEventListener("hass-more-info", (ev) => {
       moreInfos.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
@@ -1372,7 +1372,7 @@ describe("<meltem-room-card> component interactions", () => {
     expect(moreInfos).toContain("sensor.living_voc_extract");
     expect(moreInfos).not.toContain("sensor.living_voc_supply");
 
-    // RM-16: Fan fallback without any target entity disables airflow controls cleanly.
+    // Fan fallback without any target entity disables airflow controls cleanly.
     card.setConfig({ unit: "slave_2", language: "de" });
     sub.push(
       makeRoomPayload({
@@ -1422,7 +1422,7 @@ describe("<meltem-room-card> component interactions", () => {
       await vi.advanceTimersByTimeAsync(10);
       await card.updateComplete;
 
-      // RM-6: Toggling in-memory link_airflow must NOT flash stale "Confirmed" badge!
+      // Toggling in-memory link_airflow must NOT flash stale "Confirmed" badge!
       card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn")[1]?.click();
       await vi.advanceTimersByTimeAsync(10);
       push(
@@ -1458,7 +1458,7 @@ describe("<meltem-room-card> component interactions", () => {
       await card.updateComplete;
       expect(card.shadowRoot?.querySelector(".mv-hero-write-chip")).toBeNull();
 
-      // RM-16: Immediate readback mismatch shows honest warning toast instead of success toast.
+      // Immediate readback mismatch shows honest warning toast instead of success toast.
       mode = "mismatch";
       slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 70 } }));
       await vi.advanceTimersByTimeAsync(10);
@@ -1776,18 +1776,18 @@ describe("<meltem-room-card> component interactions", () => {
     });
     await card.updateComplete;
 
-    // M15: Persistent live-region alert stack mounted with .is-empty when alerts=[].
+    // Persistent live-region alert stack mounted with .is-empty when alerts=[].
     const alertStack = card.shadowRoot?.querySelector('.mv-alert-stack[role="status"]');
     expect(alertStack).not.toBeNull();
     expect(alertStack?.classList.contains("is-empty")).toBe(true);
 
-    // Nit #5: No non-standard role="text" on .mv-split-readout; uses .mv-sr-only instead.
+    // No non-standard role="text" on .mv-split-readout; uses .mv-sr-only instead.
     const splitEl = card.shadowRoot!.querySelector(".mv-split-readout")!;
     expect(splitEl.hasAttribute("role")).toBe(false);
     expect(splitEl.hasAttribute("aria-label")).toBe(false);
     expect(splitEl.querySelector(".mv-sr-only")?.textContent).toContain("55");
 
-    // Minor #13: Non-button balance chip span omits invalid aria-label and exposes .mv-sr-only full text.
+    // Non-button balance chip span omits invalid aria-label and exposes .mv-sr-only full text.
     const staticBalance = card.shadowRoot?.querySelector("span.mv-balance-chip");
     expect(staticBalance).not.toBeNull();
     expect(staticBalance?.hasAttribute("aria-label")).toBe(false);

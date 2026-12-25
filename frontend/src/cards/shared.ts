@@ -191,13 +191,13 @@ export interface SensorModeTarget {
   option: string;
 }
 
-export interface PlainBalancedTarget {
+interface PlainBalancedTarget {
   deviceId: string;
   unitName: string;
   airflow: number;
 }
 
-export interface SensorReturnPlan {
+interface SensorReturnPlan {
   sensorTargets: SensorModeTarget[];
   plainBalancedTargets: PlainBalancedTarget[];
 }

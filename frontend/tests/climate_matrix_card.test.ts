@@ -325,11 +325,11 @@ describe("meltem-climate-matrix-card element", () => {
     });
     await el.updateComplete;
 
-    // M11: data-cols attribute matches column count (8 for full matrix).
+    // data-cols attribute matches column count (8 for full matrix).
     const table = el.shadowRoot?.querySelector<HTMLElement>('.cm-table[role="table"]');
     expect(table?.getAttribute("data-cols")).toBe("8");
 
-    // C1: Proper rowgroup -> row -> columnheader/rowheader/cell ARIA table hierarchy.
+    // Proper rowgroup -> row -> columnheader/rowheader/cell ARIA table hierarchy.
     const headGroup = table?.querySelector('.cm-head-group[role="rowgroup"]');
     expect(headGroup).not.toBeNull();
     expect(headGroup?.querySelector('.cm-head[role="row"]')).not.toBeNull();
@@ -348,7 +348,7 @@ describe("meltem-climate-matrix-card element", () => {
       }
     }
 
-    // C1: Metric buttons do NOT override child text with aria-label; visible readings stay in accessible name!
+    // Metric buttons do NOT override child text with aria-label; visible readings stay in accessible name!
     const livingBtns = Array.from(rows[0].querySelectorAll<HTMLButtonElement>("button.cm-val-btn"));
     expect(livingBtns.length).toBeGreaterThanOrEqual(5);
     for (const btn of livingBtns) {
@@ -373,7 +373,7 @@ describe("meltem-climate-matrix-card element", () => {
     expect(officeFlowBtn?.textContent).toContain("Supply 60\u00a0m³/h, extract 40\u00a0m³/h");
     expect(officeFlowBtn?.textContent).toContain("Office: open Airflow details");
 
-    // C1: .cm-cell-lbl never sets aria-hidden="true", so static cells retain metric labels on mobile.
+    // .cm-cell-lbl never sets aria-hidden="true", so static cells retain metric labels on mobile.
     const cellLabels = Array.from(el.shadowRoot?.querySelectorAll(".cm-cell-lbl") ?? []);
     expect(cellLabels.length).toBeGreaterThan(0);
     for (const lbl of cellLabels) {
@@ -383,7 +383,7 @@ describe("meltem-climate-matrix-card element", () => {
     expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Temp"))).toBe(true);
     expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Dry"))).toBe(true);
 
-    // Nit #4: Fallback room more-info button keeps visible room name + sr-only open-details context.
+    // Fallback room more-info button keeps visible room name + sr-only open-details context.
     const fallbackRoomBtn = rows[0].querySelector<HTMLButtonElement>("button.cm-room-link");
     expect(fallbackRoomBtn?.textContent).toContain("Living room");
     expect(fallbackRoomBtn?.querySelector(".mv-sr-only")?.textContent).toContain("Open details");

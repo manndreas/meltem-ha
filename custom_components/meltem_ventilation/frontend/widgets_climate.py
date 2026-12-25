@@ -319,13 +319,16 @@ def build_climate_history_meta_response(
     scope: str | None = None,
     unit: str | None = None,
     entity_id: str | None = None,
+    entry_id: str | None = None,
     language: str | None = None,
 ) -> ClimateHistoryMetaPayload:
     """Build in-memory chart entity IDs, thresholds, and live readings for Recorder charts."""
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(
+        hass, entity_id=entity_id, unit=unit, entry_id=entry_id
+    )
     resolved_scope: ClimateChartScope = "house" if scope == "house" else "room"
     if coordinator is None or not coordinator.rooms:
         return _empty_climate_history_meta(
@@ -393,13 +396,14 @@ def build_climate_history_meta_response(
 def build_climate_matrix_response(
     hass: HomeAssistant,
     *,
+    entry_id: str | None = None,
     language: str | None = None,
 ) -> ClimateMatrixPayload:
     """Build compact multi-room live climate comparison rows strictly from memory."""
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None or not coordinator.rooms:
         return {
             "found": False,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import pickle
 import subprocess
 import sys
 from argparse import ArgumentTypeError, Namespace
@@ -460,6 +461,67 @@ def test_capture_screenshots_demo_curves_hit_expected_endpoints() -> None:
     assert curves["sensor.gw_supply"](48) == 95
     assert curves["sensor.gw_extract"](48) == 100
     assert curves["sensor.gw_delta"](48) == -5
+
+
+def test_capture_screenshots_dark_audit_pickling_and_crash_log_tail(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify dark-mode bottom-margin audit, picklable WebP workers, and crash log tail."""
+
+    class _FakeRgb:
+        def __init__(self, width: int, height: int, empty_rows: int) -> None:
+            self.size = (width, height)
+            fg_row = b"\xff\xff\xff" * width
+            bg_row = b"\x11\x11\x11" * width
+            self._raw = fg_row * (height - empty_rows) + bg_row * empty_rows
+
+        def tobytes(self) -> bytes:
+            return self._raw
+
+    assert (
+        capture_screenshots._audit_dark_rgb("overview-light.webp", _FakeRgb(40, 200, 100)) is None
+    )
+    assert capture_screenshots._audit_dark_rgb("overview-dark.webp", _FakeRgb(40, 200, 95)) == (
+        "overview-dark.webp",
+        40,
+        200,
+        95,
+    )
+    assert capture_screenshots._audit_dark_rgb("room-dark.webp", _FakeRgb(40, 200, 12)) == (
+        "room-dark.webp",
+        40,
+        200,
+        12,
+    )
+
+    capture_screenshots._report_optimization_and_audit(
+        [
+            (10_000, 4_000, ("overview-dark.webp", 1200, 900, 95)),
+            (8_000, 3_000, ("room-dark.webp", 1200, 700, 18)),
+        ],
+        lossless=True,
+    )
+    out = capsys.readouterr().out
+    assert "Screenshot framing audit (dark mode):" in out
+    assert "overview-dark.webp" in out and "[WARN: >80px blank bottom]" in out
+    assert "room-dark.webp" in out
+
+    # Top-level ProcessPoolExecutor workers must remain picklable.
+    assert pickle.loads(pickle.dumps(capture_screenshots._encode_webp_and_audit_worker)) is (
+        capture_screenshots._encode_webp_and_audit_worker
+    )
+    assert pickle.loads(pickle.dumps(capture_screenshots._reoptimize_webp_and_audit_worker)) is (
+        capture_screenshots._reoptimize_webp_and_audit_worker
+    )
+
+    log_path = tmp_path / "capture-hass.log"
+    log_path.write_text("\n".join(f"line-{idx}" for idx in range(1, 71)) + "\n", encoding="utf-8")
+    capture_screenshots._print_hass_log_tail(log_path, lines=50)
+    err = capsys.readouterr().err
+    assert "--- Last 50 lines of capture-hass.log ---" in err
+    assert "line-20\n" not in err
+    assert "line-21" in err
+    assert "line-70" in err
 
 
 class TestIntegrationLikeBenchmark:
@@ -1280,6 +1342,39 @@ class TestFrontendCodegenTools:
         assert "translations/en.json is out of sync" in err_out
         assert "frontend/src/generated/i18n/*.ts is out of sync" in err_out
         assert "Locale code mismatch" in err_out
+
+    def test_sync_translations_validates_hassfest_keys(self, tmp_path: Path) -> None:
+        valid_path = tmp_path / "valid.json"
+        valid_path.write_text(
+            json.dumps(
+                {
+                    "a": "ok",
+                    "entity_name": {"foo-bar_2": "value"},
+                    "items": [{"nested_key": "ok"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert sync_translations.validate_hassfest_strings([valid_path]) == []
+
+        invalid_path = tmp_path / "invalid.json"
+        invalid_path.write_text(
+            json.dumps(
+                {
+                    "BadUpper": "x",
+                    "_leading": "y",
+                    "nested": {"bad space": "z"},
+                    "items": [{"trailing_": "w"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        errors = sync_translations.validate_hassfest_strings([invalid_path])
+        assert len(errors) == 4
+        assert any("BadUpper" in err for err in errors)
+        assert any("_leading" in err for err in errors)
+        assert any("bad space" in err for err in errors)
+        assert any("trailing_" in err for err in errors)
 
 
 class TestShipPrTool:

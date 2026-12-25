@@ -1438,6 +1438,43 @@ class TestListenerScope:
         coordinator.async_add_cumulative_diagnostic_listener(lambda: None)()
         await coordinator.async_shutdown()
 
+    async def test_shutdown_cancels_shared_diagnostic_timers_and_clears_listeners(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.coordinator import (
+            CUMULATIVE_DIAGNOSTIC_REFRESH_INTERVAL,
+        )
+
+        coordinator, _ = _build(hass)
+        diag_calls: list[str] = []
+        cum_calls: list[str] = []
+
+        remove_diag = coordinator.async_add_diagnostic_listener(lambda: diag_calls.append("diag"))
+        remove_cum = coordinator.async_add_cumulative_diagnostic_listener(
+            lambda: cum_calls.append("cum")
+        )
+        assert coordinator._diagnostic_timers._remove_timer is not None
+        assert coordinator._cumulative_diagnostic_timers._remove_timer is not None
+
+        await coordinator.async_shutdown()
+
+        assert coordinator._diagnostic_timers._remove_timer is None
+        assert coordinator._cumulative_diagnostic_timers._remove_timer is None
+        assert not coordinator._diagnostic_timers._listeners
+        assert not coordinator._cumulative_diagnostic_timers._listeners
+
+        # Advancing past both intervals fires neither listener, and late unsub calls are safe no-ops.
+        async_fire_time_changed(
+            hass,
+            dt_util.utcnow()
+            + max(LOCAL_DIAGNOSTIC_REFRESH_INTERVAL, CUMULATIVE_DIAGNOSTIC_REFRESH_INTERVAL),
+        )
+        await hass.async_block_till_done()
+        assert diag_calls == []
+        assert cum_calls == []
+        remove_diag()
+        remove_cum()
+
 
 class TestPollScheduler:
     async def test_each_tick_schedules_the_next_one_after_the_planned_delay(

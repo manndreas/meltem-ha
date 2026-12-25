@@ -45,7 +45,7 @@ describe("hrv-logic pure helpers", () => {
     ).toBe("stopped");
     expect(computeHrvFlowMode(makeHrvRoomPayload({ available: false }))).toBe("unavailable");
 
-    // HRV-5: Stale/missing measured flow must NOT fabricate airflow from targets unless level_source === "pending".
+    // Stale/missing measured flow must NOT fabricate airflow from targets unless level_source === "pending".
     expect(
       schematicAirflows(
         makeHrvRoomPayload({
@@ -109,7 +109,7 @@ describe("hrv-logic pure helpers", () => {
       extract: null,
     });
 
-    // HRV-11: Quantized duration buckets prevent phase jumps on small flow jitter.
+    // Quantized duration buckets prevent phase jumps on small flow jitter.
     expect(flowAnimationDurationSeconds(0, 100)).toBeNull();
     expect(flowAnimationDurationSeconds(null, 100)).toBeNull();
     expect(flowAnimationDurationSeconds(Number.NaN, 100)).toBeNull();
@@ -122,7 +122,7 @@ describe("hrv-logic pure helpers", () => {
     expect(slow).toBeGreaterThan(fast);
     expect(fast).toBeGreaterThan(maxSpd);
 
-    // HRV-6: Card tone follows UI_STYLE_GUIDE §3 and aligns with room-card.
+    // Card tone follows the shared severity hierarchy and aligns with room-card.
     expect(computeHrvCardTone(makeHrvRoomPayload())).toBe("green");
     expect(computeHrvCardTone(makeHrvRoomPayload({ heat_recovery_efficiency: 60 }))).toBe("green");
     expect(computeHrvCardTone(makeHrvRoomPayload({ heat_recovery_efficiency: null }))).toBe(
@@ -172,7 +172,7 @@ describe("hrv-logic pure helpers", () => {
       computeDehumidifyDelta(makeHrvRoomPayload({ absolute_humidity_supply_air: Number.NaN })),
     ).toBeNull();
 
-    // HRV-14: Finite guards & no "−0.0 °C" formatting, plus °F delta scaling (no +32 offset).
+    // Finite guards & no "−0.0 °C" formatting, plus °F delta scaling (no +32 offset).
     expect(formatSignedTemp(15.1, "de")).toBe("+15,1\u00a0°C");
     expect(formatSignedTemp(-2.4, "en")).toBe("−2.4\u00a0°C");
     expect(formatSignedTemp(-0.04, "en")).toBe("0.0\u00a0°C");
@@ -180,7 +180,7 @@ describe("hrv-logic pure helpers", () => {
     expect(formatSignedTemp(10, "en", "°F")).toBe("+18.0\u00a0°F");
     expect(formatSignedTemp(Number.NaN, "en")).toBe("—");
 
-    // HRV-8: Offline explanation text + core sub-labels + comfort delta + dehumidify copy.
+    // Offline explanation text + core sub-labels + comfort delta + dehumidify copy.
     const commonEn = COMMON_UI_I18N.en;
     expect(hrvExplanationText("ok", en, commonEn)).toBe(en.status_ok);
     expect(hrvExplanationText("fans_stopped", en, commonEn)).toBe(en.status_fans_stopped);
@@ -203,7 +203,7 @@ describe("hrv-logic pure helpers", () => {
       "Balanced · 40\u00a0m³/h",
     );
 
-    // HRV-14: buildSchematicAriaLabel uses formatPercent ("87%" EN, "87 %" DE) and finite guards.
+    // buildSchematicAriaLabel uses formatPercent ("87%" EN, "87 %" DE) and finite guards.
     const ariaEn = buildSchematicAriaLabel(makeHrvRoomPayload(), en, "en");
     expect(ariaEn).toContain("4.5\u00a0°C");
     expect(ariaEn).toContain("87%");
@@ -227,7 +227,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
   it("handles error/retry, unit not found, plain-profile unsupported, and setConfig normalization", async () => {
     const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
 
-    // HRV-13: Guard nullish config and normalize numeric unit refs to strings.
+    // Guard nullish config and normalize numeric unit refs to strings.
     card.setConfig(undefined);
     card.setConfig({ unit: 2 as unknown as string, language: "  " });
     document.body.appendChild(card);
@@ -263,7 +263,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
   it("renders 4-airstream SVG schematic, full-tile dehumidification button, summer cooling, thermal drill-downs, and rounded .is-good", async () => {
     const { hass, push } = makeSubHass(
       makeHrvRoomPayload({
-        // HRV-6: 69.6 rounds to 70% and must earn .is-good consistently.
+        // 69.6 rounds to 70% and must earn .is-good consistently.
         heat_recovery_efficiency: 69.6,
       }),
     );
@@ -306,7 +306,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       "vs. room −2.2\u00a0°C",
     );
     expect(card.shadowRoot?.querySelector(".mv-hrv-kpis")?.textContent).toContain("3.5 g/m³ drier");
-    // HRV-10: No duplicate native title attribute on core badge.
+    // No duplicate native title attribute on core badge.
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge")?.hasAttribute("title")).toBe(false);
     // Persistent alert live region exists even when healthy (collapsed with is-empty).
     const alertStack = card.shadowRoot?.querySelector(".mv-alert-stack");
@@ -316,7 +316,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     // Only 2 default KPI tiles when opt-in thermal sensors are null.
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-kpis .mv-kpi-tile").length).toBe(2);
 
-    // HRV-3: Dehumidification tile is a full-tile <button> with sibling <mv-tooltip>.
+    // Dehumidification tile is a full-tile <button> with sibling <mv-tooltip>.
     const dehumBtn = card.shadowRoot?.querySelector(
       ".mv-hrv-kpi-tile-wrap > button.mv-kpi-tile",
     ) as HTMLButtonElement | null;
@@ -344,7 +344,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       "binary_sensor.living_dehum",
     ]);
 
-    // HRV-7 & HRV-10: Summer cooling (negative ΔT), extract_only, frost protection, and thermal drill-down matching displayed value.
+    // Summer cooling (negative ΔT), extract_only, frost protection, and thermal drill-down matching displayed value.
     push(
       makeHrvRoomPayload({
         language: "de",
@@ -369,7 +369,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
         },
       }),
     );
-    // HRV-14: Live hass.language change overrides payload.language immediately (even before WS re-pushes).
+    // Live hass.language change overrides payload.language immediately (even before WS re-pushes).
     card.hass = { ...hass, language: "de" };
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-title")?.textContent).toContain(
@@ -445,7 +445,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-unit-pill")).toBeNull();
 
-    // HRV-8: show_header=false + offline renders explicit Tier-1 error alert + core badge tooltip.
+    // show_header=false + offline renders explicit Tier-1 error alert + core badge tooltip.
     card.setConfig({ unit: "slave_2", show_header: false });
     push(makeHrvRoomPayload({ available: false }));
     await card.updateComplete;
@@ -544,7 +544,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-hrv-svg")).not.toBeNull();
     });
-    // HRV-1: ResizeObserver targets <ha-card> (matching @container content box), not :host.
+    // ResizeObserver targets <ha-card> (matching @container content box), not :host.
     expect(observedResizeTargets.some((el) => el.tagName.toLowerCase() === "ha-card")).toBe(true);
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("viewBox")).toBe(
       "0 0 180 132",
@@ -559,7 +559,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     );
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(2);
 
-    // HRV-11: IntersectionObserver pauses flow animation when scrolled off-screen.
+    // IntersectionObserver pauses flow animation when scrolled off-screen.
     const notifyIo = ioCallbacks[0];
     notifyIo([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
     await card.updateComplete;

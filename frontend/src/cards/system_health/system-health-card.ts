@@ -6,6 +6,7 @@
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 
+import { EscapeController } from "../../controllers/escape.ts";
 import { IntervalController } from "../../controllers/interval.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
@@ -233,17 +234,15 @@ export class MeltemSystemHealthCard extends LitElement {
 
   private readonly _widget: WidgetDataController<SystemHealthPayload>;
   private readonly _clock: IntervalController;
+  private readonly _escape: EscapeController;
   private _cumulativeUserToggled = false;
   private _lastDefaultExpandDiag: boolean | undefined;
   private _resetGen = 0;
 
-  private readonly _onVisibilityChange = (): void => {
-    if (
-      typeof document !== "undefined" &&
-      !document.hidden &&
-      this._hasVisibleRelativeTimestamps()
-    ) {
-      this._nowMs = Date.now();
+  private readonly _onConfirmKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key === "Escape" && this._confirmReset && !this._resetting) {
+      ev.preventDefault();
+      this._cancelResetConfirm();
     }
   };
 
@@ -271,6 +270,7 @@ export class MeltemSystemHealthCard extends LitElement {
       },
     });
     this._clock = new IntervalController(this);
+    this._escape = new EscapeController(this);
   }
 
   static getStubConfig(): Record<string, unknown> {
@@ -283,26 +283,25 @@ export class MeltemSystemHealthCard extends LitElement {
 
   public override connectedCallback(): void {
     super.connectedCallback();
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", this._onVisibilityChange);
-    }
-    this._clock.ensure(() => {
-      if (
-        (typeof document === "undefined" || !document.hidden) &&
-        this._hasVisibleRelativeTimestamps()
-      ) {
+    const refreshClock = (): void => {
+      if (this._hasVisibleRelativeTimestamps()) {
         this._nowMs = Date.now();
       }
-    }, 10_000);
+    };
+    this._clock.ensure(refreshClock, 10_000, {
+      pauseWhenHidden: true,
+      onVisible: refreshClock,
+    });
   }
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
-    if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", this._onVisibilityChange);
-    }
     this._resetGen += 1;
     this._resetting = false;
+  }
+
+  protected override updated(): void {
+    this._escape.sync(this.isConnected && this._confirmReset, this._onConfirmKeyDown);
   }
 
   public setConfig(config: SystemHealthCardConfig | null | undefined): void {
@@ -1126,12 +1125,7 @@ export class MeltemSystemHealthCard extends LitElement {
                                       class="mv-confirm-bar is-warn"
                                       role="region"
                                       aria-label=${this._t("reset_counters_btn")}
-                                      @keydown=${(ev: KeyboardEvent) => {
-                                        if (ev.key === "Escape" && !this._resetting) {
-                                          ev.preventDefault();
-                                          this._cancelResetConfirm();
-                                        }
-                                      }}
+                                      @keydown=${this._onConfirmKeyDown}
                                     >
                                       <span role="status">${this._t("reset_confirm_prompt")}</span>
                                       <div class="mv-confirm-actions">

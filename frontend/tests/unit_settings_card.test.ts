@@ -695,9 +695,15 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     inputs2[1].dispatchEvent(new Event("change"));
     await el.updateComplete;
 
+    // Persistent status live region is mounted with .is-empty while online and populated when offline.
+    const statusLive = el.shadowRoot?.querySelector('.mv-alert-stack[role="status"]');
+    expect(statusLive?.getAttribute("aria-live")).toBe("polite");
+    expect(statusLive?.classList.contains("is-empty")).toBe(true);
+
     // Push offline -> Save disabled, explicit offline banner visible, draft preserved.
     push(sampleSettings({ available: false }));
     await el.updateComplete;
+    expect(statusLive?.classList.contains("is-empty")).toBe(false);
     expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-error")?.textContent).toContain(
       "unreachable",
     );
@@ -775,7 +781,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       expect(el.shadowRoot?.querySelectorAll("input.us-num-input").length).toBe(6);
     });
 
-    // 1) US-4: Typing mid-keystroke is NOT clobbered by incoming WS sensor ticks; blur commits value.
+    // 1) Typing mid-keystroke is NOT clobbered by incoming WS sensor ticks; blur commits value.
     const co2Start = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[3];
     expect(co2Start).toBeDefined();
     if (!co2Start) return;
@@ -796,7 +802,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       ?.click();
     await el.updateComplete;
 
-    // 2) US-3 & US-13: Immediate mismatch readback BEFORE callService resolves is NOT overridden by
+    // 2) Immediate mismatch readback BEFORE callService resolves is NOT overridden by
     // optimistic _applied and shows global warning toast instead of green "Saved".
     const humStart = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[0];
     if (!humStart) return;
@@ -827,7 +833,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     });
     expect(humStart.value).toBe("68");
 
-    // 4) US-9: Reverting back to pre-applied value marks .us-field.is-dirty consistently with computeDirtyKeys!
+    // 4) Reverting back to pre-applied value marks .us-field.is-dirty consistently with computeDirtyKeys!
     mode = "noop";
     push(sampleSettings());
     await el.updateComplete;
@@ -963,7 +969,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       await el.updateComplete;
       expect(el.getCardSize()).toBe(6);
 
-      // US-14: Header displays unit room name alongside profile badge, and manual hint avoids spatial "oben".
+      // Header displays unit room name alongside profile badge, and manual hint avoids spatial "oben".
       expect(el.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Wohnzimmer");
       expect(
         el.shadowRoot?.querySelector(
@@ -973,7 +979,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       const hintText = el.shadowRoot?.querySelector(".mv-alert-row.sev-info")?.textContent ?? "";
       expect(hintText.toLowerCase()).not.toContain("oben");
 
-      // US-8, US-10, US-14: SVG uses --mv-co2-color, no inline fill on .us-svg-level, German % spacing,
+      // SVG uses --mv-co2-color, no inline fill on .us-svg-level, German % spacing,
       // and no fabricated heuristic ramp-end axis ticks ("78 %" / "1100").
       const svgs = Array.from(el.shadowRoot?.querySelectorAll("svg.us-curve-svg") ?? []);
       const humSvgText = svgs[0]?.textContent ?? "";
@@ -988,7 +994,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       const co2Section = el.shadowRoot?.querySelectorAll(".us-section")[1] as HTMLElement;
       expect(co2Section.getAttribute("style")).toContain("--mv-co2-color");
 
-      // US-6: Actionable/detailed write tags use <mv-tooltip>; detail-free confirmed/pending use role="img".
+      // Actionable/detailed write tags use <mv-tooltip>; detail-free confirmed/pending use role="img".
       const tips = Array.from(el.shadowRoot?.querySelectorAll("mv-tooltip.us-write-tip") ?? []);
       expect(tips.length).toBeGreaterThanOrEqual(4);
       const mismatchTip = tips.find((t) => (t as { text?: string }).text?.includes("Readback 790"));
@@ -996,7 +1002,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       const confirmedImg = el.shadowRoot?.querySelector('.us-write-tag.is-confirmed[role="img"]');
       expect(confirmedImg?.getAttribute("aria-label")).toContain("Feuchte-Regelkurve: Startpunkt");
 
-      // US-7: All 6 inputs have distinct scoped aria-labels, groups have role="group",
+      // All 6 inputs have distinct scoped aria-labels, groups have role="group",
       // invalid inputs wire aria-invalid + aria-describedby to foot hint and alert id.
       const inputs = Array.from(
         el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input") ?? [],
@@ -1020,7 +1026,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         "zwischen 40 und 80 % liegen.",
       );
 
-      // US-7: External input disclosure links aria-controls only while expanded.
+      // External input disclosure links aria-controls only while expanded.
       const discBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(
         '.us-disclosure-btn[data-section="external_input"]',
       );
@@ -1031,13 +1037,13 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       expect(controlsId).toBeTruthy();
       expect(el.shadowRoot?.getElementById(controlsId)).not.toBeNull();
 
-      // US-15: Dynamic getCardSize reacts to curves and disclosure expansion.
+      // Dynamic getCardSize reacts to curves and disclosure expansion.
       expect(el.getCardSize()).toBe(7); // 2 expanded curves + expanded external input
       discBtn?.click();
       await el.updateComplete;
       expect(el.getCardSize()).toBe(6); // 2 expanded curves + collapsed external input
 
-      // US-13: Clicking field label button and live sensor chip dispatches hass-more-info.
+      // Clicking field label button and live sensor chip dispatches hass-more-info.
       el.shadowRoot?.querySelector<HTMLButtonElement>(".us-field-label-btn")?.click();
       el.shadowRoot?.querySelector<HTMLButtonElement>(".us-live-chip")?.click();
       expect(moreInfo.events.map((e) => e.entityId)).toEqual([
@@ -1046,7 +1052,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       ]);
       el.remove();
 
-      // US-15: Plain unit (0 curves) reports compact card size 3.
+      // Plain unit (0 curves) reports compact card size 3.
       const plainEl = mountCard<MeltemUnitSettingsCard>(
         "mv-test-unit-settings-card",
         { unit: "slave_3", show_profile_badge: false, language: "en" },

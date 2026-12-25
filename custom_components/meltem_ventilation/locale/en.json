@@ -35,6 +35,9 @@
     "value_on": "On",
     "value_off": "Off"
   },
+  "format": {
+    "percent": "{value}%"
+  },
   "common_ui": {
     "retry": "Retry",
     "cancel": "Cancel",

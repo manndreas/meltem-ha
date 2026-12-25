@@ -686,3 +686,63 @@ class TestExportDashboardConfigService:
         # Zero Modbus reads triggered by dashboard exports.
         read_room.assert_not_awaited()
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_export_dashboard_config_resolves_room_on_second_gateway(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        patch_meltem_client(
+            monkeypatch,
+            resolve_port=True,
+            async_read_gateway_node_count=2,
+            async_read_gateway_rf_statistics=GatewayRfStatistics(10, 20, 0.1, 0.1),
+        )
+        assert await async_setup_component(hass, DOMAIN, {})
+        entry1 = await setup_meltem_entry(
+            hass,
+            [
+                {
+                    "key": "unit_1",
+                    "name": "Downstairs Living",
+                    "slave": 2,
+                    "profile": "ii_fc",
+                    "preview": "ID 1 | basic",
+                }
+            ],
+            port="/dev/serial/by-id/usb-gw-1",
+            entry_id="export-gw-1",
+        )
+        entry2 = await setup_meltem_entry(
+            hass,
+            [
+                {
+                    "key": "unit_1",
+                    "name": "Upstairs Studio",
+                    "slave": 2,
+                    "profile": "ii_f",
+                    "preview": "ID 2 | basic",
+                }
+            ],
+            port="/dev/serial/by-id/usb-gw-2",
+            entry_id="export-gw-2",
+        )
+
+        res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            {
+                ATTR_FORMAT: "json",
+                ATTR_LANGUAGE: "en",
+                ATTR_VIEW: "room",
+                ATTR_UNIT: "Upstairs Studio",
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(res, dict)
+        cfg = res["config"]
+        assert isinstance(cfg, dict)
+        assert cfg["title"] == "Meltem Modbus Upstairs Studio"
+        assert res["filename"] == "meltem-ventilation-room-unit-1.json"
+
+        assert await hass.config_entries.async_unload(entry1.entry_id)
+        assert await hass.config_entries.async_unload(entry2.entry_id)

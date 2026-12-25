@@ -24,7 +24,7 @@ from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import slugify
 from homeassistant.util.yaml import dump as dump_yaml
 
-from .coercion import is_finite_number, is_strict_int
+from .coercion import is_finite_number, is_strict_int, opt_str
 from .const import DOMAIN, profile_max_airflow
 from .coordinator import MeltemDataUpdateCoordinator
 from .frontend.const import (
@@ -83,7 +83,7 @@ _SET_AIRFLOW_FIELDS: VolDictType = {
     vol.Required(ATTR_SUPPLY_AIRFLOW): _coerce_int,
     vol.Required(ATTR_EXTRACT_AIRFLOW): _coerce_int,
 }
-SET_AIRFLOW_SCHEMA: Final = vol.Schema(_SET_AIRFLOW_FIELDS)
+_SET_AIRFLOW_SCHEMA: Final = vol.Schema(_SET_AIRFLOW_FIELDS)
 
 _SET_CROSS_VENTILATION_FIELDS: VolDictType = {
     vol.Required(ATTR_SUPPLY_DEVICES): vol.All(cv.ensure_list, [cv.string]),
@@ -91,7 +91,7 @@ _SET_CROSS_VENTILATION_FIELDS: VolDictType = {
     vol.Required(ATTR_AIRFLOW): _coerce_int,
     vol.Optional(ATTR_BALANCE_AIRFLOW, default=True): cv.boolean,
 }
-SET_CROSS_VENTILATION_SCHEMA: Final = vol.Schema(_SET_CROSS_VENTILATION_FIELDS)
+_SET_CROSS_VENTILATION_SCHEMA: Final = vol.Schema(_SET_CROSS_VENTILATION_FIELDS)
 
 _EXPORT_DASHBOARD_CONFIG_FIELDS: VolDictType = {
     vol.Optional(ATTR_FORMAT, default="yaml"): vol.In(_EXPORT_FORMATS),
@@ -99,7 +99,7 @@ _EXPORT_DASHBOARD_CONFIG_FIELDS: VolDictType = {
     vol.Optional(ATTR_VIEW): vol.In(_EXPORT_VIEWS),
     vol.Optional(ATTR_UNIT): cv.string,
 }
-EXPORT_DASHBOARD_CONFIG_SCHEMA: Final = vol.Schema(_EXPORT_DASHBOARD_CONFIG_FIELDS)
+_EXPORT_DASHBOARD_CONFIG_SCHEMA: Final = vol.Schema(_EXPORT_DASHBOARD_CONFIG_FIELDS)
 
 
 @dataclass(slots=True, frozen=True)
@@ -395,13 +395,13 @@ def _handle_export_dashboard_config(hass: HomeAssistant, call: ServiceCall) -> S
         language_arg if isinstance(language_arg, str) else hass.config.language
     )
     view_arg = call.data.get(ATTR_VIEW)
-    unit_raw = call.data.get(ATTR_UNIT)
-    unit = unit_raw.strip() if isinstance(unit_raw, str) and unit_raw.strip() else None
+    unit = opt_str(call.data.get(ATTR_UNIT))
 
     if isinstance(view_arg, str):
         resolved_room_key: str | None = None
+        resolved_entry_id: str | None = None
         if view_arg == "room":
-            coordinator = resolve_loaded_coordinator(hass)
+            coordinator = resolve_loaded_coordinator(hass, unit=unit)
             if coordinator is None:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -414,8 +414,13 @@ def _handle_export_dashboard_config(hass: HomeAssistant, call: ServiceCall) -> S
                     translation_key="no_valid_units",
                 )
             resolved_room_key = room.key
+            resolved_entry_id = coordinator.entry_id
         config = build_view_config(
-            hass, view=view_arg, unit=resolved_room_key or unit, language=resolved_lang
+            hass,
+            view=view_arg,
+            unit=resolved_room_key or unit,
+            entry_id=resolved_entry_id,
+            language=resolved_lang,
         )
         slug_raw = (
             f"room-{resolved_room_key}" if view_arg == "room" and resolved_room_key else view_arg
@@ -460,20 +465,20 @@ def async_register_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SERVICE_SET_AIRFLOW,
             handle_set_airflow,
-            schema=SET_AIRFLOW_SCHEMA,
+            schema=_SET_AIRFLOW_SCHEMA,
         )
     if not hass.services.has_service(DOMAIN, SERVICE_SET_CROSS_VENTILATION):
         hass.services.async_register(
             DOMAIN,
             SERVICE_SET_CROSS_VENTILATION,
             handle_set_cross_ventilation,
-            schema=SET_CROSS_VENTILATION_SCHEMA,
+            schema=_SET_CROSS_VENTILATION_SCHEMA,
         )
     if not hass.services.has_service(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG):
         hass.services.async_register(
             DOMAIN,
             SERVICE_EXPORT_DASHBOARD_CONFIG,
             handle_export_dashboard_config,
-            schema=EXPORT_DASHBOARD_CONFIG_SCHEMA,
+            schema=_EXPORT_DASHBOARD_CONFIG_SCHEMA,
             supports_response=SupportsResponse.ONLY,
         )

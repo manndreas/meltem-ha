@@ -935,7 +935,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     expect(nonAdminHidden.shadowRoot?.querySelector(".mv-disclosure")).toBeNull();
     nonAdminHidden.remove();
 
-    // Restored AP-4 regression: Non-admin with any_enabled=true sees read-only counters without reset button,
+    // Non-admin with any_enabled=true sees read-only counters without reset button,
     // plus >4 mixed read groups (issues shown + healthy collapsed) and offline/unknown/dual badges.
     const mixedGroups = [
       {
@@ -1045,7 +1045,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     expect(nonAdminCounters.shadowRoot?.querySelector(".mv-disclosure-body")).not.toBeNull();
     nonAdminCounters.remove();
 
-    // Minor #7: _confirmReset clears when reset_button_entity_id disappears, German error fallback, and disconnect guard.
+    // _confirmReset clears when reset_button_entity_id disappears, German error fallback, and disconnect guard.
     const toasts = captureEvents<{ message: string }>(window, "hass-notification");
 
     let rejectPendingReset!: (err: unknown) => void;
@@ -1136,7 +1136,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     });
     await card.updateComplete;
 
-    // M13: Zero block <div> elements inside <button class="sh-unit-summary">.
+    // Zero block <div> elements inside <button class="sh-unit-summary">.
     const summaryBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".sh-unit-summary")!;
     expect(summaryBtn.querySelectorAll("div")).toHaveLength(0);
     expect(summaryBtn.querySelector("span.sh-unit-left")).not.toBeNull();
@@ -1144,7 +1144,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     expect(summaryBtn.querySelector("span.sh-unit-name-line")).not.toBeNull();
     expect(summaryBtn.querySelector("span.sh-unit-right")).not.toBeNull();
 
-    // M15: Persistent live-region callout wrapper mounted with .is-empty when healthy, then populated on error.
+    // Persistent live-region callout wrapper mounted with .is-empty when healthy, then populated on error.
     const gwCalloutLive = card.shadowRoot?.querySelector(
       '.sh-col-gateway .sh-callout-live[role="status"]',
     );
@@ -1170,5 +1170,57 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     expect(gwCalloutLive?.querySelector(".sh-callout")?.textContent).toContain("Modbus timeout");
     expect(unitCalloutLive?.classList.contains("is-empty")).toBe(false);
     expect(unitCalloutLive?.querySelector(".sh-callout")?.textContent).toContain("CRC error");
+  });
+
+  it("dismisses reset confirm bar on document-level Escape even when focus moved outside, ignoring while resetting", async () => {
+    let resolveReset!: () => void;
+    const callService = vi.fn(
+      () =>
+        new Promise<void>((res) => {
+          resolveReset = res;
+        }),
+    );
+    const payload = makePayload({
+      cumulative: makeSystemHealthCumulative({
+        any_enabled: true,
+        reset_button_entity_id: "button.gw_reset",
+        entities: { gateway_reset_diagnostics: "button.gw_reset" },
+      }),
+    });
+    const { hass } = makeSubHass(payload, { callService });
+    const card = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true, default_expand_diagnostics: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".sh-reset-trigger")).not.toBeNull();
+    });
+
+    // Open confirm bar, move focus outside shadow DOM, press Escape on document -> dismisses cleanly.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+    const outsideBtn = document.createElement("button");
+    document.body.appendChild(outsideBtn);
+    outsideBtn.focus();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+
+    // While reset is in flight, document-level Escape must be ignored.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+    await card.updateComplete;
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-confirm-submit")?.click();
+    await card.updateComplete;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+
+    resolveReset();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    });
+    outsideBtn.remove();
   });
 });

@@ -217,6 +217,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
 
     _async_remove_unsupported_entities(hass, entry, rooms)
     _async_sync_devices(hass, entry, rooms)
+    async_register_services(hass)
     await async_setup_frontend(hass)
     cumulative_diagnostics = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
 

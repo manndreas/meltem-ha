@@ -1223,6 +1223,7 @@ export class MeltemUnitSettingsCard extends LitElement {
             ? "off_mode_hint"
             : null
         : null;
+    const hasStatusAlert = !data.available || (hasCurves && !data.control_settings_available);
     const hasHeaderMeta = Boolean(
       modeChipKey || (showUnitBadge && data.name) || (showProfileBadge && data.profile_label),
     );
@@ -1265,29 +1266,27 @@ export class MeltemUnitSettingsCard extends LitElement {
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, this._common("retry"), this._ctrl.retry)}
-          ${
-            !data.available
-              ? html`
-                  <div class="mv-alert-stack" role="status" aria-live="polite">
-                    ${renderAlertRow({
-                      severity: "error",
-                      icon: "mdi:lan-disconnect",
-                      title: this._t("unit_offline"),
-                    })}
-                  </div>
-                `
-              : hasCurves && !data.control_settings_available
-                ? html`
-                    <div class="mv-alert-stack" role="status" aria-live="polite">
-                      ${renderAlertRow({
-                        severity: "warning",
-                        icon: "mdi:clock-alert-outline",
-                        title: this._t("control_unavailable"),
-                      })}
-                    </div>
-                  `
-                : nothing
-          }
+          <div
+            class="mv-alert-stack ${hasStatusAlert ? "" : "is-empty"}"
+            role="status"
+            aria-live="polite"
+          >
+            ${
+              !data.available
+                ? renderAlertRow({
+                    severity: "error",
+                    icon: "mdi:lan-disconnect",
+                    title: this._t("unit_offline"),
+                  })
+                : hasCurves && !data.control_settings_available
+                  ? renderAlertRow({
+                      severity: "warning",
+                      icon: "mdi:clock-alert-outline",
+                      title: this._t("control_unavailable"),
+                    })
+                  : nothing
+            }
+          </div>
           ${
             modeHintKey
               ? renderAlertRow({

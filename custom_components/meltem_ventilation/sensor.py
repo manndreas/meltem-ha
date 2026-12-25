@@ -4,9 +4,6 @@ This platform exposes read-only measurements. Which sensors a unit gets follows
 from the profile selected for it during setup.
 """
 
-# Home Assistant types entity state as cached_property; like Home Assistant Core,
-# these entities override it with plain properties computed from coordinator data.
-# pyright: reportIncompatibleVariableOverride=false
 from __future__ import annotations
 
 import asyncio

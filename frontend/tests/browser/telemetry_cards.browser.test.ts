@@ -46,7 +46,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         expectNarrow: true,
         payload: sampleHrvRoom,
       },
-      // HRV-1 dead-zone boundary pair: 440px host (~408px content box <= 420px) vs 460px host (~428px > 420px)
+      // Container breakpoint boundary pair: 440px host (~408px content box <= 420px) vs 460px host (~428px > 420px)
       {
         width: 460,
         hostWidth: 440,
@@ -63,7 +63,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         expectNarrow: false,
         payload: sampleHrvRoom,
       },
-      // HRV-4 RTL mirroring (wide + narrow)
+      // RTL mirroring (wide + narrow)
       {
         width: 760,
         hostWidth: 744,
@@ -80,7 +80,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         expectNarrow: true,
         payload: sampleHrvRoom,
       },
-      // HRV-9 narrow 2-col & wide 4-KPI layout with German "Nicht möglich" + "+10,5 g/m³"
+      // Narrow 2-col & wide 4-KPI layout with German "Nicht möglich" + "+10,5 g/m³"
       {
         width: 400,
         hostWidth: 384,
@@ -407,7 +407,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
     assertNoOverflow(houseOff.haCard, "chart house-offline@360");
     houseOff.cleanup();
 
-    // AP 6 multi-room house compare (7 tabs, odd-tab 360px full-span last tab, humidity g/m³ & thermal tabs)
+    // Multi-room house compare (7 tabs, odd-tab 360px full-span last tab, humidity g/m³ & thermal tabs)
     const multiRoomMeta = makeBrowserMultiRoomMeta();
     const t0 = TEST_NOW_MS - 4 * 3_600_000;
     const t1 = TEST_NOW_MS - 2 * 3_600_000;
@@ -458,7 +458,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       assertNoOverflow(haCard, `multi-room-chart@${width}`);
       expect(card.shadowRoot?.querySelector(".mc-tabs")?.getAttribute("data-count")).toBe("7");
 
-      // M16: Odd chart tabs (7) at 360px span full grid width on the last tab (no orphan hole)
+      // Odd chart tabs (7) at 360px span full grid width on the last tab (no orphan hole)
       if (width === 360 && !dark && !rtl) {
         const tabs = Array.from(card.shadowRoot!.querySelectorAll<HTMLElement>(".mc-tab"));
         expect(tabs[6].getBoundingClientRect().width).toBeGreaterThan(
@@ -529,7 +529,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       cleanup();
     }
 
-    // M11: Breakpoint boundary sweep across 8-col and 7-col matrices (incl. 600px/680px @container edges)
+    // Breakpoint boundary sweep across 8-col and 7-col matrices (incl. 600px/680px @container edges)
     const unit8 = makeClimateMatrixUnit({
       key: "slave_2",
       name: "Wohnzimmer",

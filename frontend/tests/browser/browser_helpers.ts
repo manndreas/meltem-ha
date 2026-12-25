@@ -294,7 +294,7 @@ export function assertTooltipClearance(
       ).toBe(false);
     }
     for (const ctrl of controls) {
-      // HRV-3 intentionally overlays `.mv-hrv-kpi-tip` in the padded corner of its sibling `button.mv-kpi-tile.has-tip`.
+      // The HRV card intentionally overlays `.mv-hrv-kpi-tip` in the padded corner of its sibling `button.mv-kpi-tile.has-tip`.
       if (
         tipHalos[i].tip.classList.contains("mv-hrv-kpi-tip") &&
         ctrl.classList.contains("has-tip") &&

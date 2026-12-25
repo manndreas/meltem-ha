@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
-from ..coercion import opt_finite_round, opt_int, opt_int_or_none
+from ..coercion import opt_finite_round, opt_int, opt_int_or_none, opt_str
 from ..const import (
     CO2_PROFILES,
     DOMAIN,
@@ -42,7 +42,7 @@ from ..environment import (
     room_heat_recovery_efficiency_status,
     room_heat_recovery_power,
 )
-from ..i18n import t
+from ..i18n import format_percent, t
 from ..identifiers import gateway_entity_unique_id
 from ..models import (
     EMPTY_ROOM_STATE,
@@ -69,6 +69,7 @@ __all__ = [
     "opt_finite_round",
     "opt_int",
     "opt_int_or_none",
+    "opt_str",
 ]
 
 _WRITE_STATUS_PRIORITY: dict[WriteStatusKind, int] = {
@@ -151,12 +152,6 @@ class RoomClimateSnapshot:
     heat_recovery_status: str | None
 
 
-def round_opt(value: float | None, ndigits: int = 1) -> float | None:
-    """Round an optional float value when present."""
-
-    return round(value, ndigits) if value is not None else None
-
-
 def float_opt(value: int | float | None) -> float | None:
     """Convert an optional numeric value to float when present."""
 
@@ -167,15 +162,6 @@ def avg_outdoor_temp(outdoor_temps: Sequence[float]) -> float | None:
     """Return the mean outdoor temperature rounded to 0.1 °C, or ``None`` when empty."""
 
     return round(sum(outdoor_temps) / len(outdoor_temps), 1) if outdoor_temps else None
-
-
-def opt_str(value: Any) -> str | None:
-    """Normalize an optional string WebSocket parameter."""
-
-    if not isinstance(value, str):
-        return None
-    stripped = value.strip()
-    return stripped or None
 
 
 def room_view_path(
@@ -202,13 +188,69 @@ def room_view_path(
     return base
 
 
-def resolve_loaded_coordinator(hass: HomeAssistant) -> MeltemDataUpdateCoordinator | None:
-    """Return the loaded Meltem coordinator, if any."""
+def _loaded_coordinators(hass: HomeAssistant) -> list[MeltemDataUpdateCoordinator]:
+    return [
+        coordinator
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if (coordinator := loaded_coordinator(entry)) is not None
+    ]
 
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if (coordinator := loaded_coordinator(entry)) is not None:
-            return coordinator
+
+def _coordinator_for_unit(
+    hass: HomeAssistant,
+    loaded: Sequence[MeltemDataUpdateCoordinator],
+    by_entry_id: Mapping[str, MeltemDataUpdateCoordinator],
+    unit: str,
+) -> MeltemDataUpdateCoordinator | None:
+    for coord in loaded:
+        if coord.room_config(unit) is not None:
+            return coord
+    if (
+        (dev := dr.async_get(hass).async_get(unit)) is not None
+        and dev.config_entry_id is not None
+        and (dev_coord := by_entry_id.get(dev.config_entry_id)) is not None
+        and any(
+            dom == DOMAIN and dev_coord.room_config(key) is not None for dom, key in dev.identifiers
+        )
+    ):
+        return dev_coord
+    for coord in loaded:
+        if resolve_room(hass, coord, unit=unit) is not None:
+            return coord
     return None
+
+
+def resolve_loaded_coordinator(
+    hass: HomeAssistant,
+    *,
+    entity_id: str | None = None,
+    unit: str | None = None,
+    entry_id: str | None = None,
+) -> MeltemDataUpdateCoordinator | None:
+    """Return the matching loaded Meltem coordinator, falling back to the first loaded entry."""
+
+    loaded = _loaded_coordinators(hass)
+    if not loaded:
+        return None
+
+    by_entry_id = {coord.entry_id: coord for coord in loaded}
+    if (cleaned_entry := opt_str(entry_id)) is not None:
+        return by_entry_id.get(cleaned_entry)
+
+    if (cleaned_entity := opt_str(entity_id)) is not None:
+        ent = er.async_get(hass).async_get(cleaned_entity)
+        if (
+            ent is not None
+            and ent.config_entry_id is not None
+            and (matched := by_entry_id.get(ent.config_entry_id)) is not None
+        ):
+            return matched
+
+    if (cleaned_unit := opt_str(unit)) is not None:
+        if (matched := _coordinator_for_unit(hass, loaded, by_entry_id, cleaned_unit)) is not None:
+            return matched
+
+    return loaded[0]
 
 
 def _entry_candidate_rooms(
@@ -320,7 +362,7 @@ def resolve_room(
     """Resolve a target room by explicit key/name, device ID, entity ID, or single-unit default."""
 
     if entity_id:
-        ent = er.async_get(hass).async_get(entity_id)
+        ent = er.async_get(hass).async_get(entity_id.strip())
         if ent is not None and ent.device_id is not None:
             dev = dr.async_get(hass).async_get(ent.device_id)
             if dev is not None:
@@ -415,7 +457,7 @@ def room_climate_snapshot(
     hrv_status: str | None = None
     if resolved_caps.hrv:
         if temp_ok and flow_ok:
-            hrv_eff = round_opt(room_heat_recovery_efficiency(state))
+            hrv_eff = opt_finite_round(room_heat_recovery_efficiency(state))
             hrv_status = room_heat_recovery_efficiency_status(state)
         elif available:
             hrv_status = "missing_readings"
@@ -425,17 +467,23 @@ def room_climate_snapshot(
         flow_ok=flow_ok,
         temp_ok=temp_ok,
         aq_ok=aq_ok,
-        extract_air_temperature=round_opt(state.extract_air_temperature) if hum_temp_ok else None,
-        supply_air_temperature=round_opt(state.supply_air_temperature) if hum_temp_ok else None,
-        outdoor_air_temperature=round_opt(state.outdoor_air_temperature) if hum_temp_ok else None,
-        exhaust_temperature=round_opt(state.exhaust_temperature) if temp_ok else None,
+        extract_air_temperature=(
+            opt_finite_round(state.extract_air_temperature) if hum_temp_ok else None
+        ),
+        supply_air_temperature=(
+            opt_finite_round(state.supply_air_temperature) if hum_temp_ok else None
+        ),
+        outdoor_air_temperature=(
+            opt_finite_round(state.outdoor_air_temperature) if hum_temp_ok else None
+        ),
+        exhaust_temperature=opt_finite_round(state.exhaust_temperature) if temp_ok else None,
         humidity_extract_air=state.humidity_extract_air if hum_aq_ok else None,
         humidity_supply_air=state.humidity_supply_air if hum_aq_ok else None,
         absolute_humidity_extract_air=(
-            round_opt(state.absolute_humidity_extract_air) if hum_both_ok else None
+            opt_finite_round(state.absolute_humidity_extract_air) if hum_both_ok else None
         ),
         absolute_humidity_supply_air=(
-            round_opt(state.absolute_humidity_supply_air) if hum_both_ok else None
+            opt_finite_round(state.absolute_humidity_supply_air) if hum_both_ok else None
         ),
         dehumidification_possible=(
             dehumidification_possible(
@@ -475,7 +523,7 @@ def optional_room_thermal_power(
     if (from_state := state_float(hass, entity_id, power_unit=True)) is not None:
         return round(from_state, 1)
     power_fn = room_heat_loss_power if is_loss else room_heat_recovery_power
-    return round_opt(power_fn(state))
+    return opt_finite_round(power_fn(state))
 
 
 def optional_house_thermal_power(
@@ -668,7 +716,7 @@ def _format_write_value(value: Any, lang: str, *, unit: str = "") -> str:
         return t(lang, "write_status.value_on" if value else "write_status.value_off")
     if isinstance(value, int):
         if unit == "%":
-            return f"{value}\u00a0%" if lang == "de" else f"{value}%"
+            return format_percent(lang, value)
         return f"{value}\u00a0{unit}" if unit else str(value)
     if isinstance(value, str):
         label_key = _WRITE_STRING_VALUE_KEYS.get(value)

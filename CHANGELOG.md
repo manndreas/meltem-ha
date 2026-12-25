@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
 
 ### Added
 
@@ -63,6 +68,10 @@
   Lovelace strategies, all nine custom cards, and YAML/JSON export, and
   overhauled [README.md](./README.md) with light/dark architecture diagrams and
   screenshots.
+- **Local Home Assistant deploy, rollback & official-release CLI:** Added
+  `tools/deploy_ha.py` (`.env.example`, `make deploy-check` / `make deploy` /
+  `make deploy-official`) to install, update, roll back, or restore official
+  GitHub Releases on a Home Assistant instance over SSH or a local config mount.
 
 ### Changed
 
@@ -118,17 +127,23 @@
   diagnostic reads; and switched write-confirmation status retention to a
   monotonic clock so wall-clock/NTP jumps cannot prematurely hide or over-retain
   badges.
+- **Dashboard hover styling, target switching & reconnect resilience:**
+  Prevented hover rules on icon buttons, segmented controls, chips, and KPI
+  tiles from overriding active/selected states; avoided fallback cooldowns
+  before Home Assistant's WebSocket connection attaches; cleared stale push
+  subscriptions immediately when switching unit targets; and kept initial
+  loading skeletons consistent during reconnects and refreshes.
 
-### Other Changes
+## [6.0.2] - 2026-12-18
 
-- Streamlined CI/CD, dependency locking (`uv.lock`), strict `mypy` type
-  checking, real-Chromium frontend verification, lossless WebP documentation
-  screenshot generation, and a local Home Assistant deploy/rollback/official-release
-  tool (`tools/deploy_ha.py`, `.env.example`, `make deploy`).
+### Changed
 
-## 6.0.2 - 2026-12-18
+- Harden the standalone hardware CLI tools and local mock gateway (`tools/`),
+  expand automated test coverage to 99.1%, bring user and developer
+  documentation in line with current behavior, and harden CI, CodeQL, and
+  release workflows.
 
-### Fixes (6.0.2)
+### Fixed
 
 - **Availability and polling reliability:** Prevent gateway-side RF diagnostic
   reads from falsely marking an unreachable unit as available or updating
@@ -166,16 +181,9 @@
   and automation icons), and align options and localized strings with each
   unit's **Change profile** action.
 
-### Other Changes (6.0.2)
+## [6.0.1] - 2026-12-14
 
-- Harden the standalone hardware CLI tools and local mock gateway (`tools/`),
-  expand automated test coverage to 99.1%, bring user and developer
-  documentation in line with current behavior, and harden CI, CodeQL, and
-  release workflows.
-
-## 6.0.1 - 2026-12-14
-
-### Fixes (6.0.1)
+### Fixed
 
 - Restore split air-quality register reads on `-F` and `-FC` units so they no
   longer request unfitted registers (`41007`/`41008`) that caused missing
@@ -192,18 +200,9 @@
   (`--mbap-bridge-exceptions`, `--mbap-response-timeout`), and the CodeQL
   workflow, and reset stray executable file permissions.
 
-## 6.0.0 - 2026-12-07
+## [6.0.0] - 2026-12-07
 
-### Breaking Changes (6.0.0)
-
-- **Breaking:** The optional external control input entities
-  (`external_input_level`, `external_input_on_delay`, `external_input_run_on`)
-  are now configurable `number` entities instead of read-only `sensor`
-  entities. Old `sensor` registry entries are removed automatically on startup;
-  update any dashboards or automations that referenced them to use the `number`
-  entities.
-
-### New Features (6.0.0)
+### Added
 
 - **Ventilation service actions:** Add `meltem_ventilation.set_airflow` to set
   supply and extract airflow directly in `m³/h` in a single command per unit,
@@ -232,7 +231,17 @@
   `socket://HOST[:PORT]` (RTU over TCP) and `tcp://HOST[:PORT]` (Modbus
   TCP/MBAP) endpoints in addition to local serial ports.
 
-### Fixes (6.0.0)
+### Changed
+
+- **Breaking:** The optional external control input entities
+  (`external_input_level`, `external_input_on_delay`, `external_input_run_on`)
+  are now configurable `number` entities instead of read-only `sensor`
+  entities. Old `sensor` registry entries are removed automatically on startup;
+  update any dashboards or automations that referenced them to use the `number`
+  entities.
+- Document user-reported operation on `M-WRG-S` and `M-WRG-S/Z-T-F` units.
+
+### Fixed
 
 - Avoid false unconfirmed command warnings and delayed threshold updates when
   a command runs during a unit's five-second read recovery pause, and resume
@@ -253,19 +262,15 @@
   bridged MBAP requests, and guard `tools/` against writes to the gateway,
   broadcast address, or unit bus-configuration registers.
 
-### Other Changes (6.0.0)
+## [5.1.0] - 2026-11-05
 
-- Document user-reported operation on `M-WRG-S` and `M-WRG-S/Z-T-F` units.
-
-## 5.1.0 - 2026-11-05
-
-### New Features (5.1.0)
+### Added
 
 - **Modbus TCP:** Connect through a Modbus TCP/MBAP endpoint as well as USB
   serial or a raw RTU-over-TCP bridge. The connection type and TCP port can be
   changed later without replacing the integration entry or unit devices.
 
-### Improvements (5.1.0)
+### Changed
 
 - Extend the local mock gateway with an optional MBAP-to-RTU bridge for
   software testing. With `--mbap-bridge-exceptions`, it answers like most real
@@ -274,7 +279,7 @@
 - The README shows which type plate belongs to which profile, for example
   `M-WRG-S/Z-T-F` → `M-WRG-S (-F)`.
 
-### Fixes (5.1.0)
+### Fixed
 
 - `-F` and `-FC` units read only the registers of their fitted sensors again,
   as before 5.0.0. An `M-WRG-S/Z-T-F` refused the combined read of 5.0.0,
@@ -285,20 +290,9 @@
   unit cannot be read. **Read health** and the diagnostics download show those
   values as a separate `air_quality` group.
 
-## 5.0.0 - 2026-11-04
+## [5.0.0] - 2026-11-04
 
-### Breaking Changes (5.0.0)
-
-- **Breaking:** Requires Home Assistant `2026.11.0` or newer.
-- **Breaking:** Each unit is now stored as its own entry under the gateway.
-  The update moves existing units automatically and keeps their devices,
-  entities, entity IDs, and settings. An earlier release cannot load the
-  updated configuration; restore a backup to go back.
-- **Breaking:** The profile editor in the options is replaced by
-  **Reconfigure** on each unit. **Scan for new units** still lets you change
-  the profiles of all units in one step.
-
-### New Features (5.0.0)
+### Added
 
 - **Network connection:** Connect the gateway through a raw RTU-over-TCP
   bridge, or switch between USB and TCP without replacing the integration
@@ -321,8 +315,16 @@
   available in Spanish, French, Italian, Polish, Portuguese, Turkish,
   Ukrainian, and Arabic.
 
-### Improvements (5.0.0)
+### Changed
 
+- **Breaking:** Requires Home Assistant `2026.11.0` or newer.
+- **Breaking:** Each unit is now stored as its own entry under the gateway.
+  The update moves existing units automatically and keeps their devices,
+  entities, entity IDs, and settings. An earlier release cannot load the
+  updated configuration; restore a backup to go back.
+- **Breaking:** The profile editor in the options is replaced by
+  **Reconfigure** on each unit. **Scan for new units** still lets you change
+  the profiles of all units in one step.
 - Known product information is shown during setup and in unit details to help
   identify devices. Setup lists the family and setup code, and warns before
   accepting a profile from a different family. The mapping for older units has
@@ -341,8 +343,12 @@
   details.
 - The optional **RF fault status** diagnostic is now called **Device fault**,
   matching the Meltem app. Existing entity IDs and settings are kept.
+- List the integration in the fans and ventilation category in the Home
+  Assistant community catalog.
+- The diagnostics download format has changed and now includes more unit and
+  operating-mode details.
 
-### Fixes (5.0.0)
+### Fixed
 
 - Humidity, CO2, and VOC sensors now show an unknown value when a reading is
   missing instead of retaining an outdated value. A repair notice can point
@@ -360,16 +366,9 @@
   messages and unit details. Diagnostic counters and saved setup codes are
   preserved more reliably.
 
-### Other Changes (5.0.0)
+## [4.6.1] - 2026-10-22
 
-- List the integration in the fans and ventilation category in the Home
-  Assistant community catalog.
-- The diagnostics download format has changed and now includes more unit and
-  operating-mode details.
-
-## 4.6.1 - 2026-10-22
-
-### New Features (4.6.1)
+### Added
 
 - Add optional gateway sensors counting requests, communication failures,
   reconnections, and read and command problems. They are disabled by default and
@@ -378,47 +377,30 @@
   Counts survive restarts, start fresh for a new integration entry, and are
   deleted when that entry is removed.
 
-### Fixes (4.6.1)
+### Fixed
 
 - Keep successful unit updates when optional gateway diagnostics return an
   invalid value, and improve recovery from invalid communication responses.
 
-## 4.6.0 - 2026-10-21
+## [4.6.0] - 2026-10-21
 
-### Improvements (4.6.0)
+### Changed
 
 - Show each unit's app setup code during setup and rescans, making it easier to
   match the listed units to their physical labels.
 - Improve how Home Assistant identifies units without losing existing details.
 
-## 4.5.1 - 2026-10-21
+## [4.5.1] - 2026-10-21
 
-### Improvements (4.5.1)
+### Changed
 
 - Display gateway uptime in days with one decimal place instead of raw seconds.
 - Show RF load with two decimal places, and mean response time and successful
   Modbus requests with no decimal places.
 
-## 4.5.0 - 2026-10-21
+## [4.5.0] - 2026-10-21
 
-### Requirements (4.5.0)
-
-- Requires Home Assistant `2026.10.2` and HACS `2.0.5` or newer.
-
-### Breaking Changes (4.5.0)
-
-- Remove the gateway available/unavailable unit counts, device-error
-  and due-filter counts, consecutive timeout count, stale read-group count, and
-  link-reconnection count, as well as each unit's **Last command status**.
-  Replace the last-response-age entity with **Last Modbus response**. Update
-  automations and dashboards that use the removed entities; their registry
-  entries are cleaned up automatically.
-- Rename gateway **Reachable** to **Modbus connection** and detect a connection
-  outage after 30 seconds instead of 120 seconds.
-- Rename the optional success-rate sensor to **Successful Modbus requests
-  (5 min)**.
-
-### New Features (4.5.0)
+### Added
 
 - Add **Connected device count**, enabled by default. It counts devices
   registered with the gateway, not necessarily devices that are currently
@@ -437,16 +419,28 @@
 - Add an optional **App setup code** sensor for manual app pairing and an
   optional gateway **UTC clock** sensor.
 
-### Improvements (4.5.0)
+### Changed
 
+- **Requirements:** Requires Home Assistant `2026.10.2` and HACS `2.0.5` or
+  newer.
+- **Breaking:** Remove the gateway available/unavailable unit counts,
+  device-error and due-filter counts, consecutive timeout count, stale
+  read-group count, and link-reconnection count, as well as each unit's
+  **Last command status**. Replace the last-response-age entity with
+  **Last Modbus response**. Update automations and dashboards that use the
+  removed entities; their registry entries are cleaned up automatically.
+- **Breaking:** Rename gateway **Reachable** to **Modbus connection** and detect
+  a connection outage after 30 seconds instead of 120 seconds.
+- **Breaking:** Rename the optional success-rate sensor to **Successful Modbus
+  requests (5 min)**.
 - Failed or unconfirmed commands still appear in Read health diagnostics.
 - Prevent overlapping gateway requests when reading its identity at startup.
 - Add the gateway MAC address to its Home Assistant device information and
   update diagnostic labels, icons, and documentation.
 
-## 4.4.0 - 2026-10-21
+## [4.4.0] - 2026-10-21
 
-### New Features (4.4.0)
+### Added
 
 - Add gateway diagnostics for connection problems, unit availability, device
   errors, and filters due for replacement.
@@ -456,28 +450,33 @@
   uptime sensors. Uptime behavior after a restart still needs hardware testing.
 - Add per-unit diagnostics for availability, the last successful update,
   command status, and the difference between supply and extract airflow.
-
-### Documentation and Translations (4.4.0)
-
 - Add English and German labels and documentation for the new diagnostics.
 
 Some of these diagnostics were removed or renamed in 4.5.0; see its migration
 notes above.
 
-## 4.3.1 - 2026-10-17
+## [4.3.1] - 2026-10-17
 
-### Documentation (4.3.1)
+### Added
+
+- Add automation examples for scheduled quick modes and Read health alerts.
+
+### Changed
 
 - Simplify the README and move detailed control, polling, and availability
   guidance into focused user documentation.
 
-### New Features (4.3.1)
+## [4.3.0] - 2026-10-16
 
-- Add automation examples for scheduled quick modes and Read health alerts.
+### Changed
 
-## 4.3.0 - 2026-10-16
+- Improve airflow, quick-mode, and intensive-ventilation feedback after a
+  command, including when a confirmation is delayed.
+- Reduce unnecessary requests for sensors a unit does not have and improve
+  recovery from connection and setup failures.
+- Show clearer, translated messages for gateway connection and command errors.
 
-### Fixes (4.3.0)
+### Fixed
 
 - Keep other temperature and air-quality readings up to date when a humidity,
   CO2, or VOC sensor reports an invalid value; the affected sensor keeps its
@@ -493,17 +492,9 @@ notes above.
 - Back off gateway polling after timeouts or lost connections, but not when a
   unit responds with an error.
 
-### Improvements (4.3.0)
+## [4.2.0] - 2026-10-16
 
-- Improve airflow, quick-mode, and intensive-ventilation feedback after a
-  command, including when a confirmation is delayed.
-- Reduce unnecessary requests for sensors a unit does not have and improve
-  recovery from connection and setup failures.
-- Show clearer, translated messages for gateway connection and command errors.
-
-## 4.2.0 - 2026-10-16
-
-### Fixes (4.2.0)
+### Fixed
 
 - Improve confirmation of balanced airflow changes. Changes made during
   intensive ventilation can be confirmed after it ends, within ten minutes of
@@ -511,29 +502,26 @@ notes above.
 - Report unit outages and recoveries more consistently and reduce repeated
   messages in the logs.
 
-## 4.1.1 - 2026-10-14
+## [4.1.1] - 2026-10-14
 
-### Improvements (4.1.1)
+### Changed
 
 - Preserve the configured maximum request rate when moving it into integration
   options.
 - Log when a unit becomes unavailable or recovers, with fewer repetitive
   connection messages.
-
-### Fixes (4.1.1)
-
-- Report invalid humidity or CO2 control ranges as input validation errors.
-
-### Documentation and Translations (4.1.1)
-
 - Add English and German descriptions to setup and options fields, and clarify
   how the shared request-rate limit works.
 - Expand the documentation for controls, updates, automations, filter changes,
   and removing the integration.
 
-## 4.1.0 - 2026-10-09
+### Fixed
 
-### Improvements (4.1.0)
+- Report invalid humidity or CO2 control ranges as input validation errors.
+
+## [4.1.0] - 2026-10-09
+
+### Changed
 
 - Improve operating-mode and airflow feedback, including on units that do not
   report their settings until after a change. The change still needs testing
@@ -545,13 +533,13 @@ notes above.
   override ends, instead of incorrectly reporting a mismatch.
 - Retry readings that fail at startup sooner.
 
-### Fixes (4.1.0)
+### Fixed
 
 - Clear previous read-health errors when operating-mode status reads succeed.
 
-## 4.0.1 - 2026-10-08
+## [4.0.1] - 2026-10-08
 
-### Improvements (4.0.1)
+### Changed
 
 - Apply the configured request-rate limit across all units and read retries.
   Changes to the limit take effect immediately.
@@ -559,18 +547,14 @@ notes above.
   waiting for every reading. Values not yet read remain unknown.
 - Improve read-health reporting during startup and after recovery.
 
-### Fixes (4.0.1)
+### Fixed
 
 - Clear an outdated intensive-ventilation read error when the shorter
   operating-mode read succeeds but intensive status is unavailable.
 
-## 4.0.0 - 2026-10-03
+## [4.0.0] - 2026-10-03
 
-### Requirements (4.0.0)
-
-- Requires Home Assistant `2026.10` or newer.
-
-### New Features (4.0.0)
+### Added
 
 - Add filter-change triggers and conditions for device automations.
 - Link unit devices to the gateway in Home Assistant and remove devices that are
@@ -584,8 +568,9 @@ notes above.
   actions are now available.
 - Include link reconnection counts in the diagnostics download.
 
-### Improvements (4.0.0)
+### Changed
 
+- **Requirements:** Requires Home Assistant `2026.10` or newer.
 - Improve recovery when the gateway or a unit stops responding. A silent unit
   is less likely to interrupt other units, and an unavailable gateway is retried
   at a reduced rate.
@@ -603,7 +588,7 @@ notes above.
   outdated readings in System Health. Hide the serial port path from errors in
   diagnostic downloads.
 
-### Fixes (4.0.0)
+### Fixed
 
 - Keep sensor-controlled operation when turning on an already running fan
   without specifying a speed, and restore the last speed when restarting it.
@@ -620,29 +605,29 @@ notes above.
 - Fix request-rate limits below one second, reloads after writes, and quick-mode
   feedback after a restart during intensive ventilation.
 
-## 3.1.0 - 2026-09-30
+## [3.1.0] - 2026-09-30
 
-### New Features (3.1.0)
+### Added
 
 - Add optional diagnostic sensors for the gateway port and unit addresses.
 
-### Fixes (3.1.0)
+### Fixed
 
 - Prevent an error after repeated failures to read optional device information.
 
-## 3.0.2 - 2026-08-18
+## [3.0.2] - 2026-08-18
 
-### Improvements (3.0.2)
+### Changed
 
 - Update the airflow and operating-hours icons.
 
-## 3.0.1 - 2026-08-18
+## [3.0.1] - 2026-08-18
 
-### Compatibility (3.0.1)
+### Changed
 
 - Allow an earlier version of the Modbus library to be installed.
 
-## 3.0.0 - 2026-08-07
+## [3.0.0] - 2026-08-07
 
 ### Migration
 
@@ -668,46 +653,28 @@ nothing when no sensor mode is running.
 All removed entities are deleted from the entity registry automatically on the
 first start after the update.
 
-### New Features (3.0.0)
+### Added
 
 - Select **Individual** in quick mode to leave a running quick mode.
 
-### Breaking Changes (3.0.0)
+### Changed
 
-- Requires Home Assistant `2025.1` and `pymodbus` `3.14` or newer.
-- Control airflow with separate **Supply air** and **Extract air** fans. Equal
-  settings run the unit balanced; different settings run it unbalanced. Set
-  both to zero to switch the unit off. Turning it back on starts both directions,
-  as does the first fan adjustment after a sensor-driven mode.
-- **Quick mode** no longer offers `Extract` and `Supply`; set one fan to zero
-  instead. When such a mode is selected in the Meltem app, quick mode shows
-  `Individual` and the fans show the airflow.
-- **Sensor control** offers sensor-driven modes and `Off`; units without a
-  humidity or CO2 sensor no longer have this entity. Its `Off` option ends
-  sensor control without switching the unit off.
-- Intensive ventilation is now a switch, so it can also be stopped. The old
-  button and status sensor are removed automatically.
-- Units without humidity or CO2 sensors no longer offer outdoor, extract, or
-  supply air temperature sensors; they retain the exhaust air temperature.
-
-### Fixes (3.0.0)
-
-- Fix reloads leaving the serial port locked, improve recovery from connection
-  losses, and keep the options dialog usable after a failed setup.
-- Keep unit entities unavailable until their first successful reading, rather
-  than accepting commands with unknown values.
-- Fix fan and quick-mode feedback, including readings above 100%, unknown fans
-  appearing off, and incorrect targets in unbalanced mode.
-- Fix switching one fan off during sensor control, starting intensive
-  ventilation, and immediately clearing a quick mode.
-- Make humidity and CO2 threshold controls available with the correct ranges
-  and steps, including the full 40-80% humidity starting-point range. Successful
-  changes remain visible even if immediate confirmation fails.
-- Repair missing unit information and remove unsupported entities when a unit's
-  profile changes.
-
-### Improvements (3.0.0)
-
+- **Breaking:** Requires Home Assistant `2025.1` and `pymodbus` `3.14` or newer.
+- **Breaking:** Control airflow with separate **Supply air** and **Extract air**
+  fans. Equal settings run the unit balanced; different settings run it
+  unbalanced. Set both to zero to switch the unit off. Turning it back on starts
+  both directions, as does the first fan adjustment after a sensor-driven mode.
+- **Breaking:** **Quick mode** no longer offers `Extract` and `Supply`; set one
+  fan to zero instead. When such a mode is selected in the Meltem app, quick
+  mode shows `Individual` and the fans show the airflow.
+- **Breaking:** **Sensor control** offers sensor-driven modes and `Off`; units
+  without a humidity or CO2 sensor no longer have this entity. Its `Off` option
+  ends sensor control without switching the unit off.
+- **Breaking:** Intensive ventilation is now a switch, so it can also be
+  stopped. The old button and status sensor are removed automatically.
+- **Breaking:** Units without humidity or CO2 sensors no longer offer outdoor,
+  extract, or supply air temperature sensors; they retain the exhaust air
+  temperature.
 - Identify units in setup and options by address, hardware details, and their
   Home Assistant device name. Rename units on their device pages.
 - Allow devices no longer found during a rescan to be removed from their device
@@ -725,20 +692,32 @@ first start after the update.
 - Avoid adding the same gateway twice through automatic and manual discovery.
 - Include English translations for the integration's entities and setup.
 
-## 2.0.0 - 2026-04-01
+### Fixed
 
-### New Features (2.0.0)
+- Fix reloads leaving the serial port locked, improve recovery from connection
+  losses, and keep the options dialog usable after a failed setup.
+- Keep unit entities unavailable until their first successful reading, rather
+  than accepting commands with unknown values.
+- Fix fan and quick-mode feedback, including readings above 100%, unknown fans
+  appearing off, and incorrect targets in unbalanced mode.
+- Fix switching one fan off during sensor control, starting intensive
+  ventilation, and immediately clearing a quick mode.
+- Make humidity and CO2 threshold controls available with the correct ranges
+  and steps, including the full 40-80% humidity starting-point range. Successful
+  changes remain visible even if immediate confirmation fails.
+- Repair missing unit information and remove unsupported entities when a unit's
+  profile changes.
+
+## [2.0.0] - 2026-04-01
+
+### Added
 
 - Add quick modes for low, medium, high, supply-only, and extract-only
   ventilation.
 - Add a button to start intensive ventilation and a sensor showing whether it
   is active.
 
-### Breaking Changes (2.0.0)
-
-- Remove two diagnostic status sensors whose meaning was not yet clear.
-
-### Improvements (2.0.0)
+### Changed
 
 - Improve quick-mode feedback after changes. Simplify airflow controls, remove
   redundant sensors, and improve labels and icons. The shared airflow slider
@@ -752,19 +731,24 @@ first start after the update.
 - Rename the integration to **Meltem Modbus**.
 - Hide the serial port path in Home Assistant's System Health information.
 
+### Removed
+
+- **Breaking:** Remove two diagnostic status sensors whose meaning was not yet
+  clear.
+
 Airflow and intensive-ventilation controls changed again in 3.0.0; see its
 migration notes above.
 
-## 1.1.0 - 2026-04-01
+## [1.1.0] - 2026-04-01
 
-### Improvements (1.1.0)
+### Changed
 
 - Reduce gateway traffic by combining sensor readings and avoid unnecessary
   Home Assistant updates when values have not changed.
 
-## 1.0.0 - 2026-03-16 (Initial version)
+## [1.0.0] - 2026-03-16
 
-### Features (1.0.0)
+### Added
 
 - Initial release of the Meltem Home Assistant integration, with USB and
   gateway-backed discovery for Meltem `M-WRG-GW`.
@@ -773,3 +757,29 @@ migration notes above.
   control on supported units.
 - Config and options flows, diagnostics, and System Health.
 - Polling and write behavior tuned against real gateway hardware.
+
+[Unreleased]: https://github.com/manndreas/meltem-ha/compare/v6.0.2...HEAD
+[6.0.2]: https://github.com/manndreas/meltem-ha/compare/v6.0.1...v6.0.2
+[6.0.1]: https://github.com/manndreas/meltem-ha/compare/v6.0.0...v6.0.1
+[6.0.0]: https://github.com/manndreas/meltem-ha/compare/v5.1.0...v6.0.0
+[5.1.0]: https://github.com/manndreas/meltem-ha/compare/v5.0.0...v5.1.0
+[5.0.0]: https://github.com/manndreas/meltem-ha/compare/v4.6.1...v5.0.0
+[4.6.1]: https://github.com/manndreas/meltem-ha/compare/v4.6.0...v4.6.1
+[4.6.0]: https://github.com/manndreas/meltem-ha/compare/v4.5.1...v4.6.0
+[4.5.1]: https://github.com/manndreas/meltem-ha/compare/v4.5.0...v4.5.1
+[4.5.0]: https://github.com/manndreas/meltem-ha/compare/v4.4.0...v4.5.0
+[4.4.0]: https://github.com/manndreas/meltem-ha/compare/v4.3.1...v4.4.0
+[4.3.1]: https://github.com/manndreas/meltem-ha/compare/v4.3.0...v4.3.1
+[4.3.0]: https://github.com/manndreas/meltem-ha/compare/v4.2.0...v4.3.0
+[4.2.0]: https://github.com/manndreas/meltem-ha/compare/v4.1.1...v4.2.0
+[4.1.1]: https://github.com/manndreas/meltem-ha/compare/v4.1.0...v4.1.1
+[4.1.0]: https://github.com/manndreas/meltem-ha/compare/v4.0.1...v4.1.0
+[4.0.1]: https://github.com/manndreas/meltem-ha/compare/v4.0.0...v4.0.1
+[4.0.0]: https://github.com/manndreas/meltem-ha/compare/v3.1.0...v4.0.0
+[3.1.0]: https://github.com/manndreas/meltem-ha/compare/v3.0.2...v3.1.0
+[3.0.2]: https://github.com/manndreas/meltem-ha/compare/v3.0.1...v3.0.2
+[3.0.1]: https://github.com/manndreas/meltem-ha/compare/v3.0.0...v3.0.1
+[3.0.0]: https://github.com/manndreas/meltem-ha/compare/v2.0.0...v3.0.0
+[2.0.0]: https://github.com/manndreas/meltem-ha/compare/v1.1.0...v2.0.0
+[1.1.0]: https://github.com/manndreas/meltem-ha/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/manndreas/meltem-ha/releases/tag/v1.0.0

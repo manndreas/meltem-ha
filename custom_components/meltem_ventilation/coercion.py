@@ -53,6 +53,15 @@ def coerce_non_negative_float(value: object) -> float | None:
     return numeric if math.isfinite(numeric) and numeric >= 0.0 else None
 
 
+def opt_str(value: object) -> str | None:
+    """Return a stripped non-empty ``str`` for string inputs, else ``None``."""
+
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
 def opt_finite_round(value: object, ndigits: int = 1) -> float | None:
     """Return ``round(float(value), ndigits)`` for finite non-bool numbers, else ``None``."""
 

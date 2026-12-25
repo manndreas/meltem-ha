@@ -153,7 +153,7 @@ describe("Meltem control cards in real Chromium", () => {
         }
       }
 
-      // RM-14: Slider preview in sensor-controlled mode causes 0px vertical CLS.
+      // Slider preview in sensor-controlled mode causes 0px vertical CLS.
       if (sc.width === 360 && !sc.dark && !sc.rtl && sc.payload.available && !sc.kpiMode) {
         const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement | null;
         const toolbar = card.shadowRoot?.querySelector<HTMLElement>(".mv-room-toolbar");
@@ -196,7 +196,7 @@ describe("Meltem control cards in real Chromium", () => {
           tipBtn.click();
           await card.updateComplete;
         }
-        // RM-13: Clickable metric items meet >= 28px touch target height and align flush-left with slider.
+        // Clickable metric items meet >= 28px touch target height and align flush-left with slider.
         const firstMetricIcon = card.shadowRoot?.querySelector<HTMLElement>(
           ".mv-metrics-grid .mv-metric-item ha-icon",
         );
@@ -217,7 +217,7 @@ describe("Meltem control cards in real Chromium", () => {
       cleanup();
     }
 
-    // M16: Wrapped .mv-hero-actions stays right-aligned at 360px split layout.
+    // Wrapped .mv-hero-actions stays right-aligned at 360px split layout.
     const mobSplit = await mountCard<MeltemRoomCard>({
       tag: "mv-browser-room-card",
       width: 360,
@@ -497,11 +497,11 @@ describe("Meltem control cards in real Chromium", () => {
         expect(actionsRect.top).toBeGreaterThanOrEqual(kpisRect.bottom - 1);
       }
 
-      // HS-8: Cross-vent link meets >= 24px WCAG 2.5.8 touch target floor
+      // Cross-vent link meets >= 24px WCAG 2.5.8 touch target floor
       const cvLink = card.shadowRoot!.querySelector<HTMLElement>(".mv-house-cv-link")!;
       expect(cvLink.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
 
-      // HS-11: Balance track center tick & active fill stay bounded in LTR and RTL
+      // Balance track center tick & active fill stay bounded in LTR and RTL
       const track = card.shadowRoot?.querySelector<HTMLElement>(".mv-balance-track");
       const center = card.shadowRoot?.querySelector<HTMLElement>(".mv-balance-center");
       const fill = card.shadowRoot?.querySelector<HTMLElement>(".mv-balance-fill");
@@ -747,7 +747,7 @@ describe("Meltem control cards in real Chromium", () => {
         expect(getComputedStyle(trackShell!).outlineStyle).not.toBe("none");
       }
 
-      // M16: Preview arrow stays coupled on the same line as first extract pill at 360px
+      // Preview arrow stays coupled on the same line as first extract pill at 360px
       if (width === 360 && !dark && !rtl) {
         const arrowRect = card
           .shadowRoot!.querySelector<HTMLElement>(".mv-cv-preview-arrow")!
@@ -758,7 +758,7 @@ describe("Meltem control cards in real Chromium", () => {
         expect(Math.abs(arrowRect.top - firstExtractRect.top)).toBeLessThan(16);
       }
 
-      // M16: Desktop 2-col footer stacks cleanly with start-edge alignment
+      // Desktop 2-col footer stacks cleanly with start-edge alignment
       if (width === 1280) {
         const startRect = card
           .shadowRoot!.querySelector<HTMLElement>(".mv-cv-start-btn")!
@@ -781,7 +781,7 @@ describe("Meltem control cards in real Chromium", () => {
 
     // Suggestions & saved favorites bar geometry + RTL + touch hitboxes
     const summerAqPayload = makeBrowserCrossVentPayload({
-      entry_id: "browser_ap7",
+      entry_id: "browser_cross_vent_favorites",
       outdoor_air_temperature: 17.4,
       active_cross_ventilation: {
         active: false,

@@ -124,7 +124,7 @@ export function resolveGridOptions(meta: CardMeta, config?: object): Record<stri
   return { ...opts };
 }
 
-export const CARD_METAS: readonly CardMeta[] = [
+export const CARD_METAS = [
   {
     tagName: "meltem-room-card",
     card: _cardReg(
@@ -459,7 +459,9 @@ export const CARD_METAS: readonly CardMeta[] = [
     cardSize: 5,
     gridOptions: _DEFAULT_GRID_OPTIONS,
   },
-];
+] as const satisfies readonly CardMeta[];
+
+export type CardTagName = (typeof CARD_METAS)[number]["tagName"];
 
 /** Look up `tagName` in `metas`; throws loudly on drift or typos. */
 export function findCardMeta(metas: readonly CardMeta[], tagName: string): CardMeta {
@@ -469,6 +471,8 @@ export function findCardMeta(metas: readonly CardMeta[], tagName: string): CardM
 }
 
 /** Return the metadata for `tagName`; throws on unknown tags so drift fails loudly in tests. */
+export function cardMeta(tagName: CardTagName): CardMeta;
+export function cardMeta(tagName: string): CardMeta;
 export function cardMeta(tagName: string): CardMeta {
   return findCardMeta(CARD_METAS, tagName);
 }

@@ -155,6 +155,15 @@ class _SharedTimerListeners:
         return remove_listener
 
     @callback
+    def shutdown(self) -> None:
+        """Cancel any active shared timer and drop all registered listeners."""
+
+        self._listeners.clear()
+        if self._remove_timer is not None:
+            self._remove_timer()
+            self._remove_timer = None
+
+    @callback
     def _refresh(self, _now: datetime) -> None:
         for update_callback in tuple(self._listeners.values()):
             update_callback()
@@ -524,6 +533,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     async def async_shutdown(self) -> None:
         self._polling_stopped = True
         self._async_cancel_poll_timer()
+        self._diagnostic_timers.shutdown()
+        self._cumulative_diagnostic_timers.shutdown()
         self._optional_reads.shutdown()
         self._writes.shutdown()
         # Repair issues stay: deleting them would forget that the user ignored them.

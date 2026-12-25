@@ -26,7 +26,7 @@ describe("minifyLitTemplates", () => {
     expect(out).not.toContain(";}");
   });
 
-  it("minifies HTML/SVG templates while preserving <pre>, <text>, <tspan>, expressions, JS comments, and regexes", () => {
+  it("minifies HTML/SVG templates while preserving <pre>, <textarea>, <text>, <tspan>, expressions, JS comments, and regexes", () => {
     const input = `
       // css\`comment must stay untouched\`
       const re = /css\`foo\`/g;
@@ -37,11 +37,13 @@ describe("minifyLitTemplates", () => {
           <pre>
             keep   indent
           </pre>
+          <textarea>keep
+  textarea   indent</textarea>
         </div>
       \`;
       const icon = svg\`
         <svg>
-          <text x="1">  spaced  </text>
+          <text x="1">  spaced  <tspan dx="2">  nested  </tspan></text>
         </svg>
       \`;
     `;
@@ -51,7 +53,56 @@ describe("minifyLitTemplates", () => {
     expect(out).not.toContain("<!-- strip me -->");
     expect(out).toContain(`<div class="a"><span>${"$"}{value}</span><pre>`);
     expect(out).toContain("keep   indent");
-    expect(out).toContain('<text x="1">  spaced  </text>');
+    expect(out).toContain("<textarea>keep\n  textarea   indent</textarea>");
+    expect(out).toContain('<text x="1">  spaced  <tspan dx="2">  nested  </tspan></text>');
+  });
+
+  it("recursively minifies nested html templates inside expressions alongside inner backticks, comments, and regexes", () => {
+    const input = `
+const view = html\`
+  <div class="outer">
+    \${
+      // don't break on apostrophe or } in comment
+      cond
+        ? html\`
+            <span class="inner-\${\`foo-\${bar}\`}">
+              \${val.replace(/[}'"\`]/g, "")}
+            </span>
+          \`
+        : nothing
+    }
+  </div>
+\`;
+`;
+    const out = minifyLitTemplates(input);
+    expect(out).toContain('<div class="outer">');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+    expect(out).toContain('<span class="inner-${`foo-${bar}`}">');
+    expect(out).toContain('val.replace(/[}\'"`]/g, "")');
+    expect(out).toContain("</span>");
+    expect(out).not.toContain("            <span");
+  });
+
+  it("minifies untagged multi-line plain SVG templates while leaving non-markup plain templates intact", () => {
+    const input = `
+const plainSvg = \`
+  <svg viewBox="0 0 100 50">
+    <!-- static diagram comment -->
+    <rect x="0" y="0" width="100" height="50" />
+    <text x="50" y="25">  60×  zoom  </text>
+  </svg>
+\`;
+const plainText = \`
+  plain multi-line
+  text without tags
+\`;
+`;
+    const out = minifyLitTemplates(input);
+    expect(out).not.toContain("static diagram comment");
+    expect(out).toContain(
+      '`<svg viewBox="0 0 100 50"><rect x="0" y="0" width="100" height="50" /><text x="50" y="25">  60×  zoom  </text></svg>`',
+    );
+    expect(out).toContain("  plain multi-line\n  text without tags");
   });
 });
 

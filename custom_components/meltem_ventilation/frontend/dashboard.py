@@ -457,12 +457,13 @@ def _room_subview(
 def build_dashboard_config(
     hass: HomeAssistant,
     *,
+    entry_id: str | None = None,
     language: str | None = None,
 ) -> dict[str, Any]:
     """Build the complete Lovelace ``sections`` dashboard configuration."""
 
     lang = normalize_language(language or hass.config.language)
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     views: list[dict[str, Any]] = [
         _overview_view(hass, coordinator, lang, include_subview_links=True)
     ]
@@ -484,12 +485,13 @@ def build_view_config(
     *,
     view: str = OVERVIEW_VIEW_PATH,
     unit: str | None = None,
+    entry_id: str | None = None,
     language: str | None = None,
 ) -> dict[str, Any]:
     """Build a single Lovelace view for the Meltem view strategy."""
 
     lang = normalize_language(language or hass.config.language)
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(hass, unit=unit, entry_id=entry_id)
     if view == CROSS_VENTILATION_VIEW_PATH:
         return _cross_ventilation_view(coordinator, lang, subview=False)
     if view == CLIMATE_VIEW_PATH:
@@ -540,12 +542,13 @@ def build_section_config(
     *,
     section: str = "house",
     unit: str | None = None,
+    entry_id: str | None = None,
     language: str | None = None,
 ) -> dict[str, Any]:
     """Build a single Lovelace section for the Meltem section strategy."""
 
     lang = normalize_language(language or hass.config.language)
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(hass, unit=unit, entry_id=entry_id)
     if coordinator is None:
         return _empty_section(lang)
     if section == "system_health":

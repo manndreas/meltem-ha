@@ -115,6 +115,7 @@ _CROSS_VENT_UNIT_ENTITY_KEYS: tuple[str, ...] = (
 def build_house_overview_response(
     hass: HomeAssistant,
     *,
+    entry_id: str | None = None,
     language: str | None = None,
     is_admin: bool = True,
 ) -> HouseOverviewPayload:
@@ -122,7 +123,7 @@ def build_house_overview_response(
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
         return {
             "found": False,
@@ -306,6 +307,7 @@ def build_room_overview_response(
     *,
     unit: str | None = None,
     entity_id: str | None = None,
+    entry_id: str | None = None,
     language: str | None = None,
     is_admin: bool = True,
 ) -> RoomOverviewPayload:
@@ -313,7 +315,9 @@ def build_room_overview_response(
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(
+        hass, entity_id=entity_id, unit=unit, entry_id=entry_id
+    )
     room = (
         None
         if coordinator is None
@@ -485,6 +489,7 @@ def build_room_overview_response(
 def build_cross_ventilation_response(
     hass: HomeAssistant,
     *,
+    entry_id: str | None = None,
     language: str | None = None,
     is_admin: bool = True,
 ) -> CrossVentilationPayload:
@@ -492,7 +497,7 @@ def build_cross_ventilation_response(
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(hass)
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
         return {
             "found": False,

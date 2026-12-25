@@ -18,7 +18,11 @@ node_modules/
 .cache/
 .coverage
 .coverage.*
+.dmypy.json
+dmypy.json
+.hypothesis/
 .mypy_cache/
+.pyright/
 .pytest_cache/
 .ruff_cache/
 .vitest/

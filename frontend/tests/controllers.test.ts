@@ -2,6 +2,7 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 import { describe, expect, it, vi } from "vitest";
 
 import { CardWidthController, type CardWidthHost } from "../src/controllers/card_width.ts";
+import { EscapeController } from "../src/controllers/escape.ts";
 import { IntervalController } from "../src/controllers/interval.ts";
 import { WidgetDataController } from "../src/controllers/widget_data.ts";
 import type { HomeAssistant } from "../src/types.ts";
@@ -37,24 +38,134 @@ class TestHost implements ReactiveControllerHost {
 describe("IntervalController", () => {
   it("starts, deduplicates identical intervals, stops, and cleans up on disconnect", () => {
     vi.useFakeTimers();
+    try {
+      const host = new TestHost();
+      const ctrl = new IntervalController(host);
+      const cb = vi.fn();
+
+      expect(ctrl.running).toBe(false);
+      expect(ctrl.intervalMs).toBe(0);
+      ctrl.ensure(cb, 1000);
+      ctrl.ensure(cb, 1000);
+      expect(ctrl.running).toBe(true);
+      expect(ctrl.intervalMs).toBe(1000);
+
+      vi.advanceTimersByTime(2500);
+      expect(cb).toHaveBeenCalledTimes(2);
+
+      host.disconnect();
+      expect(ctrl.running).toBe(false);
+      vi.advanceTimersByTime(3000);
+      expect(cb).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pauses ticks when hidden, invokes onVisible on resume, updates callbacks at same ms, and detaches visibility listener", () => {
+    vi.useFakeTimers();
+    const origHiddenDesc = Object.getOwnPropertyDescriptor(document, "hidden");
+    const origVisDesc = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    const setHidden = (hidden: boolean): void => {
+      Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+      Object.defineProperty(document, "visibilityState", {
+        value: hidden ? "hidden" : "visible",
+        configurable: true,
+      });
+    };
+    try {
+      const host = new TestHost();
+      const ctrl = new IntervalController(host);
+      const tick1 = vi.fn();
+      const tick2 = vi.fn();
+      const onVisible = vi.fn();
+
+      setHidden(true);
+      ctrl.ensure(tick1, 1000, { pauseWhenHidden: true, onVisible });
+      vi.advanceTimersByTime(3000);
+      expect(tick1).not.toHaveBeenCalled();
+
+      // visibilitychange while still hidden does not invoke onVisible.
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(onVisible).not.toHaveBeenCalled();
+
+      // Returning visible triggers onVisible immediately and resumes ticks.
+      setHidden(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(onVisible).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1000);
+      expect(tick1).toHaveBeenCalledTimes(1);
+
+      // Calling ensure() with the same ms refreshes callback and detaches visibility listener when onVisible is omitted.
+      ctrl.ensure(tick2, 1000);
+      vi.advanceTimersByTime(1000);
+      expect(tick1).toHaveBeenCalledTimes(1);
+      expect(tick2).toHaveBeenCalledTimes(1);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(onVisible).toHaveBeenCalledTimes(1);
+
+      // Re-attaching onVisible at same ms and disconnecting removes the listener cleanly.
+      const onVisible2 = vi.fn();
+      ctrl.ensure(tick2, 1000, { pauseWhenHidden: true, onVisible: onVisible2 });
+      host.disconnect();
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(onVisible2).not.toHaveBeenCalled();
+    } finally {
+      if (origHiddenDesc) {
+        Object.defineProperty(document, "hidden", origHiddenDesc);
+      } else {
+        Object.defineProperty(document, "hidden", { value: false, configurable: true });
+      }
+      if (origVisDesc) {
+        Object.defineProperty(document, "visibilityState", origVisDesc);
+      } else {
+        Object.defineProperty(document, "visibilityState", {
+          value: "visible",
+          configurable: true,
+        });
+      }
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("EscapeController", () => {
+  it("listens on document only while active, ignores non-Escape and defaultPrevented events, and cleans up on disconnect", () => {
     const host = new TestHost();
-    const ctrl = new IntervalController(host);
-    const cb = vi.fn();
+    const ctrl = new EscapeController(host);
+    const onEscape = vi.fn();
 
-    expect(ctrl.running).toBe(false);
-    expect(ctrl.intervalMs).toBe(0);
-    ctrl.ensure(cb, 1000);
-    ctrl.ensure(cb, 1000);
-    expect(ctrl.running).toBe(true);
-    expect(ctrl.intervalMs).toBe(1000);
+    expect(ctrl.active).toBe(false);
+    ctrl.sync(false, onEscape);
+    expect(ctrl.active).toBe(false);
 
-    vi.advanceTimersByTime(2500);
-    expect(cb).toHaveBeenCalledTimes(2);
+    ctrl.sync(true, onEscape);
+    expect(ctrl.active).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onEscape).not.toHaveBeenCalled();
 
+    const prevented = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    prevented.preventDefault();
+    document.dispatchEvent(prevented);
+    expect(onEscape).not.toHaveBeenCalled();
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onEscape).toHaveBeenCalledTimes(1);
+
+    ctrl.sync(false);
+    expect(ctrl.active).toBe(false);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onEscape).toHaveBeenCalledTimes(1);
+
+    ctrl.sync(true, onEscape);
     host.disconnect();
-    expect(ctrl.running).toBe(false);
-    vi.advanceTimersByTime(3000);
-    expect(cb).toHaveBeenCalledTimes(2);
+    expect(ctrl.active).toBe(false);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onEscape).toHaveBeenCalledTimes(1);
   });
 });
 

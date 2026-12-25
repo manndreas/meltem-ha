@@ -175,17 +175,36 @@ export function captureEvents<T = unknown>(
   };
 }
 
-/** Wait for pending microtasks and Lit `updateComplete` cycles to flush. */
+// Capture native scheduling primitives before any test installs vi.useFakeTimers(),
+// so settle() flushes microtasks and one real macrotask turn without deadlocking.
+const _nativeSetImmediate =
+  typeof globalThis.setImmediate === "function" ? globalThis.setImmediate.bind(globalThis) : null;
+const _nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+
+/** Wait for pending microtasks, Lit `updateComplete` cycles, and one real macrotask turn. */
 export async function settle(
   el?: { updateComplete?: Promise<unknown> } | null,
   ticks = 2,
 ): Promise<void> {
-  for (let i = 0; i < ticks; i++) {
-    await Promise.resolve();
-    if (el?.updateComplete) {
-      await el.updateComplete;
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < ticks; i++) {
+      await Promise.resolve();
+      if (el?.updateComplete) {
+        await el.updateComplete;
+      }
     }
+  };
+  await flush();
+  if (_nativeSetImmediate) {
+    await new Promise<void>((resolve) => {
+      _nativeSetImmediate(resolve);
+    });
+  } else {
+    await new Promise<void>((resolve) => {
+      _nativeSetTimeout(resolve, 0);
+    });
   }
+  await flush();
 }
 
 interface MountableCard extends HTMLElement {

@@ -30,6 +30,7 @@ import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   CLIMATE_CHART_SELECT_UNIT_EVENT,
   dispatchMoreInfo,
+  focusShadowElement,
   normalizeTargetRef,
   resolveCardLang,
 } from "../shared.ts";
@@ -484,9 +485,7 @@ export class MeltemClimateChartCard extends LitElement {
     ev.preventDefault();
     const nextMetric = availMetrics[nextIdx];
     this._selectMetric(nextMetric);
-    void this.updateComplete.then(() => {
-      this.shadowRoot?.getElementById(`mc-tab-${nextMetric}`)?.focus();
-    });
+    focusShadowElement(this, `#mc-tab-${nextMetric}`);
   }
 
   private _selectTarget(val: string): void {

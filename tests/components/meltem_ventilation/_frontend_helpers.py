@@ -52,15 +52,18 @@ def attach_loaded_entry(
     states: dict[str, RoomState],
     options: dict[str, Any] | None = None,
     transport_diag: dict[str, float | int | None] | None = None,
+    entry_id: str = "meltem-frontend-entry",
+    port: str = "/dev/serial/by-id/usb-meltem",
+    title: str = "Meltem Gateway M-WRG-GW",
 ) -> tuple[MockConfigEntry, MeltemDataUpdateCoordinator]:
     """Attach a loaded Meltem config entry with baseline gateway & unit registry entries."""
 
     entry = MockConfigEntry(
         domain=DOMAIN,
-        title="Meltem Gateway M-WRG-GW",
-        entry_id="meltem-frontend-entry",
-        unique_id="/dev/serial/by-id/usb-meltem",
-        data={CONF_PORT: "/dev/serial/by-id/usb-meltem"},
+        title=title,
+        entry_id=entry_id,
+        unique_id=port,
+        data={CONF_PORT: port},
         options=options or {},
         subentries_data=[
             unit_subentry_data(
