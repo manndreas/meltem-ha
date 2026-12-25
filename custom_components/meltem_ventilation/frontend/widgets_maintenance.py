@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -10,6 +9,7 @@ from typing import TYPE_CHECKING
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from ..coercion import is_finite_number
 from ..const import (
     CO2_PROFILES,
     CONF_CONNECTION_TYPE,
@@ -36,6 +36,7 @@ from ..models import (
 from ..write_confirmation import (
     CONTROL_SETTING_WRITE_PREFIX,
     EXTERNAL_INPUT_WRITE_PREFIX,
+    confirmation_status,
 )
 from ._widget_common import (
     entry_secret,
@@ -43,7 +44,6 @@ from ._widget_common import (
     opt_int,
     opt_int_or_none,
     optional_room_value,
-    parse_write_entry,
     resolve_entry_entity_index,
     resolve_loaded_coordinator,
     resolve_room,
@@ -434,28 +434,6 @@ def _build_unit_read_groups_and_writes(
 
     for key, details in attrs.items():
         if key == "writes":
-            for write_key, raw_entry in details.items():
-                parsed = parse_write_entry(raw_entry)
-                if parsed is None:
-                    continue
-                mapped, entry, _started = parsed
-                setting_key = write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX).removeprefix(
-                    EXTERNAL_INPUT_WRITE_PREFIX
-                )
-                recent_writes.append(
-                    {
-                        "write_key": write_key,
-                        "status": mapped,
-                        "last_error": write_status_detail(
-                            entry,
-                            mapped,
-                            lang=lang,
-                            secret=secret,
-                            unit=_SETTING_UNIT_BY_KEY.get(setting_key, ""),
-                            include_errors=include_errors,
-                        ),
-                    }
-                )
             continue
 
         stale_raw = details.get("stale")
@@ -470,6 +448,26 @@ def _build_unit_read_groups_and_writes(
                 "last_successful_read": last_ok if isinstance(last_ok, str) else None,
                 "last_attempt": last_att if isinstance(last_att, str) else None,
                 "last_error": last_err if isinstance(last_err, str) and last_err else None,
+            }
+        )
+
+    for write_key, confirmation in coordinator.write_confirmations.for_room(room_key).items():
+        status = confirmation_status(confirmation)
+        setting_key = write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX).removeprefix(
+            EXTERNAL_INPUT_WRITE_PREFIX
+        )
+        recent_writes.append(
+            {
+                "write_key": write_key,
+                "status": status,
+                "last_error": write_status_detail(
+                    confirmation,
+                    status,
+                    lang=lang,
+                    secret=secret,
+                    unit=_SETTING_UNIT_BY_KEY.get(setting_key, ""),
+                    include_errors=include_errors,
+                ),
             }
         )
 
@@ -528,11 +526,7 @@ def _build_system_health_gateway(
 
     raw_ts = transport.get("last_answer_timestamp")
     last_answer_iso = (
-        datetime.fromtimestamp(raw_ts, tz=UTC).isoformat()
-        if isinstance(raw_ts, (int, float))
-        and not isinstance(raw_ts, bool)
-        and math.isfinite(raw_ts)
-        else None
+        datetime.fromtimestamp(raw_ts, tz=UTC).isoformat() if is_finite_number(raw_ts) else None
     )
 
     # Strictly opt-in gateway observations: inspect cached values only if entity is enabled.

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -25,6 +24,7 @@ from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import slugify
 from homeassistant.util.yaml import dump as dump_yaml
 
+from .coercion import is_finite_number, is_strict_int
 from .const import DOMAIN, profile_max_airflow
 from .coordinator import MeltemDataUpdateCoordinator
 from .frontend.const import (
@@ -37,7 +37,7 @@ from .frontend.dashboard import build_dashboard_config, build_view_config
 from .frontend.widgets import resolve_loaded_coordinator, resolve_room
 from .i18n import available_locales, normalize_language
 from .models import EMPTY_ROOM_STATE, RoomConfig
-from .units import loaded_coordinator
+from .units import device_display_name, loaded_coordinator
 
 SERVICE_SET_AIRFLOW: Final = "set_airflow"
 SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
@@ -66,16 +66,14 @@ _EXPORT_VIEWS: Final = (
 
 
 def _coerce_int(value: Any) -> int:
-    if isinstance(value, bool):
-        raise vol.Invalid("Expected an integer airflow value")
-    if isinstance(value, int):
+    if is_strict_int(value):
         return value
-    if isinstance(value, (float, str)):
+    if isinstance(value, (float, str)) and not isinstance(value, bool):
         try:
             numeric = float(value)
         except (ValueError, OverflowError) as err:
             raise vol.Invalid("Expected an integer airflow value") from err
-        if math.isfinite(numeric) and numeric.is_integer():
+        if is_finite_number(numeric) and numeric.is_integer():
             return int(numeric)
     raise vol.Invalid("Expected an integer airflow value")
 
@@ -137,8 +135,11 @@ def _unit_for_coordinator_device(
             continue
         room = coordinator.room_config(key)
         if room is not None:
-            display_name = device.name_by_user or device.name or room.name
-            return _ResolvedUnit(coordinator=coordinator, room=room, display_name=display_name)
+            return _ResolvedUnit(
+                coordinator=coordinator,
+                room=room,
+                display_name=device_display_name(device, room.name),
+            )
     return None
 
 
@@ -183,13 +184,10 @@ def _add_gateway_rooms(
         unit_dev = dev_reg.async_get_device_by_identifier((DOMAIN, room.key), coordinator.entry_id)
         if unit_dev is not None and unit_dev.id in excluded_devices:
             continue
-        display_name = (
-            (unit_dev.name_by_user or unit_dev.name or room.name)
-            if unit_dev is not None
-            else room.name
-        )
         resolved[(coordinator.entry_id, room.key)] = _ResolvedUnit(
-            coordinator=coordinator, room=room, display_name=display_name
+            coordinator=coordinator,
+            room=room,
+            display_name=device_display_name(unit_dev, room.name),
         )
 
 
@@ -250,9 +248,7 @@ def _resolve_device_list(
         device = dev_reg.async_get(device_id)
         unit = _unit_for_device(device, coordinators)
         if unit is None:
-            label = (
-                device_id if device is None else (device.name_by_user or device.name or device_id)
-            )
+            label = device_display_name(device, device_id)
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_unit_device",

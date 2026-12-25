@@ -18,11 +18,12 @@ from .const import (
     CONF_SLAVE,
 )
 from .flow_helpers import (
-    PROFILE_MISMATCH_SCHEMA,
     PROFILE_SELECTOR,
+    async_confirm_profile_mismatch_step,
     async_probe_units,
     detected_profile_default,
     device_names_by_slave,
+    finish_reconfigure_update,
     new_unit,
     profile_field_key,
     profile_mismatches,
@@ -165,22 +166,11 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
 
     def _finish_profile(self) -> SubentryFlowResult:
         if self._profile_source == "reconfigure":
-            entry = self._get_entry()
-            subentry = self._get_reconfigure_subentry()
-            data_updates = {CONF_PROFILE: self._selected_profile}
-            if entry.update_listeners:
-                return self.async_update_and_abort(
-                    entry,
-                    subentry,
-                    data_updates=data_updates,
-                    reason="reconfigure_successful",
-                )
-            return self.async_update_reload_and_abort(
-                entry,
-                subentry,
-                data_updates=data_updates,
-                reason="reconfigure_successful",
-                reload_even_if_entry_is_unchanged=False,
+            return finish_reconfigure_update(
+                self,
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                data_updates={CONF_PROFILE: self._selected_profile},
             )
         return self._create_unit(self._slave, self._selected_profile)
 
@@ -189,18 +179,19 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Allow the user to correct or explicitly confirm a mismatched profile."""
 
-        if user_input is not None:
-            if user_input["action"] == "correct":
-                if self._profile_source == "user":
-                    return self._show_user_form()
-                if self._profile_source == "profile":
-                    return await self.async_step_profile()
-                return await self.async_step_reconfigure()
-            return self._finish_profile()
-        return self.async_show_form(
-            step_id="confirm_profile_mismatch",
-            data_schema=PROFILE_MISMATCH_SCHEMA,
-            description_placeholders={"mismatches": self._profile_mismatches},
+        async def _correct() -> SubentryFlowResult:
+            if self._profile_source == "user":
+                return self._show_user_form()
+            if self._profile_source == "profile":
+                return await self.async_step_profile()
+            return await self.async_step_reconfigure()
+
+        return await async_confirm_profile_mismatch_step(
+            self,
+            user_input,
+            mismatches=self._profile_mismatches,
+            on_correct=_correct,
+            on_confirm=self._finish_profile,
         )
 
     def _create_unit(self, slave: int, profile: str) -> SubentryFlowResult:

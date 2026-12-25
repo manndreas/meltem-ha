@@ -42,7 +42,7 @@ from .const import (
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .diagnostics import connection_secret, redact_error
 from .frontend.subscriptions import async_notify_frontend_update
-from .gateway_reads import OnDemandReads, OptionalGatewayRead
+from .gateway_reads import OnDemandReads, OptionalGatewayRead, OptionalReadResult
 from .levels import LevelPair
 from .missing_sensors import MissingSensorIssues
 from .modbus_helpers import MeltemConnectionError, MeltemModbusError
@@ -67,6 +67,7 @@ from .polling import (
     PollJob,
     PollScheduler,
 )
+from .units import device_display_name
 from .write_controller import WriteController
 
 _LOGGER = logging.getLogger(__name__)
@@ -248,6 +249,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         )
         # Units whose entities the next listener update concerns; ``None`` means all.
         self._updated_rooms: frozenset[str] | None = None
+        self._pending_gateway_diagnostics_push = False
         self._diagnostic_timers = _SharedTimerListeners(
             hass,
             LOCAL_DIAGNOSTIC_REFRESH_INTERVAL,
@@ -273,11 +275,15 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     @callback
     def async_update_listeners(self) -> None:
         updated_rooms = self._updated_rooms
+        gateway_diag_updated = self._pending_gateway_diagnostics_push
+        self._pending_gateway_diagnostics_push = False
         try:
             super().async_update_listeners()
         finally:
             self._updated_rooms = None
         if updated_rooms is not None and not updated_rooms:
+            if gateway_diag_updated:
+                self._notify_frontend_diagnostics()
             return
         room_key = (
             next(iter(updated_rooms))
@@ -290,6 +296,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             room_key=room_key,
             topic="room",
         )
+        if gateway_diag_updated:
+            self._notify_frontend_diagnostics()
 
     def _limit_next_update_to(self, room_keys: Iterable[str]) -> None:
         """Let the next listener update skip the entities of every other unit.
@@ -478,9 +486,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         device = dr.async_get(self.hass).async_get_device_by_identifier(
             (DOMAIN, room.key), self._entry_id
         )
-        if device is not None and (name := device.name_by_user or device.name):
-            return name
-        return room.name
+        return device_display_name(device, room.name)
 
     def airflow_linked(self, room_key: str) -> bool:
         """Return whether directional fan controls write balanced airflow."""
@@ -557,8 +563,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
         return self._optional_reads.external_input_value(room_key, key)
 
-    async def _async_read_optional_gateway_values_due(self) -> set[str]:
-        """Read due optional values under the lock and return affected room keys."""
+    async def _async_read_optional_gateway_values_due(self) -> OptionalReadResult:
+        """Read due optional values under the lock and return gateway/room update info."""
 
         return await self._optional_reads.async_read_due(self._scheduler.mark_read_started)
 
@@ -705,19 +711,21 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
     async def _async_update_data(self) -> dict[str, RoomState]:
         self._updated_rooms = None
+        self._pending_gateway_diagnostics_push = False
         async with self._gateway_lock:
             now = time.monotonic()
             job, startup = self._scheduler.select_job(now, has_data=bool(self.safe_data))
             if job is None:
-                optional_rooms = (
-                    set()
+                optional = (
+                    OptionalReadResult(False, set())
                     if self._scheduler.backoff_seconds is not None
                     else await self._async_read_optional_gateway_values_due()
                 )
                 self._schedule_next_tick()
                 if self._startup_states:
                     self._fail_startup_update(self._last_job_error, preserve_delay=True)
-                self._limit_next_update_to(optional_rooms)
+                self._pending_gateway_diagnostics_push = optional.gateway_updated
+                self._limit_next_update_to(optional.room_keys)
                 return self.safe_data
 
             # Move the job forward before running it so a failing read
@@ -731,8 +739,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             if not job_result.attempted:
                 self._scheduler.last_read_started = previous_read_started
             updated_data = job_result.states
-            optional_rooms = (
-                set()
+            optional = (
+                OptionalReadResult(False, set())
                 if job_result.link_failure
                 or (not job_result.attempted and self._scheduler.backoff_seconds is not None)
                 else await self._async_read_optional_gateway_values_due()
@@ -766,7 +774,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             # The coordinator notifies the listeners once the new data is set.
             self._confirm_pending_writes(updated_data, notify=False)
             self._schedule_next_tick()
-            self._limit_next_update_to({job.room_key, *optional_rooms})
+            self._pending_gateway_diagnostics_push = optional.gateway_updated
+            self._limit_next_update_to({job.room_key, *optional.room_keys})
             return updated_data
 
     def _job_interval(self, job: PollJob, *, never_read: bool = False) -> float:

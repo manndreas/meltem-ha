@@ -9,7 +9,6 @@ import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import Decimal
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -22,6 +21,7 @@ from homeassistant.const import UnitOfEnergy
 from homeassistant.core import callback
 from homeassistant.util.unit_conversion import EnergyConverter
 
+from .coercion import coerce_non_negative_float, is_finite_number
 from .const import TEMPERATURE_REFRESH_SECONDS
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, MeltemGatewayEntity, room_has_entity
@@ -92,11 +92,8 @@ def _restored_energy_kwh(restored: SensorExtraStoredData | None) -> float:
 
     if restored is None:
         return 0.0
-    raw = restored.native_value
-    if not isinstance(raw, (int, float, Decimal)) or isinstance(raw, bool):
-        return 0.0
-    numeric = float(raw)
-    if not math.isfinite(numeric) or numeric < 0.0:
+    numeric = coerce_non_negative_float(restored.native_value)
+    if numeric is None:
         return 0.0
     unit = restored.native_unit_of_measurement
     if unit is None or unit == UnitOfEnergy.KILO_WATT_HOUR:
@@ -124,12 +121,7 @@ class _HeatRecoveryEnergyIntegrator:
     def sample(self, power_w: float | None, now: float) -> float:
         """Record one fresh power reading and return incremental kWh."""
 
-        if (
-            power_w is None
-            or isinstance(power_w, bool)
-            or not math.isfinite(power_w)
-            or power_w < 0.0
-        ):
+        if not is_finite_number(power_w) or power_w < 0.0:
             self.reset()
             return 0.0
         delta_kwh = 0.0

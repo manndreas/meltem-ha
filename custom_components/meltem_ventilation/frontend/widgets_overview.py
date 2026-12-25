@@ -25,6 +25,7 @@ from ._widget_common import (
     avg_outdoor_temp,
     detect_active_cross_ventilation,
     empty_cross_ventilation,
+    entry_secret,
     latest_write_status,
     optional_house_thermal_power,
     optional_room_thermal_power,
@@ -180,6 +181,7 @@ def build_house_overview_response(
     available_count = 0
     pending_unit_count = 0
     write_issue_unit_count = 0
+    secret = entry_secret(hass, coordinator.entry_id)
 
     for room in coordinator.rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
@@ -209,7 +211,7 @@ def build_house_overview_response(
             level_source=level_source,
         )
         write_status, write_status_detail, _write_at = latest_write_status(
-            hass, coordinator, room.key, lang=lang, include_errors=is_admin
+            hass, coordinator, room.key, lang=lang, include_errors=is_admin, secret=secret
         )
         if level_source == LEVEL_SOURCE_PENDING or write_status == "pending":
             pending_unit_count += 1
@@ -515,6 +517,7 @@ def build_cross_ventilation_response(
     }
     units: list[CrossVentilationUnitPayload] = []
     outdoor_temps: list[float] = []
+    secret = entry_secret(hass, coordinator.entry_id)
     for room in coordinator.rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
         room_entities = entity_index.units[room.key]
@@ -533,7 +536,7 @@ def build_cross_ventilation_response(
             level_source=level_source,
         )
         write_status, write_status_detail, _write_at = latest_write_status(
-            hass, coordinator, room.key, lang=lang, include_errors=is_admin
+            hass, coordinator, room.key, lang=lang, include_errors=is_admin, secret=secret
         )
         operation_mode_entity_id, default_sensor_mode = unit_sensor_mode_target(room, room_entities)
         status_ok = available and coordinator.read_group_available(room.key, "status")

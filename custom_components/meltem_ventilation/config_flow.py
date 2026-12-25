@@ -38,7 +38,7 @@ from .const import (
     SUBENTRY_TYPE_UNIT,
 )
 from .flow_helpers import (
-    PROFILE_MISMATCH_SCHEMA,
+    async_confirm_profile_mismatch_step,
     async_discover_units,
     async_resolve_port,
     async_serial_port_options,
@@ -46,6 +46,7 @@ from .flow_helpers import (
     build_rooms_from_profiles,
     connection_error,
     connection_schema,
+    finish_reconfigure_update,
     profile_mismatches,
     profiles_form,
     selected_profiles_by_slave,
@@ -298,14 +299,12 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Allow the user to correct or explicitly confirm mismatched profiles."""
 
-        if user_input is not None:
-            if user_input["action"] == "correct":
-                return await self.async_step_profiles()
-            return self._create_profiles()
-        return self.async_show_form(
-            step_id="confirm_profile_mismatch",
-            data_schema=PROFILE_MISMATCH_SCHEMA,
-            description_placeholders={"mismatches": self._profile_mismatches},
+        return await async_confirm_profile_mismatch_step(
+            self,
+            user_input,
+            mismatches=self._profile_mismatches,
+            on_correct=self.async_step_profiles,
+            on_confirm=self._create_profiles,
         )
 
     async def async_step_reconfigure(
@@ -361,19 +360,11 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             CONF_MODBUS_TCP_PORT,
                         }
                     } | connection.as_data()
-                    if entry.update_listeners:
-                        return self.async_update_and_abort(
-                            entry,
-                            unique_id=connection.unique_id,
-                            data=data,
-                            reason="reconfigure_successful",
-                        )
-                    return self.async_update_reload_and_abort(
+                    return finish_reconfigure_update(
+                        self,
                         entry,
                         unique_id=connection.unique_id,
                         data=data,
-                        reason="reconfigure_successful",
-                        reload_even_if_entry_is_unchanged=False,
                     )
                 current = connection
 

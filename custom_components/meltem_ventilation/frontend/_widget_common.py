@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import UnitOfEnergy, UnitOfPower
@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
+from ..coercion import opt_finite_round, opt_int, opt_int_or_none
 from ..const import (
     CO2_PROFILES,
     DOMAIN,
@@ -32,7 +33,6 @@ from ..const import (
     OPERATION_MODE_UNBALANCED,
     PRESET_MODE_INACTIVE,
     VOC_PROFILES,
-    WRITE_HEALTH_RETENTION_SECONDS,
 )
 from ..diagnostics import connection_secret, redact_error
 from ..environment import (
@@ -48,10 +48,12 @@ from ..models import (
     EMPTY_ROOM_STATE,
     RoomConfig,
     RoomState,
+    WriteConfirmation,
     room_has_entity,
     sensor_control_options,
 )
-from ..units import loaded_coordinator
+from ..units import gateway_aggregate, loaded_coordinator
+from ..write_confirmation import confirmation_status, is_recent
 from .schemas import (
     ActiveCrossVentilationPayload,
     AlertItemPayload,
@@ -63,15 +65,11 @@ from .schemas import (
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
 
-WRITE_STATUS_MAP: dict[str, WriteStatusKind] = {
-    "pending": "pending",
-    "confirmed": "confirmed",
-    "mismatch": "mismatch",
-    "unconfirmed": "unconfirmed",
-    "unverifiable": "unverifiable",
-    "failed": "failed",
-    "superseded": "superseded",
-}
+__all__ = [
+    "opt_finite_round",
+    "opt_int",
+    "opt_int_or_none",
+]
 
 _WRITE_STATUS_PRIORITY: dict[WriteStatusKind, int] = {
     "pending": 0,
@@ -163,26 +161,6 @@ def float_opt(value: int | float | None) -> float | None:
     """Convert an optional numeric value to float when present."""
 
     return float(value) if value is not None else None
-
-
-def opt_int(value: object, default: int = 0) -> int:
-    """Return ``value`` if it is a non-bool ``int``, else ``default``."""
-
-    return value if isinstance(value, int) and not isinstance(value, bool) else default
-
-
-def opt_int_or_none(value: object) -> int | None:
-    """Return ``value`` if it is a non-bool ``int``, else ``None``."""
-
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def opt_finite_round(value: object, ndigits: int = 1) -> float | None:
-    """Return ``round(float(value), ndigits)`` for finite non-bool numbers, else ``None``."""
-
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-        return round(float(value), ndigits)
-    return None
 
 
 def avg_outdoor_temp(outdoor_temps: Sequence[float]) -> float | None:
@@ -515,25 +493,9 @@ def optional_house_thermal_power(
         return None
     if (from_state := state_float(hass, entity_id, power_unit=True)) is not None:
         return round(from_state, 1)
-    room_key_needed = "heat_loss_power" if is_loss else "heat_recovery_power"
-    power_fn = room_heat_loss_power if is_loss else room_heat_recovery_power
-    total = 0.0
-    count = 0
-    for room in coordinator.rooms:
-        if not room_has_entity(room, room_key_needed):
-            continue
-        state = coordinator.safe_data.get(room.key)
-        if (
-            state is None
-            or not coordinator.room_available(room.key)
-            or not coordinator.read_group_available(room.key, "temperature")
-            or not coordinator.read_group_available(room.key, "flow")
-            or (value := power_fn(state)) is None
-        ):
-            return None
-        total += value
-        count += 1
-    return round(total, 1) if count > 0 else None
+    aggregate_key = "heat_loss_power" if is_loss else "heat_recovery_power"
+    total = gateway_aggregate(coordinator, aggregate_key).value
+    return round(float(total), 1) if total is not None else None
 
 
 def optional_room_read_available(
@@ -696,40 +658,6 @@ def detect_active_cross_ventilation(
     }
 
 
-def _parse_started_at(entry: Mapping[str, Any]) -> datetime | None:
-    raw = entry.get("started_at")
-    if not isinstance(raw, str) or not raw:
-        return None
-    parsed = dt_util.parse_datetime(raw)
-    if parsed is None:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-
-
-def parse_write_entry(
-    entry: object,
-    *,
-    now: datetime | None = None,
-) -> tuple[WriteStatusKind, Mapping[str, Any], datetime | None] | None:
-    """Parse a raw write-confirmation dict and optionally filter expired entries."""
-
-    if not isinstance(entry, Mapping):
-        return None
-    raw_status = entry.get("status")
-    mapped = WRITE_STATUS_MAP.get(raw_status) if isinstance(raw_status, str) else None
-    if mapped is None:
-        return None
-    started = _parse_started_at(entry)
-    if (
-        now is not None
-        and mapped != "pending"
-        and started is not None
-        and (now - started).total_seconds() > WRITE_HEALTH_RETENTION_SECONDS
-    ):
-        return None
-    return mapped, entry, started
-
-
 def _format_write_value(value: Any, lang: str, *, unit: str = "") -> str:
     if isinstance(value, tuple) and len(value) == 2:
         supply, extract = value
@@ -749,8 +677,8 @@ def _format_write_value(value: Any, lang: str, *, unit: str = "") -> str:
 
 
 def write_status_detail(
-    entry: Mapping[str, Any],
-    mapped: WriteStatusKind,
+    confirmation: WriteConfirmation,
+    status: WriteStatusKind,
     *,
     lang: str,
     secret: str,
@@ -759,20 +687,17 @@ def write_status_detail(
 ) -> str | None:
     """Format a user-facing, redacted write confirmation detail string."""
 
-    raw_error = entry.get("last_error")
-    if include_errors and isinstance(raw_error, str) and raw_error:
-        return redact_error(raw_error, secret)
-    if mapped == "mismatch":
-        expected = entry.get("expected_value")
-        actual = entry.get("actual_value")
-        if expected is not None and actual is not None:
+    if include_errors and confirmation.last_error:
+        return redact_error(confirmation.last_error, secret)
+    if status == "mismatch":
+        if confirmation.expected_value is not None and confirmation.actual_value is not None:
             return t(
                 lang,
                 "write_status.mismatch_detail",
-                expected=_format_write_value(expected, lang, unit=unit),
-                actual=_format_write_value(actual, lang, unit=unit),
+                expected=_format_write_value(confirmation.expected_value, lang, unit=unit),
+                actual=_format_write_value(confirmation.actual_value, lang, unit=unit),
             )
-    if mapped == "unconfirmed":
+    if status == "unconfirmed":
         return t(lang, "write_status.unconfirmed_timeout")
     return None
 
@@ -784,31 +709,41 @@ def latest_write_status(
     *,
     lang: str,
     include_errors: bool = True,
+    secret: str | None = None,
 ) -> tuple[WriteStatusKind | None, str | None, str | None]:
     """Return the highest-priority active write status across control keys for one room."""
 
-    attrs = coordinator.write_confirmations.attributes(room_key)
-    secret = entry_secret(hass, coordinator.entry_id)
+    room_writes = coordinator.write_confirmations.for_room(room_key)
+    if not room_writes:
+        return None, None, None
+    resolved_secret = secret if secret is not None else entry_secret(hass, coordinator.entry_id)
     now = dt_util.utcnow()
+    now_monotonic = time.monotonic()
     best_status: WriteStatusKind | None = None
     best_detail: str | None = None
     best_started_at: str | None = None
     best_key: tuple[int, float] | None = None
     for key in ("airflow_levels", "operation_mode", "preset_mode", "intensive"):
-        parsed = parse_write_entry(attrs.get(key), now=now)
-        if parsed is None:
+        confirmation = room_writes.get(key)
+        if confirmation is None:
             continue
-        mapped, entry, started = parsed
-        recency = -started.timestamp() if started is not None else 0.0
-        candidate_key = (_WRITE_STATUS_PRIORITY[mapped], recency)
+        status = confirmation_status(confirmation)
+        if status != "pending" and not is_recent(
+            confirmation, now=now, now_monotonic=now_monotonic
+        ):
+            continue
+        candidate_key = (_WRITE_STATUS_PRIORITY[status], -confirmation.started_at.timestamp())
         if best_key is None or candidate_key < best_key:
             best_key = candidate_key
-            best_status = mapped
+            best_status = status
             best_detail = write_status_detail(
-                entry, mapped, lang=lang, secret=secret, include_errors=include_errors
+                confirmation,
+                status,
+                lang=lang,
+                secret=resolved_secret,
+                include_errors=include_errors,
             )
-            raw_started = entry.get("started_at")
-            best_started_at = raw_started if isinstance(raw_started, str) and raw_started else None
+            best_started_at = confirmation.started_at.isoformat()
     return best_status, best_detail, best_started_at
 
 
@@ -824,20 +759,21 @@ def setting_write_status(
 ) -> tuple[WriteStatusKind | None, str | None]:
     """Return the active write status and detail for one setting write key."""
 
-    attrs = coordinator.write_confirmations.attributes(room_key)
-    parsed = parse_write_entry(attrs.get(write_key), now=dt_util.utcnow())
-    if parsed is None:
+    confirmation = coordinator.write_confirmations.get(room_key, write_key)
+    if confirmation is None:
         return None, None
-    mapped, entry, _started = parsed
+    status = confirmation_status(confirmation)
+    if status != "pending" and not is_recent(confirmation):
+        return None, None
     detail = write_status_detail(
-        entry,
-        mapped,
+        confirmation,
+        status,
         lang=lang,
         secret=secret,
         unit=unit,
         include_errors=include_errors,
     )
-    return mapped, detail
+    return status, detail
 
 
 def unit_alerts(

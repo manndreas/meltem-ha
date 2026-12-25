@@ -13,13 +13,14 @@ from homeassistant.helpers import issue_registry as ir
 
 from .const import CONF_PROFILE, CONF_SLAVE, CONF_UNIT_KEY, DOMAIN, profile_label
 from .flow_helpers import (
-    PROFILE_MISMATCH_SCHEMA,
     PROFILE_SELECTOR,
+    async_confirm_profile_mismatch_step,
     async_probe_units,
     new_unit,
     profile_field_key,
     profile_mismatches,
     profiles_form,
+    schedule_reload_if_unmanaged,
     selected_profiles_by_slave,
     stored_unit_probe,
 )
@@ -31,7 +32,13 @@ from .modbus_client import PROFILE_SENSORS
 from .modbus_helpers import MeltemModbusError
 from .models import UnitProbeResult
 from .new_units import NEW_UNITS_ISSUE_PREFIX
-from .units import loaded_coordinator, unit_rooms, unit_subentries, unit_subentry
+from .units import (
+    device_display_name,
+    loaded_coordinator,
+    unit_rooms,
+    unit_subentries,
+    unit_subentry,
+)
 
 
 def _issue_entry_id(
@@ -157,8 +164,7 @@ class MissingSensorRepairFlow(RepairsFlow):
         device = dr.async_get(self.hass).async_get_device_by_identifier(
             (DOMAIN, unit_key), entry.entry_id
         )
-        device_name = (device.name_by_user or device.name) if device is not None else None
-        unit_name = device_name or subentry.title
+        unit_name = device_display_name(device, subentry.title)
         return self.async_show_form(
             step_id="profile",
             data_schema=vol.Schema(
@@ -181,19 +187,20 @@ class MissingSensorRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         """Allow the user to correct or explicitly confirm a mismatched model family."""
 
-        if user_input is not None:
-            if user_input["action"] == "correct":
-                return await self.async_step_profile()
+        def _confirm() -> RepairsFlowResult:
             target = _resolve_missing_sensor_target(self.hass, self.issue_id, self._issue_data)
             if target is None or self._selected_profile is None:
                 ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
                 return self.async_abort(reason="unknown_unit")
             entry, subentry = target
             return self._apply_profile(entry, subentry, self._selected_profile)
-        return self.async_show_form(
-            step_id="confirm_profile_mismatch",
-            data_schema=PROFILE_MISMATCH_SCHEMA,
-            description_placeholders={"mismatches": self._profile_mismatches},
+
+        return await async_confirm_profile_mismatch_step(
+            self,
+            user_input,
+            mismatches=self._profile_mismatches,
+            on_correct=self.async_step_profile,
+            on_confirm=_confirm,
         )
 
     def _apply_profile(
@@ -207,8 +214,7 @@ class MissingSensorRepairFlow(RepairsFlow):
             subentry,
             data={**subentry.data, CONF_PROFILE: selected_profile},
         )
-        if not entry.update_listeners:
-            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        schedule_reload_if_unmanaged(self.hass, entry)
         return self.async_create_entry(data={})
 
 
@@ -281,14 +287,12 @@ class NewUnitsRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         """Allow correcting or confirming a model family mismatch before adding units."""
 
-        if user_input is not None:
-            if user_input["action"] == "correct":
-                return await self.async_step_profiles()
-            return self._create_units()
-        return self.async_show_form(
-            step_id="confirm_profile_mismatch",
-            data_schema=PROFILE_MISMATCH_SCHEMA,
-            description_placeholders={"mismatches": self._profile_mismatches},
+        return await async_confirm_profile_mismatch_step(
+            self,
+            user_input,
+            mismatches=self._profile_mismatches,
+            on_correct=self.async_step_profiles,
+            on_confirm=self._create_units,
         )
 
     def _create_units(self) -> RepairsFlowResult:
@@ -312,8 +316,8 @@ class NewUnitsRepairFlow(RepairsFlow):
             existing[slave] = room
             self.hass.config_entries.async_add_subentry(entry, unit_subentry(room))
             added = True
-        if added and not entry.update_listeners:
-            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        if added:
+            schedule_reload_if_unmanaged(self.hass, entry)
         return self.async_create_entry(data={})
 
 

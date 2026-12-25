@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 
 from modbus_connection import ModbusSerialParams, ModbusTcpParams
 
+from .coercion import is_strict_int
 from .const import (
     CONF_CONNECTION_TYPE,
     CONF_HOST,
@@ -120,11 +121,7 @@ class _NetworkGatewayConnection:
     def __post_init__(self) -> None:
         if not isinstance(self.host, str):
             raise ValueError("Gateway host must be a string")
-        if (
-            isinstance(self.port, bool)
-            or not isinstance(self.port, int)
-            or not 1 <= self.port <= 65535
-        ):
+        if not is_strict_int(self.port) or not 1 <= self.port <= 65535:
             raise ValueError("Gateway TCP port must be between 1 and 65535")
         object.__setattr__(self, "host", _normalize_host(self.host))
 

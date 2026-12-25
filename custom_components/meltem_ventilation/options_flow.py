@@ -26,7 +26,7 @@ from .coordinator import MeltemDataUpdateCoordinator
 from .flow_helpers import (
     CONFIRM_REMOVE_SCHEMA,
     MAX_REQUEST_RATE_SELECTOR,
-    PROFILE_MISMATCH_SCHEMA,
+    async_confirm_profile_mismatch_step,
     async_normalize_serial_port,
     async_probe_units,
     build_rooms_from_profiles,
@@ -311,14 +311,12 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         """Allow the user to correct or explicitly confirm mismatched profiles."""
 
-        if user_input is not None:
-            if user_input["action"] == "correct":
-                return await self.async_step_profiles()
-            return await self._async_finish_profiles()
-        return self.async_show_form(
-            step_id="confirm_profile_mismatch",
-            data_schema=PROFILE_MISMATCH_SCHEMA,
-            description_placeholders={"mismatches": self._profile_mismatches},
+        return await async_confirm_profile_mismatch_step(
+            self,
+            user_input,
+            mismatches=self._profile_mismatches,
+            on_correct=self.async_step_profiles,
+            on_confirm=self._async_finish_profiles,
         )
 
     async def async_step_confirm_remove(

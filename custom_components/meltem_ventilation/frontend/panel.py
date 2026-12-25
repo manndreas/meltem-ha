@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final, override
 
@@ -14,6 +15,7 @@ from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_YAML
 from homeassistant.components.lovelace.dashboard import LovelaceConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import cached_json_fragment, json_fragment
 
@@ -39,6 +41,7 @@ _CHUNKS_DIR = _BUNDLE_DIR / "chunks"
 _STATIC_PATHS_REGISTERED_KEY = "meltem_ventilation_frontend_static_paths_registered"
 _EXTRA_JS_REGISTERED_KEY = "meltem_ventilation_frontend_extra_js_registered"
 _ER_SYNC_FIELDS: Final[frozenset[str]] = frozenset({"disabled_by", "name", "entity_id"})
+_DR_SYNC_FIELDS: Final[frozenset[str]] = frozenset({"name_by_user", "name"})
 # Delegate sidebar dashboard rendering to `ll-strategy-dashboard-meltem-ventilation` so every
 # connected browser builds views in its own Home Assistant profile language (`hass.locale.language`).
 _SIDEBAR_STRATEGY_CONFIG: Final[dict[str, Any]] = {
@@ -154,8 +157,44 @@ async def async_register_static_assets(hass: HomeAssistant) -> None:
         hass.data[_EXTRA_JS_REGISTERED_KEY] = True
 
 
+def _entity_sync_entry_id(hass: HomeAssistant, data: Mapping[str, Any]) -> tuple[bool, str | None]:
+    """Return ``(matched, config_entry_id)`` when an entity registry event warrants a refresh."""
+
+    changes = data.get("changes")
+    entity_id = data.get("entity_id")
+    if (
+        data.get("action") != "update"
+        or not isinstance(changes, dict)
+        or not (set(changes) & _ER_SYNC_FIELDS)
+        or not isinstance(entity_id, str)
+    ):
+        return False, None
+    reg_entry = er.async_get(hass).async_get(entity_id)
+    if reg_entry is None or reg_entry.platform != DOMAIN:
+        return False, None
+    return True, reg_entry.config_entry_id
+
+
+def _device_sync_entry_id(hass: HomeAssistant, data: Mapping[str, Any]) -> tuple[bool, str | None]:
+    """Return ``(matched, config_entry_id)`` when a device registry rename warrants a refresh."""
+
+    changes = data.get("changes")
+    device_id = data.get("device_id")
+    if (
+        data.get("action") != "update"
+        or not isinstance(changes, dict)
+        or not (set(changes) & _DR_SYNC_FIELDS)
+        or not isinstance(device_id, str)
+    ):
+        return False, None
+    device = dr.async_get(hass).async_get(device_id)
+    if device is None or not any(dom == DOMAIN for dom, _ in device.identifiers):
+        return False, None
+    return True, device.config_entry_id
+
+
 def register_entity_registry_sync(hass: HomeAssistant) -> None:
-    """Refresh the sidebar dashboard when a Meltem entity is enabled, disabled, or renamed."""
+    """Refresh the sidebar dashboard when a Meltem entity or device is enabled, disabled, or renamed."""
 
     pending = False
     pending_entry_ids: set[str | None] = set()
@@ -175,28 +214,31 @@ def register_entity_registry_sync(hass: HomeAssistant) -> None:
         async_notify_frontend_update(hass, entry_id=scoped_entry, topic="config")
 
     @callback
-    def _on_entity_registry_updated(
-        event: Event[er.EventEntityRegistryUpdatedData],
-    ) -> None:
+    def _schedule_sync(entry_id: str | None) -> None:
         nonlocal pending
-        data = event.data
-        if data.get("action") != "update":
-            return
-        changes = data.get("changes")
-        if not isinstance(changes, dict) or not (set(changes) & _ER_SYNC_FIELDS):
-            return
-        entity_id = data.get("entity_id")
-        if not isinstance(entity_id, str):
-            return
-        reg_entry = er.async_get(hass).async_get(entity_id)
-        if reg_entry is None or reg_entry.platform != DOMAIN:
-            return
-        pending_entry_ids.add(reg_entry.config_entry_id)
+        pending_entry_ids.add(entry_id)
         if not pending:
             pending = True
             hass.loop.call_soon(_flush_er_sync)
 
+    @callback
+    def _on_entity_registry_updated(
+        event: Event[er.EventEntityRegistryUpdatedData],
+    ) -> None:
+        matched, entry_id = _entity_sync_entry_id(hass, event.data)
+        if matched:
+            _schedule_sync(entry_id)
+
+    @callback
+    def _on_device_registry_updated(
+        event: Event[dr.EventDeviceRegistryUpdatedData],
+    ) -> None:
+        matched, entry_id = _device_sync_entry_id(hass, event.data)
+        if matched:
+            _schedule_sync(entry_id)
+
     hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_entity_registry_updated)
+    hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _on_device_registry_updated)
 
 
 def _sidebar_candidate_entries(

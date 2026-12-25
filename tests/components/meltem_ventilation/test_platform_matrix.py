@@ -644,7 +644,7 @@ async def test_external_input_number_reads_only_while_enabled(
     read_setting.return_value = value
     coordinator.async_set_updated_data({"unit_1": RoomState(target_level=30)})
     async with coordinator._gateway_lock:
-        assert await coordinator._async_read_optional_gateway_values_due() == {"unit_1"}
+        assert (await coordinator._async_read_optional_gateway_values_due()).room_keys == {"unit_1"}
     coordinator.async_update_listeners()
     await hass.async_block_till_done()
 

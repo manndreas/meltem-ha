@@ -794,10 +794,18 @@ class TestRoomOverviewWidget:
         assert "usb-secret-gw" not in failed["write_status_detail"]
         assert "R00A123" not in failed["write_status_detail"]
 
-        # Expired write failures (> retention) are pruned from active status.
+        # Wall-clock jumps alone do not expire a write while monotonic age is fresh,
+        # whereas monotonic expiry (> retention) prunes it from active status.
         old = coord.write_confirmations.by_room["slave_2"]["airflow_levels"]
         coord.write_confirmations.by_room["slave_2"]["airflow_levels"] = replace(
             old, started_at=ts - timedelta(seconds=900)
+        )
+        assert build_room_overview_response(hass, unit="slave_2")["write_status"] == "failed"
+
+        coord.write_confirmations.by_room["slave_2"]["airflow_levels"] = replace(
+            old,
+            started_at=ts - timedelta(seconds=900),
+            started_monotonic=(old.started_monotonic or 0.0) - 900.0,
         )
         assert build_room_overview_response(hass, unit="slave_2")["write_status"] is None
 
@@ -1277,7 +1285,11 @@ class TestUnitSettingsWidget:
             "control_setting:humidity_starting_point"
         ]
         coord.write_confirmations.by_room["slave_2"]["control_setting:humidity_starting_point"] = (
-            replace(old_setting, started_at=ts - timedelta(seconds=900))
+            replace(
+                old_setting,
+                started_at=ts - timedelta(seconds=900),
+                started_monotonic=(old_setting.started_monotonic or 0.0) - 900.0,
+            )
         )
         coord.write_confirmations.record_pending(
             "slave_2", "control_setting:co2_starting_point", 800, baseline=fresh

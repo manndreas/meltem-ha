@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Coroutine, Iterator, Mapping
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 from homeassistant.core import HomeAssistant
 
@@ -30,6 +30,13 @@ from .models import CoordinatorClient, GatewayRfStatistics, RoomConfig
 from .new_units import NEW_UNIT_CHECK_FIRST_DELAY_SECONDS, NEW_UNIT_CHECK_SECONDS, NewUnitIssue
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class OptionalReadResult(NamedTuple):
+    """Outcome of one optional-read sweep under the gateway lock."""
+
+    gateway_updated: bool
+    room_keys: set[str]
 
 
 class OptionalGatewayRead[T]:
@@ -323,10 +330,12 @@ class OnDemandReads:
                 seconds = min(seconds, max(tick_seconds, due_in))
         return seconds
 
-    async def async_read_due(self, on_read: Callable[[], None]) -> set[str]:
+    async def async_read_due(self, on_read: Callable[[], None]) -> OptionalReadResult:
+        gateway_updated = False
         for read in self.gateway_reads.values():
             if await read.async_read_if_due():
                 on_read()
+                gateway_updated = True
         due_reads = [
             (due, room_key, read)
             for (room_key, _key), read in self.room_reads.items()
@@ -335,8 +344,8 @@ class OnDemandReads:
         for _, room_key, read in sorted(due_reads, key=lambda item: item[0]):
             if await read.async_read_if_due():
                 on_read()
-                return {room_key}
-        return set()
+                return OptionalReadResult(gateway_updated, {room_key})
+        return OptionalReadResult(gateway_updated, set())
 
     def shutdown(self) -> None:
         for read in self._all_reads():

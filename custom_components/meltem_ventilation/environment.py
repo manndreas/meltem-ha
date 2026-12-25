@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Final, TypeIs
+from typing import Final
 
+from .coercion import is_finite_number
 from .models import RoomState
 
 _LOGGER = logging.getLogger(__name__)
@@ -16,10 +17,6 @@ VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K: Final = 0.34
 MIN_EFFICIENCY_DELTA_T_C: Final = 2.0
 
 
-def _finite_number(value: int | float | None) -> TypeIs[int | float]:
-    return value is not None and not isinstance(value, bool) and math.isfinite(value)
-
-
 def _validated_thermal_inputs(
     outdoor_temperature: float | None,
     extract_temperature: float | None,
@@ -28,11 +25,11 @@ def _validated_thermal_inputs(
     extract_air_flow: int | None,
 ) -> tuple[float, float, float, int, int] | None:
     if not (
-        _finite_number(outdoor_temperature)
-        and _finite_number(extract_temperature)
-        and _finite_number(supply_temperature)
-        and _finite_number(supply_air_flow)
-        and _finite_number(extract_air_flow)
+        is_finite_number(outdoor_temperature)
+        and is_finite_number(extract_temperature)
+        and is_finite_number(supply_temperature)
+        and is_finite_number(supply_air_flow)
+        and is_finite_number(extract_air_flow)
     ):
         return None
     return (
@@ -62,8 +59,8 @@ def absolute_humidity(temperature: float | None, humidity: int | None) -> float 
     if temperature is None or humidity is None:
         return None
     if (
-        not _finite_number(temperature)
-        or not _finite_number(humidity)
+        not is_finite_number(temperature)
+        or not is_finite_number(humidity)
         or temperature <= -243.5
         or not 0 <= humidity <= 100
     ):
@@ -93,7 +90,7 @@ def dehumidification_possible(
     the room.
     """
 
-    if not _finite_number(absolute_humidity_extract) or not _finite_number(
+    if not is_finite_number(absolute_humidity_extract) or not is_finite_number(
         absolute_humidity_supply
     ):
         return None

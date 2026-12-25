@@ -25,6 +25,7 @@ from homeassistant.util.percentage import (
 )
 from homeassistant.util.scaling import int_states_in_range
 
+from .coercion import is_strict_int
 from .const import (
     DIRECTION_EXTRACT,
     DIRECTION_SUPPLY,
@@ -116,8 +117,7 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
             restored = extra.as_dict().get("last_on_percentage")
             if (
                 self._last_on_percentage is None
-                and isinstance(restored, int)
-                and not isinstance(restored, bool)
+                and is_strict_int(restored)
                 and 1 <= restored <= 100
             ):
                 self._last_on_percentage = restored

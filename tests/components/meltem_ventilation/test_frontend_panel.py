@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,9 +14,10 @@ from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_YAML
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.meltem_ventilation import i18n
+from custom_components.meltem_ventilation import coercion, i18n
 from custom_components.meltem_ventilation.const import CONF_SHOW_SIDEBAR_DASHBOARD, DOMAIN
 from custom_components.meltem_ventilation.frontend import (
     MeltemLovelaceDashboard,
@@ -45,9 +46,43 @@ class TestI18n:
         assert i18n.normalize_language("fr-FR") == "en"
         assert i18n.t("de", "dashboard.view_overview") == "Übersicht"
         assert i18n.t("en", "alerts.unit_error_title", unit="Living") == "Living: Device error"
+        assert i18n.t("de", "house_card.title") == "Gesamtlüftung"
+        assert i18n.t("en", "common_ui.mode_manual") == "Manual"
+
+        # Runtime catalogs are deep-frozen and omit JS-only card sections.
+        assert isinstance(i18n._CATALOGS, MappingProxyType)
+        assert isinstance(i18n._CATALOGS["en"], MappingProxyType)
+        assert isinstance(i18n._CATALOGS["en"]["dashboard"], MappingProxyType)
+        for js_section in i18n._JS_ONLY_CARD_SECTIONS:
+            assert js_section not in i18n._CATALOGS["en"]
+            assert js_section not in i18n._CATALOGS["de"]
+        assert i18n._freeze_value(["a", {"b": 1}]) == ("a", MappingProxyType({"b": 1}))
 
         with pytest.raises(KeyError):
             i18n.t("en", "does.not.exist")
+        with pytest.raises(KeyError):
+            i18n.t("en", "room_card.mode")
+
+    def test_coercion_helpers_handle_bools_strings_and_non_finite_values(self) -> None:
+        assert coercion.is_strict_int(42) is True
+        assert coercion.is_strict_int(True) is False
+        assert coercion.is_finite_number(3.5) is True
+        assert coercion.is_finite_number(float("nan")) is False
+        assert coercion.is_finite_number(False) is False
+        assert coercion.opt_int(5, default=1) == 5
+        assert coercion.opt_int(True, default=1) == 1
+        assert coercion.opt_int_or_none(7) == 7
+        assert coercion.opt_int_or_none("7") is None
+        assert coercion.coerce_optional_int(42) == 42
+        assert coercion.coerce_optional_int("42") == 42
+        assert coercion.coerce_optional_int("not-an-int") is None
+        assert coercion.coerce_optional_int(True) is None
+        assert coercion.coerce_optional_int(3.5) is None
+        assert coercion.coerce_non_negative_float(2.5) == 2.5
+        assert coercion.coerce_non_negative_float(-1.0) is None
+        assert coercion.coerce_non_negative_float(True) is None
+        assert coercion.opt_finite_round(1.26) == 1.3
+        assert coercion.opt_finite_round(float("inf")) is None
 
 
 class TestFrontendPanelAndStaticAssets:
@@ -164,6 +199,55 @@ class TestFrontendPanelAndStaticAssets:
             hass.bus.async_fire(
                 str(er.EVENT_ENTITY_REGISTRY_UPDATED),
                 {"action": "update", "entity_id": meltem_ent, "changes": {"name": "Living Air"}},
+            )
+            await hass.async_block_till_done()
+            await asyncio.sleep(0)
+            notify_dash.assert_called_once()
+            notify_fe.assert_called_once_with(hass, entry_id=entry.entry_id, topic="config")
+            notify_dash.reset_mock()
+            notify_fe.reset_mock()
+
+            # Device registry rename sync: filters irrelevant/foreign devices and coalesces renames.
+            dev_reg = dr.async_get(hass)
+            meltem_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+            assert meltem_dev is not None
+            other_dev = dev_reg.async_get_or_create(
+                config_entry_id=entry.entry_id,
+                identifiers={("other_domain", "dev_1")},
+                name="Foreign",
+            )
+            hass.bus.async_fire(
+                str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
+                {"action": "create", "device_id": meltem_dev.id, "changes": {"name_by_user": "A"}},
+            )
+            hass.bus.async_fire(
+                str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
+                {"action": "update", "device_id": meltem_dev.id, "changes": {"area_id": "a1"}},
+            )
+            hass.bus.async_fire(
+                str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
+                {"action": "update", "device_id": 123, "changes": {"name_by_user": "A"}},
+            )
+            hass.bus.async_fire(
+                str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
+                {"action": "update", "device_id": other_dev.id, "changes": {"name_by_user": "B"}},
+            )
+            await hass.async_block_till_done()
+            await asyncio.sleep(0)
+            notify_dash.assert_not_called()
+            notify_fe.assert_not_called()
+
+            hass.bus.async_fire(
+                str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
+                {
+                    "action": "update",
+                    "device_id": meltem_dev.id,
+                    "changes": {"name_by_user": "Old Name"},
+                },
+            )
+            hass.bus.async_fire(
+                str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
+                {"action": "update", "device_id": meltem_dev.id, "changes": {"name": "Living"}},
             )
             await hass.async_block_till_done()
             await asyncio.sleep(0)
