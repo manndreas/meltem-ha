@@ -1,4 +1,4 @@
-# <img src="./custom_components/meltem_ventilation/brand/logo.png" alt="Meltem logo" width="36" align="absmiddle"> Meltem Modbus
+# <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/logo-banner-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/logo-banner.png"><img alt="Meltem Modbus — Local M-WRG airflow, heat recovery, and cross-ventilation" src="./docs/images/logo-banner-dark.png"></picture>
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.12%2B-18BCF2.svg?logo=homeassistant&logoColor=white)](https://www.home-assistant.io)
 [![HA Marketplace Custom](https://img.shields.io/badge/HA%20Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace)

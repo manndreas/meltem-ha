@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256" role="img" aria-label="Meltem Modbus icon">
+  <defs>
+    <linearGradient id="mm-icon-bg" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#141C24"/>
+      <stop offset="55%" stop-color="#0D131A"/>
+      <stop offset="100%" stop-color="#080B10"/>
+    </linearGradient>
+    <radialGradient id="mm-icon-ga" cx="30%" cy="28%" r="44%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mm-icon-gb" cx="72%" cy="72%" r="44%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mm-icon-rim" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="35%" stop-color="#38BDF8" stop-opacity="0.24"/>
+      <stop offset="72%" stop-color="#273645" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.24"/>
+    </linearGradient>
+    <linearGradient id="mm-icon-hi" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="mm-icon-hub" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#2B3B4C"/>
+      <stop offset="55%" stop-color="#15202B"/>
+      <stop offset="100%" stop-color="#0B1118"/>
+    </linearGradient>
+    <linearGradient id="mm-icon-c1" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#BAE6FD"/>
+      <stop offset="44%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="mm-icon-c2" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="44%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+    <linearGradient id="mm-icon-c3" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#99F6E4"/>
+      <stop offset="44%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="256" height="256" rx="60" fill="url(#mm-icon-bg)"/>
+  <rect x="0" y="0" width="256" height="256" rx="60" fill="url(#mm-icon-ga)"/>
+  <rect x="0" y="0" width="256" height="256" rx="60" fill="url(#mm-icon-gb)"/>
+  <rect x="5.5" y="5.5" width="245" height="245" rx="54.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="1.1"/>
+  <rect x="0.9" y="0.9" width="254.2" height="254.2" rx="59.1" fill="none" stroke="url(#mm-icon-rim)" stroke-width="1.8"/>
+  <circle cx="128" cy="128" r="101" fill="none" stroke="#FFFFFF" stroke-opacity="0.075" stroke-width="1.6"/>
+  <g transform="rotate(-14 128 128)">
+    <g transform="rotate(0 128 128)">
+      <path d="M 116 105 C 103 77, 108 38, 140 34 C 178 30, 212 61, 212 98 C 212 115, 200 124, 186 120 C 170 115, 160 105, 144 104 C 132 103, 123 108, 116 105 Z" fill="url(#mm-icon-c1)" stroke="url(#mm-icon-hi)" stroke-width="1.2"/>
+      <path d="M 116 105 C 103 77, 108 38, 140 34 C 178 30, 212 61, 212 98 C 192 78, 158 76, 116 105 Z" fill="#FFFFFF" fill-opacity="0.11"/>
+      <path d="M 124 53 C 147 43, 182 52, 198 79" fill="none" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="3.0" stroke-linecap="round"/>
+    </g>
+    <g transform="rotate(120 128 128)">
+      <path d="M 116 105 C 103 77, 108 38, 140 34 C 178 30, 212 61, 212 98 C 212 115, 200 124, 186 120 C 170 115, 160 105, 144 104 C 132 103, 123 108, 116 105 Z" fill="url(#mm-icon-c2)" stroke="url(#mm-icon-hi)" stroke-width="1.2"/>
+      <path d="M 116 105 C 103 77, 108 38, 140 34 C 178 30, 212 61, 212 98 C 192 78, 158 76, 116 105 Z" fill="#FFFFFF" fill-opacity="0.10"/>
+      <path d="M 124 53 C 147 43, 182 52, 198 79" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="3.0" stroke-linecap="round"/>
+    </g>
+    <g transform="rotate(240 128 128)">
+      <path d="M 116 105 C 103 77, 108 38, 140 34 C 178 30, 212 61, 212 98 C 212 115, 200 124, 186 120 C 170 115, 160 105, 144 104 C 132 103, 123 108, 116 105 Z" fill="url(#mm-icon-c3)" stroke="url(#mm-icon-hi)" stroke-width="1.2"/>
+      <path d="M 116 105 C 103 77, 108 38, 140 34 C 178 30, 212 61, 212 98 C 192 78, 158 76, 116 105 Z" fill="#FFFFFF" fill-opacity="0.11"/>
+      <path d="M 124 53 C 147 43, 182 52, 198 79" fill="none" stroke="#FFFFFF" stroke-opacity="0.36" stroke-width="3.0" stroke-linecap="round"/>
+    </g>
+  </g>
+  <circle cx="128" cy="128" r="30" fill="#0D131A"/>
+  <circle cx="128" cy="128" r="24" fill="url(#mm-icon-hub)" stroke="#E2F1FA" stroke-opacity="0.42" stroke-width="2.2"/>
+  <circle cx="128" cy="128" r="10" fill="#E2F1FA" fill-opacity="0.96"/>
+</svg>
