@@ -32,7 +32,7 @@ import {
 
 const _VISIBILITY_REFRESH_MIN_MS = 60_000;
 
-export interface ChartSeriesHostCallbacks {
+interface ChartSeriesHostCallbacks {
   getHass: () => HomeAssistant | null;
   getMeta: () => ClimateHistoryMetaPayload | null;
   getMetric: () => MeltemChartMetric;

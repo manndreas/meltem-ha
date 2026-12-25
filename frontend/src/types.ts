@@ -19,7 +19,7 @@ export interface HassConnection {
   removeEventListener?(event: string, listener: () => void): void;
 }
 
-export interface HassUser {
+interface HassUser {
   id?: string;
   name?: string;
   is_admin?: boolean;

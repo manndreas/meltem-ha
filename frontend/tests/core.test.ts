@@ -32,7 +32,6 @@ import {
   resolveRoomHref,
   runSequentialUnitWrites,
   tCard,
-  unrefTimer,
 } from "../src/cards/shared.ts";
 import { MeltemSystemHealthCard } from "../src/cards/system_health/system-health-card.ts";
 import { MeltemUnitSettingsCard } from "../src/cards/unit_settings/unit-settings-card.ts";
@@ -55,6 +54,7 @@ import {
   resolveIntlLocale,
   resolveTemperatureUnit,
 } from "../src/shared/format.ts";
+import { unrefTimer } from "../src/shared/timer.ts";
 import {
   MeltemDashboardStrategy,
   MeltemSectionStrategy,

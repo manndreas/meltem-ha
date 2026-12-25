@@ -24,10 +24,10 @@ export interface HrvCardConfig {
   language?: string;
 }
 
-export type HrvFlowMode =
+type HrvFlowMode =
   "balanced" | "unbalanced" | "supply_only" | "extract_only" | "stopped" | "unavailable";
 
-export type HrvLabels = Readonly<Record<HrvCardI18nKey, string>>;
+type HrvLabels = Readonly<Record<HrvCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 const _FLOW_DURATION_BUCKETS_S = [2.8, 2.3, 1.8, 1.3, 0.8] as const;

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemHeatRecoveryCard } from "../src/cards/hrv/hrv-card.ts";
 import {
   buildSchematicAriaLabel,
@@ -17,6 +16,7 @@ import {
   hrvFlowModeBadge,
   schematicAirflows,
 } from "../src/cards/hrv/hrv-logic.ts";
+import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/shared.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../src/generated/i18n/hrv.ts";
 import { defineElementOnce } from "../src/registry.ts";

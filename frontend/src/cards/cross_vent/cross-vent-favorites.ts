@@ -22,13 +22,13 @@ import {
   saveLocalFavorites,
 } from "./cross-vent-logic.ts";
 
-export type CrossVentFavoritesHost = ReactiveControllerHost &
+type CrossVentFavoritesHost = ReactiveControllerHost &
   HTMLElement & {
     readonly updateComplete: Promise<unknown>;
     readonly shadowRoot: ShadowRoot | null;
   };
 
-export interface CrossVentFavoritesCallbacks {
+interface CrossVentFavoritesCallbacks {
   getEntryId: () => string | null | undefined;
   getLang: () => string;
   onSyncFavorites: (favorites: readonly CrossVentLocalFavorite[]) => void;

@@ -46,7 +46,7 @@ function _paramsEqual(
   return true;
 }
 
-export interface WidgetDataOptions<T> {
+interface WidgetDataOptions<T> {
   subscribeType: string;
   fallbackType: string;
   getParams: () => Record<string, unknown>;

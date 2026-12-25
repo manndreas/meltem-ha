@@ -20,8 +20,6 @@ import {
   isTerminalWriteIssue,
 } from "../shared.ts";
 
-export { type CardTone, type ChipTone, co2ChipTone, isSensorControlledMode };
-
 export interface ModeBadgeInfo {
   label: string;
   tone: ChipTone;
@@ -55,7 +53,7 @@ export interface RoomWriteBadge {
 export type RoomCardLayout = "full" | "compact" | "tile";
 export type RoomKpiMode = "all" | "overview" | "air_quality" | "none";
 
-export interface TileAlertInfo {
+interface TileAlertInfo {
   severity: "error" | "warn" | "info";
   icon: string;
   label: string;
@@ -63,7 +61,7 @@ export interface TileAlertInfo {
   entityId: string | null;
 }
 
-export interface TileKpiItem {
+interface TileKpiItem {
   key: "room_temp" | "humidity" | "co2" | "voc";
   icon: string;
   label: string;

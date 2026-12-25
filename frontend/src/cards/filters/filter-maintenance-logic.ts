@@ -6,8 +6,8 @@ import type { FilterMaintenanceItemPayload } from "../../generated/ws_types.ts";
 import { formatDateTime } from "../../shared/format.ts";
 import type { CardTone } from "../shared.ts";
 
-export const FILTER_SCALE_DAYS = 180;
-export const FILTER_WARN_DAYS = 30;
+const FILTER_SCALE_DAYS = 180;
+const FILTER_WARN_DAYS = 30;
 
 export type FilterUrgencyKind = "due" | "soon" | "ok" | "unavailable" | "unknown";
 

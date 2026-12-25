@@ -10,10 +10,7 @@ import {
   type CommonUiI18nKey,
 } from "../generated/i18n/common.ts";
 import { detectLang, formatDecimal, isGermanLang } from "../shared/format.ts";
-import { unrefTimer } from "../shared/timer.ts";
 import type { HomeAssistant, LevelSourceKind, WriteStatusKind } from "../types.ts";
-
-export { isGermanLang, unrefTimer };
 
 export type CardTone = "green" | "blue" | "amber" | "red" | "grey";
 export type ChipTone = "neutral" | "ok" | "warn" | "error" | "info";
@@ -60,7 +57,7 @@ export function co2ChipTone(ppm: number | null): ChipTone {
   return "ok";
 }
 
-export interface WriteStatusBadge {
+interface WriteStatusBadge {
   status: Exclude<WriteStatusKind, "superseded">;
   label: string;
   tone: ChipTone;
@@ -176,7 +173,7 @@ export function buildEntityWatchKey(
     .join("|");
 }
 
-export interface SensorCapableUnitLike {
+interface SensorCapableUnitLike {
   name: string;
   device_id: string | null;
   max_airflow: number;
@@ -203,6 +200,34 @@ export interface PlainBalancedTarget {
 export interface SensorReturnPlan {
   sensorTargets: SensorModeTarget[];
   plainBalancedTargets: PlainBalancedTarget[];
+}
+
+/** Build sequential HA service-call targets from a computed sensor-return plan. */
+export function buildSensorReturnTargets(
+  hass: HomeAssistant,
+  plan: SensorReturnPlan,
+): SequentialUnitWriteTarget[] {
+  return [
+    ...plan.sensorTargets.map((target) => ({
+      unitName: target.unitName,
+      run: () =>
+        callHaService(hass, "select", "select_option", {
+          entity_id: target.entityId,
+          option: target.option,
+        }),
+    })),
+    ...plan.plainBalancedTargets.map((target) => ({
+      unitName: target.unitName,
+      run: () =>
+        callHaService(
+          hass,
+          "meltem_ventilation",
+          "set_airflow",
+          { supply_airflow: target.airflow, extract_airflow: target.airflow },
+          { device_id: target.deviceId },
+        ),
+    })),
+  ];
 }
 
 /** Return true when a unit exposes both an `operation_mode` entity and a default sensor mode. */
@@ -265,7 +290,7 @@ export interface SequentialUnitWriteTarget {
   run: () => Promise<void>;
 }
 
-export interface SequentialWriteBatchResult {
+interface SequentialWriteBatchResult {
   ok: boolean;
   updated: string[];
   aborted: boolean;

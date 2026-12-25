@@ -1,10 +1,6 @@
 import { css } from "lit";
 
 export const FILTER_MAINTENANCE_CARD_STYLES = css`
-  .fm-title {
-    margin: 0;
-  }
-
   .fm-post-error {
     margin-bottom: 10px;
   }

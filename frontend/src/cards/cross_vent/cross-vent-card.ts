@@ -31,6 +31,7 @@ import {
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
+  MV_CROSS_BANNER_STYLES,
   MV_SEGMENTED_STYLES,
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
@@ -49,6 +50,7 @@ import {
 import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   buildEntityWatchKey,
+  buildSensorReturnTargets,
   callHaService,
   DEFAULT_BALANCED_RETURN_AIRFLOW,
   focusShadowElement,
@@ -57,7 +59,6 @@ import {
   resolveCardLabels,
   resolveCardLang,
   runSequentialUnitWrites,
-  type SequentialUnitWriteTarget,
 } from "../shared.ts";
 import { CrossVentFavoritesController } from "./cross-vent-favorites.ts";
 import {
@@ -110,6 +111,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     MV_CHIP_STYLES,
     MV_SEGMENTED_STYLES,
     MV_STATUS_TONE_STYLES,
+    MV_CROSS_BANNER_STYLES,
     CROSS_VENT_CARD_STYLES,
   ];
 
@@ -453,7 +455,8 @@ export class MeltemCrossVentilationCard extends LitElement {
     const lang = this._lang();
     const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, lang);
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
-    const { sensorTargets, plainBalancedTargets } = planSensorReturn(data.units, returnFlow);
+    const plan = planSensorReturn(data.units, returnFlow);
+    const { sensorTargets, plainBalancedTargets } = plan;
     if (sensorTargets.length === 0 && plainBalancedTargets.length === 0) {
       this._actionError = null;
       showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
@@ -461,30 +464,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     }
 
     await this._runAction("sensor", async (hass, isActive) => {
-      const targets: SequentialUnitWriteTarget[] = [
-        ...sensorTargets.map((target) => ({
-          unitName: target.unitName,
-          run: () =>
-            callHaService(hass, "select", "select_option", {
-              entity_id: target.entityId,
-              option: target.option,
-            }),
-        })),
-        ...plainBalancedTargets.map((target) => ({
-          unitName: target.unitName,
-          run: () =>
-            callHaService(
-              hass,
-              "meltem_ventilation",
-              "set_airflow",
-              {
-                supply_airflow: target.airflow,
-                extract_airflow: target.airflow,
-              },
-              { device_id: target.deviceId },
-            ),
-        })),
-      ];
+      const targets = buildSensorReturnTargets(hass, plan);
       const res = await runSequentialUnitWrites(targets, lang, isActive);
       if (res.aborted) return null;
       if (!res.ok) {
@@ -815,19 +795,19 @@ export class MeltemCrossVentilationCard extends LitElement {
     const activeCv = data.active_cross_ventilation;
     return html`
       <div
-        class="mv-cv-live-region ${activeCv.active ? "" : "is-empty"}"
+        class="mv-live-region mv-cv-live-region ${activeCv.active ? "" : "is-empty"}"
         role="status"
         aria-live="polite"
       >
         ${
           activeCv.active
             ? html`
-                <div class="mv-cv-banner">
-                  <div class="mv-cv-banner-info">
+                <div class="mv-cross-banner">
+                  <div class="mv-cross-banner-info">
                     <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
-                    <div class="mv-cv-banner-text">
+                    <div class="mv-cross-banner-text">
                       <span class="mv-cv-banner-title-row">
-                        <span class="mv-cv-banner-title">${common.cross_vent_active}</span>
+                        <span class="mv-cross-banner-title">${common.cross_vent_active}</span>
                         ${
                           writeSummary.activePending
                             ? html`
@@ -839,7 +819,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                             : nothing
                         }
                       </span>
-                      <span class="mv-cv-banner-flow">
+                      <span class="mv-cross-banner-flow">
                         ${common.cross_vent_flow
                           .replaceAll("{supply_units}", activeCv.supply_units.join(", "))
                           .replaceAll("{supply_flow}", String(activeCv.supply_flow))
@@ -1497,7 +1477,7 @@ export class MeltemCrossVentilationCard extends LitElement {
           ${this._renderActiveBanner(data, writeSummary, labels, common)}
 
           <div
-            class="mv-cv-live-region ${this._actionError ? "" : "is-empty"}"
+            class="mv-live-region mv-cv-live-region ${this._actionError ? "" : "is-empty"}"
             role="alert"
           >
             ${

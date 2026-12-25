@@ -20,12 +20,11 @@ import {
   hasIntensiveCapableUnits,
   hasSensorCapableUnits,
   housePresetLabel,
-  isSensorControlledOperationMode,
-  planSensorReturn,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   sortHouseAlerts,
 } from "../src/cards/house/house-logic.ts";
+import { isSensorControlledOperationMode, planSensorReturn } from "../src/cards/shared.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../src/generated/i18n/house.ts";
 import { defineElementOnce } from "../src/registry.ts";

@@ -17,10 +17,10 @@ import type {
 import { formatDateTime } from "../../shared/format.ts";
 import { type CardTone, computeWriteStatusBadge, resolveCardLabels, tCard } from "../shared.ts";
 
-export const SUCCESS_RATE_OK_MIN = 98;
-export const SUCCESS_RATE_WARN_MIN = 90;
+const SUCCESS_RATE_OK_MIN = 98;
+const SUCCESS_RATE_WARN_MIN = 90;
 
-export const OPTIONAL_DIAGNOSTIC_READ_GROUPS: ReadonlySet<string> = new Set([
+const OPTIONAL_DIAGNOSTIC_READ_GROUPS: ReadonlySet<string> = new Set([
   "rf_last_seen",
   "rf_signal",
   "device_fault",
@@ -33,14 +33,14 @@ export type UnitHealthKind = "offline" | "fault" | "stale" | "ok" | "unknown";
 export type ReadGroupStateKind = "stale" | "retrying" | "unsupported" | "waiting" | "fresh";
 export type BadgeTone = "ok" | "warn" | "error" | "info" | "muted";
 
-export interface ReadGroupClassification {
+interface ReadGroupClassification {
   state: ReadGroupStateKind;
   tone: BadgeTone;
   isIssue: boolean;
   isWarnRow: boolean;
 }
 
-export interface PartitionedReadGroups {
+interface PartitionedReadGroups {
   issueGroups: SystemHealthReadGroupPayload[];
   waitingGroups: SystemHealthReadGroupPayload[];
   healthyGroups: SystemHealthReadGroupPayload[];

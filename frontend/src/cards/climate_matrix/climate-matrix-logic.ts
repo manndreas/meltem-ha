@@ -14,7 +14,7 @@ export interface ClimateMatrixCardConfig {
   language?: string;
 }
 
-export type ClimateMatrixLabels = Readonly<Record<ClimateMatrixCardI18nKey, string>>;
+type ClimateMatrixLabels = Readonly<Record<ClimateMatrixCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export interface MatrixColumns {
@@ -26,19 +26,19 @@ export interface MatrixColumns {
   hasDehum: boolean;
 }
 
-export interface MatrixModeBadge {
+interface MatrixModeBadge {
   label: string;
   tone: ChipTone;
   icon: string;
 }
 
-export interface MatrixAirflowDisplay {
+interface MatrixAirflowDisplay {
   text: string;
   split: boolean;
   known: boolean;
 }
 
-export interface MatrixSummary {
+interface MatrixSummary {
   total: number;
   offline: number;
   highCo2: number;

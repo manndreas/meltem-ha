@@ -12,14 +12,14 @@ import { detectLang, isGermanLang } from "../shared/format.ts";
 import type { HomeAssistant } from "../types.ts";
 import { CARD_METAS, type CardMeta, resolveCardSize, resolveGridOptions } from "./meta.ts";
 
-export interface LovelaceCardElement extends HTMLElement {
+interface LovelaceCardElement extends HTMLElement {
   hass?: HomeAssistant;
   setConfig(config: Record<string, unknown>): void;
   getCardSize?(): number;
   getGridOptions?(): Record<string, unknown>;
 }
 
-export interface LazyCardSpec extends CardMeta {
+interface LazyCardSpec extends CardMeta {
   load: () => Promise<CustomElementConstructor>;
 }
 

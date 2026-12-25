@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { isTerminalWriteIssue } from "../src/cards/shared.ts";
 import { MeltemUnitSettingsCard } from "../src/cards/unit_settings/unit-settings-card.ts";
 import {
   buildControlCurveGeometry,
@@ -8,7 +9,6 @@ import {
   effectiveSettingValue,
   isCurveModeActive,
   isSettingFieldWritable,
-  isTerminalWriteIssue,
   normalizeSettingInput,
   percentToApproxAirflow,
   stepSettingValue,

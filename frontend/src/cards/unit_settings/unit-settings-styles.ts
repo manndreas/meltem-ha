@@ -183,10 +183,6 @@ export const UNIT_SETTINGS_STYLES = css`
     color: var(--primary-text-color);
   }
 
-  :host(:dir(rtl)) .us-field-label-btn .mv-drill-icon {
-    transform: scaleX(-1);
-  }
-
   .us-dirty-dot {
     width: 6px;
     height: 6px;

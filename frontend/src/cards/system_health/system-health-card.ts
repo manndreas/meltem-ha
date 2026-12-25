@@ -79,7 +79,7 @@ import {
 } from "./system-health-logic.ts";
 import { SYSTEM_HEALTH_CARD_STYLES } from "./system-health-styles.ts";
 
-export interface SystemHealthCardConfig {
+interface SystemHealthCardConfig {
   type?: string;
   show_header?: boolean;
   default_expand_diagnostics?: boolean;
@@ -460,7 +460,6 @@ export class MeltemSystemHealthCard extends LitElement {
     return renderCardHeader({
       icon: "mdi:heart-pulse",
       title: this._t("title"),
-      titleClass: "sh-title",
       heading: true,
       trailing: renderEntityChip(this, {
         icon: spec.icon,

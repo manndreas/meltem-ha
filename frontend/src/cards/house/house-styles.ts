@@ -31,54 +31,6 @@ export const HOUSE_CARD_STYLES = css`
     transform: scaleX(-1);
   }
 
-  .mv-cross-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-    padding: 10px 12px;
-    border-radius: var(--mv-radius-m);
-    border: 1px solid color-mix(in srgb, var(--info-color, #0288d1) 42%, transparent);
-    background: color-mix(in srgb, var(--info-color, #0288d1) 10%, transparent);
-    color: var(--primary-text-color);
-  }
-
-  .mv-cross-banner-info {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    min-width: 0;
-    flex: 1 1 200px;
-  }
-
-  .mv-cross-banner-info ha-icon {
-    --mdc-icon-size: 19px;
-    color: var(--mv-supply-accent);
-    flex-shrink: 0;
-    margin-top: 1px;
-  }
-
-  .mv-cross-banner-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .mv-cross-banner-title {
-    font-size: var(--mv-font-s);
-    font-weight: 700;
-    line-height: var(--mv-lh-tight);
-  }
-
-  .mv-cross-banner-flow {
-    font-size: var(--mv-font-xs);
-    color: var(--mv-subtle-muted);
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
-  }
-
   .mv-cross-banner-actions {
     display: inline-flex;
     align-items: center;

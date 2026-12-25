@@ -11,13 +11,13 @@
 import { defineElementOnce } from "./registry.ts";
 import type { HomeAssistant } from "./types.ts";
 
-export interface DashboardStrategyConfig {
+interface DashboardStrategyConfig {
   type?: string;
   title?: string;
   language?: string;
 }
 
-export interface ViewStrategyConfig {
+interface ViewStrategyConfig {
   type?: string;
   view?: string;
   unit?: string;
@@ -27,7 +27,7 @@ export interface ViewStrategyConfig {
   language?: string;
 }
 
-export interface SectionStrategyConfig {
+interface SectionStrategyConfig {
   type?: string;
   section?: string;
   unit?: string;

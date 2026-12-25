@@ -1163,7 +1163,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     document.body.appendChild(card);
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-cv-banner")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
     });
     await card.updateComplete;
 
@@ -1415,7 +1415,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     document.body.appendChild(card);
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-cv-banner")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
     });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();

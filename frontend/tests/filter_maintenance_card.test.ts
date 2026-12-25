@@ -184,7 +184,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     });
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".fm-title")?.textContent?.trim()).toBe(
+      expect(card.shadowRoot?.querySelector(".mv-card-title")?.textContent?.trim()).toBe(
         "Filterwartung",
       );
     });

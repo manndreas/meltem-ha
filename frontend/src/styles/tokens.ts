@@ -231,6 +231,7 @@ export const MV_CARD_CHROME_STYLES = css`
   }
 
   .mv-card-title {
+    margin: 0;
     font-size: var(--mv-card-title-size, 1rem);
     font-weight: 600;
     line-height: var(--mv-lh-tight, 1.28);
@@ -956,5 +957,56 @@ export const MV_STATUS_TONE_STYLES = css`
   }
   ha-card.tone-grey {
     --mv-status-accent: var(--disabled-text-color, #9e9e9e);
+  }
+`;
+
+export const MV_CROSS_BANNER_STYLES = css`
+  .mv-cross-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 10px 12px;
+    border-radius: var(--mv-radius-m);
+    border: 1px solid color-mix(in srgb, var(--mv-supply-color) 42%, transparent);
+    background: color-mix(in srgb, var(--mv-supply-color) 10%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-cross-banner-info {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 200px;
+  }
+
+  .mv-cross-banner-info ha-icon {
+    --mdc-icon-size: 19px;
+    color: var(--mv-supply-accent);
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .mv-cross-banner-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .mv-cross-banner-title {
+    font-size: var(--mv-font-s);
+    font-weight: 700;
+    line-height: var(--mv-lh-tight);
+    color: var(--primary-text-color);
+  }
+
+  .mv-cross-banner-flow {
+    font-size: var(--mv-font-xs);
+    color: var(--mv-subtle-muted);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
   }
 `;

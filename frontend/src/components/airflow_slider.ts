@@ -28,7 +28,7 @@ const _SLIDER_STEP_KEYS = new Set([
   "End",
 ]);
 
-export type AirflowSliderTone = "balanced" | "supply" | "extract" | "intensive";
+type AirflowSliderTone = "balanced" | "supply" | "extract" | "intensive";
 
 export class MeltemAirflowSlider extends LitElement {
   static override styles = [

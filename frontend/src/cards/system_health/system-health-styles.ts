@@ -39,10 +39,6 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     }
   }
 
-  .sh-title {
-    margin: 0;
-  }
-
   .sh-post-error {
     margin-bottom: 10px;
   }

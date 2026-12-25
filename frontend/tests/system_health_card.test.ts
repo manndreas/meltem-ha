@@ -393,7 +393,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     });
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".sh-title")?.textContent?.trim()).toBe(
+      expect(card.shadowRoot?.querySelector(".mv-card-title")?.textContent?.trim()).toBe(
         "System & Modbus-Status",
       );
     });

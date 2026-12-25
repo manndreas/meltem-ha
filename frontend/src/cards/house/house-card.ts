@@ -30,6 +30,7 @@ import {
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
+  MV_CROSS_BANNER_STYLES,
   MV_SEGMENTED_STYLES,
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
@@ -47,11 +48,14 @@ import {
 import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   buildEntityWatchKey,
+  buildSensorReturnTargets,
   callHaService,
   canNavigateRoom,
+  DEFAULT_BALANCED_RETURN_AIRFLOW,
   dispatchMoreInfo,
   focusShadowElement,
   navigateToLovelacePath,
+  planSensorReturn,
   resolveCardLabels,
   resolveCardLang,
   runSequentialUnitWrites,
@@ -71,7 +75,6 @@ import {
   computeHouseSensorState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
-  DEFAULT_BALANCED_RETURN_AIRFLOW,
   defaultHouseCustomAirflow,
   HOUSE_QUICK_PRESETS,
   type HouseCardConfig,
@@ -80,7 +83,6 @@ import {
   hasIntensiveCapableUnits,
   hasSensorCapableUnits,
   housePresetLabel,
-  planSensorReturn,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   sortHouseAlerts,
@@ -118,6 +120,7 @@ export class MeltemHouseControlCard extends LitElement {
     MV_CONFIRM_BAR_STYLES,
     MV_CHIP_STYLES,
     MV_STATUS_TONE_STYLES,
+    MV_CROSS_BANNER_STYLES,
     HOUSE_CARD_STYLES,
   ];
 
@@ -424,7 +427,8 @@ export class MeltemHouseControlCard extends LitElement {
   ): Promise<void> {
     const hass = this._widget.hass;
     if (!hass || this._busy || data.gateway_connected === false) return;
-    const { sensorTargets, plainBalancedTargets } = planSensorReturn(data.units, returnFlow);
+    const plan = planSensorReturn(data.units, returnFlow);
+    const { sensorTargets, plainBalancedTargets } = plan;
     if (sensorTargets.length + plainBalancedTargets.length === 0) {
       this._actionError = null;
       this._confirmAllOff = false;
@@ -432,27 +436,7 @@ export class MeltemHouseControlCard extends LitElement {
       showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
       return;
     }
-    const batchTargets: SequentialUnitWriteTarget[] = [
-      ...sensorTargets.map((target) => ({
-        unitName: target.unitName,
-        run: () =>
-          callHaService(hass, "select", "select_option", {
-            entity_id: target.entityId,
-            option: target.option,
-          }),
-      })),
-      ...plainBalancedTargets.map((target) => ({
-        unitName: target.unitName,
-        run: () =>
-          callHaService(
-            hass,
-            "meltem_ventilation",
-            "set_airflow",
-            { supply_airflow: target.airflow, extract_airflow: target.airflow },
-            { device_id: target.deviceId },
-          ),
-      })),
-    ];
+    const batchTargets = buildSensorReturnTargets(hass, plan);
     await this._runUnitWriteBatch(batchTargets, () => {
       if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
         return common.toast_sensor_mixed

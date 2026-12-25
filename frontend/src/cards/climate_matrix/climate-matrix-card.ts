@@ -62,8 +62,6 @@ import {
 } from "./climate-matrix-logic.ts";
 import { CLIMATE_MATRIX_CARD_STYLES } from "./climate-matrix-styles.ts";
 
-export type { ClimateMatrixCardConfig };
-
 const _META = cardMeta("meltem-climate-matrix-card");
 const _WS_TYPE = "meltem_ventilation/climate_matrix";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_climate_matrix";
@@ -173,7 +171,6 @@ export class MeltemClimateMatrixCard extends LitElement {
     return renderCardHeader({
       icon: "mdi:thermometer-lines",
       title: this._t("title"),
-      titleClass: "cm-title",
       heading: true,
       trailing: html`
         <div class="cm-header-meta">

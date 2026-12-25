@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  CLIMATE_CHART_SELECT_UNIT_EVENT,
-  MeltemClimateChartCard,
-} from "../src/cards/climate_chart/climate-chart-card.ts";
+import { MeltemClimateChartCard } from "../src/cards/climate_chart/climate-chart-card.ts";
 import {
   availableMetricsForMeta,
   buildAreaPath,
@@ -48,6 +45,7 @@ import {
   thresholdForMetric,
   toEpochMs,
 } from "../src/cards/climate_chart/climate-chart-logic.ts";
+import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/shared.ts";
 import type { ClimateHistoryMetaPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import { makeClimateHistoryMeta as sampleMeta } from "./helpers/fixtures.ts";

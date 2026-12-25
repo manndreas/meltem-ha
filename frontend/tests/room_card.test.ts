@@ -6,7 +6,6 @@ import {
   averageMeasuredAirflow,
   buildTileKpis,
   clampAirflow,
-  co2ChipTone,
   computeActualMismatchText,
   computeAirflowHeadline,
   computeModeBadge,
@@ -20,7 +19,6 @@ import {
   formatDehumidifyTooltip,
   hrvStatusTooltip,
   isRoomStopped,
-  isSensorControlledMode,
   isTransientWriteStatus,
   loadRememberedAirflow,
   presetOptionIcon,
@@ -32,6 +30,10 @@ import {
   sensorOptionIcon,
   sensorOptionLabel,
 } from "../src/cards/room/room-logic.ts";
+import {
+  co2ChipTone,
+  isSensorControlledOperationMode as isSensorControlledMode,
+} from "../src/cards/shared.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { ROOM_CARD_I18N } from "../src/generated/i18n/room.ts";
 import { defineElementOnce } from "../src/registry.ts";

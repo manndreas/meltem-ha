@@ -38,13 +38,13 @@ export interface CrossVentCardConfig {
   language?: string;
 }
 
-export interface PlannedUnitFlow {
+interface PlannedUnitFlow {
   unit: CrossVentilationUnitPayload;
   flow: number;
   exceedsMax: boolean;
 }
 
-export type CrossVentIssueKind = "need_both" | "frost" | "capacity" | "offline" | "device_missing";
+type CrossVentIssueKind = "need_both" | "frost" | "capacity" | "offline" | "device_missing";
 
 export interface CrossVentIssue {
   kind: CrossVentIssueKind;
@@ -65,7 +65,7 @@ export interface CrossVentPlan {
   canStart: boolean;
 }
 
-export interface CrossVentActiveDraft {
+interface CrossVentActiveDraft {
   roles: Record<string, CrossVentRole>;
   airflow: number;
   balanceAirflow: boolean;
@@ -97,10 +97,9 @@ export interface CrossVentStorageLike {
   setItem(key: string, value: string): void;
 }
 
-export type CrossVentWriteBadgeKind =
-  "pending" | "mismatch" | "unconfirmed" | "unverifiable" | "failed";
+type CrossVentWriteBadgeKind = "pending" | "mismatch" | "unconfirmed" | "unverifiable" | "failed";
 
-export interface CrossVentUnitWriteBadge {
+interface CrossVentUnitWriteBadge {
   kind: CrossVentWriteBadgeKind;
   label: string;
   tone: ChipTone;

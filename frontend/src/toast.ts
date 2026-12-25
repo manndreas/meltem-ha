@@ -8,9 +8,9 @@
 
 import { unrefTimer } from "./shared/timer.ts";
 
-export type ToastKind = "info" | "success" | "warning" | "error";
+type ToastKind = "info" | "success" | "warning" | "error";
 
-export interface ToastOptions {
+interface ToastOptions {
   durationMs?: number;
   host?: EventTarget | null;
   kind?: ToastKind;

@@ -508,20 +508,11 @@ describe("shared card chrome templates", () => {
       }),
     ).toBeNull();
 
-    // renderCardHeader with and without extra classes/slots.
-    render(
-      renderCardHeader({
-        icon: "mdi:fan",
-        title: "Living",
-        headerClass: "custom-head",
-        titleClass: "custom-title",
-      }),
-      host,
-    );
-    expect(host.querySelector(".mv-card-header.custom-head")).not.toBeNull();
-    expect(host.querySelector(".mv-card-title.custom-title")?.textContent).toContain("Living");
+    // renderCardHeader with heading=true (<h2>) and default <div>.
+    render(renderCardHeader({ icon: "mdi:fan", title: "Living", heading: true }), host);
+    expect(host.querySelector(".mv-card-header h2.mv-card-title")?.textContent).toContain("Living");
     render(renderCardHeader({ icon: "mdi:fan", title: "Plain" }), host);
-    expect(host.querySelector(".mv-card-header")).not.toBeNull();
+    expect(host.querySelector(".mv-card-header div.mv-card-title")?.textContent).toContain("Plain");
 
     // alertSeverityIcon + renderAlertRow
     expect(alertSeverityIcon("error")).toBe("mdi:alert-circle-outline");
