@@ -21,7 +21,7 @@ import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../src/generated/i18n/hrv.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import { makeHrvRoomPayload } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass, mockCallWS } from "./helpers/hass.ts";
+import { captureEvents, makeMockHass, makeSubHass, mockCallWS, mountCard } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-hrv-card", MeltemHeatRecoveryCard);
 
@@ -261,17 +261,18 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
   });
 
   it("renders 4-airstream SVG schematic, full-tile dehumidification button, summer cooling, thermal drill-downs, and rounded .is-good", async () => {
-    const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
-    card.setConfig({ unit: "slave_2", show_header: true });
     const { hass, push } = makeSubHass(
       makeHrvRoomPayload({
         // HRV-6: 69.6 rounds to 70% and must earn .is-good consistently.
         heat_recovery_efficiency: 69.6,
       }),
     );
-    card.hass = hass;
+    const card = mountCard<MeltemHeatRecoveryCard>(
+      "mv-test-hrv-card",
+      { unit: "slave_2", show_header: true },
+      hass,
+    );
     expect(card.hass).toBe(hass);
-    document.body.appendChild(card);
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-hrv-schematic")).not.toBeNull();
@@ -461,10 +462,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     );
   });
 
-  it("refreshes in callWS fallback via _watchKey() and shows post-load refresh error banner (SH-5 / HRV-8 / HRV-12)", async () => {
-    const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
-    card.setConfig({ unit: "slave_2", show_header: true });
-
+  it("refreshes in callWS fallback via _watchKey() and shows post-load refresh error banner", async () => {
     let callCount = 0;
     const callWS = mockCallWS(async () => {
       callCount += 1;
@@ -473,13 +471,16 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       return makeHrvRoomPayload({ heat_recovery_efficiency: 91 });
     });
 
-    card.hass = makeMockHass({
-      states: {
-        "sensor.living_hrv": { state: "82", last_updated: "2026-12-22T20:00:00Z" },
-      },
-      callWS,
-    });
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHeatRecoveryCard>(
+      "mv-test-hrv-card",
+      { unit: "slave_2", show_header: true },
+      makeMockHass({
+        states: {
+          "sensor.living_hrv": { state: "82", last_updated: "2026-12-22T20:00:00Z" },
+        },
+        callWS,
+      }),
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("82%");
@@ -537,11 +538,8 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
 
     vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
-    const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
-    card.setConfig({ unit: "slave_2" });
     const { hass, push } = makeSubHass(makeHrvRoomPayload());
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHeatRecoveryCard>("mv-test-hrv-card", { unit: "slave_2" }, hass);
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-hrv-svg")).not.toBeNull();
@@ -586,11 +584,12 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
 
     // Pre-render host width hint sets initial narrow orientation without ResizeObserver
     vi.stubGlobal("ResizeObserver", undefined);
-    const narrowCard = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
-    Object.defineProperty(narrowCard, "clientWidth", { value: 360, configurable: true });
-    narrowCard.setConfig({ unit: "slave_2" });
-    narrowCard.hass = makeSubHass(makeHrvRoomPayload()).hass;
-    document.body.appendChild(narrowCard);
+    const narrowCard = mountCard<MeltemHeatRecoveryCard>(
+      "mv-test-hrv-card",
+      { unit: "slave_2" },
+      makeSubHass(makeHrvRoomPayload()).hass,
+      { clientWidth: 360 },
+    );
     await vi.waitFor(() => {
       expect(narrowCard.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
     });
@@ -598,14 +597,6 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
   });
 
   it("supports opt-in room navigation pill, chart-sync event dispatch, and inline ΔT<2°C sub-label", async () => {
-    const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
-    card.setConfig({
-      unit: "slave_2",
-      show_header: true,
-      show_unit_badge: true,
-      room_navigation_enabled: true,
-      chart_sync_enabled: true,
-    });
     const { hass } = makeSubHass(
       makeHrvRoomPayload({
         supply_measured: 50,
@@ -614,8 +605,17 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
         heat_recovery_status: "temperature_spread_too_small",
       }),
     );
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHeatRecoveryCard>(
+      "mv-test-hrv-card",
+      {
+        unit: "slave_2",
+        show_header: true,
+        show_unit_badge: true,
+        room_navigation_enabled: true,
+        chart_sync_enabled: true,
+      },
+      hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-hrv-core-sub")).not.toBeNull();

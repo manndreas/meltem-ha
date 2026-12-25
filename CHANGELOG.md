@@ -109,6 +109,15 @@
   assignments during gateway rescans, hardened repair-issue cleanup across
   profile updates, and localized service error messages when no valid
   ventilation units are targeted.
+- **Dashboard styling, live updates & write confirmations:** Fixed active
+  whole-house preset button colors (*Intensive* orange, *Sensor* blue, *All
+  off* neutral) and danger/active button hover states; prevented detached card
+  listener leaks and redundant initial-load re-renders; refreshed the Lovelace
+  sidebar dashboard and cards immediately when Home Assistant devices are
+  renamed; pushed WebSocket diagnostics updates immediately on optional gateway
+  diagnostic reads; and switched write-confirmation status retention to a
+  monotonic clock so wall-clock/NTP jumps cannot prematurely hide or over-retain
+  badges.
 
 ### Other Changes
 

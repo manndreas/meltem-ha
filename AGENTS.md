@@ -101,7 +101,7 @@
      (`git checkout main && git pull --ff-only`).
 - **Versioning & releases:** `custom_components/meltem_ventilation/manifest.json`
   is the single source of truth for the version (`pyproject.toml` declares it as
-  `dynamic`, `package.json` has none; `test_entity_descriptions.py` enforces
+  `dynamic`, `package.json` has none; `test_metadata_and_translations.py` enforces
   this). Bump it together with `CHANGELOG.md` via a release PR
   (`chore(release): …`). After the release PR is merged and the `CI` run on
   `main` is green (`gh run list --branch main --limit 3`), tag and push `vX.Y.Z`

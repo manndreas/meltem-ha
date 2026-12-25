@@ -17,7 +17,7 @@ import {
 import type { UnitSettingsPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import { makeSettingField, makeUnitSettingsPayload as sampleSettings } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass } from "./helpers/hass.ts";
+import { captureEvents, makeMockHass, makeSubHass, mountCard } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-unit-settings-card", MeltemUnitSettingsCard);
 
@@ -155,11 +155,12 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       }
     });
 
-    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({ unit: "slave_2", default_expand_curves: true });
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", default_expand_curves: true },
+      makeMockHass({ callWS: async () => payload, callService }),
+    );
     expect(el.getCardSize()).toBe(6);
-    el.hass = makeMockHass({ callWS: async () => payload, callService });
-    document.body.appendChild(el);
 
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll(".us-curve-svg")).toHaveLength(2);
@@ -257,24 +258,25 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     const subDone = new Promise<void>((r) => {
       resolveSub = r;
     });
-    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({
-      entity: "number.living_humidity_start",
-      show_header: false,
-      default_expand_curves: true,
-    });
-    el.hass = makeMockHass({
-      connection: {
-        subscribeMessage: vi.fn(async (cb) => {
-          sub.push = cb as (p: UnitSettingsPayload) => void;
-          resolveSub();
-          return unsub;
-        }),
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      {
+        entity: "number.living_humidity_start",
+        show_header: false,
+        default_expand_curves: true,
       },
-      callWS: async () => sampleSettings(),
-      callService: async () => {},
-    });
-    document.body.appendChild(el);
+      makeMockHass({
+        connection: {
+          subscribeMessage: vi.fn(async (cb) => {
+            sub.push = cb as (p: UnitSettingsPayload) => void;
+            resolveSub();
+            return unsub;
+          }),
+        },
+        callWS: async () => sampleSettings(),
+        callService: async () => {},
+      }),
+    );
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mv-skeleton")).not.toBeNull();
 
@@ -305,10 +307,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     const nav = captureEvents(window, "location-changed");
 
     // 1) Disabled external input -> collapsed by default, expanding shows hint + device link
-    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({ unit: "slave_2", language: "de" });
-    el.hass = makeMockHass({ language: "de", callWS: async () => sampleSettings() });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", language: "de" },
+      makeMockHass({ language: "de", callWS: async () => sampleSettings() }),
+    );
     await vi.waitFor(() => {
       expect(
         el.shadowRoot?.querySelector('.us-disclosure-btn[data-section="external_input"]'),
@@ -359,10 +362,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         }),
       ],
     });
-    const el2 = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el2.setConfig({ unit: "slave_3", language: "en" });
-    el2.hass = makeMockHass({ callWS: async () => plainWithExt });
-    document.body.appendChild(el2);
+    const el2 = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_3", language: "en" },
+      makeMockHass({ callWS: async () => plainWithExt }),
+    );
     await vi.waitFor(() => {
       expect(el2.shadowRoot?.querySelector(".us-disclosure-body")).not.toBeNull();
     });
@@ -379,10 +383,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     const { hass: hass3, push: pushSettings } = makeSubHass(sampleSettings(), {
       callService: callSvc,
     });
-    const el3 = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el3.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
-    el3.hass = hass3;
-    document.body.appendChild(el3);
+    const el3 = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", language: "en", default_expand_curves: true },
+      hass3,
+    );
     await vi.waitFor(() => {
       expect(el3.shadowRoot?.querySelector("input.us-num-input")).not.toBeNull();
     });
@@ -421,15 +426,16 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
 
   it("renders error box and not-found state cleanly", async () => {
     let fail = true;
-    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({ unit: "slave_2" });
-    el.hass = makeMockHass({
-      callWS: async () => {
-        if (fail) throw new Error("WS failed");
-        return sampleSettings({ found: false });
-      },
-    });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2" },
+      makeMockHass({
+        callWS: async () => {
+          if (fail) throw new Error("WS failed");
+          return sampleSettings({ found: false });
+        },
+      }),
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
     });
@@ -446,10 +452,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       humidity_extract_air: 48, // below 60% starting point -> idle (outdoor color)
       co2_extract_air: 950, // above 800 ppm starting point -> active (warning color)
     });
-    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({ unit: "slave_2", show_profile_badge: false, language: "en" });
-    el.hass = makeMockHass({ callWS: async () => manualPayload });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", show_profile_badge: false, language: "en" },
+      makeMockHass({ callWS: async () => manualPayload }),
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(3);
     });
@@ -560,10 +567,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       write_status: "unconfirmed",
       write_status_detail: "Pending check",
     };
-    const offEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    offEl.setConfig({ unit: "slave_2", language: "en" });
-    offEl.hass = makeMockHass({ callWS: async () => offPayload });
-    document.body.appendChild(offEl);
+    const offEl = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", language: "en" },
+      makeMockHass({ callWS: async () => offPayload }),
+    );
     await vi.waitFor(() => {
       expect(offEl.shadowRoot?.querySelector(".us-mode-chip")).not.toBeNull();
     });
@@ -587,13 +595,14 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     offEl.remove();
 
     // Automatic mode shows Active chips on both curves and no inactive mode chip in the header.
-    const autoEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    autoEl.setConfig({ unit: "slave_2", language: "de" });
-    autoEl.hass = makeMockHass({
-      language: "de",
-      callWS: async () => sampleSettings({ operation_mode: "automatic" }),
-    });
-    document.body.appendChild(autoEl);
+    const autoEl = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async () => sampleSettings({ operation_mode: "automatic" }),
+      }),
+    );
     await vi.waitFor(() => {
       expect(autoEl.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(3);
     });
@@ -606,11 +615,9 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
 
   it("recovers from disconnect/target-switch mid-save, blocks offline writes, and aborts mid-batch offline", async () => {
     // Pre-hass renders loading skeleton (no 'unit not found' flash).
-    const preHassEl = document.createElement(
-      "mv-test-unit-settings-card",
-    ) as MeltemUnitSettingsCard;
-    preHassEl.setConfig({ unit: "" });
-    document.body.appendChild(preHassEl);
+    const preHassEl = mountCard<MeltemUnitSettingsCard>("mv-test-unit-settings-card", {
+      unit: "",
+    });
     await preHassEl.updateComplete;
     expect(preHassEl.shadowRoot?.querySelector(".mv-skeleton")).not.toBeNull();
     expect(preHassEl.shadowRoot?.textContent).not.toContain("not found");
@@ -639,10 +646,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
 
     const { hass, push } = makeSubHass(sampleSettings(), { callService });
     pushSub = push;
-    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({ unit: 2 as unknown as string, language: "en", default_expand_curves: true });
-    el.hass = hass;
-    document.body.appendChild(el);
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: 2 as unknown as string, language: "en", default_expand_curves: true },
+      hass,
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll("input.us-num-input").length).toBe(6);
     });
@@ -758,10 +766,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       callService,
     });
     pushSub = push;
-    const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    el.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
-    el.hass = hass;
-    document.body.appendChild(el);
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", language: "en", default_expand_curves: true },
+      hass,
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll("input.us-num-input").length).toBe(6);
     });
@@ -837,26 +846,27 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     expect(humMinField?.classList.contains("is-dirty")).toBe(true);
     expect(humMinField?.querySelector(".us-dirty-dot")).not.toBeNull();
 
-    // 5) SH-5 & US-16: Fallback mode watches data.entities and surfaces post-load WS refresh errors.
+    // Fallback mode watches data.entities and surfaces post-load WS refresh errors.
     let failFallback = false;
-    const fbEl = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-    fbEl.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
-    fbEl.hass = makeMockHass({
-      states: {
-        "binary_sensor.living_connectivity": { state: "on" },
-        "sensor.living_mode": { state: "automatic" },
-      },
-      callWS: async () => {
-        if (failFallback) throw new Error("Fallback poll failed");
-        return sampleSettings({
-          entities: {
-            connectivity: "binary_sensor.living_connectivity",
-            operation_mode: "sensor.living_mode",
-          },
-        });
-      },
-    });
-    document.body.appendChild(fbEl);
+    const fbEl = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", language: "en", default_expand_curves: true },
+      makeMockHass({
+        states: {
+          "binary_sensor.living_connectivity": { state: "on" },
+          "sensor.living_mode": { state: "automatic" },
+        },
+        callWS: async () => {
+          if (failFallback) throw new Error("Fallback poll failed");
+          return sampleSettings({
+            entities: {
+              connectivity: "binary_sensor.living_connectivity",
+              operation_mode: "sensor.living_mode",
+            },
+          });
+        },
+      }),
+    );
     await vi.waitFor(() => {
       expect(fbEl.shadowRoot?.querySelectorAll("svg.us-curve-svg").length).toBe(2);
     });
@@ -880,10 +890,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
   it("expires optimistic _applied values after 20s even when no WebSocket push arrives", async () => {
     vi.useFakeTimers();
     try {
-      const el = document.createElement("mv-test-unit-settings-card") as MeltemUnitSettingsCard;
-      el.setConfig({ unit: "slave_2", language: "en", default_expand_curves: true });
-      el.hass = makeSubHass(sampleSettings()).hass;
-      document.body.appendChild(el);
+      const el = mountCard<MeltemUnitSettingsCard>(
+        "mv-test-unit-settings-card",
+        { unit: "slave_2", language: "en", default_expand_curves: true },
+        makeSubHass(sampleSettings()).hass,
+      );
       await vi.advanceTimersByTimeAsync(10);
       await el.updateComplete;
 
@@ -1036,21 +1047,20 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       el.remove();
 
       // US-15: Plain unit (0 curves) reports compact card size 3.
-      const plainEl = document.createElement(
+      const plainEl = mountCard<MeltemUnitSettingsCard>(
         "mv-test-unit-settings-card",
-      ) as MeltemUnitSettingsCard;
-      plainEl.setConfig({ unit: "slave_3", show_profile_badge: false, language: "en" });
-      plainEl.hass = makeMockHass({
-        callWS: async () =>
-          sampleSettings({
-            name: "Hallway",
-            supports_humidity_control: false,
-            supports_co2_control: false,
-            humidity_settings: [],
-            co2_settings: [],
-          }),
-      });
-      document.body.appendChild(plainEl);
+        { unit: "slave_3", show_profile_badge: false, language: "en" },
+        makeMockHass({
+          callWS: async () =>
+            sampleSettings({
+              name: "Hallway",
+              supports_humidity_control: false,
+              supports_co2_control: false,
+              humidity_settings: [],
+              co2_settings: [],
+            }),
+        }),
+      );
       await vi.waitFor(() => {
         expect(plainEl.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
       });
@@ -1086,17 +1096,16 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       plainEl.remove();
 
       // Switching unit via device_id resets dirty draft cleanly.
-      const switchEl = document.createElement(
+      const switchEl = mountCard<MeltemUnitSettingsCard>(
         "mv-test-unit-settings-card",
-      ) as MeltemUnitSettingsCard;
-      switchEl.setConfig({ unit: "dev_living", default_expand_curves: true, language: "en" });
-      switchEl.hass = makeMockHass({
-        callWS: async (msg) =>
-          msg.unit === "dev_bedroom"
-            ? sampleSettings({ unit_key: "slave_3", name: "Bedroom" })
-            : sampleSettings({ unit_key: "slave_2", name: "Living" }),
-      });
-      document.body.appendChild(switchEl);
+        { unit: "dev_living", default_expand_curves: true, language: "en" },
+        makeMockHass({
+          callWS: async (msg) =>
+            msg.unit === "dev_bedroom"
+              ? sampleSettings({ unit_key: "slave_3", name: "Bedroom" })
+              : sampleSettings({ unit_key: "slave_2", name: "Living" }),
+        }),
+      );
       await vi.waitFor(() => {
         expect(switchEl.shadowRoot?.querySelector("input.us-num-input")).not.toBeNull();
       });

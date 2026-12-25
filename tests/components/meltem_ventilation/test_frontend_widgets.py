@@ -24,6 +24,7 @@ from custom_components.meltem_ventilation.const import (
     DOMAIN,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
 )
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.frontend import (
     build_climate_history_meta_response,
@@ -937,9 +938,10 @@ class TestClimateChartAndMatrixWidgets:
         set_coordinator_rooms(coord, [bath], {"slave_3": bath_state})
         assert build_climate_history_meta_response(hass)["scope"] == "room"
 
-    async def test_multi_room_compare_units_thermal_opt_in_and_climate_matrix(
-        self, hass: HomeAssistant
-    ) -> None:
+    @staticmethod
+    def _setup_multi_room_climate_entry(
+        hass: HomeAssistant,
+    ) -> tuple[MockConfigEntry, MeltemDataUpdateCoordinator]:
         living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
         bedroom = RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3)
         office = RoomConfig(key="slave_4", name="Office", profile="ii_fc_voc", slave=4)
@@ -1065,6 +1067,12 @@ class TestClimateChartAndMatrixWidgets:
             ],
         )
         register_unit_entities(hass, entry, "slave_5", [("sensor", "humidity_extract_air")])
+        return entry, coord
+
+    async def test_house_compare_units_skips_plain_rooms_and_disabled_entities(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry, _ = self._setup_multi_room_climate_entry(hass)
 
         # House compare_units includes only climate rooms (skips s_plain) and hides opt-in thermal power.
         house_meta = build_climate_history_meta_response(hass, scope="house", language="en")
@@ -1100,6 +1108,11 @@ class TestClimateChartAndMatrixWidgets:
             for u in build_climate_history_meta_response(hass, scope="house")["compare_units"]
         ] == ["slave_2", "slave_3", "slave_4"]
 
+    async def test_room_and_house_history_meta_surface_opt_in_thermal_power(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry, _ = self._setup_multi_room_climate_entry(hass)
+
         # Room scope exposes enabled absolute_humidity_* and keeps thermal power opt-in.
         room_meta = build_climate_history_meta_response(hass, scope="room", unit="slave_2")
         assert room_meta["compare_units"] == []
@@ -1128,6 +1141,17 @@ class TestClimateChartAndMatrixWidgets:
         house_thermal = build_climate_history_meta_response(hass, scope="house")
         assert house_thermal["live"]["heat_recovery_power"] == 480.0
         assert house_thermal["live"]["heat_loss_power"] == 62.0
+
+    async def test_climate_matrix_live_metrics_pending_overlay_and_offline_isolation(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry, coord = self._setup_multi_room_climate_entry(hass)
+        register_unit_entities(
+            hass,
+            entry,
+            "slave_2",
+            [("sensor", "heat_recovery_power"), ("sensor", "heat_loss_power")],
+        )
 
         # Climate matrix surfaces averages, opt-in HRV power, VOC, watch keys, and handles offline/stale/pending.
         matrix = build_climate_matrix_response(hass, language="de")

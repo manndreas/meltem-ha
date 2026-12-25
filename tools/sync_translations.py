@@ -29,7 +29,6 @@ EN_TRANSLATION_PATH: Final = COMPONENT_DIR / "translations" / "en.json"
 TRANSLATIONS_DIR: Final = COMPONENT_DIR / "translations"
 LOCALE_DIR: Final = COMPONENT_DIR / "locale"
 CARD_I18N_OUTPUT_DIR: Final = REPO_ROOT / "frontend" / "src" / "generated" / "i18n"
-LEGACY_CARD_I18N_PATH: Final = REPO_ROOT / "frontend" / "src" / "generated" / "card_i18n.ts"
 
 _PLACEHOLDER_RE: Final = re.compile(r"\{([a-zA-Z0-9_]+(?::[^}]+)?)\}")
 _QUOTED_PLACEHOLDER_RE: Final = re.compile(r"""['"]\{[a-zA-Z0-9_]+(?::[^}]+)?\}['"]""")
@@ -255,11 +254,6 @@ def sync_card_i18n(*, check_only: bool = False) -> bool:
 
     expected_files = generate_card_i18n_sources()
     in_sync = True
-
-    if LEGACY_CARD_I18N_PATH.exists():
-        in_sync = False
-        if not check_only:
-            LEGACY_CARD_I18N_PATH.unlink()
 
     for filename, expected_src in expected_files.items():
         if not _sync_text_file(

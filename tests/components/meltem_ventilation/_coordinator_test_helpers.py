@@ -96,6 +96,14 @@ def build_polling_coordinator(
     )
 
 
+def build_with_fresh_airflow(
+    hass: HomeAssistant,
+) -> tuple[MeltemDataUpdateCoordinator, FakeCoordinatorClient]:
+    """Create a polling coordinator whose flow and flow_control groups start fresh."""
+
+    return build_polling_coordinator(hass, fresh_read_groups=("flow", "flow_control"))
+
+
 @asynccontextmanager
 async def real_client_coordinator(
     hass: HomeAssistant,

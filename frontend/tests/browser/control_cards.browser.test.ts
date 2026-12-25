@@ -665,7 +665,7 @@ describe("Meltem control cards in real Chromium", () => {
     cleanup();
   });
 
-  it("meltem-cross-ventilation-card renders switch bounds, focus ring, suggestions, favorites, and M16 geometry cleanly across viewports", async () => {
+  it("meltem-cross-ventilation-card renders switch bounds, focus ring, suggestions, favorites, and balanced action-row geometry cleanly across viewports", async () => {
     const cvPayload = makeBrowserCrossVentPayload();
     for (const [width, dark, rtl] of [
       [360, false, false],

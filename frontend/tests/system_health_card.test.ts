@@ -27,7 +27,7 @@ import {
   TEST_NOW_ISO as NOW_ISO,
   TEST_NOW_MS as NOW_MS,
 } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass, mockCallWS } from "./helpers/hass.ts";
+import { captureEvents, makeMockHass, makeSubHass, mockCallWS, mountCard } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-system-health-card", MeltemSystemHealthCard);
 
@@ -299,9 +299,10 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
         }),
     );
 
-    const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
-    card.setConfig({ show_header: true, room_navigation_enabled: true });
-    document.body.appendChild(card);
+    const card = mountCard<MeltemSystemHealthCard>("mv-test-system-health-card", {
+      show_header: true,
+      room_navigation_enabled: true,
+    });
 
     card.hass = makeMockHass({ callWS: pendingCall });
     await card.updateComplete;
@@ -323,17 +324,16 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
 
     // Error state -> Retry recovers cleanly.
     let fail = true;
-    const retryCard = document.createElement(
+    const retryCard = mountCard<MeltemSystemHealthCard>(
       "mv-test-system-health-card",
-    ) as MeltemSystemHealthCard;
-    retryCard.setConfig({ show_header: false });
-    document.body.appendChild(retryCard);
-    retryCard.hass = makeMockHass({
-      callWS: async () => {
-        if (fail) throw new Error("Gateway WS down");
-        return makePayload();
-      },
-    });
+      { show_header: false },
+      makeMockHass({
+        callWS: async () => {
+          if (fail) throw new Error("Gateway WS down");
+          return makePayload();
+        },
+      }),
+    );
     await vi.waitFor(() => {
       expect(
         retryCard.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state"),
@@ -375,9 +375,10 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       }),
     });
 
-    const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
-    card.setConfig({ show_header: true, room_navigation_enabled: true });
-    document.body.appendChild(card);
+    const card = mountCard<MeltemSystemHealthCard>("mv-test-system-health-card", {
+      show_header: true,
+      room_navigation_enabled: true,
+    });
 
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     const nav = captureEvents(window, "location-changed");
@@ -499,11 +500,11 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       }),
     });
 
-    const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
-    card.setConfig({ show_header: true, default_expand_diagnostics: true });
-    document.body.appendChild(card);
-
-    card.hass = makeMockHass({ callWS: async () => payload, callService });
+    const card = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true, default_expand_diagnostics: true },
+      makeMockHass({ callWS: async () => payload, callService }),
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelectorAll(".sh-cum-grid .mv-kpi-tile").length).toBe(5);
@@ -557,19 +558,19 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       }),
     );
 
-    const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
-    card.setConfig({ show_header: true });
-    document.body.appendChild(card);
-
-    card.hass = makeMockHass({
-      callWS: async () =>
-        makePayload({
-          units: [makeUnit({ read_groups: manyGroups })],
-          integration_url: null,
-          repairs_url: null,
-          gateway: makeSystemHealthGateway({ device_url: null }),
-        }),
-    });
+    const card = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true },
+      makeMockHass({
+        callWS: async () =>
+          makePayload({
+            units: [makeUnit({ read_groups: manyGroups })],
+            integration_url: null,
+            repairs_url: null,
+            gateway: makeSystemHealthGateway({ device_url: null }),
+          }),
+      }),
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".sh-unit-summary")).not.toBeNull();
@@ -592,29 +593,28 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     card.remove();
 
     // 0 units keeps gateway telemetry visible and renders calm empty state in units column.
-    const zeroUnitsCard = document.createElement(
+    const zeroUnitsCard = mountCard<MeltemSystemHealthCard>(
       "mv-test-system-health-card",
-    ) as MeltemSystemHealthCard;
-    zeroUnitsCard.setConfig({ show_header: true });
-    document.body.appendChild(zeroUnitsCard);
-    zeroUnitsCard.hass = makeMockHass({
-      callWS: async () =>
-        makePayload({
-          units: [],
-          integration_url: null,
-          repairs_url: null,
-          gateway: makeSystemHealthGateway({
-            connected: false,
-            configured_unit_count: 0,
-            available_unit_count: 0,
-            mean_response_time_ms: null,
-            request_success_rate: null,
-            last_answer_iso: null,
-            device_url: null,
-            entities: {},
+      { show_header: true },
+      makeMockHass({
+        callWS: async () =>
+          makePayload({
+            units: [],
+            integration_url: null,
+            repairs_url: null,
+            gateway: makeSystemHealthGateway({
+              connected: false,
+              configured_unit_count: 0,
+              available_unit_count: 0,
+              mean_response_time_ms: null,
+              request_success_rate: null,
+              last_answer_iso: null,
+              device_url: null,
+              entities: {},
+            }),
           }),
-        }),
-    });
+      }),
+    );
     await vi.waitFor(() => {
       expect(zeroUnitsCard.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
     });
@@ -685,9 +685,8 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       ],
     });
 
-    const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
+    const card = mountCard<MeltemSystemHealthCard>("mv-test-system-health-card");
     card.setConfig(undefined as unknown as Record<string, unknown>);
-    document.body.appendChild(card);
 
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     card.hass = makeMockHass({ callWS: async () => payload });
@@ -786,15 +785,15 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       });
     });
 
-    const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
-    card.setConfig({ show_header: true, default_expand_diagnostics: true });
-    document.body.appendChild(card);
-
-    card.hass = makeMockHass({
-      states: { "binary_sensor.living_error": { state: "off" } },
-      callWS,
-      callService,
-    });
+    const card = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true, default_expand_diagnostics: true },
+      makeMockHass({
+        states: { "binary_sensor.living_error": { state: "off" } },
+        callWS,
+        callService,
+      }),
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".sh-reset-trigger")).not.toBeNull();
@@ -888,10 +887,11 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       }),
     );
 
-    const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
-    card.setConfig({ show_header: true });
-    document.body.appendChild(card);
-    card.hass = hass;
+    const card = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true },
+      hass,
+    );
 
     await vi.waitFor(() => {
       expect(
@@ -915,21 +915,20 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
   });
 
   it("hides disabled cumulative disclosure for non-admins, keeps read-only counters, preserves setConfig toggle, handles >4 mixed groups & dual badges, and guards reset lifecycle", async () => {
-    // Minor #6: Non-admin (device_url: null) with any_enabled=false hides cumulative disclosure completely.
-    const nonAdminHidden = document.createElement(
+    // Non-admin (device_url: null) with any_enabled=false hides cumulative disclosure completely.
+    const nonAdminHidden = mountCard<MeltemSystemHealthCard>(
       "mv-test-system-health-card",
-    ) as MeltemSystemHealthCard;
-    nonAdminHidden.setConfig({ show_header: true });
-    document.body.appendChild(nonAdminHidden);
-    nonAdminHidden.hass = makeMockHass({
-      callWS: async () =>
-        makePayload({
-          integration_url: null,
-          repairs_url: null,
-          gateway: makeSystemHealthGateway({ device_url: null }),
-          cumulative: makeSystemHealthCumulative(),
-        }),
-    });
+      { show_header: true },
+      makeMockHass({
+        callWS: async () =>
+          makePayload({
+            integration_url: null,
+            repairs_url: null,
+            gateway: makeSystemHealthGateway({ device_url: null }),
+            cumulative: makeSystemHealthCumulative(),
+          }),
+      }),
+    );
     await vi.waitFor(() => {
       expect(nonAdminHidden.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
     });
@@ -965,49 +964,48 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       })),
     ];
 
-    const nonAdminCounters = document.createElement(
+    const nonAdminCounters = mountCard<MeltemSystemHealthCard>(
       "mv-test-system-health-card",
-    ) as MeltemSystemHealthCard;
-    nonAdminCounters.setConfig({ show_header: true, default_expand_diagnostics: false });
-    document.body.appendChild(nonAdminCounters);
-    nonAdminCounters.hass = makeMockHass({
-      callWS: async () =>
-        makePayload({
-          integration_url: null,
-          repairs_url: null,
-          gateway: makeSystemHealthGateway({ device_url: null }),
-          units: [
-            makeUnit({
-              key: "slave_2",
-              name: "Dual Fault Stale",
-              error_status: true,
-              data_health_stale: true,
-              read_groups: mixedGroups,
+      { show_header: true, default_expand_diagnostics: false },
+      makeMockHass({
+        callWS: async () =>
+          makePayload({
+            integration_url: null,
+            repairs_url: null,
+            gateway: makeSystemHealthGateway({ device_url: null }),
+            units: [
+              makeUnit({
+                key: "slave_2",
+                name: "Dual Fault Stale",
+                error_status: true,
+                data_health_stale: true,
+                read_groups: mixedGroups,
+              }),
+              makeUnit({
+                key: "slave_3",
+                name: "Offline Unit",
+                available: false,
+                connectivity: false,
+              }),
+              makeUnit({
+                key: "slave_4",
+                name: "Unknown Unit",
+                available: false,
+                connectivity: null,
+              }),
+            ],
+            cumulative: makeSystemHealthCumulative({
+              any_enabled: true,
+              period_started_at: "2026-12-01T00:00:00Z",
+              modbus_attempts_total: 1200,
+              modbus_failures_total: 3,
+              link_recycles_total: 1,
+              failed_read_groups_total: 2,
+              write_issues_total: 0,
             }),
-            makeUnit({
-              key: "slave_3",
-              name: "Offline Unit",
-              available: false,
-              connectivity: false,
-            }),
-            makeUnit({
-              key: "slave_4",
-              name: "Unknown Unit",
-              available: false,
-              connectivity: null,
-            }),
-          ],
-          cumulative: makeSystemHealthCumulative({
-            any_enabled: true,
-            period_started_at: "2026-12-01T00:00:00Z",
-            modbus_attempts_total: 1200,
-            modbus_failures_total: 3,
-            link_recycles_total: 1,
-            failed_read_groups_total: 2,
-            write_issues_total: 0,
           }),
-        }),
-    });
+      }),
+    );
     await vi.waitFor(() => {
       expect(nonAdminCounters.shadowRoot?.querySelectorAll(".sh-unit-summary")).toHaveLength(3);
     });
@@ -1062,12 +1060,6 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       });
     });
 
-    const resetCard = document.createElement(
-      "mv-test-system-health-card",
-    ) as MeltemSystemHealthCard;
-    resetCard.setConfig({ show_header: true, default_expand_diagnostics: true, language: "de" });
-    document.body.appendChild(resetCard);
-
     const withResetPayload = makePayload({
       language: "de",
       cumulative: makeSystemHealthCumulative({
@@ -1082,7 +1074,11 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       }),
     });
     const { hass: resetHass, push: pushHealth } = makeSubHass(withResetPayload, { callService });
-    resetCard.hass = resetHass;
+    const resetCard = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true, default_expand_diagnostics: true, language: "de" },
+      resetHass,
+    );
 
     try {
       await vi.waitFor(() => {
@@ -1123,17 +1119,17 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     }
   });
 
-  it("M13 & M15: uses phrasing <span> inside button.sh-unit-summary and keeps persistent live callout regions mounted", async () => {
-    const card = document.createElement("mv-test-system-health-card") as MeltemSystemHealthCard;
-    card.setConfig({ show_header: true });
-    document.body.appendChild(card);
-
+  it("uses phrasing <span> inside button.sh-unit-summary and keeps persistent live callout regions mounted", async () => {
     const healthyPayload = makePayload({
       gateway: makeSystemHealthGateway({ last_job_error: null }),
       units: [makeUnit({ key: "slave_2", name: "Living", last_room_error: null })],
     });
     const { hass, push } = makeSubHass(healthyPayload);
-    card.hass = hass;
+    const card = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true },
+      hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".sh-unit-summary")).not.toBeNull();

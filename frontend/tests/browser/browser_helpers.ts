@@ -51,7 +51,7 @@ import { makeMockHass } from "../helpers/hass.ts";
 
 export { TEST_NOW_MS };
 
-export function registerBrowserCards(): void {
+function registerBrowserCards(): void {
   defineElementOnce("mv-browser-room-card", MeltemRoomCard);
   defineElementOnce("mv-browser-house-card", MeltemHouseControlCard);
   defineElementOnce("mv-browser-cross-vent-card", MeltemCrossVentilationCard);
@@ -114,7 +114,7 @@ export function applyHaTheme(dark: boolean): [number, number, number] {
 }
 
 /** Remove all HA theme variables set on `document.documentElement`. */
-export function resetHaTheme(): void {
+function resetHaTheme(): void {
   for (const key of HA_THEME_VARS) {
     document.documentElement.style.removeProperty(key);
   }
@@ -130,13 +130,13 @@ export function setupBrowserSuite(): void {
   });
 }
 
-export interface BrowserCardElement extends HTMLElement {
+interface BrowserCardElement extends HTMLElement {
   hass?: HomeAssistant | null;
   setConfig(config: Record<string, unknown>): void;
   updateComplete: Promise<boolean>;
 }
 
-export interface MountCardOptions {
+interface MountCardOptions {
   tag: string;
   config: Record<string, unknown>;
   hass: HomeAssistant;
@@ -148,7 +148,7 @@ export interface MountCardOptions {
   waitForSelector: string;
 }
 
-export interface MountedCard<T extends BrowserCardElement> {
+interface MountedCard<T extends BrowserCardElement> {
   card: T;
   haCard: HTMLElement;
   wrap: HTMLDivElement;

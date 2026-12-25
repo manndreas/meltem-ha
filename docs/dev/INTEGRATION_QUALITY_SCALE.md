@@ -76,7 +76,7 @@ reviewed locations in the repository.
 The `config-flow` rule also includes the requirements to provide context for
 input fields through `data_description` and to use `ConfigEntry.data` and
 `ConfigEntry.options` appropriately. Both are met; the test
-[`test_all_config_flow_fields_have_descriptions`](../../tests/components/meltem_ventilation/test_entity_descriptions.py)
+[`test_all_config_flow_fields_have_descriptions`](../../tests/components/meltem_ventilation/test_metadata_and_translations.py)
 checks the descriptions for every config and options flow field.
 
 ## Silver

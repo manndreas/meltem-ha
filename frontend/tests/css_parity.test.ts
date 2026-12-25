@@ -633,4 +633,27 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     }
     expect(stale, "Remove unused entries from DOM_TEST_HOOK_ALLOWLIST").toEqual([]);
   });
+
+  it("keeps frontend test titles free of internal review ticket IDs", () => {
+    const testsDir = path.join(REPO_ROOT, "frontend/tests");
+    const testFiles = listTsFiles(testsDir).filter(
+      (f) => path.basename(f) !== "css_parity.test.ts",
+    );
+    const reviewIdRe =
+      /\b(?:CC-\d+|SH-\d+|HRV-\d+|RM-\d+|HS-\d+|CV-\d+|US-\d+|FM-\d+|CM-\d+|M1\d|C1|Minor #\d+|Nit #\d+|AP\s+\d+)\b/;
+    const testTitleRe = /\b(?:it|test|describe)\s*\(\s*(["'`])([\s\S]*?)\1/g;
+
+    const offenders: string[] = [];
+    for (const file of testFiles) {
+      const src = fs.readFileSync(file, "utf8");
+      for (const match of src.matchAll(testTitleRe)) {
+        const title = match[2];
+        if (reviewIdRe.test(title)) {
+          const line = src.slice(0, match.index ?? 0).split("\n").length;
+          offenders.push(`${path.relative(REPO_ROOT, file)}:${line}: ${title}`);
+        }
+      }
+    }
+    expect(offenders, "Use behavior-describing test titles instead of review IDs").toEqual([]);
+  });
 });

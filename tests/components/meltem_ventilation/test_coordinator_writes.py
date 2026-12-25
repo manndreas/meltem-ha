@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
@@ -1245,7 +1246,7 @@ class TestDirectionalWrites:
 
 class TestCancelledWrites:
     async def test_preexisting_read_at_cancel_timestamp_is_not_fresh(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
     ) -> None:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         state = _fresh(RoomState(operation_mode="manual", target_level=30))["unit_1"]
@@ -1254,19 +1255,18 @@ class TestCancelledWrites:
         assert read_at is not None
         client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
 
-        with patch(
-            "custom_components.meltem_ventilation.coordinator.dt_util.utcnow", return_value=read_at
-        ):
-            with pytest.raises(asyncio.CancelledError):
-                await coordinator.async_set_airflow("unit_1", 80, 80)
-            assert coordinator.effective_levels("unit_1") == (None, None)
+        freezer.move_to(read_at)
+        with pytest.raises(asyncio.CancelledError):
+            await coordinator.async_set_airflow("unit_1", 80, 80)
+        assert coordinator.effective_levels("unit_1") == (None, None)
 
     async def test_a_read_after_a_cancelled_write_counts_after_the_clock_is_set_back(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
     ) -> None:
         """The next read clears the uncertainty, even with an earlier wall-clock time."""
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         written_at = dt_util.utcnow() + timedelta(hours=1)
+        freezer.move_to(written_at)
         coordinator.async_set_updated_data(
             {
                 "unit_1": RoomState(operation_mode="manual", target_level=30).with_read_health(
@@ -1276,17 +1276,12 @@ class TestCancelledWrites:
             }
         )
         client.write_level = AsyncMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
-        with (
-            patch(
-                "custom_components.meltem_ventilation.coordinator.dt_util.utcnow",
-                return_value=written_at,
-            ),
-            pytest.raises(asyncio.CancelledError),
-        ):
+        with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_airflow("unit_1", 80, 80)
         assert coordinator.effective_levels("unit_1") == (None, None)
 
         # The clock went back an hour; the next read carries an earlier timestamp.
+        freezer.move_to(written_at - timedelta(hours=1))
         coordinator.async_set_updated_data(
             _fresh(RoomState(operation_mode="manual", target_level=80))
         )

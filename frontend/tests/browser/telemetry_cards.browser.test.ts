@@ -204,7 +204,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
     }
   });
 
-  it("meltem-climate-chart-card renders room & multi-room SVG trends, RTL select chevron, scrub bounds, 7d X-axis, zero-CLS stale switch, and odd mobile tabs cleanly", async () => {
+  it("meltem-climate-chart-card renders room SVG trends, RTL select chevron, scrub bounds, 7d X-axis, and zero-CLS stale switch cleanly", async () => {
     const sampleChartMeta = makeBrowserChartMeta();
 
     for (const [width, dark, rtl] of [
@@ -379,7 +379,9 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
 
       cleanup();
     }
+  });
 
+  it("meltem-climate-chart-card renders house offline alert, multi-room odd mobile tabs, g/m³ toggle, and thermal curves cleanly", async () => {
     // House unavailable alert at 360px
     const houseOff = await mountCard<MeltemClimateChartCard>({
       tag: "mv-browser-climate-chart-card",

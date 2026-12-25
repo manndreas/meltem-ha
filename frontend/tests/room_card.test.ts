@@ -38,7 +38,7 @@ import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { ROOM_CARD_I18N } from "../src/generated/i18n/room.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import { makeRoomPayload } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass, settle } from "./helpers/hass.ts";
+import { captureEvents, makeMockHass, makeSubHass, mountCard, settle } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-room-card", MeltemRoomCard);
 
@@ -46,7 +46,7 @@ describe("room-logic pure helpers", () => {
   const enRoom = ROOM_CARD_I18N.en;
   const enCommon = COMMON_UI_I18N.en;
 
-  it("clamps airflow, resolves split mode, tones, icons, badges, and headlines", () => {
+  it("clamps airflow, resolves split mode, rounds percentages, and derives card tones and icons", () => {
     expect(clampAirflow(120, 97)).toBe(97);
     expect(clampAirflow(-5, 97)).toBe(0);
     expect(clampAirflow(Number.NaN, 0)).toBe(0);
@@ -87,7 +87,7 @@ describe("room-logic pure helpers", () => {
     expect(coupledSliderValue({ supply: null, extract: 35, known: false })).toBe(35);
     expect(coupledSliderValue({ supply: null, extract: null, known: false })).toBe(0);
 
-    // RM-17: Every value 0..97 (M-WRG-S) and 0..100 (M-WRG-II) round-trips HA percentage_to_ranged_value cleanly.
+    // Every value 0..97 (M-WRG-S) and 0..100 (M-WRG-II) round-trips HA percentage_to_ranged_value cleanly.
     for (const max of [97, 100]) {
       for (let v = 0; v <= max; v++) {
         const pct = airflowToFanPercentage(v, max);
@@ -96,7 +96,7 @@ describe("room-logic pure helpers", () => {
       }
     }
 
-    // RM-8 & RM-2: Sensor-controlled at 0 m³/h and unknown (null) airflow are NOT stopped.
+    // Sensor-controlled at 0 m³/h and unknown (null) airflow are NOT stopped.
     expect(isSensorControlledMode("co2_control")).toBe(true);
     expect(isSensorControlledMode("manual")).toBe(false);
     expect(
@@ -121,19 +121,6 @@ describe("room-logic pure helpers", () => {
         makeRoomPayload({ operation_mode: "co2_control", supply_level: 0, extract_level: 0 }),
       ),
     ).toBe("green");
-    expect(
-      computeModeBadge(
-        makeRoomPayload({
-          operation_mode: "manual",
-          supply_level: null,
-          extract_level: null,
-          supply_measured: null,
-          extract_measured: null,
-        }),
-        enRoom,
-        enCommon,
-      ).label,
-    ).toBe("Unknown");
     expect(sensorOptionIcon("humidity_control")).toBe("mdi:water-percent");
     expect(sensorOptionIcon("co2_control")).toBe("mdi:molecule-co2");
     expect(sensorOptionIcon("automatic")).toBe("mdi:fan-auto");
@@ -160,7 +147,22 @@ describe("room-logic pure helpers", () => {
     expect(computeRoomHeaderIcon(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toBe(
       "mdi:fan-off",
     );
+  });
 
+  it("computes mode badges, KPI mode resolution, remembered airflow, and measured divergence text", () => {
+    expect(
+      computeModeBadge(
+        makeRoomPayload({
+          operation_mode: "manual",
+          supply_level: null,
+          extract_level: null,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+        enRoom,
+        enCommon,
+      ).label,
+    ).toBe("Unknown");
     expect(computeModeBadge(makeRoomPayload({ available: false }), enRoom, enCommon).tone).toBe(
       "error",
     );
@@ -579,11 +581,12 @@ describe("room-logic pure helpers", () => {
 
 describe("<meltem-room-card> component interactions", () => {
   it("renders skeleton, error retry, and empty state cleanly", async () => {
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({ unit: "slave_2", layout: "compact" });
+    const card = mountCard<MeltemRoomCard>("mv-test-room-card", {
+      unit: "slave_2",
+      layout: "compact",
+    });
     expect(card.getCardSize()).toBe(3);
     expect(card.getGridOptions()).toMatchObject({ columns: "full" });
-    document.body.appendChild(card);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state")).toBe(
       true,
@@ -619,11 +622,12 @@ describe("<meltem-room-card> component interactions", () => {
       }),
       { callService },
     );
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
-    card.hass = hass;
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "full", navigation_path: "room-slave-2" },
+      hass,
+    );
     expect(card.hass).toBe(hass);
-    document.body.appendChild(card);
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Living Room");
     });
@@ -706,10 +710,11 @@ describe("<meltem-room-card> component interactions", () => {
       ],
     });
     const { hass, push } = makeSubHass(payload, { callService });
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "full", navigation_path: "room-slave-2" },
+      hass,
+    );
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Living Room");
     });
@@ -853,16 +858,17 @@ describe("<meltem-room-card> component interactions", () => {
         },
       },
     );
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({
-      unit: "slave_3",
-      entity: "fan.living_supply",
-      layout: "full",
-      show_header: false,
-      language: "de",
-    });
-    card.hass = plainSub.hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      {
+        unit: "slave_3",
+        entity: "fan.living_supply",
+        layout: "full",
+        show_header: false,
+        language: "de",
+      },
+      plainSub.hass,
+    );
     await vi.waitFor(() => {
       expect(card.shadowRoot?.textContent).toContain("Geräteautomatik");
     });
@@ -947,8 +953,6 @@ describe("<meltem-room-card> component interactions", () => {
   });
 
   it("renders clickable alerts as buttons and rolls back split override on link toggle failure", async () => {
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({ unit: "slave_2", layout: "full" });
     const sub = makeSubHass(
       makeRoomPayload({
         airflow_linked: true,
@@ -966,8 +970,11 @@ describe("<meltem-room-card> component interactions", () => {
       }),
     );
     sub.callService.mockRejectedValueOnce(new Error("link switch failed"));
-    card.hass = sub.hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "full" },
+      sub.hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector("button.mv-alert-row")).not.toBeNull();
@@ -1006,10 +1013,11 @@ describe("<meltem-room-card> component interactions", () => {
       }),
       { callService },
     );
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({ unit: "slave_3", layout: "compact", show_profile_badge: false });
-    card.hass = sub.hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_3", layout: "compact", show_profile_badge: false },
+      sub.hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-sensor-toggle")).not.toBeNull();
@@ -1162,14 +1170,15 @@ describe("<meltem-room-card> component interactions", () => {
       }),
       { callService },
     );
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({
-      unit: 2 as unknown as string,
-      layout: "full",
-      navigation_path: "room-slave-2",
-    });
-    card.hass = sub.hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      {
+        unit: 2 as unknown as string,
+        layout: "full",
+        navigation_path: "room-slave-2",
+      },
+      sub.hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Living Room");
@@ -1293,7 +1302,6 @@ describe("<meltem-room-card> component interactions", () => {
       }),
     );
     await card.updateComplete;
-    const remountCard = document.createElement("mv-test-room-card") as MeltemRoomCard;
     const remountService = vi.fn(async () => {});
     const remountSub = makeSubHass(
       makeRoomPayload({
@@ -1306,9 +1314,11 @@ describe("<meltem-room-card> component interactions", () => {
       }),
       { callService: remountService },
     );
-    remountCard.setConfig({ unit: "slave_persist" });
-    remountCard.hass = remountSub.hass;
-    document.body.appendChild(remountCard);
+    const remountCard = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_persist" },
+      remountSub.hass,
+    );
     await vi.waitFor(() => {
       expect(remountCard.shadowRoot?.querySelector(".mv-power-btn")).not.toBeNull();
     });
@@ -1404,10 +1414,11 @@ describe("<meltem-room-card> component interactions", () => {
         { callService },
       );
       pushSub = push;
-      const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-      card.setConfig({ unit: "slave_2", language: "en" });
-      card.hass = hass;
-      document.body.appendChild(card);
+      const card = mountCard<MeltemRoomCard>(
+        "mv-test-room-card",
+        { unit: "slave_2", language: "en" },
+        hass,
+      );
       await vi.advanceTimersByTimeAsync(10);
       await card.updateComplete;
 
@@ -1463,18 +1474,19 @@ describe("<meltem-room-card> component interactions", () => {
       vi.useRealTimers();
     }
 
-    // RM-11 & SH-5: Fallback mode watches telemetry entities and renders post-load error banner.
+    // Fallback mode watches telemetry entities and renders post-load error banner.
     let failPoll = false;
-    const fbCard = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    fbCard.setConfig({ unit: "slave_2", language: "en" });
-    fbCard.hass = makeMockHass({
-      states: { "sensor.living_co2": { state: "720", last_updated: "t1" } },
-      callWS: async () => {
-        if (failPoll) throw new Error("Telemetry poll failed");
-        return makeRoomPayload();
-      },
-    });
-    document.body.appendChild(fbCard);
+    const fbCard = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", language: "en" },
+      makeMockHass({
+        states: { "sensor.living_co2": { state: "720", last_updated: "t1" } },
+        callWS: async () => {
+          if (failPoll) throw new Error("Telemetry poll failed");
+          return makeRoomPayload();
+        },
+      }),
+    );
     await vi.waitFor(() => {
       expect(fbCard.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Living Room");
     });
@@ -1516,13 +1528,15 @@ describe("<meltem-room-card> component interactions", () => {
       { callService },
     );
 
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({ unit: "slave_2", layout: "tile", navigation_path: "room-slave-2" });
+    const card = mountCard<MeltemRoomCard>("mv-test-room-card", {
+      unit: "slave_2",
+      layout: "tile",
+      navigation_path: "room-slave-2",
+    });
     expect(card.getCardSize()).toBe(2);
     expect(card.getGridOptions()).toEqual({ columns: 6, min_columns: 6, rows: "auto" });
 
     // Skeleton uses compact 2-bar placeholder before data loads.
-    document.body.appendChild(card);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll(".mv-skel-box")).toHaveLength(2);
 
@@ -1634,10 +1648,11 @@ describe("<meltem-room-card> component interactions", () => {
         alerts: [],
       }),
     );
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({ unit: "slave_2", layout: "tile", navigation_path: "room-slave-2" });
-    card.hass = sub.hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "tile", navigation_path: "room-slave-2" },
+      sub.hass,
+    );
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-tile-flow.is-split")).not.toBeNull();
     });
@@ -1737,11 +1752,7 @@ describe("<meltem-room-card> component interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-tile-main-btn")).not.toBeNull();
   });
 
-  it("M15, Minor #13 & Nit #5: mounts persistent .mv-alert-stack.is-empty on full/compact layouts and uses .mv-sr-only instead of role=text or aria-label on generic spans", async () => {
-    const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
-    card.setConfig({ unit: "slave_2", layout: "compact", show_header: true });
-    document.body.appendChild(card);
-
+  it("mounts persistent .mv-alert-stack.is-empty on full/compact layouts and uses .mv-sr-only instead of role=text or aria-label on generic spans", async () => {
     const { hass, push } = makeSubHass(
       makeRoomPayload({
         alerts: [],
@@ -1754,7 +1765,11 @@ describe("<meltem-room-card> component interactions", () => {
         entities: { supply_level: "fan.living_supply", extract_level: "fan.living_extract" },
       }),
     );
-    card.hass = hass;
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "compact", show_header: true },
+      hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-split-readout")).not.toBeNull();

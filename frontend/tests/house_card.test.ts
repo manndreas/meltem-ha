@@ -30,7 +30,14 @@ import { HOUSE_CARD_I18N } from "../src/generated/i18n/house.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import type { HomeAssistant } from "../src/types.ts";
 import { makeHousePayload, makeHouseUnit } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass, mockCallWS, settle } from "./helpers/hass.ts";
+import {
+  captureEvents,
+  makeMockHass,
+  makeSubHass,
+  mockCallWS,
+  mountCard,
+  settle,
+} from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-house-card", MeltemHouseControlCard);
 
@@ -802,9 +809,10 @@ describe("<meltem-house-control-card> component interactions", () => {
     });
 
   it("renders chrome states, KPIs, thermal chips, expandable alerts, and drill-downs", async () => {
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    card.setConfig({ show_header: true, room_navigation_enabled: true });
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHouseControlCard>("mv-test-house-card", {
+      show_header: true,
+      room_navigation_enabled: true,
+    });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-skeleton")?.getAttribute("aria-busy")).toBe("true");
 
@@ -880,10 +888,11 @@ describe("<meltem-house-control-card> component interactions", () => {
     const callService = vi.fn(async () => {});
     const richPayload = makeRichHousePayload();
     const { hass, push } = makeSubHass(richPayload, { callService });
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    card.setConfig({ show_header: true, room_navigation_enabled: true });
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true, room_navigation_enabled: true },
+      hass,
+    );
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
     });
@@ -1064,10 +1073,11 @@ describe("<meltem-house-control-card> component interactions", () => {
       }),
       { callService },
     );
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    card.setConfig({ show_header: true });
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true },
+      hass,
+    );
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelectorAll(".mv-house-kpis div.mv-flow-cell").length).toBe(3);
     });
@@ -1174,9 +1184,6 @@ describe("<meltem-house-control-card> component interactions", () => {
   });
 
   it("gates relative room alert navigation behind room_navigation_enabled and falls back to more-info on standalone cards", async () => {
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    // Standalone card: room_navigation_enabled not set
-    card.setConfig({ show_header: true });
     const payload = makeHousePayload({
       alerts: [
         {
@@ -1199,8 +1206,12 @@ describe("<meltem-house-control-card> component interactions", () => {
         },
       ],
     });
-    card.hass = makeSubHass(payload).hass;
-    document.body.appendChild(card);
+    // Standalone card: room_navigation_enabled not set
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true },
+      makeSubHass(payload).hass,
+    );
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelectorAll(".mv-house-alert-action").length).toBe(2);
     });
@@ -1223,14 +1234,6 @@ describe("<meltem-house-control-card> component interactions", () => {
   });
 
   it("handles partial outages, total outages, partial intensive, write badges, clamping, busy locking, and malformed config", async () => {
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    // Non-string config fields must not crash render
-    card.setConfig({
-      show_header: true,
-      cross_ventilation_path: 123 as unknown as string,
-      language: true as unknown as string,
-    });
-
     const deferred: { resolve?: () => void } = {};
     const callService = vi.fn(
       () =>
@@ -1252,8 +1255,16 @@ describe("<meltem-house-control-card> component interactions", () => {
       ],
     });
     const { hass, push } = makeSubHass(partialPayload, { callService });
-    card.hass = hass;
-    document.body.appendChild(card);
+    // Non-string config fields must not crash render
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      {
+        show_header: true,
+        cross_ventilation_path: 123 as unknown as string,
+        language: true as unknown as string,
+      },
+      hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-preset-intensive")).not.toBeNull();
@@ -1383,8 +1394,6 @@ describe("<meltem-house-control-card> component interactions", () => {
   });
 
   it("supports callWS-only fallback watching, post-load WS error banner, and clean disconnect", async () => {
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    card.setConfig({ show_header: true });
     let wsCalls = 0;
     let shouldFail = false;
     const payload = makeHousePayload({
@@ -1417,8 +1426,11 @@ describe("<meltem-house-control-card> component interactions", () => {
         callService,
       });
 
-    card.hass = makeFallbackHass("medium", "t1");
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true },
+      makeFallbackHass("medium", "t1"),
+    );
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-house-kpis")).not.toBeNull();
     });
@@ -1449,8 +1461,6 @@ describe("<meltem-house-control-card> component interactions", () => {
   });
 
   it("disables cross-vent return when gateway is offline", async () => {
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    card.setConfig({});
     const { hass } = makeSubHass(
       makeHousePayload({
         gateway_connected: false,
@@ -1463,8 +1473,7 @@ describe("<meltem-house-control-card> component interactions", () => {
         },
       }),
     );
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHouseControlCard>("mv-test-house-card", {}, hass);
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
@@ -1479,26 +1488,8 @@ describe("<meltem-house-control-card> component interactions", () => {
     expect(sensorReturnBtn.disabled).toBe(true);
   });
 
-  it("supports whole-house Auto / Sensor control and smart cross-ventilation sensor return across pure and mixed setups", async () => {
-    const plainOnly = makeHousePayload({
-      configured_unit_count: 2,
-      available_unit_count: 2,
-      units: [
-        makeHouseUnit({
-          key: "slave_2",
-          name: "Hall",
-          operation_mode_entity_id: null,
-          default_sensor_mode: null,
-        }),
-        makeHouseUnit({
-          key: "slave_3",
-          name: "Bath",
-          operation_mode_entity_id: null,
-          default_sensor_mode: null,
-        }),
-      ],
-    });
-    const mixedHouse = makeHousePayload({
+  const makeMixedSensorHouse = () =>
+    makeHousePayload({
       configured_unit_count: 3,
       available_unit_count: 3,
       units: [
@@ -1527,10 +1518,29 @@ describe("<meltem-house-control-card> component interactions", () => {
       ],
     });
 
+  it("hides sensor actions on plain-only setups and handles mixed-house Auto & cross-vent Sensor auto return", async () => {
+    const plainOnly = makeHousePayload({
+      configured_unit_count: 2,
+      available_unit_count: 2,
+      units: [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Hall",
+          operation_mode_entity_id: null,
+          default_sensor_mode: null,
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bath",
+          operation_mode_entity_id: null,
+          default_sensor_mode: null,
+        }),
+      ],
+    });
+    const mixedHouse = makeMixedSensorHouse();
+
     // DOM: plain-only house hides Auto button and banner Sensor auto button.
     const callService = vi.fn(async () => {});
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    card.setConfig({ show_header: true, cross_ventilation_path: "cross-ventilation" });
     const { hass, push } = makeSubHass(
       {
         ...plainOnly,
@@ -1544,8 +1554,11 @@ describe("<meltem-house-control-card> component interactions", () => {
       },
       { callService },
     );
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true, cross_ventilation_path: "cross-ventilation" },
+      hass,
+    );
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
     });
@@ -1666,12 +1679,12 @@ describe("<meltem-house-control-card> component interactions", () => {
       { supply_airflow: 35, extract_airflow: 35 },
       { device_id: "dev_slave_4" },
     );
+  });
 
-    // Pure sensor house promotes Sensor auto (mv-btn-tonal) in cross-vent banner and switches -FC + -F sequentially.
-    await vi.waitFor(() => {
-      expect(bannerSensorBtn.disabled).toBe(false);
-    });
-    push(
+  it("promotes Sensor auto on pure sensor setups and reports mid-batch sequential failures", async () => {
+    const mixedHouse = makeMixedSensorHouse();
+    const callService = vi.fn(async () => {});
+    const { hass, push } = makeSubHass(
       makeHousePayload({
         configured_unit_count: 2,
         available_unit_count: 2,
@@ -1697,13 +1710,22 @@ describe("<meltem-house-control-card> component interactions", () => {
           }),
         ],
       }),
+      { callService },
     );
-    await card.updateComplete;
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true, cross_ventilation_path: "cross-ventilation" },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
+    });
+
+    // Pure sensor house promotes Sensor auto (mv-btn-tonal) in cross-vent banner and switches -FC + -F sequentially.
     const promotedSensorBtn = card.shadowRoot?.querySelector(
       '.mv-cross-banner [data-action="return-sensor"]',
     ) as HTMLButtonElement;
     expect(promotedSensorBtn.classList.contains("mv-btn-tonal")).toBe(true);
-    callService.mockClear();
     promotedSensorBtn.click();
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledTimes(2);
@@ -1722,6 +1744,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     ]);
 
     // Sequential failure mid-batch on Auto button reports already-updated unit.
+    const autoBtn = card.shadowRoot?.querySelector(".mv-preset-sensor") as HTMLButtonElement;
     await vi.waitFor(() => {
       expect(autoBtn.disabled).toBe(false);
     });
@@ -1758,14 +1781,11 @@ describe("<meltem-house-control-card> component interactions", () => {
       const errText = card.shadowRoot?.querySelector(".mv-error-box")?.textContent ?? "";
       expect(errText).toContain("Bath failed (bath timeout). Already updated: Living.");
     });
-    card.remove();
   });
 
   it("renders filter-soon chip navigation and capacity utilization tooltips cleanly", async () => {
     // Standalone dashboard renders filter-soon chip as static span (no dead relative navigation)
     // and exposes capacity tooltip + sr-only description on supply/extract cells.
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    card.setConfig({ show_header: true });
     const { hass, push } = makeSubHass(
       makeHousePayload({
         total_supply_air_flow: 95,
@@ -1783,8 +1803,11 @@ describe("<meltem-house-control-card> component interactions", () => {
         ],
       }),
     );
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true },
+      hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-house-kpis")).not.toBeNull();
@@ -1863,10 +1886,11 @@ describe("<meltem-house-control-card> component interactions", () => {
     const callService = vi.fn(async () => {
       throw {};
     });
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    card.setConfig({ show_header: true, language: "de" });
-    card.hass = makeSubHass(allSensorActive, { callService }).hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true, language: "de" },
+      makeSubHass(allSensorActive, { callService }).hass,
+    );
 
     try {
       await vi.waitFor(() => {
@@ -1895,17 +1919,18 @@ describe("<meltem-house-control-card> component interactions", () => {
     }
   });
 
-  it("M15: keeps alert and error live regions persistently mounted with .is-empty and restores focus when dismissing _actionError", async () => {
+  it("keeps alert and error live regions persistently mounted with .is-empty and restores focus when dismissing _actionError", async () => {
     const payload = makeHousePayload({ alerts: [] });
-    const card = document.createElement("mv-test-house-card") as MeltemHouseControlCard;
-    card.setConfig({ show_header: true });
-    card.hass = makeMockHass({
-      callWS: async () => payload,
-      callService: async () => {
-        throw new Error("Bus write rejected");
-      },
-    });
-    document.body.appendChild(card);
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true },
+      makeMockHass({
+        callWS: async () => payload,
+        callService: async () => {
+          throw new Error("Bus write rejected");
+        },
+      }),
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-house-kpis")).not.toBeNull();

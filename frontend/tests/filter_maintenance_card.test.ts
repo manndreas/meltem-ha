@@ -15,7 +15,7 @@ import {
   makeFilterMaintenancePayload as makePayload,
   TEST_NOW_MS as NOW_MS,
 } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass, mockCallWS } from "./helpers/hass.ts";
+import { captureEvents, makeMockHass, makeSubHass, mockCallWS, mountCard } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-filter-maintenance-card", MeltemFilterMaintenanceCard);
 
@@ -110,11 +110,10 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
         }),
     );
 
-    const card = document.createElement(
-      "mv-test-filter-maintenance-card",
-    ) as MeltemFilterMaintenanceCard;
-    card.setConfig({ show_header: true, room_navigation_enabled: true });
-    document.body.appendChild(card);
+    const card = mountCard<MeltemFilterMaintenanceCard>("mv-test-filter-maintenance-card", {
+      show_header: true,
+      room_navigation_enabled: true,
+    });
 
     card.hass = makeMockHass({ callWS: pendingCall });
     await card.updateComplete;
@@ -136,17 +135,16 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
 
     // Error state -> Retry recovers cleanly.
     let fail = true;
-    const retryCard = document.createElement(
+    const retryCard = mountCard<MeltemFilterMaintenanceCard>(
       "mv-test-filter-maintenance-card",
-    ) as MeltemFilterMaintenanceCard;
-    retryCard.setConfig({ show_header: false });
-    document.body.appendChild(retryCard);
-    retryCard.hass = makeMockHass({
-      callWS: async () => {
-        if (fail) throw new Error("Filter WS down");
-        return makePayload();
-      },
-    });
+      { show_header: false },
+      makeMockHass({
+        callWS: async () => {
+          if (fail) throw new Error("Filter WS down");
+          return makePayload();
+        },
+      }),
+    );
     await vi.waitFor(() => {
       expect(retryCard.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
         "Filter WS down",
@@ -165,11 +163,10 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
   });
 
   it("renders filter countdowns, due dates, opt-in hours, room navigation, and zero system/admin elements", async () => {
-    const card = document.createElement(
-      "mv-test-filter-maintenance-card",
-    ) as MeltemFilterMaintenanceCard;
-    card.setConfig({ show_header: true, room_navigation_enabled: true });
-    document.body.appendChild(card);
+    const card = mountCard<MeltemFilterMaintenanceCard>("mv-test-filter-maintenance-card", {
+      show_header: true,
+      room_navigation_enabled: true,
+    });
 
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     const nav = captureEvents(window, "location-changed");
@@ -234,12 +231,9 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
   });
 
   it("handles standalone fallbacks, all header pill variants, _watchKey refresh, and subscribeMessage updates", async () => {
-    const card = document.createElement(
-      "mv-test-filter-maintenance-card",
-    ) as MeltemFilterMaintenanceCard;
     // Tolerates undefined config cleanly.
+    const card = mountCard<MeltemFilterMaintenanceCard>("mv-test-filter-maintenance-card");
     card.setConfig(undefined as unknown as Record<string, unknown>);
-    document.body.appendChild(card);
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
 
     const { hass, push, unsubscribe } = makeSubHass(
@@ -375,15 +369,14 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
         ],
       });
     });
-    const fallbackCard = document.createElement(
+    const fallbackCard = mountCard<MeltemFilterMaintenanceCard>(
       "mv-test-filter-maintenance-card",
-    ) as MeltemFilterMaintenanceCard;
-    fallbackCard.setConfig({ show_header: true });
-    document.body.appendChild(fallbackCard);
-    fallbackCard.hass = makeMockHass({
-      states: { "sensor.living_filter_days": { state: "142" } },
-      callWS,
-    });
+      { show_header: true },
+      makeMockHass({
+        states: { "sensor.living_filter_days": { state: "142" } },
+        callWS,
+      }),
+    );
     await vi.waitFor(() => {
       expect(fallbackCard.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
     });
@@ -408,11 +401,10 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
 
     // Absolute navigation_path navigates even when room_navigation_enabled is false,
     // and rows without days_entity_id fall back to filter_entity_id for more-info.
-    const absNavCard = document.createElement(
-      "mv-test-filter-maintenance-card",
-    ) as MeltemFilterMaintenanceCard;
-    absNavCard.setConfig({ show_header: true, room_navigation_enabled: false });
-    document.body.appendChild(absNavCard);
+    const absNavCard = mountCard<MeltemFilterMaintenanceCard>("mv-test-filter-maintenance-card", {
+      show_header: true,
+      room_navigation_enabled: false,
+    });
     const absMoreInfo = captureEvents<{ entityId: string }>(absNavCard, "hass-more-info");
     const absNavEvents: string[] = [];
     const onAbsLoc = () => absNavEvents.push(window.location.pathname);

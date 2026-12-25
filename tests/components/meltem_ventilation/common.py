@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
@@ -135,9 +135,6 @@ async def setup_meltem_entry(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
-
-
-type SetupMeltemEntry = Callable[..., Awaitable[MockConfigEntry]]
 
 
 def make_read_result(

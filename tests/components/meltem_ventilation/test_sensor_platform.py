@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorExtraStoredData,
@@ -947,7 +948,11 @@ class TestHeatRecoverySensors:
         ],
     )
     async def test_thermal_energy_restores_and_integrates_fresh_samples(
-        self, hass: HomeAssistant, freezer: Any, description: Any, expected_delta: float
+        self,
+        hass: HomeAssistant,
+        freezer: FrozenDateTimeFactory,
+        description: Any,
+        expected_delta: float,
     ) -> None:
         freezer.move_to("2026-11-02T12:00:00+00:00")
         state = RoomState(
@@ -1244,7 +1249,7 @@ class TestHeatRecoverySensors:
     async def test_gateway_thermal_energy_integrates_staggered_capable_units(
         self,
         hass: HomeAssistant,
-        freezer: Any,
+        freezer: FrozenDateTimeFactory,
         description: Any,
         first_delta: float,
         both_delta: float,
