@@ -575,6 +575,96 @@ describe("Meltem control cards in real Chromium", () => {
     inc.cleanup();
   });
 
+  it("meltem-house-control-card preserves semantic active preset colors and danger hover tint", async () => {
+    const parseRgb = (cssColor: string): [number, number, number] => {
+      const m = cssColor.match(/rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)/);
+      expect(m, `expected rgb() color, got ${cssColor}`).not.toBeNull();
+      return [Number(m![1]), Number(m![2]), Number(m![3])];
+    };
+
+    const baseUnits = makeBrowserHousePayload().units;
+    const { hass, push } = makeSubHass(
+      makeBrowserHousePayload({
+        units: baseUnits.map((u) => ({ ...u, intensive_active: true })),
+      }),
+    );
+    const { card, cleanup } = await mountCard<MeltemHouseControlCard>({
+      tag: "mv-browser-house-card",
+      width: 960,
+      height: 900,
+      dark: false,
+      config: { show_header: true },
+      hass,
+      waitForSelector: ".mv-preset-intensive.is-active",
+    });
+
+    // Active Intensive stays orange (#ef6c00), not primary blue.
+    const intensiveBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".mv-preset-intensive.is-active",
+    )!;
+    const intensiveIcon = intensiveBtn.querySelector<HTMLElement>("ha-icon")!;
+    const [ir, ig, ib] = parseRgb(getComputedStyle(intensiveIcon).color);
+    expect(ir).toBeGreaterThan(200);
+    expect(ig).toBeGreaterThan(80);
+    expect(ib).toBeLessThan(30);
+
+    // Active Sensor uses --mv-supply-color / --info-color (#039be5).
+    push(
+      makeBrowserHousePayload({
+        units: baseUnits.map((u) => ({
+          ...u,
+          intensive_active: false,
+          operation_mode: u.default_sensor_mode ?? "automatic",
+        })),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-preset-sensor.is-active")).not.toBeNull();
+    });
+    const sensorIcon = card.shadowRoot!.querySelector<HTMLElement>(
+      ".mv-preset-sensor.is-active ha-icon",
+    )!;
+    expect(parseRgb(getComputedStyle(sensorIcon).color)).toEqual([3, 155, 229]);
+
+    // Active All-Off uses neutral grey (--secondary-text-color = #727272).
+    push(
+      makeBrowserHousePayload({
+        units: baseUnits.map((u) => ({
+          ...u,
+          intensive_active: false,
+          operation_mode: "off",
+          preset_mode: "off",
+        })),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-preset-off.is-active")).not.toBeNull();
+    });
+    const offBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-off.is-active")!;
+    const offIcon = offBtn.querySelector<HTMLElement>("ha-icon")!;
+    expect(parseRgb(getComputedStyle(offIcon).color)).toEqual([114, 114, 114]);
+
+    // Hovering a destructive .mv-btn-secondary.is-danger button stays red (#db4437), not primary blue.
+    push(makeBrowserHousePayload());
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-preset-off.is-active")).toBeNull();
+    });
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-off")!.click();
+    await card.updateComplete;
+    const dangerBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".mv-confirm-bar .mv-btn-secondary.is-danger",
+    )!;
+    dangerBtn.style.transition = "none";
+    await userEvent.hover(dangerBtn);
+    await card.updateComplete;
+    const [dr, dg, db] = parseRgb(getComputedStyle(dangerBtn).borderColor);
+    expect(dr).toBeGreaterThan(180);
+    expect(dr).toBeGreaterThan(db * 2);
+    expect(dg).toBeLessThan(120);
+
+    cleanup();
+  });
+
   it("meltem-cross-ventilation-card renders switch bounds, focus ring, suggestions, favorites, and M16 geometry cleanly across viewports", async () => {
     const cvPayload = makeBrowserCrossVentPayload();
     for (const [width, dark, rtl] of [

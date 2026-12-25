@@ -1,5 +1,5 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CardWidthController, type CardWidthHost } from "../src/controllers/card_width.ts";
 import { IntervalController } from "../src/controllers/interval.ts";
@@ -35,10 +35,6 @@ class TestHost implements ReactiveControllerHost {
 }
 
 describe("IntervalController", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it("starts, deduplicates identical intervals, stops, and cleans up on disconnect", () => {
     vi.useFakeTimers();
     const host = new TestHost();
@@ -63,10 +59,6 @@ describe("IntervalController", () => {
 });
 
 describe("CardWidthController", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it("seeds width from clientWidth, observes ha-card contentRect changes, swaps targets, and disconnects", () => {
     const callbacks: ResizeObserverCallback[] = [];
     const observed: Element[] = [];
@@ -507,6 +499,76 @@ describe("WidgetDataController", () => {
     const cooldownSpy = vi.spyOn(JSON, "stringify");
     errCtrl.setHass(errHass);
     expect(cooldownSpy).not.toHaveBeenCalled();
-    cooldownSpy.mockRestore();
+  });
+
+  it("skips ready listener while detached, avoids loading-tick update churn, and keeps listener across param resyncs", async () => {
+    const addSpy = vi.fn();
+    const removeSpy = vi.fn();
+    let resolveSub!: (fn: () => void) => void;
+    const subscribeSpy = vi.fn(
+      () =>
+        new Promise<() => void>((resolve) => {
+          resolveSub = resolve;
+        }),
+    );
+    const hass: HomeAssistant = {
+      connection: {
+        subscribeMessage: subscribeSpy,
+        addEventListener: addSpy,
+        removeEventListener: removeSpy,
+      },
+      callWS: mockCallWS(async () => ({ ok: true })),
+    };
+
+    // 1. Detached Element host must not attach a "ready" listener on setHass().
+    const detachedEl = document.createElement("div") as unknown as HTMLElement &
+      ReactiveControllerHost;
+    const controllers: ReactiveController[] = [];
+    let elUpdates = 0;
+    detachedEl.addController = (c) => controllers.push(c);
+    detachedEl.removeController = () => {};
+    detachedEl.requestUpdate = () => {
+      elUpdates += 1;
+    };
+    Object.defineProperty(detachedEl, "updateComplete", { value: Promise.resolve(true) });
+
+    let unit = "slave_2";
+    const ctrl = new WidgetDataController<{ ok: boolean }>(detachedEl, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => ({ unit }),
+      getWatchKey: () => "",
+    });
+    ctrl.setHass(hass);
+    expect(addSpy).not.toHaveBeenCalled();
+    expect(subscribeSpy).not.toHaveBeenCalled();
+
+    // Connecting attaches the ready listener once and starts loading once.
+    ctrl.hostConnected();
+    expect(addSpy).toHaveBeenCalledTimes(1);
+    expect(removeSpy).not.toHaveBeenCalled();
+    expect(ctrl.loading).toBe(true);
+    const updatesAfterStart = elUpdates;
+
+    // 2. Repeated HA state ticks during initial load must not trigger extra requestUpdate() calls.
+    ctrl.setHass(hass);
+    ctrl.setHass(hass);
+    expect(elUpdates).toBe(updatesAfterStart);
+    expect(addSpy).toHaveBeenCalledTimes(1);
+    expect(removeSpy).not.toHaveBeenCalled();
+
+    const firstUnsub = vi.fn();
+    resolveSub(firstUnsub);
+    await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
+
+    // 3. Re-subscribing on the same connection (param change) must not detach/re-attach "ready".
+    unit = "slave_3";
+    ctrl.setHass(hass);
+    expect(firstUnsub).toHaveBeenCalledOnce();
+    expect(addSpy).toHaveBeenCalledTimes(1);
+    expect(removeSpy).not.toHaveBeenCalled();
+
+    ctrl.hostDisconnected();
+    expect(removeSpy).toHaveBeenCalledTimes(1);
   });
 });

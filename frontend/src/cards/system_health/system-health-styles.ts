@@ -391,7 +391,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     gap: 8px;
   }
 
-  .sh-detail-actions .mv-btn-secondary {
+  :where(.sh-detail-actions) .mv-btn-secondary {
     background: var(--mv-surface-card);
   }
 

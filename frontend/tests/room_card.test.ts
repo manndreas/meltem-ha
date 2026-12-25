@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MeltemRoomCard } from "../src/cards/room/room-card.ts";
 import {
@@ -576,10 +576,6 @@ describe("room-logic pure helpers", () => {
 });
 
 describe("<meltem-room-card> component interactions", () => {
-  afterEach(() => {
-    localStorage.clear();
-  });
-
   it("renders skeleton, error retry, and empty state cleanly", async () => {
     const card = document.createElement("mv-test-room-card") as MeltemRoomCard;
     card.setConfig({ unit: "slave_2", layout: "compact" });

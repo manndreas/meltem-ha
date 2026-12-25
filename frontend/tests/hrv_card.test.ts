@@ -537,71 +537,64 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
 
     vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
-    try {
-      const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
-      card.setConfig({ unit: "slave_2" });
-      const { hass, push } = makeSubHass(makeHrvRoomPayload());
-      card.hass = hass;
-      document.body.appendChild(card);
+    const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
+    card.setConfig({ unit: "slave_2" });
+    const { hass, push } = makeSubHass(makeHrvRoomPayload());
+    card.hass = hass;
+    document.body.appendChild(card);
 
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-hrv-svg")).not.toBeNull();
-      });
-      // HRV-1: ResizeObserver targets <ha-card> (matching @container content box), not :host.
-      expect(observedResizeTargets.some((el) => el.tagName.toLowerCase() === "ha-card")).toBe(true);
-      expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("viewBox")).toBe(
-        "0 0 180 132",
-      );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-hrv-svg")).not.toBeNull();
+    });
+    // HRV-1: ResizeObserver targets <ha-card> (matching @container content box), not :host.
+    expect(observedResizeTargets.some((el) => el.tagName.toLowerCase() === "ha-card")).toBe(true);
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("viewBox")).toBe(
+      "0 0 180 132",
+    );
 
-      // Simulate narrow ha-card content-box width (408px, e.g. 440px host width minus 32px padding).
-      const notifyResize = resizeCallbacks[0];
-      notifyResize([{ contentRect: { width: 408 } } as ResizeObserverEntry], {} as ResizeObserver);
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")?.getAttribute("viewBox")).toBe(
-        "0 0 260 96",
-      );
-      expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(2);
+    // Simulate narrow ha-card content-box width (408px, e.g. 440px host width minus 32px padding).
+    const notifyResize = resizeCallbacks[0];
+    notifyResize([{ contentRect: { width: 408 } } as ResizeObserverEntry], {} as ResizeObserver);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")?.getAttribute("viewBox")).toBe(
+      "0 0 260 96",
+    );
+    expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(2);
 
-      // HRV-11: IntersectionObserver pauses flow animation when scrolled off-screen.
-      const notifyIo = ioCallbacks[0];
-      notifyIo(
-        [{ isIntersecting: false } as IntersectionObserverEntry],
-        {} as IntersectionObserver,
-      );
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).not.toBeNull();
-      notifyIo([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
+    // HRV-11: IntersectionObserver pauses flow animation when scrolled off-screen.
+    const notifyIo = ioCallbacks[0];
+    notifyIo([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).not.toBeNull();
+    notifyIo([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
 
-      // Narrow stopped state (zero animated stream paths)
-      push(makeHrvRoomPayload({ supply_measured: 0, extract_measured: 0 }));
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(0);
+    // Narrow stopped state (zero animated stream paths)
+    push(makeHrvRoomPayload({ supply_measured: 0, extract_measured: 0 }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(0);
 
-      // Zero-width entry is ignored
-      notifyResize([{ contentRect: { width: 0 } } as ResizeObserverEntry], {} as ResizeObserver);
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
+    // Zero-width entry is ignored
+    notifyResize([{ contentRect: { width: 0 } } as ResizeObserverEntry], {} as ResizeObserver);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
 
-      card.remove();
-      expect(resizeDisconnect).toHaveBeenCalledOnce();
-      expect(ioDisconnect).toHaveBeenCalledOnce();
+    card.remove();
+    expect(resizeDisconnect).toHaveBeenCalledOnce();
+    expect(ioDisconnect).toHaveBeenCalledOnce();
 
-      // Pre-render host width hint sets initial narrow orientation without ResizeObserver
-      vi.stubGlobal("ResizeObserver", undefined);
-      const narrowCard = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
-      Object.defineProperty(narrowCard, "clientWidth", { value: 360, configurable: true });
-      narrowCard.setConfig({ unit: "slave_2" });
-      narrowCard.hass = makeSubHass(makeHrvRoomPayload()).hass;
-      document.body.appendChild(narrowCard);
-      await vi.waitFor(() => {
-        expect(narrowCard.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
-      });
-      narrowCard.remove();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    // Pre-render host width hint sets initial narrow orientation without ResizeObserver
+    vi.stubGlobal("ResizeObserver", undefined);
+    const narrowCard = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
+    Object.defineProperty(narrowCard, "clientWidth", { value: 360, configurable: true });
+    narrowCard.setConfig({ unit: "slave_2" });
+    narrowCard.hass = makeSubHass(makeHrvRoomPayload()).hass;
+    document.body.appendChild(narrowCard);
+    await vi.waitFor(() => {
+      expect(narrowCard.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
+    });
+    narrowCard.remove();
   });
 
   it("supports opt-in room navigation pill, chart-sync event dispatch, and inline ΔT<2°C sub-label", async () => {

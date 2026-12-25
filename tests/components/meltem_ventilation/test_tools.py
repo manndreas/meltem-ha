@@ -278,6 +278,14 @@ class TestCheckChangedAndHygiene:
         ]
         assert check_changed.select_targets([], include_browser=True, quiet=True) == []
 
+        helper_scope = check_changed.classify_changes(["frontend/tests/helpers/hass.ts"])
+        assert helper_scope["frontend"] is True
+        assert helper_scope["frontend_browser"] is True
+
+        browser_cfg_scope = check_changed.classify_changes(["vitest.browser.config.ts"])
+        assert browser_cfg_scope["frontend"] is True
+        assert browser_cfg_scope["frontend_browser"] is True
+
     def test_stale_screenshot_files_respects_screenshot_updates(self) -> None:
         ui_file = "frontend/src/cards/room/room-card.ts"
         widget_file = "custom_components/meltem_ventilation/frontend/widgets_overview.py"
@@ -352,6 +360,28 @@ class TestCheckChangedAndHygiene:
             errors = check_changed.check_hygiene(tmp_path)
         assert any("CodeQL" in err for err in errors)
         assert any("notes.txt" in err for err in errors)
+
+    def test_check_hygiene_flags_unpinned_workflow_actions_and_accepts_sha_pins(
+        self, tmp_path: Path
+    ) -> None:
+        wf_dir = tmp_path / ".github" / "workflows"
+        wf_dir.mkdir(parents=True)
+        (wf_dir / "codeql.yml").write_text(
+            "steps:\n"
+            "  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n"
+            "  - uses: ./.github/actions/local\n",
+            encoding="utf-8",
+        )
+        with patch.object(subprocess, "check_output", return_value=""):
+            assert check_changed.check_hygiene(tmp_path) == []
+
+        (wf_dir / "ci.yml").write_text(
+            "steps:\n  - uses: actions/checkout@v4\n",
+            encoding="utf-8",
+        )
+        with patch.object(subprocess, "check_output", return_value=""):
+            errors = check_changed.check_hygiene(tmp_path)
+        assert any("actions/checkout@v4" in err for err in errors)
 
 
 def test_capture_screenshots_demo_curves_hit_expected_endpoints() -> None:

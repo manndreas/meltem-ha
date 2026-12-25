@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MeltemCrossVentilationCard } from "../src/cards/cross_vent/cross-vent-card.ts";
 import {
@@ -915,10 +915,6 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
 });
 
 describe("MeltemCrossVentilationCard DOM & service interactions", () => {
-  afterEach(() => {
-    window.localStorage.clear();
-  });
-
   it("renders loading skeleton, error/retry, post-load banner, found:false, and < 2 units states", async () => {
     const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
     expect(() => card.setConfig(null as unknown as CrossVentCardConfig)).toThrow(

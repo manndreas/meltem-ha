@@ -1,5 +1,5 @@
 import { render } from "lit";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import "../src/components/airflow_slider.ts";
 import "../src/components/tooltip.ts";
@@ -24,10 +24,6 @@ async function flush(el: { updateComplete: Promise<boolean> }): Promise<void> {
 }
 
 describe("<mv-tooltip>", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   it("opens on click/hover/focus, pins on click, flips/clamps to viewport, and closes cleanly", async () => {
     const tip = document.createElement("mv-tooltip") as MeltemTooltip;
     tip.text = "Balanced airflow info";

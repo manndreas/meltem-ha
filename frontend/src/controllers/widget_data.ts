@@ -154,11 +154,13 @@ export class WidgetDataController<T> implements ReactiveController {
     }
   }
 
-  private _teardown(): void {
+  private _teardown(keepReadyConn: HassConnection | null = null): void {
     this._gen += 1;
     this._state = "idle";
     this._connection = null;
-    this._detachReadyListener();
+    if (!keepReadyConn || this._readyConn !== keepReadyConn) {
+      this._detachReadyListener();
+    }
     this._fallbackInFlight = false;
     const unsub = this._unsub;
     this._unsub = null;
@@ -216,6 +218,9 @@ export class WidgetDataController<T> implements ReactiveController {
       this._host.requestUpdate();
       return;
     }
+    if (!this._connected) {
+      return;
+    }
     this._attachReadyListener(this._hass.connection ?? null);
     if (!this._data && !this._loading) {
       if (Date.now() < this._retryAfterMs) {
@@ -255,7 +260,7 @@ export class WidgetDataController<T> implements ReactiveController {
     const canFetch =
       typeof this._hass.connection?.subscribeMessage === "function" ||
       typeof this._hass.callWS === "function";
-    if (!this._data && canFetch) {
+    if (!this._data && canFetch && !this._loading) {
       this._loading = true;
       this._host.requestUpdate();
     }
@@ -335,9 +340,10 @@ export class WidgetDataController<T> implements ReactiveController {
   }
 
   private async _start(hass: HomeAssistant, params: Record<string, unknown>): Promise<void> {
-    this._teardown();
+    const nextConn = hass.connection ?? null;
+    this._teardown(nextConn);
     const gen = this._gen;
-    this._connection = hass.connection ?? null;
+    this._connection = nextConn;
     this._attachReadyListener(this._connection);
 
     let subscribeErr: unknown = null;

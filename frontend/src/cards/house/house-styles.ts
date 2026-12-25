@@ -418,19 +418,19 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--mv-primary-accent);
   }
 
-  .mv-preset-btn:not(.mv-seg-btn) {
+  .mv-preset-btn:where(:not(.mv-seg-btn)) {
     flex: 0 0 auto;
     min-height: 36px;
     padding-inline: 12px;
   }
 
-  .mv-preset-btn:not(.mv-seg-btn).is-active {
+  .mv-preset-btn:where(:not(.mv-seg-btn)).is-active {
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 55%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
     color: var(--primary-text-color);
   }
 
-  .mv-preset-btn:not(.mv-seg-btn).is-active ha-icon {
+  .mv-preset-btn:where(:not(.mv-seg-btn)).is-active ha-icon {
     color: var(--mv-primary-accent);
   }
 

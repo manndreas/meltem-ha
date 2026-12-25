@@ -20,7 +20,7 @@ _PYTHON_RE = re.compile(
     r"^(custom_components/|tests/|tools/|\.github/.*\.ya?ml$|hacs\.json$|CHANGELOG\.md$)"
 )
 _FRONTEND_RE = re.compile(
-    r"^(frontend/|vitest\.config\.ts$|biome\.json$|tsconfig\.json$|"
+    r"^(frontend/|vitest\.(?:browser\.)?config\.ts$|biome\.json$|tsconfig\.json$|"
     r"custom_components/meltem_ventilation/frontend/|"
     r"custom_components/meltem_ventilation/strings\.json$|"
     r"custom_components/meltem_ventilation/translations/|"
@@ -28,7 +28,7 @@ _FRONTEND_RE = re.compile(
     r"tools/generate_ws_types\.py$|tools/sync_translations\.py$)"
 )
 _BROWSER_RE = re.compile(
-    r"^(frontend/src/|frontend/tests/browser/|vitest\.browser\.config\.ts$|"
+    r"^(frontend/src/|frontend/tests/(?:browser|helpers)/|vitest\.browser\.config\.ts$|"
     r"custom_components/meltem_ventilation/frontend/schemas\.py$|"
     r"custom_components/meltem_ventilation/locale/|"
     r"custom_components/meltem_ventilation/strings\.json$)"
@@ -44,6 +44,8 @@ _UI_SCREENSHOT_RE = re.compile(
 _SCREENSHOTS_RE = re.compile(r"^docs/images/screenshots/")
 
 _SCOPE_ORDER = ("ha_meta", "python", "frontend", "frontend_browser", "docs")
+_WORKFLOW_USES_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^'\"#\s]+)['\"]?")
+_PINNED_ACTION_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 
 
 def _git_lines(*args: str, repo_root: Path = REPO_ROOT) -> list[str]:
@@ -82,10 +84,27 @@ def collect_pr_files(base_sha: str, head_sha: str, *, repo_root: Path = REPO_ROO
 
 
 def check_hygiene(repo_root: Path = REPO_ROOT) -> list[str]:
-    """Return repository hygiene errors (CodeQL presence and executable bits)."""
+    """Return repository hygiene errors (CodeQL, workflow SHA pins, executable bits)."""
     errors: list[str] = []
-    if not (repo_root / ".github" / "workflows" / "codeql.yml").is_file():
+    workflows_dir = repo_root / ".github" / "workflows"
+    if not (workflows_dir / "codeql.yml").is_file():
         errors.append("CodeQL workflow is missing")
+
+    if workflows_dir.is_dir():
+        unpinned: list[str] = []
+        for wf in sorted(p for p in workflows_dir.iterdir() if p.suffix in {".yml", ".yaml"}):
+            rel = wf.relative_to(repo_root).as_posix()
+            for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), start=1):
+                match = _WORKFLOW_USES_RE.match(line)
+                if not match:
+                    continue
+                ref = match.group(1)
+                if ref.startswith("./"):
+                    continue
+                if not _PINNED_ACTION_RE.match(ref):
+                    unpinned.append(f"{rel}:{lineno} ({ref})")
+        if unpinned:
+            errors.append(f"Unpinned GitHub Actions (pin to a 40-char commit SHA): {unpinned[:10]}")
 
     ls_files = subprocess.check_output(["git", "ls-files", "-s"], cwd=repo_root, text=True)
     bad_exec: list[str] = []

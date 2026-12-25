@@ -473,7 +473,7 @@ export const MV_BUTTON_STYLES = css`
     text-decoration: none;
   }
 
-  .mv-btn-secondary:hover:not(:disabled) {
+  .mv-btn-secondary:hover:where(:not(:disabled)) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
     color: var(--primary-text-color);
@@ -509,6 +509,12 @@ export const MV_BUTTON_STYLES = css`
   .mv-btn-secondary.is-danger {
     border-color: color-mix(in srgb, var(--error-color, #e53935) 55%, transparent);
     background: color-mix(in srgb, var(--error-color, #e53935) 11%, transparent);
+  }
+
+  .mv-btn-secondary.is-danger:hover:where(:not(:disabled)) {
+    border-color: var(--error-color, #e53935);
+    background: color-mix(in srgb, var(--error-color, #e53935) 18%, transparent);
+    color: var(--primary-text-color);
   }
 
   .mv-btn-primary:disabled,

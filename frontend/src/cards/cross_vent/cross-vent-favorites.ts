@@ -114,6 +114,7 @@ export class CrossVentFavoritesController implements ReactiveController {
     this.saveOpen = true;
     this._host.requestUpdate();
     void this._host.updateComplete.then(() => {
+      if (!this._host.isConnected) return;
       const input = this._host.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
       input?.focus();
       input?.select();

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MeltemSystemHealthCard } from "../src/cards/system_health/system-health-card.ts";
 import {
@@ -290,10 +290,6 @@ describe("system-health-logic pure helpers", () => {
 });
 
 describe("MeltemSystemHealthCard DOM & interactions", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it("renders skeleton, error + retry, and calm empty states", async () => {
     let resolvePending!: (p: SystemHealthPayload) => void;
     const pendingCall = mockCallWS(
