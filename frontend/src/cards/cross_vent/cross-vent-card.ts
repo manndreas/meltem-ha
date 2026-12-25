@@ -433,7 +433,8 @@ export class MeltemCrossVentilationCard extends LitElement {
   }
 
   private async _resumeBalanced(data: CrossVentilationPayload): Promise<void> {
-    if (!data.gateway_device_id) return;
+    const gatewayDeviceId = data.gateway_device_id;
+    if (!gatewayDeviceId) return;
     const cap = data.max_common_airflow > 0 ? data.max_common_airflow : 100;
     const returnFlow = Math.min(cap, DEFAULT_BALANCED_RETURN_AIRFLOW);
     const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
@@ -446,7 +447,7 @@ export class MeltemCrossVentilationCard extends LitElement {
           supply_airflow: returnFlow,
           extract_airflow: returnFlow,
         },
-        { device_id: data.gateway_device_id },
+        { device_id: gatewayDeviceId },
       );
       return labels.toast_resumed.replaceAll("{value}", String(returnFlow));
     });
@@ -502,7 +503,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     issue: CrossVentIssue,
     labels: CrossVentLabels,
     controlsBusy: boolean,
-  ): TemplateResult {
+  ): TemplateResult | typeof nothing {
     const joinedUnits = issue.units.join(", ");
     let text = joinedUnits;
     const hasFeasibleMax =

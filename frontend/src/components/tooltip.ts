@@ -3,16 +3,29 @@
  *
  * Features:
  * - Shadow-DOM-local `aria-describedby` linking trigger and tooltip bubble
- * - Desktop hover + keyboard focus
- * - Touch/mobile tap toggle with `Escape` and outside-tap dismiss
- * - Viewport horizontal clamping and automatic top/bottom flip
- * - Respects `prefers-reduced-motion`
+ * - Desktop hover + keyboard focus without state-machine collisions
+ * - Touch/mobile tap toggle with `Escape`, `Tab`, and outside-tap dismiss
+ * - Viewport horizontal clamping (`visualViewport`-aware) and automatic top/bottom flip
+ * - Respects `prefers-reduced-motion` and WCAG 2.1 AA contrast & touch-target rules
  */
 
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 
 import { defineElementOnce } from "../registry.ts";
 import { MV_TOKENS } from "../styles/tokens.ts";
+
+export type TooltipPosition = "top" | "bottom";
+
+interface ViewportBounds {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly height: number;
+}
+
+const VIEWPORT_MARGIN_PX = 8;
+const BUBBLE_GAP_PX = 7;
 
 export class MeltemTooltip extends LitElement {
   static override styles = [
@@ -50,6 +63,7 @@ export class MeltemTooltip extends LitElement {
         font-weight: 700;
         line-height: 1;
         cursor: help;
+        touch-action: manipulation;
         transform: translateY(var(--mv-tip-offset-y, 0px));
         transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
       }
@@ -63,8 +77,8 @@ export class MeltemTooltip extends LitElement {
 
       .mv-tip-btn:hover,
       .mv-tip-btn[aria-expanded="true"] {
-        border-color: var(--primary-color, #03a9f4);
-        color: var(--primary-text-color);
+        border-color: var(--mv-primary-accent);
+        color: var(--primary-text-color, #212121);
         background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
       }
 
@@ -72,13 +86,14 @@ export class MeltemTooltip extends LitElement {
         position: absolute;
         left: calc(50% + var(--mv-tip-shift, 0px));
         z-index: 40;
+        box-sizing: border-box;
         width: max-content;
-        max-width: min(260px, 78vw);
+        max-width: min(260px, 78vw, calc(100vw - 16px));
         padding: 8px 10px;
         border-radius: 8px;
         border: 1px solid var(--mv-border-strong);
         background: var(--mv-surface-card);
-        color: var(--primary-text-color);
+        color: var(--primary-text-color, #212121);
         box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
         font-size: var(--mv-font-xs);
         font-weight: 400;
@@ -154,11 +169,15 @@ export class MeltemTooltip extends LitElement {
 
   declare text: string;
   declare label: string;
-  declare position: "top" | "bottom";
+  declare position: TooltipPosition;
   declare private _open: boolean;
 
   private _pinned = false;
-  private _outsideListening = false;
+  private _hovered = false;
+  private _focused = false;
+  private _listeningDoc: Document | null = null;
+  private _listeningWin: Window | null = null;
+  private _listeningViewport: VisualViewport | null = null;
 
   constructor() {
     super();
@@ -168,6 +187,23 @@ export class MeltemTooltip extends LitElement {
     this._open = false;
   }
 
+  private get _cleanText(): string {
+    return typeof this.text === "string" ? this.text.trim() : "";
+  }
+
+  private get _accessibleLabel(): string {
+    const clean = typeof this.label === "string" ? this.label.trim() : "";
+    return clean || "Info";
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    if (this._open) {
+      this._addGlobalListeners();
+      this._syncViewportShift();
+    }
+  }
+
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this._close();
@@ -175,13 +211,13 @@ export class MeltemTooltip extends LitElement {
   }
 
   protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
-    if (changed.has("text") && !this.text && this._open) {
+    if (changed.has("text") && !this._cleanText && this._open) {
       this._close();
     }
   }
 
   protected override updated(changed: Map<PropertyKey, unknown>): void {
-    if (changed.has("_open")) {
+    if (changed.has("_open") || this.hasAttribute("data-open") !== this._open) {
       this.toggleAttribute("data-open", this._open);
     }
     if (changed.has("_open") || this._open) {
@@ -189,80 +225,173 @@ export class MeltemTooltip extends LitElement {
     }
   }
 
+  private _isInternalNode(target: EventTarget | null): boolean {
+    if (!(target instanceof Node)) return false;
+    return this.contains(target) || Boolean(this.shadowRoot?.contains(target));
+  }
+
+  private _getViewportBounds(doc: Document, win: Window | null): ViewportBounds | null {
+    if (!win) return null;
+    const vv = win.visualViewport;
+    if (vv && vv.width > 0) {
+      return {
+        left: vv.offsetLeft,
+        right: vv.offsetLeft + vv.width,
+        top: vv.offsetTop,
+        bottom: vv.offsetTop + vv.height,
+        height: vv.height,
+      };
+    }
+    const width = doc.documentElement?.clientWidth || win.innerWidth || 0;
+    if (width <= 0) return null;
+    const height = doc.documentElement?.clientHeight || win.innerHeight || 0;
+    return { left: 0, right: width, top: 0, bottom: height, height };
+  }
+
+  private _applyPlacement(bubble: HTMLElement, placement: TooltipPosition): void {
+    bubble.classList.toggle("is-top", placement === "top");
+    bubble.classList.toggle("is-bottom", placement === "bottom");
+  }
+
+  private _resolvePlacement(
+    basePos: TooltipPosition,
+    rect: DOMRect,
+    hostRect: DOMRect,
+    vp: ViewportBounds,
+  ): TooltipPosition {
+    const hasHostGeometry = hostRect.height > 0;
+    const settledTop = hasHostGeometry ? hostRect.top - BUBBLE_GAP_PX - rect.height : rect.top;
+    const settledBottom = hasHostGeometry
+      ? hostRect.bottom + BUBBLE_GAP_PX + rect.height
+      : rect.bottom;
+
+    if (basePos === "top" && settledTop < vp.top + VIEWPORT_MARGIN_PX) {
+      const fitsBelow = vp.height <= 0 || settledBottom <= vp.bottom - VIEWPORT_MARGIN_PX;
+      const moreRoomBelow = !hasHostGeometry || vp.bottom - hostRect.bottom > hostRect.top - vp.top;
+      if (fitsBelow || moreRoomBelow) {
+        return "bottom";
+      }
+    } else if (
+      basePos === "bottom" &&
+      vp.height > 0 &&
+      settledBottom > vp.bottom - VIEWPORT_MARGIN_PX
+    ) {
+      const fitsAbove = settledTop >= vp.top + VIEWPORT_MARGIN_PX;
+      const moreRoomAbove = !hasHostGeometry || hostRect.top - vp.top > vp.bottom - hostRect.bottom;
+      if (fitsAbove || moreRoomAbove) {
+        return "top";
+      }
+    }
+    return basePos;
+  }
+
   private _syncViewportShift(): void {
     const bubble = this.shadowRoot?.getElementById("mv-tip-bubble");
     if (!bubble) return;
-    const basePos = this.position === "bottom" ? "bottom" : "top";
-    bubble.classList.toggle("is-top", basePos === "top");
-    bubble.classList.toggle("is-bottom", basePos === "bottom");
+    const basePos: TooltipPosition = this.position === "bottom" ? "bottom" : "top";
     bubble.style.setProperty("--mv-tip-shift", "0px");
-    if (!this._open || typeof window === "undefined" || !window.innerWidth) return;
-    const rect = bubble.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-    const margin = 8;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight || 0;
-    if (basePos === "top" && rect.top < margin) {
-      bubble.classList.remove("is-top");
-      bubble.classList.add("is-bottom");
-    } else if (basePos === "bottom" && vh > 0 && rect.bottom > vh - margin) {
-      bubble.classList.remove("is-bottom");
-      bubble.classList.add("is-top");
+    if (!this._open || !this.isConnected) {
+      this._applyPlacement(bubble, basePos);
+      return;
     }
+    const doc = this.ownerDocument;
+    const vp = this._getViewportBounds(doc, doc.defaultView);
+    const rect = vp ? bubble.getBoundingClientRect() : null;
+    if (!vp || !rect || rect.width <= 0 || rect.height <= 0) {
+      this._applyPlacement(bubble, basePos);
+      return;
+    }
+
+    const placement = this._resolvePlacement(basePos, rect, this.getBoundingClientRect(), vp);
+    this._applyPlacement(bubble, placement);
+
     let shift = 0;
-    if (rect.right > vw - margin) {
-      shift = vw - margin - rect.right;
+    if (rect.right > vp.right - VIEWPORT_MARGIN_PX) {
+      shift = Math.floor(vp.right - VIEWPORT_MARGIN_PX - rect.right);
     }
-    if (rect.left + shift < margin) {
-      shift = margin - rect.left;
+    if (rect.left + shift < vp.left + VIEWPORT_MARGIN_PX) {
+      shift = Math.ceil(vp.left + VIEWPORT_MARGIN_PX - rect.left);
     }
     if (shift !== 0) {
-      bubble.style.setProperty("--mv-tip-shift", `${Math.round(shift)}px`);
+      bubble.style.setProperty("--mv-tip-shift", `${shift}px`);
     }
   }
 
   private readonly _onDocPointerDown = (ev: Event): void => {
-    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
-    if (!path.includes(this)) {
+    if (!ev.composedPath().includes(this)) {
       this._close();
     }
   };
 
   private readonly _onKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.key === "Escape" && this._open) {
-      ev.stopPropagation();
-      this._close();
+    if (
+      ev.key !== "Escape" ||
+      ev.defaultPrevented ||
+      ev.isComposing ||
+      ev.repeat ||
+      ev.altKey ||
+      ev.ctrlKey ||
+      ev.metaKey ||
+      ev.shiftKey
+    ) {
+      return;
     }
+    ev.stopPropagation();
+    this._close();
   };
 
-  private readonly _onWindowResize = (): void => {
-    if (this._open) {
-      this._syncViewportShift();
-    }
+  private readonly _onViewportChange = (): void => {
+    this._syncViewportShift();
   };
 
   private _addGlobalListeners(): void {
-    if (this._outsideListening || typeof document === "undefined") return;
-    this._outsideListening = true;
-    document.addEventListener("pointerdown", this._onDocPointerDown, true);
-    document.addEventListener("keydown", this._onKeyDown, true);
-    if (typeof window !== "undefined") {
-      window.addEventListener("resize", this._onWindowResize, { passive: true });
+    if (!this.isConnected) return;
+    const doc = this.ownerDocument;
+    const win = doc.defaultView;
+    const vv = win?.visualViewport ?? null;
+    if (
+      this._listeningDoc === doc &&
+      this._listeningWin === win &&
+      this._listeningViewport === vv
+    ) {
+      return;
+    }
+    this._removeGlobalListeners();
+    doc.addEventListener("pointerdown", this._onDocPointerDown, true);
+    doc.addEventListener("keydown", this._onKeyDown, true);
+    doc.addEventListener("scroll", this._onViewportChange, { capture: true, passive: true });
+    this._listeningDoc = doc;
+    if (win) {
+      win.addEventListener("resize", this._onViewportChange, { passive: true });
+      this._listeningWin = win;
+    }
+    if (vv) {
+      vv.addEventListener("resize", this._onViewportChange, { passive: true });
+      vv.addEventListener("scroll", this._onViewportChange, { passive: true });
+      this._listeningViewport = vv;
     }
   }
 
   private _removeGlobalListeners(): void {
-    if (!this._outsideListening || typeof document === "undefined") return;
-    this._outsideListening = false;
-    document.removeEventListener("pointerdown", this._onDocPointerDown, true);
-    document.removeEventListener("keydown", this._onKeyDown, true);
-    if (typeof window !== "undefined") {
-      window.removeEventListener("resize", this._onWindowResize);
+    if (this._listeningDoc) {
+      this._listeningDoc.removeEventListener("pointerdown", this._onDocPointerDown, true);
+      this._listeningDoc.removeEventListener("keydown", this._onKeyDown, true);
+      this._listeningDoc.removeEventListener("scroll", this._onViewportChange, true);
+      this._listeningDoc = null;
+    }
+    if (this._listeningWin) {
+      this._listeningWin.removeEventListener("resize", this._onViewportChange);
+      this._listeningWin = null;
+    }
+    if (this._listeningViewport) {
+      this._listeningViewport.removeEventListener("resize", this._onViewportChange);
+      this._listeningViewport.removeEventListener("scroll", this._onViewportChange);
+      this._listeningViewport = null;
     }
   }
 
   private _openTip(): void {
-    if (!this.text) return;
+    if (!this._cleanText) return;
     this._open = true;
     this._addGlobalListeners();
   }
@@ -273,35 +402,41 @@ export class MeltemTooltip extends LitElement {
 
   private _close(): void {
     this._pinned = false;
+    this._hovered = false;
+    this._focused = false;
     this._open = false;
     this._removeGlobalListeners();
   }
 
   private _onMouseEnter(): void {
+    this._hovered = true;
     this._openTip();
   }
 
   private _onMouseLeave(ev: MouseEvent): void {
-    const related = ev.relatedTarget as Node | null;
-    if (related && this.shadowRoot?.contains(related)) {
+    if (this._isInternalNode(ev.relatedTarget)) {
       return;
     }
-    if (!this._pinned) {
+    this._hovered = false;
+    if (!this._pinned && !this._focused) {
       this._close();
     }
   }
 
   private _onFocus(): void {
+    this._focused = true;
     this._openTip();
   }
 
   private _onBlur(ev: FocusEvent): void {
+    this._focused = false;
     if (!this._pinned) {
-      this._close();
+      if (!this._hovered) {
+        this._close();
+      }
       return;
     }
-    const related = ev.relatedTarget as Node | null;
-    if (related && !this.contains(related) && !this.shadowRoot?.contains(related)) {
+    if (ev.relatedTarget && !this._isInternalNode(ev.relatedTarget)) {
       this._close();
     }
   }
@@ -317,6 +452,7 @@ export class MeltemTooltip extends LitElement {
   }
 
   private _onTriggerKeyDown(ev: KeyboardEvent): void {
+    if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     if (ev.key === "Enter" || ev.key === " ") {
       ev.stopPropagation();
     } else if (ev.key === "Tab" && this._open) {
@@ -325,13 +461,14 @@ export class MeltemTooltip extends LitElement {
   }
 
   protected override render(): TemplateResult | typeof nothing {
-    if (!this.text) return nothing;
-    const pos = this.position === "bottom" ? "bottom" : "top";
+    const cleanText = this._cleanText;
+    if (!cleanText) return nothing;
+    const pos: TooltipPosition = this.position === "bottom" ? "bottom" : "top";
     return html`
       <button
         type="button"
         class="mv-tip-btn"
-        aria-label=${this.label || "Info"}
+        aria-label=${this._accessibleLabel}
         aria-expanded=${this._open ? "true" : "false"}
         aria-describedby=${this._open ? "mv-tip-bubble" : nothing}
         @mouseenter=${this._onMouseEnter}
@@ -351,10 +488,16 @@ export class MeltemTooltip extends LitElement {
         @mouseenter=${this._onMouseEnter}
         @mouseleave=${this._onMouseLeave}
       >
-        ${this.text}
+        ${cleanText}
       </span>
     `;
   }
 }
 
 defineElementOnce("mv-tooltip", MeltemTooltip);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "mv-tooltip": MeltemTooltip;
+  }
+}

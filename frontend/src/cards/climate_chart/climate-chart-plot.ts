@@ -6,7 +6,7 @@
 
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { formatDecimal, isGermanLang } from "../../shared/format.ts";
-import type { ClimateHistoryMetaPayload, HassEntityState } from "../../types.ts";
+import type { ClimateHistoryMetaPayload, HassEntities } from "../../types.ts";
 import { renderErrorBox } from "../chrome.ts";
 import type { ChartTextHelper } from "./climate-chart-chrome.ts";
 import {
@@ -89,7 +89,7 @@ export interface PlotGeometry {
 interface PlotGeometryInput {
   prevCache: PlotGeometry | null;
   meta: ClimateHistoryMetaPayload;
-  states: Record<string, HassEntityState | undefined> | undefined;
+  states: HassEntities | undefined;
   renderMetric: MeltemChartMetric;
   renderHumidityMode: HumidityChartMode;
   metric: MeltemChartMetric;
@@ -601,7 +601,7 @@ function _legendDensityClass(meta: ClimateHistoryMetaPayload): string {
 
 function renderLegend(opts: {
   meta: ClimateHistoryMetaPayload;
-  states: Record<string, HassEntityState | undefined> | undefined;
+  states: HassEntities | undefined;
   renderMetric: MeltemChartMetric;
   renderHumidityMode: HumidityChartMode;
   seriesRange: MeltemChartRange;
@@ -754,7 +754,7 @@ function renderLegend(opts: {
 interface RenderChartPlotOptions {
   svgUid: number;
   meta: ClimateHistoryMetaPayload;
-  states: Record<string, HassEntityState | undefined> | undefined;
+  states: HassEntities | undefined;
   renderMetric: MeltemChartMetric;
   renderHumidityMode: HumidityChartMode;
   seriesRange: MeltemChartRange;

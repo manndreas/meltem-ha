@@ -10,7 +10,14 @@ import {
   type CommonUiI18nKey,
 } from "../generated/i18n/common.ts";
 import { detectLang, formatDecimal, isGermanLang } from "../shared/format.ts";
-import type { HomeAssistant, LevelSourceKind, WriteStatusKind } from "../types.ts";
+import type {
+  HassEntities,
+  HassServiceTarget,
+  HassWebSocketMessage,
+  HomeAssistant,
+  LevelSourceKind,
+  WriteStatusKind,
+} from "../types.ts";
 
 export type CardTone = "green" | "blue" | "amber" | "red" | "grey";
 export type ChipTone = "neutral" | "ok" | "warn" | "error" | "info";
@@ -21,11 +28,21 @@ export const DEFAULT_BALANCED_RETURN_AIRFLOW = 35;
 /** Window CustomEvent dispatched by HRV cards to focus the top climate chart on a specific unit. */
 export const CLIMATE_CHART_SELECT_UNIT_EVENT = "meltem-climate-chart-select-unit";
 
-const _SENSOR_CONTROL_MODES = new Set(["humidity_control", "co2_control", "automatic"]);
+const _SENSOR_CONTROL_MODES: ReadonlySet<string> = new Set([
+  "humidity_control",
+  "co2_control",
+  "automatic",
+]);
+const _TEMPLATE_PARAM_RE = /\{([^{}]+)\}/g;
+const _NAV_CONTROL_RE = /\p{Cc}/u;
+const _NAV_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const _NAV_STRIP_WS_CTRL_RE = /[\p{Cc}\s]+/gu;
+const _EXECUTABLE_SCHEME_RE = /^(?:javascript|vbscript|data):/i;
+const _DOCUMENT_NODE = 9;
 
 /** Return true when `operation_mode` is an active sensor-driven control mode. */
 export function isSensorControlledOperationMode(mode: string | null | undefined): boolean {
-  return typeof mode === "string" && _SENSOR_CONTROL_MODES.has(mode);
+  return typeof mode === "string" && _SENSOR_CONTROL_MODES.has(mode.trim());
 }
 
 export type TerminalWriteIssueKind = "failed" | "mismatch" | "unconfirmed";
@@ -50,162 +67,178 @@ export function normalizeTargetRef(raw: unknown): string | undefined {
 }
 
 /** CO₂ calm traffic-light orientation (`< 800`, `800–1200`, `> 1200 ppm`). */
-export function co2ChipTone(ppm: number | null): ChipTone {
-  if (ppm === null) return "neutral";
+export function co2ChipTone(ppm: number | null | undefined): ChipTone {
+  if (typeof ppm !== "number" || !Number.isFinite(ppm)) return "neutral";
   if (ppm > 1200) return "error";
   if (ppm >= 800) return "warn";
   return "ok";
 }
 
-interface WriteStatusBadge {
-  status: Exclude<WriteStatusKind, "superseded">;
-  label: string;
-  tone: ChipTone;
-  icon: string;
-  detail: string | null;
+export interface WriteStatusBadge {
+  readonly status: Exclude<WriteStatusKind, "superseded">;
+  readonly label: string;
+  readonly tone: ChipTone;
+  readonly icon: string;
+  readonly detail: string | null;
 }
+
+export interface WriteStatusBadgeOptions {
+  readonly showConfirmed?: boolean;
+  readonly levelSource?: LevelSourceKind | null;
+}
+
+type DetailWriteStatusKind = "mismatch" | "unconfirmed" | "unverifiable" | "failed";
+
+interface WriteBadgeSpec {
+  readonly labelKey: DetailWriteStatusKind;
+  readonly tone: ChipTone;
+  readonly icon: string;
+}
+
+const _WRITE_DETAIL_SPECS: Readonly<Record<DetailWriteStatusKind, WriteBadgeSpec>> = {
+  mismatch: { labelKey: "mismatch", tone: "warn", icon: "mdi:alert-outline" },
+  unconfirmed: { labelKey: "unconfirmed", tone: "warn", icon: "mdi:clock-alert-outline" },
+  unverifiable: { labelKey: "unverifiable", tone: "info", icon: "mdi:information-outline" },
+  failed: { labelKey: "failed", tone: "error", icon: "mdi:alert-circle-outline" },
+};
 
 /** Map coordinator `write_status` (and optional `level_source`) to an honest user-facing badge. */
 export function computeWriteStatusBadge(
   status: WriteStatusKind | null | undefined,
-  detail: string | null,
+  detail: string | null | undefined,
   common: Readonly<Record<CommonUiI18nKey, string>>,
-  options?: { showConfirmed?: boolean; levelSource?: LevelSourceKind | null },
+  options?: WriteStatusBadgeOptions,
 ): WriteStatusBadge | null {
-  switch (status) {
-    case "confirmed":
-      return options?.showConfirmed
-        ? {
-            status: "confirmed",
-            label: common.confirmed,
-            tone: "ok",
-            icon: "mdi:check-circle-outline",
-            detail: null,
-          }
-        : null;
-    case "pending":
-      return {
-        status: "pending",
-        label: common.pending,
-        tone: "info",
-        icon: "mdi:progress-clock",
-        detail: null,
-      };
-    case "mismatch":
-      return {
-        status: "mismatch",
-        label: common.mismatch,
-        tone: "warn",
-        icon: "mdi:alert-outline",
-        detail,
-      };
-    case "unconfirmed":
-      return {
-        status: "unconfirmed",
-        label: common.unconfirmed,
-        tone: "warn",
-        icon: "mdi:clock-alert-outline",
-        detail,
-      };
-    case "unverifiable":
-      return {
-        status: "unverifiable",
-        label: common.unverifiable,
-        tone: "info",
-        icon: "mdi:information-outline",
-        detail,
-      };
-    case "failed":
-      return {
-        status: "failed",
-        label: common.failed,
-        tone: "error",
-        icon: "mdi:alert-circle-outline",
-        detail,
-      };
-    default:
-      if (options?.levelSource === "pending") {
-        return {
-          status: "pending",
-          label: common.pending,
-          tone: "info",
-          icon: "mdi:progress-clock",
+  if (status === "confirmed") {
+    return options?.showConfirmed
+      ? {
+          status: "confirmed",
+          label: common.confirmed,
+          tone: "ok",
+          icon: "mdi:check-circle-outline",
           detail: null,
-        };
-      }
-      return null;
+        }
+      : null;
   }
+  if (
+    status === "mismatch" ||
+    status === "unconfirmed" ||
+    status === "unverifiable" ||
+    status === "failed"
+  ) {
+    const spec = _WRITE_DETAIL_SPECS[status];
+    const cleanDetail = typeof detail === "string" ? detail.trim() || null : null;
+    return {
+      status,
+      label: common[spec.labelKey],
+      tone: spec.tone,
+      icon: spec.icon,
+      detail: cleanDetail,
+    };
+  }
+  if (status === "pending" || options?.levelSource === "pending") {
+    return {
+      status: "pending",
+      label: common.pending,
+      tone: "info",
+      icon: "mdi:progress-clock",
+      detail: null,
+    };
+  }
+  return null;
+}
+
+function _interpolateTemplate(
+  template: string,
+  params: Readonly<Record<string, string | number>>,
+): string {
+  return template.replace(_TEMPLATE_PARAM_RE, (match, paramKey: string) => {
+    if (!Object.hasOwn(params, paramKey)) return match;
+    const val = params[paramKey];
+    return val !== undefined ? String(val) : match;
+  });
 }
 
 /** Format a localized dehumidification tooltip with absolute humidity values (`g/m³`). */
 export function formatDehumTooltip(
   dehumidificationPossible: boolean | null | undefined,
-  supplyAbs: number | null,
-  extractAbs: number | null,
-  lang: string,
+  supplyAbs: number | null | undefined,
+  extractAbs: number | null | undefined,
+  lang: string | null | undefined,
   customTemplate?: string,
 ): string {
-  const supply = supplyAbs !== null ? formatDecimal(supplyAbs, 1, lang) : "—";
-  const extract = extractAbs !== null ? formatDecimal(extractAbs, 1, lang) : "—";
-  const template =
-    customTemplate ??
-    tCard(
-      COMMON_UI_I18N,
-      lang,
-      dehumidificationPossible === true ? "dehumidify_tooltip_yes" : "dehumidify_tooltip_no",
-    );
-  return template.replaceAll("{supply}", supply).replaceAll("{extract}", extract);
+  const params = {
+    supply: formatDecimal(supplyAbs, 1, lang),
+    extract: formatDecimal(extractAbs, 1, lang),
+  };
+  if (customTemplate !== undefined) {
+    return _interpolateTemplate(customTemplate, params);
+  }
+  return tCard(
+    COMMON_UI_I18N,
+    lang,
+    dehumidificationPossible === true ? "dehumidify_tooltip_yes" : "dehumidify_tooltip_no",
+    params,
+  );
 }
 
 /** Build a stable watch-key signature for fallback polling across a set of entity IDs. */
 export function buildEntityWatchKey(
-  states: HomeAssistant["states"] | undefined,
+  states: HassEntities | null | undefined,
   entityIds: Iterable<string | null | undefined>,
 ): string {
   if (!states) return "";
   const idSet = new Set<string>();
   for (const id of entityIds) {
-    if (id) idSet.add(id);
+    const trimmed = id?.trim();
+    if (trimmed) idSet.add(trimmed);
   }
+  if (idSet.size === 0) return "";
   return Array.from(idSet)
     .sort()
-    .map((id) => `${id}:${states[id]?.state ?? ""}:${states[id]?.last_updated ?? ""}`)
+    .map((id) => {
+      const entity = Object.hasOwn(states, id) ? states[id] : undefined;
+      return `${id}:${entity?.state ?? ""}:${entity?.last_updated ?? ""}`;
+    })
     .join("|");
 }
 
-interface SensorCapableUnitLike {
-  name: string;
-  device_id: string | null;
-  max_airflow: number;
-  available: boolean;
-  supply_air_flow: number | null;
-  extract_air_flow: number | null;
-  operation_mode: string | null;
-  operation_mode_entity_id: string | null;
-  default_sensor_mode: string | null;
+export interface SensorCapableUnitLike {
+  readonly name: string;
+  readonly device_id: string | null;
+  readonly max_airflow: number;
+  readonly available: boolean;
+  readonly supply_air_flow: number | null;
+  readonly extract_air_flow: number | null;
+  readonly operation_mode: string | null;
+  readonly operation_mode_entity_id: string | null;
+  readonly default_sensor_mode: string | null;
 }
 
 export interface SensorModeTarget {
-  entityId: string;
-  unitName: string;
-  option: string;
+  readonly entityId: string;
+  readonly unitName: string;
+  readonly option: string;
 }
 
-interface PlainBalancedTarget {
-  deviceId: string;
-  unitName: string;
-  airflow: number;
+export interface PlainBalancedTarget {
+  readonly deviceId: string;
+  readonly unitName: string;
+  readonly airflow: number;
 }
 
-interface SensorReturnPlan {
-  sensorTargets: SensorModeTarget[];
-  plainBalancedTargets: PlainBalancedTarget[];
+export interface SensorReturnPlan {
+  readonly sensorTargets: SensorModeTarget[];
+  readonly plainBalancedTargets: PlainBalancedTarget[];
 }
 
 /** Build sequential HA service-call targets from a computed sensor-return plan. */
 export function buildSensorReturnTargets(
   hass: HomeAssistant,
-  plan: SensorReturnPlan,
+  plan: Readonly<{
+    readonly sensorTargets: readonly SensorModeTarget[];
+    readonly plainBalancedTargets: readonly PlainBalancedTarget[];
+  }>,
 ): SequentialUnitWriteTarget[] {
   return [
     ...plan.sensorTargets.map((target) => ({
@@ -234,7 +267,7 @@ export function buildSensorReturnTargets(
 export function isSensorCapableUnit(
   unit: Pick<SensorCapableUnitLike, "operation_mode_entity_id" | "default_sensor_mode">,
 ): boolean {
-  return Boolean(unit.operation_mode_entity_id && unit.default_sensor_mode);
+  return Boolean(unit.operation_mode_entity_id?.trim() && unit.default_sensor_mode?.trim());
 }
 
 /**
@@ -250,32 +283,36 @@ export function planSensorReturn(
 ): SensorReturnPlan {
   const sensorTargets: SensorModeTarget[] = [];
   const plainBalancedTargets: PlainBalancedTarget[] = [];
-  const safeFlow = Number.isFinite(returnFlow) && returnFlow > 0 ? Math.round(returnFlow) : 1;
+  const safeFlow =
+    Number.isFinite(returnFlow) && returnFlow > 0 ? Math.max(1, Math.round(returnFlow)) : 1;
 
   for (const unit of units) {
     if (!unit.available) continue;
-    if (unit.operation_mode_entity_id && unit.default_sensor_mode) {
+    const modeEntityId = unit.operation_mode_entity_id?.trim() || "";
+    const defaultSensorMode = unit.default_sensor_mode?.trim() || "";
+    if (modeEntityId && defaultSensorMode) {
       if (!isSensorControlledOperationMode(unit.operation_mode)) {
         sensorTargets.push({
-          entityId: unit.operation_mode_entity_id,
+          entityId: modeEntityId,
           unitName: unit.name,
-          option: unit.default_sensor_mode,
+          option: defaultSensorMode,
         });
       }
       continue;
     }
-    if (!unit.device_id) continue;
+    const deviceId = unit.device_id?.trim() || "";
+    if (!deviceId) continue;
     const isBalanced =
-      unit.supply_air_flow !== null &&
-      unit.extract_air_flow !== null &&
+      typeof unit.supply_air_flow === "number" &&
+      Number.isFinite(unit.supply_air_flow) &&
+      typeof unit.extract_air_flow === "number" &&
+      Number.isFinite(unit.extract_air_flow) &&
       unit.supply_air_flow === unit.extract_air_flow;
     if (!isBalanced) {
-      const cap =
-        Number.isFinite(unit.max_airflow) && unit.max_airflow > 0
-          ? Math.round(unit.max_airflow)
-          : 100;
+      const roundedCap = Number.isFinite(unit.max_airflow) ? Math.round(unit.max_airflow) : 0;
+      const cap = roundedCap > 0 ? roundedCap : 100;
       plainBalancedTargets.push({
-        deviceId: unit.device_id,
+        deviceId,
         unitName: unit.name,
         airflow: Math.min(cap, safeFlow),
       });
@@ -286,16 +323,16 @@ export function planSensorReturn(
 }
 
 export interface SequentialUnitWriteTarget {
-  unitName: string;
-  run: () => Promise<void>;
+  readonly unitName: string;
+  readonly run: () => Promise<void>;
 }
 
-interface SequentialWriteBatchResult {
-  ok: boolean;
-  updated: string[];
-  aborted: boolean;
-  failedUnit?: string;
-  errorMessage?: string;
+export interface SequentialWriteBatchResult {
+  readonly ok: boolean;
+  readonly updated: string[];
+  readonly aborted: boolean;
+  readonly failedUnit?: string;
+  readonly errorMessage?: string;
 }
 
 /**
@@ -304,7 +341,7 @@ interface SequentialWriteBatchResult {
  */
 export async function runSequentialUnitWrites(
   targets: readonly SequentialUnitWriteTarget[],
-  lang: string,
+  lang: string | null | undefined,
   isActive: () => boolean,
 ): Promise<SequentialWriteBatchResult> {
   const updated: string[] = [];
@@ -337,13 +374,16 @@ export async function runSequentialUnitWrites(
       };
     }
   }
-  return { ok: true, updated, aborted: !isActive() };
+  if (!isActive()) {
+    return { ok: false, updated, aborted: true };
+  }
+  return { ok: true, updated, aborted: false };
 }
 
 export function resolveCardLang(
   hass: HomeAssistant | null | undefined,
-  configLanguage?: string,
-  fallbackLanguage?: string,
+  configLanguage?: string | null,
+  fallbackLanguage?: string | null,
 ): string {
   return detectLang(hass, configLanguage, fallbackLanguage);
 }
@@ -358,13 +398,8 @@ export function tCard<K extends string>(
   key: K,
   params?: Readonly<Record<string, string | number>>,
 ): string {
-  let text = catalog[_cardLocale(lang)][key];
-  if (params) {
-    for (const [paramKey, paramVal] of Object.entries(params)) {
-      text = text.replaceAll(`{${paramKey}}`, String(paramVal));
-    }
-  }
-  return text;
+  const text = catalog[_cardLocale(lang)][key];
+  return params ? _interpolateTemplate(text, params) : text;
 }
 
 export function resolveCardLabels<K extends string>(
@@ -374,24 +409,67 @@ export function resolveCardLabels<K extends string>(
   return catalog[_cardLocale(lang)];
 }
 
-export function dispatchMoreInfo(host: EventTarget, entityId: string): void {
-  if (!entityId) return;
+function _resolveTargetWindow(host?: EventTarget | null): Window | null {
+  if (host) {
+    const asNode = host as Partial<Node>;
+    if (typeof asNode.nodeType === "number") {
+      const doc = asNode.nodeType === _DOCUMENT_NODE ? (host as Document) : asNode.ownerDocument;
+      if (doc?.defaultView) return doc.defaultView;
+    } else {
+      const asWin = host as Partial<Window>;
+      if (asWin.window === host) return host as Window;
+      if (asWin.document?.defaultView) return asWin.document.defaultView;
+    }
+  }
+  return typeof window !== "undefined" ? window : null;
+}
+
+function _resolveCustomEventCtor(targetWindow: Window | null): typeof CustomEvent | null {
+  const winCtor = (targetWindow as { CustomEvent?: typeof CustomEvent } | null)?.CustomEvent;
+  if (typeof winCtor === "function") return winCtor;
+  return typeof CustomEvent === "function" ? CustomEvent : null;
+}
+
+/** Dispatch Home Assistant's native `hass-more-info` dialog event from `host`. */
+export function dispatchMoreInfo(
+  host: EventTarget | null | undefined,
+  entityId: string | null | undefined,
+): void {
+  if (!host || typeof host.dispatchEvent !== "function") return;
+  const cleanEntityId = typeof entityId === "string" ? entityId.trim() : "";
+  if (!cleanEntityId) return;
+  const EventCtor = _resolveCustomEventCtor(_resolveTargetWindow(host));
+  if (!EventCtor) return;
   host.dispatchEvent(
-    new CustomEvent("hass-more-info", {
-      detail: { entityId },
+    new EventCtor("hass-more-info", {
+      detail: { entityId: cleanEntityId },
       bubbles: true,
       composed: true,
     }),
   );
 }
 
-export function resolveNavigationPath(currentPathname: string, targetPath: string): string {
-  const cleanTarget = targetPath.trim();
-  if (!cleanTarget) return currentPathname || "/";
+function _normalizeSafeNavigationTarget(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (_NAV_CONTROL_RE.test(trimmed)) return null;
+  if (trimmed.includes("\\")) return null;
+  if (trimmed.startsWith("//")) return null;
+  if (_NAV_SCHEME_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function _normalizeSafeCurrentPathname(currentPathname: string): string {
+  const safe = _normalizeSafeNavigationTarget(currentPathname);
+  return safe?.startsWith("/") ? safe : "/";
+}
+
+function _resolveCleanNavigationPath(currentPathname: string, cleanTarget: string): string {
   if (cleanTarget.startsWith("/")) {
-    return `/${cleanTarget.replace(/^\/+/, "")}`;
+    return cleanTarget;
   }
-  const trimmed = (currentPathname || "").replace(/\/+$/, "");
+  const trimmed = _normalizeSafeCurrentPathname(currentPathname).replace(/\/+$/, "");
   const segments = trimmed.split("/").filter(Boolean);
   if (segments.length >= 2) {
     return `/${segments.slice(0, -1).join("/")}/${cleanTarget}`;
@@ -402,14 +480,48 @@ export function resolveNavigationPath(currentPathname: string, targetPath: strin
   return `/${cleanTarget}`;
 }
 
-export function navigateToLovelacePath(targetPath: string | undefined): void {
-  if (!targetPath) return;
-  if (typeof window === "undefined") return;
-  const resolved = resolveNavigationPath(window.location?.pathname ?? "", targetPath);
-  if (window.history && typeof window.history.pushState === "function") {
-    window.history.pushState(null, "", resolved);
+/**
+ * Resolve a relative or root-relative Home Assistant Lovelace navigation path.
+ * Falls back to the normalized current pathname (or `"/"`) when `targetPath` is blank or unsafe.
+ */
+export function resolveNavigationPath(currentPathname: string, targetPath: string): string {
+  const cleanTarget = _normalizeSafeNavigationTarget(targetPath);
+  if (!cleanTarget) return _normalizeSafeCurrentPathname(currentPathname);
+  return _resolveCleanNavigationPath(currentPathname, cleanTarget);
+}
+
+export interface NavigateOptions {
+  readonly replace?: boolean;
+  readonly host?: EventTarget | null;
+}
+
+/**
+ * Navigate Home Assistant's SPA router to an internal Lovelace or config path.
+ * Ignores blank, external, protocol-relative, backslash, and scheme URLs (e.g. `javascript:`).
+ */
+export function navigateToLovelacePath(
+  targetPath: string | null | undefined,
+  options?: NavigateOptions,
+): void {
+  const cleanTarget = _normalizeSafeNavigationTarget(targetPath);
+  if (!cleanTarget) return;
+  const targetWindow = _resolveTargetWindow(options?.host);
+  if (!targetWindow) return;
+  const resolved = _resolveCleanNavigationPath(targetWindow.location?.pathname ?? "", cleanTarget);
+  const replace = options?.replace === true;
+  const historyObj = targetWindow.history;
+  const updateHistory = replace ? historyObj?.replaceState : historyObj?.pushState;
+  if (typeof updateHistory === "function") {
+    try {
+      updateHistory.call(historyObj, null, "", resolved);
+    } catch {
+      return;
+    }
   }
-  window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  const EventCtor = _resolveCustomEventCtor(targetWindow);
+  if (EventCtor && typeof targetWindow.dispatchEvent === "function") {
+    targetWindow.dispatchEvent(new EventCtor("location-changed", { detail: { replace } }));
+  }
 }
 
 /** Return true when a room subview link is allowed (absolute path or opted-in via config). */
@@ -417,22 +529,33 @@ export function canNavigateRoom(
   path: string | null | undefined,
   roomNavigationEnabled?: boolean,
 ): path is string {
-  if (!path) return false;
-  return roomNavigationEnabled === true || path.startsWith("/");
+  const clean = _normalizeSafeNavigationTarget(path);
+  if (!clean) return false;
+  return roomNavigationEnabled === true || clean.startsWith("/");
 }
 
 /** Resolve an `href` string for a relative or absolute HA Lovelace navigation path. */
-export function resolveRoomHref(path: string): string {
-  const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
+export function resolveRoomHref(path: string, host?: EventTarget | null): string {
+  const pathname = _resolveTargetWindow(host)?.location?.pathname ?? "";
   return resolveNavigationPath(pathname, path);
 }
 
 /** Handle primary-button clicks on SPA `<a href>` links without breaking modifier-click new tabs. */
 export function handleSpaLinkClick(ev: MouseEvent, path: string | null | undefined): void {
-  if (!path) return;
+  if (ev.defaultPrevented) return;
   if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+  const cleanTarget = _normalizeSafeNavigationTarget(path);
+  if (!cleanTarget) {
+    if (
+      typeof path === "string" &&
+      _EXECUTABLE_SCHEME_RE.test(path.replace(_NAV_STRIP_WS_CTRL_RE, ""))
+    ) {
+      ev.preventDefault();
+    }
+    return;
+  }
   ev.preventDefault();
-  navigateToLovelacePath(path);
+  navigateToLovelacePath(cleanTarget, { host: ev.currentTarget ?? ev.target });
 }
 
 /** Focus the first enabled matching Shadow DOM element after the host's next Lit update completes. */
@@ -442,39 +565,66 @@ export function focusShadowElement(
 ): void {
   const selectors =
     typeof selectorOrSelectors === "string" ? [selectorOrSelectors] : selectorOrSelectors;
-  void host.updateComplete.then(() => {
-    if (!host.isConnected) return;
-    for (const selector of selectors) {
-      const candidates = Array.from(host.shadowRoot?.querySelectorAll<HTMLElement>(selector) ?? []);
-      const target = candidates.find((el) => !(el as HTMLButtonElement).disabled);
-      if (target) {
-        target.focus();
-        return;
+  if (selectors.length === 0) return;
+  void host.updateComplete.then(
+    () => {
+      const root = host.shadowRoot;
+      if (!host.isConnected || !root) return;
+      for (const selector of selectors) {
+        if (!selector) continue;
+        let candidates: NodeListOf<HTMLElement>;
+        try {
+          candidates = root.querySelectorAll<HTMLElement>(selector);
+        } catch {
+          continue;
+        }
+        for (const candidate of candidates) {
+          if (
+            !(candidate as HTMLButtonElement).disabled &&
+            !candidate.hidden &&
+            typeof candidate.focus === "function"
+          ) {
+            candidate.focus();
+            return;
+          }
+        }
       }
-    }
-  });
+    },
+    () => {
+      // Ignore rejected updateComplete promises (e.g. teardown mid-render).
+    },
+  );
 }
 
+/**
+ * Invoke a Home Assistant service via `hass.callService` when available,
+ * falling back to the `call_service` WebSocket command without retrying failures.
+ */
 export async function callHaService(
   hass: HomeAssistant,
   domain: string,
   service: string,
-  serviceData: Record<string, unknown> = {},
-  target?: Record<string, unknown>,
+  serviceData: Readonly<Record<string, unknown>> = {},
+  target?: HassServiceTarget,
 ): Promise<void> {
-  if (typeof hass.callService === "function") {
+  const cleanDomain = domain.trim();
+  const cleanService = service.trim();
+  if (!cleanDomain || !cleanService) {
+    throw new Error(`Invalid Home Assistant service "${cleanDomain}.${cleanService}"`);
+  }
+  if (typeof hass?.callService === "function") {
     if (target) {
-      await hass.callService(domain, service, serviceData, target);
+      await hass.callService(cleanDomain, cleanService, serviceData, target);
     } else {
-      await hass.callService(domain, service, serviceData);
+      await hass.callService(cleanDomain, cleanService, serviceData);
     }
     return;
   }
-  if (typeof hass.callWS === "function") {
-    const msg: Record<string, unknown> = {
+  if (typeof hass?.callWS === "function") {
+    const msg: HassWebSocketMessage = {
       type: "call_service",
-      domain,
-      service,
+      domain: cleanDomain,
+      service: cleanService,
       service_data: serviceData,
     };
     if (target) {
@@ -483,5 +633,5 @@ export async function callHaService(
     await hass.callWS(msg);
     return;
   }
-  throw new Error(`Unable to call Home Assistant service ${domain}.${service}`);
+  throw new Error(`Unable to call Home Assistant service ${cleanDomain}.${cleanService}`);
 }

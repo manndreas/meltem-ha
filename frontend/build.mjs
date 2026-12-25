@@ -7,26 +7,33 @@
  * plus immutable, content-hashed lazy card chunks under `bundle/chunks/`.
  *
  * Supports `--check` to verify the on-disk bundle matches a fresh build byte-for-byte
- * without mutating `bundle/`.
+ * without mutating `bundle/`, and `--help` / `-h` to display usage.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const entryPoint = path.join(repoRoot, "frontend/src/index.ts");
 const outdir = path.join(repoRoot, "custom_components/meltem_ventilation/frontend/bundle");
+const ENTRY_CHUNK_NAME = "meltem-ventilation-strategy.js";
 
 const _MARKUP_TAG_NAMES =
   "svg|div|g|defs|linearGradient|radialGradient|clipPath|path|rect|circle|ellipse|polygon|polyline|line|span";
-const _PLAIN_MARKUP_START_RE = new RegExp(`^\\s*<(?:${_MARKUP_TAG_NAMES})\\b`);
-const _PLAIN_MARKUP_HINT_RE = new RegExp(`\`\\s*<(?:${_MARKUP_TAG_NAMES})\\b`);
+const _PLAIN_MARKUP_START_RE = new RegExp(`^\\s*<(?:${_MARKUP_TAG_NAMES})(?=[\\s/>]|$)`);
+const _PLAIN_MARKUP_HINT_RE = new RegExp(`\`\\s*<(?:${_MARKUP_TAG_NAMES})(?=[\\s/>]|$)`);
+
+const _CSS_URL_RE = /url\s*\(/iy;
+const _PRESERVED_HTML_OPEN_RE = /<(pre|textarea|text|tspan)(?=[\s/>]|$)/iy;
+const _PRESERVED_HTML_CLOSE_RE = /<\/(pre|textarea|text|tspan)\s*>/iy;
 
 const _REGEX_PRECEDING_KEYWORDS = new Set([
   "return",
   "case",
+  "default",
   "throw",
   "typeof",
   "void",
@@ -41,25 +48,80 @@ const _REGEX_PRECEDING_KEYWORDS = new Set([
   "do",
 ]);
 
-// Distinguish regex literals from division so regex bodies cannot confuse template scanning.
-function _canStartRegex(codeBefore) {
-  let k = codeBefore.length - 1;
-  while (k >= 0 && /\s/.test(codeBefore[k])) k -= 1;
-  if (k < 0) return true;
-  const ch = codeBefore[k];
-  if ("([{:;,=!&|?+-*%^~<>".includes(ch)) return true;
-  if (/[A-Za-z0-9_$]/.test(ch)) {
-    let start = k;
-    while (start > 0 && /[A-Za-z0-9_$]/.test(codeBefore[start - 1])) start -= 1;
-    const word = codeBefore.slice(start, k + 1);
-    return _REGEX_PRECEDING_KEYWORDS.has(word);
+const _REGEX_PRECEDING_PUNCT = new Set([
+  "(",
+  "[",
+  "{",
+  "}",
+  ":",
+  ";",
+  ",",
+  "=",
+  "&",
+  "|",
+  "?",
+  "+",
+  "-",
+  "*",
+  "%",
+  "^",
+  "~",
+  "<",
+  ">",
+]);
+
+function _scanCssQuoted(segment, startIdx, quote) {
+  const n = segment.length;
+  let i = startIdx + 1;
+  while (i < n) {
+    const ch = segment[i];
+    if (ch === "\\" && i + 1 < n) {
+      i += 2;
+      continue;
+    }
+    i += 1;
+    if (ch === quote) break;
   }
-  return false;
+  return { text: segment.slice(startIdx, i), nextIdx: i };
+}
+
+function _scanCssUrl(segment, startIdx) {
+  const n = segment.length;
+  const openIdx = segment.indexOf("(", startIdx);
+  let i = openIdx + 1;
+  while (i < n) {
+    const ch = segment[i];
+    if (ch === "'" || ch === '"') {
+      ({ nextIdx: i } = _scanCssQuoted(segment, i, ch));
+      continue;
+    }
+    if (ch === "\\" && i + 1 < n) {
+      i += 2;
+      continue;
+    }
+    i += 1;
+    if (ch === ")") break;
+  }
+  return { text: segment.slice(startIdx, i), nextIdx: i };
+}
+
+function _minifyCssPlain(plain) {
+  return plain
+    .replace(/\s*\n\s*/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .replace(/(\s*)([{};])(\s*)/g, (_match, pre, punct, _post, offset, str) => {
+      // Preserve single-space custom property toggle values (`--flag: ;` / `--flag: }`).
+      if (punct !== "{" && pre && offset > 0 && str[offset - 1] === ":") {
+        return ` ${punct}`;
+      }
+      return punct;
+    })
+    .replace(/;+}/g, "}");
 }
 
 /**
  * Minify a single static CSS segment while preserving quoted strings, `url(...)`,
- * CSS `calc()` spacing, and descendant pseudo-selectors (never strip space before `:`).
+ * CSS `calc()` spacing, custom-property space toggles, and descendant pseudo-selectors.
  */
 function _minifyCssSegment(segment) {
   let out = "";
@@ -69,69 +131,38 @@ function _minifyCssSegment(segment) {
 
   const flushPlain = () => {
     if (!plain) return;
-    out += plain
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\s*\n\s*/g, " ")
-      .replace(/\s{2,}/g, " ")
-      .replace(/\s*([{};])\s*/g, "$1")
-      .replace(/;}/g, "}");
+    out += _minifyCssPlain(plain);
     plain = "";
-  };
-
-  const scanCssQuoted = (quote) => {
-    out += quote;
-    i += 1;
-    while (i < n) {
-      const sc = segment[i];
-      out += sc;
-      if (sc === "\\" && i + 1 < n) {
-        out += segment[i + 1];
-        i += 2;
-        continue;
-      }
-      i += 1;
-      if (sc === quote) break;
-    }
   };
 
   while (i < n) {
     const ch = segment[i];
     if (ch === "/" && segment[i + 1] === "*") {
-      // Consume whole comment so quotes or `url(` inside it cannot trigger string scanning.
+      // Skip closed comments directly so quotes or `url(` inside them cannot trigger scanning.
       const end = segment.indexOf("*/", i + 2);
       if (end === -1) {
         plain += segment.slice(i);
         break;
       }
-      plain += segment.slice(i, end + 2);
       i = end + 2;
       continue;
     }
     if (ch === "'" || ch === '"') {
       flushPlain();
-      scanCssQuoted(ch);
+      const quoted = _scanCssQuoted(segment, i, ch);
+      out += quoted.text;
+      i = quoted.nextIdx;
       continue;
     }
-    if (
-      (ch === "u" || ch === "U") &&
-      /^url\s*\(/i.test(segment.slice(i, i + 8)) &&
-      (i === 0 || !/[A-Za-z0-9_-]/.test(segment[i - 1]))
-    ) {
-      flushPlain();
-      const openIdx = segment.indexOf("(", i);
-      out += segment.slice(i, openIdx + 1);
-      i = openIdx + 1;
-      while (i < n) {
-        const uc = segment[i];
-        if (uc === "'" || uc === '"') {
-          scanCssQuoted(uc);
-          continue;
-        }
-        out += uc;
-        i += 1;
-        if (uc === ")") break;
+    if ((ch === "u" || ch === "U") && (i === 0 || !/[A-Za-z0-9_-]/.test(segment[i - 1]))) {
+      _CSS_URL_RE.lastIndex = i;
+      if (_CSS_URL_RE.test(segment)) {
+        flushPlain();
+        const url = _scanCssUrl(segment, i);
+        out += url.text;
+        i = url.nextIdx;
+        continue;
       }
-      continue;
     }
     plain += ch;
     i += 1;
@@ -140,105 +171,302 @@ function _minifyCssSegment(segment) {
   return out;
 }
 
+function _createHtmlState() {
+  return {
+    /** @type {string[]} */
+    preserveStack: [],
+    inOpenTag: false,
+    attrQuote: "",
+    /** @type {string | null} */
+    pendingPreservedTag: null,
+    lastTagChar: "",
+    inComment: false,
+  };
+}
+
+function _collapseHtmlPlain(chunk, precededByTag, followedByTag) {
+  if (!chunk) return "";
+  let cleaned = chunk.replace(/>\s*\n\s*</g, "><");
+  if (precededByTag && followedByTag && /^\s*\n\s*$/.test(cleaned)) {
+    return "";
+  }
+  if (precededByTag) {
+    cleaned = cleaned.replace(/^\s*\n\s*</, "<");
+  }
+  if (followedByTag) {
+    cleaned = cleaned.replace(/>\s*\n\s*$/, ">");
+  }
+  return cleaned.replace(/\s*\n\s*/g, " ");
+}
+
+function _popPreservedTag(stack, tagName) {
+  const idx = stack.lastIndexOf(tagName);
+  if (idx !== -1) {
+    stack.length = idx;
+  }
+}
+
 /**
- * Conservatively minify an HTML/SVG template segment: strips HTML comments and
- * collapses inter-tag newlines outside `<pre>`, `<textarea>`, `<text>`, and `<tspan>`.
+ * Conservatively minify an HTML/SVG template segment: strips single-segment HTML
+ * comments and collapses inter-tag newlines outside `<pre>`, `<textarea>`, `<text>`,
+ * and `<tspan>`, tracking open tags and quoted attributes across `${...}` expressions.
  */
 function _minifyHtmlSegment(segment, htmlState) {
-  const tagRe = /<\/?(pre|textarea|text|tspan)\b[^>]*>/gi;
+  const n = segment.length;
+  let i = 0;
   let out = "";
-  let lastIdx = 0;
-  let match = tagRe.exec(segment);
+  let plain = "";
+  let afterTag = false;
 
-  const transform = (chunk, precededByTag, followedByTag) => {
-    if (htmlState.preDepth > 0) return chunk;
-    let cleaned = chunk.replace(/<!--[\s\S]*?-->/g, "").replace(/>\s*\n\s*</g, "><");
-    if (precededByTag) {
-      cleaned = cleaned.replace(/^\s*\n\s*</, "<");
-    }
-    if (followedByTag) {
-      cleaned = cleaned.replace(/>\s*\n\s*$/, ">");
-    }
-    return cleaned.replace(/\s*\n\s*/g, " ");
+  const flushPlain = (followedByTag) => {
+    if (!plain) return;
+    out += _collapseHtmlPlain(plain, afterTag, followedByTag);
+    plain = "";
+    afterTag = false;
   };
 
-  let afterTag = false;
-  while (match !== null) {
-    out += transform(segment.slice(lastIdx, match.index), afterTag, true);
-    const fullTag = match[0];
-    const isClose = fullTag.startsWith("</");
-    if (isClose) {
-      htmlState.preDepth = Math.max(0, htmlState.preDepth - 1);
-    } else if (!fullTag.endsWith("/>")) {
-      htmlState.preDepth += 1;
+  const emitChar = (ch) => {
+    if (htmlState.preserveStack.length > 0) {
+      out += ch;
+    } else {
+      plain += ch;
     }
-    out += fullTag;
-    lastIdx = match.index + fullTag.length;
-    afterTag = true;
-    match = tagRe.exec(segment);
+  };
+
+  while (i < n) {
+    // 1. Continuation of an HTML comment that spanned a `${...}` expression.
+    if (htmlState.inComment) {
+      const endIdx = segment.indexOf("-->", i);
+      if (endIdx === -1) {
+        out += segment.slice(i);
+        return out;
+      }
+      out += segment.slice(i, endIdx + 3);
+      htmlState.inComment = false;
+      if (htmlState.preserveStack.length === 0) {
+        afterTag = true;
+      }
+      i = endIdx + 3;
+      continue;
+    }
+
+    // 2. Quoted attribute value inside an open start tag (copy verbatim).
+    if (htmlState.attrQuote) {
+      const ch = segment[i];
+      out += ch;
+      i += 1;
+      if (ch === htmlState.attrQuote) {
+        htmlState.attrQuote = "";
+        htmlState.lastTagChar = ch;
+      }
+      continue;
+    }
+
+    // 3. Inside an open HTML/SVG start tag (`<tag ...>`), waiting for unquoted `>`.
+    if (htmlState.inOpenTag) {
+      const ch = segment[i];
+      if (ch === '"' || ch === "'") {
+        flushPlain(false);
+        htmlState.attrQuote = ch;
+        out += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === ">") {
+        const isSelfClosing = htmlState.lastTagChar === "/";
+        const pendingTag = htmlState.pendingPreservedTag;
+        htmlState.inOpenTag = false;
+        htmlState.pendingPreservedTag = null;
+        htmlState.lastTagChar = "";
+        emitChar(">");
+        if (pendingTag) {
+          flushPlain(false);
+          if (!isSelfClosing) {
+            htmlState.preserveStack.push(pendingTag);
+          } else if (htmlState.preserveStack.length === 0) {
+            afterTag = true;
+          }
+        }
+        i += 1;
+        continue;
+      }
+      emitChar(ch);
+      htmlState.lastTagChar = ch;
+      i += 1;
+      continue;
+    }
+
+    // 4. Inside `<textarea>` (HTML RCDATA): only `</textarea>` closes it.
+    const topPreserved = htmlState.preserveStack[htmlState.preserveStack.length - 1];
+    if (topPreserved === "textarea") {
+      if (segment[i] === "<" && segment[i + 1] === "/") {
+        _PRESERVED_HTML_CLOSE_RE.lastIndex = i;
+        const closeMatch = _PRESERVED_HTML_CLOSE_RE.exec(segment);
+        if (closeMatch && closeMatch[1].toLowerCase() === "textarea") {
+          htmlState.preserveStack.pop();
+          out += closeMatch[0];
+          i += closeMatch[0].length;
+          if (htmlState.preserveStack.length === 0) {
+            afterTag = true;
+          }
+          continue;
+        }
+      }
+      out += segment[i];
+      i += 1;
+      continue;
+    }
+
+    // 5. HTML comments (`<!-- ... -->`).
+    if (segment.startsWith("<!--", i)) {
+      const endIdx = segment.indexOf("-->", i + 4);
+      if (htmlState.preserveStack.length > 0) {
+        if (endIdx === -1) {
+          out += segment.slice(i);
+          htmlState.inComment = true;
+          return out;
+        }
+        out += segment.slice(i, endIdx + 3);
+        i = endIdx + 3;
+        continue;
+      }
+      if (endIdx === -1) {
+        // Comment spans an expression: keep delimiters intact so `${...}` stays commented out.
+        flushPlain(true);
+        out += segment.slice(i);
+        htmlState.inComment = true;
+        return out;
+      }
+      i = endIdx + 3;
+      continue;
+    }
+
+    // 6. Opening/closing preserved tags and normal start tags.
+    if (segment[i] === "<") {
+      if (segment[i + 1] === "/") {
+        _PRESERVED_HTML_CLOSE_RE.lastIndex = i;
+        const closeMatch = _PRESERVED_HTML_CLOSE_RE.exec(segment);
+        if (closeMatch) {
+          const tagName = closeMatch[1].toLowerCase();
+          if (htmlState.preserveStack.length === 0) {
+            flushPlain(true);
+            out += closeMatch[0];
+            afterTag = true;
+          } else {
+            _popPreservedTag(htmlState.preserveStack, tagName);
+            out += closeMatch[0];
+            if (htmlState.preserveStack.length === 0) {
+              afterTag = true;
+            }
+          }
+          i += closeMatch[0].length;
+          continue;
+        }
+      } else {
+        _PRESERVED_HTML_OPEN_RE.lastIndex = i;
+        const openMatch = _PRESERVED_HTML_OPEN_RE.exec(segment);
+        if (openMatch) {
+          if (htmlState.preserveStack.length === 0) {
+            flushPlain(true);
+          }
+          htmlState.inOpenTag = true;
+          htmlState.pendingPreservedTag = openMatch[1].toLowerCase();
+          htmlState.lastTagChar = openMatch[0][openMatch[0].length - 1];
+          if (htmlState.preserveStack.length > 0) {
+            out += openMatch[0];
+          } else {
+            plain += openMatch[0];
+          }
+          i += openMatch[0].length;
+          continue;
+        }
+        if (htmlState.preserveStack.length === 0 && i + 1 < n && /[A-Za-z]/.test(segment[i + 1])) {
+          htmlState.inOpenTag = true;
+          htmlState.pendingPreservedTag = null;
+          htmlState.lastTagChar = "<";
+          plain += "<";
+          i += 1;
+          continue;
+        }
+      }
+    }
+
+    emitChar(segment[i]);
+    i += 1;
   }
-  out += transform(segment.slice(lastIdx), afterTag, false);
+
+  flushPlain(false);
   return out;
+}
+
+function _scanJsString(source, startIdx, quote) {
+  const n = source.length;
+  let i = startIdx + 1;
+  while (i < n) {
+    const ch = source[i];
+    if (ch === "\\" && i + 1 < n) {
+      i += 2;
+      continue;
+    }
+    i += 1;
+    if (ch === quote) break;
+  }
+  return { text: source.slice(startIdx, i), nextIdx: i };
+}
+
+function _scanJsRegex(source, startIdx) {
+  const n = source.length;
+  let i = startIdx + 1;
+  let inClass = false;
+  let closed = false;
+  while (i < n) {
+    const ch = source[i];
+    if (ch === "\n" || ch === "\r") {
+      // Regex literals cannot span newlines; bail out to bound any false positive.
+      i += 1;
+      break;
+    }
+    if (ch === "\\" && i + 1 < n) {
+      const next = source[i + 1];
+      if (next === "\n" || next === "\r") {
+        i += 2;
+        break;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    i += 1;
+    if (ch === "/" && !inClass) {
+      closed = true;
+      break;
+    }
+  }
+  if (closed) {
+    while (i < n && /[A-Za-z]/.test(source[i])) {
+      i += 1;
+    }
+  }
+  return { text: source.slice(startIdx, i), nextIdx: i, closed };
 }
 
 /**
  * Conservatively minify Lit `css\`...\``, `html\`...\``, and `svg\`...\`` tagged
- * template literals — plus multi-line plain SVG/HTML string templates — without
- * touching JS comments, string/regex literals, CSS `calc()` spacing, CSS strings,
- * or `<pre>`/`<textarea>`/`<text>`/`<tspan>` content.
+ * template literals — plus multi-line untagged SVG/HTML string templates — without
+ * touching JS comments, string/regex literals, non-Lit tagged templates, CSS `calc()`
+ * spacing, CSS strings, or `<pre>`/`<textarea>`/`<text>`/`<tspan>` content.
  */
 export function minifyLitTemplates(source) {
   const n = source.length;
   let i = 0;
-
-  const scanString = (quote) => {
-    let buf = quote;
-    i += 1;
-    while (i < n) {
-      const ch = source[i];
-      buf += ch;
-      if (ch === "\\" && i + 1 < n) {
-        buf += source[i + 1];
-        i += 2;
-        continue;
-      }
-      i += 1;
-      if (ch === quote) break;
-    }
-    return buf;
-  };
-
-  const scanRegex = () => {
-    let buf = "/";
-    i += 1;
-    let inClass = false;
-    while (i < n) {
-      const ch = source[i];
-      buf += ch;
-      if (ch === "\\" && i + 1 < n) {
-        buf += source[i + 1];
-        i += 2;
-        continue;
-      }
-      if (ch === "[") inClass = true;
-      else if (ch === "]") inClass = false;
-      i += 1;
-      if (ch === "/" && !inClass) break;
-      // Regexes cannot span newlines; bail out to bound any `_canStartRegex` false positive.
-      if (ch === "\n") break;
-    }
-    while (i < n && /[A-Za-z]/.test(source[i])) {
-      buf += source[i];
-      i += 1;
-    }
-    return buf;
-  };
 
   const scanTemplateParts = () => {
     /** @type {Array<{ type: "seg" | "expr", text: string }>} */
     const parts = [];
     let segment = "";
     let hasNewline = false;
+    let closed = false;
 
     const pushSeg = () => {
       parts.push({ type: "seg", text: segment });
@@ -256,6 +484,7 @@ export function minifyLitTemplates(source) {
       if (ch === "`") {
         pushSeg();
         i += 1;
+        closed = true;
         break;
       }
       if (ch === "$" && source[i + 1] === "{") {
@@ -267,28 +496,37 @@ export function minifyLitTemplates(source) {
       segment += ch;
       i += 1;
     }
-    return { parts, hasNewline };
+    if (!closed && segment) {
+      pushSeg();
+    }
+    return { parts, hasNewline, closed };
   };
 
-  const scanPlainTemplate = () => {
+  const scanPlainTemplate = (allowPlainMarkup) => {
     i += 1;
-    const { parts, hasNewline } = scanTemplateParts();
+    const { parts, hasNewline, closed } = scanTemplateParts();
+    const closingQuote = closed ? "`" : "";
 
     const firstSeg = parts[0]?.type === "seg" ? parts[0].text : "";
     const lastPart = parts[parts.length - 1];
     const lastSeg = lastPart?.type === "seg" ? lastPart.text : "";
     const isPlainMarkup =
-      hasNewline && _PLAIN_MARKUP_START_RE.test(firstSeg) && />\s*$/.test(lastSeg);
+      allowPlainMarkup &&
+      closed &&
+      hasNewline &&
+      _PLAIN_MARKUP_START_RE.test(firstSeg) &&
+      />\s*$/.test(lastSeg);
 
     if (!isPlainMarkup) {
-      return `\`${parts.map((p) => p.text).join("")}\``;
+      return `\`${parts.map((p) => p.text).join("")}${closingQuote}`;
     }
 
-    const htmlState = { preDepth: 0 };
+    const htmlState = _createHtmlState();
     let out = "`";
     for (let idx = 0; idx < parts.length; idx += 1) {
       const part = parts[idx];
       if (part.type === "expr") {
+        htmlState.lastTagChar = "";
         out += part.text;
         continue;
       }
@@ -297,84 +535,124 @@ export function minifyLitTemplates(source) {
       if (idx === parts.length - 1) minSeg = minSeg.replace(/\s+$/, "");
       out += minSeg;
     }
-    return `${out}\``;
+    return `${out}${closingQuote}`;
   };
 
   const scanLitTemplate = (tag) => {
-    i += tag.length + 1;
-    const { parts } = scanTemplateParts();
-    const htmlState = { preDepth: 0 };
+    i += 1;
+    const { parts, closed } = scanTemplateParts();
+    const closingQuote = closed ? "`" : "";
+    if (!closed) {
+      return `${tag}\`${parts.map((p) => p.text).join("")}`;
+    }
+
+    const htmlState = _createHtmlState();
     let buf = `${tag}\``;
     for (const part of parts) {
       if (part.type === "expr") {
+        htmlState.lastTagChar = "";
         buf += part.text;
       } else if (part.text) {
         buf +=
           tag === "css" ? _minifyCssSegment(part.text) : _minifyHtmlSegment(part.text, htmlState);
       }
     }
-    return `${buf}\``;
+    return `${buf}${closingQuote}`;
   };
 
   const scanCode = (stopAtCloseBrace) => {
     let buf = "";
     let braceDepth = 0;
+    let regexAllowed = true;
+    let prevWasDot = false;
 
     while (i < n) {
       const ch = source[i];
 
       if (ch === "/" && source[i + 1] === "/") {
         const end = source.indexOf("\n", i + 2);
-        if (end === -1) {
-          buf += source.slice(i);
-          i = n;
-        } else {
-          buf += source.slice(i, end + 1);
-          i = end + 1;
-        }
+        const nextIdx = end === -1 ? n : end + 1;
+        buf += source.slice(i, nextIdx);
+        i = nextIdx;
         continue;
       }
 
       if (ch === "/" && source[i + 1] === "*") {
         const end = source.indexOf("*/", i + 2);
-        if (end === -1) {
-          buf += source.slice(i);
-          i = n;
-        } else {
-          buf += source.slice(i, end + 2);
-          i = end + 2;
-        }
+        const nextIdx = end === -1 ? n : end + 2;
+        buf += source.slice(i, nextIdx);
+        i = nextIdx;
         continue;
       }
 
       if (ch === "'" || ch === '"') {
-        buf += scanString(ch);
+        const scanned = _scanJsString(source, i, ch);
+        buf += scanned.text;
+        i = scanned.nextIdx;
+        regexAllowed = false;
+        prevWasDot = false;
         continue;
       }
 
-      if (ch === "/" && _canStartRegex(buf)) {
-        buf += scanRegex();
-        continue;
-      }
-
-      // Match bare `css\`` / `html\`` / `svg\`` tags only (ignore member access or prefixed ids).
-      const prev = i > 0 ? source[i - 1] : " ";
-      const isBoundary = !/[A-Za-z0-9_$.]/.test(prev);
-      if (isBoundary && source.startsWith("css`", i)) {
-        buf += scanLitTemplate("css");
-        continue;
-      }
-      if (isBoundary && source.startsWith("html`", i)) {
-        buf += scanLitTemplate("html");
-        continue;
-      }
-      if (isBoundary && source.startsWith("svg`", i)) {
-        buf += scanLitTemplate("svg");
+      if (ch === "/") {
+        if (regexAllowed) {
+          const scanned = _scanJsRegex(source, i);
+          buf += scanned.text;
+          i = scanned.nextIdx;
+          regexAllowed = !scanned.closed;
+          prevWasDot = false;
+          continue;
+        }
+        buf += "/";
+        i += 1;
+        regexAllowed = true;
+        prevWasDot = false;
         continue;
       }
 
       if (ch === "`") {
-        buf += scanPlainTemplate();
+        buf += scanPlainTemplate(regexAllowed);
+        regexAllowed = false;
+        prevWasDot = false;
+        continue;
+      }
+
+      if (/[A-Za-z_$]/.test(ch)) {
+        const start = i;
+        i += 1;
+        while (i < n && /[A-Za-z0-9_$]/.test(source[i])) i += 1;
+        const word = source.slice(start, i);
+        // Match bare `css\`` / `html\`` / `svg\`` tags only (ignore member access or prefixed ids).
+        if (
+          !prevWasDot &&
+          i < n &&
+          source[i] === "`" &&
+          (word === "css" || word === "html" || word === "svg")
+        ) {
+          buf += scanLitTemplate(word);
+          regexAllowed = false;
+          prevWasDot = false;
+          continue;
+        }
+        buf += word;
+        regexAllowed = !prevWasDot && _REGEX_PRECEDING_KEYWORDS.has(word);
+        prevWasDot = false;
+        continue;
+      }
+
+      if (ch >= "0" && ch <= "9") {
+        const start = i;
+        i += 1;
+        while (i < n && /[0-9A-Za-z_$]/.test(source[i])) i += 1;
+        buf += source.slice(start, i);
+        regexAllowed = false;
+        prevWasDot = false;
+        continue;
+      }
+
+      if (/\s/.test(ch)) {
+        buf += ch;
+        i += 1;
         continue;
       }
 
@@ -391,8 +669,52 @@ export function minifyLitTemplates(source) {
         }
       }
 
+      if (ch === ".") {
+        if (source[i + 1] === "." && source[i + 2] === ".") {
+          buf += "...";
+          i += 3;
+          regexAllowed = true;
+          prevWasDot = false;
+          continue;
+        }
+        buf += ".";
+        i += 1;
+        regexAllowed = false;
+        prevWasDot = true;
+        continue;
+      }
+
+      if (ch === "#") {
+        buf += "#";
+        i += 1;
+        regexAllowed = false;
+        prevWasDot = true;
+        continue;
+      }
+
+      if ((ch === "+" || ch === "-") && source[i + 1] === ch) {
+        buf += ch + ch;
+        i += 2;
+        regexAllowed = false;
+        prevWasDot = false;
+        continue;
+      }
+
+      if (ch === "!") {
+        // Prefix `!` and `!=` / `!==` may precede a regex; postfix TS `x!` precedes division.
+        if (source[i + 1] === "=") {
+          regexAllowed = true;
+        }
+        buf += "!";
+        i += 1;
+        prevWasDot = false;
+        continue;
+      }
+
       buf += ch;
       i += 1;
+      regexAllowed = _REGEX_PRECEDING_PUNCT.has(ch);
+      prevWasDot = false;
     }
     return buf;
   };
@@ -421,38 +743,59 @@ const litTemplateMinifyPlugin = {
   },
 };
 
-function _collectFilesRecursive(rootDir, prefix = "") {
-  if (!fs.existsSync(rootDir)) return [];
-  /** @type {string[]} */
-  const files = [];
+function _pathExists(targetPath) {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function _collectEntriesRecursive(rootDir, prefix = "", entries = new Map()) {
+  let rootStat;
+  try {
+    rootStat = fs.statSync(rootDir);
+  } catch {
+    return entries;
+  }
+  if (!rootStat.isDirectory()) return entries;
+
   for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     const full = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
-      files.push(..._collectFilesRecursive(full, rel));
+      _collectEntriesRecursive(full, rel, entries);
     } else if (entry.isFile()) {
-      files.push(rel);
+      entries.set(rel, "file");
+    } else if (entry.isSymbolicLink()) {
+      entries.set(rel, "symlink");
     }
   }
-  return files.sort();
+  return entries;
 }
 
 /** Compare two output directories by exact relative file set and byte-for-byte contents. */
 export function compareDirectories(expectedDir, actualDir) {
-  const expectedFiles = _collectFilesRecursive(expectedDir);
-  const actualFiles = _collectFilesRecursive(actualDir);
-  const expectedSet = new Set(expectedFiles);
-  const actualSet = new Set(actualFiles);
+  const expectedEntries = _collectEntriesRecursive(expectedDir);
+  const actualEntries = _collectEntriesRecursive(actualDir);
+  const expectedFiles = [...expectedEntries.keys()].sort();
+  const actualFiles = [...actualEntries.keys()].sort();
 
-  const missing = expectedFiles.filter((f) => !actualSet.has(f));
-  const extra = actualFiles.filter((f) => !expectedSet.has(f));
+  const missing = expectedFiles.filter((f) => !actualEntries.has(f));
+  const extra = actualFiles.filter((f) => !expectedEntries.has(f));
   const changed = [];
 
   for (const rel of expectedFiles) {
-    if (!actualSet.has(rel)) continue;
+    const actualKind = actualEntries.get(rel);
+    if (!actualKind) continue;
+    if (expectedEntries.get(rel) !== "file" || actualKind !== "file") {
+      changed.push(rel);
+      continue;
+    }
     const a = fs.readFileSync(path.join(expectedDir, rel));
     const b = fs.readFileSync(path.join(actualDir, rel));
-    if (Buffer.compare(a, b) !== 0) {
+    if (!a.equals(b)) {
       changed.push(rel);
     }
   }
@@ -466,20 +809,39 @@ export function compareDirectories(expectedDir, actualDir) {
   };
 }
 
-function _swapDirectoryAtomically(stagedDir, targetDir) {
-  const backupDir = path.join(
+function _makeTempSiblingPath(targetDir, label) {
+  const suffix = crypto.randomBytes(6).toString("hex");
+  return path.join(
     path.dirname(targetDir),
-    `.${path.basename(targetDir)}-old-${process.pid}-${Date.now()}`,
+    `.${path.basename(targetDir)}-${label}-${process.pid}-${suffix}`,
   );
-  const hadTarget = fs.existsSync(targetDir);
+}
+
+function _displayPath(targetPath) {
+  const rel = path.relative(repoRoot, targetPath);
+  if (!rel) return ".";
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return targetPath;
+  return rel;
+}
+
+function _swapDirectoryAtomically(stagedDir, targetDir) {
+  const backupDir = _makeTempSiblingPath(targetDir, "old");
+  const hadTarget = _pathExists(targetDir);
   if (hadTarget) {
     fs.renameSync(targetDir, backupDir);
   }
   try {
     fs.renameSync(stagedDir, targetDir);
   } catch (err) {
-    if (hadTarget && !fs.existsSync(targetDir) && fs.existsSync(backupDir)) {
-      fs.renameSync(backupDir, targetDir);
+    if (hadTarget && !_pathExists(targetDir) && _pathExists(backupDir)) {
+      try {
+        fs.renameSync(backupDir, targetDir);
+      } catch (rollbackErr) {
+        console.error(
+          `ERROR: Failed to restore ${targetDir} from ${backupDir} after swap error:`,
+          rollbackErr,
+        );
+      }
     }
     throw err;
   }
@@ -489,12 +851,13 @@ function _swapDirectoryAtomically(stagedDir, targetDir) {
 }
 
 export async function runBuild({ check = false, targetOutdir = outdir } = {}) {
-  const parentDir = path.dirname(targetOutdir);
+  const resolvedOutdir = path.resolve(targetOutdir);
+  const displayOutdir = _displayPath(resolvedOutdir);
+  const parentDir = path.dirname(resolvedOutdir);
   fs.mkdirSync(parentDir, { recursive: true });
-  const stagedDir = path.join(
-    parentDir,
-    `.${path.basename(targetOutdir)}-tmp-${process.pid}-${Date.now()}`,
-  );
+  const stagedDir = _makeTempSiblingPath(resolvedOutdir, "tmp");
+  // Exclusive mkdir inherits process umask (e.g. 0755) while avoiding temp-name collisions.
+  fs.mkdirSync(stagedDir);
 
   try {
     const result = await build({
@@ -516,41 +879,40 @@ export async function runBuild({ check = false, targetOutdir = outdir } = {}) {
     });
 
     if (check) {
-      const diff = compareDirectories(stagedDir, targetOutdir);
+      const diff = compareDirectories(stagedDir, resolvedOutdir);
       if (!diff.equal) {
-        const relTarget = path.relative(repoRoot, targetOutdir);
         const parts = [];
-        if (diff.missing.length)
+        if (diff.missing.length) {
           parts.push(`missing (${diff.missing.length}): ${diff.missing.join(", ")}`);
-        if (diff.extra.length) parts.push(`extra (${diff.extra.length}): ${diff.extra.join(", ")}`);
-        if (diff.changed.length)
+        }
+        if (diff.extra.length) {
+          parts.push(`extra (${diff.extra.length}): ${diff.extra.join(", ")}`);
+        }
+        if (diff.changed.length) {
           parts.push(`changed (${diff.changed.length}): ${diff.changed.join(", ")}`);
+        }
         console.error(
-          `ERROR: ${relTarget} is out of sync with frontend/src/ — run \`npm run build\`.\n  ${parts.join("\n  ")}`,
+          `ERROR: ${displayOutdir} is out of sync with frontend/src/ — run \`npm run build\`.\n  ${parts.join("\n  ")}`,
         );
         return false;
       }
-      console.log(
-        `OK: ${path.relative(repoRoot, targetOutdir)} is up to date (${diff.expectedCount} files)`,
-      );
+      console.log(`OK: ${displayOutdir} is up to date (${diff.expectedCount} files)`);
       return true;
     }
 
-    _swapDirectoryAtomically(stagedDir, targetOutdir);
+    _swapDirectoryAtomically(stagedDir, resolvedOutdir);
 
-    const outputs = Object.entries(result.metafile.outputs).sort((a, b) =>
-      a[0].localeCompare(b[0]),
-    );
+    const outputs = Object.entries(result.metafile.outputs);
     let totalBytes = 0;
     let entryBytes = 0;
     for (const [relPath, meta] of outputs) {
       totalBytes += meta.bytes;
-      if (relPath.endsWith("meltem-ventilation-strategy.js")) {
+      if (path.basename(relPath) === ENTRY_CHUNK_NAME) {
         entryBytes = meta.bytes;
       }
     }
     console.log(
-      `Built ${outputs.length} ESM files in ${path.relative(repoRoot, targetOutdir)} (entry: ${(entryBytes / 1024).toFixed(1)} KB, total: ${(totalBytes / 1024).toFixed(1)} KB)`,
+      `Built ${outputs.length} ESM files in ${displayOutdir} (entry: ${(entryBytes / 1024).toFixed(1)} KB, total: ${(totalBytes / 1024).toFixed(1)} KB)`,
     );
     return true;
   } finally {
@@ -558,11 +920,48 @@ export async function runBuild({ check = false, targetOutdir = outdir } = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const args = new Set(process.argv.slice(2));
-  const check = args.has("--check");
-  const ok = await runBuild({ check });
-  if (!ok) {
+function _isDirectCliExecution() {
+  if (!process.argv[1]) return false;
+  const resolveReal = (p) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  return resolveReal(fileURLToPath(import.meta.url)) === resolveReal(process.argv[1]);
+}
+
+function _parseCliArgs(argv) {
+  let check = false;
+  let help = false;
+  const unknown = [];
+
+  for (const arg of argv) {
+    if (arg === "--check") {
+      check = true;
+    } else if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else {
+      unknown.push(arg);
+    }
+  }
+  return { check, help, unknown };
+}
+
+const _CLI_USAGE = "Usage: node frontend/build.mjs [--check] [--help]";
+
+if (_isDirectCliExecution()) {
+  const { check, help, unknown } = _parseCliArgs(process.argv.slice(2));
+  if (help) {
+    console.log(_CLI_USAGE);
+  } else if (unknown.length > 0) {
+    console.error(`ERROR: Unknown argument(s): ${unknown.join(", ")}\n${_CLI_USAGE}`);
     process.exitCode = 1;
+  } else {
+    const ok = await runBuild({ check });
+    if (!ok) {
+      process.exitCode = 1;
+    }
   }
 }

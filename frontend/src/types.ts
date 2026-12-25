@@ -4,56 +4,67 @@
  */
 
 export interface HassEntityState {
-  state: string;
-  attributes?: Record<string, unknown>;
-  last_updated?: string;
-  last_changed?: string;
+  readonly state: string;
+  readonly attributes?: Readonly<Record<string, unknown>>;
+  readonly last_updated?: string;
+  readonly last_changed?: string;
 }
+
+export type HassEntities = Readonly<Record<string, HassEntityState | undefined>>;
+
+export interface HassWebSocketMessage {
+  type: string;
+  [key: string]: unknown;
+}
+
+export type HassConnectionEvent = "ready" | "disconnected" | "reconnect-error";
+
+export type HassUnsubscribeFunc = () => void | Promise<void>;
 
 export interface HassConnection {
   subscribeMessage?<T = unknown>(
     callback: (event: T) => void,
-    subscribeMessage: Record<string, unknown>,
-  ): Promise<() => void | Promise<void>>;
-  addEventListener?(event: string, listener: () => void): void;
-  removeEventListener?(event: string, listener: () => void): void;
+    subscribeMessage: Readonly<HassWebSocketMessage>,
+  ): Promise<HassUnsubscribeFunc>;
+  addEventListener?(event: HassConnectionEvent, listener: () => void): void;
+  removeEventListener?(event: HassConnectionEvent, listener: () => void): void;
 }
 
-interface HassUser {
-  id?: string;
-  name?: string;
-  is_admin?: boolean;
-  is_owner?: boolean;
-}
+export type HassServiceTarget = {
+  readonly entity_id?: string | readonly string[];
+  readonly device_id?: string | readonly string[];
+  readonly area_id?: string | readonly string[];
+  readonly floor_id?: string | readonly string[];
+  readonly label_id?: string | readonly string[];
+};
 
 export interface HomeAssistant {
-  language?: string;
-  locale?: {
-    language?: string;
+  readonly language?: string;
+  readonly locale?: {
+    readonly language?: string;
   };
-  config?: {
-    unit_system?: {
-      temperature?: string;
+  readonly config?: {
+    readonly unit_system?: {
+      readonly temperature?: string;
     };
   };
-  user?: HassUser;
-  states?: Record<string, HassEntityState | undefined>;
-  connection?: HassConnection;
-  callWS<T = unknown>(msg: Record<string, unknown>): Promise<T>;
+  readonly states?: HassEntities;
+  readonly connection?: HassConnection | null;
+  callWS<T = unknown>(msg: Readonly<HassWebSocketMessage>): Promise<T>;
   callService?(
     domain: string,
     service: string,
-    serviceData?: Record<string, unknown>,
-    target?: Record<string, unknown>,
+    serviceData?: Readonly<Record<string, unknown>>,
+    target?: HassServiceTarget,
   ): Promise<unknown>;
 }
 
 export interface CustomCardRegistration {
-  type: string;
-  name: string;
-  description: string;
-  preview?: boolean;
-  documentationURL?: string;
+  readonly type: string;
+  readonly name: string;
+  readonly description: string;
+  readonly preview?: boolean;
+  readonly documentationURL?: string;
 }
 
 declare global {

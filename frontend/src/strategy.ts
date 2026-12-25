@@ -9,91 +9,136 @@
  */
 
 import { defineElementOnce } from "./registry.ts";
-import type { HomeAssistant } from "./types.ts";
+import type { HassWebSocketMessage, HomeAssistant } from "./types.ts";
 
-interface DashboardStrategyConfig {
-  type?: string;
-  title?: string;
-  language?: string;
+const _WS_TYPE_DASHBOARD_CONFIG = "meltem_ventilation/dashboard_config";
+const _DEFAULT_VIEW = "overview";
+const _DEFAULT_SECTION = "house";
+
+export interface DashboardStrategyConfig {
+  readonly type?: string;
+  readonly title?: string;
+  readonly entry_id?: string;
+  readonly language?: string;
 }
 
-interface ViewStrategyConfig {
-  type?: string;
-  view?: string;
-  unit?: string;
-  title?: string;
-  icon?: string;
-  path?: string;
-  language?: string;
+export interface ViewStrategyConfig {
+  readonly type?: string;
+  readonly view?: string;
+  readonly unit?: string | number;
+  readonly entry_id?: string;
+  readonly title?: string;
+  readonly icon?: string;
+  readonly path?: string;
+  readonly language?: string;
 }
 
-interface SectionStrategyConfig {
-  type?: string;
-  section?: string;
-  unit?: string;
-  column_span?: number;
-  language?: string;
+export interface SectionStrategyConfig {
+  readonly type?: string;
+  readonly section?: string;
+  readonly unit?: string | number;
+  readonly entry_id?: string;
+  readonly column_span?: number;
+  readonly language?: string;
 }
 
-function _fetchDashboardConfig(
-  hass: HomeAssistant,
-  config: { language?: string; unit?: string } | undefined,
-  extra: Record<string, unknown> = {},
-): Promise<Record<string, unknown>> {
-  const wsMsg: Record<string, unknown> = {
-    type: "meltem_ventilation/dashboard_config",
-    ...extra,
-  };
-  if (config?.unit) wsMsg.unit = config.unit;
-  const rawLang = config?.language || hass.locale?.language || hass.language;
-  if (typeof rawLang === "string" && rawLang.trim()) {
-    wsMsg.language = rawLang.trim();
+interface _BaseStrategyConfig {
+  readonly entry_id?: string;
+  readonly language?: string;
+}
+
+interface _DashboardConfigTarget {
+  readonly view?: string;
+  readonly section?: string;
+  readonly unit?: string;
+}
+
+function _cleanStr(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function _cleanUnit(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
   }
-  return hass.callWS<Record<string, unknown>>(wsMsg);
+  return _cleanStr(value);
+}
+
+function _cleanPositiveInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+async function _fetchDashboardConfig(
+  hass: HomeAssistant | null | undefined,
+  config: _BaseStrategyConfig | null | undefined,
+  target: _DashboardConfigTarget = {},
+): Promise<Record<string, unknown>> {
+  if (!hass || typeof hass.callWS !== "function") {
+    throw new Error("Home Assistant WebSocket API (hass.callWS) is unavailable");
+  }
+  const wsMsg: HassWebSocketMessage = {
+    type: _WS_TYPE_DASHBOARD_CONFIG,
+  };
+  if (target.view) wsMsg.view = target.view;
+  if (target.section) wsMsg.section = target.section;
+  if (target.unit) wsMsg.unit = target.unit;
+  const entryId = _cleanStr(config?.entry_id);
+  if (entryId) wsMsg.entry_id = entryId;
+  const language =
+    _cleanStr(config?.language) ?? _cleanStr(hass.locale?.language) ?? _cleanStr(hass.language);
+  if (language) wsMsg.language = language;
+
+  const result = await hass.callWS<Record<string, unknown>>(wsMsg);
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new Error(`Invalid response from ${_WS_TYPE_DASHBOARD_CONFIG}`);
+  }
+  return { ...result };
 }
 
 export class MeltemDashboardStrategy extends HTMLElement {
   static async generate(
-    config: DashboardStrategyConfig | undefined,
+    config: DashboardStrategyConfig | null | undefined,
     hass: HomeAssistant,
   ): Promise<Record<string, unknown>> {
     const dashboard = await _fetchDashboardConfig(hass, config);
-    return config?.title ? { ...dashboard, title: config.title } : dashboard;
+    const title = _cleanStr(config?.title);
+    if (title) dashboard.title = title;
+    return dashboard;
   }
 }
 
 export class MeltemViewStrategy extends HTMLElement {
   static async generate(
-    config: ViewStrategyConfig | undefined,
+    config: ViewStrategyConfig | null | undefined,
     hass: HomeAssistant,
   ): Promise<Record<string, unknown>> {
     const viewConfig = await _fetchDashboardConfig(hass, config, {
-      view: config?.view || "overview",
+      view: _cleanStr(config?.view) ?? _DEFAULT_VIEW,
+      unit: _cleanUnit(config?.unit),
     });
-    return {
-      ...viewConfig,
-      ...(config?.title ? { title: config.title } : {}),
-      ...(config?.icon ? { icon: config.icon } : {}),
-      ...(config?.path ? { path: config.path } : {}),
-    };
+    const title = _cleanStr(config?.title);
+    const icon = _cleanStr(config?.icon);
+    const path = _cleanStr(config?.path);
+    if (title) viewConfig.title = title;
+    if (icon) viewConfig.icon = icon;
+    if (path) viewConfig.path = path;
+    return viewConfig;
   }
 }
 
 export class MeltemSectionStrategy extends HTMLElement {
   static async generate(
-    config: SectionStrategyConfig | undefined,
+    config: SectionStrategyConfig | null | undefined,
     hass: HomeAssistant,
   ): Promise<Record<string, unknown>> {
     const sectionConfig = await _fetchDashboardConfig(hass, config, {
-      section: config?.section || "house",
+      section: _cleanStr(config?.section) ?? _DEFAULT_SECTION,
+      unit: _cleanUnit(config?.unit),
     });
-    if (
-      typeof config?.column_span === "number" &&
-      Number.isInteger(config.column_span) &&
-      config.column_span > 0
-    ) {
-      return { ...sectionConfig, column_span: config.column_span };
-    }
+    const columnSpan = _cleanPositiveInt(config?.column_span);
+    if (columnSpan !== undefined) sectionConfig.column_span = columnSpan;
     return sectionConfig;
   }
 }

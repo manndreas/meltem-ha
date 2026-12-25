@@ -1,0 +1,2 @@
+// Meltem Modbus Frontend Bundle (TypeScript + Lit + esbuild). Edit frontend/src/ and run `npm run build`.
+function r(e,t,n){let i=globalThis.customElements;if(!(!i||i.get(e)))try{n!==void 0?i.define(e,t,n):i.define(e,t)}catch(s){if(!i.get(e))throw s}}function o(e){let t=globalThis.window;if(!t)return;Array.isArray(t.customCards)||(t.customCards=[]);let n=t.customCards;n.some(i=>i?.type===e.type)||n.push(e)}export{r as a,o as b};

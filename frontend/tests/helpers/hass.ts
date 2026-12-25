@@ -5,16 +5,21 @@
 
 import { type Mock, vi } from "vitest";
 
-import type { HassConnection, HomeAssistant } from "../../src/types.ts";
+import type {
+  HassConnection,
+  HassServiceTarget,
+  HassWebSocketMessage,
+  HomeAssistant,
+} from "../../src/types.ts";
 
 type MockCallWS = HomeAssistant["callWS"] & Mock;
 type MockCallService = NonNullable<HomeAssistant["callService"]> & Mock;
 
 /** Create a Vitest mock assignable to `HomeAssistant["callWS"]` without unsafe casts. */
 export function mockCallWS(
-  impl: (msg: Record<string, unknown>) => unknown = async () => ({}),
+  impl: (msg: Readonly<HassWebSocketMessage>) => unknown = async () => ({}),
 ): MockCallWS {
-  const fn = vi.fn((msg: Record<string, unknown>) => {
+  const fn = vi.fn((msg: Readonly<HassWebSocketMessage>) => {
     try {
       const res = impl(msg);
       return res instanceof Promise ? res : Promise.resolve(res);
@@ -30,16 +35,16 @@ function mockCallService(
   impl: (
     domain: string,
     service: string,
-    serviceData?: Record<string, unknown>,
-    target?: Record<string, unknown>,
+    serviceData?: Readonly<Record<string, unknown>>,
+    target?: HassServiceTarget,
   ) => unknown = async () => ({}),
 ): MockCallService {
   const fn = vi.fn(
     (
       domain: string,
       service: string,
-      serviceData?: Record<string, unknown>,
-      target?: Record<string, unknown>,
+      serviceData?: Readonly<Record<string, unknown>>,
+      target?: HassServiceTarget,
     ) => {
       try {
         const res = impl(domain, service, serviceData, target);
@@ -53,13 +58,13 @@ function mockCallService(
 }
 
 interface MockHassOptions extends Omit<Partial<HomeAssistant>, "callWS" | "callService"> {
-  callWS?: ((msg: Record<string, unknown>) => unknown) | MockCallWS;
+  callWS?: ((msg: Readonly<HassWebSocketMessage>) => unknown) | MockCallWS;
   callService?:
     | ((
         domain: string,
         service: string,
-        serviceData?: Record<string, unknown>,
-        target?: Record<string, unknown>,
+        serviceData?: Readonly<Record<string, unknown>>,
+        target?: HassServiceTarget,
       ) => unknown)
     | MockCallService;
 }

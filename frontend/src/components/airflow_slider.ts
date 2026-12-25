@@ -28,7 +28,15 @@ const _SLIDER_STEP_KEYS = new Set([
   "End",
 ]);
 
-type AirflowSliderTone = "balanced" | "supply" | "extract" | "intensive";
+export type AirflowSliderTone = "balanced" | "supply" | "extract" | "intensive";
+
+function _innerTrackPos(frac: number): string {
+  return `calc((100% - var(--mv-thumb-w)) * ${frac.toFixed(6)} + var(--mv-thumb-w) / 2)`;
+}
+
+function _outerTrackPos(frac: number): string {
+  return `calc((100% - var(--mv-thumb-w) - 2px) * ${frac.toFixed(6)} + var(--mv-thumb-w) / 2 + 1px)`;
+}
 
 export class MeltemAirflowSlider extends LitElement {
   static override styles = [
@@ -90,23 +98,32 @@ export class MeltemAirflowSlider extends LitElement {
         background: var(--mv-surface-subtle);
         border: 1px solid var(--mv-divider);
         overflow: hidden;
-        --mv-slider-accent: var(--primary-color, #03a9f4);
-        --mv-slider-auto-border: var(--mv-primary-accent);
+        --mv-hatch-angle: -45deg;
+        --mv-slider-fill-accent: var(--primary-color, #03a9f4);
+        --mv-slider-accent: var(--mv-primary-accent);
+      }
+
+      :host(:dir(rtl)) .mv-track-shell {
+        --mv-hatch-angle: 45deg;
       }
 
       .mv-track-shell.tone-supply {
-        --mv-slider-accent: var(--mv-supply-color, #0288d1);
-        --mv-slider-auto-border: var(--mv-supply-color, #0288d1);
+        --mv-slider-fill-accent: var(--mv-supply-color, #0288d1);
+        --mv-slider-accent: var(--mv-supply-accent);
       }
 
       .mv-track-shell.tone-extract {
-        --mv-slider-accent: var(--mv-extract-color, #f57c00);
-        --mv-slider-auto-border: color-mix(in srgb, var(--mv-extract-color, #f57c00) 80%, var(--primary-text-color));
+        --mv-slider-fill-accent: var(--mv-extract-color, #f57c00);
+        --mv-slider-accent: var(--mv-extract-accent);
       }
 
       .mv-track-shell.tone-intensive {
-        --mv-slider-accent: var(--mv-intensive-color, #ef6c00);
-        --mv-slider-auto-border: color-mix(in srgb, var(--mv-intensive-color, #ef6c00) 80%, var(--primary-text-color));
+        --mv-slider-fill-accent: var(--mv-intensive-color, #ef6c00);
+        --mv-slider-accent: color-mix(
+          in srgb,
+          var(--mv-intensive-color, #ef6c00) 76%,
+          var(--primary-text-color, #212121)
+        );
       }
 
       .mv-track-shell.is-disabled {
@@ -126,7 +143,7 @@ export class MeltemAirflowSlider extends LitElement {
         width: calc(
           (100% - var(--mv-thumb-w)) * var(--mv-fill-frac, 0) + var(--mv-thumb-w) / 2 + 1px
         );
-        background: color-mix(in srgb, var(--mv-slider-accent) 26%, transparent);
+        background: color-mix(in srgb, var(--mv-slider-fill-accent) 26%, transparent);
         border-inline-end: 2px solid var(--mv-slider-accent);
         pointer-events: none;
         transition: width 0.08s ease;
@@ -138,21 +155,21 @@ export class MeltemAirflowSlider extends LitElement {
 
       .mv-track-shell.is-auto .mv-fill {
         background: repeating-linear-gradient(
-          -45deg,
-          color-mix(in srgb, var(--mv-slider-accent) 22%, transparent) 0 5px,
-          color-mix(in srgb, var(--mv-slider-accent) 8%, transparent) 5px 10px
+          var(--mv-hatch-angle),
+          color-mix(in srgb, var(--mv-slider-fill-accent) 22%, transparent) 0 5px,
+          color-mix(in srgb, var(--mv-slider-fill-accent) 8%, transparent) 5px 10px
         );
         border-inline-end-style: dashed;
       }
 
       .mv-track-shell.is-auto .mv-range-input::-webkit-slider-thumb {
         background: var(--mv-surface-card);
-        border: 2.5px solid var(--mv-slider-auto-border);
+        border: 2.5px solid var(--mv-slider-accent);
       }
 
       .mv-track-shell.is-auto .mv-range-input::-moz-range-thumb {
         background: var(--mv-surface-card);
-        border: 2.5px solid var(--mv-slider-auto-border);
+        border: 2.5px solid var(--mv-slider-accent);
       }
 
       .mv-soft-limit-zone {
@@ -160,11 +177,11 @@ export class MeltemAirflowSlider extends LitElement {
         inset-block: 0;
         inset-inline-end: 0;
         background: repeating-linear-gradient(
-          -45deg,
-          color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent) 0 4px,
+          var(--mv-hatch-angle),
+          color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent) 0 4px,
           transparent 4px 8px
         );
-        border-inline-start: 1.5px dashed color-mix(in srgb, var(--warning-color, #f59e0b) 75%, transparent);
+        border-inline-start: 1.5px dashed var(--mv-warn-accent);
         pointer-events: none;
         z-index: 1;
       }
@@ -213,6 +230,7 @@ export class MeltemAirflowSlider extends LitElement {
         margin: 0;
         padding: 0;
         background: transparent;
+        touch-action: pan-y;
         cursor: pointer;
       }
 
@@ -222,6 +240,11 @@ export class MeltemAirflowSlider extends LitElement {
 
       .mv-range-input:disabled {
         cursor: not-allowed;
+      }
+
+      .mv-range-input::-moz-range-track {
+        background: transparent;
+        border: none;
       }
 
       .mv-range-input::-webkit-slider-thumb {
@@ -267,7 +290,7 @@ export class MeltemAirflowSlider extends LitElement {
         border: none;
         border-radius: var(--mv-radius-s, 6px);
         background: transparent;
-        color: var(--secondary-text-color);
+        color: var(--mv-subtle-muted);
         font-family: inherit;
         font-size: var(--mv-font-xs);
         font-weight: 500;
@@ -369,6 +392,9 @@ export class MeltemAirflowSlider extends LitElement {
   private _keyboardStepping = false;
   private _kbCommitTimer: ReturnType<typeof setTimeout> | null = null;
   private _pendingKeyboardValue: number | null = null;
+  private _pointerEndTimer: ReturnType<typeof setTimeout> | null = null;
+  private _activePointerId: number | null = null;
+  private _pointerWindow: Window | null = null;
 
   constructor() {
     super();
@@ -394,14 +420,20 @@ export class MeltemAirflowSlider extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this._cancelKeyboardCommit();
+    this._cleanupPointerTracking();
     this._draft = null;
   }
 
   protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
     if (changed.has("disabled") && this.disabled) {
       this._cancelKeyboardCommit();
+      this._cleanupPointerTracking();
       this._draft = null;
     }
+  }
+
+  private _getWindow(): Window | null {
+    return this.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
   }
 
   private _cancelKeyboardCommit(): void {
@@ -410,6 +442,44 @@ export class MeltemAirflowSlider extends LitElement {
     if (this._kbCommitTimer !== null) {
       clearTimeout(this._kbCommitTimer);
       this._kbCommitTimer = null;
+    }
+  }
+
+  private _clearPointerEndTimer(): void {
+    if (this._pointerEndTimer !== null) {
+      clearTimeout(this._pointerEndTimer);
+      this._pointerEndTimer = null;
+    }
+  }
+
+  private _detachPointerListeners(): void {
+    const win = this._pointerWindow;
+    if (win) {
+      win.removeEventListener("pointerup", this._onWindowPointerUp);
+      win.removeEventListener("pointercancel", this._onWindowPointerCancel);
+      this._pointerWindow = null;
+    }
+    this._activePointerId = null;
+  }
+
+  private _cleanupPointerTracking(): void {
+    this._detachPointerListeners();
+    this._clearPointerEndTimer();
+  }
+
+  private _cancelDraft(): void {
+    const hadDraft = this._draft !== null || this._pendingKeyboardValue !== null;
+    this._cancelKeyboardCommit();
+    this._cleanupPointerTracking();
+    if (hadDraft) {
+      this._draft = null;
+      this.requestUpdate();
+      this.dispatchEvent(
+        new CustomEvent("airflow-cancel", {
+          bubbles: true,
+          composed: true,
+        }),
+      );
     }
   }
 
@@ -432,34 +502,81 @@ export class MeltemAirflowSlider extends LitElement {
     const pending = this._pendingKeyboardValue;
     this._cancelKeyboardCommit();
     if (pending !== null && !this.disabled) {
-      this._emitCommit(pending);
+      this._emitCommit(this._clamp(pending));
     }
   }
 
+  private readonly _onWindowPointerUp = (ev: PointerEvent): void => {
+    if (this._activePointerId !== null && ev.pointerId !== this._activePointerId) {
+      return;
+    }
+    this._detachPointerListeners();
+    if (this._draft !== null) {
+      this._clearPointerEndTimer();
+      this._pointerEndTimer = unrefTimer(
+        setTimeout(() => {
+          this._pointerEndTimer = null;
+          if (this._draft !== null && this._kbCommitTimer === null) {
+            this._cancelDraft();
+          }
+        }, 0),
+      );
+    }
+  };
+
+  private readonly _onWindowPointerCancel = (ev: PointerEvent): void => {
+    if (this._activePointerId !== null && ev.pointerId !== this._activePointerId) {
+      return;
+    }
+    this._onPointerCancel();
+  };
+
   private _onKeyDown(ev: KeyboardEvent): void {
-    if (_SLIDER_STEP_KEYS.has(ev.key)) {
+    if (this.disabled || ev.isComposing) return;
+    const plain = !ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey;
+    if (ev.key === "Escape" && !ev.defaultPrevented && plain) {
+      if (this._draft !== null || this._kbCommitTimer !== null) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this._cancelDraft();
+      } else {
+        this._keyboardStepping = false;
+      }
+      return;
+    }
+    if (ev.key === "Enter" && plain && this._kbCommitTimer !== null) {
+      this._flushKeyboardCommit();
+      return;
+    }
+    if (_SLIDER_STEP_KEYS.has(ev.key) && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      this._clearPointerEndTimer();
       this._keyboardStepping = true;
     }
   }
 
-  private _onPointerDown(): void {
+  private _onPointerDown(ev: PointerEvent): void {
+    if (this.disabled) return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    if (this._pointerWindow !== null) return;
     this._cancelKeyboardCommit();
-  }
-
-  private _onPointerCancel(): void {
-    this._cancelKeyboardCommit();
-    if (this._draft !== null) {
-      this._draft = null;
-      this.dispatchEvent(
-        new CustomEvent("airflow-cancel", {
-          bubbles: true,
-          composed: true,
-        }),
-      );
+    this._clearPointerEndTimer();
+    this._activePointerId = typeof ev.pointerId === "number" ? ev.pointerId : null;
+    const win = this._getWindow();
+    if (win) {
+      this._pointerWindow = win;
+      win.addEventListener("pointerup", this._onWindowPointerUp);
+      win.addEventListener("pointercancel", this._onWindowPointerCancel);
     }
   }
 
-  private _onBlur(): void {
+  private _onPointerCancel(): void {
+    this._cancelDraft();
+  }
+
+  private _onBlur(ev: FocusEvent): void {
+    if (ev.relatedTarget instanceof Node && this.shadowRoot?.contains(ev.relatedTarget)) {
+      return;
+    }
     if (this._kbCommitTimer !== null) {
       this._flushKeyboardCommit();
     } else {
@@ -479,6 +596,11 @@ export class MeltemAirflowSlider extends LitElement {
     return Math.min(hi, Math.max(lo, Math.round(val)));
   }
 
+  private _parseInputValue(input: HTMLInputElement): number {
+    const raw = input.value.trim() === "" ? Number.NaN : Number(input.value);
+    return this._clamp(raw);
+  }
+
   private _percentOf(raw: number): number {
     const { lo, hi } = this._bounds();
     return ((this._clamp(raw) - lo) / (hi - lo)) * 100;
@@ -487,7 +609,8 @@ export class MeltemAirflowSlider extends LitElement {
   private _onInput(ev: Event): void {
     if (this.disabled) return;
     const input = ev.target as HTMLInputElement;
-    const next = this._clamp(Number(input.value));
+    const next = this._parseInputValue(input);
+    if (this._draft === next) return;
     this._draft = next;
     this.dispatchEvent(
       new CustomEvent("airflow-preview", {
@@ -501,17 +624,19 @@ export class MeltemAirflowSlider extends LitElement {
   private _onChange(ev: Event): void {
     if (this.disabled) return;
     const input = ev.target as HTMLInputElement;
-    const next = this._clamp(Number(input.value));
+    const next = this._parseInputValue(input);
+    this._cleanupPointerTracking();
     if (this._keyboardStepping) {
       this._draft = next;
       this._pendingKeyboardValue = next;
       if (this._kbCommitTimer !== null) {
         clearTimeout(this._kbCommitTimer);
       }
-      this._kbCommitTimer = setTimeout(() => {
-        this._flushKeyboardCommit();
-      }, _KEYBOARD_COMMIT_DELAY_MS);
-      unrefTimer(this._kbCommitTimer);
+      this._kbCommitTimer = unrefTimer(
+        setTimeout(() => {
+          this._flushKeyboardCommit();
+        }, _KEYBOARD_COMMIT_DELAY_MS),
+      );
       return;
     }
     this._cancelKeyboardCommit();
@@ -521,10 +646,12 @@ export class MeltemAirflowSlider extends LitElement {
   private _onTickClick(tick: number): void {
     if (this.disabled) return;
     const clamped = this._clamp(tick);
-    this._cancelKeyboardCommit();
+    this._cleanupPointerTracking();
     if (!this.autoModulated && clamped === this._clamp(this.value)) {
+      this._cancelDraft();
       return;
     }
+    this._cancelKeyboardCommit();
     this._emitCommit(clamped);
   }
 
@@ -536,8 +663,8 @@ export class MeltemAirflowSlider extends LitElement {
     const unique: number[] = [];
     for (const tick of candidates) {
       if (tick >= lo && tick <= hi && !unique.includes(tick)) {
-        // Skip interior tick if it sits too close to max (e.g. 80 vs 97 is fine; 95 vs 97 is not).
-        if (tick !== lo && tick !== hi && hi - tick < 12) continue;
+        // Skip interior ticks too close to either endpoint (e.g. 80 vs 97 is fine; 95 vs 97 is not).
+        if (tick !== lo && tick !== hi && (tick - lo < 12 || hi - tick < 12)) continue;
         unique.push(tick);
       }
     }
@@ -545,32 +672,40 @@ export class MeltemAirflowSlider extends LitElement {
   }
 
   protected override render(): TemplateResult {
-    const active = this._draft ?? this._clamp(this.value);
+    const active = this._clamp(this._draft ?? this.value);
     const fillPct = this._percentOf(active);
     const fillFrac = fillPct / 100;
-    const showMeasured =
-      typeof this.measured === "number" &&
-      Number.isFinite(this.measured) &&
-      Math.abs(this.measured - active) >= 2;
-    const measuredFrac = showMeasured ? this._percentOf(this.measured as number) / 100 : 0;
+    const clampedMeasured =
+      typeof this.measured === "number" && Number.isFinite(this.measured)
+        ? this._clamp(this.measured)
+        : null;
+    const showMeasured = clampedMeasured !== null && Math.abs(clampedMeasured - active) >= 2;
+    const measuredFrac = showMeasured ? this._percentOf(clampedMeasured) / 100 : 0;
     const ticks = this.showTicks ? this._tickValues() : [];
     const { lo, hi } = this._bounds();
     const step = Number.isFinite(this.step) && this.step > 0 ? this.step : 1;
-    const showSoftLimit =
-      typeof this.softMax === "number" &&
-      Number.isFinite(this.softMax) &&
-      this.softMax >= lo &&
-      this.softMax < hi;
-    const softLimitPct = showSoftLimit ? this._percentOf(this.softMax as number) : 100;
+    const clampedSoftMax =
+      typeof this.softMax === "number" && Number.isFinite(this.softMax) && this.softMax >= lo
+        ? this._clamp(this.softMax)
+        : null;
+    const showSoftLimit = clampedSoftMax !== null && clampedSoftMax < hi;
+    const softLimitPct = showSoftLimit ? this._percentOf(clampedSoftMax) : 100;
     const softLimitStyle =
       softLimitPct <= 0
         ? "inset-inline-start:0.00%"
-        : `inset-inline-start:calc((100% - var(--mv-thumb-w)) * ${(softLimitPct / 100).toFixed(6)} + var(--mv-thumb-w) / 2)`;
+        : `inset-inline-start:${_innerTrackPos(softLimitPct / 100)}`;
     const isAutoVisual = this.autoModulated && this._draft === null;
     const hasDescription = this.description.trim().length > 0;
     const showBubble = this._draft !== null;
     const bubbleHint =
       this.autoModulated && this.overrideHint.trim() ? this.overrideHint.trim() : "";
+    const tone: AirflowSliderTone =
+      this.tone === "supply" || this.tone === "extract" || this.tone === "intensive"
+        ? this.tone
+        : "balanced";
+    const accessibleLabel = this.label.trim() || "Airflow";
+    const unit = this.unitLabel.trim();
+    const valueText = unit ? `${active} ${unit}` : String(active);
 
     return html`
       <div class="mv-slider-wrap">
@@ -580,10 +715,10 @@ export class MeltemAirflowSlider extends LitElement {
               ? html`
                   <div
                     class="mv-drag-bubble"
-                    style="inset-inline-start:calc((100% - var(--mv-thumb-w) - 2px) * ${fillFrac.toFixed(6)} + var(--mv-thumb-w) / 2 + 1px);--mv-bubble-pct:${fillPct.toFixed(2)}%"
+                    style="inset-inline-start:${_outerTrackPos(fillFrac)};--mv-bubble-pct:${fillPct.toFixed(2)}%"
                     aria-hidden="true"
                   >
-                    <span>${active}\u00a0${this.unitLabel}</span>
+                    <span>${unit ? `${active}\u00a0${unit}` : active}</span>
                     ${
                       bubbleHint
                         ? html`<span class="mv-drag-bubble-hint">${bubbleHint}</span>`
@@ -594,7 +729,7 @@ export class MeltemAirflowSlider extends LitElement {
               : nothing
           }
           <div
-            class="mv-track-shell tone-${this.tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${isAutoVisual ? "is-auto" : ""} ${showBubble ? "is-dragging" : ""}"
+            class="mv-track-shell tone-${tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${isAutoVisual ? "is-auto" : ""} ${showBubble ? "is-dragging" : ""}"
           >
             <div class="mv-fill" style="--mv-fill-frac:${fillFrac.toFixed(6)}"></div>
             ${
@@ -610,7 +745,7 @@ export class MeltemAirflowSlider extends LitElement {
               showMeasured
                 ? html`<span
                   class="mv-measured-marker"
-                  style="inset-inline-start:calc((100% - var(--mv-thumb-w)) * ${measuredFrac.toFixed(6)} + var(--mv-thumb-w) / 2)"
+                  style="inset-inline-start:${_innerTrackPos(measuredFrac)}"
                   aria-hidden="true"
                 ></span>`
                 : nothing
@@ -623,10 +758,10 @@ export class MeltemAirflowSlider extends LitElement {
               step=${step}
               .value=${live(String(active))}
               ?disabled=${this.disabled}
-              aria-label=${this.label}
+              aria-label=${accessibleLabel}
               aria-describedby=${hasDescription ? "mv-slider-desc" : nothing}
               aria-invalid=${this.invalid ? "true" : nothing}
-              aria-valuetext="${active} ${this.unitLabel}"
+              aria-valuetext=${valueText}
               @keydown=${this._onKeyDown}
               @pointerdown=${this._onPointerDown}
               @pointercancel=${this._onPointerCancel}
@@ -653,13 +788,13 @@ export class MeltemAirflowSlider extends LitElement {
                       ? "inset-inline-start:0.00%"
                       : idx === ticks.length - 1
                         ? "inset-inline-start:100.00%"
-                        : `inset-inline-start:calc((100% - var(--mv-thumb-w) - 2px) * ${(pct / 100).toFixed(6)} + var(--mv-thumb-w) / 2 + 1px)`;
+                        : `inset-inline-start:${_outerTrackPos(pct / 100)}`;
                   return html`<button
                     type="button"
                     class="mv-tick ${cls} ${tick === active ? "is-current" : ""}"
                     tabindex="-1"
                     ?disabled=${this.disabled}
-                    aria-label="${this.label}: ${tick} ${this.unitLabel}"
+                    aria-label="${accessibleLabel}: ${unit ? `${tick} ${unit}` : tick}"
                     style=${tickStyle}
                     @click=${() => this._onTickClick(tick)}
                   >
