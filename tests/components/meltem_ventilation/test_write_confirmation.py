@@ -15,6 +15,7 @@ from custom_components.meltem_ventilation.const import (
     OPERATION_MODE_OFF,
     OPERATION_MODE_UNBALANCED,
     PRESET_MODE_INACTIVE,
+    PRESET_MODE_INTENSIVE,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
 )
@@ -26,9 +27,11 @@ from custom_components.meltem_ventilation.models import (
 )
 from custom_components.meltem_ventilation.write_confirmation import (
     CONTROL_SETTING_WRITE_PREFIX,
+    EXTERNAL_INPUT_WRITE_PREFIX,
     WriteConfirmations,
     _checked_confirmation,
     _readback_value,
+    confirmation_status,
     write_group,
 )
 
@@ -304,6 +307,28 @@ def test_off_mode_confirms_zero_without_target_read_and_mismatches_nonzero_write
     assert confirmations.by_room["unit_1"]["airflow_levels"].status == "mismatch"  # type: ignore[comparison-overlap]
     assert confirmations.by_room["unit_1"]["airflow_levels"].actual_value == (0, 0)
 
+    # Low non-zero writes (1..2 m³/h) must also mismatch OFF instead of confirming within tolerance.
+    for low_target in (1, 2):
+        confirmations.record_pending("unit_1", "airflow_levels", (low_target, low_target))
+        assert confirmations.confirm({"unit_1": off_state}) is True
+        assert confirmations.by_room["unit_1"]["airflow_levels"].status == "mismatch"
+        assert confirmations.by_room["unit_1"]["airflow_levels"].actual_value == (0, 0)
+
+    # Turning OFF must mismatch a unit still running at a low non-zero level (1..2 m³/h).
+    for low_actual in (1, 2):
+        confirmations.record_pending("unit_1", "airflow_levels", (0, 0))
+        running_low = RoomState(
+            operation_mode=OPERATION_MODE_MANUAL,
+            balanced_target_readback=low_actual,
+            group_read_health=(("flow_control", health),),
+        )
+        assert confirmations.confirm({"unit_1": running_low}) is True
+        assert confirmations.by_room["unit_1"]["airflow_levels"].status == "mismatch"
+        assert confirmations.by_room["unit_1"]["airflow_levels"].actual_value == (
+            low_actual,
+            low_actual,
+        )
+
 
 def test_active_quick_mode_blocks_premature_balanced_target_confirmation() -> None:
     confirmations = WriteConfirmations()
@@ -387,3 +412,181 @@ def test_confirmation_age_uses_monotonic_clock_and_expired_unverifiable_does_not
     assert confirmations.confirm({"unit_1": changed_state}) is True
     assert confirmations.by_room["unit_1"]["operation_mode"].status == "mismatch"
     assert issues == []
+
+
+@pytest.mark.parametrize(
+    ("write_key", "expected_value", "cached_state_kwargs"),
+    [
+        ("airflow_levels", (0, 0), {"operation_mode": OPERATION_MODE_OFF}),
+        ("airflow_levels", (0, 0), {"operation_mode": OPERATION_MODE_MANUAL, "target_level": 40}),
+        ("operation_mode", OPERATION_MODE_OFF, {"operation_mode": OPERATION_MODE_OFF}),
+        ("operation_mode", OPERATION_MODE_OFF, {"operation_mode": OPERATION_MODE_MANUAL}),
+        ("preset_mode", "low", {"operation_mode": OPERATION_MODE_MANUAL, "preset_mode": "low"}),
+        ("preset_mode", "low", {"operation_mode": OPERATION_MODE_MANUAL, "preset_mode": "medium"}),
+    ],
+)
+def test_intensive_clearing_writes_mismatch_while_intensive_stays_active(
+    write_key: str,
+    expected_value: str | tuple[int, int],
+    cached_state_kwargs: dict[str, object],
+) -> None:
+    """Power-off and quick-mode writes clear intensive, so active intensive is a mismatch."""
+    confirmations = WriteConfirmations()
+    now = dt_util.utcnow()
+    health1 = ReadHealth(last_attempt=now, last_successful_read=now)
+    confirmations.record_pending("unit_1", write_key, expected_value)
+
+    still_intensive = RoomState(
+        **cached_state_kwargs,  # type: ignore[arg-type]
+        intensive_active=True,
+        group_read_health=(("flow_control", health1),),
+    )
+    assert confirmations.confirm({"unit_1": still_intensive}) is True
+    outcome = confirmations.get("unit_1", write_key)
+    assert outcome is not None
+    assert outcome.status == "mismatch"
+    assert outcome.actual_value == PRESET_MODE_INTENSIVE
+    assert confirmations.unhealthy("unit_1")
+
+    # Repeated intensive readbacks do not churn state.
+    assert confirmations.confirm({"unit_1": still_intensive}) is False
+
+    # Once intensive clears and the target state appears, the write confirms.
+    health2 = ReadHealth(
+        last_attempt=now + timedelta(seconds=1),
+        last_successful_read=now + timedelta(seconds=1),
+    )
+    if write_key == "preset_mode":
+        settled = RoomState(
+            operation_mode=OPERATION_MODE_MANUAL,
+            preset_mode="low",
+            intensive_active=False,
+            group_read_health=(("flow_control", health2),),
+        )
+    else:
+        settled = RoomState(
+            operation_mode=OPERATION_MODE_OFF,
+            intensive_active=False,
+            group_read_health=(("flow_control", health2),),
+        )
+    assert confirmations.confirm({"unit_1": settled}) is True
+    confirmed = confirmations.get("unit_1", write_key)
+    assert confirmed is not None
+    assert confirmed.status == "confirmed"
+    assert confirmed.actual_value == expected_value
+    assert not confirmations.unhealthy("unit_1")
+
+
+def test_preset_intensive_confirms_and_unverifiable_clears_stale_actual_value() -> None:
+    confirmations = WriteConfirmations()
+    now = dt_util.utcnow()
+    health1 = ReadHealth(last_attempt=now, last_successful_read=now)
+    confirmations.record_pending("unit_1", "preset_mode", PRESET_MODE_INTENSIVE)
+    intensive_state = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        preset_mode="low",
+        intensive_active=True,
+        group_read_health=(("flow_control", health1),),
+    )
+    assert confirmations.confirm({"unit_1": intensive_state}) is True
+    preset_outcome = confirmations.get("unit_1", "preset_mode")
+    assert preset_outcome is not None
+    assert preset_outcome.status == "confirmed"
+    assert preset_outcome.actual_value == PRESET_MODE_INTENSIVE
+
+    # A previously mismatched non-zero write entering intensive becomes unverifiable
+    # without keeping the stale pre-intensive actual_value.
+    confirmations.record_pending("unit_1", "airflow_levels", (60, 60))
+    confirmations.set_status("unit_1", "airflow_levels", "mismatch", actual_value=(40, 40))
+    assert confirmations.confirm({"unit_1": intensive_state}) is True
+    flow_outcome = confirmations.get("unit_1", "airflow_levels")
+    assert flow_outcome is not None
+    assert flow_outcome.status == "unverifiable"
+    assert flow_outcome.actual_value is None
+
+
+def test_balanced_readback_persists_when_flow_is_not_fresh_or_target_missing() -> None:
+    confirmations = WriteConfirmations()
+    now = dt_util.utcnow()
+    fresh = ReadHealth(last_attempt=now, last_successful_read=now)
+    previous = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        target_level=60,
+        balanced_target_readback=66,
+        supply_air_flow=60,
+        extract_air_flow=60,
+        group_read_health=(("flow_control", fresh),),
+    )
+    # Stale/missing flow read group must preserve the carried readback.
+    no_flow_fresh = replace(previous, balanced_target_readback=None)
+    preserved, should_read = confirmations.prepare_balanced_target_readback(
+        "unit_1", no_flow_fresh, previous
+    )
+    assert not should_read
+    assert preserved.balanced_target_readback == 66
+
+    # Missing coarse target_level also prevents false supersession.
+    no_target_prev = replace(previous, target_level=None)
+    no_target_next = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        target_level=None,
+        supply_air_flow=60,
+        extract_air_flow=60,
+        group_read_health=(("flow", fresh), ("flow_control", fresh)),
+    )
+    preserved_no_target, should_read = confirmations.prepare_balanced_target_readback(
+        "unit_1", no_target_next, no_target_prev
+    )
+    assert not should_read
+    assert preserved_no_target.balanced_target_readback == 66
+
+
+def test_confirm_external_input_and_empty_room_queries() -> None:
+    confirmations = WriteConfirmations()
+    assert confirmations.get("missing", "airflow_levels") is None
+    assert not confirmations.unhealthy("missing")
+    assert confirmations.attributes("missing") == {}
+    assert confirmations.confirm_external_input("unit_1", "external_input_level", 60) is False
+
+    write_key = f"{EXTERNAL_INPUT_WRITE_PREFIX}external_input_level"
+    confirmations.record_pending("unit_1", write_key, 60)
+    assert confirmations.confirm_external_input("unit_1", "external_input_level", 70) is True
+    outcome = confirmations.get("unit_1", write_key)
+    assert outcome is not None
+    assert outcome.status == "mismatch"
+    assert outcome.actual_value == 70
+
+    # Idempotent when the same mismatched value arrives again.
+    assert confirmations.confirm_external_input("unit_1", "external_input_level", 70) is False
+    # Confirms when the expected value arrives and stays final afterwards.
+    assert confirmations.confirm_external_input("unit_1", "external_input_level", 60) is True
+    assert confirmations.confirm_external_input("unit_1", "external_input_level", 70) is False
+    final = confirmations.get("unit_1", write_key)
+    assert final is not None
+    assert final.status == "confirmed"
+    assert final.actual_value == 60
+
+
+def test_confirmation_status_accepts_explicit_clocks() -> None:
+    started_at = dt_util.utcnow()
+    pending = WriteConfirmation(
+        expected_value=(50, 50),
+        started_at=started_at,
+        started_monotonic=100.0,
+    )
+    assert (
+        confirmation_status(
+            pending,
+            now=started_at,
+            now_monotonic=100.0 + WRITE_CONFIRMATION_TIMEOUT_SECONDS,
+        )
+        == "pending"
+    )
+    assert (
+        confirmation_status(
+            pending,
+            now=started_at,
+            now_monotonic=100.0 + WRITE_CONFIRMATION_TIMEOUT_SECONDS + 0.1,
+        )
+        == "unconfirmed"
+    )

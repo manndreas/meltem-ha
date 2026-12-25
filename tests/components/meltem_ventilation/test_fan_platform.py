@@ -7,7 +7,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from custom_components.meltem_ventilation.const import DIRECTION_EXTRACT, DIRECTION_SUPPLY
+from custom_components.meltem_ventilation.const import (
+    DIRECTION_EXTRACT,
+    DIRECTION_SUPPLY,
+    Direction,
+)
 from custom_components.meltem_ventilation.fan import MeltemDirectionalFanEntity
 from custom_components.meltem_ventilation.models import RoomConfig, RoomState
 
@@ -32,13 +36,13 @@ def _coordinator(levels: tuple[int | None, int | None] = (40, 40)) -> MagicMock:
 
 def _fan(
     coordinator: MagicMock,
-    direction: str = DIRECTION_SUPPLY,
+    direction: Direction = DIRECTION_SUPPLY,
     room: RoomConfig = _ROOM,
 ) -> MeltemDirectionalFanEntity:
     return MeltemDirectionalFanEntity(coordinator, room, direction)
 
 
-def _assert_written(coordinator: MagicMock, direction: str, level: int) -> None:
+def _assert_written(coordinator: MagicMock, direction: Direction, level: int) -> None:
     coordinator.async_set_direction_level.assert_awaited_once_with("unit_1", direction, level)
 
 
@@ -59,7 +63,7 @@ class TestReadState:
         self,
         room: RoomConfig,
         levels: tuple[int | None, int | None],
-        direction: str,
+        direction: Direction,
         percentage: int | None,
     ) -> None:
         assert _fan(_coordinator(levels), direction, room).percentage == percentage

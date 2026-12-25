@@ -12,6 +12,7 @@ from typing import Final
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
+from .coercion import is_strict_int
 from .const import (
     CONTROL_LEVEL_RANGES,
     DOMAIN,
@@ -19,6 +20,7 @@ from .const import (
     OPERATION_MODE_OFF,
     OPERATION_MODE_UNBALANCED,
     PRESET_MODE_INACTIVE,
+    PRESET_MODE_INTENSIVE,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
 )
@@ -35,22 +37,24 @@ from .models import (
 )
 from .read_health import group_fresh
 
-CONTROL_SETTING_WRITE_PREFIX = "control_setting:"
-EXTERNAL_INPUT_WRITE_PREFIX = "external_input:"
+CONTROL_SETTING_WRITE_PREFIX: Final = "control_setting:"
+EXTERNAL_INPUT_WRITE_PREFIX: Final = "external_input:"
 
-BASE_MODE_WRITES = frozenset({"airflow_levels", "operation_mode", "preset_mode"})
-_FLOW_CONTROL_WRITES = BASE_MODE_WRITES | {"intensive"}
-# Base writes that leave a running intensive override in place (HW-1).
-_WRITES_HIDDEN_BY_INTENSIVE = frozenset({"airflow_levels", "operation_mode"})
+BASE_MODE_WRITES: Final[frozenset[str]] = frozenset(
+    {"airflow_levels", "operation_mode", "preset_mode"}
+)
+_FLOW_CONTROL_WRITES: Final[frozenset[str]] = BASE_MODE_WRITES | {"intensive"}
 # Outcomes a later readback can no longer change.
-_FINAL_STATUSES: frozenset[WriteStatus] = frozenset({"failed", "confirmed", "superseded"})
+_FINAL_STATUSES: Final[frozenset[WriteStatus]] = frozenset({"failed", "confirmed", "superseded"})
 # Outcomes a later exact readback can still turn into a confirmation; an
 # unverifiable write is judged once the intensive override has ended.
-_CONFIRMABLE_STATUSES: frozenset[WriteStatus] = frozenset(
+_CONFIRMABLE_STATUSES: Final[frozenset[WriteStatus]] = frozenset(
     {"pending", "unconfirmed", "mismatch", "unverifiable"}
 )
 # Outcomes that flag data health while they are recent.
-_UNHEALTHY_STATUSES: frozenset[WriteStatus] = frozenset({"unconfirmed", "mismatch", "failed"})
+_UNHEALTHY_STATUSES: Final[frozenset[WriteStatus]] = frozenset(
+    {"unconfirmed", "mismatch", "failed"}
+)
 _EMPTY_CONFIRMATIONS: Final[Mapping[str, WriteConfirmation]] = MappingProxyType({})
 
 
@@ -79,12 +83,18 @@ def _age_seconds(
     return (current_wall - confirmation.started_at).total_seconds()
 
 
-def confirmation_status(confirmation: WriteConfirmation) -> WriteStatus:
+def confirmation_status(
+    confirmation: WriteConfirmation,
+    *,
+    now: datetime | None = None,
+    now_monotonic: float | None = None,
+) -> WriteStatus:
     """Return the status, treating a write that stays pending too long as unconfirmed."""
 
     if (
         confirmation.status == "pending"
-        and _age_seconds(confirmation) > WRITE_CONFIRMATION_TIMEOUT_SECONDS
+        and _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
+        > WRITE_CONFIRMATION_TIMEOUT_SECONDS
     ):
         return "unconfirmed"
     return confirmation.status
@@ -135,8 +145,10 @@ class WriteConfirmations:
         ) | frozenset(extra_keys)
         if not replaceable:
             return ()
+        confirmations = self.by_room.get(room_key)
+        if not confirmations:
+            return ()
         superseded: list[str] = []
-        confirmations = self.by_room.get(room_key, {})
         for previous_key, confirmation in confirmations.items():
             if (
                 previous_key != write_key
@@ -150,13 +162,11 @@ class WriteConfirmations:
     def unconfirmed_control_setting(self, room_key: str, setting_key: str) -> int | None:
         """Return an accepted setting whose value has not been read back yet."""
 
-        confirmation = self.by_room.get(room_key, {}).get(
-            f"{CONTROL_SETTING_WRITE_PREFIX}{setting_key}"
-        )
+        confirmation = self.get(room_key, f"{CONTROL_SETTING_WRITE_PREFIX}{setting_key}")
         if (
             confirmation is not None
             and confirmation.status in ("pending", "unconfirmed")
-            and isinstance(confirmation.expected_value, int)
+            and is_strict_int(confirmation.expected_value)
         ):
             return confirmation.expected_value
         return None
@@ -173,18 +183,18 @@ class WriteConfirmations:
         """Refuse a minimum level above the maximum level of the same sensor control."""
 
         for min_key, max_key in CONTROL_LEVEL_RANGES:
-            if setting_key not in (min_key, max_key):
-                continue
-            minimum = self.unconfirmed_control_setting(room.key, min_key)
-            if minimum is None:
-                minimum = getattr(state, min_key)
-            maximum = self.unconfirmed_control_setting(room.key, max_key)
-            if maximum is None:
-                maximum = getattr(state, max_key)
             if setting_key == min_key:
-                minimum = normalize_control_setting(min_key, value)
-            else:
+                minimum: int | None = normalize_control_setting(min_key, value)
+                maximum: int | None = self.unconfirmed_control_setting(room.key, max_key)
+                if maximum is None:
+                    maximum = getattr(state, max_key)
+            elif setting_key == max_key:
+                minimum = self.unconfirmed_control_setting(room.key, min_key)
+                if minimum is None:
+                    minimum = getattr(state, min_key)
                 maximum = normalize_control_setting(max_key, value)
+            else:
+                continue
             if minimum is not None and maximum is not None and minimum > maximum:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -195,6 +205,7 @@ class WriteConfirmations:
                         "maximum": str(maximum),
                     },
                 )
+            return
 
     def prepare_balanced_target_readback(
         self, room_key: str, state: RoomState, previous_state: RoomState
@@ -209,30 +220,25 @@ class WriteConfirmations:
 
         if not self.needs_confirmation(room_key, "airflow_levels"):
             readback = previous_state.balanced_target_readback
-            if readback is not None and _flow_reached_readback(state, previous_state, readback):
-                self._balanced_flow_converged.add(room_key)
             if (
                 readback is not None
                 and state.operation_mode == previous_state.operation_mode
                 and state.preset_mode is None
                 and state.target_level == previous_state.target_level
-                and not _balanced_readback_superseded_by_flow(
-                    state,
-                    previous_state,
-                    readback,
-                    recent_write=(
-                        self._has_recent_write(room_key, "airflow_levels")
-                        and room_key not in self._balanced_flow_converged
-                    ),
-                )
             ):
-                return (
-                    replace(
-                        state,
-                        balanced_target_readback=readback,
-                    ),
-                    False,
+                flow_fresh = group_fresh(state, "flow")
+                if flow_fresh and _flow_reached_readback(state, previous_state, readback):
+                    self._balanced_flow_converged.add(room_key)
+                awaiting_convergence = (
+                    room_key not in self._balanced_flow_converged
+                    and self._has_recent_write(room_key, "airflow_levels")
                 )
+                if (
+                    awaiting_convergence
+                    or not flow_fresh
+                    or not _balanced_readback_superseded_by_flow(state, readback)
+                ):
+                    return replace(state, balanced_target_readback=readback), False
             self._balanced_flow_converged.discard(room_key)
             return state, False
 
@@ -241,21 +247,23 @@ class WriteConfirmations:
         return state, True
 
     def _has_recent_write(self, room_key: str, write_key: str) -> bool:
-        confirmation = self.by_room.get(room_key, {}).get(write_key)
+        confirmation = self.get(room_key, write_key)
         return confirmation is not None and is_recent(confirmation)
 
-    def _mark_issue_counted(
+    def _store_outcome(
         self,
         room_key: str,
         write_key: str,
         confirmation: WriteConfirmation,
-        status: WriteStatus,
+        *,
+        issue_status: WriteStatus | None = None,
     ) -> None:
-        if confirmation.issue_counted:
+        if issue_status is not None and not confirmation.issue_counted:
+            self.by_room[room_key][write_key] = replace(confirmation, issue_counted=True)
+            if self._on_issue is not None:
+                self._on_issue(room_key, write_key, issue_status)
             return
-        self.by_room[room_key][write_key] = replace(confirmation, issue_counted=True)
-        if self._on_issue is not None:
-            self._on_issue(room_key, write_key, status)
+        self.by_room[room_key][write_key] = confirmation
 
     def set_status(
         self,
@@ -268,19 +276,22 @@ class WriteConfirmations:
     ) -> bool:
         """Update one outcome without changing its expected value; return whether it existed."""
 
-        previous = self.by_room.get(room_key, {}).get(write_key)
+        previous = self.get(room_key, write_key)
         if previous is None:
             return False
         updated = replace(previous, status=status, actual_value=actual_value, last_error=error)
-        self.by_room[room_key][write_key] = updated
-        if status in _UNHEALTHY_STATUSES:
-            self._mark_issue_counted(room_key, write_key, updated, status)
+        self._store_outcome(
+            room_key,
+            write_key,
+            updated,
+            issue_status=status if status in _UNHEALTHY_STATUSES else None,
+        )
         return True
 
     def mark_unconfirmed(self, room_key: str, write_key: str, error: str) -> bool:
         """Mark a still pending write unconfirmed; return whether it changed."""
 
-        confirmation = self.by_room.get(room_key, {}).get(write_key)
+        confirmation = self.get(room_key, write_key)
         if confirmation is None or confirmation.status != "pending":
             return False
         return self.set_status(room_key, write_key, "unconfirmed", error=error)
@@ -289,7 +300,7 @@ class WriteConfirmations:
         """Judge an external-input write by an on-demand readback; return whether it changed."""
 
         write_key = f"{EXTERNAL_INPUT_WRITE_PREFIX}{setting_key}"
-        confirmation = self.by_room.get(room_key, {}).get(write_key)
+        confirmation = self.get(room_key, write_key)
         if confirmation is None or confirmation.status in _FINAL_STATUSES:
             return False
         status: WriteStatus = "confirmed" if confirmation.expected_value == actual else "mismatch"
@@ -310,11 +321,13 @@ class WriteConfirmations:
             for write_key, confirmation in tuple(confirmations.items()):
                 checked = _checked_confirmation(state, write_key, confirmation)
                 if checked is not None:
-                    confirmations[write_key] = checked
-                    if checked.status in _UNHEALTHY_STATUSES and is_recent(
-                        confirmation, now=now, now_monotonic=now_monotonic
-                    ):
-                        self._mark_issue_counted(room_key, write_key, checked, checked.status)
+                    issue_status = (
+                        checked.status
+                        if checked.status in _UNHEALTHY_STATUSES
+                        and is_recent(confirmation, now=now, now_monotonic=now_monotonic)
+                        else None
+                    )
+                    self._store_outcome(room_key, write_key, checked, issue_status=issue_status)
                     changed = True
                     continue
                 if (
@@ -323,7 +336,9 @@ class WriteConfirmations:
                     and _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
                     > WRITE_CONFIRMATION_TIMEOUT_SECONDS
                 ):
-                    self._mark_issue_counted(room_key, write_key, confirmation, "unconfirmed")
+                    self._store_outcome(
+                        room_key, write_key, confirmation, issue_status="unconfirmed"
+                    )
                     changed = True
         return changed
 
@@ -336,7 +351,8 @@ class WriteConfirmations:
     def get(self, room_key: str, write_key: str) -> WriteConfirmation | None:
         """Return one typed write outcome for ``room_key`` and ``write_key``, if present."""
 
-        return self.by_room.get(room_key, {}).get(write_key)
+        confirmations = self.by_room.get(room_key)
+        return None if confirmations is None else confirmations.get(write_key)
 
     def has_any(self, room_key: str) -> bool:
         return bool(self.by_room.get(room_key))
@@ -348,7 +364,7 @@ class WriteConfirmations:
         never outlives the outcome it could still clear.
         """
 
-        confirmation = self.by_room.get(room_key, {}).get(write_key)
+        confirmation = self.get(room_key, write_key)
         return (
             confirmation is not None
             and confirmation.status in _CONFIRMABLE_STATUSES
@@ -358,9 +374,16 @@ class WriteConfirmations:
     def unhealthy(self, room_key: str) -> bool:
         """Return whether a recent write failed, mismatched, or stayed unconfirmed."""
 
+        confirmations = self.by_room.get(room_key)
+        if not confirmations:
+            return False
+        now = dt_util.utcnow()
+        now_monotonic = time.monotonic()
         return any(
-            confirmation_status(confirmation) in _UNHEALTHY_STATUSES and is_recent(confirmation)
-            for confirmation in self.by_room.get(room_key, {}).values()
+            confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
+            in _UNHEALTHY_STATUSES
+            and is_recent(confirmation, now=now, now_monotonic=now_monotonic)
+            for confirmation in confirmations.values()
         )
 
     def attributes(
@@ -371,9 +394,14 @@ class WriteConfirmations:
     ) -> dict[str, dict[str, object]]:
         """Return the outcomes of one unit as plain state attributes."""
 
+        confirmations = self.by_room.get(room_key)
+        if not confirmations:
+            return {}
+        now = dt_util.utcnow()
+        now_monotonic = time.monotonic()
         return {
             write_key: {
-                "status": confirmation_status(confirmation),
+                "status": confirmation_status(confirmation, now=now, now_monotonic=now_monotonic),
                 "expected_value": confirmation.expected_value,
                 "actual_value": confirmation.actual_value,
                 "started_at": confirmation.started_at.isoformat(),
@@ -383,7 +411,7 @@ class WriteConfirmations:
                     else redact_error(confirmation.last_error)
                 ),
             }
-            for write_key, confirmation in self.by_room.get(room_key, {}).items()
+            for write_key, confirmation in confirmations.items()
         }
 
 
@@ -401,38 +429,37 @@ def is_recent(
     )
 
 
+def _hidden_by_intensive(write_key: str, expected_value: WriteValue) -> bool:
+    """Return whether a write leaves a running intensive override in place (HW-1).
+
+    Power-off writes (``(0, 0)`` / ``off``) and quick-mode writes clear the
+    intensive shadow registers in the same commit, so a readback that still
+    reports intensive is a mismatch rather than an unverifiable write.
+    """
+
+    if write_key == "airflow_levels":
+        return expected_value != (0, 0)
+    if write_key == "operation_mode":
+        return expected_value != OPERATION_MODE_OFF
+    return False
+
+
 def _flow_reached_readback(state: RoomState, previous_state: RoomState, readback: int) -> bool:
-    if not group_fresh(state, "flow"):
-        return False
     expected = (readback, readback)
     return levels_reached(
         (state.supply_air_flow, state.extract_air_flow), expected
     ) or levels_reached((previous_state.supply_air_flow, previous_state.extract_air_flow), expected)
 
 
-def _balanced_readback_superseded_by_flow(
-    state: RoomState,
-    previous_state: RoomState,
-    readback: int,
-    *,
-    recent_write: bool,
-) -> bool:
-    """Return whether fresh measured airflow shows the target returned to the coarse step."""
+def _balanced_readback_superseded_by_flow(state: RoomState, readback: int) -> bool:
+    """Return whether measured airflow shows the target returned to the coarse step."""
 
-    if (
-        not group_fresh(state, "flow")
-        or state.target_level is None
-        or state.supply_air_flow is None
-        or state.extract_air_flow is None
-    ):
+    if state.target_level is None:
         return False
     current_flow = (state.supply_air_flow, state.extract_air_flow)
-    if levels_reached(current_flow, (readback, readback)):
-        return False
-    if not levels_reached(current_flow, (state.target_level, state.target_level)):
-        return False
-    previous_flow = (previous_state.supply_air_flow, previous_state.extract_air_flow)
-    return not recent_write or levels_reached(previous_flow, (readback, readback))
+    return not levels_reached(current_flow, (readback, readback)) and levels_reached(
+        current_flow, (state.target_level, state.target_level)
+    )
 
 
 def _checked_confirmation(
@@ -451,11 +478,11 @@ def _checked_confirmation(
             return None
         return replace(confirmation, status="unconfirmed", last_error=read_health.last_error)
 
-    if write_key in _WRITES_HIDDEN_BY_INTENSIVE and state.intensive_active:
+    if state.intensive_active and _hidden_by_intensive(write_key, confirmation.expected_value):
         # The intensive status hides the base mode; a readback after it ends judges the write.
         if confirmation.status == "unverifiable":
             return None
-        return replace(confirmation, status="unverifiable", last_error=None)
+        return replace(confirmation, status="unverifiable", actual_value=None, last_error=None)
 
     actual = _readback_value(state, write_key)
     if actual is None:
@@ -468,6 +495,10 @@ def _checked_confirmation(
 
 
 def _readback_value(state: RoomState, write_key: str) -> WriteValue | None:
+    if write_key in BASE_MODE_WRITES and state.intensive_active:
+        # While intensive is active, 41100..41102 report the override rather
+        # than the preserved base mode, preset, or targets.
+        return PRESET_MODE_INTENSIVE
     if write_key == "airflow_levels":
         if state.operation_mode == OPERATION_MODE_OFF:
             return 0, 0

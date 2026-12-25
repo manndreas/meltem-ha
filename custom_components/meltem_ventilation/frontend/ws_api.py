@@ -10,6 +10,7 @@ import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
+from ..coercion import opt_str
 from .const import (
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
@@ -45,7 +46,6 @@ from .widgets import (
     build_room_overview_response,
     build_system_health_response,
     build_unit_settings_response,
-    opt_str,
 )
 
 

@@ -6,8 +6,6 @@ entity shows the value the unit actually stored after step normalization.
 
 from __future__ import annotations
 
-import math
-
 from homeassistant.components.number import (
     NumberDeviceClass,
     NumberEntity,
@@ -25,6 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .coercion import is_finite_number
 from .const import CONTROL_SETTING_LIMITS, EXTERNAL_INPUT_LIMITS
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
@@ -125,7 +124,7 @@ async def async_setup_entry(
 def _coerce_native_int(entity: NumberEntity, value: float) -> int:
     """Validate that a number service value is finite before rounding it to an integer."""
 
-    if not math.isfinite(value):
+    if not is_finite_number(value):
         raise ServiceValidationError(
             translation_domain=NUMBER_DOMAIN,
             translation_key="out_of_range",

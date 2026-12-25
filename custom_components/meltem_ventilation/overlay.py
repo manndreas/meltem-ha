@@ -16,7 +16,7 @@ from .models import EMPTY_ROOM_STATE, ReadHealth, RoomState
 from .read_health import read_since
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class _OverlayEntry[T]:
     """One pending optimistic value with its expiry and read-health baseline."""
 
@@ -26,9 +26,10 @@ class _OverlayEntry[T]:
     # writes share the gateway lock, so only a later read changes it.
     baseline: tuple[ReadHealth, ...]
     cancel_expiry: CALLBACK_TYPE
+    token: object
 
 
-class OptimisticOverlay[T, C]:
+class OptimisticOverlay[T, C = T]:
     """Pending write shown until the gateway confirms it or the window expires.
 
     Writes settle slowly, so without this the UI would jump back to the old
@@ -60,15 +61,19 @@ class OptimisticOverlay[T, C]:
         return room_key in self._entries
 
     def set(self, room_key: str, value: T) -> None:
+        """Record a pending value for ``room_key`` and schedule its expiry timer."""
+
         self._drop_entry(room_key)
         state = self._state_fn(room_key) or EMPTY_ROOM_STATE
         baseline = tuple(state.read_health_for(group_key) for group_key in self._read_groups)
+        token = object()
         # The UI has to drop the pending value even if no poll follows.
         cancel_expiry = async_call_later(
             self._hass,
             self._ttl_seconds,
             HassJob(
-                partial(self._expire, room_key),
+                partial(self._expire, room_key, token),
+                f"Meltem optimistic overlay expiry ({room_key})",
                 job_type=HassJobType.Callback,
                 cancel_on_shutdown=True,
             ),
@@ -78,64 +83,58 @@ class OptimisticOverlay[T, C]:
             expires_at=time.monotonic() + self._ttl_seconds,
             baseline=baseline,
             cancel_expiry=cancel_expiry,
+            token=token,
         )
         self._on_change(room_key)
 
     def clear(self, room_key: str, *, notify: bool = True) -> None:
+        """Drop any pending value for ``room_key`` and optionally notify listeners."""
+
         if self._drop_entry(room_key) and notify:
             self._on_change(room_key)
 
-    def read_since_set(self, room_key: str, state: RoomState | None) -> bool:
-        """Return whether a fresh read of ``read_groups`` arrived after ``set``."""
+    def active(self, room_key: str, state: RoomState | None, confirmed: C | None) -> T | None:
+        """Return the pending value, or ``None`` once expired or confirmed by a fresh read."""
 
         entry = self._entries.get(room_key)
-        if state is None or entry is None:
+        if entry is None or self._is_settled(entry, state, confirmed):
+            return None
+        return entry.value
+
+    def settle(self, room_key: str, state: RoomState | None, confirmed: C | None) -> bool:
+        """Drop the pending value when expired or confirmed by a fresh post-write read."""
+
+        entry = self._entries.get(room_key)
+        if entry is None or not self._is_settled(entry, state, confirmed):
             return False
+        self._drop_entry(room_key)
+        return True
+
+    def shutdown(self) -> None:
+        """Cancel all expiry timers and drop every pending value."""
+
+        entries = tuple(self._entries.values())
+        self._entries.clear()
+        for entry in entries:
+            entry.cancel_expiry()
+
+    def _is_settled(
+        self, entry: _OverlayEntry[T], state: RoomState | None, confirmed: C | None
+    ) -> bool:
+        return time.monotonic() >= entry.expires_at or (
+            state is not None
+            and confirmed is not None
+            and self._matches(confirmed, entry.value)
+            and self._read_since(entry, state)
+        )
+
+    def _read_since(self, entry: _OverlayEntry[T], state: RoomState) -> bool:
         if self._read_since_fn is not None:
             return self._read_since_fn(state, entry.baseline)
         return any(
             read_since(state, group_key, group_baseline)
             for group_key, group_baseline in zip(self._read_groups, entry.baseline, strict=True)
         )
-
-    def active(self, room_key: str, state: RoomState | None, confirmed: C | None) -> T | None:
-        """Return the pending value, or ``None`` once a post-write read confirms it."""
-
-        return self.get(
-            room_key,
-            confirmed if self.read_since_set(room_key, state) else None,
-        )
-
-    def settle_if_read(self, room_key: str, state: RoomState | None, confirmed: C | None) -> bool:
-        """Drop the pending value when a fresh post-write read confirms it."""
-
-        return self.read_since_set(room_key, state) and self.settle(room_key, confirmed)
-
-    def settle(self, room_key: str, confirmed: C | None) -> bool:
-        """Drop the pending value once a readback confirms it; return whether it was dropped."""
-
-        entry = self._entries.get(room_key)
-        if entry is None or confirmed is None or not self._matches(confirmed, entry.value):
-            return False
-        self._drop_entry(room_key)
-        return True
-
-    def get(self, room_key: str, confirmed: C | None) -> T | None:
-        """Return the pending value, or ``None`` once it is confirmed or stale."""
-
-        entry = self._entries.get(room_key)
-        if entry is None:
-            return None
-        if time.monotonic() >= entry.expires_at or (
-            confirmed is not None and self._matches(confirmed, entry.value)
-        ):
-            return None
-        return entry.value
-
-    def shutdown(self) -> None:
-        for entry in self._entries.values():
-            entry.cancel_expiry()
-        self._entries.clear()
 
     def _drop_entry(self, room_key: str) -> bool:
         entry = self._entries.pop(room_key, None)
@@ -145,6 +144,8 @@ class OptimisticOverlay[T, C]:
         return True
 
     @callback
-    def _expire(self, room_key: str, _now: datetime) -> None:
-        if self._entries.pop(room_key, None) is not None:
+    def _expire(self, room_key: str, token: object, _now: datetime) -> None:
+        entry = self._entries.get(room_key)
+        if entry is not None and entry.token is token:
+            del self._entries[room_key]
             self._on_change(room_key)

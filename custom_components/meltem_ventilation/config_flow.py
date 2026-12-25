@@ -24,14 +24,8 @@ from homeassistant.helpers.service_info.usb import UsbServiceInfo
 from .const import (
     CONF_CONNECTION_TYPE,
     CONF_HOST,
-    CONF_MODBUS_TCP_PORT,
-    CONF_NETWORK_PORT,
     CONF_PORT,
-    CONNECTION_MODBUS_TCP,
-    CONNECTION_RTU_OVER_TCP,
     CONNECTION_SERIAL,
-    DEFAULT_MODBUS_TCP_PORT,
-    DEFAULT_NETWORK_PORT,
     DEFAULT_PORT,
     DOMAIN,
     GATEWAY_NAME,
@@ -53,10 +47,11 @@ from .flow_helpers import (
 )
 from .gateway_connection import (
     GatewayConnection,
-    ModbusTcpGatewayConnection,
-    RtuTcpGatewayConnection,
+    NetworkGatewayConnection,
     SerialGatewayConnection,
     gateway_connection_from_data,
+    gateway_connection_from_user_input,
+    replace_connection_data,
 )
 from .models import MeltemIntegrationConfigEntry, UnitProbeResult
 from .options_flow import MeltemVentilationOptionsFlow
@@ -221,16 +216,10 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def _async_connection(self, data: dict[str, Any]) -> GatewayConnection:
         """Validate network input or resolve a stable serial device path."""
 
-        if data.get(CONF_CONNECTION_TYPE) == CONNECTION_RTU_OVER_TCP:
-            return RtuTcpGatewayConnection(
-                data.get(CONF_HOST, ""), data.get(CONF_NETWORK_PORT, DEFAULT_NETWORK_PORT)
-            )
-        if data.get(CONF_CONNECTION_TYPE) == CONNECTION_MODBUS_TCP:
-            return ModbusTcpGatewayConnection(
-                data.get(CONF_HOST, ""), data.get(CONF_MODBUS_TCP_PORT, DEFAULT_MODBUS_TCP_PORT)
-            )
-        connection = SerialGatewayConnection(data.get(CONF_PORT, ""))
-        return SerialGatewayConnection(await async_resolve_port(self.hass, connection.port))
+        connection = gateway_connection_from_user_input(data)
+        if isinstance(connection, SerialGatewayConnection):
+            return SerialGatewayConnection(await async_resolve_port(self.hass, connection.port))
+        return connection
 
     async def _async_scan(self, connection: GatewayConnection) -> str | None:
         """Scan the gateway and keep its units; return the form error on failure."""
@@ -336,8 +325,8 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     try:
                         coordinator = loaded_coordinator(entry)
                         if (
-                            not isinstance(current, SerialGatewayConnection)
-                            and not isinstance(connection, SerialGatewayConnection)
+                            isinstance(current, NetworkGatewayConnection)
+                            and isinstance(connection, NetworkGatewayConnection)
                             and coordinator is not None
                         ):
                             await coordinator.async_validate_replacement(
@@ -348,23 +337,11 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     except Exception as err:  # noqa: BLE001 - mapped to HA form error key
                         errors["base"] = connection_error(err, "opening", connection.unique_id)
                 if not errors:
-                    data = {
-                        key: value
-                        for key, value in entry.data.items()
-                        if key
-                        not in {
-                            CONF_PORT,
-                            CONF_CONNECTION_TYPE,
-                            CONF_HOST,
-                            CONF_NETWORK_PORT,
-                            CONF_MODBUS_TCP_PORT,
-                        }
-                    } | connection.as_data()
                     return finish_reconfigure_update(
                         self,
                         entry,
                         unique_id=connection.unique_id,
-                        data=data,
+                        data=replace_connection_data(entry.data, connection),
                     )
                 current = connection
 

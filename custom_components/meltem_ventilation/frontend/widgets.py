@@ -9,7 +9,6 @@ from __future__ import annotations
 from ._widget_common import (
     EntryEntityIndex,
     has_enabled_external_input_entities,
-    opt_str,
     resolve_entry_entity_index,
     resolve_loaded_coordinator,
     resolve_room,
@@ -42,7 +41,6 @@ __all__ = [
     "build_system_health_response",
     "build_unit_settings_response",
     "has_enabled_external_input_entities",
-    "opt_str",
     "resolve_entry_entity_index",
     "resolve_loaded_coordinator",
     "resolve_room",

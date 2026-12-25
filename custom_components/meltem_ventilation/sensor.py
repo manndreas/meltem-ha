@@ -33,7 +33,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coercion import is_strict_int
+from .coercion import opt_int_or_none
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import (
     MeltemEntity,
@@ -136,8 +136,8 @@ def _gateway_last_answer(coordinator: MeltemDataUpdateCoordinator) -> datetime |
 
 
 def _gateway_uptime_days(coordinator: MeltemDataUpdateCoordinator) -> float | None:
-    uptime = coordinator.optional_gateway_value("uptime")
-    return None if not is_strict_int(uptime) else uptime / 86_400
+    uptime = opt_int_or_none(coordinator.optional_gateway_value("uptime"))
+    return None if uptime is None else uptime / 86_400
 
 
 def _gateway_utc_clock(coordinator: MeltemDataUpdateCoordinator) -> datetime | None:
@@ -146,8 +146,7 @@ def _gateway_utc_clock(coordinator: MeltemDataUpdateCoordinator) -> datetime | N
 
 
 def _gateway_connected_devices(coordinator: MeltemDataUpdateCoordinator) -> int | None:
-    count = coordinator.optional_gateway_value("connected_devices")
-    return count if is_strict_int(count) else None
+    return opt_int_or_none(coordinator.optional_gateway_value("connected_devices"))
 
 
 def _gateway_rf_value(coordinator: MeltemDataUpdateCoordinator, key: str) -> int | float | None:

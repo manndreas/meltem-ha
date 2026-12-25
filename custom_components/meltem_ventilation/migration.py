@@ -23,7 +23,7 @@ from .const import (
     DOMAIN,
     ENTITY_DOMAIN_BY_KEY,
 )
-from .identifiers import legacy_room_entity_unique_id, room_entity_unique_id
+from .identifiers import legacy_room_entity_unique_id, room_entity_unique_id, room_identifier
 from .models import MeltemIntegrationConfigEntry
 from .units import unit_subentry
 
@@ -106,7 +106,9 @@ def _async_migrate_units_to_subentries(
                     new_unique_id=new_unique_id,
                     config_subentry_id=subentry.subentry_id,
                 )
-        device = device_registry.async_get_device_by_identifier((DOMAIN, room_key), entry.entry_id)
+        device = device_registry.async_get_device_by_identifier(
+            room_identifier(room_key), entry.entry_id
+        )
         if device is not None:
             device_registry.async_update_device(
                 device.id,

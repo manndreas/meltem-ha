@@ -15,6 +15,7 @@ from modbus_connection import (
 )
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 
+from custom_components.meltem_ventilation import modbus_helpers as mh
 from custom_components.meltem_ventilation.const import (
     BASE_SUPPORTED_ENTITY_KEYS,
     REGISTER_APP_SETUP_CODE,
@@ -38,12 +39,17 @@ from custom_components.meltem_ventilation.modbus_helpers import (
     derive_balanced_airflow,
     detect_slave_details,
     discover_gateway_nodes,
+    discover_serial_ports,
+    is_connection_error,
     is_plausible,
     new_transport_policy,
+    normalize_control_setting,
+    normalize_external_input_setting,
     prepare_unit,
     read_gateway_node_count,
     resolve_preferred_port_path,
     supported_entity_keys_for_profile,
+    translate_modbus_error,
 )
 from custom_components.meltem_ventilation.models import UnitProbeResult
 
@@ -75,6 +81,62 @@ async def _discover(gateway: MockModbusUnit) -> list[int]:
 
 
 # ---------------------------------------------------------------------------
+#  Error classification and translation
+# ---------------------------------------------------------------------------
+
+
+class TestErrorTranslation:
+    def test_is_connection_error_classifies_link_and_connect_failures(
+        self, unit: MockModbusUnit
+    ) -> None:
+        assert is_connection_error(ModbusConnectionError("gone"), None)
+        assert not is_connection_error(ModbusTimeoutError("silent"), None)
+
+        # MockModbusUnit starts disconnected until its first request opens the link.
+        assert not unit.connected
+        assert is_connection_error(ModbusTimeoutError("connect"), unit)
+        assert not is_connection_error(ModbusProtocolError("garbled"), unit)
+
+    async def test_timeout_on_connected_unit_is_not_a_connection_error(
+        self, unit: MockModbusUnit
+    ) -> None:
+        await unit.read_holding_registers(REGISTER_PRODUCT_ID, 2)
+        assert unit.connected
+        assert not is_connection_error(ModbusTimeoutError("silent"), unit)
+
+    def test_translate_modbus_error_selects_subclass_and_messages(
+        self, unit: MockModbusUnit
+    ) -> None:
+        quarantined = translate_modbus_error(
+            ReadQuarantinedError("paused"),
+            unit,
+            quarantined_message="custom paused",
+        )
+        assert type(quarantined) is MeltemReadQuarantinedError
+        assert str(quarantined) == "custom paused"
+
+        disconnected = translate_modbus_error(
+            ModbusTimeoutError("connect"),
+            unit,
+            connection_message="custom connect",
+        )
+        assert type(disconnected) is MeltemConnectionError
+        assert str(disconnected) == "custom connect"
+
+        default_conn = translate_modbus_error(ModbusConnectionError("dropped"), None)
+        assert type(default_conn) is MeltemConnectionError
+        assert str(default_conn) == "dropped"
+
+        generic = translate_modbus_error(
+            IllegalDataAddressError(),
+            None,
+            modbus_message="custom modbus",
+        )
+        assert type(generic) is MeltemModbusError
+        assert str(generic) == "custom modbus"
+
+
+# ---------------------------------------------------------------------------
 #  resolve_preferred_port_path
 # ---------------------------------------------------------------------------
 
@@ -90,6 +152,22 @@ class TestResolvePreferredPortPath:
             return_value=False,
         ):
             assert resolve_preferred_port_path(_PORT) == _PORT
+
+    def test_returns_original_when_port_does_not_exist(self, tmp_path: Path) -> None:
+        serial_dir = tmp_path / "dev" / "serial" / "by-id"
+        serial_dir.mkdir(parents=True)
+        missing_device = tmp_path / "dev" / "ttyACM9"
+        real_path_cls = Path
+        redirects = {"/dev/serial/by-id": serial_dir, "/dev/ttyACM9": missing_device}
+
+        def _redirected_path(argument: object) -> Path:
+            return real_path_cls(redirects.get(str(argument), str(argument)))
+
+        with patch(
+            "custom_components.meltem_ventilation.modbus_helpers.Path",
+            side_effect=_redirected_path,
+        ):
+            assert resolve_preferred_port_path("/dev/ttyACM9") == "/dev/ttyACM9"
 
     def test_returns_original_when_iterdir_raises_oserror(self, tmp_path: Path) -> None:
         serial_dir = tmp_path / "dev" / "serial" / "by-id"
@@ -571,6 +649,75 @@ class TestDetectSlaveDetails:
             (REGISTER_HUMIDITY_EXTRACT_AIR, 1),
         ]
 
+    @pytest.mark.parametrize(
+        "humidity_register",
+        [
+            pytest.param(REGISTER_HUMIDITY_EXTRACT_AIR, id="extract-humidity"),
+            pytest.param(REGISTER_HUMIDITY_SUPPLY_AIR, id="supply-humidity"),
+        ],
+    )
+    async def test_detects_humidity_profile_from_either_humidity_sensor(
+        self, unit: MockModbusUnit, humidity_register: int
+    ) -> None:
+        unit.holding[REGISTER_PRODUCT_ID] = _PRODUCT_ID_WORDS
+        unit.holding[humidity_register] = 52
+        for register in _CAPABILITY_REGISTERS:
+            if register != humidity_register:
+                unit.fail_read(register, IllegalDataAddressError())
+        unit.fail_read(REGISTER_APP_SETUP_CODE, IllegalDataAddressError())
+
+        result = await detect_slave_details(unit)
+
+        assert result == UnitProbeResult(
+            profile="f",
+            preview="ID 116852 | App: M-WRG-II (VMD-22RPS44) | humidity",
+            product_id=116852,
+            app_setup_code=None,
+        )
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(ModbusProtocolError("bad CRC"), id="garbled-first-reply"),
+            pytest.param(ReadQuarantinedError("paused"), id="quarantined-first-read"),
+        ],
+    )
+    async def test_first_read_protocol_or_quarantine_error_retries_after_pause(
+        self, unit: MockModbusUnit, monkeypatch: pytest.MonkeyPatch, error: Exception
+    ) -> None:
+        unit.holding.update(
+            {
+                REGISTER_PRODUCT_ID: _PRODUCT_ID_WORDS,
+                REGISTER_HUMIDITY_EXTRACT_AIR: 45,
+                REGISTER_APP_SETUP_CODE: [0x0002, 0x0000],
+            }
+        )
+        for register in (
+            REGISTER_HUMIDITY_SUPPLY_AIR,
+            REGISTER_CO2_EXTRACT_AIR,
+            REGISTER_VOC_SUPPLY_AIR,
+        ):
+            unit.fail_read(register, IllegalDataAddressError())
+        unit.fail_read(REGISTER_PRODUCT_ID, error)
+        sleeps: list[float] = []
+
+        async def pause(seconds: float) -> None:
+            sleeps.append(seconds)
+            unit.fail_read(REGISTER_PRODUCT_ID, None)
+
+        monkeypatch.setattr(mh, "async_sleep", pause)
+
+        result = await detect_slave_details(unit)
+
+        assert result == UnitProbeResult(
+            profile="f",
+            preview="R-Code R000002 | ID 116852 | App: M-WRG-II (VMD-22RPS44) | humidity",
+            product_id=116852,
+            app_setup_code="R000002",
+        )
+        assert sleeps == [TRANSPORT_READ_RECOVERY_SECONDS]
+        assert _reads(unit).count((REGISTER_PRODUCT_ID, 2)) == 2
+
     async def test_a_connect_timeout_is_a_connection_error(self) -> None:
         link = MockModbusConnection()
         unit = link.for_unit(4)
@@ -614,12 +761,63 @@ class TestDeriveBalancedAirflow:
             pytest.param(30, 40, None, id="diverging"),
             pytest.param(30, None, 30, id="supply-missing"),
             pytest.param(None, 45, 45, id="extract-missing"),
+            pytest.param(None, None, None, id="both-missing"),
         ],
     )
     def test_balanced_airflow(
         self, extract: int | None, supply: int | None, expected: int | None
     ) -> None:
         assert derive_balanced_airflow(extract, supply) == expected
+
+
+class TestSettingNormalization:
+    @pytest.mark.parametrize(
+        ("setting_key", "raw", "expected"),
+        [
+            pytest.param("humidity_starting_point", 10, 40, id="humidity-start-clamp-low"),
+            pytest.param("humidity_starting_point", 62, 62, id="humidity-start-step-1"),
+            pytest.param("humidity_starting_point", 95, 80, id="humidity-start-clamp-high"),
+            pytest.param("humidity_min_level", -10, 0, id="humidity-min-clamp-low"),
+            pytest.param("humidity_min_level", 14, 10, id="humidity-min-round-down"),
+            pytest.param("humidity_min_level", 15, 20, id="humidity-min-round-half-up"),
+            pytest.param("humidity_max_level", 5, 10, id="humidity-max-clamp-low"),
+            pytest.param("humidity_max_level", 120, 100, id="humidity-max-clamp-high"),
+            pytest.param("co2_starting_point", 400, 500, id="co2-start-clamp-low"),
+            pytest.param("co2_starting_point", 850, 850, id="co2-start-in-range"),
+            pytest.param("co2_starting_point", 2000, 1200, id="co2-start-clamp-high"),
+            pytest.param("co2_min_level", 26, 30, id="co2-min-round-up"),
+            pytest.param("co2_max_level", 94, 90, id="co2-max-round-down"),
+        ],
+    )
+    def test_normalize_control_setting_clamps_and_steps(
+        self, setting_key: str, raw: int, expected: int
+    ) -> None:
+        assert normalize_control_setting(setting_key, raw) == expected
+
+    def test_normalize_control_setting_rejects_unknown_key(self) -> None:
+        with pytest.raises(MeltemModbusError, match="Unsupported control setting"):
+            normalize_control_setting("unknown_setting", 50)
+
+    @pytest.mark.parametrize(
+        ("setting_key", "raw", "expected"),
+        [
+            pytest.param("external_input_level", 3, 10, id="ext-level-clamp-low"),
+            pytest.param("external_input_level", 44, 40, id="ext-level-round-down"),
+            pytest.param("external_input_level", 45, 50, id="ext-level-round-half-up"),
+            pytest.param("external_input_level", 150, 100, id="ext-level-clamp-high"),
+            pytest.param("external_input_on_delay", -5, 0, id="ext-on-delay-clamp-low"),
+            pytest.param("external_input_on_delay", 12, 12, id="ext-on-delay-step-1"),
+            pytest.param("external_input_run_on", 300, 240, id="ext-run-on-clamp-high"),
+        ],
+    )
+    def test_normalize_external_input_setting_clamps_and_steps(
+        self, setting_key: str, raw: int, expected: int
+    ) -> None:
+        assert normalize_external_input_setting(setting_key, raw) == expected
+
+    def test_normalize_external_input_setting_rejects_unknown_key(self) -> None:
+        with pytest.raises(MeltemModbusError, match="Unknown external input setting"):
+            normalize_external_input_setting("unknown_setting", 50)
 
 
 class TestPlausibilityChecks:
@@ -661,11 +859,13 @@ class TestSupportedEntityKeysForProfile:
 
 
 class TestDiscoverSerialPorts:
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="creating symlinks requires elevated rights on Windows",
+    )
     def test_prefers_by_id_links_deduplicates_dev_nodes_and_skips_broken_links(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from custom_components.meltem_ventilation import modbus_helpers as mh
-
         dev_dir = tmp_path / "dev"
         by_id_dir = dev_dir / "serial" / "by-id"
         by_id_dir.mkdir(parents=True)
@@ -690,16 +890,14 @@ class TestDiscoverSerialPorts:
             return real_path(raw)
 
         monkeypatch.setattr(mh, "Path", _mapped_path)
-        assert mh.discover_serial_ports() == [str(by_id_link), str(usb0)]
+        assert discover_serial_ports() == [str(by_id_link), str(usb0)]
 
     def test_handles_missing_or_unreadable_directories(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from custom_components.meltem_ventilation import modbus_helpers as mh
-
         missing = tmp_path / "nope"
         monkeypatch.setattr(mh, "Path", lambda _raw: missing)
-        assert mh.discover_serial_ports() == []
+        assert discover_serial_ports() == []
 
         class _UnreadableDir:
             def is_dir(self) -> bool:
@@ -712,4 +910,4 @@ class TestDiscoverSerialPorts:
                 raise OSError("permission denied")
 
         monkeypatch.setattr(mh, "Path", lambda _raw: _UnreadableDir())
-        assert mh.discover_serial_ports() == []
+        assert discover_serial_ports() == []

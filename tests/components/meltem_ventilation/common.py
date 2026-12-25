@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
@@ -33,6 +34,7 @@ from custom_components.meltem_ventilation.models import (
     RoomState,
     UnitProbeResult,
 )
+from custom_components.meltem_ventilation.overlay import OptimisticOverlay
 from custom_components.meltem_ventilation.polling import PollJob
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
@@ -171,16 +173,12 @@ def with_fresh_read_groups(
     """Stamp ``group_keys`` on ``state`` as freshly read at ``utcnow()``."""
 
     read_at = dt_util.utcnow()
-    for group_key in group_keys:
-        state = state.with_read_health(
-            group_key,
-            ReadHealth(
-                last_attempt=read_at,
-                last_successful_read=read_at,
-                last_success_monotonic=monotonic,
-            ),
-        )
-    return state
+    health = ReadHealth(
+        last_attempt=read_at,
+        last_successful_read=read_at,
+        last_success_monotonic=monotonic,
+    )
+    return state.with_read_health_updates(dict.fromkeys(group_keys, health))
 
 
 class FakeCoordinatorClient:
@@ -495,6 +493,18 @@ def record_transport_success(coordinator: MeltemDataUpdateCoordinator) -> None:
     coordinator._on_transport_success()
 
 
+def _set_optimistic_overlay[T](
+    overlay: OptimisticOverlay[T, Any],
+    room_key: str,
+    value: T,
+    *,
+    expired: bool = False,
+) -> None:
+    overlay.set(room_key, value)
+    if expired:
+        overlay._entries[room_key] = replace(overlay._entries[room_key], expires_at=0.0)
+
+
 def set_optimistic_levels(
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,
@@ -504,9 +514,7 @@ def set_optimistic_levels(
 ) -> None:
     """Seed (or expire) a pending airflow level overlay for ``room_key``."""
 
-    coordinator._writes.levels_overlay.set(room_key, levels)
-    if expired:
-        coordinator._writes.levels_overlay._entries[room_key].expires_at = 0.0
+    _set_optimistic_overlay(coordinator._writes.levels_overlay, room_key, levels, expired=expired)
 
 
 def clear_optimistic_levels(coordinator: MeltemDataUpdateCoordinator, room_key: str) -> None:
@@ -530,9 +538,7 @@ def set_optimistic_preset(
 ) -> None:
     """Seed (or expire) a pending preset overlay for ``room_key``."""
 
-    coordinator._writes.presets_overlay.set(room_key, preset)
-    if expired:
-        coordinator._writes.presets_overlay._entries[room_key].expires_at = 0.0
+    _set_optimistic_overlay(coordinator._writes.presets_overlay, room_key, preset, expired=expired)
 
 
 def set_optimistic_intensive(
@@ -544,9 +550,9 @@ def set_optimistic_intensive(
 ) -> None:
     """Seed (or expire) a pending intensive-mode overlay for ``room_key``."""
 
-    coordinator._writes.intensive_overlay.set(room_key, active)
-    if expired:
-        coordinator._writes.intensive_overlay._entries[room_key].expires_at = 0.0
+    _set_optimistic_overlay(
+        coordinator._writes.intensive_overlay, room_key, active, expired=expired
+    )
 
 
 async def refresh_room_after_write(

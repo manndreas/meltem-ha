@@ -56,6 +56,7 @@ from .gateway_connection import (
     SerialGatewayConnection,
     gateway_connection_from_data,
 )
+from .identifiers import room_identifier
 from .modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
@@ -143,18 +144,13 @@ def connection_schema(
 ) -> vol.Schema:
     """Build the form for either a local serial device or a network bridge."""
 
-    if isinstance(connection, RtuTcpGatewayConnection):
-        connection_type = CONNECTION_RTU_OVER_TCP
-        serial_port = DEFAULT_PORT
-        host = connection.host
-    elif isinstance(connection, ModbusTcpGatewayConnection):
-        connection_type = CONNECTION_MODBUS_TCP
-        serial_port = DEFAULT_PORT
-        host = connection.host
-    else:
-        connection_type = CONNECTION_SERIAL
+    connection_type = connection.connection_type
+    if isinstance(connection, SerialGatewayConnection):
         serial_port = connection.port
         host = ""
+    else:
+        serial_port = DEFAULT_PORT
+        host = connection.host
     values = values or {}
     port_default = values.get(CONF_PORT, serial_port)
     port_options: list[str] = []
@@ -448,7 +444,7 @@ def device_names_by_slave(
     names: dict[int, str] = {}
     for room in rooms:
         device = registry.async_get_device_by_identifier(
-            (DOMAIN, str(room["key"])), config_entry_id
+            room_identifier(str(room["key"])), config_entry_id
         )
         if device is not None and device.name_by_user:
             names[int(room["slave"])] = device.name_by_user

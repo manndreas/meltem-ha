@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -96,9 +95,12 @@ def _restored_energy_kwh(restored: SensorExtraStoredData | None) -> float:
     if unit is None or unit == UnitOfEnergy.KILO_WATT_HOUR:
         return numeric
     if unit in EnergyConverter.VALID_UNITS:
-        converted = float(EnergyConverter.convert(numeric, unit, UnitOfEnergy.KILO_WATT_HOUR))
-        if math.isfinite(converted) and converted >= 0.0:
-            return converted
+        return (
+            coerce_non_negative_float(
+                EnergyConverter.convert(numeric, unit, UnitOfEnergy.KILO_WATT_HOUR)
+            )
+            or 0.0
+        )
     return 0.0
 
 

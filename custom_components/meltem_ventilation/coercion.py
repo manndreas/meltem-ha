@@ -1,4 +1,4 @@
-"""Pure-Python numeric type guards and coercion helpers (no Home Assistant imports)."""
+"""Pure-Python type guards and coercion helpers (no Home Assistant imports)."""
 
 from __future__ import annotations
 
@@ -14,9 +14,14 @@ def is_strict_int(value: object) -> TypeIs[int]:
 
 
 def is_finite_number(value: object) -> TypeIs[int | float]:
-    """Return True for finite ``int`` or ``float`` values excluding ``bool``."""
+    """Return True for non-bool ``int`` or ``float`` values representable as a finite float."""
 
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def opt_int(value: object, default: int = 0) -> int:
@@ -49,8 +54,14 @@ def coerce_non_negative_float(value: object) -> float | None:
 
     if not isinstance(value, (int, float, Decimal)) or isinstance(value, bool):
         return None
-    numeric = float(value)
-    return numeric if math.isfinite(numeric) and numeric >= 0.0 else None
+    try:
+        numeric = float(value)
+    except OverflowError, ValueError:
+        return None
+    if not math.isfinite(numeric) or numeric < 0.0:
+        return None
+    # Canonicalize -0.0 to +0.0 so non-negative counters never format as "-0.0".
+    return numeric + 0.0
 
 
 def opt_str(value: object) -> str | None:
@@ -65,4 +76,11 @@ def opt_str(value: object) -> str | None:
 def opt_finite_round(value: object, ndigits: int = 1) -> float | None:
     """Return ``round(float(value), ndigits)`` for finite non-bool numbers, else ``None``."""
 
-    return round(float(value), ndigits) if is_finite_number(value) else None
+    if not is_finite_number(value):
+        return None
+    try:
+        rounded = round(float(value), ndigits)
+    except OverflowError:
+        return None
+    # Canonicalize -0.0 (e.g. round(-0.04, 1)) to +0.0 for clean JSON serialization.
+    return rounded + 0.0

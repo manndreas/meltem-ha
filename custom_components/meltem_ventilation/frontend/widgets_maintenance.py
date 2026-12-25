@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from ..coercion import is_finite_number
+from ..coercion import is_finite_number, opt_finite_round, opt_int, opt_int_or_none
 from ..const import (
     CO2_PROFILES,
     CONF_CONNECTION_TYPE,
@@ -40,9 +41,6 @@ from ..write_confirmation import (
 )
 from ._widget_common import (
     entry_secret,
-    opt_finite_round,
-    opt_int,
-    opt_int_or_none,
     optional_room_value,
     resolve_entry_entity_index,
     resolve_loaded_coordinator,
@@ -418,10 +416,10 @@ def _connection_kind(hass: HomeAssistant, entry_id: str) -> ConnectionKind:
     entry = hass.config_entries.async_get_entry(entry_id)
     raw = entry.data.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL) if entry is not None else None
     if raw == CONNECTION_RTU_OVER_TCP:
-        return "rtu_over_tcp"
+        return CONNECTION_RTU_OVER_TCP
     if raw == CONNECTION_MODBUS_TCP:
-        return "modbus_tcp"
-    return "serial"
+        return CONNECTION_MODBUS_TCP
+    return CONNECTION_SERIAL
 
 
 def _build_unit_read_groups_and_writes(
@@ -455,27 +453,33 @@ def _build_unit_read_groups_and_writes(
             }
         )
 
-    for write_key, confirmation in coordinator.write_confirmations.for_room(room_key).items():
-        status = confirmation_status(confirmation)
-        setting_key = write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX).removeprefix(
-            EXTERNAL_INPUT_WRITE_PREFIX
-        )
-        recent_writes.append(
-            {
-                "write_key": write_key,
-                "status": status,
-                "last_error": write_status_detail(
-                    confirmation,
-                    status,
-                    lang=lang,
-                    secret=secret,
-                    unit=_SETTING_UNIT_BY_KEY.get(setting_key, ""),
-                    include_errors=include_errors,
-                ),
-            }
-        )
+    room_writes = coordinator.write_confirmations.for_room(room_key)
+    if room_writes:
+        now = dt_util.utcnow()
+        now_monotonic = time.monotonic()
+        for write_key, confirmation in room_writes.items():
+            status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
+            setting_key = write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX).removeprefix(
+                EXTERNAL_INPUT_WRITE_PREFIX
+            )
+            recent_writes.append(
+                {
+                    "write_key": write_key,
+                    "status": status,
+                    "last_error": write_status_detail(
+                        confirmation,
+                        status,
+                        lang=lang,
+                        secret=secret,
+                        unit=_SETTING_UNIT_BY_KEY.get(setting_key, ""),
+                        include_errors=include_errors,
+                    ),
+                }
+            )
 
-    recent_writes.sort(key=lambda item: (_WRITE_SEVERITY_ORDER[item["status"]], item["write_key"]))
+        recent_writes.sort(
+            key=lambda item: (_WRITE_SEVERITY_ORDER[item["status"]], item["write_key"])
+        )
     return read_groups, recent_writes
 
 
@@ -550,8 +554,8 @@ def _build_system_health_gateway(
     rf_messages_current: int | None = None
     rf_stats = coordinator.optional_gateway_value("rf_statistics")
     if isinstance(rf_stats, GatewayRfStatistics):
-        if "gateway_rf_load_current_hour" in gw_entities and rf_stats.load_current_hour is not None:
-            rf_load_current = round(float(rf_stats.load_current_hour), 2)
+        if "gateway_rf_load_current_hour" in gw_entities:
+            rf_load_current = opt_finite_round(rf_stats.load_current_hour, 2)
         if "gateway_rf_messages_current_hour" in gw_entities:
             rf_messages_current = rf_stats.messages_current_hour
 

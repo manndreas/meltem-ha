@@ -7,12 +7,14 @@ register addresses, and which entities exist on which platform.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final, Literal
 
-DOMAIN = "meltem_ventilation"
-INTEGRATION_NAME = "Meltem Modbus"
-GATEWAY_NAME = "Meltem Gateway M-WRG-GW"
+DOMAIN: Final = "meltem_ventilation"
+INTEGRATION_NAME: Final = "Meltem Modbus"
+GATEWAY_NAME: Final = "Meltem Gateway M-WRG-GW"
 
 type EntityDomain = Literal[
     "sensor",
@@ -24,7 +26,7 @@ type EntityDomain = Literal[
     "switch",
 ]
 
-PLATFORM_DOMAINS: tuple[EntityDomain, ...] = (
+PLATFORM_DOMAINS: Final[tuple[EntityDomain, ...]] = (
     "sensor",
     "binary_sensor",
     "button",
@@ -34,122 +36,88 @@ PLATFORM_DOMAINS: tuple[EntityDomain, ...] = (
     "switch",
 )
 
-CONF_MAX_REQUESTS_PER_SECOND = "max_requests_per_second"
-CONF_SHOW_SIDEBAR_DASHBOARD = "show_sidebar_dashboard"
-CONF_PORT = "port"
-CONF_CONNECTION_TYPE = "connection_type"
-CONF_HOST = "host"
-CONF_NETWORK_PORT = "network_port"
-CONF_MODBUS_TCP_PORT = "modbus_tcp_port"
-CONNECTION_SERIAL = "serial"
-CONNECTION_RTU_OVER_TCP = "rtu_over_tcp"
-CONNECTION_MODBUS_TCP = "modbus_tcp"
+CONF_MAX_REQUESTS_PER_SECOND: Final = "max_requests_per_second"
+CONF_SHOW_SIDEBAR_DASHBOARD: Final = "show_sidebar_dashboard"
+CONF_PORT: Final = "port"
+CONF_CONNECTION_TYPE: Final = "connection_type"
+CONF_HOST: Final = "host"
+CONF_NETWORK_PORT: Final = "network_port"
+CONF_MODBUS_TCP_PORT: Final = "modbus_tcp_port"
+CONNECTION_SERIAL: Final = "serial"
+CONNECTION_RTU_OVER_TCP: Final = "rtu_over_tcp"
+CONNECTION_MODBUS_TCP: Final = "modbus_tcp"
 # Only in config entries before version 2, which stored the units in their data.
-CONF_ROOMS = "rooms"
+CONF_ROOMS: Final = "rooms"
 
 # Every unit is a config subentry of this type.
-SUBENTRY_TYPE_UNIT = "unit"
+SUBENTRY_TYPE_UNIT: Final = "unit"
 # Keys of a unit subentry's data; its title is the unit's initial name.
-CONF_UNIT_KEY = "key"
-CONF_SLAVE = "slave"
-CONF_PROFILE = "profile"
-CONF_NAME_IS_DEVICE_NAME = "name_is_device_name"
+CONF_UNIT_KEY: Final = "key"
+CONF_SLAVE: Final = "slave"
+CONF_PROFILE: Final = "profile"
+CONF_NAME_IS_DEVICE_NAME: Final = "name_is_device_name"
 
-DEFAULT_PORT = "/dev/ttyACM0"
-DEFAULT_NETWORK_PORT = 5020
-DEFAULT_MODBUS_TCP_PORT = 502
-DEFAULT_GATEWAY_DEVICE_ID = 1
-DEFAULT_SCAN_SLAVE_START = 2
-DEFAULT_SCAN_SLAVE_END = 16
-DEFAULT_MAX_REQUESTS_PER_SECOND = 4.0
-DEFAULT_SHOW_SIDEBAR_DASHBOARD = True
-MIN_MAX_REQUESTS_PER_SECOND = 0.5
-MAX_MAX_REQUESTS_PER_SECOND = 10.0
+DEFAULT_PORT: Final = "/dev/ttyACM0"
+DEFAULT_NETWORK_PORT: Final = 5020
+DEFAULT_MODBUS_TCP_PORT: Final = 502
+DEFAULT_GATEWAY_DEVICE_ID: Final = 1
+DEFAULT_SCAN_SLAVE_START: Final = 2
+DEFAULT_SCAN_SLAVE_END: Final = 16
+DEFAULT_MAX_REQUESTS_PER_SECOND: Final = 4.0
+DEFAULT_SHOW_SIDEBAR_DASHBOARD: Final = True
+MIN_MAX_REQUESTS_PER_SECOND: Final = 0.5
+MAX_MAX_REQUESTS_PER_SECOND: Final = 10.0
 
 # ---------------------------------------------------------------------------
 #  Serial link, polling, and write timing
 # ---------------------------------------------------------------------------
 
-FIXED_BAUDRATE = 19200
+FIXED_BAUDRATE: Final = 19200
 FIXED_BYTESIZE: Final = 8
 FIXED_PARITY: Final = "E"
 FIXED_STOPBITS: Final = 1
-FIXED_TIMEOUT = 0.8
-NETWORK_TIMEOUT = 5.0
-REQUEST_GAP_SECONDS = 0.1
+FIXED_TIMEOUT: Final = 0.8
+NETWORK_TIMEOUT: Final = 5.0
+REQUEST_GAP_SECONDS: Final = 0.1
 # A silent unit behind the gateway also times out, so only a run of timeouts
 # while no unit answered for a while points at a wedged serial link.
-TRANSPORT_DISCONNECT_AFTER_TIMEOUTS = 3
-TRANSPORT_LINK_QUIET_SECONDS = 10.0
+TRANSPORT_DISCONNECT_AFTER_TIMEOUTS: Final = 3
+TRANSPORT_LINK_QUIET_SECONDS: Final = 10.0
 # Give a disconnected USB serial endpoint time to re-enumerate before retrying.
-TRANSPORT_RETRY_DELAY_SECONDS = 5.0
-TRANSPORT_READ_RECOVERY_SECONDS = 5.0
-GATEWAY_SILENT_AFTER_SECONDS = 30.0
-GATEWAY_DIAGNOSTIC_REFRESH_SECONDS = 60.0
-GATEWAY_DIAGNOSTIC_STALE_SECONDS = 180.0
-EXTERNAL_INPUT_REFRESH_SECONDS = 3600.0
-EXTERNAL_INPUT_STALE_SECONDS = 3 * EXTERNAL_INPUT_REFRESH_SECONDS
+TRANSPORT_RETRY_DELAY_SECONDS: Final = 5.0
+TRANSPORT_READ_RECOVERY_SECONDS: Final = 5.0
+GATEWAY_SILENT_AFTER_SECONDS: Final = 30.0
+GATEWAY_DIAGNOSTIC_REFRESH_SECONDS: Final = 60.0
+GATEWAY_DIAGNOSTIC_STALE_SECONDS: Final = 180.0
+EXTERNAL_INPUT_REFRESH_SECONDS: Final = 3600.0
+EXTERNAL_INPUT_STALE_SECONDS: Final = 3 * EXTERNAL_INPUT_REFRESH_SECONDS
 # First retry of a failed optional read; it doubles up to the read's refresh interval.
-OPTIONAL_READ_RETRY_SECONDS = 60.0
+OPTIONAL_READ_RETRY_SECONDS: Final = 60.0
 
-GATEWAY_ENTITY_DOMAIN_BY_KEY: dict[str, EntityDomain] = {
-    "modbus_device_path": "sensor",
-    "gateway_connectivity": "binary_sensor",
-    "gateway_last_answer": "sensor",
-    "gateway_connected_devices": "sensor",
-    "gateway_rf_messages_current_hour": "sensor",
-    "gateway_rf_messages_previous_hour": "sensor",
-    "gateway_rf_load_current_hour": "sensor",
-    "gateway_rf_load_previous_hour": "sensor",
-    "gateway_response_time": "sensor",
-    "gateway_success_rate": "sensor",
-    "gateway_supply_air_flow": "sensor",
-    "gateway_extract_air_flow": "sensor",
-    "gateway_airflow_delta": "sensor",
-    "gateway_heat_recovery_power": "sensor",
-    "gateway_heat_recovery_energy": "sensor",
-    "gateway_heat_loss_power": "sensor",
-    "gateway_heat_loss_energy": "sensor",
-    "gateway_uptime": "sensor",
-    "gateway_utc_clock": "sensor",
-    "gateway_modbus_attempts_total": "sensor",
-    "gateway_modbus_failures_total": "sensor",
-    "gateway_link_recycles_total": "sensor",
-    "gateway_failed_read_groups_total": "sensor",
-    "gateway_write_issues_total": "sensor",
-    "gateway_reset_diagnostics": "button",
-}
-
-# Gateway aggregate entities that only exist when at least one unit supports them.
-GATEWAY_REQUIRED_ROOM_ENTITY: dict[str, str] = {
-    "gateway_heat_recovery_power": "heat_recovery_power",
-    "gateway_heat_recovery_energy": "heat_recovery_energy",
-    "gateway_heat_loss_power": "heat_loss_power",
-    "gateway_heat_loss_energy": "heat_loss_energy",
-}
-
-FLOW_REFRESH_SECONDS = 10
-STATUS_REFRESH_SECONDS = 60
-TEMPERATURE_REFRESH_SECONDS = 60
-OPERATING_HOURS_REFRESH_SECONDS = 3600
-CONTROL_SETTINGS_REFRESH_SECONDS = 3600
-FILTER_REFRESH_SECONDS = 3600
-AIRFLOW_STALE_AFTER_SECONDS = 30
-READ_FAILURE_THRESHOLD = 3
+FLOW_REFRESH_SECONDS: Final = 10
+STATUS_REFRESH_SECONDS: Final = 60
+TEMPERATURE_REFRESH_SECONDS: Final = 60
+OPERATING_HOURS_REFRESH_SECONDS: Final = 3600
+CONTROL_SETTINGS_REFRESH_SECONDS: Final = 3600
+FILTER_REFRESH_SECONDS: Final = 3600
+AIRFLOW_STALE_AFTER_SECONDS: Final = 30
+READ_FAILURE_THRESHOLD: Final = 3
 
 # The status map already shows a committed mode write at the first read (HW-2),
 # so this is a margin; the regular polls confirm a write the readback misses.
-WRITE_SETTLE_SECONDS = 0.5
+WRITE_SETTLE_SECONDS: Final = 0.5
 # Not measured: no -F or -FC unit was available for HW-2.
-CONTROL_SETTING_SETTLE_SECONDS = 1.5
-WRITE_CONFIRMATION_TIMEOUT_SECONDS = 30.0
+CONTROL_SETTING_SETTLE_SECONDS: Final = 1.5
+WRITE_CONFIRMATION_TIMEOUT_SECONDS: Final = 30.0
 # Older write outcomes stay visible as attributes but no longer flag data health.
-WRITE_HEALTH_RETENTION_SECONDS = 600.0
-TARGET_OPTIMISTIC_SECONDS = 15.0
+WRITE_HEALTH_RETENTION_SECONDS: Final = 600.0
+TARGET_OPTIMISTIC_SECONDS: Final = 15.0
 
 # ---------------------------------------------------------------------------
 #  Unit profiles
 # ---------------------------------------------------------------------------
+
+type ProfileCapability = Literal["humidity", "co2", "voc"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,12 +128,14 @@ class ProductMetadata:
     model_id: str
 
 
-PRODUCT_ID_M_WRG = 116819
-PRODUCT_ID_M_WRG_II = 116852
-PRODUCT_METADATA: dict[int, ProductMetadata] = {
-    PRODUCT_ID_M_WRG: ProductMetadata("M-WRG", "VMD-22RES22"),
-    PRODUCT_ID_M_WRG_II: ProductMetadata("M-WRG-II", "VMD-22RPS44"),
-}
+PRODUCT_ID_M_WRG: Final = 116819
+PRODUCT_ID_M_WRG_II: Final = 116852
+PRODUCT_METADATA: Final[Mapping[int, ProductMetadata]] = MappingProxyType(
+    {
+        PRODUCT_ID_M_WRG: ProductMetadata("M-WRG", "VMD-22RES22"),
+        PRODUCT_ID_M_WRG_II: ProductMetadata("M-WRG-II", "VMD-22RPS44"),
+    }
+)
 
 
 def product_metadata(product_id: int | None) -> ProductMetadata | None:
@@ -180,39 +150,41 @@ class ProfileMetadata:
 
     label: str
     max_airflow: int
-    capabilities: frozenset[str]
+    capabilities: frozenset[ProfileCapability]
 
 
-PROFILE_METADATA: dict[str, ProfileMetadata] = {
-    "s_plain": ProfileMetadata("M-WRG-S", 97, frozenset()),
-    "s_f": ProfileMetadata("M-WRG-S (-F)", 97, frozenset({"humidity"})),
-    "s_fc": ProfileMetadata("M-WRG-S (-FC)", 97, frozenset({"humidity", "co2"})),
-    "ii_plain": ProfileMetadata("M-WRG-II", 100, frozenset()),
-    "ii_f": ProfileMetadata("M-WRG-II (-F)", 100, frozenset({"humidity"})),
-    "ii_fc": ProfileMetadata("M-WRG-II (-FC)", 100, frozenset({"humidity", "co2"})),
-    "ii_fc_voc": ProfileMetadata(
-        "M-WRG-II (O/VOC-AUL)", 100, frozenset({"humidity", "co2", "voc"})
-    ),
-}
+PROFILE_METADATA: Final[Mapping[str, ProfileMetadata]] = MappingProxyType(
+    {
+        "s_plain": ProfileMetadata("M-WRG-S", 97, frozenset()),
+        "s_f": ProfileMetadata("M-WRG-S (-F)", 97, frozenset({"humidity"})),
+        "s_fc": ProfileMetadata("M-WRG-S (-FC)", 97, frozenset({"humidity", "co2"})),
+        "ii_plain": ProfileMetadata("M-WRG-II", 100, frozenset()),
+        "ii_f": ProfileMetadata("M-WRG-II (-F)", 100, frozenset({"humidity"})),
+        "ii_fc": ProfileMetadata("M-WRG-II (-FC)", 100, frozenset({"humidity", "co2"})),
+        "ii_fc_voc": ProfileMetadata(
+            "M-WRG-II (O/VOC-AUL)", 100, frozenset({"humidity", "co2", "voc"})
+        ),
+    }
+)
 
 
-def _profiles_with(capability: str) -> frozenset[str]:
+def _profiles_with(capability: ProfileCapability) -> frozenset[str]:
     return frozenset(
         key for key, metadata in PROFILE_METADATA.items() if capability in metadata.capabilities
     )
 
 
-MODEL_PROFILE_LABELS: dict[str, str] = {
-    key: metadata.label for key, metadata in PROFILE_METADATA.items()
-}
-MODEL_PROFILES: tuple[str, ...] = tuple(MODEL_PROFILE_LABELS)
-ALL_PROFILES: frozenset[str] = frozenset(MODEL_PROFILES)
-HUMIDITY_PROFILES: frozenset[str] = _profiles_with("humidity")
-CO2_PROFILES: frozenset[str] = _profiles_with("co2")
-VOC_PROFILES: frozenset[str] = _profiles_with("voc")
+MODEL_PROFILE_LABELS: Final[Mapping[str, str]] = MappingProxyType(
+    {key: metadata.label for key, metadata in PROFILE_METADATA.items()}
+)
+MODEL_PROFILES: Final[tuple[str, ...]] = tuple(MODEL_PROFILE_LABELS)
+ALL_PROFILES: Final[frozenset[str]] = frozenset(MODEL_PROFILES)
+HUMIDITY_PROFILES: Final[frozenset[str]] = _profiles_with("humidity")
+CO2_PROFILES: Final[frozenset[str]] = _profiles_with("co2")
+VOC_PROFILES: Final[frozenset[str]] = _profiles_with("voc")
 # Units that can run a sensor-driven control mode at all.
-SENSOR_CONTROL_PROFILES: frozenset[str] = HUMIDITY_PROFILES | CO2_PROFILES
-PLAIN_PROFILES: frozenset[str] = ALL_PROFILES - SENSOR_CONTROL_PROFILES
+SENSOR_CONTROL_PROFILES: Final[frozenset[str]] = HUMIDITY_PROFILES | CO2_PROFILES
+PLAIN_PROFILES: Final[frozenset[str]] = ALL_PROFILES - SENSOR_CONTROL_PROFILES
 
 
 def profile_label(profile: str) -> str:
@@ -232,80 +204,87 @@ def profile_max_airflow(profile: str) -> int:
 #  Operating and preset modes
 # ---------------------------------------------------------------------------
 
-PRESET_MODE_INTENSIVE = "intensive"
-PRESET_MODE_INACTIVE = "inactive"
+PRESET_MODE_INTENSIVE: Final = "intensive"
+PRESET_MODE_INACTIVE: Final = "inactive"
 # Still decoded from the device, but no longer selectable: the separate supply
 # and extract fans express these states directly.
-PRESET_MODE_EXTRACT_ONLY = "extract_only"
-PRESET_MODE_SUPPLY_ONLY = "supply_only"
-PRESET_MODE_OPTIONS: tuple[str, ...] = (
+PRESET_MODE_EXTRACT_ONLY: Final = "extract_only"
+PRESET_MODE_SUPPLY_ONLY: Final = "supply_only"
+PRESET_MODE_OPTIONS: Final[tuple[str, ...]] = (
     PRESET_MODE_INACTIVE,
     "low",
     "medium",
     "high",
 )
 
-PRESET_MODE_CODE_LOW = 228
-PRESET_MODE_CODE_MEDIUM = 229
-PRESET_MODE_CODE_HIGH = 230
-PRESET_MODE_CODE_INTENSIVE = 227
-PRESET_MODE_TO_RAW_CODE: dict[str, int] = {
-    "low": PRESET_MODE_CODE_LOW,
-    "medium": PRESET_MODE_CODE_MEDIUM,
-    "high": PRESET_MODE_CODE_HIGH,
-    PRESET_MODE_INTENSIVE: PRESET_MODE_CODE_INTENSIVE,
-}
-RAW_CODE_TO_PRESET_MODE: dict[int, str] = {
-    code: preset_mode for preset_mode, code in PRESET_MODE_TO_RAW_CODE.items()
-}
-APP_UNBALANCED_PRESET_BASE = 200
+PRESET_MODE_CODE_LOW: Final = 228
+PRESET_MODE_CODE_MEDIUM: Final = 229
+PRESET_MODE_CODE_HIGH: Final = 230
+PRESET_MODE_CODE_INTENSIVE: Final = 227
+PRESET_MODE_TO_RAW_CODE: Final[Mapping[str, int]] = MappingProxyType(
+    {
+        "low": PRESET_MODE_CODE_LOW,
+        "medium": PRESET_MODE_CODE_MEDIUM,
+        "high": PRESET_MODE_CODE_HIGH,
+        PRESET_MODE_INTENSIVE: PRESET_MODE_CODE_INTENSIVE,
+    }
+)
+RAW_CODE_TO_PRESET_MODE: Final[Mapping[int, str]] = MappingProxyType(
+    {code: preset_mode for preset_mode, code in PRESET_MODE_TO_RAW_CODE.items()}
+)
+APP_UNBALANCED_PRESET_BASE: Final = 200
 
-OPERATION_MODE_INACTIVE = "inactive"
-OPERATION_MODE_OFF = "off"
-OPERATION_MODE_MANUAL = "manual"
-OPERATION_MODE_UNBALANCED = "unbalanced"
-OPERATION_MODE_HUMIDITY_CONTROL = "humidity_control"
-OPERATION_MODE_CO2_CONTROL = "co2_control"
-OPERATION_MODE_AUTOMATIC = "automatic"
+OPERATION_MODE_INACTIVE: Final = "inactive"
+OPERATION_MODE_OFF: Final = "off"
+OPERATION_MODE_MANUAL: Final = "manual"
+OPERATION_MODE_UNBALANCED: Final = "unbalanced"
+OPERATION_MODE_HUMIDITY_CONTROL: Final = "humidity_control"
+OPERATION_MODE_CO2_CONTROL: Final = "co2_control"
+OPERATION_MODE_AUTOMATIC: Final = "automatic"
 # Modes in which the user sets the airflow directly.
-DIRECT_OPERATION_MODES: tuple[str, ...] = (
+DIRECT_OPERATION_MODES: Final[tuple[str, ...]] = (
     OPERATION_MODE_OFF,
     OPERATION_MODE_MANUAL,
     OPERATION_MODE_UNBALANCED,
 )
 
-MODE_OFF = 1
-MODE_SENSOR_CONTROL = 2
-MODE_MANUAL = 3
-MODE_UNBALANCED = 4
-MODE_HUMIDITY_CONTROL_VALUE = 112
-MODE_CO2_CONTROL_VALUE = 144
-MODE_AUTOMATIC_VALUE = 16
+MODE_OFF: Final = 1
+MODE_SENSOR_CONTROL: Final = 2
+MODE_MANUAL: Final = 3
+MODE_UNBALANCED: Final = 4
+MODE_HUMIDITY_CONTROL_VALUE: Final = 112
+MODE_CO2_CONTROL_VALUE: Final = 144
+MODE_AUTOMATIC_VALUE: Final = 16
 
 # Sensor-control selectors written to REGISTER_CURRENT_LEVEL.
-SENSOR_MODE_TO_RAW_VALUE: dict[str, int] = {
-    OPERATION_MODE_HUMIDITY_CONTROL: MODE_HUMIDITY_CONTROL_VALUE,
-    OPERATION_MODE_CO2_CONTROL: MODE_CO2_CONTROL_VALUE,
-    OPERATION_MODE_AUTOMATIC: MODE_AUTOMATIC_VALUE,
-}
-RAW_VALUE_TO_SENSOR_MODE: dict[int, str] = {
-    value: mode for mode, value in SENSOR_MODE_TO_RAW_VALUE.items()
-}
-SENSOR_OPERATION_MODES: tuple[str, ...] = tuple(SENSOR_MODE_TO_RAW_VALUE)
+SENSOR_MODE_TO_RAW_VALUE: Final[Mapping[str, int]] = MappingProxyType(
+    {
+        OPERATION_MODE_HUMIDITY_CONTROL: MODE_HUMIDITY_CONTROL_VALUE,
+        OPERATION_MODE_CO2_CONTROL: MODE_CO2_CONTROL_VALUE,
+        OPERATION_MODE_AUTOMATIC: MODE_AUTOMATIC_VALUE,
+    }
+)
+RAW_VALUE_TO_SENSOR_MODE: Final[Mapping[int, str]] = MappingProxyType(
+    {value: mode for mode, value in SENSOR_MODE_TO_RAW_VALUE.items()}
+)
+SENSOR_OPERATION_MODES: Final[tuple[str, ...]] = tuple(SENSOR_MODE_TO_RAW_VALUE)
 
 # Read-side sensor subcodes in 41101. This table includes the community decode
 # and the additional automatic/CO2 values listed by the Meltem app.
-MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE: dict[int, int] = {
-    48: MODE_AUTOMATIC_VALUE,
-    80: MODE_AUTOMATIC_VALUE,
-    MODE_HUMIDITY_CONTROL_VALUE: MODE_HUMIDITY_CONTROL_VALUE,
-    MODE_CO2_CONTROL_VALUE: MODE_CO2_CONTROL_VALUE,
-    176: MODE_CO2_CONTROL_VALUE,
-    208: MODE_CO2_CONTROL_VALUE,
-}
+MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE: Final[Mapping[int, int]] = MappingProxyType(
+    {
+        48: MODE_AUTOMATIC_VALUE,
+        80: MODE_AUTOMATIC_VALUE,
+        MODE_HUMIDITY_CONTROL_VALUE: MODE_HUMIDITY_CONTROL_VALUE,
+        MODE_CO2_CONTROL_VALUE: MODE_CO2_CONTROL_VALUE,
+        176: MODE_CO2_CONTROL_VALUE,
+        208: MODE_CO2_CONTROL_VALUE,
+    }
+)
 
-DIRECTION_SUPPLY = "supply"
-DIRECTION_EXTRACT = "extract"
+type Direction = Literal["supply", "extract"]
+DIRECTION_SUPPLY: Final = "supply"
+DIRECTION_EXTRACT: Final = "extract"
 
 # Where the airflow shown by a fan entity comes from.
 type LevelSource = Literal["pending", "target", "measured"]
@@ -322,16 +301,16 @@ LEVEL_WRITE_FALLBACK_UNKNOWN_MODE: Final = "unknown_mode_overridden"
 #  Modbus registers
 # ---------------------------------------------------------------------------
 
-REGISTER_PRODUCT_ID = 40002
-REGISTER_APP_SETUP_CODE = 40000
-REGISTER_SOFTWARE_VERSION = 40004
-REGISTER_RF_LAST_SEEN_AGE = 40100
-REGISTER_RF_COMM_STATUS = 40101
-REGISTER_DEVICE_FAULT = 40103
-REGISTER_VALUE_ERROR_STATUS = 40104
-REGISTER_RF_SIGNAL_STRENGTH = 40109
+REGISTER_APP_SETUP_CODE: Final = 40000
+REGISTER_PRODUCT_ID: Final = 40002
+REGISTER_SOFTWARE_VERSION: Final = 40004
+REGISTER_RF_LAST_SEEN_AGE: Final = 40100
+REGISTER_RF_COMM_STATUS: Final = 40101
+REGISTER_DEVICE_FAULT: Final = 40103
+REGISTER_VALUE_ERROR_STATUS: Final = 40104
+REGISTER_RF_SIGNAL_STRENGTH: Final = 40109
 
-BRIDGE_RF_REGISTERS: frozenset[int] = frozenset(
+BRIDGE_RF_REGISTERS: Final[frozenset[int]] = frozenset(
     {
         REGISTER_RF_LAST_SEEN_AGE,
         REGISTER_RF_COMM_STATUS,
@@ -344,94 +323,105 @@ BRIDGE_RF_REGISTERS: frozenset[int] = frozenset(
 # On the tested M-WRG-GW gateway, 41000 and 41004 are effectively swapped
 # compared to the unit manual. We map the logical sensor names to the values
 # actually observed on the gateway.
-REGISTER_EXTRACT_AIR_TEMPERATURE = 41000
-REGISTER_OUTDOOR_AIR_TEMPERATURE = 41002
-REGISTER_EXHAUST_AIR_TEMPERATURE = 41004
-REGISTER_HUMIDITY_EXTRACT_AIR = 41006
-REGISTER_CO2_EXTRACT_AIR = 41007
-REGISTER_SUPPLY_AIR_TEMPERATURE = 41009
-REGISTER_HUMIDITY_SUPPLY_AIR = 41011
-REGISTER_CO2_SUPPLY_AIR = 41012
-REGISTER_VOC_SUPPLY_AIR = 41013
-REGISTER_VOC_EXTRACT_AIR = 41008
-REGISTER_ERROR_STATUS = 41016
-REGISTER_FILTER_CHANGE_DUE = 41017
-REGISTER_FROST_PROTECTION_ACTIVE = 41018
-REGISTER_EXTRACT_AIR_FLOW = 41020
-REGISTER_SUPPLY_AIR_FLOW = 41021
-REGISTER_DAYS_UNTIL_FILTER_CHANGE = 41027
-REGISTER_OPERATING_HOURS = 41030
-REGISTER_FAN_MOTOR_HOURS = 41032
+REGISTER_EXTRACT_AIR_TEMPERATURE: Final = 41000
+REGISTER_OUTDOOR_AIR_TEMPERATURE: Final = 41002
+REGISTER_EXHAUST_AIR_TEMPERATURE: Final = 41004
+REGISTER_HUMIDITY_EXTRACT_AIR: Final = 41006
+REGISTER_CO2_EXTRACT_AIR: Final = 41007
+REGISTER_VOC_EXTRACT_AIR: Final = 41008
+REGISTER_SUPPLY_AIR_TEMPERATURE: Final = 41009
+REGISTER_HUMIDITY_SUPPLY_AIR: Final = 41011
+REGISTER_CO2_SUPPLY_AIR: Final = 41012
+REGISTER_VOC_SUPPLY_AIR: Final = 41013
+REGISTER_ERROR_STATUS: Final = 41016
+REGISTER_FILTER_CHANGE_DUE: Final = 41017
+REGISTER_FROST_PROTECTION_ACTIVE: Final = 41018
+REGISTER_EXTRACT_AIR_FLOW: Final = 41020
+REGISTER_SUPPLY_AIR_FLOW: Final = 41021
+REGISTER_DAYS_UNTIL_FILTER_CHANGE: Final = 41027
+REGISTER_OPERATING_HOURS: Final = 41030
+REGISTER_FAN_MOTOR_HOURS: Final = 41032
 
 # Current-state registers, distinct from the set registers below.
-REGISTER_MODE_STATUS = 41100
-REGISTER_SUPPLY_MODE_STATUS = 41101
-REGISTER_EXTRACT_MODE_STATUS = 41102
+REGISTER_MODE_STATUS: Final = 41100
+REGISTER_SUPPLY_MODE_STATUS: Final = 41101
+REGISTER_EXTRACT_MODE_STATUS: Final = 41102
 
 # Registers written to change the operating mode and target.
-REGISTER_MODE = 41120
-REGISTER_CURRENT_LEVEL = 41121
-REGISTER_EXTRACT_AIR_TARGET_LEVEL = 41122
-REGISTER_PRESET_MODE = 41123
-REGISTER_PRESET_VALUE = 41124
-REGISTER_APPLY = 41132
+REGISTER_MODE: Final = 41120
+REGISTER_CURRENT_LEVEL: Final = 41121
+REGISTER_EXTRACT_AIR_TARGET_LEVEL: Final = 41122
+REGISTER_PRESET_MODE: Final = 41123
+REGISTER_PRESET_VALUE: Final = 41124
+REGISTER_APPLY: Final = 41132
 
-REGISTER_HUMIDITY_STARTING_POINT = 42000
-REGISTER_HUMIDITY_MIN_LEVEL = 42001
-REGISTER_HUMIDITY_MAX_LEVEL = 42002
-REGISTER_CO2_STARTING_POINT = 42003
-REGISTER_CO2_MIN_LEVEL = 42004
-REGISTER_CO2_MAX_LEVEL = 42005
-REGISTER_EXTERNAL_INPUT_LEVEL = 42007
-REGISTER_EXTERNAL_INPUT_ON_DELAY = 42008
-REGISTER_EXTERNAL_INPUT_RUN_ON = 42009
-
-EXTERNAL_INPUT_REGISTERS: dict[str, int] = {
-    "external_input_level": REGISTER_EXTERNAL_INPUT_LEVEL,
-    "external_input_on_delay": REGISTER_EXTERNAL_INPUT_ON_DELAY,
-    "external_input_run_on": REGISTER_EXTERNAL_INPUT_RUN_ON,
-}
-# Minimum, maximum and step from the manufacturer register table.
-EXTERNAL_INPUT_LIMITS: dict[str, tuple[int, int, int]] = {
-    "external_input_level": (10, 100, 10),
-    "external_input_on_delay": (0, 240, 1),
-    "external_input_run_on": (0, 240, 1),
-}
-REGISTER_GATEWAY_NUMBER_OF_NODES = 43901
-REGISTER_GATEWAY_MAC_START = 41012
-REGISTER_GATEWAY_UTC_CLOCK = 41015
-REGISTER_GATEWAY_UPTIME = 41019
-REGISTER_GATEWAY_NODE_ADDRESS_1 = 43902
-REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR = 42100
-REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR = 42101
-REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR = 42102
-REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR = 42104
+REGISTER_HUMIDITY_STARTING_POINT: Final = 42000
+REGISTER_HUMIDITY_MIN_LEVEL: Final = 42001
+REGISTER_HUMIDITY_MAX_LEVEL: Final = 42002
+REGISTER_CO2_STARTING_POINT: Final = 42003
+REGISTER_CO2_MIN_LEVEL: Final = 42004
+REGISTER_CO2_MAX_LEVEL: Final = 42005
 
 # Contiguous 42000..42005 block, so the order also defines the block layout.
-CONTROL_SETTING_REGISTERS: dict[str, int] = {
-    "humidity_starting_point": REGISTER_HUMIDITY_STARTING_POINT,
-    "humidity_min_level": REGISTER_HUMIDITY_MIN_LEVEL,
-    "humidity_max_level": REGISTER_HUMIDITY_MAX_LEVEL,
-    "co2_starting_point": REGISTER_CO2_STARTING_POINT,
-    "co2_min_level": REGISTER_CO2_MIN_LEVEL,
-    "co2_max_level": REGISTER_CO2_MAX_LEVEL,
-}
+CONTROL_SETTING_REGISTERS: Final[Mapping[str, int]] = MappingProxyType(
+    {
+        "humidity_starting_point": REGISTER_HUMIDITY_STARTING_POINT,
+        "humidity_min_level": REGISTER_HUMIDITY_MIN_LEVEL,
+        "humidity_max_level": REGISTER_HUMIDITY_MAX_LEVEL,
+        "co2_starting_point": REGISTER_CO2_STARTING_POINT,
+        "co2_min_level": REGISTER_CO2_MIN_LEVEL,
+        "co2_max_level": REGISTER_CO2_MAX_LEVEL,
+    }
+)
 
 # Minimum, maximum and step from the manufacturer register table.
-CONTROL_SETTING_LIMITS: dict[str, tuple[int, int, int]] = {
-    "humidity_starting_point": (40, 80, 1),
-    "humidity_min_level": (0, 100, 10),
-    "humidity_max_level": (10, 100, 10),
-    "co2_starting_point": (500, 1200, 1),
-    "co2_min_level": (0, 100, 10),
-    "co2_max_level": (10, 100, 10),
-}
+CONTROL_SETTING_LIMITS: Final[Mapping[str, tuple[int, int, int]]] = MappingProxyType(
+    {
+        "humidity_starting_point": (40, 80, 1),
+        "humidity_min_level": (0, 100, 10),
+        "humidity_max_level": (10, 100, 10),
+        "co2_starting_point": (500, 1200, 1),
+        "co2_min_level": (0, 100, 10),
+        "co2_max_level": (10, 100, 10),
+    }
+)
 
 # Minimum and maximum airflow level of each sensor control; min must not exceed max.
-CONTROL_LEVEL_RANGES: tuple[tuple[str, str], ...] = (
+CONTROL_LEVEL_RANGES: Final[tuple[tuple[str, str], ...]] = (
     ("humidity_min_level", "humidity_max_level"),
     ("co2_min_level", "co2_max_level"),
 )
+
+REGISTER_EXTERNAL_INPUT_LEVEL: Final = 42007
+REGISTER_EXTERNAL_INPUT_ON_DELAY: Final = 42008
+REGISTER_EXTERNAL_INPUT_RUN_ON: Final = 42009
+
+EXTERNAL_INPUT_REGISTERS: Final[Mapping[str, int]] = MappingProxyType(
+    {
+        "external_input_level": REGISTER_EXTERNAL_INPUT_LEVEL,
+        "external_input_on_delay": REGISTER_EXTERNAL_INPUT_ON_DELAY,
+        "external_input_run_on": REGISTER_EXTERNAL_INPUT_RUN_ON,
+    }
+)
+# Minimum, maximum and step from the manufacturer register table.
+EXTERNAL_INPUT_LIMITS: Final[Mapping[str, tuple[int, int, int]]] = MappingProxyType(
+    {
+        "external_input_level": (10, 100, 10),
+        "external_input_on_delay": (0, 240, 1),
+        "external_input_run_on": (0, 240, 1),
+    }
+)
+
+# Gateway bridge registers served on unit ID 1.
+REGISTER_GATEWAY_MAC_START: Final = 41012
+REGISTER_GATEWAY_UTC_CLOCK: Final = 41015
+REGISTER_GATEWAY_UPTIME: Final = 41019
+REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR: Final = 42100
+REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR: Final = 42101
+REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR: Final = 42102
+REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR: Final = 42104
+REGISTER_GATEWAY_NUMBER_OF_NODES: Final = 43901
+REGISTER_GATEWAY_NODE_ADDRESS_1: Final = 43902
 
 # ---------------------------------------------------------------------------
 #  Entity groups and platforms
@@ -439,139 +429,192 @@ CONTROL_LEVEL_RANGES: tuple[tuple[str, str], ...] = (
 
 # Entities whose values one read-health group delivers; shared by the client
 # (health bookkeeping) and the coordinator (scheduling and availability).
-READ_GROUP_ENTITY_KEYS: dict[str, frozenset[str]] = {
-    "flow": frozenset({"extract_air_flow", "supply_air_flow", "airflow_balance"}),
-    "flow_control": frozenset({"operation_mode", "preset_mode", "supply_level", "extract_level"}),
-    "intensive": frozenset({"intensive"}),
-    "status": frozenset({"error_status", "frost_protection_active", "rf_comm_status"}),
-    "temperature": frozenset(
-        {
-            "exhaust_temperature",
-            "outdoor_air_temperature",
-            "extract_air_temperature",
-            "supply_air_temperature",
-            "heat_recovery_efficiency",
-            "heat_recovery_power",
-            "heat_recovery_energy",
-            "heat_loss_power",
-            "heat_loss_energy",
-        }
-    ),
-    "air_quality": frozenset(
-        {
-            "humidity_extract_air",
-            "humidity_supply_air",
-            "absolute_humidity_extract_air",
-            "absolute_humidity_supply_air",
-            "dehumidification_possible",
-            "co2_extract_air",
-            "co2_supply_air",
-            "voc_extract_air",
-            "voc_supply_air",
-        }
-    ),
-    "filter": frozenset({"filter_change_due", "days_until_filter_change"}),
-    "hours": frozenset({"operating_hours"}),
-    "fan_hours": frozenset({"fan_motor_hours"}),
-    "rf_last_seen": frozenset({"rf_last_seen_age_seconds"}),
-    "rf_signal": frozenset({"rf_signal_strength"}),
-    "device_fault": frozenset({"device_fault"}),
-    "value_error": frozenset({"value_error_status"}),
-    "control_settings": frozenset(CONTROL_SETTING_REGISTERS),
-}
+READ_GROUP_ENTITY_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        "flow": frozenset({"extract_air_flow", "supply_air_flow", "airflow_balance"}),
+        "flow_control": frozenset(
+            {"operation_mode", "preset_mode", "supply_level", "extract_level"}
+        ),
+        "intensive": frozenset({"intensive"}),
+        "status": frozenset({"error_status", "frost_protection_active", "rf_comm_status"}),
+        "temperature": frozenset(
+            {
+                "exhaust_temperature",
+                "outdoor_air_temperature",
+                "extract_air_temperature",
+                "supply_air_temperature",
+                "heat_recovery_efficiency",
+                "heat_recovery_power",
+                "heat_recovery_energy",
+                "heat_loss_power",
+                "heat_loss_energy",
+            }
+        ),
+        "air_quality": frozenset(
+            {
+                "humidity_extract_air",
+                "humidity_supply_air",
+                "absolute_humidity_extract_air",
+                "absolute_humidity_supply_air",
+                "dehumidification_possible",
+                "co2_extract_air",
+                "co2_supply_air",
+                "voc_extract_air",
+                "voc_supply_air",
+            }
+        ),
+        "filter": frozenset({"filter_change_due", "days_until_filter_change"}),
+        "hours": frozenset({"operating_hours"}),
+        "fan_hours": frozenset({"fan_motor_hours"}),
+        "rf_last_seen": frozenset({"rf_last_seen_age_seconds"}),
+        "rf_signal": frozenset({"rf_signal_strength"}),
+        "device_fault": frozenset({"device_fault"}),
+        "value_error": frozenset({"value_error_status"}),
+        "control_settings": frozenset(CONTROL_SETTING_REGISTERS),
+    }
+)
 
-OPTIONAL_DIAGNOSTIC_READ_GROUPS: frozenset[str] = frozenset(
+OPTIONAL_DIAGNOSTIC_READ_GROUPS: Final[frozenset[str]] = frozenset(
     {"rf_last_seen", "rf_signal", "device_fault", "value_error", "fan_hours"}
 )
 
 # Diagnostic of the airflow reads and write outcomes, present while a unit has airflow.
-DATA_HEALTH_ENTITY_KEY = "data_health"
+DATA_HEALTH_ENTITY_KEY: Final = "data_health"
 
-ENTITY_DOMAIN_BY_KEY: dict[str, EntityDomain] = {
-    **dict.fromkeys(
-        (
-            "exhaust_temperature",
-            "outdoor_air_temperature",
-            "extract_air_temperature",
-            "supply_air_temperature",
-            "humidity_extract_air",
-            "humidity_supply_air",
-            "absolute_humidity_extract_air",
-            "absolute_humidity_supply_air",
-            "heat_recovery_efficiency",
-            "heat_recovery_power",
-            "heat_recovery_energy",
-            "heat_loss_power",
-            "heat_loss_energy",
-            "co2_extract_air",
-            "co2_supply_air",
-            "voc_extract_air",
-            "voc_supply_air",
-            "extract_air_flow",
-            "supply_air_flow",
-            "days_until_filter_change",
-            "operating_hours",
-            "fan_motor_hours",
-            "rf_last_seen_age_seconds",
-            "rf_signal_strength",
-            "app_setup_code",
-            "modbus_slave_id",
-            "airflow_balance",
-            "last_successful_update",
+GATEWAY_ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
+    {
+        **dict.fromkeys(
+            (
+                "modbus_device_path",
+                "gateway_last_answer",
+                "gateway_connected_devices",
+                "gateway_rf_messages_current_hour",
+                "gateway_rf_messages_previous_hour",
+                "gateway_rf_load_current_hour",
+                "gateway_rf_load_previous_hour",
+                "gateway_response_time",
+                "gateway_success_rate",
+                "gateway_supply_air_flow",
+                "gateway_extract_air_flow",
+                "gateway_airflow_delta",
+                "gateway_heat_recovery_power",
+                "gateway_heat_recovery_energy",
+                "gateway_heat_loss_power",
+                "gateway_heat_loss_energy",
+                "gateway_uptime",
+                "gateway_utc_clock",
+                "gateway_modbus_attempts_total",
+                "gateway_modbus_failures_total",
+                "gateway_link_recycles_total",
+                "gateway_failed_read_groups_total",
+                "gateway_write_issues_total",
+            ),
+            "sensor",
         ),
-        "sensor",
-    ),
-    **dict.fromkeys(
-        (
-            "error_status",
-            "frost_protection_active",
-            "filter_change_due",
-            "dehumidification_possible",
-            "rf_comm_status",
-            "device_fault",
-            "value_error_status",
-            DATA_HEALTH_ENTITY_KEY,
-            "connectivity",
+        "gateway_connectivity": "binary_sensor",
+        "gateway_reset_diagnostics": "button",
+    }
+)
+
+# Gateway aggregate entities that only exist when at least one unit supports them.
+GATEWAY_REQUIRED_ROOM_ENTITY: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "gateway_heat_recovery_power": "heat_recovery_power",
+        "gateway_heat_recovery_energy": "heat_recovery_energy",
+        "gateway_heat_loss_power": "heat_loss_power",
+        "gateway_heat_loss_energy": "heat_loss_energy",
+    }
+)
+
+ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
+    {
+        **dict.fromkeys(
+            (
+                "exhaust_temperature",
+                "outdoor_air_temperature",
+                "extract_air_temperature",
+                "supply_air_temperature",
+                "humidity_extract_air",
+                "humidity_supply_air",
+                "absolute_humidity_extract_air",
+                "absolute_humidity_supply_air",
+                "heat_recovery_efficiency",
+                "heat_recovery_power",
+                "heat_recovery_energy",
+                "heat_loss_power",
+                "heat_loss_energy",
+                "co2_extract_air",
+                "co2_supply_air",
+                "voc_extract_air",
+                "voc_supply_air",
+                "extract_air_flow",
+                "supply_air_flow",
+                "days_until_filter_change",
+                "operating_hours",
+                "fan_motor_hours",
+                "rf_last_seen_age_seconds",
+                "rf_signal_strength",
+                "app_setup_code",
+                "modbus_slave_id",
+                "airflow_balance",
+                "last_successful_update",
+            ),
+            "sensor",
         ),
-        "binary_sensor",
-    ),
-    **dict.fromkeys(("supply_level", "extract_level"), "fan"),
-    **dict.fromkeys((*CONTROL_SETTING_REGISTERS, *EXTERNAL_INPUT_REGISTERS), "number"),
-    **dict.fromkeys(("operation_mode", "preset_mode"), "select"),
-    **dict.fromkeys(("intensive", "link_airflow"), "switch"),
-}
+        **dict.fromkeys(
+            (
+                "error_status",
+                "frost_protection_active",
+                "filter_change_due",
+                "dehumidification_possible",
+                "rf_comm_status",
+                "device_fault",
+                "value_error_status",
+                DATA_HEALTH_ENTITY_KEY,
+                "connectivity",
+            ),
+            "binary_sensor",
+        ),
+        **dict.fromkeys(("supply_level", "extract_level"), "fan"),
+        **dict.fromkeys((*CONTROL_SETTING_REGISTERS, *EXTERNAL_INPUT_REGISTERS), "number"),
+        **dict.fromkeys(("operation_mode", "preset_mode"), "select"),
+        **dict.fromkeys(("intensive", "link_airflow"), "switch"),
+    }
+)
 
 # Entities that only units with the matching hardware carry; every other entity
-# key exists on every profile. ``entity.room_has_entity`` and
+# key exists on every profile. ``models.room_has_entity`` and
 # ``modbus_helpers.supported_entity_keys_for_profile`` both derive from this.
-ENTITY_PROFILES: dict[str, frozenset[str]] = {
-    "operation_mode": SENSOR_CONTROL_PROFILES,
-    # Only the -F and -FC variants carry these sensors, see docs/dev/reference/models.md.
-    "outdoor_air_temperature": HUMIDITY_PROFILES,
-    "extract_air_temperature": HUMIDITY_PROFILES,
-    "supply_air_temperature": HUMIDITY_PROFILES,
-    "humidity_extract_air": HUMIDITY_PROFILES,
-    "humidity_supply_air": HUMIDITY_PROFILES,
-    "absolute_humidity_extract_air": HUMIDITY_PROFILES,
-    "absolute_humidity_supply_air": HUMIDITY_PROFILES,
-    "dehumidification_possible": HUMIDITY_PROFILES,
-    "heat_recovery_efficiency": HUMIDITY_PROFILES,
-    "heat_recovery_power": HUMIDITY_PROFILES,
-    "heat_recovery_energy": HUMIDITY_PROFILES,
-    "heat_loss_power": HUMIDITY_PROFILES,
-    "heat_loss_energy": HUMIDITY_PROFILES,
-    "co2_extract_air": CO2_PROFILES,
-    # From the app's register map only; read in the VOC profile's existing block.
-    "co2_supply_air": VOC_PROFILES,
-    "voc_extract_air": VOC_PROFILES,
-    "voc_supply_air": VOC_PROFILES,
-    **{
-        key: HUMIDITY_PROFILES if key.startswith("humidity_") else CO2_PROFILES
-        for key in CONTROL_SETTING_REGISTERS
-    },
-}
+ENTITY_PROFILES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        "operation_mode": SENSOR_CONTROL_PROFILES,
+        # Only the -F and -FC variants carry these sensors, see docs/dev/reference/models.md.
+        "outdoor_air_temperature": HUMIDITY_PROFILES,
+        "extract_air_temperature": HUMIDITY_PROFILES,
+        "supply_air_temperature": HUMIDITY_PROFILES,
+        "humidity_extract_air": HUMIDITY_PROFILES,
+        "humidity_supply_air": HUMIDITY_PROFILES,
+        "absolute_humidity_extract_air": HUMIDITY_PROFILES,
+        "absolute_humidity_supply_air": HUMIDITY_PROFILES,
+        "dehumidification_possible": HUMIDITY_PROFILES,
+        "heat_recovery_efficiency": HUMIDITY_PROFILES,
+        "heat_recovery_power": HUMIDITY_PROFILES,
+        "heat_recovery_energy": HUMIDITY_PROFILES,
+        "heat_loss_power": HUMIDITY_PROFILES,
+        "heat_loss_energy": HUMIDITY_PROFILES,
+        "co2_extract_air": CO2_PROFILES,
+        # From the app's register map only; read in the VOC profile's existing block.
+        "co2_supply_air": VOC_PROFILES,
+        "voc_extract_air": VOC_PROFILES,
+        "voc_supply_air": VOC_PROFILES,
+        **{
+            key: HUMIDITY_PROFILES if key.startswith("humidity_") else CO2_PROFILES
+            for key in CONTROL_SETTING_REGISTERS
+        },
+    }
+)
 
-BASE_SUPPORTED_ENTITY_KEYS: frozenset[str] = frozenset(
+BASE_SUPPORTED_ENTITY_KEYS: Final[frozenset[str]] = frozenset(
     key
     for key in ENTITY_DOMAIN_BY_KEY
     if key != DATA_HEALTH_ENTITY_KEY and key not in ENTITY_PROFILES

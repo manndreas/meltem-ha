@@ -108,6 +108,13 @@ class TestUnits:
 
         assert requested == [2, 3]
 
+    async def test_constructor_applies_initial_request_rate(
+        self, link: MockModbusConnection
+    ) -> None:
+        client = MeltemModbusClient(link.for_unit, port=_PORT, max_requests_per_second=2.5)
+
+        assert client._policy._read_interval == pytest.approx(0.4)
+
     async def test_answered_reads_update_the_silence_timer(
         self, client: MeltemModbusClient
     ) -> None:
@@ -242,6 +249,14 @@ class TestGatewayOperations:
 
         assert await client.discover_gateway_units(2, 16) == [2, 3]
 
+    async def test_strict_discovery_passes_meltem_modbus_error_through(
+        self, client: MeltemModbusClient, link: MockModbusConnection
+    ) -> None:
+        link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).fail_requests(ModbusTimeoutError("silent"))
+
+        with pytest.raises(MeltemModbusError, match="node count"):
+            await client.discover_gateway_units(2, 16, strict=True)
+
     async def test_probe_uses_the_room_unit(
         self, client: MeltemModbusClient, link: MockModbusConnection
     ) -> None:
@@ -298,14 +313,25 @@ class TestReadFailures:
         unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [40, 40]
         unit.fail_read(REGISTER_EXHAUST_AIR_TEMPERATURE, ModbusTimeoutError("silent"))
 
-        state = await client.read_room_state(_ROOM, RoomState(), RefreshPlan())
+        state, outcome = await client.read_room(_ROOM, RoomState(), RefreshPlan())
 
         assert state.supply_air_flow == 40
         assert all(address != REGISTER_MODE_STATUS for address, _count in _reads(unit))
+        assert outcome.attempted_groups == {"flow", "temperature"}
         assert state.read_health_for("flow_control").consecutive_failures == 1
         assert state.read_health_for("status").last_attempt is None
         assert state.read_health_for("filter").last_attempt is None
         assert state.read_health_for("hours").last_attempt is None
+
+    async def test_a_lost_link_during_mode_read_raises_connection_error(
+        self, client: MeltemModbusClient, link: MockModbusConnection
+    ) -> None:
+        unit = link.for_unit(2)
+        unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [40, 40]
+        unit.fail_read(REGISTER_MODE_STATUS, ModbusConnectionError("unplugged"))
+
+        with pytest.raises(MeltemConnectionError, match=_PORT):
+            await client.read_room(_ROOM, RoomState(), _AIRFLOW)
 
     async def test_silent_units_do_not_recycle_the_link(
         self, client: MeltemModbusClient, link: MockModbusConnection
@@ -355,6 +381,8 @@ class TestReadFailures:
         client.shutdown()
 
         with pytest.raises(MeltemConnectionError, match="shut down"):
+            await client.async_validate_gateway()
+        with pytest.raises(MeltemConnectionError, match="shut down"):
             await client.async_read_external_input_setting(_ROOM, "external_input_level")
         with pytest.raises(MeltemConnectionError, match="shut down"):
             await client.async_write_external_input_setting(_ROOM, "external_input_level", 60)
@@ -397,6 +425,18 @@ class TestWriteLevel:
                     (REGISTER_APPLY, 0),
                 ],
                 id="zero-switches-the-unit-off",
+            ),
+            pytest.param(
+                _ROOM,
+                -5,
+                [
+                    (REGISTER_PRESET_MODE, 0),
+                    (REGISTER_PRESET_VALUE, 0),
+                    (REGISTER_MODE, MODE_OFF),
+                    (REGISTER_CURRENT_LEVEL, 0),
+                    (REGISTER_APPLY, 0),
+                ],
+                id="negative-switches-the-unit-off",
             ),
             pytest.param(
                 _ROOM,
@@ -660,6 +700,43 @@ class TestWriteOperatingMode:
             await client.write_operating_mode(_ROOM, "turbo", 60, 40)
 
         assert events == []
+
+    @pytest.mark.parametrize(
+        ("room", "operation_mode"),
+        [
+            pytest.param(_ROOM, "humidity_control", id="plain-humidity"),
+            pytest.param(_ROOM, "co2_control", id="plain-co2"),
+            pytest.param(_ROOM, "automatic", id="plain-automatic"),
+            pytest.param(_ROOM_F, "co2_control", id="f-co2"),
+            pytest.param(_ROOM_F, "automatic", id="f-automatic"),
+        ],
+    )
+    async def test_sensor_mode_unsupported_by_profile_is_rejected_without_writing(
+        self,
+        client: MeltemModbusClient,
+        link: MockModbusConnection,
+        room: RoomConfig,
+        operation_mode: str,
+    ) -> None:
+        events = _writes(link, room)
+
+        with pytest.raises(MeltemModbusError, match="Unsupported operating mode"):
+            await client.write_operating_mode(room, operation_mode, 45, 45)
+
+        assert events == []
+
+    async def test_humidity_profile_allows_humidity_control(
+        self, client: MeltemModbusClient, link: MockModbusConnection
+    ) -> None:
+        events = _writes(link, _ROOM_F)
+
+        await client.write_operating_mode(_ROOM_F, "humidity_control", 45, 45)
+
+        assert _written(events) == [
+            (REGISTER_MODE, MODE_SENSOR_CONTROL),
+            (REGISTER_CURRENT_LEVEL, MODE_HUMIDITY_CONTROL_VALUE),
+            (REGISTER_APPLY, 0),
+        ]
 
 
 class TestWritePresetMode:

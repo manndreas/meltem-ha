@@ -63,6 +63,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE,
     REGISTER_MODE_STATUS,
     REGISTER_PRESET_MODE,
+    Direction,
 )
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.gateway_connection import SerialGatewayConnection
@@ -426,10 +427,20 @@ class TestAsyncSetupEntry:
         flush.assert_awaited_once()
         assert not hasattr(entry, "runtime_data")
 
+    @pytest.mark.parametrize(
+        "data",
+        [
+            {CONF_PORT: "   "},
+            {},
+            {CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP, CONF_HOST: "bridge.local"},
+            {CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP, CONF_NETWORK_PORT: 502},
+        ],
+    )
     async def test_invalid_stored_connection_raises_config_entry_error(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, data: dict[str, Any]
     ) -> None:
-        entry = _entry(hass, port="   ")
+        entry = _entry(hass)
+        hass.config_entries.async_update_entry(entry, data=data)
 
         with pytest.raises(ConfigEntryError):
             await async_setup_entry(hass, entry)
@@ -1766,7 +1777,7 @@ class TestSharedModbusConnection:
             assert supply_id is not None
             set_direction = coordinator.async_set_direction_level
 
-            async def _queued_write(room_key: str, direction: str, level: int) -> None:
+            async def _queued_write(room_key: str, direction: Direction, level: int) -> None:
                 service_started.set()
                 await set_direction(room_key, direction, level)
 

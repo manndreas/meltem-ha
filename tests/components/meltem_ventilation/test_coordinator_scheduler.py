@@ -1295,6 +1295,181 @@ class TestPostWriteRefresh:
             coordinator.data["unit_1"].read_health_for("flow_control").last_error == "bridge down"
         )
 
+    async def test_soft_failed_post_write_readback_during_outage_keeps_failure_state(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        coordinator, client = _build(hass, allow_writes=True)
+        coordinator.data = {"unit_1": RoomState(operation_mode="manual", target_level=40)}
+        coordinator.last_update_success = False
+        failed_state = RoomState(operation_mode="manual", target_level=40).with_read_health(
+            "flow",
+            ReadHealth(
+                last_attempt=dt_util.utcnow(),
+                consecutive_failures=1,
+                last_error="timeout",
+                last_error_timed_out=True,
+            ),
+        )
+        with (
+            patch.object(
+                client,
+                "read_room",
+                return_value=_read_result(failed_state, failed={"flow": "timeout"}, answered=False),
+            ),
+        ):
+            await refresh_room_after_write(coordinator, _ROOM_1)
+
+        assert coordinator.last_update_success is False
+        assert coordinator.safe_data["unit_1"].read_health_for("flow").last_error == "timeout"
+
+    async def test_post_write_readback_during_failed_startup_preserves_and_recovers_startup_state(
+        self,
+        hass: HomeAssistant,
+        clock: SimpleNamespace,
+    ) -> None:
+        coordinator, client = _build(hass, allow_writes=True)
+        client.fail_rooms = {"unit_1"}
+        await coordinator.async_refresh()
+        assert coordinator.data is None
+        assert coordinator.last_update_success is False
+        assert coordinator._startup_states
+
+        # A failed post-write readback during failed startup updates _startup_states,
+        # leaving coordinator.data as None and last_update_success False.
+        await refresh_room_after_write(coordinator, _ROOM_1)
+        assert coordinator.data is None
+        assert coordinator.last_update_success is False
+        assert (
+            coordinator._startup_states["unit_1"].read_health_for("flow").consecutive_failures == 2
+        )
+
+        # A successful post-write readback with real data clears _startup_states so a
+        # subsequent idle tick does not raise UpdateFailed.
+        client.fail_rooms.clear()
+        clock.now += 10.0
+        await refresh_room_after_write(coordinator, _ROOM_1)
+        assert coordinator.last_update_success is True
+        assert coordinator.safe_data["unit_1"].has_data
+        assert coordinator._startup_states == {}
+
+        _set_jobs_due(coordinator, clock.now + 9999.0)
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success is True
+        await coordinator.async_shutdown()
+
+    async def test_quarantined_post_write_readback_does_not_burn_rate_slot(
+        self,
+        hass: HomeAssistant,
+        clock: SimpleNamespace,
+    ) -> None:
+        coordinator, client = _build(hass, max_requests_per_second=0.5)
+        coordinator.data = {"unit_1": RoomState(target_level=10)}
+        previous_stamp = clock.now - 10.0
+        coordinator._scheduler.last_read_started = previous_stamp
+
+        with patch.object(
+            client,
+            "read_room",
+            return_value=RoomRead(coordinator.data["unit_1"], ReadJobOutcome()),
+        ):
+            attempted = await coordinator._async_refresh_room_after_write(_ROOM_1)
+
+        assert attempted is False
+        assert coordinator._scheduler.last_read_started == previous_stamp
+        await coordinator.async_shutdown()
+
+    async def test_optional_read_error_after_room_job_preserves_job_completion_and_recovery(
+        self,
+        hass: HomeAssistant,
+        clock: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        coordinator, client = _build(hass)
+        coordinator.data = {"unit_1": RoomState(target_level=30)}
+        skip_startup(coordinator)
+        for _ in range(3):
+            record_transport_failure(coordinator)
+        assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
+        flow = next(job for job in coordinator.poll_jobs if job.key == "flow")
+        _set_jobs_due(coordinator, clock.now + 9999.0)
+        flow.next_due = clock.now
+        allow_next_read(coordinator)
+        coordinator.set_optional_gateway_read_enabled("uptime", "gateway_uptime", True)
+
+        async def _boom() -> int:
+            raise RuntimeError("optional boom")
+
+        monkeypatch.setattr(client, "async_read_gateway_uptime", _boom)
+
+        with pytest.raises(RuntimeError, match="optional boom"):
+            await run_tick(coordinator)
+
+        assert coordinator.backoff_seconds is None
+        assert flow.next_due > clock.now
+        await coordinator.async_shutdown()
+
+    def test_poll_jobs_setter_keeps_scheduler_in_sync(self, hass: HomeAssistant) -> None:
+        coordinator, _ = _build(hass)
+        flow_only = [job for job in coordinator.poll_jobs if job.key == "flow"]
+        coordinator.poll_jobs = flow_only
+        assert coordinator.poll_jobs is coordinator._scheduler.jobs
+        assert coordinator._scheduler.jobs == flow_only
+
+    async def test_reset_cumulative_diagnostics_notifies_frontend_even_on_flush_error(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, _ = _build(hass)
+        with patch(
+            "custom_components.meltem_ventilation.coordinator.async_notify_frontend_update"
+        ) as notify_fe:
+            # No-op when cumulative diagnostics are absent.
+            await coordinator.async_reset_cumulative_diagnostics()
+            notify_fe.assert_not_called()
+
+            diagnostics = await CumulativeDiagnostics.async_create(hass, "reset-err-entry")
+            coordinator.cumulative_diagnostics = diagnostics
+            with (
+                patch.object(diagnostics, "async_flush", side_effect=OSError("disk full")),
+                pytest.raises(OSError, match="disk full"),
+            ):
+                await coordinator.async_reset_cumulative_diagnostics()
+
+            notify_fe.assert_called_once_with(
+                hass, entry_id=coordinator.entry_id, topic="diagnostics"
+            )
+        await coordinator.async_shutdown()
+
+    async def test_unchanged_post_write_refresh_scopes_pending_confirmation_timeout_notification(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.const import (
+            WRITE_CONFIRMATION_TIMEOUT_SECONDS,
+        )
+
+        coordinator, client = _build(hass, _ROOM_1, _ROOM_2)
+        state = RoomState(target_level=42)
+        coordinator.data = {"unit_1": state, "unit_2": state}
+        client.next_read_state = state
+        coordinator.write_confirmations.record_pending("unit_1", "airflow_levels", (60, 60))
+        confirmation = coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"]
+        coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"] = replace(
+            confirmation,
+            started_monotonic=(confirmation.started_monotonic or time.monotonic())
+            - (WRITE_CONFIRMATION_TIMEOUT_SECONDS + 1),
+        )
+        seen: list[tuple[bool, bool]] = []
+        coordinator.async_add_listener(
+            lambda: seen.append(
+                (coordinator.room_updated("unit_1"), coordinator.room_updated("unit_2"))
+            )
+        )
+
+        await refresh_room_after_write(coordinator, _ROOM_1)
+
+        assert seen == [(True, False)]
+        await coordinator.async_shutdown()
+
 
 class TestTickInterval:
     @pytest.mark.parametrize(
@@ -1360,6 +1535,30 @@ class TestListenerScope:
 
         assert coordinator.last_update_success
         assert seen == [(True, True), (True, True)]
+        await coordinator.async_shutdown()
+
+    async def test_multi_room_update_notifies_each_affected_room_without_wildcard(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        coordinator, client = _build(hass, _ROOM_1, _ROOM_2)
+        coordinator.data = {
+            "unit_1": RoomState(target_level=30),
+            "unit_2": RoomState(target_level=30),
+        }
+        client.fresh_read_groups = ("flow", "flow_control")
+        skip_startup(coordinator)
+        _set_jobs_due(coordinator, clock.now + 99_999)
+        next(job for job in coordinator.poll_jobs if job.room_key == "unit_1").next_due = clock.now
+        coordinator.set_external_input_enabled("unit_2", "external_input_level", True)
+
+        with patch(
+            "custom_components.meltem_ventilation.coordinator.async_notify_frontend_update"
+        ) as notify_fe:
+            await coordinator.async_refresh()
+
+        assert [
+            (call.kwargs["room_key"], call.kwargs["topic"]) for call in notify_fe.call_args_list
+        ] == [("unit_1", "room"), ("unit_2", "room")]
         await coordinator.async_shutdown()
 
     async def test_time_dependent_diagnostics_share_one_timer(self, hass: HomeAssistant) -> None:

@@ -123,6 +123,68 @@ class TestRetry:
         assert sleeps == [_RETRY_DELAY]
         assert operation.await_count == 2
 
+    @pytest.mark.parametrize(
+        "error",
+        [ModbusTimeoutError("silent"), ModbusProtocolError("garbled")],
+        ids=["timeout", "protocol-error"],
+    )
+    async def test_an_unanswered_write_is_retried_once(
+        self, policy: TransportPolicy, unit: AsyncMock, error: Exception
+    ) -> None:
+        operation = AsyncMock(side_effect=[error, None])
+
+        await policy.run(unit, 2, operation, 41120, 3, is_read=False)
+        assert operation.await_count == 2
+
+    async def test_shutdown_fails_fast_and_unblocks_queued_callers(
+        self, policy: TransportPolicy, unit: AsyncMock
+    ) -> None:
+        assert not policy.closed
+        in_flight = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _slow_read(*_args: object) -> list[int]:
+            in_flight.set()
+            await release.wait()
+            return [1]
+
+        first = asyncio.create_task(_run(policy, unit, _slow_read))
+        await asyncio.wait_for(in_flight.wait(), 5)
+
+        queued_op = AsyncMock(return_value=[2])
+        queued = asyncio.create_task(_run(policy, unit, queued_op))
+        await asyncio.sleep(0)
+
+        policy.shutdown()
+        assert policy.closed
+        # A new caller fails immediately without waiting for the in-flight request.
+        with pytest.raises(ClientClosedError):
+            await asyncio.wait_for(_run(policy, unit, AsyncMock(return_value=[3])), 1)
+
+        release.set()
+        assert await asyncio.wait_for(first, 1) == [1]
+        with pytest.raises(ClientClosedError):
+            await asyncio.wait_for(queued, 1)
+        queued_op.assert_not_awaited()
+
+    async def test_sleep_error_propagates_without_leaking_tasks(
+        self,
+        policy: TransportPolicy,
+        unit: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        async def _broken_sleep(_seconds: float) -> None:
+            raise RuntimeError("sleep failed")
+
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.device.transport.async_sleep", _broken_sleep
+        )
+        operation = AsyncMock(side_effect=[ModbusConnectionError("gone"), None])
+
+        with pytest.raises(RuntimeError, match="sleep failed"):
+            await policy.run(unit, 2, operation, 41120, 3, is_read=False)
+        assert operation.await_count == 1
+
     async def test_write_retry_delay_wakes_immediately_on_shutdown(
         self,
         policy: TransportPolicy,
@@ -311,6 +373,27 @@ class TestDelayedReadResponses:
         operation.assert_not_awaited()
         assert policy.read_quarantined(2)
 
+    async def test_cancelled_write_does_not_quarantine_reads(
+        self, policy: TransportPolicy, unit: AsyncMock
+    ) -> None:
+        with pytest.raises(asyncio.CancelledError):
+            await policy.run(
+                unit, 2, AsyncMock(side_effect=asyncio.CancelledError()), 41120, 3, is_read=False
+            )
+        assert not policy.read_quarantined(2)
+        assert await policy.run(unit, 2, AsyncMock(return_value=[90]), 41027, 1, is_read=True) == [
+            90
+        ]
+
+    async def test_read_delayed_handles_negative_monotonic_clock(
+        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+    ) -> None:
+        clock.now = -10.0
+        assert not policy.read_delayed(2)
+        assert await policy.run(unit, 2, AsyncMock(return_value=[42]), 41027, 1, is_read=True) == [
+            42
+        ]
+
     async def test_shutdown_before_synchronization_keeps_previous_success_time(
         self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
@@ -432,12 +515,14 @@ class TestCommunicationMetrics:
     async def test_exception_reply_proves_connectivity_but_is_not_success(
         self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
+        assert policy.answered_requests == 0
         await _run_failing(
             policy,
             unit,
             AsyncMock(side_effect=IllegalDataAddressError()),
             expected=IllegalDataAddressError,
         )
+        assert policy.answered_requests == 1
         diagnostics = policy.diagnostics()
         assert diagnostics["request_success_rate"] == 0.0
         assert diagnostics["mean_response_time_ms"] is None
@@ -628,7 +713,7 @@ class TestReadRequestRate:
             await asyncio.gather(task, return_exceptions=True)
         operation.assert_not_awaited()
 
-    @pytest.mark.parametrize("rate", [0.0, -1.0, float("nan"), float("inf")])
+    @pytest.mark.parametrize("rate", [0.0, -1.0, float("nan"), float("inf"), True, 10**400])
     def test_invalid_rate_is_rejected(self, policy: TransportPolicy, rate: float) -> None:
         with pytest.raises(ValueError, match="positive and finite"):
             policy.update_request_rate(rate)
@@ -674,6 +759,21 @@ class TestLinkRecycling:
 
         assert await policy.run(unit, 5, operation, 41020, 2, is_read=True) == [1]
 
+    async def test_timeout_after_shutdown_does_not_recycle_the_link(
+        self, policy: TransportPolicy, unit: AsyncMock
+    ) -> None:
+        await _run_failing(policy, unit, AsyncMock(side_effect=_SILENT), times=2)
+
+        async def _timeout_after_shutdown(*_args: object) -> list[int]:
+            policy.shutdown()
+            raise _SILENT
+
+        with pytest.raises(ModbusTimeoutError):
+            await policy.run(unit, 4, _timeout_after_shutdown, 41020, 2, is_read=True)
+
+        unit.disconnect.assert_not_awaited()
+        assert policy.diagnostics()["link_recycles"] == 0
+
 
 class TestQuietWindow:
     async def test_a_recent_answer_keeps_the_link_up(
@@ -712,6 +812,20 @@ class TestQuietWindow:
         await _run_failing(policy, unit, AsyncMock(side_effect=_SILENT), times=3)
 
         assert recycles == [1]
+        assert policy.diagnostics()["link_recycles"] == 1
+
+    async def test_link_recycle_observer_failure_does_not_prevent_disconnect(
+        self, unit: AsyncMock
+    ) -> None:
+        def fail_observer() -> None:
+            raise RuntimeError("diagnostics unavailable")
+
+        policy = _policy(10, on_link_recycle=fail_observer)
+        policy._quiet_since -= 11
+
+        await _run_failing(policy, unit, AsyncMock(side_effect=_SILENT), times=3)
+
+        unit.disconnect.assert_awaited_once()
         assert policy.diagnostics()["link_recycles"] == 1
 
     async def test_an_exception_response_proves_the_link_is_alive(

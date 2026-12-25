@@ -358,12 +358,12 @@ class TestExternalInputDiagnostics:
         assert delays[4:] == pytest.approx([60.0] * (len(delays) - 4))
 
     async def test_cancelling_poll_task_cancels_inner_optional_read_before_releasing_lock(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
     ) -> None:
         coordinator, client = _build(hass)
         coordinator.data = {"unit_1": RoomState(target_level=30)}
         skip_startup(coordinator)
-        _set_jobs_due(coordinator, 999_999_999.0)
+        _set_jobs_due(coordinator, clock.now + 99_999)
         started = asyncio.Event()
         cancelled = asyncio.Event()
 
@@ -387,8 +387,66 @@ class TestExternalInputDiagnostics:
 
         assert cancelled.is_set()
         assert not coordinator._gateway_lock.locked()
-        assert not coordinator.optional_gateway_reads["uptime"].reading
+        uptime = coordinator.optional_gateway_reads["uptime"]
+        assert not uptime.reading
+        assert uptime.seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
         await coordinator.async_shutdown()
+
+    async def test_outer_cancellation_is_propagated_even_after_concurrent_disable(
+        self, hass: HomeAssistant
+    ) -> None:
+        started = asyncio.Event()
+
+        async def wait_forever() -> int:
+            started.set()
+            await asyncio.Future()
+            return 0
+
+        optional = OptionalGatewayRead(
+            hass,
+            "uptime",
+            wait_forever,
+            refresh_seconds=60.0,
+            stale_seconds=120.0,
+        )
+        optional.set_enabled("sensor", True)
+
+        task = asyncio.create_task(optional.async_read_if_due())
+        await started.wait()
+        optional.set_enabled("sensor", False)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not optional.reading
+
+    async def test_failed_optional_read_ignores_error_after_concurrent_disable(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        calls = 0
+
+        async def fail_after_disable() -> int:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                optional.set_enabled("sensor", False)
+            raise MeltemModbusError("timeout")
+
+        optional = OptionalGatewayRead(
+            hass,
+            "external",
+            fail_after_disable,
+            refresh_seconds=3600.0,
+            stale_seconds=7200.0,
+            retry_seconds=OPTIONAL_READ_RETRY_SECONDS,
+        )
+        optional.set_enabled("sensor", True)
+        await optional.async_read_if_due()
+
+        # Re-enabling starts with a fresh failure count, not doubled backoff.
+        optional.set_enabled("sensor", True)
+        await optional.async_read_if_due()
+        assert optional.seconds_until_due() == pytest.approx(OPTIONAL_READ_RETRY_SECONDS)
 
     async def test_completed_optional_read_ignores_result_after_concurrent_disable(
         self, hass: HomeAssistant
@@ -650,7 +708,7 @@ class TestExternalInputDiagnostics:
             ("unit_1", "external_input_level")
         ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
 
-        # Readback cancellation after write succeeded also schedules an early retry.
+        # Readback cancellation after write succeeded notifies listeners and schedules early retry.
         monkeypatch.setattr(
             client, "async_write_external_input_setting", AsyncMock(return_value=50)
         )
@@ -660,11 +718,34 @@ class TestExternalInputDiagnostics:
             AsyncMock(side_effect=asyncio.CancelledError),
         )
         coordinator._optional_reads.store_external_input_value("unit_1", "external_input_level", 30)
+        updates: list[None] = []
+        coordinator.async_add_listener(lambda: updates.append(None))
         with pytest.raises(asyncio.CancelledError):
             await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 50)
+        assert updates == [None]
+        readback_confirmation = coordinator.write_confirmations.get(
+            "unit_1", "external_input:external_input_level"
+        )
+        assert readback_confirmation is not None
+        assert readback_confirmation.status == "pending"
         assert coordinator.optional_room_reads[
             ("unit_1", "external_input_level")
         ].seconds_until_due() == pytest.approx(TRANSPORT_READ_RECOVERY_SECONDS)
+
+        # Programming errors during send propagate without notifying or rescheduling.
+        updates.clear()
+        coordinator._optional_reads.store_external_input_value("unit_1", "external_input_level", 30)
+        monkeypatch.setattr(
+            client,
+            "async_write_external_input_setting",
+            AsyncMock(side_effect=TypeError("bad arg")),
+        )
+        with pytest.raises(TypeError, match="bad arg"):
+            await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 50)
+        assert updates == []
+        assert coordinator.optional_room_reads[
+            ("unit_1", "external_input_level")
+        ].seconds_until_due() == pytest.approx(EXTERNAL_INPUT_REFRESH_SECONDS)
         await coordinator.async_shutdown()
 
     async def test_write_external_input_during_read_pause_stays_pending_and_confirms_without_read(
@@ -1076,9 +1157,9 @@ async def test_last_successful_room_update_ignores_bridge_local_rf_groups(
 
 
 async def test_external_input_guards_for_unsupported_or_disabled_reads(
-    hass: HomeAssistant,
+    hass: HomeAssistant, clock: SimpleNamespace
 ) -> None:
-    coordinator, _ = _build(hass)
+    coordinator, _ = _build(hass, allow_writes=True)
     on_demand = coordinator._optional_reads
 
     with pytest.raises(ValueError, match="Unsupported external input setting"):
@@ -1088,4 +1169,32 @@ async def test_external_input_guards_for_unsupported_or_disabled_reads(
     on_demand.set_external_input_enabled("unit_1", "external_input_level", False)
     assert ("unit_1", "external_input_level") not in on_demand.room_reads
     on_demand.schedule_external_input_retry("unit_1", "external_input_level", 5.0)
+
+    # Disabling an existing read ignores post-write cache stores and retry reschedules.
+    on_demand.set_external_input_enabled("unit_1", "external_input_level", True)
+    read = on_demand.room_reads[("unit_1", "external_input_level")]
+    # Already due now, so scheduling a later retry does not move next_due or trigger a toggle.
+    with patch.object(on_demand, "_on_toggle") as on_toggle:
+        assert read.schedule_retry(5.0) is False
+        on_demand.schedule_external_input_retry("unit_1", "external_input_level", 5.0)
+        on_toggle.assert_not_called()
+
+    on_demand.set_external_input_enabled("unit_1", "external_input_level", False)
+    assert read.schedule_retry(5.0) is False
+    assert on_demand.store_external_input_value("unit_1", "external_input_level", 50) is False
+    # Re-enabling still waits for a fresh read instead of surfacing a value cached while disabled.
+    on_demand.set_external_input_enabled("unit_1", "external_input_level", True)
+    assert on_demand.external_input_value("unit_1", "external_input_level") is None
+
+    # A direct write while disabled still confirms via WriteController without caching on the read.
+    on_demand.set_external_input_enabled("unit_1", "external_input_level", False)
+    await coordinator.async_set_external_input_setting("unit_1", "external_input_level", 40)
+    assert (
+        coordinator.write_confirmations.by_room["unit_1"][
+            "external_input:external_input_level"
+        ].status
+        == "confirmed"
+    )
+    on_demand.set_external_input_enabled("unit_1", "external_input_level", True)
+    assert on_demand.external_input_value("unit_1", "external_input_level") is None
     await coordinator.async_shutdown()

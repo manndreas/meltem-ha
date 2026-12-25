@@ -390,7 +390,7 @@ How the hardware findings are implemented now:
 | 0.8 s is enough for the gateway to answer | `FIXED_TIMEOUT` via `require_timeout` in `prepare_unit` |
 | pymodbus' default resend turned one unanswered register into about eight timeouts | `TransportPolicy` pauses reads after the first unanswered attempt |
 | M-WRG-S and M-WRG-II status is read separately from the set registers (HW-4) | Every supported profile reads `41100..41102`; writes remain on `41120..41122` plus `41132`. Direct register captures are from M-WRG-II; a user reported normal operation on M-WRG-S and M-WRG-S/Z-T-F without dedicated tests ([MELTEM.md](MELTEM.md#read-only-mode-status-at-4110041102)). |
-| Read-side sensor subcodes differ from write values | `_read_mode_block` normalizes `41101` status codes before decoding sensor modes; the codes come from the ioBroker decode and are not yet observed on hardware (HW-4) |
+| Read-side sensor subcodes differ from write values | `mode_codec._decode_operation_mode` normalizes `41101` status codes before decoding sensor modes; the codes come from the ioBroker decode and are not yet observed on hardware (HW-4) |
 | `41000` and `41004` are swapped on the gateway | field mapping of `Temperatures` in `device/components.py` |
 | 32-bit values are word-swapped | `word_order="little"` on `float32` and `uint32` fields |
 | Mode writes only take effect after `41132` | `Command` component, written last in every mode and preset sequence |

@@ -42,7 +42,7 @@ from custom_components.meltem_ventilation.frontend import (
 )
 from custom_components.meltem_ventilation.frontend.const import SIGNAL_FRONTEND_UPDATE
 from custom_components.meltem_ventilation.frontend.widgets import (
-    opt_str,
+    resolve_entry_entity_index,
     resolve_room,
     resolve_unit_entity_ids,
 )
@@ -70,11 +70,6 @@ from .common import (
 
 
 class TestWidgetPrimitivesAndRoomResolution:
-    def test_opt_str_trims_and_rejects_blank_or_non_string(self) -> None:
-        assert opt_str("  hi  ") == "hi"
-        assert opt_str("   ") is None
-        assert opt_str(123) is None
-
     def test_unloaded_integration_returns_calm_empty_payloads(self, hass: HomeAssistant) -> None:
         empty_house = build_house_overview_response(hass, language="de")
         assert empty_house["found"] is False
@@ -181,6 +176,42 @@ class TestWidgetPrimitivesAndRoomResolution:
         assert build_climate_matrix_response(hass)["units"] == []
         assert build_filter_maintenance_response(hass)["filters"] == []
         assert build_system_health_response(hass)["units"] == []
+
+    async def test_entity_index_enforces_domains_and_prevents_gateway_room_bleed(
+        self, hass: HomeAssistant
+    ) -> None:
+        room = RoomConfig(key="slave_2", name="Living Room", profile="ii_fc", slave=2)
+        state = with_fresh_read_groups(RoomState(supply_air_flow=40, extract_air_flow=40), "flow")
+        entry, _coord = attach_loaded_entry(hass, rooms=[room], states={"slave_2": state})
+
+        # Legacy wrong-domain entities with the same unique_id must not shadow current ones.
+        register_gateway_entities(hass, entry, [("switch", "gateway_connectivity")])
+        unit_number = register_unit_entities(
+            hass,
+            entry,
+            "slave_2",
+            [
+                ("number", "external_input_level"),
+                ("sensor", "absolute_humidity_extract_air"),
+            ],
+        )
+        register_unit_entities(hass, entry, "slave_2", [("sensor", "external_input_level")])
+
+        index = resolve_entry_entity_index(
+            hass, entry.entry_id, ("slave_2", "slave_2_absolute", "gateway")
+        )
+        assert index.gateway["gateway_connectivity"].startswith("binary_sensor.")
+        assert index.gateway["gateway_supply_air_flow"].startswith("sensor.")
+        assert (
+            index.units["slave_2"]["external_input_level"]
+            == unit_number["external_input_level"].entity_id
+        )
+        assert (
+            index.units["slave_2"]["absolute_humidity_extract_air"]
+            == unit_number["absolute_humidity_extract_air"].entity_id
+        )
+        assert "humidity_extract_air" not in index.units["slave_2_absolute"]
+        assert "supply_air_flow" not in index.units["gateway"]
 
     async def test_multi_gateway_resolution_targets_second_entry_by_entity_unit_and_entry_id(
         self, hass: HomeAssistant
@@ -951,6 +982,14 @@ class TestRoomOverviewWidget:
             ),
             ("intensive", True, False, "de", "Erwartet: Ein, Gerät meldet: Aus."),
             ("operation_mode", "automatic", "manual", "en", "Expected Auto, unit reported Manual."),
+            (
+                "airflow_levels",
+                (0, 0),
+                "intensive",
+                "en",
+                "Expected 0\u00a0m³/h, unit reported Intensive.",
+            ),
+            ("operation_mode", "off", "intensive", "de", "Erwartet: Aus, Gerät meldet: Intensiv."),
         ],
     )
     async def test_write_mismatch_detail_synthesis(

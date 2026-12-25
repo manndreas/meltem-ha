@@ -6,6 +6,7 @@ real request shapes, the retry policy, and the decode logic together.
 
 from __future__ import annotations
 
+import math
 import struct
 import time
 from collections.abc import Mapping
@@ -60,6 +61,7 @@ from custom_components.meltem_ventilation.const import (
 )
 from custom_components.meltem_ventilation.device import MeltemGateway
 from custom_components.meltem_ventilation.device.components import Uint32Register
+from custom_components.meltem_ventilation.device.transport import ReadQuarantinedError
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.mode_codec import (
@@ -225,7 +227,7 @@ async def test_diagnostic_components_decode_both_words(unit: MockModbusUnit, add
     assert _reads(unit) == [(address, 2)]
 
 
-@pytest.mark.parametrize("load", [float("nan"), float("inf"), -1.0, 101.0])
+@pytest.mark.parametrize("load", [float("nan"), float("inf"), float("-inf"), -1.0, 101.0])
 async def test_invalid_rf_load_keeps_other_statistics(
     client: MeltemModbusClient, link: MockModbusConnection, load: float
 ) -> None:
@@ -239,6 +241,29 @@ async def test_invalid_rf_load_keeps_other_statistics(
     assert statistics.messages_previous_hour == 147
     assert statistics.load_current_hour is None
     assert statistics.load_previous_hour == 0.0
+
+
+@pytest.mark.parametrize(
+    ("raw_load", "expected"),
+    [(-0.0, 0.0), (0.0, 0.0), (100.0, 100.0)],
+    ids=["negative-zero", "zero", "hundred"],
+)
+async def test_rf_load_boundaries_and_negative_zero_canonicalization(
+    client: MeltemModbusClient,
+    link: MockModbusConnection,
+    raw_load: float,
+    expected: float,
+) -> None:
+    gateway = link.for_unit(1)
+    words = struct.unpack("<HH", struct.pack("<f", raw_load))
+    gateway.holding[42100] = [1, 2, *words, *words]
+
+    statistics = await client.async_read_gateway_rf_statistics()
+
+    assert statistics.load_current_hour == expected
+    assert statistics.load_previous_hour == expected
+    assert statistics.load_current_hour is not None
+    assert math.copysign(1.0, statistics.load_current_hour) == 1.0
 
 
 @pytest.mark.parametrize(
@@ -660,6 +685,59 @@ class TestRequestShapes:
 
         touched = {reg for start, count in _reads(unit) for reg in range(start, start + count)}
         assert not (touched & forbidden_registers)
+
+    @pytest.mark.parametrize(
+        ("profile", "expected_read"),
+        [
+            ("s_plain", None),
+            ("ii_plain", None),
+            ("s_f", (REGISTER_HUMIDITY_STARTING_POINT, 3)),
+            ("ii_f", (REGISTER_HUMIDITY_STARTING_POINT, 3)),
+            ("s_fc", (REGISTER_HUMIDITY_STARTING_POINT, 6)),
+            ("ii_fc", (REGISTER_HUMIDITY_STARTING_POINT, 6)),
+            ("ii_fc_voc", (REGISTER_HUMIDITY_STARTING_POINT, 6)),
+        ],
+    )
+    async def test_control_settings_read_shape_matches_profile(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        profile: str,
+        expected_read: tuple[int, int] | None,
+    ) -> None:
+        unit.holding[REGISTER_HUMIDITY_STARTING_POINT] = [55, 10, 90, 800, 20, 80]
+        if profile not in CO2_PROFILES:
+            for register in range(
+                REGISTER_HUMIDITY_STARTING_POINT + 3, REGISTER_HUMIDITY_STARTING_POINT + 6
+            ):
+                unit.fail_read(register, AcknowledgeError())
+        if expected_read is None:
+            for register in range(
+                REGISTER_HUMIDITY_STARTING_POINT, REGISTER_HUMIDITY_STARTING_POINT + 3
+            ):
+                unit.fail_read(register, AcknowledgeError())
+
+        room = replace(_PLAIN, profile=profile)
+        state = await client.read_room_state(room, RoomState(), _CONTROL_SETTINGS)
+
+        if expected_read is None:
+            assert _reads(unit) == []
+            assert state.read_health_for("control_settings").last_attempt is None
+            return
+
+        assert _reads(unit) == [expected_read]
+        assert state.read_health_for("control_settings").consecutive_failures == 0
+        assert state.humidity_starting_point == 55
+        assert state.humidity_min_level == 10
+        assert state.humidity_max_level == 90
+        if profile in CO2_PROFILES:
+            assert state.co2_starting_point == 800
+            assert state.co2_min_level == 20
+            assert state.co2_max_level == 80
+        else:
+            assert state.co2_starting_point is None
+            assert state.co2_min_level is None
+            assert state.co2_max_level is None
 
 
 # ---------------------------------------------------------------------------
@@ -1108,6 +1186,24 @@ class TestReadHealth:
         assert "flow_control" in outcome.recorded_groups
         assert state.read_health_for("flow_control").last_successful_read is not None
 
+    async def test_room_without_mode_entities_skips_mode_status_read(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        room = replace(
+            _PLAIN, supported_entity_keys=frozenset({"extract_air_flow", "supply_air_flow"})
+        )
+        _seed(unit, flow=(45, 45), mode=[MODE_MANUAL, 120, 0, 0, 0])
+
+        state, outcome = await client.read_room(room, RoomState(), _FLOW)
+
+        assert _reads(unit) == [(REGISTER_EXTRACT_AIR_FLOW, 2)]
+        assert state.supply_air_flow == 45
+        assert state.target_level == 45
+        assert outcome.attempted_groups == {"flow"}
+        assert outcome.recorded_groups == {"flow"}
+        assert state.read_health_for("flow_control").last_attempt is None
+        assert state.read_health_for("intensive").last_attempt is None
+
     async def test_unanswered_flow_poll_preserves_target_and_readback(
         self, client: MeltemModbusClient, unit: MockModbusUnit
     ) -> None:
@@ -1313,6 +1409,37 @@ class TestReadHealth:
         assert outcome.answered
         assert not outcome.value_groups
         assert not read_health.job_read_unanswered(room, outcome, _TEMPERATURES)
+
+    async def test_quarantined_component_poll_is_skipped_without_attempt_or_error(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        unit.fail_read(REGISTER_EXTRACT_AIR_FLOW, ReadQuarantinedError("paused"))
+        unit.fail_read(REGISTER_MODE_STATUS, ReadQuarantinedError("paused"))
+        previous = RoomState(supply_air_flow=30, operation_mode="manual")
+
+        state, outcome = await client.read_room(_PLAIN, previous, _FLOW)
+
+        assert state == previous
+        assert not outcome.attempted_groups
+        assert not outcome.recorded_groups
+        assert not outcome.errors
+        assert not read_health.job_read_attempted(_PLAIN, outcome, _FLOW)
+        assert not read_health.job_read_unanswered(_PLAIN, outcome, _FLOW)
+
+    async def test_quarantined_mode_read_is_skipped_without_failing_mode_groups(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        _seed(unit, flow=(40, 40))
+        unit.fail_read(REGISTER_MODE_STATUS, ReadQuarantinedError("paused"))
+
+        state, outcome = await client.read_room(_PLAIN, RoomState(), _FLOW)
+
+        assert state.supply_air_flow == 40
+        assert outcome.attempted_groups == {"flow"}
+        assert outcome.recorded_groups == {"flow"}
+        assert not outcome.errors
+        assert state.read_health_for("flow_control").last_attempt is None
+        assert state.read_health_for("intensive").last_attempt is None
 
 
 # ---------------------------------------------------------------------------
@@ -1776,15 +1903,54 @@ class TestModeDecoding:
         assert state.operation_mode == "automatic"
         assert state.preset_mode is None
 
+    @pytest.mark.parametrize(
+        ("raw_level", "flow"),
+        [
+            pytest.param(0, (0, 0), id="stopped-zero"),
+            pytest.param(120, (60, 60), id="nonzero-raw-level-while-spinning-down"),
+            pytest.param(230, (60, 60), id="preset-code-while-spinning-down"),
+        ],
+    )
     async def test_off_mode_is_decoded(
-        self, client: MeltemModbusClient, unit: MockModbusUnit
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        raw_level: int,
+        flow: tuple[int, int],
     ) -> None:
-        _seed(unit, flow=(0, 0), mode=[MODE_OFF, 0, 0, 0, 0])
+        _seed(unit, flow=flow, mode=[MODE_OFF, raw_level, 0, 0, 0])
 
-        state = await _read_flow(client, RoomState(operation_mode="manual"))
+        state = await _read_flow(client, RoomState(operation_mode="manual", target_level=60))
 
         assert state.operation_mode == "off"
+        assert state.target_level == 0
+        assert state.extract_target_level is None
         assert state.preset_mode is None
+
+    async def test_missing_mode_read_during_intensive_preserves_base_state(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        previous = RoomState(
+            operation_mode="manual",
+            target_level=40,
+            balanced_target_readback=45,
+            preset_mode=None,
+            intensive_active=True,
+            mode_status_raw=(0, 0, 0),
+        )
+        _seed(unit, flow=(80, 80))
+        _reject_mode_status_read(unit)
+
+        state = await _read_flow(client, previous)
+
+        assert state.extract_air_flow == 80
+        assert state.supply_air_flow == 80
+        assert state.operation_mode == "manual"
+        assert state.target_level == 40
+        assert state.balanced_target_readback == 45
+        assert state.preset_mode is None
+        assert state.intensive_active is True
+        assert state.mode_status_raw == (0, 0, 0)
 
     @pytest.mark.parametrize(
         "block",
@@ -1892,3 +2058,9 @@ class TestMeltemGatewayMissingRegisterErrors:
             pytest.raises(ModbusProtocolError, match="uptime register"),
         ):
             await gateway.async_read_uptime()
+
+        with (
+            patch.object(gateway.utc_clock, "async_update", AsyncMock()),
+            pytest.raises(ModbusProtocolError, match="no valid time"),
+        ):
+            await gateway.async_read_utc_clock()

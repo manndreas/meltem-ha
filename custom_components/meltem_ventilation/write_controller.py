@@ -17,6 +17,7 @@ from .const import (
     DIRECT_OPERATION_MODES,
     DOMAIN,
     LEVEL_SOURCE_PENDING,
+    LEVEL_SOURCE_TARGET,
     LEVEL_WRITE_FALLBACK_BALANCED,
     OPERATION_MODE_INACTIVE,
     OPERATION_MODE_MANUAL,
@@ -29,6 +30,7 @@ from .const import (
     TARGET_OPTIMISTIC_SECONDS,
     TRANSPORT_READ_RECOVERY_SECONDS,
     WRITE_SETTLE_SECONDS,
+    Direction,
     LevelSource,
     LevelWriteFallback,
 )
@@ -88,18 +90,66 @@ class _RefreshAfterWrite(Protocol):
     ) -> bool: ...
 
 
+def _normalize_expected(normalizer: Callable[[str, int], int], setting_key: str, value: int) -> int:
+    """Return the normalized expected value, falling back to ``value`` for unknown keys."""
+
+    try:
+        return normalizer(setting_key, value)
+    except MeltemModbusError:
+        return value
+
+
+def _confirmed_preset_mode(state: RoomState | None) -> str | None:
+    """Return the preset mode confirmed by ``state``.
+
+    While intensive ventilation is active, ``41100..41102`` report the override
+    rather than the preserved base preset, matching ``write_confirmation._readback_value``.
+    """
+
+    if state is None:
+        return None
+    if state.intensive_active:
+        return PRESET_MODE_INTENSIVE
+    return state.preset_mode
+
+
+def _confirmed_levels(
+    state: RoomState | None,
+    reported: LevelPair | None,
+    source: LevelSource | None,
+) -> LevelPair | None:
+    """Return levels confirmed by ``state`` for settling ``levels_overlay``.
+
+    When the mode status map is fresh, an active intensive override hides the
+    base targets, and sensor control or quick modes only expose measured
+    airflow (``source != LEVEL_SOURCE_TARGET``), neither of which confirms a
+    direct airflow write. Units without a fresh mode status map fall back to
+    fresh measured airflow.
+    """
+
+    if state is None:
+        return None
+    if read_health.group_fresh(state, "flow_control") and (
+        state.intensive_active or source != LEVEL_SOURCE_TARGET
+    ):
+        return None
+    return reported
+
+
 def _levels_reported_since(
     state: RoomState, flow_control_baseline: ReadHealth, flow_baseline: ReadHealth
 ) -> bool:
     """Return whether the group the unit's levels come from was read after the baselines.
 
+    While a fresh mode-status read reports intensive ventilation, ``41100..41102``
+    hides the base mode and targets, so that read cannot confirm or settle levels.
     Without a fresh mode status map the levels come from the measured airflow
     (``levels.reported_levels``), so a unit whose map cannot be read is settled
     by a later airflow read instead of waiting for the map forever.
     """
 
     if read_health.read_since(state, "flow_control", flow_control_baseline):
-        return True
+        return not state.intensive_active
     return not read_health.group_fresh(state, "flow_control") and read_health.read_since(
         state, "flow", flow_baseline
     )
@@ -145,14 +195,14 @@ class WriteController:
 
         # Outcome of each write per unit, judged by the readbacks after it.
         self.confirmations = WriteConfirmations(on_issue=on_issue)
-        self.presets_overlay = OptimisticOverlay[str, str](
+        self.presets_overlay = OptimisticOverlay[str](
             hass,
             TARGET_OPTIMISTIC_SECONDS,
             notify_room,
             read_groups=("flow_control",),
             state_fn=state_fn,
         )
-        self.intensive_overlay = OptimisticOverlay[bool, bool](
+        self.intensive_overlay = OptimisticOverlay[bool](
             hass,
             TARGET_OPTIMISTIC_SECONDS,
             notify_room,
@@ -188,9 +238,7 @@ class WriteController:
         """Return the pending preset selection while the gateway confirms it."""
 
         state = self._state_fn(room_key)
-        return self.presets_overlay.active(
-            room_key, state, None if state is None else state.preset_mode
-        )
+        return self.presets_overlay.active(room_key, state, _confirmed_preset_mode(state))
 
     def optimistic_intensive(self, room_key: str) -> bool | None:
         """Return the pending intensive override while the gateway confirms it."""
@@ -207,7 +255,8 @@ class WriteController:
             return (None, None), None
         state = self._state_fn(room_key)
         reported, source = (None, None) if state is None else reported_levels(state)
-        if (pending := self.levels_overlay.active(room_key, state, reported)) is not None:
+        confirmed = _confirmed_levels(state, reported, source)
+        if (pending := self.levels_overlay.active(room_key, state, confirmed)) is not None:
             return pending, LEVEL_SOURCE_PENDING
         return (reported if reported is not None else (None, None)), source
 
@@ -240,18 +289,21 @@ class WriteController:
 
         changed = self.confirmations.confirm(states)
         for room_key, state in states.items():
-            reported, _source = reported_levels(state)
-            changed |= self.levels_overlay.settle_if_read(room_key, state, reported)
-            changed |= self.presets_overlay.settle_if_read(room_key, state, state.preset_mode)
-            changed |= self.intensive_overlay.settle_if_read(
-                room_key, state, state.intensive_active
+            reported, source = reported_levels(state)
+            changed |= self.levels_overlay.settle(
+                room_key, state, _confirmed_levels(state, reported, source)
             )
-            runtime = self._runtimes.get(room_key)
-            fallback = None if runtime is None else runtime.level_fallback
-            if (
-                runtime is not None
-                and fallback is not None
-                and read_health.mode_read_since(state, fallback[1])
+            changed |= self.presets_overlay.settle(room_key, state, _confirmed_preset_mode(state))
+            changed |= self.intensive_overlay.settle(room_key, state, state.intensive_active)
+            if (runtime := self._runtimes.get(room_key)) is None:
+                continue
+            if runtime.uncertain_flow is not None and _levels_reported_since(
+                state, *runtime.uncertain_flow
+            ):
+                runtime.uncertain_flow = None
+                changed = True
+            if runtime.level_fallback is not None and read_health.mode_read_since(
+                state, runtime.level_fallback[1]
             ):
                 runtime.level_fallback = None
                 changed = True
@@ -260,17 +312,19 @@ class WriteController:
     async def async_set_airflow(self, room_key: str, supply_level: int, extract_level: int) -> None:
         """Write explicit supply and extract airflow targets in m³/h in one commit."""
 
-        room = self._rooms_by_key[room_key]
         async with self._gateway_lock:
             if supply_level == extract_level:
-                await self._async_set_level_locked(room_key, supply_level)
+                await self._async_set_level_locked(
+                    room_key, supply_level, level_fallback=(supply_level, None)
+                )
             else:
                 await self._async_set_unbalanced_levels_locked(
-                    room_key, supply_level, extract_level
+                    room_key, supply_level, extract_level, level_fallback=(supply_level, None)
                 )
-            self._apply_level_fallback(room, supply_level, None)
 
-    async def async_set_direction_level(self, room_key: str, direction: str, level: int) -> None:
+    async def async_set_direction_level(
+        self, room_key: str, direction: Direction, level: int
+    ) -> None:
         """Set one airflow direction and keep the other one where it is.
 
         Resolve the opposite direction under the same gateway lock as reads
@@ -300,10 +354,13 @@ class WriteController:
                 linked=linked,
             )
             if isinstance(planned, tuple):
-                await self._async_set_unbalanced_levels_locked(room_key, *planned)
+                await self._async_set_unbalanced_levels_locked(
+                    room_key, *planned, level_fallback=(level, fallback)
+                )
             else:
-                await self._async_set_level_locked(room_key, planned)
-            self._apply_level_fallback(room, level, fallback)
+                await self._async_set_level_locked(
+                    room_key, planned, level_fallback=(level, fallback)
+                )
 
     async def async_set_operation_mode(self, room_key: str, operation_mode: str) -> None:
         """Write a new operating mode for one room and refresh afterwards."""
@@ -382,11 +439,15 @@ class WriteController:
         """Write one humidity/CO2 control setting and refresh it afterwards."""
 
         room = self._rooms_by_key[room_key]
-        try:
-            expected_value = normalize_control_setting(setting_key, value)
-        except MeltemModbusError:
-            expected_value = value
+        expected_value = _normalize_expected(normalize_control_setting, setting_key, value)
         async with self._gateway_lock:
+            self.confirmations.check_control_level_range(
+                room,
+                self._state_fn(room.key) or EMPTY_ROOM_STATE,
+                setting_key,
+                expected_value,
+                unit_name=self._unit_display_name(room),
+            )
             await self._async_write_with_confirmation_locked(
                 room,
                 f"{CONTROL_SETTING_WRITE_PREFIX}{setting_key}",
@@ -409,50 +470,44 @@ class WriteController:
 
         room = self._rooms_by_key[room_key]
         write_key = f"{EXTERNAL_INPUT_WRITE_PREFIX}{setting_key}"
-        try:
-            expected_value = normalize_external_input_setting(setting_key, value)
-        except MeltemModbusError:
-            expected_value = value
+        expected_value = _normalize_expected(normalize_external_input_setting, setting_key, value)
 
-        retry_needed = False
-        notify = False
         async with self._gateway_lock:
             try:
-                try:
-                    await self._async_send_write_locked(
-                        room,
-                        write_key,
-                        expected_value,
-                        self._client().async_write_external_input_setting,
-                        room,
-                        setting_key,
-                        value,
-                        use_write_result=True,
-                    )
-                except asyncio.CancelledError:
-                    retry_needed = True
-                    notify = True
-                    raise
-                except (MeltemModbusError, HomeAssistantError) as err:
-                    retry_needed = True
-                    notify = True
-                    self._raise_write_failed(room, err)
+                await self._async_send_write_locked(
+                    room,
+                    write_key,
+                    expected_value,
+                    self._client().async_write_external_input_setting,
+                    room,
+                    setting_key,
+                    value,
+                    use_write_result=True,
+                )
+            except asyncio.CancelledError:
+                self._optional_reads.schedule_external_input_retry(
+                    room.key, setting_key, TRANSPORT_READ_RECOVERY_SECONDS
+                )
+                self._notify_room(room.key)
+                raise
+            except (MeltemModbusError, HomeAssistantError) as err:
+                self._optional_reads.schedule_external_input_retry(
+                    room.key, setting_key, TRANSPORT_READ_RECOVERY_SECONDS
+                )
+                self._notify_room(room.key)
+                self._raise_write_failed(room, err)
 
-                try:
-                    retry_needed = await self._async_readback_external_input_locked(
-                        room, setting_key, write_key
-                    )
-                except asyncio.CancelledError:
-                    retry_needed = True
-                    raise
-                notify = True
+            retry_needed = True
+            try:
+                retry_needed = await self._async_readback_external_input_locked(
+                    room, setting_key, write_key
+                )
             finally:
                 if retry_needed:
                     self._optional_reads.schedule_external_input_retry(
                         room.key, setting_key, TRANSPORT_READ_RECOVERY_SECONDS
                     )
-                if notify:
-                    self._notify_room(room.key)
+                self._notify_room(room.key)
 
     async def _async_readback_external_input_locked(
         self, room: RoomConfig, setting_key: str, write_key: str
@@ -478,10 +533,16 @@ class WriteController:
         self._on_transport_success()
         if not self._optional_reads.store_external_input_value(room.key, setting_key, actual):
             self.confirmations.confirm_external_input(room.key, setting_key, actual)
-        confirmation = self.confirmations.by_room.get(room.key, {}).get(write_key)
+        confirmation = self.confirmations.get(room.key, write_key)
         return confirmation is not None and confirmation.status == "mismatch"
 
-    async def _async_set_level_locked(self, room_key: str, level: int) -> None:
+    async def _async_set_level_locked(
+        self,
+        room_key: str,
+        level: int,
+        *,
+        level_fallback: tuple[int, LevelWriteFallback | None] | None = None,
+    ) -> None:
         """Write a balanced level while holding the gateway lock."""
 
         room = self._rooms_by_key[room_key]
@@ -493,10 +554,16 @@ class WriteController:
             room,
             level,
             clears_intensive=level == 0,
+            level_fallback=level_fallback,
         )
 
     async def _async_set_unbalanced_levels_locked(
-        self, room_key: str, supply_level: int, extract_level: int
+        self,
+        room_key: str,
+        supply_level: int,
+        extract_level: int,
+        *,
+        level_fallback: tuple[int, LevelWriteFallback | None] | None = None,
     ) -> None:
         """Write separate levels while holding the gateway lock."""
 
@@ -509,6 +576,7 @@ class WriteController:
             room,
             supply_level,
             extract_level,
+            level_fallback=level_fallback,
         )
 
     async def _async_set_operation_mode_locked(self, room_key: str, operation_mode: str) -> None:
@@ -624,6 +692,7 @@ class WriteController:
         read_back: bool = False,
         use_write_result: bool = False,
         clears_intensive: bool = False,
+        level_fallback: tuple[int, LevelWriteFallback | None] | None = None,
     ) -> None:
         """Write and verify one setting while holding the gateway lock.
 
@@ -635,14 +704,6 @@ class WriteController:
         overlay = self._overlays.get(write_key)
         # Only a read after the write changes this, regardless of wall-clock jumps.
         baseline = self._group_health(room.key, group)
-        if write_key.startswith(CONTROL_SETTING_WRITE_PREFIX) and isinstance(expected_value, int):
-            self.confirmations.check_control_level_range(
-                room,
-                self._state_fn(room.key) or EMPTY_ROOM_STATE,
-                write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX),
-                expected_value,
-                unit_name=self._unit_display_name(room),
-            )
 
         try:
             confirmed_expected = await self._async_send_write_locked(
@@ -663,22 +724,25 @@ class WriteController:
             raise
         except (MeltemModbusError, HomeAssistantError) as err:
             self._notify_room(room.key)
-            attempted = await self._refresh_after_write(
-                room,
-                refresh_plan=readback_plan,
-                connection_error=err if isinstance(err, MeltemConnectionError) else None,
-            )
+            try:
+                attempted = await self._refresh_after_write(
+                    room,
+                    refresh_plan=readback_plan,
+                    connection_error=err if isinstance(err, MeltemConnectionError) else None,
+                )
+            except asyncio.CancelledError:
+                self._handle_unattempted_failure_readback(room.key, group, baseline, readback_plan)
+                raise
             if not attempted:
-                if group == "flow_control":
-                    self._mark_flow_write_uncertain(room.key, baseline)
-                    self._notify_room(room.key)
-                self._reschedule_readback(room.key, readback_plan)
+                self._handle_unattempted_failure_readback(room.key, group, baseline, readback_plan)
             self._raise_write_failed(room, err)
 
         if write_key == "airflow_levels" or (
             write_key == "operation_mode" and confirmed_expected == OPERATION_MODE_OFF
         ):
             self._runtimes[room.key].uncertain_flow = None
+        if level_fallback is not None:
+            self._apply_level_fallback(room, *level_fallback, baseline)
         if overlay is not None:
             overlay.set(room.key, confirmed_expected)
         else:
@@ -705,16 +769,32 @@ class WriteController:
         ):
             self._notify_room(room.key)
 
-    def _apply_level_fallback(
-        self, room: RoomConfig, level: int, fallback: LevelWriteFallback | None
+    def _handle_unattempted_failure_readback(
+        self,
+        room_key: str,
+        group: str,
+        baseline: ReadHealth,
+        readback_plan: RefreshPlan,
     ) -> None:
-        """Record the fallback of a fan write that the gateway accepted."""
+        """Mark flow uncertain when a failed flow write cannot be read back, and reschedule."""
+
+        if group == "flow_control":
+            self._mark_flow_write_uncertain(room_key, baseline)
+            self._notify_room(room_key)
+        self._reschedule_readback(room_key, readback_plan)
+
+    def _apply_level_fallback(
+        self,
+        room: RoomConfig,
+        level: int,
+        fallback: LevelWriteFallback | None,
+        baseline: ReadHealth,
+    ) -> None:
+        """Record or clear the fallback of an accepted fan write before notifying listeners."""
 
         runtime = self._runtimes[room.key]
         if fallback is None:
-            if runtime.level_fallback is not None:
-                runtime.level_fallback = None
-                self._notify_room(room.key)
+            runtime.level_fallback = None
             return
         if fallback == LEVEL_WRITE_FALLBACK_BALANCED:
             _LOGGER.warning(
@@ -731,17 +811,16 @@ class WriteController:
                 room.name,
                 room.slave,
             )
-        runtime.level_fallback = (fallback, self._group_health(room.key, "flow_control"))
-        self._notify_room(room.key)
+        runtime.level_fallback = (fallback, baseline)
 
     def _mark_flow_write_uncertain(self, room_key: str, baseline: ReadHealth) -> None:
         self._runtimes[room_key].uncertain_flow = (
             baseline,
             self._group_health(room_key, "flow"),
         )
-        for previous_key, flow_overlay in self._overlays.items():
-            if write_group(previous_key) == "flow_control":
-                flow_overlay.clear(room_key, notify=False)
+        # All optimistic overlays represent flow_control/intensive state.
+        for flow_overlay in self._overlays.values():
+            flow_overlay.clear(room_key, notify=False)
 
     def _raise_write_failed(
         self, room: RoomConfig, err: MeltemModbusError | HomeAssistantError
