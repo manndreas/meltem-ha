@@ -16,7 +16,7 @@ VITEST_CMD := npm run --silent test:cov
 VITEST_BROWSER_CMD := npm run --silent test:browser
 endif
 
-.PHONY: help sync check check-ai check-changed check-full pre-push install-hooks ship deploy-check deploy deploy-official lint hygiene format mypy test frontend-build js-check test-browser ws-types ws-types-check i18n-sync i18n-check docs-lint screenshots
+.PHONY: help sync check check-ai check-changed check-full pre-push install-hooks ship deploy-check deploy deploy-official lint hygiene format mypy test frontend-build js-check test-browser brand-assets ws-types ws-types-check i18n-sync i18n-check docs-lint screenshots
 
 help:
 	@echo "Meltem developer targets:"
@@ -39,6 +39,7 @@ help:
 	@echo "  make frontend-build  Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"
 	@echo "  make js-check        Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
 	@echo "  make test-browser    Run real-Chromium Vitest Browser Mode Lit component tests"
+	@echo "  make brand-assets    Regenerate brand SVGs (docs/images/brand/) and banner/HA brand PNGs"
 	@echo "  make ws-types        Regenerate frontend/src/generated/ws_types.ts from custom_components/meltem_ventilation/frontend/schemas.py"
 	@echo "  make ws-types-check  Verify frontend/src/generated/ws_types.ts is in sync without writing"
 	@echo "  make i18n-sync       Sync translations/en.json & per-card i18n/*.ts and validate locale parity"
@@ -126,6 +127,9 @@ js-check: ws-types-check
 
 test-browser:
 	$(VITEST_BROWSER_CMD)
+
+brand-assets:
+	$(PYTHON) tools/generate_brand_assets.py
 
 ws-types:
 	$(PYTHON) tools/generate_ws_types.py

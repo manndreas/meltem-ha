@@ -1,191 +1,92 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 730" width="740" height="730" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-label="Meltem Modbus architecture: decentralized M-WRG room units communicate over local RF with the M-WRG-GW gateway, connected via local Modbus to the bus-safe Meltem Modbus coordinator driving Home Assistant entities and the built-in dashboard">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 374" width="680" height="424" font-family="Avenir Next, -apple-system, 'Segoe UI', system-ui, sans-serif" role="img" aria-label="Meltem Modbus architecture showing Meltem M-WRG room units, Local RF, M-WRG-GW gateway, Local Modbus, Modbus Coordinator, Entities and Actions, and Dashboard">
   <defs>
-    <linearGradient id="mv-dark-card" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#19232c"/>
-      <stop offset="100%" stop-color="#131c24"/>
-    </linearGradient>
-    <linearGradient id="mv-dark-sub" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#1e2c37"/>
-      <stop offset="100%" stop-color="#18232d"/>
-    </linearGradient>
-    <linearGradient id="mv-dark-hero" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#122d3f"/>
-      <stop offset="100%" stop-color="#0c1f2c"/>
-    </linearGradient>
-    <marker id="mv-dark-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto">
-      <path d="M0 1.2 L9.4 5 L0 8.8 Z" fill="#38bdf8"/>
+    <pattern id="mv-dark-hatch" width="6" height="6" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="0" x2="0" y2="6" stroke="#243142" stroke-width="1.3"/>
+    </pattern>
+    <marker id="mv-dark-sky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto">
+      <path d="M1 1.6 L8.4 5 L1 8.4 Z" fill="#38BDF8"/>
     </marker>
-    <marker id="mv-dark-arrow-rev" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto">
-      <path d="M10 1.2 L0.6 5 L10 8.8 Z" fill="#38bdf8"/>
+    <marker id="mv-dark-skyr" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto">
+      <path d="M9 1.6 L1.6 5 L9 8.4 Z" fill="#38BDF8"/>
     </marker>
-    <marker id="mv-dark-rf-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto">
-      <path d="M0 1.2 L9.4 5 L0 8.8 Z" fill="#2dd4bf"/>
+    <marker id="mv-dark-amb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto">
+      <path d="M1 1.6 L8.4 5 L1 8.4 Z" fill="#F59E0B"/>
     </marker>
-    <marker id="mv-dark-rf-arrow-rev" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto">
-      <path d="M10 1.2 L0.6 5 L10 8.8 Z" fill="#2dd4bf"/>
+    <marker id="mv-dark-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto">
+      <path d="M1 1.6 L8.4 5 L1 8.4 Z" fill="#8A9FB4"/>
+    </marker>
+    <marker id="mv-dark-mr" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto">
+      <path d="M9 1.6 L1.6 5 L9 8.4 Z" fill="#8A9FB4"/>
     </marker>
   </defs>
 
-  <!-- TIER 1: Decentralized M-WRG Room Units (y=14..156) -->
-  <rect x="16" y="14" width="708" height="142" rx="16" fill="url(#mv-dark-card)" stroke="#2b3e4e" stroke-width="1.5"/>
-  <rect x="30" y="26" width="30" height="30" rx="8" fill="#1e3344"/>
-  <g transform="translate(45, 41)" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <path d="M-8 -1 L0 -8 L8 -1"/>
-    <path d="M-6 -2.5 V7 H6 V-2.5"/>
-    <path d="M-2.5 2.5 H2.5"/>
-  </g>
-  <text x="70" y="46" font-size="17" font-weight="700" fill="#e6f1f8">M-WRG Room Units</text>
-  <text x="710" y="45" text-anchor="end" font-size="13" fill="#89a5b8">1..N decentralized units · 7 profiles</text>
+  <!-- Header -->
+  <text x="300" y="24" text-anchor="middle" font-size="15" font-weight="600" letter-spacing="-0.1" fill="#EAF2FA">Meltem M-WRG Units (1..N)</text>
 
-  <!-- Room Card 1: Living Room (x=30..248) -->
-  <rect x="30" y="66" width="218" height="76" rx="11" fill="url(#mv-dark-sub)" stroke="#2d4354" stroke-width="1.1"/>
-  <text x="42" y="87" font-size="14.5" font-weight="700" fill="#e6f1f8">Living Room</text>
-  <text x="236" y="87" text-anchor="end" font-size="12" font-weight="600" fill="#89a7bc">M-WRG-II -FC</text>
-  <rect x="42" y="96" width="54" height="22" rx="6" fill="#143245" stroke="#235777" stroke-width="1"/>
-  <text x="69" y="111.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#5cc8ff">40 ↑</text>
-  <rect x="102" y="96" width="54" height="22" rx="6" fill="#3a2717" stroke="#754922" stroke-width="1"/>
-  <text x="129" y="111.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#fb923c">40 ↓</text>
-  <text x="236" y="111.5" text-anchor="end" font-size="12.5" fill="#9cb5c7">rH · CO₂</text>
-  <text x="42" y="133" font-size="12" fill="#7c97ab">Balanced · HRV 85%</text>
+  <!-- Ground Datum -->
+  <line x1="18" y1="180" x2="582" y2="180" stroke="#1F2B3A" stroke-width="1.2"/>
 
-  <!-- Room Card 2: Bedroom (x=261..479) -->
-  <rect x="261" y="66" width="218" height="76" rx="11" fill="url(#mv-dark-sub)" stroke="#2d4354" stroke-width="1.1"/>
-  <text x="273" y="87" font-size="14.5" font-weight="700" fill="#e6f1f8">Bedroom</text>
-  <text x="467" y="87" text-anchor="end" font-size="12" font-weight="600" fill="#89a7bc">M-WRG-II -F</text>
-  <rect x="273" y="96" width="54" height="22" rx="6" fill="#143245" stroke="#235777" stroke-width="1"/>
-  <text x="300" y="111.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#5cc8ff">25 ↑</text>
-  <rect x="333" y="96" width="54" height="22" rx="6" fill="#3a2717" stroke="#754922" stroke-width="1"/>
-  <text x="360" y="111.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#fb923c">25 ↓</text>
-  <text x="467" y="111.5" text-anchor="end" font-size="12.5" fill="#9cb5c7">Humidity</text>
-  <text x="273" y="133" font-size="12" fill="#7c97ab">Balanced · HRV 86%</text>
+  <!-- House Elevation + Mitered Hatched Exterior Walls -->
+  <path d="M90 66.1 L300 38 L510 66.1 V180 H90 Z" fill="#131922" stroke="none"/>
+  <line x1="226" y1="47.9" x2="226" y2="180" stroke="#1F2B3A" stroke-width="1.3"/>
+  <line x1="374" y1="47.9" x2="374" y2="180" stroke="#1F2B3A" stroke-width="1.3"/>
 
-  <!-- Room Card 3: Bathroom (x=492..710) -->
-  <rect x="492" y="66" width="218" height="76" rx="11" fill="url(#mv-dark-sub)" stroke="#2d4354" stroke-width="1.1"/>
-  <text x="504" y="87" font-size="14.5" font-weight="700" fill="#e6f1f8">Bathroom</text>
-  <text x="698" y="87" text-anchor="end" font-size="12" font-weight="600" fill="#89a7bc">M-WRG-S -F</text>
-  <rect x="504" y="96" width="54" height="22" rx="6" fill="#143245" stroke="#235777" stroke-width="1"/>
-  <text x="531" y="111.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#5cc8ff">30 ↑</text>
-  <rect x="564" y="96" width="54" height="22" rx="6" fill="#3a2717" stroke="#754922" stroke-width="1"/>
-  <text x="591" y="111.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#fb923c">35 ↓</text>
-  <text x="698" y="111.5" text-anchor="end" font-size="12.5" fill="#9cb5c7">Humidity</text>
-  <text x="504" y="133" font-size="12" fill="#7c97ab">Unbalanced · filter 22 d</text>
+  <polygon points="76,68 90,66.1 90,180 76,180" fill="url(#mv-dark-hatch)" stroke="#3E5570" stroke-width="1.4" stroke-linejoin="round"/>
+  <polygon points="510,66.1 524,68 524,180 510,180" fill="url(#mv-dark-hatch)" stroke="#3E5570" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M76 68 L300 38 L524 68" fill="none" stroke="#3E5570" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="76" y1="180" x2="524" y2="180" stroke="#3E5570" stroke-width="1.5"/>
 
-  <!-- CONNECTOR 1: Wireless Local RF (y=156..204, 48px span) -->
-  <line x1="370" y1="163" x2="370" y2="197" stroke="#2dd4bf" stroke-width="2.2" stroke-dasharray="4 3" marker-start="url(#mv-dark-rf-arrow-rev)" marker-end="url(#mv-dark-rf-arrow)"/>
-  <rect x="386" y="168" width="154" height="24" rx="12" fill="#132d30" stroke="#226862" stroke-width="1"/>
-  <text x="463" y="184.5" text-anchor="middle" font-size="12.5" font-weight="700" fill="#5eead4">Local wireless RF</text>
+  <!-- Room Labels -->
+  <text x="158" y="75" text-anchor="middle" font-size="12.5" font-weight="600" fill="#8A9FB4">Room 1</text>
+  <text x="442" y="75" text-anchor="middle" font-size="12.5" font-weight="600" fill="#8A9FB4">Room N</text>
 
-  <!-- TIER 2: M-WRG-GW Gateway Bridge (y=204..300) -->
-  <rect x="16" y="204" width="708" height="96" rx="16" fill="url(#mv-dark-card)" stroke="#2b3e4e" stroke-width="1.5"/>
-  <circle cx="56" cy="252" r="24" fill="#182e3d" stroke="#2c5570" stroke-width="1.3"/>
-  <g transform="translate(56, 254)" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <rect x="-10" y="-2" width="20" height="10" rx="2.4"/>
-    <circle cx="-5" cy="3" r="1.2" fill="#34d399" stroke="none"/>
-    <circle cx="-0.8" cy="3" r="1.2" fill="#38bdf8" stroke="none"/>
-    <line x1="3.5" y1="3" x2="7" y2="3" stroke-width="1.6"/>
-    <path d="M0 -2 V-6.5"/>
-    <path d="M-4.5 -9 Q0 -12.5 4.5 -9" stroke="#2dd4bf"/>
-    <path d="M-7.5 -12 Q0 -17 7.5 -12" stroke="#2dd4bf" opacity="0.65"/>
+  <!-- Left Embedded M-WRG Unit (Counterflow Heat Exchanger) -->
+  <rect x="66" y="96" width="34" height="50" rx="8" fill="#0D131A" stroke="#3E5570" stroke-width="1.5"/>
+  <rect x="72" y="106" width="22" height="30" rx="5" fill="#2DD4BF" fill-opacity="0.12" stroke="#2DD4BF" stroke-opacity="0.45" stroke-width="1.1"/>
+  <path d="M18 110 H66 C78 110, 88 132, 100 132 H142" fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" marker-end="url(#mv-dark-sky)"/>
+  <path d="M144 110 H100 C88 110, 78 132, 66 132 H20" fill="none" stroke="#F59E0B" stroke-width="2" stroke-linecap="round" marker-end="url(#mv-dark-amb)"/>
+
+  <!-- Right Embedded M-WRG Unit -->
+  <rect x="500" y="96" width="34" height="50" rx="8" fill="#0D131A" stroke="#3E5570" stroke-width="1.5"/>
+  <rect x="506" y="106" width="22" height="30" rx="5" fill="#2DD4BF" fill-opacity="0.12" stroke="#2DD4BF" stroke-opacity="0.45" stroke-width="1.1"/>
+  <path d="M582 110 H534 C522 110, 512 132, 500 132 H458" fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" marker-end="url(#mv-dark-sky)"/>
+  <path d="M456 110 H500 C512 110, 522 132, 534 132 H580" fill="none" stroke="#F59E0B" stroke-width="2" stroke-linecap="round" marker-end="url(#mv-dark-amb)"/>
+
+  <!-- Local RF Links -->
+  <path d="M104 102 Q188 68 252 108" fill="none" stroke="#2DD4BF" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <path d="M496 102 Q412 68 348 108" fill="none" stroke="#2DD4BF" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <text x="300" y="81" text-anchor="middle" font-size="13" font-weight="500" fill="#8A9FB4">Local RF</text>
+
+  <!-- Central M-WRG-GW Gateway -->
+  <line x1="300" y1="102" x2="300" y2="116" stroke="#3E5570" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="300" cy="100" r="2.6" fill="#2DD4BF"/>
+  <rect x="242" y="116" width="116" height="38" rx="8" fill="#0D131A" stroke="#3E5570" stroke-width="1.5"/>
+  <text x="300" y="140" text-anchor="middle" font-size="14" font-weight="600" fill="#EAF2FA">M-WRG-GW</text>
+
+  <!-- Bidirectional Local Modbus Link -->
+  <line x1="300" y1="160" x2="300" y2="216" stroke="#38BDF8" stroke-width="2" marker-start="url(#mv-dark-skyr)" marker-end="url(#mv-dark-sky)"/>
+  <text x="314" y="203" text-anchor="start" font-size="13.5" font-weight="600" fill="#38BDF8">Local Modbus (USB / TCP)</text>
+
+  <!-- Modbus Coordinator Card -->
+  <rect x="76" y="222" width="448" height="74" rx="12" fill="#131922" stroke="#38BDF8" stroke-width="1.5"/>
+  <text x="300" y="247" text-anchor="middle" font-size="15" font-weight="600" letter-spacing="-0.2" fill="#EAF2FA">Modbus Coordinator</text>
+  <g transform="translate(92, 259)">
+    <rect x="0" y="0" width="132" height="25" rx="6" fill="#38BDF8" fill-opacity="0.11" stroke="#38BDF8" stroke-width="1.2"/>
+    <text x="66" y="16.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#38BDF8">Staggered Polling</text>
+    <rect x="142" y="0" width="132" height="25" rx="6" fill="#F59E0B" fill-opacity="0.12" stroke="#F59E0B" stroke-width="1.2"/>
+    <text x="208" y="16.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#F59E0B">Write Verify</text>
+    <rect x="284" y="0" width="132" height="25" rx="6" fill="#2DD4BF" fill-opacity="0.12" stroke="#2DD4BF" stroke-width="1.2"/>
+    <text x="350" y="16.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#2DD4BF">Local HRV</text>
   </g>
 
-  <text x="92" y="244" font-size="18" font-weight="700" fill="#e6f1f8">M-WRG-GW Gateway</text>
-  <rect x="92" y="256" width="178" height="24" rx="12" fill="#133329" stroke="#246e55" stroke-width="1"/>
-  <text x="181" y="272.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#6ee7b7">Zero cloud after pairing</text>
+  <!-- Home Assistant Outputs -->
+  <line x1="184" y1="302" x2="184" y2="322" stroke="#8A9FB4" stroke-width="1.6" marker-start="url(#mv-dark-mr)" marker-end="url(#mv-dark-m)"/>
+  <line x1="416" y1="296" x2="416" y2="322" stroke="#8A9FB4" stroke-width="1.6" marker-end="url(#mv-dark-m)"/>
+  <text x="428" y="314" text-anchor="start" font-size="12.5" font-weight="500" fill="#73889E">No extra bus reads</text>
 
-  <!-- Right side of Gateway: 3 Local Transport Chips -->
-  <text x="536" y="232" text-anchor="middle" font-size="11.5" font-weight="700" letter-spacing="0.7" fill="#7c97ab">LOCAL MODBUS LINKS · SINGLE BUS</text>
-  <rect x="364" y="244" width="100" height="36" rx="9" fill="url(#mv-dark-sub)" stroke="#2d4354" stroke-width="1.1"/>
-  <text x="414" y="266.5" text-anchor="middle" font-size="13.5" font-weight="600" fill="#d3e6f2">USB serial</text>
+  <rect x="76" y="328" width="216" height="38" rx="10" fill="#131922" stroke="#243142" stroke-width="1.4"/>
+  <text x="184" y="352" text-anchor="middle" font-size="14.5" font-weight="600" letter-spacing="-0.2" fill="#EAF2FA">Entities &amp; Actions</text>
 
-  <rect x="472" y="244" width="118" height="36" rx="9" fill="url(#mv-dark-sub)" stroke="#2d4354" stroke-width="1.1"/>
-  <text x="531" y="266.5" text-anchor="middle" font-size="13.5" font-weight="600" fill="#d3e6f2">RTU over TCP</text>
-
-  <rect x="598" y="244" width="112" height="36" rx="9" fill="url(#mv-dark-sub)" stroke="#2d4354" stroke-width="1.1"/>
-  <text x="654" y="266.5" text-anchor="middle" font-size="13.5" font-weight="600" fill="#9eb7c9">Modbus TCP</text>
-
-  <!-- CONNECTOR 2: Serialized Local Modbus Bus (y=300..348, 48px span) -->
-  <line x1="370" y1="307" x2="370" y2="341" stroke="#38bdf8" stroke-width="2.2" marker-start="url(#mv-dark-arrow-rev)" marker-end="url(#mv-dark-arrow)"/>
-  <rect x="386" y="312" width="214" height="24" rx="12" fill="#133042" stroke="#246082" stroke-width="1"/>
-  <text x="493" y="328.5" text-anchor="middle" font-size="12.5" font-weight="700" fill="#7dd3fc">Local Modbus · 0.5–10 req/s</text>
-
-  <!-- TIER 3: Meltem Modbus Coordinator — Hero Card (y=348..534) -->
-  <rect x="16" y="348" width="708" height="186" rx="18" fill="url(#mv-dark-hero)" stroke="#38bdf8" stroke-width="2.2"/>
-
-  <!-- Hexagonal Counterflow HRV Emblem + Header -->
-  <circle cx="52" cy="378" r="20" fill="#163a4f" stroke="#2d6a8e" stroke-width="1.3"/>
-  <g transform="translate(52, 378) scale(0.64)">
-    <polygon points="-11,-17 11,-17 20,0 11,17 -11,17 -20,0" fill="#0f2836" stroke="#3f82ab" stroke-width="1.7" stroke-linejoin="round"/>
-    <path d="M-23 -10 C-10 -10, 10 10, 22 10" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
-    <path d="M18 6.5 L23 10 L18 13.5" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M23 -10 C10 -10, -10 10, -22 10" fill="none" stroke="#fb923c" stroke-width="3" stroke-linecap="round"/>
-    <path d="M-18 6.5 L-23 10 L-18 13.5" fill="none" stroke="#fb923c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="0" cy="0" r="4.8" fill="#10b981" stroke="#0c1f2c" stroke-width="1.4"/>
-  </g>
-  <text x="84" y="384" font-size="19.5" font-weight="700" fill="#38bdf8">Meltem Modbus Coordinator</text>
-  <rect x="524" y="365" width="186" height="26" rx="13" fill="#163a4f" stroke="#2c6485" stroke-width="1"/>
-  <text x="617" y="382.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#bfe6fa">Home Assistant · Bus-safe</text>
-
-  <!-- 2x2 Internal Architecture Modules (w=334, h=52 each) -->
-  <!-- Top Left -->
-  <rect x="30" y="408" width="334" height="52" rx="10" fill="#163549" stroke="#285978" stroke-width="1.1"/>
-  <rect x="39" y="417" width="4" height="34" rx="2" fill="#38bdf8"/>
-  <text x="53" y="430" font-size="14.5" font-weight="700" fill="#e6f1f8">Staggered poll scheduler</text>
-  <text x="53" y="449" font-size="13" fill="#9ec5db">10 s airflow · 60 s climate · 1 h filter</text>
-
-  <!-- Top Right -->
-  <rect x="376" y="408" width="334" height="52" rx="10" fill="#163549" stroke="#285978" stroke-width="1.1"/>
-  <rect x="385" y="417" width="4" height="34" rx="2" fill="#38bdf8"/>
-  <text x="399" y="430" font-size="14.5" font-weight="700" fill="#e6f1f8">Gateway lock &amp; backoff</text>
-  <text x="399" y="449" font-size="13" fill="#9ec5db">Grouped reads · per-unit recovery</text>
-
-  <!-- Bottom Left -->
-  <rect x="30" y="470" width="334" height="52" rx="10" fill="#163549" stroke="#285978" stroke-width="1.1"/>
-  <rect x="39" y="479" width="4" height="34" rx="2" fill="#fb923c"/>
-  <text x="53" y="492" font-size="14.5" font-weight="700" fill="#e6f1f8">Atomic m³/h &amp; write readback</text>
-  <text x="53" y="511" font-size="13" fill="#9ec5db">pending → target / measured state</text>
-
-  <!-- Bottom Right -->
-  <rect x="376" y="470" width="334" height="52" rx="10" fill="#163549" stroke="#285978" stroke-width="1.1"/>
-  <rect x="385" y="479" width="4" height="34" rx="2" fill="#10b981"/>
-  <text x="399" y="492" font-size="14.5" font-weight="700" fill="#e6f1f8">Local HRV &amp; psychrometrics</text>
-  <text x="399" y="511" font-size="13" fill="#9ec5db">HRV % · ΔT · g/m³ · kWh (0 bus reads)</text>
-
-  <!-- CONNECTOR 3: Dual Vertical Bidirectional Arrows to Home Assistant Outputs (y=534..580, 46px span) -->
-  <line x1="189" y1="541" x2="189" y2="573" stroke="#38bdf8" stroke-width="2.2" marker-start="url(#mv-dark-arrow-rev)" marker-end="url(#mv-dark-arrow)"/>
-  <text x="204" y="561.5" font-size="12.5" font-weight="600" fill="#89a7bc">State &amp; actions</text>
-
-  <line x1="551" y1="541" x2="551" y2="573" stroke="#38bdf8" stroke-width="2.2" marker-start="url(#mv-dark-arrow-rev)" marker-end="url(#mv-dark-arrow)"/>
-  <text x="566" y="561.5" font-size="12.5" font-weight="600" fill="#89a7bc">WS push · 0 reads</text>
-
-  <!-- TIER 4: Home Assistant Outputs (y=580..718, 2 cards w=346 each) -->
-  <!-- Left Card: Entities & Actions -->
-  <rect x="16" y="580" width="346" height="138" rx="16" fill="url(#mv-dark-card)" stroke="#2b3e4e" stroke-width="1.5"/>
-  <rect x="30" y="592" width="30" height="30" rx="8" fill="#1e3344"/>
-  <g transform="translate(45, 607)" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" fill="none">
-    <line x1="-7" y1="-4.5" x2="7" y2="-4.5"/><circle cx="-2" cy="-4.5" r="2.2" fill="#38bdf8"/>
-    <line x1="-7" y1="4.5" x2="7" y2="4.5"/><circle cx="3" cy="4.5" r="2.2" fill="#fb923c" stroke="#fb923c"/>
-  </g>
-  <text x="70" y="612" font-size="17" font-weight="700" fill="#e6f1f8">Entities &amp; Actions</text>
-
-  <circle cx="38" cy="640" r="3" fill="#38bdf8"/>
-  <text x="50" y="644.5" font-size="13.5" fill="#bdd2e0">Supply / extract &amp; linked fans</text>
-  <circle cx="38" cy="664" r="3" fill="#38bdf8"/>
-  <text x="50" y="668.5" font-size="13.5" fill="#bdd2e0">Quick, sensor &amp; intensive modes</text>
-  <circle cx="38" cy="688" r="3" fill="#fb923c"/>
-  <text x="50" y="692.5" font-size="13.5" fill="#bdd2e0">set_airflow, cross-vent &amp; filter triggers</text>
-
-  <!-- Right Card: Meltem Dashboard -->
-  <rect x="378" y="580" width="346" height="138" rx="16" fill="url(#mv-dark-card)" stroke="#2b3e4e" stroke-width="1.5"/>
-  <rect x="392" y="592" width="30" height="30" rx="8" fill="#1e3344"/>
-  <g transform="translate(407, 607)" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <path d="M-7 5.5 V0.5 M-1.5 5.5 V-5.5 M4 5.5 V-2.5 M7.5 5.5 H-8"/>
-  </g>
-  <text x="432" y="612" font-size="17" font-weight="700" fill="#e6f1f8">Meltem Dashboard</text>
-
-  <circle cx="400" cy="640" r="3" fill="#38bdf8"/>
-  <text x="412" y="644.5" font-size="13.5" fill="#bdd2e0">Zero-YAML sidebar &amp; 7 Lit cards (EN/DE)</text>
-  <circle cx="400" cy="664" r="3" fill="#fb923c"/>
-  <text x="412" y="668.5" font-size="13.5" fill="#bdd2e0">Whole-house cockpit &amp; cross-vent studio</text>
-  <circle cx="400" cy="688" r="3" fill="#10b981"/>
-  <text x="412" y="692.5" font-size="13.5" fill="#bdd2e0">4-stream HRV, 6h–7d charts &amp; link health</text>
+  <rect x="308" y="328" width="216" height="38" rx="10" fill="#131922" stroke="#243142" stroke-width="1.4"/>
+  <text x="416" y="352" text-anchor="middle" font-size="14.5" font-weight="600" letter-spacing="-0.2" fill="#EAF2FA">Dashboard</text>
 </svg>
