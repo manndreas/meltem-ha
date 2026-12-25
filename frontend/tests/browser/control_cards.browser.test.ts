@@ -287,6 +287,50 @@ describe("Meltem control cards in real Chromium", () => {
     await cls.card.updateComplete;
     expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
     assertNoOverflow(cls.haCard, "room-cls@360");
+
+    // Verify split hero baseline alignment at normal card width (45 ↑ / 50 ↓ m³/h [−5 m³/h] · Ist 50/50)
+    const baseline = await mountCard<MeltemRoomCard>({
+      tag: "mv-browser-room-card",
+      width: 520,
+      height: 500,
+      dark: true,
+      config: { unit: "slave_2", layout: "compact", navigation_path: "room-slave-2" },
+      hass: makeBrowserHass(
+        makeBrowserRoomPayload({
+          name: "Wohnzimmer",
+          airflow_linked: false,
+          supply_level: 45,
+          extract_level: 50,
+          supply_measured: 50,
+          extract_measured: 50,
+          write_status: null,
+          alerts: [],
+        }),
+      ),
+      waitForSelector: ".mv-hero-actual",
+    });
+    const textBottom = (el: Element): number => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node: Node | null = walker.nextNode();
+      while (node && !(node.textContent ?? "").trim()) {
+        node = walker.nextNode();
+      }
+      expect(node).not.toBeNull();
+      const range = document.createRange();
+      range.selectNodeContents(node!);
+      return range.getBoundingClientRect().bottom;
+    };
+    const unitEl = baseline.card.shadowRoot!.querySelector(".mv-hero-unit")!;
+    const balanceChipEl = baseline.card.shadowRoot!.querySelector(".mv-balance-chip")!;
+    const actualEl = baseline.card.shadowRoot!.querySelector(".mv-hero-actual")!;
+    const unitBottom = textBottom(unitEl);
+    const chipTextSpan = balanceChipEl.querySelector("span:not(.mv-sr-only)")!;
+    const chipBottom = textBottom(chipTextSpan);
+    const actualBottom = textBottom(actualEl);
+    expect(Math.abs(actualBottom - unitBottom)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(chipBottom - unitBottom)).toBeLessThanOrEqual(2);
+    baseline.cleanup();
+
     pushRoom(
       makeBrowserRoomPayload({
         name: "Wohn-/Esszimmer",
@@ -809,6 +853,7 @@ describe("Meltem control cards in real Chromium", () => {
       }
 
       expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-cv-unit-cap")).toBeNull();
       assertNoOverflow(haCard, `cross-vent@${width}`);
       cleanup();
     }

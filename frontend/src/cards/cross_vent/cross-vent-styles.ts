@@ -251,13 +251,6 @@ export const CROSS_VENT_CARD_STYLES = css`
     overflow-wrap: anywhere;
   }
 
-  .mv-cv-unit-cap {
-    font-size: var(--mv-font-xs);
-    line-height: 1.25;
-    color: var(--secondary-text-color);
-    font-variant-numeric: tabular-nums;
-  }
-
   .mv-cv-write-badge {
     display: inline-flex;
     align-items: center;

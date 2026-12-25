@@ -52,6 +52,7 @@ from ..models import (
     room_has_entity,
     sensor_control_options,
 )
+from ..read_health import group_stale
 from ..units import gateway_aggregate, loaded_coordinator
 from ..write_confirmation import confirmation_status, is_recent
 from .schemas import (
@@ -879,7 +880,9 @@ def unit_alerts(
         and state.value_error_status is True
     ):
         _add("unit_value_error", "warning", "value_error_status")
-    if not offline and coordinator.data_health_stale(room.key) is True:
+    if not offline and any(
+        group_stale(state, group_key) is True for group_key, _ in state.group_read_health
+    ):
         _add("unit_data_health", "warning", "data_health")
     if status_ok and state.frost_protection_active is True:
         _add("unit_frost", "warning", "frost_protection_active")
