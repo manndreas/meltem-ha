@@ -20,6 +20,12 @@
         "remove": "Fehlende Geräte entfernen"
       }
     },
+    "dashboard_export_format": {
+      "options": {
+        "yaml": "YAML",
+        "json": "JSON"
+      }
+    },
     "dashboard_export_language": {
       "options": {
         "en": "Englisch",
@@ -137,7 +143,7 @@
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
       "invalid_host": "Bitte einen gültigen Hostnamen oder eine IP-Adresse eingeben.",
       "invalid_serial_port": "Bitte einen gültigen seriellen Gerätepfad eingeben.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor sie in Home Assistant hinzugefügt werden.",
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Bitte sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor sie in Home Assistant hinzugefügt werden.",
       "port_in_use": "Eine andere Integration verwendet diese Verbindung bereits mit anderen Einstellungen.",
       "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll."
     },
@@ -170,7 +176,7 @@
       },
       "edit_request_rate": {
         "title": "Abfragerate ändern",
-        "description": "Gemeinsames Limit für Modbus-Leseanfragen über alle Geräte festlegen (Standard: 4\u00a0Anfragen/s). Wert bei Timeouts oder gemeinsam genutztem seriellem Port verringern; für schnellere Aktualisierungen bei vielen Geräten erhöhen. Die Gateway-Verbindung lässt sich über die Neukonfiguration der Integration ändern.",
+        "description": "Gemeinsames Limit für Modbus-Leseanfragen über alle Geräte festlegen (Standard: 4\u00a0Anfragen/s). Wert bei Timeouts oder gemeinsam genutzter Modbus-Verbindung verringern; für schnellere Aktualisierungen bei vielen Geräten erhöhen. Die Gateway-Verbindung lässt sich über die Neukonfiguration der Integration ändern.",
         "data": {
           "max_requests_per_second": "Maximale Anfragen pro Sekunde"
         },
@@ -180,7 +186,7 @@
       },
       "rescan_units": {
         "title": "Meltem-Geräteliste neu scannen",
-        "description": "Das Meltem-Gateway nach verbundenen Meltem-M-WRG-Geräten durchsuchen und die Profile aktualisieren. Werden bisher in Home Assistant eingerichtete Geräte nicht mehr gemeldet, lässt sich im nächsten Schritt wählen, ob sie behalten oder entfernt werden sollen."
+        "description": "Das Meltem-Gateway nach verbundenen Meltem-M-WRG-Geräten durchsuchen und die Profile aktualisieren. Werden bisher in Home Assistant eingerichtete Geräte nicht mehr gemeldet, lässt sich anschließend wählen, ob sie behalten oder entfernt werden sollen."
       },
       "confirm_remove": {
         "title": "Vom Gateway nicht gemeldete Geräte",
@@ -243,7 +249,7 @@
     },
     "error": {
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor erneut gescannt wird."
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Bitte sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor erneut gescannt wird."
     }
   },
   "triggers": {
@@ -548,7 +554,7 @@
   "services": {
     "set_airflow": {
       "name": "Volumenstrom einstellen",
-      "description": "Stellt den Zu- und Abluftvolumenstrom in m³/h für ein oder mehrere Meltem-Geräte in einem einzigen Befehl ein. Einzelne Geräte, eine beliebige Lüfter-Entität oder das Gateway für alle angeschlossenen Geräte auswählen.",
+      "description": "Stellt den Zu- und Abluftvolumenstrom in m³/h für ein oder mehrere Meltem-Geräte in einem einzigen Befehl ein. Einzelne Geräte, eine beliebige Lüfter-Entität oder das Gateway für alle verbundenen Geräte auswählen.",
       "fields": {
         "supply_airflow": {
           "name": "Zuluftvolumenstrom",
@@ -600,7 +606,7 @@
         },
         "unit": {
           "name": "Gerät",
-          "description": "Gerätename, Geräte-ID oder Geräteschlüssel beim Export der Einzelraum-Detailansicht."
+          "description": "Meltem-Gerät für den Export der Einzelraum-Detailansicht (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
         }
       }
     }
@@ -613,7 +619,7 @@
       "message": "Der Volumenstrom der Gegenrichtung von {unit} ist aktuell unbekannt, daher kann keine einzelne Richtung ausgeschaltet werden. Bitte erneut versuchen, sobald das Gerät seinen Volumenstrom meldet."
     },
     "airflow_unknown": {
-      "message": "Der aktuelle Volumenstrom von {unit} ist unbekannt, daher kann diese Änderung nicht sicher ausgeführt werden. Auf die nächste Aktualisierung warten oder beide Richtungen direkt über die Aktion „Volumenstrom einstellen“ vorgeben."
+      "message": "Der aktuelle Volumenstrom von {unit} ist unbekannt, daher kann diese Änderung nicht sicher ausgeführt werden. Bitte auf die nächste Aktualisierung warten oder beide Richtungen direkt über die Aktion „Volumenstrom einstellen“ vorgeben."
     },
     "control_level_range": {
       "message": "Die Minimalstufe ({minimum}\u00a0%) von {unit} darf nicht über der Maximalstufe ({maximum}\u00a0%) liegen."

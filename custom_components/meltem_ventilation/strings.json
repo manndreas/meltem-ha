@@ -20,6 +20,12 @@
         "remove": "Remove missing units"
       }
     },
+    "dashboard_export_format": {
+      "options": {
+        "yaml": "YAML",
+        "json": "JSON"
+      }
+    },
     "dashboard_export_language": {
       "options": {
         "en": "English",
@@ -170,7 +176,7 @@
       },
       "edit_request_rate": {
         "title": "Change request rate",
-        "description": "Set the shared read-request cap across all units (default: 4 requests/s). Lower it if you see timeouts or share the serial port; raise it for faster refreshes with many units. To change the gateway connection, reconfigure the integration.",
+        "description": "Set the shared read-request cap across all units (default: 4 requests/s). Lower it if you see timeouts or share the Modbus connection; raise it for faster refreshes with many units. To change the gateway connection, reconfigure the integration.",
         "data": {
           "max_requests_per_second": "Maximum requests per second"
         },
@@ -600,7 +606,7 @@
         },
         "unit": {
           "name": "Unit",
-          "description": "Unit name, device ID, or unit key when exporting the single room detail view."
+          "description": "Meltem unit to export for the single room detail view (YAML calls also accept a unit name or unit key)."
         }
       }
     }

@@ -29,7 +29,8 @@ set_cross_ventilation:
       required: true
       selector:
         device:
-          integration: meltem_ventilation
+          filter:
+            integration: meltem_ventilation
           entity:
             integration: meltem_ventilation
             domain: fan
@@ -38,7 +39,8 @@ set_cross_ventilation:
       required: true
       selector:
         device:
-          integration: meltem_ventilation
+          filter:
+            integration: meltem_ventilation
           entity:
             integration: meltem_ventilation
             domain: fan
@@ -65,13 +67,16 @@ export_dashboard_config:
       default: yaml
       selector:
         select:
+          mode: dropdown
           options:
             - yaml
             - json
+          translation_key: dashboard_export_format
     language:
       required: false
       selector:
         select:
+          mode: dropdown
           options:
             - en
             - de
@@ -80,6 +85,7 @@ export_dashboard_config:
       required: false
       selector:
         select:
+          mode: dropdown
           options:
             - overview
             - cross-ventilation
@@ -90,4 +96,9 @@ export_dashboard_config:
     unit:
       required: false
       selector:
-        text:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
