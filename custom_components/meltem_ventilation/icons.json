@@ -22,7 +22,10 @@
         "default": "mdi:air-filter"
       },
       "frost_protection_active": {
-        "default": "mdi:snowflake-thermometer"
+        "default": "mdi:snowflake-thermometer",
+        "state": {
+          "on": "mdi:snowflake-alert"
+        }
       },
       "rf_comm_status": {
         "default": "mdi:wifi-check",

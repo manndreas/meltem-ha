@@ -11,12 +11,17 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import homeassistant.generated as ha_generated
 import probatio as vol
 import pytest
 import yaml
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import selector
+from homeassistant.helpers import service as ha_service
+from homeassistant.setup import async_setup_component
 
+from custom_components.meltem_ventilation import flow_helpers
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
     GATEWAY_CONNECTIVITY_DESCRIPTION,
@@ -59,6 +64,28 @@ _ICONS = _COMPONENT_DIR / "icons.json"
 _LANGUAGES = ["en", "de"]
 
 
+def _literal_dict_keys(node: ast.expr | None) -> set[str]:
+    """Return string keys of an AST dict literal, or an empty set when absent."""
+    if not isinstance(node, ast.Dict):
+        return set()
+    return {
+        key_node.value
+        for key_node in node.keys
+        if isinstance(key_node, ast.Constant) and isinstance(key_node.value, str)
+    }
+
+
+def _selector_option_values(raw_options: Any) -> set[str]:
+    """Extract string option values from a SelectSelector config's options list."""
+    values: set[str] = set()
+    for option in raw_options or ():
+        if isinstance(option, str):
+            values.add(option)
+        elif isinstance(option, dict) and isinstance(val := option.get("value"), str):
+            values.add(val)
+    return values
+
+
 def _keys(descriptions: Any) -> set[str]:
     return {description.key for description in descriptions}
 
@@ -76,6 +103,66 @@ def _flatten_keys(payload: object, prefix: str = "") -> set[str]:
             keys.add(path)
             keys |= _flatten_keys(value, path)
     return keys
+
+
+def _imported_ha_components(component_dir: Path) -> set[str]:
+    """Return all ``homeassistant.components.<domain>`` domains imported by the integration."""
+    imported: set[str] = set()
+    for py_path in sorted(component_dir.rglob("*.py")):
+        tree = ast.parse(py_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                if node.module == "homeassistant.components":
+                    imported.update(alias.name for alias in node.names)
+                elif node.module.startswith("homeassistant.components."):
+                    imported.add(node.module.split(".")[2])
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("homeassistant.components."):
+                        imported.add(alias.name.split(".")[2])
+    return imported
+
+
+_LEGACY_DEVICE_SELECTOR_KEYS = frozenset({"integration", "manufacturer", "model"})
+
+
+def _assert_service_field_parity(
+    *,
+    service_name: str,
+    field_name: str,
+    field_spec: dict[str, Any],
+    schema_key: Any,
+    validator: Any,
+    strings_selectors: dict[str, Any],
+) -> None:
+    field_label = f"{service_name}.{field_name}"
+    assert bool(field_spec.get("required", False)) is isinstance(schema_key, vol.Required), (
+        f"Required flag mismatch for {field_label}"
+    )
+    if isinstance(schema_key, vol.Optional) and callable(default_fn := schema_key.default):
+        assert field_spec.get("default") == default_fn(), (
+            f"Default value mismatch for {field_label}"
+        )
+
+    selector_cfg = field_spec.get("selector") or {}
+    if isinstance(device_cfg := selector_cfg.get("device"), dict):
+        legacy_keys = sorted(_LEGACY_DEVICE_SELECTOR_KEYS & set(device_cfg))
+        assert not legacy_keys, (
+            f"Use selector.device.filter instead of legacy keys {legacy_keys} on {field_label}"
+        )
+
+    if not isinstance(select_cfg := selector_cfg.get("select"), dict):
+        return
+    yaml_options = tuple(select_cfg.get("options") or ())
+    assert isinstance(validator, vol.In), f"Expected vol.In validator for {field_label}"
+    assert tuple(validator.container) == yaml_options, f"Select option mismatch for {field_label}"
+    translation_key = select_cfg.get("translation_key")
+    assert isinstance(translation_key, str) and translation_key in strings_selectors, (
+        f"Missing selector translation_key for {field_label}"
+    )
+    assert set(strings_selectors[translation_key]["options"]) == set(yaml_options), (
+        f"Selector translation mismatch for {field_label}"
+    )
 
 
 class TestTranslations:
@@ -251,8 +338,15 @@ class TestTranslations:
         services = yaml.safe_load((_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8"))
         strings = _load_json(_STRINGS)["services"]
 
+        # Validate the entire services.yaml structure and every selector via HA's schema.
+        ha_service._SERVICES_SCHEMA(services)
+
         assert set(strings) == set(services)
         for service_key, config in services.items():
+            assert "response" not in config, (
+                f"Hassfest forbids response in services.yaml on {service_key!r}; "
+                "register SupportsResponse in services.py instead"
+            )
             target = config.get("target")
             if isinstance(target, dict):
                 assert "device" not in target, (
@@ -262,6 +356,7 @@ class TestTranslations:
 
     async def test_services_yaml_strings_and_schema_field_parity(self, hass: HomeAssistant) -> None:
         """Verify every service's YAML fields, strings.json fields, and live schema match."""
+        assert await async_setup_component(hass, DOMAIN, {})
         async_register_services(hass)
         services_yaml: dict[str, Any] = yaml.safe_load(
             (_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8")
@@ -270,9 +365,13 @@ class TestTranslations:
         strings_services: dict[str, Any] = strings["services"]
         strings_selectors: dict[str, Any] = strings.get("selector", {})
         registered = hass.services.async_services_for_domain(DOMAIN)
+        descriptions = (await ha_service.async_get_all_descriptions(hass))[DOMAIN]
         target_keys = {str(getattr(k, "schema", k)) for k in cv.TARGET_SERVICE_FIELDS}
 
-        assert set(registered) == set(services_yaml) == set(strings_services)
+        assert set(registered) == set(services_yaml) == set(strings_services) == set(descriptions)
+        assert descriptions["export_dashboard_config"]["response"] == {"optional": False}
+        assert "response" not in descriptions["set_airflow"]
+        assert "response" not in descriptions["set_cross_ventilation"]
 
         for service_name, yaml_spec in services_yaml.items():
             yaml_field_map: dict[str, Any] = (yaml_spec or {}).get("fields") or {}
@@ -281,7 +380,11 @@ class TestTranslations:
             schema = registered[service_name].schema
             assert schema is not None, f"Missing schema for service {service_name}"
             raw_schema: dict[Any, Any] = getattr(schema, "schema", {})
+            keys_by_field = {str(getattr(k, "schema", k)): k for k in raw_schema}
             validators_by_field = {str(getattr(k, "schema", k)): v for k, v in raw_schema.items()}
+            assert ("target" in yaml_spec) == (target_keys <= set(validators_by_field)), (
+                f"Target mismatch for service {service_name}"
+            )
             schema_fields = set(validators_by_field) - target_keys
             assert yaml_fields == strings_fields == schema_fields, (
                 f"Field mismatch for service {service_name}: "
@@ -289,21 +392,14 @@ class TestTranslations:
                 f"schema={sorted(schema_fields)}"
             )
             for field_name, field_spec in yaml_field_map.items():
-                select_cfg = ((field_spec or {}).get("selector") or {}).get("select")
-                if not isinstance(select_cfg, dict):
-                    continue
-                yaml_options = tuple(select_cfg.get("options") or ())
-                validator = validators_by_field[field_name]
-                assert isinstance(validator, vol.In), (
-                    f"Expected vol.In validator for {service_name}.{field_name}"
+                _assert_service_field_parity(
+                    service_name=service_name,
+                    field_name=field_name,
+                    field_spec=field_spec,
+                    schema_key=keys_by_field[field_name],
+                    validator=validators_by_field[field_name],
+                    strings_selectors=strings_selectors,
                 )
-                assert tuple(validator.container) == yaml_options, (
-                    f"Select option mismatch for {service_name}.{field_name}"
-                )
-                if (translation_key := select_cfg.get("translation_key")) is not None:
-                    assert set(strings_selectors[translation_key]["options"]) == set(
-                        yaml_options
-                    ), f"Selector translation mismatch for {service_name}.{field_name}"
 
     @pytest.mark.parametrize("section", ["triggers", "conditions"])
     def test_automation_translations_match_yaml(self, section: str) -> None:
@@ -343,9 +439,12 @@ class TestTranslations:
         }
         assert set(strings["issues"]) == expected_issues
 
-        # Exception keys must match every DOMAIN-scoped exception translation_key in code.
+        # Exception keys and placeholder sets must match every DOMAIN-scoped exception in code.
+        placeholder_re = re.compile(r"\{([^}]+)\}")
         code_exception_keys: set[str] = set()
         for path in sorted(_COMPONENT_DIR.rglob("*.py")):
+            if path.name in {"new_units.py", "missing_sensors.py"}:
+                continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
@@ -358,10 +457,43 @@ class TestTranslations:
                     and domain_node.id == "DOMAIN"
                     and isinstance(key_node, ast.Constant)
                     and isinstance(key_node.value, str)
-                    and path.name not in {"new_units.py", "missing_sensors.py"}
                 ):
-                    code_exception_keys.add(key_node.value)
+                    exc_key = key_node.value
+                    code_exception_keys.add(exc_key)
+                    assert exc_key in strings["exceptions"], f"{path.name}: {exc_key}"
+                    expected_ph = set(
+                        placeholder_re.findall(strings["exceptions"][exc_key]["message"])
+                    )
+                    actual_ph = _literal_dict_keys(kwargs.get("translation_placeholders"))
+                    assert actual_ph == expected_ph, f"{path.name}: {exc_key}"
         assert set(strings["exceptions"]) == code_exception_keys
+
+    def test_selector_translations_match_flows_and_services(self) -> None:
+        strings_selectors: dict[str, Any] = _load_json(_STRINGS)["selector"]
+        expected: dict[str, set[str]] = {}
+
+        for obj in vars(flow_helpers).values():
+            if isinstance(obj, selector.SelectSelector) and isinstance(
+                translation_key := obj.config.get("translation_key"), str
+            ):
+                expected[translation_key] = _selector_option_values(obj.config.get("options"))
+
+        services_yaml: dict[str, Any] = yaml.safe_load(
+            (_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8")
+        )
+        for service_cfg in services_yaml.values():
+            for field_cfg in ((service_cfg or {}).get("fields") or {}).values():
+                select_cfg = ((field_cfg or {}).get("selector") or {}).get("select")
+                if isinstance(select_cfg, dict) and isinstance(
+                    translation_key := select_cfg.get("translation_key"), str
+                ):
+                    expected[translation_key] = _selector_option_values(select_cfg.get("options"))
+
+        assert set(strings_selectors) == set(expected)
+        for translation_key, option_values in expected.items():
+            assert set(strings_selectors[translation_key]["options"]) == option_values, (
+                translation_key
+            )
 
     def test_select_option_translations_match_the_offered_options(self) -> None:
         strings = _load_json(_STRINGS)["entity"]["select"]
@@ -377,27 +509,36 @@ class TestTranslations:
         strings = _load_json(_STRINGS)
         mdi_pattern = re.compile(r"^mdi:[a-z0-9-]+$")
 
-        assert list(icons) == sorted(icons)
         assert set(icons) == {"conditions", "entity", "services", "triggers"}
 
-        # Every leaf icon string must be a valid mdi:* identifier.
-        def check_mdi(payload: object, path: str = "") -> None:
+        # Every dict must be alphabetically sorted and every leaf must be a valid mdi:* icon.
+        def check_sorted_mdi(payload: object, path: str = "") -> None:
             if isinstance(payload, dict):
+                keys = list(payload)
+                assert keys == sorted(keys), f"Unsorted icon keys at {path or '<root>'}: {keys}"
                 for key, value in payload.items():
-                    check_mdi(value, f"{path}.{key}" if path else key)
+                    check_sorted_mdi(value, f"{path}.{key}" if path else key)
             elif isinstance(payload, str):
                 assert mdi_pattern.match(payload), f"Invalid MDI icon at {path}: {payload!r}"
             else:
                 pytest.fail(f"Unexpected non-string value at {path}: {payload!r}")
 
-        check_mdi(icons)
+        check_sorted_mdi(icons)
 
-        # Every entity platform section must be sorted and reference real entity keys.
+        # Every entity platform section must reference real entity keys and use valid icon schema.
         entity_icons = icons["entity"]
-        assert list(entity_icons) == sorted(entity_icons)
+        valid_entry_keys = {"default", "state", "range", "state_attributes"}
         for platform, mapping in entity_icons.items():
-            assert list(mapping) == sorted(mapping), f"Unsorted entity.{platform} icons"
             assert set(mapping) <= set(strings["entity"][platform]), f"Unknown entity.{platform}"
+            for key, entry in mapping.items():
+                assert isinstance(entry.get("default"), str), (
+                    f"Missing default icon for {platform}.{key}"
+                )
+                assert set(entry) <= valid_entry_keys, f"Invalid icon keys for {platform}.{key}"
+
+        # Non-device-class platforms must provide icons for every entity key.
+        for platform in ("button", "fan", "select", "switch"):
+            assert set(entity_icons[platform]) == set(strings["entity"][platform]), platform
 
         # Services, triggers, and conditions must match their YAML definitions.
         for section, icon_field in (
@@ -408,10 +549,12 @@ class TestTranslations:
             definitions = yaml.safe_load(
                 (_COMPONENT_DIR / f"{section}.yaml").read_text(encoding="utf-8")
             )
-            assert list(icons[section]) == sorted(icons[section]), f"Unsorted {section} icons"
             assert set(icons[section]) == set(definitions), section
             for key, entry in icons[section].items():
                 assert set(entry) == {icon_field}, f"{section}.{key}"
+
+    def test_icon_translations_device_class_and_state_invariants(self) -> None:
+        entity_icons = _load_json(_ICONS)["entity"]
 
         # Every entity without a device_class must define a custom icon.
         all_sensors = (
@@ -440,7 +583,7 @@ class TestTranslations:
                 )
 
         # Generic CONNECTIVITY and PROBLEM binary sensors use HA's state-aware defaults;
-        # domain-specific PROBLEM sensors with custom icons must provide state-aware mappings.
+        # stateful binary sensors and switches must use valid on/off overrides distinct from default.
         bs_icons = entity_icons["binary_sensor"]
         assert not (
             {
@@ -452,8 +595,25 @@ class TestTranslations:
             }
             & set(bs_icons)
         )
-        for key in ("data_health", "rf_comm_status"):
+        for key in (
+            "data_health",
+            "dehumidification_possible",
+            "frost_protection_active",
+            "rf_comm_status",
+        ):
             assert bs_icons[key]["default"] != bs_icons[key]["state"]["on"], key
+        assert (
+            entity_icons["switch"]["link_airflow"]["default"]
+            != entity_icons["switch"]["link_airflow"]["state"]["on"]
+        )
+        for platform in ("binary_sensor", "switch"):
+            for key, entry in entity_icons[platform].items():
+                if "state" in entry:
+                    states = entry["state"]
+                    assert states and set(states) <= {"on", "off"}, f"{platform}.{key}"
+                    assert all(icon != entry["default"] for icon in states.values()), (
+                        f"{platform}.{key}"
+                    )
         for bs_desc in (
             *BINARY_SENSOR_DESCRIPTIONS,
             GATEWAY_CONNECTIVITY_DESCRIPTION,
@@ -461,6 +621,14 @@ class TestTranslations:
         ):
             if bs_desc.device_class is None:
                 assert bs_desc.key in bs_icons, f"Missing icon for binary_sensor.{bs_desc.key}"
+
+        # Select state icons must cover every offered option.
+        select_icons = entity_icons["select"]
+        assert set(select_icons["operation_mode"]["state"]) == {
+            OPERATION_MODE_INACTIVE,
+            *SENSOR_OPERATION_MODES,
+        }
+        assert set(select_icons["preset_mode"]["state"]) == set(PRESET_MODE_OPTIONS)
 
 
 class TestReleaseAndTestHarnessMetadata:
@@ -499,10 +667,63 @@ class TestReleaseAndTestHarnessMetadata:
         assert manifest["codeowners"] and all(
             owner.startswith("@") for owner in manifest["codeowners"]
         )
+
+        # Validate categories and connectivity against Home Assistant's generated catalogs.
+        gen_dir = Path(ha_generated.__file__).parent
+        categories_catalog: list[dict[str, Any]] = json.loads(
+            (gen_dir / "integration_categories.json").read_text(encoding="utf-8")
+        )
+        valid_categories = {
+            slug
+            for item in categories_catalog
+            for slug in (
+                item["slug"],
+                *(f"{item['slug']}.{sub['slug']}" for sub in item.get("subcategories", ())),
+            )
+        }
+        connectivity_catalog: list[dict[str, Any]] = json.loads(
+            (gen_dir / "integration_connectivity.json").read_text(encoding="utf-8")
+        )
+        valid_connectivity = {item["slug"] for item in connectivity_catalog}
+        assert manifest["categories"] == sorted(manifest["categories"])
+        assert set(manifest["categories"]) <= valid_categories
+        assert manifest["connectivity"] == ["modbus"]
+        assert set(manifest["connectivity"]) <= valid_connectivity
+
+        # Validate dependencies and after_dependencies stay sorted, disjoint, and aligned
+        # with every non-platform / non-hook homeassistant.components.* import in code.
+        deps: list[str] = manifest["dependencies"]
+        after_deps: list[str] = manifest["after_dependencies"]
+        assert deps == sorted(deps)
+        assert after_deps == sorted(after_deps)
+        assert set(deps).isdisjoint(after_deps)
+        assert manifest["loggers"] == sorted(manifest["loggers"])
+        assert manifest["requirements"] == sorted(manifest["requirements"])
+
+        platform_and_hook_components = {
+            "binary_sensor",
+            "button",
+            "diagnostics",
+            "fan",
+            "number",
+            "repairs",
+            "select",
+            "sensor",
+            "switch",
+            "system_health",
+        }
+        assert (
+            set(deps) | set(after_deps)
+            == _imported_ha_components(_COMPONENT_DIR) - platform_and_hook_components
+        )
+
         for matcher in manifest["usb"]:
             assert list(matcher) == sorted(matcher)
             assert re.fullmatch(r"[0-9A-F]{4}", matcher["vid"])
             assert re.fullmatch(r"[0-9A-F]{4}", matcher["pid"])
+            for lower_key in ("description", "manufacturer"):
+                if lower_key in matcher:
+                    assert matcher[lower_key] == matcher[lower_key].lower()
 
         ha_dep = next(dep for dep in dev_deps if dep.startswith("homeassistant=="))
         assert hacs["homeassistant"] == ha_dep.removeprefix("homeassistant==")

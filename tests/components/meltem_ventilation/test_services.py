@@ -1030,6 +1030,22 @@ class TestExportDashboardConfigService:
         assert cfg["title"] == "Meltem Modbus Upstairs Studio"
         assert res["filename"] == "meltem-ventilation-room-unit-1.json"
 
+        # Device ID (as emitted by the UI device selector) also resolves the second gateway's room.
+        u1_gw2 = _unit_device_id(hass, entry2.entry_id, "unit_1")
+        res_by_device = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            {
+                ATTR_FORMAT: "json",
+                ATTR_LANGUAGE: "en",
+                ATTR_VIEW: "room",
+                ATTR_UNIT: u1_gw2,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert res_by_device == res
+
         assert await hass.config_entries.async_unload(entry1.entry_id)
         assert await hass.config_entries.async_unload(entry2.entry_id)
 

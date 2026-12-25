@@ -123,7 +123,7 @@ export const SYSTEM_HEALTH_CARD_I18N = {
     "kpi_last_answer": "Letzte Antwort",
     "chip_rf_load": "Funklast: {value}",
     "chip_rf_messages": "{count} Funknachrichten/h",
-    "chip_uptime": "Laufzeit: {days} T.",
+    "chip_uptime": "Betriebszeit: {days} T.",
     "chip_backoff": "Wartezeit: {seconds} s",
     "chip_timeouts": "Timeouts: {count}",
     "last_job_error": "Letzter Abfragefehler: {error}",

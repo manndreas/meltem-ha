@@ -803,7 +803,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     await el.updateComplete;
 
     // 2) Immediate mismatch readback BEFORE callService resolves is NOT overridden by
-    // optimistic _applied and shows global warning toast instead of green "Saved".
+    // optimistic _applied and shows global warning toast instead of green "Sent".
     const humStart = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[0];
     if (!humStart) return;
     humStart.value = "75";
@@ -820,7 +820,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       "readback needs attention",
     );
 
-    // 3) Confirmed immediate readback shows clean success toast.
+    // 3) Confirmed immediate readback shows clean honest "Sent" success toast.
     mode = "confirmed";
     humStart.value = "68";
     humStart.dispatchEvent(new Event("change"));
@@ -831,6 +831,9 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       expect(toast).not.toBeNull();
       expect(toast?.classList.contains("is-success")).toBe(true);
     });
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe(
+      "Sent 1 setting to unit",
+    );
     expect(humStart.value).toBe("68");
 
     // 4) Reverting back to pre-applied value marks .us-field.is-dirty consistently with computeDirtyKeys!
