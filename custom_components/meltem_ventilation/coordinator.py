@@ -67,7 +67,7 @@ from .polling import (
     PollJob,
     PollScheduler,
 )
-from .units import device_display_name
+from .units import resolve_unit_display_name
 from .write_controller import WriteController
 
 _LOGGER = logging.getLogger(__name__)
@@ -490,12 +490,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         return device.id if device is not None else None
 
     def unit_display_name(self, room: RoomConfig) -> str:
-        """Return the name the user sees for a unit's device."""
+        """Return the name the user sees for a unit's device, disambiguated by HA area."""
 
-        device = dr.async_get(self.hass).async_get_device_by_identifier(
-            (DOMAIN, room.key), self._entry_id
-        )
-        return device_display_name(device, room.name)
+        return resolve_unit_display_name(self.hass, self._entry_id, self.rooms, room)
 
     def airflow_linked(self, room_key: str) -> bool:
         """Return whether directional fan controls write balanced airflow."""

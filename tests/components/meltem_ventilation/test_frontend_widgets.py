@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -1940,3 +1941,87 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
             "absolute_humidity_extract_air" in u["entities"]
             for u in build_climate_history_meta_response(hass, scope="house")["compare_units"]
         )
+
+    async def test_unit_display_name_incorporates_ha_areas_across_all_widgets(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.units import device_area_name
+
+        area_reg = ar.async_get(hass)
+        dev_reg = dr.async_get(hass)
+        living = area_reg.async_create("Wohnzimmer")
+        bath = area_reg.async_create("Badezimmer")
+        office = area_reg.async_create("Arbeitszimmer")
+
+        rooms = [
+            RoomConfig(key="slave_2", name="Lüftung", profile="ii_plain", slave=2),
+            RoomConfig(key="slave_3", name="Lüftung", profile="ii_plain", slave=3),
+            RoomConfig(key="slave_4", name="Lüftung", profile="ii_plain", slave=4),
+        ]
+        state = with_fresh_read_groups(
+            RoomState(supply_air_flow=40, extract_air_flow=40, days_until_filter_change=180),
+            "flow",
+            "filter",
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states={r.key: state for r in rooms},
+        )
+
+        d2 = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+        d3 = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_3"), entry.entry_id)
+        d4 = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_4"), entry.entry_id)
+        assert d2 is not None and d3 is not None and d4 is not None
+
+        # 1. Generic shared device name ("Lüftung") in distinct HA areas -> clean area names everywhere.
+        dev_reg.async_update_device(d2.id, name_by_user="Lüftung", area_id=living.id)
+        dev_reg.async_update_device(d3.id, name_by_user="Lüftung", area_id=bath.id)
+        dev_reg.async_update_device(d4.id, name_by_user="Lüftung", area_id=office.id)
+
+        assert [u["name"] for u in build_house_overview_response(hass)["units"]] == [
+            "Wohnzimmer",
+            "Badezimmer",
+            "Arbeitszimmer",
+        ]
+        assert build_room_overview_response(hass, unit="slave_2")["name"] == "Wohnzimmer"
+        assert build_room_overview_response(hass, unit="Badezimmer")["unit_key"] == "slave_3"
+        assert [
+            u["name"]
+            for u in build_climate_history_meta_response(hass, scope="house")["available_units"]
+        ] == ["Wohnzimmer", "Badezimmer", "Arbeitszimmer"]
+        assert sorted(f["name"] for f in build_filter_maintenance_response(hass)["filters"]) == [
+            "Arbeitszimmer",
+            "Badezimmer",
+            "Wohnzimmer",
+        ]
+        assert [u["name"] for u in build_system_health_response(hass)["units"]] == [
+            "Wohnzimmer",
+            "Badezimmer",
+            "Arbeitszimmer",
+        ]
+        dash = build_dashboard_config(hass, language="de")
+        subview_titles = [v["title"] for v in dash["views"] if v["path"].startswith("room-")]
+        assert subview_titles == ["Wohnzimmer", "Badezimmer", "Arbeitszimmer"]
+
+        # 2. Two units sharing the same HA area keep their device names disambiguated.
+        dev_reg.async_update_device(d2.id, name_by_user="Lüftung Nord", area_id=living.id)
+        dev_reg.async_update_device(d3.id, name_by_user="Lüftung Süd", area_id=living.id)
+        assert coord.unit_display_name(rooms[0]) == "Wohnzimmer · Lüftung Nord"
+        assert coord.unit_display_name(rooms[1]) == "Wohnzimmer · Lüftung Süd"
+
+        # 3. Area name already contained in device name is not duplicated; unassigned keeps device name.
+        dev_reg.async_update_device(d2.id, name_by_user="Wohnzimmer Lüftung", area_id=living.id)
+        dev_reg.async_update_device(d3.id, name_by_user="Gästezimmer", area_id=None)
+        assert coord.unit_display_name(rooms[0]) == "Wohnzimmer Lüftung"
+        assert coord.unit_display_name(rooms[1]) == "Gästezimmer"
+
+        # 4. Single unit with generic name in an area shows "{area} · {device}".
+        set_coordinator_rooms(coord, [rooms[2]], {"slave_4": state})
+        assert coord.unit_display_name(rooms[2]) == "Arbeitszimmer · Lüftung"
+
+        # 5. Stale/missing area ID degrades cleanly to None / device name.
+        assert device_area_name(hass, None) is None
+        with patch.object(ar.AreaRegistry, "async_get_area", return_value=None):
+            assert device_area_name(hass, dev_reg.async_get(d4.id)) is None
+            assert coord.unit_display_name(rooms[2]) == "Lüftung"

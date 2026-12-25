@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .archives import build_clean_tar_gz, compute_diff, read_min_ha_version
 from .config import build_deploy_config, compare_versions, load_env_values
-from .ha_api import HaApiClient, wait_for_ha_restart
+from .ha_api import HaApiClient, filter_domain_log_lines, wait_for_ha_restart
 from .models import (
     DEFAULT_RESTART_TIMEOUT_SECONDS,
     SSH_TIMEOUT_SECONDS,
@@ -114,8 +114,29 @@ def confirm_apply(action: str, domain: str, version: str, *, restart: bool, yes:
     return answer in {"y", "yes"}
 
 
+def _fetch_post_restart_domain_logs(
+    domain: str, api: HaApiClient, transport: Transport
+) -> tuple[list[str] | None, str]:
+    """Fetch filtered domain log lines via HA API, falling back to ``ha core logs``."""
+    log_lines = api.get_domain_error_lines(domain)
+    if log_lines is not None:
+        return log_lines, "/api/error_log"
+    try:
+        cli_res = transport.run_ha_cli(["core", "logs"], timeout=SSH_TIMEOUT_SECONDS)
+    except DeployRuntimeError:
+        cli_res = None
+    if cli_res is not None and cli_res[0] == 0:
+        return filter_domain_log_lines(cli_res[1], domain), "ha core logs"
+    return None, ""
+
+
 def _restart_via_api(
-    spec: DeploySpec, api: HaApiClient, *, was_installed: bool, timeout_seconds: float
+    spec: DeploySpec,
+    api: HaApiClient,
+    transport: Transport,
+    *,
+    was_installed: bool,
+    timeout_seconds: float,
 ) -> int:
     print("==> Checking Home Assistant configuration via API...", flush=True)
     valid, errors = api.check_config()
@@ -142,13 +163,24 @@ def _restart_via_api(
         print(
             f"Next step: Add '{spec.display_name}' under Settings -> Devices & services -> Add integration."
         )
-    log_lines = api.get_domain_error_lines(spec.domain)
-    if log_lines:
-        print(f"WARNING: Found {len(log_lines)} warning/error log line(s) for {spec.domain}:")
+    log_lines, log_source = _fetch_post_restart_domain_logs(spec.domain, api, transport)
+    if log_lines is None:
+        print(
+            "NOTE: Post-restart log check skipped (/api/error_log is unavailable on this Home "
+            "Assistant version and 'ha core logs' could not be read). "
+            "Check Settings -> System -> Logs manually."
+        )
+    elif log_lines:
+        print(
+            f"WARNING: Found {len(log_lines)} warning/error log line(s) for {spec.domain} "
+            f"(via {log_source}):"
+        )
         for line in log_lines[-15:]:
             print(f"  {line}")
     else:
-        print(f"==> Error log check clean: no warnings/errors for {spec.domain}.")
+        print(
+            f"==> Error log check clean: no warnings/errors for {spec.domain} (via {log_source})."
+        )
     return 0
 
 
@@ -190,7 +222,11 @@ def perform_restart_and_verify(
     """Validate HA configuration, restart HA Core, and verify post-restart health."""
     if api is not None:
         return _restart_via_api(
-            spec, api, was_installed=was_installed, timeout_seconds=timeout_seconds
+            spec,
+            api,
+            transport,
+            was_installed=was_installed,
+            timeout_seconds=timeout_seconds,
         )
     return _restart_via_ha_cli(transport, timeout_seconds=timeout_seconds)
 

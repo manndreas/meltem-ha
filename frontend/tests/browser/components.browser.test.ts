@@ -106,10 +106,39 @@ test("mv-airflow-slider renders with zero overflow at 360px and commits once on 
   });
   const input = slider.shadowRoot?.querySelector<HTMLInputElement>("input.mv-range-input");
   expect(input).not.toBeNull();
+
+  // During active drag (`is-dragging`), width transition is disabled (0ms lag) and the fill
+  // border center aligns pixel-precisely with the native range thumb center across 0..100%
+  // in both LTR & RTL and across coupled (18px) and split (14px) thumb widths.
+  for (const [thumbWidth, dir] of [
+    [18, "ltr"],
+    [14, "ltr"],
+    [18, "rtl"],
+  ] as const) {
+    wrap.dir = dir;
+    slider.style.setProperty("--mv-thumb-width", `${thumbWidth}px`);
+    for (const val of [0, 20, 50, 80, 100]) {
+      input!.value = String(val);
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      await nextFrame(slider);
+      expect(track!.classList.contains("is-dragging")).toBe(true);
+      expect(getComputedStyle(fill!).transitionDuration).toBe("0s");
+      const trackWidth = track!.clientWidth;
+      const frac = val / 100;
+      const expectedThumbCenter = thumbWidth / 2 + frac * (trackWidth - thumbWidth);
+      const fillWidth = fill!.getBoundingClientRect().width;
+      // With `box-sizing: border-box` and `border-inline-end: 2px`, the border center sits at `fillWidth - 1`.
+      expect(Math.abs(fillWidth - 1 - expectedThumbCenter)).toBeLessThanOrEqual(0.75);
+    }
+  }
+  wrap.dir = "ltr";
+  slider.style.removeProperty("--mv-thumb-width");
+
   input!.value = "75";
   input!.dispatchEvent(new Event("change", { bubbles: true }));
   await nextFrame(slider);
   expect(committed).toBe(75);
+  expect(track!.classList.contains("is-dragging")).toBe(false);
 
   wrap.remove();
 });

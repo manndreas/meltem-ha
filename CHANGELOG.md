@@ -133,6 +133,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before Home Assistant's WebSocket connection attaches; cleared stale push
   subscriptions immediately when switching unit targets; and kept initial
   loading skeletons consistent during reconnects and refreshes.
+- **Home Assistant area names, filter countdown bar, slider geometry & deploy
+  log fallback:** Incorporated assigned Home Assistant Area names into unit
+  display labels (showing clean area names when multiple units share a generic
+  device name like *Ventilation* / *Lüftung*, or `Area · Device` when needed),
+  refreshed the sidebar dashboard on device area moves and area renames, and
+  switched the maintenance logbook card to `name_detail: auto`; aligned the
+  filter maintenance bar scale to Meltem's 365-day runtime countdown; centered
+  airflow slider handles pixel-accurately over the fill bar end across all
+  positions (without drag lag); prevented slider opacity flicker and snap-back
+  when toggling **Coupled** / **Split**; and fell back to `ha core logs` in
+  `tools/deploy_ha.py` when `/api/error_log` returns HTTP 404 on Home Assistant
+  OS.
 
 ## [6.0.2] - 2026-12-18
 

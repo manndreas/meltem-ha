@@ -14,6 +14,7 @@ from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_YAML
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
@@ -215,7 +216,10 @@ class TestFrontendPanelAndStaticAssets:
             notify_dash.reset_mock()
             notify_fe.reset_mock()
 
-            # Device registry rename sync: filters irrelevant/foreign devices and coalesces renames.
+            # Device registry rename & area sync: filters irrelevant/foreign devices and coalesces updates.
+            area_reg = ar.async_get(hass)
+            living_area = area_reg.async_create("Wohnzimmer")
+            other_area = area_reg.async_create("Keller")
             dev_reg = dr.async_get(hass)
             meltem_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
             assert meltem_dev is not None
@@ -230,7 +234,7 @@ class TestFrontendPanelAndStaticAssets:
             )
             hass.bus.async_fire(
                 str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
-                {"action": "update", "device_id": meltem_dev.id, "changes": {"area_id": "a1"}},
+                {"action": "update", "device_id": meltem_dev.id, "changes": {"sw_version": "2.0"}},
             )
             hass.bus.async_fire(
                 str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
@@ -239,6 +243,14 @@ class TestFrontendPanelAndStaticAssets:
             hass.bus.async_fire(
                 str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
                 {"action": "update", "device_id": other_dev.id, "changes": {"name_by_user": "B"}},
+            )
+            hass.bus.async_fire(
+                str(ar.EVENT_AREA_REGISTRY_UPDATED),
+                {"action": "create", "area_id": living_area.id},
+            )
+            hass.bus.async_fire(
+                str(ar.EVENT_AREA_REGISTRY_UPDATED),
+                {"action": "update", "area_id": other_area.id},
             )
             await hass.async_block_till_done()
             await asyncio.sleep(0)
@@ -257,6 +269,23 @@ class TestFrontendPanelAndStaticAssets:
                 str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
                 {"action": "update", "device_id": meltem_dev.id, "changes": {"name": "Living"}},
             )
+            await hass.async_block_till_done()
+            await asyncio.sleep(0)
+            notify_dash.assert_called_once()
+            notify_fe.assert_called_once_with(hass, entry_id=entry.entry_id, topic="config")
+            notify_dash.reset_mock()
+            notify_fe.reset_mock()
+
+            # Assigning a Meltem device to an area and renaming that area refresh the dashboard.
+            dev_reg.async_update_device(meltem_dev.id, area_id=living_area.id)
+            await hass.async_block_till_done()
+            await asyncio.sleep(0)
+            notify_dash.assert_called_once()
+            notify_fe.assert_called_once_with(hass, entry_id=entry.entry_id, topic="config")
+            notify_dash.reset_mock()
+            notify_fe.reset_mock()
+
+            area_reg.async_update(living_area.id, name="Wohnzimmer Neu")
             await hass.async_block_till_done()
             await asyncio.sleep(0)
             notify_dash.assert_called_once()

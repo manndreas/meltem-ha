@@ -318,7 +318,7 @@ class TestDashboardLayouts:
         assert dash_maint["sections"][0]["cards"][0]["room_navigation_enabled"] is True
         assert dash_maint["sections"][0]["cards"][1]["type"] == "logbook"
         assert dash_maint["sections"][0]["cards"][1]["title"] == "System & fault log"
-        assert dash_maint["sections"][0]["cards"][1]["name_detail"] == "device"
+        assert dash_maint["sections"][0]["cards"][1]["name_detail"] == "auto"
         assert dash_maint["sections"][1]["cards"][0]["type"] == "custom:meltem-system-health-card"
         assert dash_maint["sections"][1]["cards"][0]["room_navigation_enabled"] is True
 

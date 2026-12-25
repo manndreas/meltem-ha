@@ -168,6 +168,8 @@ export class MeltemRoomCard extends LitElement {
   private _awaitingConfirm = false;
   private _awaitingConfirmSince: string | null = null;
   private _actionGen = 0;
+  private _linkToggleGen = 0;
+  private _linkToggleInFlight = false;
   private readonly _widget: WidgetDataController<RoomOverviewPayload>;
 
   constructor() {
@@ -212,6 +214,8 @@ export class MeltemRoomCard extends LitElement {
     const targetChanged = this._config.unit !== prevUnit || this._config.entity !== prevEntity;
     if (targetChanged) {
       this._actionGen += 1;
+      this._linkToggleGen += 1;
+      this._linkToggleInFlight = false;
       this._busy = false;
       this._splitOverride = null;
       this._lastAirflowLinked = null;
@@ -245,6 +249,8 @@ export class MeltemRoomCard extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this._actionGen += 1;
+    this._linkToggleGen += 1;
+    this._linkToggleInFlight = false;
     this._busy = false;
     this._previewSupply = null;
     this._previewExtract = null;
@@ -283,9 +289,13 @@ export class MeltemRoomCard extends LitElement {
   private _onPayload(payload: RoomOverviewPayload): void {
     if (!payload.found) return;
     if (this._lastAirflowLinked !== null && payload.airflow_linked !== this._lastAirflowLinked) {
-      this._splitOverride = null;
-      this._previewSupply = null;
-      this._previewExtract = null;
+      const echoedOwnSplitChoice =
+        this._splitOverride !== null && payload.airflow_linked === !this._splitOverride;
+      if (!echoedOwnSplitChoice) {
+        this._splitOverride = null;
+        this._previewSupply = null;
+        this._previewExtract = null;
+      }
     }
     if (!payload.available) {
       this._previewSupply = null;
@@ -479,17 +489,25 @@ export class MeltemRoomCard extends LitElement {
     const linkEntity = data.entities.link_airflow;
     if (!hass || !linkEntity) return;
     const wantLinked = !nextSplit;
-    if (data.airflow_linked === wantLinked) return;
-    const ok = await this._runAction(
-      async () => {
-        await callHaService(hass, "switch", wantLinked ? "turn_on" : "turn_off", {
-          entity_id: linkEntity,
-        });
-      },
-      { expectConfirm: false },
-    );
-    if (!ok) {
+    if (!this._linkToggleInFlight && data.airflow_linked === wantLinked) return;
+    const gen = ++this._linkToggleGen;
+    this._linkToggleInFlight = true;
+    try {
+      await callHaService(hass, "switch", wantLinked ? "turn_on" : "turn_off", {
+        entity_id: linkEntity,
+      });
+      if (gen !== this._linkToggleGen || !this.isConnected) return;
+      if (!this._widget.isSubscribed) {
+        await this._widget.refresh();
+      }
+    } catch (err: unknown) {
+      if (gen !== this._linkToggleGen || !this.isConnected) return;
       this._splitOverride = prevOverride;
+      showToast(extractHaErrorMessage(err, undefined, this._lang()), { host: this, kind: "error" });
+    } finally {
+      if (gen === this._linkToggleGen) {
+        this._linkToggleInFlight = false;
+      }
     }
   }
 

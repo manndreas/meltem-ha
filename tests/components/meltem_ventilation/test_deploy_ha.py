@@ -1011,6 +1011,55 @@ class TestHaApiRestartLogsAndCli:
         assert "Error doing job" in lines[1]
         assert "coordinator.py" in lines[1]
 
+        # Journal / `ha core logs` lines with ANSI escapes and timezone offsets are also parsed.
+        journal_log = "\n".join(
+            [
+                "\x1b[33m2026-12-25 03:12:06.671+01:00 WARNING (SyncWorker_0) [homeassistant.loader] "
+                "We found a custom integration meltem_ventilation which has not been tested by Home Assistant.\x1b[0m",
+                "\x1b[33m2026-12-25 03:13:06.925+01:00 WARNING (MainThread) [custom_components.meltem_ventilation] "
+                "Unable to connect to the Meltem gateway\x1b[0m",
+                "2026-12-25T03:13:10.000Z ERROR (MainThread) [custom_components.meltem_ventilation] Fatal read error",
+            ]
+        )
+        journal_lines = ha_api.filter_domain_log_lines(journal_log, "meltem_ventilation")
+        assert len(journal_lines) == 2
+        assert "Unable to connect" in journal_lines[0]
+        assert "\x1b[" not in journal_lines[0]
+        assert "Fatal read error" in journal_lines[1]
+
+    def test_get_domain_error_lines_returns_none_on_404_and_410_but_raises_on_500(self) -> None:
+        cfg = models.HaApiConfig(origin="https://ha.local:8123", token="tok_123")
+        api = ha_api.HaApiClient(cfg)
+        api._opener = MagicMock()
+
+        api._opener.open.return_value = _FakeHttpResponse(
+            200,
+            "2026-12-25 03:13:06.925+01:00 WARNING (MainThread) [custom_components.meltem_ventilation] Warn\n",
+        )
+        assert api.get_domain_error_lines("meltem_ventilation") == [
+            "2026-12-25 03:13:06.925+01:00 WARNING (MainThread) [custom_components.meltem_ventilation] Warn"
+        ]
+
+        api._opener.open.side_effect = urllib.error.HTTPError(
+            "https://ha.local:8123/api/error_log", 404, "Not Found", http.client.HTTPMessage(), None
+        )
+        assert api.get_domain_error_lines("meltem_ventilation") is None
+
+        api._opener.open.side_effect = urllib.error.HTTPError(
+            "https://ha.local:8123/api/error_log", 410, "Gone", http.client.HTTPMessage(), None
+        )
+        assert api.get_domain_error_lines("meltem_ventilation") is None
+
+        api._opener.open.side_effect = urllib.error.HTTPError(
+            "https://ha.local:8123/api/error_log",
+            500,
+            "Server Error",
+            http.client.HTTPMessage(),
+            None,
+        )
+        with pytest.raises(models.DeployRuntimeError, match="HTTP 500"):
+            api.get_domain_error_lines("meltem_ventilation")
+
     def test_ha_api_client_restart_states_and_error_handling(self) -> None:
         cfg = models.HaApiConfig(origin="https://ha.local:8123", token="tok_123")
         api = ha_api.HaApiClient(cfg)
@@ -1150,6 +1199,50 @@ class TestHaApiRestartLogsAndCli:
                 )
                 == 0
             )
+
+            # When /api/error_log returns 404 (None), fall back to `ha core logs` via transport.
+            api.get_domain_error_lines.return_value = None
+            transport.run_ha_cli.return_value = (
+                0,
+                "\x1b[33m2026-12-25 03:13:06.925+01:00 WARNING (MainThread) "
+                "[custom_components.meltem_ventilation] Gateway busy\x1b[0m\n",
+                "",
+            )
+            assert (
+                cli.perform_restart_and_verify(
+                    deploy_ha.SPEC, api, transport, was_installed=True, timeout_seconds=60.0
+                )
+                == 0
+            )
+            transport.run_ha_cli.assert_called_with(
+                ["core", "logs"], timeout=models.SSH_TIMEOUT_SECONDS
+            )
+
+            # Clean `ha core logs` fallback reports clean status.
+            transport.run_ha_cli.return_value = (0, "", "")
+            assert (
+                cli.perform_restart_and_verify(
+                    deploy_ha.SPEC, api, transport, was_installed=True, timeout_seconds=60.0
+                )
+                == 0
+            )
+
+            # When both /api/error_log and `ha core logs` are unavailable or raise, skip cleanly.
+            transport.run_ha_cli.return_value = None
+            assert (
+                cli.perform_restart_and_verify(
+                    deploy_ha.SPEC, api, transport, was_installed=True, timeout_seconds=60.0
+                )
+                == 0
+            )
+            transport.run_ha_cli.side_effect = models.DeployRuntimeError("ssh failed")
+            assert (
+                cli.perform_restart_and_verify(
+                    deploy_ha.SPEC, api, transport, was_installed=True, timeout_seconds=60.0
+                )
+                == 0
+            )
+            transport.run_ha_cli.side_effect = None
 
         transport.run_ha_cli.return_value = (1, "", "bad config")
         assert (
