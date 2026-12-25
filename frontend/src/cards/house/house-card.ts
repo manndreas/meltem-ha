@@ -847,7 +847,11 @@ export class MeltemHouseControlCard extends LitElement {
           <span class="mv-flow-num">${gauge.deltaValue}</span>
           ${gauge.known ? html`<span class="mv-flow-unit">${common.m3h_unit}</span>` : nothing}
         </span>
-        ${gauge.known ? html`<span class="mv-flow-meta">${gauge.directionLabel}</span>` : nothing}
+        ${
+          gauge.known
+            ? html`<span class="mv-flow-meta" title=${gauge.directionLabel}>${gauge.directionLabel}</span>`
+            : nothing
+        }
       </span>
       <span class="mv-balance-track" aria-hidden="true">
         <span class="mv-balance-center"></span>
@@ -1071,15 +1075,19 @@ export class MeltemHouseControlCard extends LitElement {
                 this._busy
                   ? renderEntityChip(this, {
                       icon: "mdi:progress-clock",
-                      label: house.applying.replaceAll("{count}", String(this._busyTargetCount)),
+                      label: html`<span class="mv-chip-truncate"
+                        >${house.applying.replaceAll("{count}", String(this._busyTargetCount))}</span
+                      >`,
                       tone: "info",
+                      compact: true,
                     })
                   : writeStatus
                     ? html`
                         ${renderEntityChip(this, {
                           icon: writeStatus.icon,
-                          label: writeStatus.label,
+                          label: html`<span class="mv-chip-truncate">${writeStatus.label}</span>`,
                           tone: writeStatus.tone,
+                          compact: true,
                         })}
                         <mv-tooltip
                           .text=${writeStatus.tooltip}

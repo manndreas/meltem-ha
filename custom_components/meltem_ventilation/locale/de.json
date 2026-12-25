@@ -112,8 +112,7 @@
     "link_mode_group": "Volumenstrom-Regler",
     "link_coupled": "Gekoppelt",
     "link_split": "Getrennt",
-    "link_coupled_aria": "Gekoppelt – gemeinsamer Volumenstrom-Regler",
-    "link_split_aria": "Getrennt – separate Zu- und Abluft-Regler",
+    "link_toggle_aria": "Zu- und Abluft koppeln",
     "link_tooltip": "Wechselt zwischen einem gemeinsamen Volumenstrom-Regler und getrennten Zu-/Abluft-Reglern. Synchron mit dem Schalter „Zu- und Abluft koppeln“.",
     "intensive_tooltip": "Übersteuert den Grundbetrieb vorübergehend mit maximaler Intensivlüftung bis zum Ablauf der eingestellten Laufzeit.",
     "sensor_auto_short": "Sensor",
@@ -390,7 +389,9 @@
     "filter_days_left": "noch {days} T.",
     "filter_due_date": "ca. {date}",
     "filter_hours": "Gerät {op} h",
+    "filter_hours_years": "Gerät {years} J.",
     "filter_motor_hours": "Lüfter {fan} h",
+    "filter_motor_hours_years": "Lüfter {years} J.",
     "filter_bar_aria": "{unit}: {status}"
   },
   "system_health_card": {

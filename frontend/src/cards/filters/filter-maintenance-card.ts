@@ -49,6 +49,7 @@ import {
   filterCardTone,
   filterUrgency,
   formatEstimatedDueDate,
+  formatOperatingHoursYears,
   summarizeFilters,
 } from "./filter-maintenance-logic.ts";
 import { FILTER_MAINTENANCE_CARD_STYLES } from "./filter-maintenance-styles.ts";
@@ -209,19 +210,20 @@ export class MeltemFilterMaintenanceCard extends LitElement {
     });
   }
 
-  private _renderMetaHour(text: string, entityId: string | null): TemplateResult {
+  private _renderMetaHour(text: string, entityId: string | null, title?: string): TemplateResult {
     if (entityId) {
       return html`
         <button
           type="button"
           class="fm-meta-link"
+          title=${title ?? nothing}
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
           ${text}
         </button>
       `;
     }
-    return html`<span>${text}</span>`;
+    return html`<span title=${title ?? nothing}>${text}</span>`;
   }
 
   private _renderFilterRow(item: FilterMaintenanceItemPayload, nowMs: number): TemplateResult {
@@ -324,22 +326,38 @@ export class MeltemFilterMaintenanceCard extends LitElement {
                 <div class="fm-filter-meta">
                   ${
                     item.operating_hours !== null
-                      ? this._renderMetaHour(
-                          this._t("filter_hours", {
-                            op: formatInteger(item.operating_hours, lang),
-                          }),
-                          item.operating_hours_entity_id,
-                        )
+                      ? (
+                          () => {
+                            const exactText = this._t("filter_hours", {
+                              op: formatInteger(item.operating_hours, lang),
+                            });
+                            const years = formatOperatingHoursYears(item.operating_hours, lang);
+                            return this._renderMetaHour(
+                              years !== null ? this._t("filter_hours_years", { years }) : exactText,
+                              item.operating_hours_entity_id,
+                              years !== null ? exactText : undefined,
+                            );
+                          }
+                        )()
                       : nothing
                   }
                   ${
                     item.fan_motor_hours !== null
-                      ? this._renderMetaHour(
-                          this._t("filter_motor_hours", {
-                            fan: formatInteger(item.fan_motor_hours, lang),
-                          }),
-                          item.fan_motor_hours_entity_id,
-                        )
+                      ? (
+                          () => {
+                            const exactText = this._t("filter_motor_hours", {
+                              fan: formatInteger(item.fan_motor_hours, lang),
+                            });
+                            const years = formatOperatingHoursYears(item.fan_motor_hours, lang);
+                            return this._renderMetaHour(
+                              years !== null
+                                ? this._t("filter_motor_hours_years", { years })
+                                : exactText,
+                              item.fan_motor_hours_entity_id,
+                              years !== null ? exactText : undefined,
+                            );
+                          }
+                        )()
                       : nothing
                   }
                 </div>

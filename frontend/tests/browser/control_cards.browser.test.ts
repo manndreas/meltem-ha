@@ -242,9 +242,15 @@ describe("Meltem control cards in real Chromium", () => {
     expect(Math.abs(heroActRect.right - heroRowRect.right)).toBeLessThanOrEqual(2);
     mobSplit.cleanup();
 
-    // Transient write status transitions (idle -> pending -> idle) produce 0px vertical CLS at 360px.
+    // Transient write status + coupled/split + mode badge transitions produce 0px vertical CLS at 360px.
     const { hass: clsHass, push: pushRoom } = makeSubHass(
-      makeBrowserRoomPayload({ write_status: null, operation_mode: "manual", alerts: [] }),
+      makeBrowserRoomPayload({
+        name: "Wohn-/Esszimmer",
+        write_status: null,
+        operation_mode: "manual",
+        airflow_linked: true,
+        alerts: [],
+      }),
     );
     const cls = await mountCard<MeltemRoomCard>({
       tag: "mv-browser-room-card",
@@ -257,11 +263,39 @@ describe("Meltem control cards in real Chromium", () => {
     const toolbarEl = cls.card.shadowRoot!.querySelector<HTMLElement>(".mv-room-toolbar")!;
     const baselineTop = toolbarEl.getBoundingClientRect().top;
     pushRoom(
-      makeBrowserRoomPayload({ write_status: "pending", operation_mode: "manual", alerts: [] }),
+      makeBrowserRoomPayload({
+        name: "Wohn-/Esszimmer",
+        write_status: "pending",
+        operation_mode: "manual",
+        airflow_linked: true,
+        alerts: [],
+      }),
     );
     await cls.card.updateComplete;
     expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
-    pushRoom(makeBrowserRoomPayload({ write_status: null, operation_mode: "manual", alerts: [] }));
+    pushRoom(
+      makeBrowserRoomPayload({
+        name: "Wohn-/Esszimmer",
+        write_status: null,
+        operation_mode: "humidity_control",
+        airflow_linked: false,
+        supply_level: 60,
+        extract_level: 40,
+        alerts: [],
+      }),
+    );
+    await cls.card.updateComplete;
+    expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
+    assertNoOverflow(cls.haCard, "room-cls@360");
+    pushRoom(
+      makeBrowserRoomPayload({
+        name: "Wohn-/Esszimmer",
+        write_status: null,
+        operation_mode: "manual",
+        airflow_linked: true,
+        alerts: [],
+      }),
+    );
     await cls.card.updateComplete;
     expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
     cls.cleanup();
@@ -881,28 +915,40 @@ describe("Meltem control cards in real Chromium", () => {
   });
 
   it("preserves active and semantic status colors on hover while keeping hover feedback on neutral controls", async () => {
-    // 1. Room card: active power icon button (.mv-power-btn.is-on) and active segmented button (.mv-seg-btn.is-active)
+    // 1. Room card: active power & link icon buttons (.mv-power-btn.is-on, .mv-link-toggle.is-linked)
+    // and active segmented preset button (.mv-seg-btn.is-active)
     const room = await mountCard<MeltemRoomCard>({
       tag: "mv-browser-room-card",
       width: 560,
       height: 900,
       dark: false,
       config: { unit: "slave_2", layout: "full", navigation_path: "room-slave-2" },
-      hass: makeBrowserHass(makeBrowserRoomPayload({ airflow_linked: true, supply_level: 50 })),
+      hass: makeBrowserHass(
+        makeBrowserRoomPayload({
+          airflow_linked: true,
+          operation_mode: "manual",
+          intensive_active: false,
+          supply_level: 50,
+          preset_mode: "medium",
+        }),
+      ),
       waitForSelector: ".mv-power-btn.is-on",
     });
 
     const powerOnBtn =
       room.card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-power-btn.is-on")!;
+    const linkOnBtn = room.card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".mv-link-toggle.is-linked",
+    )!;
     const navBtn = room.card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-nav-btn")!;
     const activeSeg = room.card.shadowRoot!.querySelector<HTMLButtonElement>(
-      ".mv-link-seg-btn.is-active",
+      ".mv-preset-segmented .mv-seg-btn.is-active",
     )!;
     const idleSeg = room.card.shadowRoot!.querySelector<HTMLButtonElement>(
-      ".mv-link-seg-btn:not(.is-active)",
+      ".mv-preset-segmented .mv-seg-btn:not(.is-active)",
     )!;
 
-    for (const el of [powerOnBtn, navBtn, activeSeg, idleSeg]) {
+    for (const el of [powerOnBtn, linkOnBtn, navBtn, activeSeg, idleSeg]) {
       el.style.transition = "none";
     }
 
@@ -911,6 +957,12 @@ describe("Meltem control cards in real Chromium", () => {
     await userEvent.hover(powerOnBtn);
     expect(getComputedStyle(powerOnBtn).backgroundColor).toBe(powerBgBefore);
     expect(getComputedStyle(powerOnBtn).borderColor).toBe(powerBorderBefore);
+
+    const linkBgBefore = getComputedStyle(linkOnBtn).backgroundColor;
+    const linkBorderBefore = getComputedStyle(linkOnBtn).borderColor;
+    await userEvent.hover(linkOnBtn);
+    expect(getComputedStyle(linkOnBtn).backgroundColor).toBe(linkBgBefore);
+    expect(getComputedStyle(linkOnBtn).borderColor).toBe(linkBorderBefore);
 
     await userEvent.hover(navBtn);
     const [nr, ng, nb] = parseRgba(getComputedStyle(navBtn).borderColor);
@@ -928,7 +980,47 @@ describe("Meltem control cards in real Chromium", () => {
     expect(getComputedStyle(idleSeg).backgroundColor).not.toBe(idleSegBgBefore);
     room.cleanup();
 
-    // 2. House card: status chips (button.mv-chip.is-warn & .is-error) vs neutral button.mv-chip
+    // 2. Zero-CLS on meltem-house-control-card across mobile & desktop when a single room enters pending/unbalanced state.
+    for (const width of [360, 480, 640, 920, 1200]) {
+      const baseHouse = makeBrowserHousePayload({
+        language: "de",
+        total_supply_air_flow: 240,
+        total_extract_air_flow: 240,
+        total_airflow_balance: 0,
+        pending_unit_count: 0,
+      });
+      const { hass: subHass, push: pushHouse } = makeSubHass(baseHouse);
+      const mountedHouse = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width,
+        height: 400,
+        dark: true,
+        config: { cross_ventilation_path: "cross-ventilation" },
+        hass: subHass,
+        waitForSelector: ".mv-actions-head",
+      });
+      const houseHaCard = mountedHouse.card.shadowRoot!.querySelector<HTMLElement>("ha-card")!;
+      const restHeight = houseHaCard.getBoundingClientRect().height;
+
+      pushHouse({
+        ...baseHouse,
+        total_supply_air_flow: 270,
+        total_extract_air_flow: 240,
+        total_airflow_balance: 30,
+        pending_unit_count: 1,
+      });
+      await mountedHouse.card.updateComplete;
+      expect(
+        mountedHouse.card.shadowRoot?.querySelector(".mv-house-status-live .mv-chip"),
+      ).not.toBeNull();
+      expect(Math.abs(houseHaCard.getBoundingClientRect().height - restHeight)).toBeLessThanOrEqual(
+        0.5,
+      );
+      assertNoOverflow(houseHaCard, `house-cls@${width}`);
+      mountedHouse.cleanup();
+    }
+
+    // 3. House card: status chips (button.mv-chip.is-warn & .is-error) vs neutral button.mv-chip
     const house = await mountCard<MeltemHouseControlCard>({
       tag: "mv-browser-house-card",
       width: 960,

@@ -317,6 +317,7 @@ export const UNIT_SETTINGS_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 4px;
+    min-height: 20px;
     font-size: var(--mv-font-xs);
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;

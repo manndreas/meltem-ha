@@ -118,6 +118,9 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-filter-meta > span {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
     padding-inline: 4px;
   }
 

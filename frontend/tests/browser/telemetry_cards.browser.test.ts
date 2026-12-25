@@ -283,9 +283,10 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         }
       }
 
-      // Narrow (< 480px) uses docked scrub bar; wide uses floating tooltip strictly inside .mc-plot-wrap
+      // Narrow (< 480px) uses docked scrub bar (zero-CLS overlay above plot); wide uses floating tooltip inside .mc-plot-wrap
       const plotWrap = card.shadowRoot!.querySelector<HTMLElement>(".mc-plot-wrap")!;
       const plotRect = plotWrap.getBoundingClientRect();
+      const plotTopBeforeScrub = plotRect.top;
       for (const frac of [0.1, 0.56, 0.9]) {
         plotWrap.dispatchEvent(
           new PointerEvent("pointermove", {
@@ -295,6 +296,9 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           }),
         );
         await card.updateComplete;
+        expect(
+          Math.abs(plotWrap.getBoundingClientRect().top - plotTopBeforeScrub),
+        ).toBeLessThanOrEqual(0.5);
         if (width < 480) {
           expect(card.shadowRoot?.querySelector(".mc-scrub-dock")).not.toBeNull();
           expect(card.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
@@ -327,19 +331,23 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       await card.updateComplete;
       expect(card.shadowRoot?.querySelector(scrubSelector)).toBeNull();
 
-      // Legend tooltip overflow + zero-CLS stale stage during tab switch at 360px
-      if (width === 360 && !dark && !rtl) {
-        const tipBtn = card.shadowRoot
-          ?.querySelector(".mc-legend mv-tooltip")
-          ?.shadowRoot?.querySelector<HTMLButtonElement>("button");
-        expect(tipBtn?.getAttribute("aria-label")).not.toBe("Info");
-        tipBtn?.click();
-        await card.updateComplete;
-        assertNoOverflow(haCard, "chart@360 open tooltip");
-        tipBtn?.click();
-        await card.updateComplete;
+      // Legend tooltip overflow + zero-CLS stale & settled plot position across tab switches
+      if (!dark && !rtl) {
+        if (width === 360) {
+          const tipBtn = card.shadowRoot
+            ?.querySelector(".mc-legend mv-tooltip")
+            ?.shadowRoot?.querySelector<HTMLButtonElement>("button");
+          expect(tipBtn?.getAttribute("aria-label")).not.toBe("Info");
+          tipBtn?.click();
+          await card.updateComplete;
+          assertNoOverflow(haCard, "chart@360 open tooltip");
+          tipBtn?.click();
+          await card.updateComplete;
+        }
 
         const heightBefore = haCard.getBoundingClientRect().height;
+        const plotTopBeforeTab = plotWrap.getBoundingClientRect().top;
+        const plotLeftBeforeTab = plotWrap.getBoundingClientRect().left;
         deferAirflow = true;
         card.shadowRoot!.querySelector<HTMLButtonElement>("#mc-tab-airflow")!.click();
         await card.updateComplete;
@@ -354,6 +362,26 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         await vi.waitFor(() => {
           expect(card.shadowRoot?.querySelector(".mc-chart-stage.is-stale")).toBeNull();
         });
+        await card.updateComplete;
+        const plotAfterAirflow = card
+          .shadowRoot!.querySelector<HTMLElement>(".mc-plot-wrap")!
+          .getBoundingClientRect();
+        expect(Math.abs(plotAfterAirflow.top - plotTopBeforeTab)).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(plotAfterAirflow.left - plotLeftBeforeTab)).toBeLessThanOrEqual(0.5);
+        // Switch back to Temp -> zero plot shift
+        card.shadowRoot!.querySelector<HTMLButtonElement>("#mc-tab-temp")!.click();
+        await vi.waitFor(() => {
+          expect(card.shadowRoot?.querySelector(".mc-chart-stage.is-stale")).toBeNull();
+          expect(
+            card.shadowRoot?.querySelector("#mc-tab-temp")?.getAttribute("aria-selected"),
+          ).toBe("true");
+        });
+        await card.updateComplete;
+        const plotAfterTemp = card
+          .shadowRoot!.querySelector<HTMLElement>(".mc-plot-wrap")!
+          .getBoundingClientRect();
+        expect(Math.abs(plotAfterTemp.top - plotTopBeforeTab)).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(plotAfterTemp.left - plotLeftBeforeTab)).toBeLessThanOrEqual(0.5);
       }
 
       // 7d German X-axis labels never overlap

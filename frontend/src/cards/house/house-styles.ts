@@ -86,6 +86,7 @@ export const HOUSE_CARD_STYLES = css`
     align-items: stretch;
     gap: 5px;
     min-width: 0;
+    min-height: 76px;
     margin: 0;
     padding: 9px 11px;
     border: none;
@@ -173,9 +174,10 @@ export const HOUSE_CARD_STYLES = css`
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 2px 6px;
     min-width: 0;
+    min-height: 24px;
   }
 
   .mv-flow-num-group {
@@ -183,6 +185,7 @@ export const HOUSE_CARD_STYLES = css`
     align-items: baseline;
     gap: 3px;
     min-width: 0;
+    flex-shrink: 0;
   }
 
   .mv-flow-num {
@@ -212,6 +215,9 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .mv-flow-track,
@@ -299,7 +305,8 @@ export const HOUSE_CARD_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    min-height: 24px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--secondary-text-color);
@@ -309,13 +316,31 @@ export const HOUSE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .mv-actions-head-left > span:first-child {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .mv-actions-head-left mv-tooltip {
+    flex-shrink: 0;
   }
 
   .mv-house-status-live {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
+    min-height: 22px;
+    flex: 0 1 auto;
+  }
+
+  .mv-house-status-live .mv-chip {
+    min-width: 0;
   }
 
   .mv-house-cv-link {
@@ -335,6 +360,8 @@ export const HOUSE_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.25;
+    white-space: nowrap;
+    flex-shrink: 0;
     cursor: pointer;
     --mdc-icon-size: 15px;
     transition: background-color 0.15s ease;
@@ -507,6 +534,7 @@ export const HOUSE_CARD_STYLES = css`
   @container mv-house-kpis (max-width: 430px) {
     .mv-flow-cell {
       padding: 8px 9px;
+      min-height: 72px;
     }
 
     .mv-flow-num {

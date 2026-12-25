@@ -3,12 +3,13 @@
  */
 
 import type { FilterMaintenanceItemPayload } from "../../generated/ws_types.ts";
-import { formatDateTime } from "../../shared/format.ts";
+import { formatDateTime, formatDecimal } from "../../shared/format.ts";
 import type { CardTone } from "../shared.ts";
 
 // Meltem `41027` (`days_until_filter_change`) counts down from a one-year runtime cycle.
 const FILTER_SCALE_DAYS = 365;
 const FILTER_WARN_DAYS = 30;
+export const HOURS_PER_YEAR = 8_760;
 
 export type FilterUrgencyKind = "due" | "soon" | "ok" | "unavailable" | "unknown";
 
@@ -84,6 +85,11 @@ export function filterCardTone(summary: FilterSummaryCounts): CardTone {
   if (summary.unavailable > 0 || summary.unknown > 0) return "blue";
   if (summary.ok > 0) return "green";
   return "grey";
+}
+
+export function formatOperatingHoursYears(hours: number, lang: string): string | null {
+  if (!Number.isFinite(hours) || hours < HOURS_PER_YEAR) return null;
+  return formatDecimal(hours / HOURS_PER_YEAR, 1, lang);
 }
 
 export function formatEstimatedDueDate(
