@@ -6,6 +6,8 @@ import {
   filterCardTone,
   filterUrgency,
   formatEstimatedDueDate,
+  formatOperatingHoursYears,
+  HOURS_PER_YEAR,
   summarizeFilters,
 } from "../src/cards/filters/filter-maintenance-logic.ts";
 import type { FilterMaintenancePayload } from "../src/generated/ws_types.ts";
@@ -99,6 +101,14 @@ describe("filter-maintenance-logic pure helpers", () => {
     expect(sameYearEn).not.toContain("2026");
     expect(formatEstimatedDueDate(20, NOW_MS, "en-US")).toContain("2027");
     expect(formatEstimatedDueDate(20, NOW_MS, "de-DE")).toContain("2027");
+
+    // Operating hours switch to decimal years once >= 1 year (8,760 h).
+    expect(formatOperatingHoursYears(Number.NaN, "de")).toBeNull();
+    expect(formatOperatingHoursYears(0, "de")).toBeNull();
+    expect(formatOperatingHoursYears(HOURS_PER_YEAR - 1, "de")).toBeNull();
+    expect(formatOperatingHoursYears(HOURS_PER_YEAR, "de")).toBe("1,0");
+    expect(formatOperatingHoursYears(33_547, "de")).toBe("3,8");
+    expect(formatOperatingHoursYears(33_547, "en")).toBe("3.8");
   });
 });
 
@@ -338,6 +348,32 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       );
     });
 
+    // Push all OK with > 1 year operating hours -> displays years with exact hours in title tooltip.
+    push(
+      makePayload({
+        filters: [
+          makeFilter({
+            days_until_filter_change: 180,
+            operating_hours: 33_547,
+            fan_motor_hours: 40_076,
+            operating_hours_entity_id: "sensor.living_op",
+            fan_motor_hours_entity_id: null,
+          }),
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-green")).toBe(
+        true,
+      );
+      const opBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".fm-meta-link");
+      expect(opBtn?.textContent?.trim()).toBe("Unit 3.8 yr");
+      expect(opBtn?.getAttribute("title")).toBe("Unit 33,547 h");
+      const fanSpan = card.shadowRoot?.querySelector<HTMLElement>(".fm-filter-meta > span");
+      expect(fanSpan?.textContent?.trim()).toBe("Fan 4.6 yr");
+      expect(fanSpan?.getAttribute("title")).toBe("Fan 40,076 h");
+    });
+
     // Push all OK -> green tone.
     push(
       makePayload({
@@ -355,6 +391,38 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
 
     card.remove();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+
+    // German card renders >= 1 yr operating hours with decimal comma + J. suffix and exact hours in title.
+    const deCard = mountCard<MeltemFilterMaintenanceCard>(
+      "mv-test-filter-maintenance-card",
+      {},
+      makeMockHass({
+        language: "de",
+        callWS: mockCallWS(async () =>
+          makePayload({
+            language: "de",
+            filters: [
+              makeFilter({
+                days_until_filter_change: 180,
+                operating_hours: 33_547,
+                fan_motor_hours: 40_076,
+                operating_hours_entity_id: "sensor.living_op",
+                fan_motor_hours_entity_id: null,
+              }),
+            ],
+          }),
+        ),
+      }),
+    );
+    await vi.waitFor(() => {
+      const opBtn = deCard.shadowRoot?.querySelector<HTMLButtonElement>(".fm-meta-link");
+      expect(opBtn?.textContent?.trim()).toBe("Gerät 3,8\u00a0J.");
+      expect(opBtn?.getAttribute("title")).toBe("Gerät 33.547\u00a0h");
+      const fanSpan = deCard.shadowRoot?.querySelector<HTMLElement>(".fm-filter-meta > span");
+      expect(fanSpan?.textContent?.trim()).toBe("Lüfter 4,6\u00a0J.");
+      expect(fanSpan?.getAttribute("title")).toBe("Lüfter 40.076\u00a0h");
+    });
+    deCard.remove();
 
     // Fallback callWS mode: watched filter entity change triggers refresh & post-load error banner recovers.
     let shouldFailWs = false;

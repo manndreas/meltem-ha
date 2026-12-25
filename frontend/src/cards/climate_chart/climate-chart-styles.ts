@@ -218,13 +218,16 @@ export const CLIMATE_CHART_STYLES = css`
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px;
+    min-height: 36px;
   }
 
   .mc-meta-summary {
     display: flex;
     flex-direction: column;
+    justify-content: center;
     gap: 3px;
     min-width: 0;
+    min-height: 24px;
     flex: 1 1 170px;
   }
 
@@ -249,9 +252,15 @@ export const CLIMATE_CHART_STYLES = css`
   .mc-summary-row {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 4px 8px;
     min-width: 0;
+    min-height: 22px;
+    overflow: hidden;
+  }
+
+  .mc-summary-row .mv-chip {
+    flex-shrink: 0;
   }
 
   .mc-span-text {
@@ -259,11 +268,16 @@ export const CLIMATE_CHART_STYLES = css`
     color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums;
     line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .mc-span-strong {
     font-weight: 600;
     color: var(--primary-text-color);
+    flex-shrink: 0;
   }
 
   .mc-threshold-text {
@@ -292,19 +306,28 @@ export const CLIMATE_CHART_STYLES = css`
     padding-inline: 8px;
   }
 
-  /* ── Docked Scrub Readout (Narrow / Mobile) ─────────────────────────────── */
+  /* ── Docked Scrub Readout (Narrow / Mobile — zero-CLS overlay above plot) ─ */
   .mc-scrub-dock {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    inset-inline: 0;
+    z-index: 12;
     display: flex;
     flex-direction: column;
     gap: 4px;
     padding: 7px 10px;
-    margin-bottom: 6px;
     border-radius: var(--mv-radius-s);
     border: 1px solid var(--mv-border-strong);
-    background: var(--mv-surface-subtle);
+    background: var(--mv-surface-card);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
     font-size: var(--mv-font-xs);
     line-height: 1.35;
     color: var(--primary-text-color);
+    pointer-events: none;
+  }
+
+  .mc-scrub-dock.is-pinned {
+    pointer-events: auto;
   }
 
   .mc-scrub-dock-head {
@@ -369,7 +392,7 @@ export const CLIMATE_CHART_STYLES = css`
   /* ── SVG Plot Stage (Zero-CLS) ──────────────────────────────────────────── */
   .mc-plot-area {
     position: relative;
-    min-height: calc(var(--mc-plot-height) + 28px);
+    min-height: calc(var(--mc-plot-height) + 46px);
   }
 
   .mc-chart-stage.is-stale .mc-chart-shell {
@@ -380,7 +403,7 @@ export const CLIMATE_CHART_STYLES = css`
   .mc-chart-shell {
     display: grid;
     grid-template-columns: max-content 1fr;
-    grid-template-rows: auto var(--mc-plot-height) 24px;
+    grid-template-rows: 16px var(--mc-plot-height) 24px;
     column-gap: 8px;
     row-gap: 3px;
     align-items: stretch;
@@ -390,11 +413,14 @@ export const CLIMATE_CHART_STYLES = css`
   .mc-y-unit {
     grid-column: 1;
     grid-row: 1;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
     text-align: end;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--secondary-text-color);
-    line-height: 1.1;
+    line-height: 1;
     user-select: none;
   }
 
@@ -403,7 +429,7 @@ export const CLIMATE_CHART_STYLES = css`
     grid-row: 2;
     position: relative;
     height: var(--mc-plot-height);
-    min-width: 28px;
+    min-width: 40px;
     user-select: none;
   }
 
@@ -598,6 +624,11 @@ export const CLIMATE_CHART_STYLES = css`
     font-size: var(--mv-font-xs);
     line-height: 1.35;
     color: var(--primary-text-color);
+    pointer-events: none;
+  }
+
+  .mc-scrub-dock.is-pinned {
+    pointer-events: auto;
   }
 
   .mc-tt-time {
@@ -662,10 +693,12 @@ export const CLIMATE_CHART_STYLES = css`
 
   /* ── Interactive Legend ─────────────────────────────────────────────────── */
   .mc-legend {
+    box-sizing: border-box;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px 14px;
+    gap: 4px 10px;
+    min-height: 37px;
     padding-top: 10px;
     margin-bottom: -2px;
     border-top: 1px solid var(--mv-divider);
@@ -678,6 +711,7 @@ export const CLIMATE_CHART_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    min-height: 26px;
     font-weight: 500;
   }
 
@@ -764,7 +798,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-empty-plot {
-    min-height: calc(var(--mc-plot-height) + 28px);
+    min-height: calc(var(--mc-plot-height) + 46px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -793,11 +827,11 @@ export const CLIMATE_CHART_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 10px;
-    min-height: calc(var(--mc-plot-height) + 64px);
+    min-height: calc(var(--mc-plot-height) + 93px);
   }
 
   .mc-skel-plot {
-    height: calc(var(--mc-plot-height) + 28px);
+    height: calc(var(--mc-plot-height) + 46px);
   }
 
   .mc-skel-legend {
@@ -835,7 +869,21 @@ export const CLIMATE_CHART_STYLES = css`
     }
   }
 
-  @container (max-width: 460px) {
+  @container (max-width: 1120px) {
+    .mc-legend.is-dense-legend {
+      min-height: 67px;
+      align-content: flex-start;
+    }
+  }
+
+  @container (max-width: 680px) {
+    .mc-legend.is-multi-series {
+      min-height: 67px;
+      align-content: flex-start;
+    }
+  }
+
+  @container (max-width: 580px) {
     .mc-controls {
       width: 100%;
       justify-content: flex-end;

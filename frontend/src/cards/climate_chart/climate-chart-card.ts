@@ -731,10 +731,10 @@ export class MeltemClimateChartCard extends LitElement {
           ${renderSummaryText({
             meta,
             states,
-            metric: this._metric,
+            metric: renderMetric,
             seriesRange: this._series.seriesRange,
             geom,
-            seriesMatches,
+            seriesMatches: seriesMatches || (this._series.loadingSeries && hasStaleSeriesData),
             renderHumidityMode,
             displayUnit,
             text,

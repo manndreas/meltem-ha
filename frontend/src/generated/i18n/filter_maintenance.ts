@@ -15,7 +15,9 @@ export const FILTER_MAINTENANCE_CARD_I18N = {
     "filter_days_left": "{days} d left",
     "filter_due_date": "~{date}",
     "filter_hours": "Unit {op} h",
+    "filter_hours_years": "Unit {years} yr",
     "filter_motor_hours": "Fan {fan} h",
+    "filter_motor_hours_years": "Fan {years} yr",
     "filter_bar_aria": "{unit}: {status}"
   },
   "de": {
@@ -28,7 +30,9 @@ export const FILTER_MAINTENANCE_CARD_I18N = {
     "filter_days_left": "noch {days} T.",
     "filter_due_date": "ca. {date}",
     "filter_hours": "Gerät {op} h",
+    "filter_hours_years": "Gerät {years} J.",
     "filter_motor_hours": "Lüfter {fan} h",
+    "filter_motor_hours_years": "Lüfter {years} J.",
     "filter_bar_aria": "{unit}: {status}"
   }
 } as const;

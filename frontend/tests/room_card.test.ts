@@ -650,24 +650,20 @@ describe("<meltem-room-card> component interactions", () => {
     });
     await settle(card);
 
-    // Toggle Coupled -> Split via 2-segment icon toggle syncs link_airflow switch and shows 2 sliders
-    const linkSegs = Array.from(
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn") ?? [],
-    );
-    expect(linkSegs).toHaveLength(2);
-    expect(linkSegs[0].getAttribute("aria-pressed")).toBe("true");
-    expect(linkSegs[1].getAttribute("aria-pressed")).toBe("false");
-    // Clicking already-active Coupled segment is a no-op.
-    linkSegs[0].click();
-    await settle(card);
-    expect(callService).not.toHaveBeenCalledWith("switch", "turn_on", expect.anything());
-    linkSegs[1].click();
+    // Toggle Coupled -> Split via single icon toggle syncs link_airflow switch and shows 2 sliders
+    const linkBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle");
+    expect(linkBtn).not.toBeNull();
+    expect(linkBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(linkBtn?.classList.contains("is-linked")).toBe(true);
+    linkBtn?.click();
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith("switch", "turn_off", {
         entity_id: "switch.living_link",
       });
     });
     await settle(card);
+    expect(linkBtn?.getAttribute("aria-pressed")).toBe("false");
+    expect(linkBtn?.classList.contains("is-linked")).toBe(false);
     const splitSliders = card.shadowRoot?.querySelectorAll("mv-airflow-slider");
     expect(splitSliders?.length).toBe(2);
     splitSliders?.[0].dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 55 } }));
@@ -981,9 +977,9 @@ describe("<meltem-room-card> component interactions", () => {
     });
 
     // Link toggle failure rolls back split UI to coupled mode.
-    const splitSegBtn = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn")[1];
+    const linkToggleBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle");
     expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(1);
-    splitSegBtn?.click();
+    linkToggleBtn?.click();
     await vi.waitFor(() => {
       expect(sub.callService).toHaveBeenCalledWith("switch", "turn_off", {
         entity_id: "switch.living_link",
@@ -1045,9 +1041,8 @@ describe("<meltem-room-card> component interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-room-profile")).toBeNull();
 
     // Switching unbalanced split room to Coupled shows one-tap Balance (33) chip without unexpected write.
-    const coupledSegBtn =
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn")[0];
-    coupledSegBtn?.click();
+    const coupledToggleBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle");
+    coupledToggleBtn?.click();
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith("switch", "turn_on", {
         entity_id: "switch.living_link",
@@ -1190,7 +1185,7 @@ describe("<meltem-room-card> component interactions", () => {
     );
 
     // In split mode with extract=null, supply slider is disabled & commit is prevented (never writes extract=0).
-    card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn")[1]?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle")?.click();
     await card.updateComplete;
     const splitSliders = Array.from(
       card.shadowRoot?.querySelectorAll("mv-airflow-slider") ?? [],
@@ -1423,7 +1418,7 @@ describe("<meltem-room-card> component interactions", () => {
       await card.updateComplete;
 
       // Toggling in-memory link_airflow must NOT flash stale "Confirmed" badge!
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn")[1]?.click();
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle")?.click();
       await vi.advanceTimersByTimeAsync(10);
       push(
         makeRoomPayload({
@@ -1854,8 +1849,8 @@ describe("<meltem-room-card> component interactions", () => {
     });
 
     // Click Split while balanced: switches immediately to 2 sliders and NEVER flashes disabled/pending.
-    const linkBtns = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn");
-    linkBtns?.[1]?.click();
+    const linkToggle = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle");
+    linkToggle?.click();
     await card.updateComplete;
     const splitSliders = Array.from(
       card.shadowRoot?.querySelectorAll<HTMLElement & { disabled: boolean; pending: boolean }>(
@@ -1895,7 +1890,7 @@ describe("<meltem-room-card> component interactions", () => {
 
     // Failed link toggle reverts back to previous mode cleanly.
     shouldFail = true;
-    card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-link-seg-btn")[1]?.click();
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle")?.click();
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(2);
     resolveToggle();

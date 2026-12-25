@@ -112,8 +112,7 @@
     "link_mode_group": "Airflow slider mode",
     "link_coupled": "Coupled",
     "link_split": "Split",
-    "link_coupled_aria": "Coupled — single balanced airflow slider",
-    "link_split_aria": "Split — separate supply and extract sliders",
+    "link_toggle_aria": "Link supply and extract air",
     "link_tooltip": "Switch between one balanced airflow slider and separate supply/extract sliders. Syncs with the Link supply and extract air switch.",
     "intensive_tooltip": "Temporarily overrides the base operating mode with maximum intensive airflow until the unit timer ends.",
     "sensor_auto_short": "Sensor",
@@ -390,7 +389,9 @@
     "filter_days_left": "{days} d left",
     "filter_due_date": "~{date}",
     "filter_hours": "Unit {op} h",
+    "filter_hours_years": "Unit {years} yr",
     "filter_motor_hours": "Fan {fan} h",
+    "filter_motor_hours_years": "Fan {years} yr",
     "filter_bar_aria": "{unit}: {status}"
   },
   "system_health_card": {

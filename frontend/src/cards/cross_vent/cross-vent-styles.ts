@@ -59,6 +59,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+    min-height: 26px;
   }
 
   .mv-cv-suggestions,
@@ -235,10 +236,11 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-unit-title-row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     flex-wrap: wrap;
     gap: 6px;
     min-width: 0;
+    min-height: 26px;
   }
 
   .mv-cv-unit-name {
@@ -318,6 +320,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 6px 8px;
+    min-height: 24px;
   }
 
   .mv-cv-slider-readout {
@@ -449,6 +452,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 6px;
+    min-height: 26px;
   }
 
   .mv-cv-preview-empty {

@@ -10,6 +10,7 @@ import type { ClimateHistoryMetaPayload, HassEntityState } from "../../types.ts"
 import { renderErrorBox } from "../chrome.ts";
 import type { ChartTextHelper } from "./climate-chart-chrome.ts";
 import {
+  availableMetricsForMeta,
   buildAreaPath,
   buildLinePath,
   buildMinMaxBandPath,
@@ -41,6 +42,7 @@ import {
   type SeriesBounds,
   STATS_GAP_MS,
   STATS_GAP_MS_DAY,
+  seriesForMetric,
   seriesStepMode,
   type TempDeltaPolygons,
   thresholdForMetric,
@@ -488,7 +490,7 @@ function _renderScrubDock(
   onDismiss: () => void,
 ): TemplateResult {
   return html`
-    <div class="mc-scrub-dock">
+    <div class="mc-scrub-dock ${hoverPinnedByTouch ? "is-pinned" : ""}">
       <div class="mc-scrub-dock-head">
         <span class="mc-scrub-dock-time">
           <span>${model.timeText}</span>
@@ -577,6 +579,26 @@ function _renderLegendSwatch(color: string, dash?: string): TemplateResult {
   `;
 }
 
+function _legendDensityClass(meta: ClimateHistoryMetaPayload): string {
+  const avail = availableMetricsForMeta(meta);
+  if (avail.length <= 1) return "";
+  const compareCount = meta.compare_units?.length ?? 0;
+  if (
+    meta.scope === "house" &&
+    compareCount >= 5 &&
+    avail.some((m) => isMultiRoomComparison(m, meta))
+  ) {
+    return "is-dense-legend";
+  }
+  for (const m of avail) {
+    const count =
+      seriesForMetric(m, meta, "rh").length +
+      (m === "temp" && !isMultiRoomComparison(m, meta) ? 1 : 0);
+    if (count >= 4) return "is-multi-series";
+  }
+  return "";
+}
+
 function renderLegend(opts: {
   meta: ClimateHistoryMetaPayload;
   states: Record<string, HassEntityState | undefined> | undefined;
@@ -614,9 +636,10 @@ function renderLegend(opts: {
   const visibleCount = activeSeries.filter((s) => !hiddenSeries.includes(s.key)).length;
   const hasTempGain = Boolean(tempDelta.gainPath);
   const hasTempCooling = Boolean(tempDelta.coolingPath);
+  const densityCls = _legendDensityClass(meta);
 
   return html`
-    <div class="mc-legend">
+    <div class="mc-legend ${densityCls}">
       ${activeSeries.map((s) => {
         const isHidden = hiddenSeries.includes(s.key);
         const liveVal = resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit).value;
@@ -899,13 +922,12 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
       aria-busy=${isStale ? "true" : "false"}
       style="--mc-accent:${accent};--mc-minmax-color:${minMaxColor}"
     >
-      ${
-        isNarrowPlot && crosshair
-          ? _renderScrubDock(crosshair, scrub.hoverPinnedByTouch, text, () => scrub.clear())
-          : nothing
-      }
-
       <div class="mc-plot-area">
+        ${
+          isNarrowPlot && crosshair
+            ? _renderScrubDock(crosshair, scrub.hoverPinnedByTouch, text, () => scrub.clear())
+            : nothing
+        }
         <div class="mc-chart-shell">
           <span class="mc-y-unit" aria-hidden="true">${displayUnit}</span>
           <div class="mc-y-axis" aria-hidden="true">

@@ -103,6 +103,14 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     line-height: 1.25;
     min-width: 0;
     max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .sh-kpi-val-row .mv-kpi-val {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .sh-kpi-dot {

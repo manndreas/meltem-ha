@@ -118,33 +118,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   assignments during gateway rescans, hardened repair-issue cleanup across
   profile updates, and localized service error messages when no valid
   ventilation units are targeted.
-- **Dashboard styling, live updates & write confirmations:** Fixed active
-  whole-house preset button colors (*Intensive* orange, *Sensor* blue, *All
-  off* neutral) and danger/active button hover states; prevented detached card
-  listener leaks and redundant initial-load re-renders; refreshed the Lovelace
-  sidebar dashboard and cards immediately when Home Assistant devices are
-  renamed; pushed WebSocket diagnostics updates immediately on optional gateway
-  diagnostic reads; and switched write-confirmation status retention to a
-  monotonic clock so wall-clock/NTP jumps cannot prematurely hide or over-retain
-  badges.
-- **Dashboard hover styling, target switching & reconnect resilience:**
-  Prevented hover rules on icon buttons, segmented controls, chips, and KPI
-  tiles from overriding active/selected states; avoided fallback cooldowns
-  before Home Assistant's WebSocket connection attaches; cleared stale push
-  subscriptions immediately when switching unit targets; and kept initial
-  loading skeletons consistent during reconnects and refreshes.
-- **Home Assistant area names, filter countdown bar, slider geometry & deploy
-  log fallback:** Incorporated assigned Home Assistant Area names into unit
-  display labels (showing clean area names when multiple units share a generic
-  device name like *Ventilation* / *Lüftung*, or `Area · Device` when needed),
-  refreshed the sidebar dashboard on device area moves and area renames, and
-  switched the maintenance logbook card to `name_detail: auto`; aligned the
-  filter maintenance bar scale to Meltem's 365-day runtime countdown; centered
-  airflow slider handles pixel-accurately over the fill bar end across all
-  positions (without drag lag); prevented slider opacity flicker and snap-back
-  when toggling **Coupled** / **Split**; and fell back to `ha core logs` in
-  `tools/deploy_ha.py` when `/api/error_log` returns HTTP 404 on Home Assistant
-  OS.
 
 ## [6.0.2] - 2026-12-18
 

@@ -883,30 +883,20 @@ export class MeltemRoomCard extends LitElement {
               ? html`<mv-tooltip .text=${room.link_tooltip} .label=${room.link_mode_group}></mv-tooltip>`
               : nothing
           }
-          <div class="mv-segmented mv-link-toggle" role="group" aria-label=${room.link_mode_group}>
-            <button
-              type="button"
-              class="mv-seg-btn mv-link-seg-btn ${!splitMode ? "is-active" : ""}"
-              aria-pressed=${!splitMode ? "true" : "false"}
-              aria-label=${room.link_coupled_aria}
-              title=${room.link_coupled}
-              ?disabled=${controlsDisabled}
-              @click=${() => void this._onSetSplitMode(data, false, splitMode)}
-            >
-              <ha-icon icon="mdi:link-variant" aria-hidden="true"></ha-icon>
-            </button>
-            <button
-              type="button"
-              class="mv-seg-btn mv-link-seg-btn ${splitMode ? "is-active" : ""}"
-              aria-pressed=${splitMode ? "true" : "false"}
-              aria-label=${room.link_split_aria}
-              title=${room.link_split}
-              ?disabled=${controlsDisabled}
-              @click=${() => void this._onSetSplitMode(data, true, splitMode)}
-            >
-              <ha-icon icon="mdi:link-variant-off" aria-hidden="true"></ha-icon>
-            </button>
-          </div>
+          <button
+            type="button"
+            class="mv-icon-btn mv-link-toggle ${!splitMode ? "is-linked" : ""}"
+            aria-pressed=${!splitMode ? "true" : "false"}
+            aria-label=${room.link_toggle_aria}
+            title=${!splitMode ? room.link_coupled : room.link_split}
+            ?disabled=${controlsDisabled}
+            @click=${() => void this._onSetSplitMode(data, !splitMode, splitMode)}
+          >
+            <ha-icon
+              icon=${!splitMode ? "mdi:link-variant" : "mdi:link-variant-off"}
+              aria-hidden="true"
+            ></ha-icon>
+          </button>
 
           ${this._renderPowerButton(view)}
         </div>
