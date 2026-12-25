@@ -544,7 +544,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
         stubMatch: { type: "custom:meltem-room-card", kpi_mode: "all", show_profile_badge: true },
         defaultSize: 4,
         enLabel: ["layout", "Card layout"],
-        deLabel: ["layout", "Karten-Layout"],
+        deLabel: ["layout", "Kartenlayout"],
       },
       {
         tag: "meltem-house-control-card",
@@ -568,8 +568,8 @@ describe("registry, toast, strategies & lazy wrappers", () => {
         unitScoped: true,
         stubMatch: { type: "custom:meltem-heat-recovery-card", show_unit_badge: true },
         defaultSize: 4,
-        enLabel: ["show_unit_badge", "unit badge"],
-        deLabel: ["show_unit_badge", "Geräte-Badge"],
+        enLabel: ["show_unit_badge", "unit name"],
+        deLabel: ["show_unit_badge", "Gerätenamen"],
       },
       {
         tag: "meltem-climate-chart-card",
@@ -578,15 +578,15 @@ describe("registry, toast, strategies & lazy wrappers", () => {
         stubMatch: { type: "custom:meltem-climate-chart-card", show_profile_badge: true },
         defaultSize: 4,
         enLabel: ["scope", "Chart scope"],
-        deLabel: ["scope", "Diagramm-Bereich"],
+        deLabel: ["scope", "Diagrammbereich"],
       },
       {
         tag: "meltem-climate-matrix-card",
         directClass: MeltemClimateMatrixCard as unknown as CardCtor & (new () => CardInstance),
         stubMatch: { type: "custom:meltem-climate-matrix-card", show_header: true },
         defaultSize: 3,
-        enLabel: ["room_navigation_enabled", "room subview"],
-        deLabel: ["room_navigation_enabled", "Raum-Detailansichts-Links"],
+        enLabel: ["room_navigation_enabled", "room view"],
+        deLabel: ["room_navigation_enabled", "Links zu Raumansichten"],
       },
       {
         tag: "meltem-unit-settings-card",
@@ -606,8 +606,8 @@ describe("registry, toast, strategies & lazy wrappers", () => {
         directClass: MeltemFilterMaintenanceCard as unknown as CardCtor & (new () => CardInstance),
         stubMatch: { type: "custom:meltem-filter-maintenance-card", show_header: true },
         defaultSize: 3,
-        enLabel: ["room_navigation_enabled", "room subview"],
-        deLabel: ["room_navigation_enabled", "Raum-Detailansichts-Links"],
+        enLabel: ["room_navigation_enabled", "room view"],
+        deLabel: ["room_navigation_enabled", "Links zu Raumansichten"],
       },
       {
         tag: "meltem-system-health-card",
@@ -665,6 +665,12 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     const roomCtor = customElements.get("meltem-room-card") as unknown as CardCtor;
     const chartCtor = customElements.get("meltem-climate-chart-card") as unknown as CardCtor;
     document.documentElement.lang = "en";
+    expect(cardMeta("meltem-room-card").card.name).toBe("Meltem Room Ventilation");
+    expect(cardMeta("meltem-room-card").card.description).toContain("metrics");
+    document.documentElement.lang = "de";
+    expect(cardMeta("meltem-room-card").card.name).toBe("Meltem Raumlüftung");
+    expect(cardMeta("meltem-room-card").card.description).toContain("Luftstromsteuerung");
+    document.documentElement.lang = "en";
     const layoutOptsEn = (
       roomCtor.getConfigForm().schema.find((f) => f.name === "layout")?.selector as {
         select?: { options?: Array<{ value: string; label: string }> };
@@ -688,7 +694,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     };
     haShell.hass = { locale: { language: "de-DE" } };
     document.body.appendChild(haShell);
-    expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Karten-Layout");
+    expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Kartenlayout");
     const layoutOptsDe = (
       roomCtor.getConfigForm().schema.find((f) => f.name === "layout")?.selector as {
         select?: { options?: Array<{ value: string; label: string }> };

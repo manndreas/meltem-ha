@@ -30,18 +30,18 @@ const _COMMON_LABELS_EN: Readonly<Record<string, string>> = {
   unit: "Ventilation unit (optional)",
   entity: "Unit entity (optional)",
   show_header: "Show card header",
-  show_profile_badge: "Show unit profile badge",
-  show_unit_badge: "Show unit badge",
-  room_navigation_enabled: "Enable room subview links",
+  show_profile_badge: "Show unit profile",
+  show_unit_badge: "Show unit name",
+  room_navigation_enabled: "Enable room view links",
 };
 
 const _COMMON_LABELS_DE: Readonly<Record<string, string>> = {
   unit: "Lüftungsgerät (optional)",
   entity: "Geräte-Entität (optional)",
   show_header: "Kartenkopf anzeigen",
-  show_profile_badge: "Geräteprofil-Badge anzeigen",
-  show_unit_badge: "Geräte-Badge anzeigen",
-  room_navigation_enabled: "Raum-Detailansichts-Links aktivieren",
+  show_profile_badge: "Geräteprofil anzeigen",
+  show_unit_badge: "Gerätenamen anzeigen",
+  room_navigation_enabled: "Links zu Raumansichten aktivieren",
 };
 
 function _isEditorGerman(): boolean {
@@ -87,19 +87,35 @@ function _makeComputeLabel(
   };
 }
 
-function _cardReg(type: string, name: string, description: string): CustomCardRegistration {
+function _cardReg(
+  type: string,
+  enName: string,
+  enDescription: string,
+  deName: string,
+  deDescription: string,
+): CustomCardRegistration {
   return {
     type,
-    name,
-    description,
+    get name(): string {
+      return _isEditorGerman() ? deName : enName;
+    },
+    get description(): string {
+      return _isEditorGerman() ? deDescription : enDescription;
+    },
     preview: true,
     documentationURL: _DOCS_URL,
   };
 }
 
+function _cardNameResolver(enName: string, deName: string): (lang?: string) => string {
+  return (lang?: string): string =>
+    (lang !== undefined ? isGermanLang(lang) : _isEditorGerman()) ? deName : enName;
+}
+
 export interface CardMeta {
   tagName: string;
   card: CustomCardRegistration;
+  cardName?: (lang?: string) => string;
   stubConfig: () => Record<string, unknown>;
   configForm?: () => Record<string, unknown>;
   cardSize: number | ((config?: Record<string, unknown>) => number);
@@ -130,8 +146,11 @@ export const CARD_METAS = [
     card: _cardReg(
       "meltem-room-card",
       "Meltem Room Ventilation",
-      "Native m³/h airflow control (coupled or split), quick modes, intensive override, sensor control, write-confirmation status, and air-quality KPIs for one Meltem M-WRG unit.",
+      "Native m³/h airflow control (coupled or split), quick modes, intensive override, sensor control, write-confirmation status, and air-quality metrics for one Meltem M-WRG unit.",
+      "Meltem Raumlüftung",
+      "Luftstromsteuerung in m³/h (gekoppelt oder getrennt), Schnellmodi, Intensivlüftung, Sensorregelung, Befehlsbestätigung und Luftqualitätswerte für ein Meltem-M-WRG-Gerät.",
     ),
+    cardName: _cardNameResolver("Meltem Room Ventilation", "Meltem Raumlüftung"),
     stubConfig: () => ({
       type: "custom:meltem-room-card",
       layout: "full",
@@ -159,10 +178,10 @@ export const CARD_METAS = [
           _selectField(
             "kpi_mode",
             [
-              ["all", "All KPIs", "Alle Werte"],
+              ["all", "All metrics", "Alle Werte"],
               [
                 "overview",
-                "Overview (Room, humidity, CO₂/VOC)",
+                "Overview (room, humidity, CO₂/VOC)",
                 "Übersicht (Raum, Feuchte, CO₂/VOC)",
               ],
               ["air_quality", "Air quality only (CO₂/VOC)", "Nur Luftqualität (CO₂/VOC)"],
@@ -175,13 +194,13 @@ export const CARD_METAS = [
         computeLabel: _makeComputeLabel(
           {
             layout: "Card layout",
-            kpi_mode: "Air-quality & thermal KPIs",
-            navigation_path: "Detail view path (optional)",
+            kpi_mode: "Air-quality & climate metrics",
+            navigation_path: "Room view path (optional)",
           },
           {
-            layout: "Karten-Layout",
+            layout: "Kartenlayout",
             kpi_mode: "Luftqualitäts- & Temperaturwerte",
-            navigation_path: "Pfad zur Detailansicht (optional)",
+            navigation_path: "Pfad zur Raumansicht (optional)",
           },
         ),
       };
@@ -197,8 +216,11 @@ export const CARD_METAS = [
     card: _cardReg(
       "meltem-house-control-card",
       "Meltem Whole-House Control",
-      "House-wide airflow balance gauge, total supply/extract flows, optional heat recovery summary, active cross-ventilation banner, house alerts, and all-unit presets.",
+      "House-wide airflow balance gauge, total supply/extract flows, optional heat recovery summary, active cross-ventilation banner, house alerts, and all-unit quick modes.",
+      "Meltem Gesamtlüftung",
+      "Hausweite Luftstrombilanz, Gesamt-Zu- und Abluft, optionale Wärmerückgewinnung, aktives Querlüftungsbanner, Hinweise und Schnellsteuerung für alle Geräte.",
     ),
+    cardName: _cardNameResolver("Meltem Whole-House Control", "Meltem Gesamtlüftung"),
     stubConfig: () => ({
       type: "custom:meltem-house-control-card",
       show_header: true,
@@ -212,11 +234,11 @@ export const CARD_METAS = [
       computeLabel: _makeComputeLabel(
         {
           cross_ventilation_path: "Cross-ventilation view path (optional)",
-          room_navigation_enabled: "Enable room subview links on alerts",
+          room_navigation_enabled: "Enable room view links on alerts",
         },
         {
-          cross_ventilation_path: "Pfad zur Querlüftungs-Ansicht (optional)",
-          room_navigation_enabled: "Raum-Detailansichts-Links bei Hinweisen aktivieren",
+          cross_ventilation_path: "Pfad zur Querlüftungsansicht (optional)",
+          room_navigation_enabled: "Links zu Raumansichten bei Hinweisen aktivieren",
         },
       ),
     }),
@@ -228,8 +250,11 @@ export const CARD_METAS = [
     card: _cardReg(
       "meltem-cross-ventilation-card",
       "Meltem Cross-Ventilation Studio",
-      "Interactive supply/neutral/extract room assignment with real-time frost-protection guards, live airflow distribution preview, direction swap, scene presets, and one-tap balanced return.",
+      "Interactive supply/unchanged/extract room assignment with real-time frost-protection guards, live airflow distribution preview, direction swap, scene presets, and one-tap balanced return.",
+      "Meltem Querlüftungs-Studio",
+      "Interaktive Zuordnung von Zuluft, Unverändert und Abluft mit Frostschutzprüfung, Live-Verteilungsvorschau, Richtungsumkehr, Vorlagen und schneller Rückkehr zum ausgeglichenen Betrieb.",
     ),
+    cardName: _cardNameResolver("Meltem Cross-Ventilation Studio", "Meltem Querlüftungs-Studio"),
     stubConfig: () => ({
       type: "custom:meltem-cross-ventilation-card",
       show_header: true,
@@ -251,8 +276,8 @@ export const CARD_METAS = [
           default_balance_airflow: "Auto-balance total flow by default",
         },
         {
-          default_airflow: "Standard-Volumenstrom pro Gerät (m³/h)",
-          default_balance_airflow: "Gesamtvolumen standardmäßig ausgleichen",
+          default_airflow: "Standard-Luftstrom pro Gerät (m³/h)",
+          default_balance_airflow: "Gesamt-Luftstrom standardmäßig ausgleichen",
         },
       ),
     }),
@@ -264,8 +289,11 @@ export const CARD_METAS = [
     card: _cardReg(
       "meltem-heat-recovery-card",
       "Meltem Heat Recovery Schematic",
-      "4-airstream heat exchanger diagram (Outdoor, Supply, Extract, Exhaust) with flow-proportional animation, sensible HRV efficiency tooltip, ΔT gain, dehumidification, and optional thermal KPIs.",
+      "4-airstream heat exchanger diagram (outdoor, supply, extract, exhaust) with flow-proportional animation, sensible HRV efficiency tooltip, ΔT gain, dehumidification, and optional thermal metrics.",
+      "Meltem Wärmerückgewinnung",
+      "Wärmetauscher-Schema mit vier Luftströmen (Außen, Zuluft, Abluft, Fortluft), luftstromproportionaler Animation, WRG-Wirkungsgrad, Temperaturgewinn, Entfeuchtung und optionalen Wärmewerten.",
     ),
+    cardName: _cardNameResolver("Meltem Heat Recovery Schematic", "Meltem Wärmerückgewinnung"),
     stubConfig: () => ({
       type: "custom:meltem-heat-recovery-card",
       show_header: true,
@@ -282,12 +310,12 @@ export const CARD_METAS = [
       ],
       computeLabel: _makeComputeLabel(
         {
-          room_navigation_enabled: "Link unit badge to room detail view",
-          chart_sync_enabled: "Show shortcut to focus climate history chart",
+          room_navigation_enabled: "Link unit name to room view",
+          chart_sync_enabled: "Show button to focus climate history chart",
         },
         {
-          room_navigation_enabled: "Geräte-Badge mit Raum-Detailansicht verknüpfen",
-          chart_sync_enabled: "Schnellbutton für Klimaverlauf anzeigen",
+          room_navigation_enabled: "Gerätenamen mit Raumansicht verknüpfen",
+          chart_sync_enabled: "Schaltfläche für Klimaverlauf anzeigen",
         },
       ),
     }),
@@ -299,7 +327,13 @@ export const CARD_METAS = [
     card: _cardReg(
       "meltem-climate-chart-card",
       "Meltem Climate & Ventilation History",
-      "Interactive 6h, 24h, 7d, and 30d Recorder trend charts for airflow, HRV temperatures, multi-room climate comparison, CO₂, VOC, humidity (% RH & g/m³), HRV efficiency, and opt-in thermal power.",
+      "Interactive 6h, 24h, 7d, and 30d Recorder trend charts for airflow, HRV temperatures, multi-room climate comparison, CO₂, VOC, humidity (% RH & g/m³), HRV efficiency, and optional thermal power.",
+      "Meltem Lüftungs- & Klimaverlauf",
+      "Interaktive Recorder-Verlaufsdiagramme (6 Std., 24 Std., 7 Tage, 30 Tage) für Luftstrom, WRG-Temperaturen, Raumklima-Vergleich, CO₂, VOC, Feuchte (% rF & g/m³), WRG-Wirkungsgrad und optionale Wärmeleistung.",
+    ),
+    cardName: _cardNameResolver(
+      "Meltem Climate & Ventilation History",
+      "Meltem Lüftungs- & Klimaverlauf",
     ),
     stubConfig: () => ({
       type: "custom:meltem-climate-chart-card",
@@ -326,12 +360,12 @@ export const CARD_METAS = [
             "default_metric",
             [
               ["airflow", "Airflow", "Luftstrom"],
-              ["temp", "HRV Temperatures", "WRG-Temperaturen"],
+              ["temp", "HRV temperatures", "WRG-Temperaturen"],
               ["co2", "CO₂"],
               ["voc", "VOC"],
               ["humidity", "Humidity", "Feuchte"],
-              ["hrv", "HRV Efficiency", "WRG-Effizienz"],
-              ["thermal", "Thermal power (opt-in)", "Wärmeleistung (opt-in)"],
+              ["hrv", "HRV efficiency", "WRG-Wirkungsgrad"],
+              ["thermal", "Thermal power (optional)", "Wärmeleistung (optional)"],
             ],
             de,
           ),
@@ -357,10 +391,10 @@ export const CARD_METAS = [
             show_unit_selector: "Show unit switcher in header",
           },
           {
-            scope: "Diagramm-Bereich",
-            default_metric: "Standard-Metrik",
+            scope: "Diagrammbereich",
+            default_metric: "Standard-Messwert",
             default_range: "Standard-Zeitraum",
-            show_unit_selector: "Geräte-Auswahl im Kopf anzeigen",
+            show_unit_selector: "Geräteauswahl im Kartenkopf anzeigen",
           },
         ),
       };
@@ -374,7 +408,10 @@ export const CARD_METAS = [
       "meltem-climate-matrix-card",
       "Meltem Room Climate Matrix",
       "Compact live room-by-room comparison table showing airflow, temperature, relative humidity, CO₂/VOC, HRV efficiency, and dehumidification status across all configured Meltem M-WRG units.",
+      "Meltem Raumklima-Übersicht",
+      "Kompakte Vergleichstabelle aller eingerichteten Meltem-M-WRG-Geräte mit Luftstrom, Temperatur, relativer Feuchte, CO₂/VOC, WRG-Wirkungsgrad und Entfeuchtungsstatus.",
     ),
+    cardName: _cardNameResolver("Meltem Room Climate Matrix", "Meltem Raumklima-Übersicht"),
     stubConfig: () => ({
       type: "custom:meltem-climate-matrix-card",
       show_header: true,
@@ -390,8 +427,14 @@ export const CARD_METAS = [
     tagName: "meltem-unit-settings-card",
     card: _cardReg(
       "meltem-unit-settings-card",
-      "Meltem Sensor Control & Inputs",
-      "Visual humidity and CO₂ sensor control curves with live markers, min ≤ max validation, batched Modbus-safe saving, and opt-in 230 V external input settings.",
+      "Meltem Sensor Control & Input",
+      "Visual humidity and CO₂ sensor control curves with live markers, minimum ≤ maximum validation, batched Modbus-safe saving, and optional external 230 V input settings.",
+      "Meltem Sensorregelung & Steuereingang",
+      "Visuelle Feuchte- und CO₂-Regelkurven mit Live-Markierung, Grenzwertprüfung, gebündeltem Speichern über Modbus und optionalen Einstellungen für den externen 230-V-Steuereingang.",
+    ),
+    cardName: _cardNameResolver(
+      "Meltem Sensor Control & Input",
+      "Meltem Sensorregelung & Steuereingang",
     ),
     stubConfig: () => ({
       type: "custom:meltem-unit-settings-card",
@@ -421,8 +464,11 @@ export const CARD_METAS = [
     card: _cardReg(
       "meltem-filter-maintenance-card",
       "Meltem Filter Maintenance",
-      "Urgency-sorted filter replacement countdown with estimated due dates, usage progress bars, and opt-in operating and fan motor hours across all Meltem M-WRG units.",
+      "Urgency-sorted filter replacement countdown with estimated due dates, usage progress bars, and optional operating and fan motor hours across all Meltem M-WRG units.",
+      "Meltem Filterwartung",
+      "Nach Dringlichkeit sortierter Filterwechsel-Countdown mit geschätztem Fälligkeitsdatum, Fortschrittsbalken und optionalen Betriebs- und Lüfterstunden aller Meltem-M-WRG-Geräte.",
     ),
+    cardName: _cardNameResolver("Meltem Filter Maintenance", "Meltem Filterwartung"),
     stubConfig: () => ({
       type: "custom:meltem-filter-maintenance-card",
       show_header: true,
@@ -439,8 +485,11 @@ export const CARD_METAS = [
     card: _cardReg(
       "meltem-system-health-card",
       "Meltem System & Modbus Health",
-      "Gateway Modbus link telemetry, expandable per-unit read-group and command health, opt-in cumulative diagnostics with inline-confirmed reset, and admin quick links.",
+      "Gateway Modbus link telemetry, expandable per-unit read-group and command health, optional cumulative diagnostics with confirmation before reset, and admin quick links.",
+      "Meltem System- & Modbus-Status",
+      "Gateway-Verbindungsstatus, aufklappbare Lesegruppen und Befehlsrückmeldungen je Gerät, optionale kumulative Diagnosezähler mit Rücksetzbestätigung sowie Schnelllinks.",
     ),
+    cardName: _cardNameResolver("Meltem System & Modbus Health", "Meltem System- & Modbus-Status"),
     stubConfig: () => ({
       type: "custom:meltem-system-health-card",
       show_header: true,

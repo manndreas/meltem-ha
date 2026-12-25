@@ -93,7 +93,7 @@ describe("climate matrix pure logic", () => {
       "CO₂",
     );
     expect(matrixModeBadge(sampleUnit({ operation_mode: "unbalanced" }), en, common).label).toBe(
-      "Split",
+      "Unbalanced",
     );
     expect(matrixModeBadge(sampleUnit({ operation_mode: "off" }), en, common).label).toBe("Off");
     expect(
@@ -109,7 +109,7 @@ describe("climate matrix pure logic", () => {
         en,
         common,
       ).label,
-    ).toBe("Split");
+    ).toBe("Unbalanced");
     expect(
       matrixModeBadge(
         sampleUnit({ operation_mode: null, supply_air_flow: null, extract_air_flow: null }),
@@ -357,7 +357,7 @@ describe("meltem-climate-matrix-card element", () => {
     expect(livingBtns[0].textContent).toContain("40\u00a0m³/h");
     expect(livingBtns[0].textContent).toContain("Living room: open Airflow details");
     expect(livingBtns[1].textContent).toContain("21.6\u00a0°C");
-    expect(livingBtns[1].textContent).toContain("Living room: open Temp details");
+    expect(livingBtns[1].textContent).toContain("Living room: open Temperature details");
     expect(livingBtns[3].textContent).toContain("840\u00a0ppm");
     expect(livingBtns[4].textContent).toContain("87%");
     expect(livingBtns[4].textContent).toContain("204 W");
@@ -380,8 +380,12 @@ describe("meltem-climate-matrix-card element", () => {
       expect(lbl.getAttribute("aria-hidden")).not.toBe("true");
     }
     const bathStaticCells = Array.from(rows[2].querySelectorAll(".cm-val-static"));
-    expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Temp"))).toBe(true);
-    expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Dry"))).toBe(true);
+    expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Temperature"))).toBe(
+      true,
+    );
+    expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Dehumidification"))).toBe(
+      true,
+    );
 
     // Fallback room more-info button keeps visible room name + sr-only open-details context.
     const fallbackRoomBtn = rows[0].querySelector<HTMLButtonElement>("button.cm-room-link");

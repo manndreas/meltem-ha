@@ -20,6 +20,7 @@ import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
 import {
+  formatDashSep,
   formatDecimal,
   formatPercent,
   formatTemperature,
@@ -586,6 +587,7 @@ export class MeltemHouseControlCard extends LitElement {
     alerts: readonly AlertItemPayload[],
     house: HouseLabels,
     common: CommonLabels,
+    lang: string,
   ): TemplateResult {
     const allowRoomNav = this._config.room_navigation_enabled === true;
     const sorted = alerts.length > 0 ? sortHouseAlerts(alerts) : [];
@@ -599,7 +601,7 @@ export class MeltemHouseControlCard extends LitElement {
         aria-live="polite"
       >
         ${visible.map((alert) => {
-          const actionLabel = `${common.open_details}: ${alert.title}`;
+          const actionLabel = `${common.open_details}${formatDashSep(lang)}${alert.title}`;
           const canNavigate = canNavigateRoom(alert.navigation_path, allowRoomNav);
           const action = canNavigate
             ? html`
@@ -711,7 +713,7 @@ export class MeltemHouseControlCard extends LitElement {
             @click=${() => void this._returnCrossVentToSensor(data, returnFlow, house, common)}
           >
             <ha-icon icon="mdi:fan-auto" aria-hidden="true"></ha-icon>
-            <span>${common.cross_vent_return_sensor}</span>
+            <span>${common.sensor_control}</span>
           </button>
         `
       : nothing;
@@ -994,7 +996,7 @@ export class MeltemHouseControlCard extends LitElement {
       .map((s) =>
         renderEntityChip(this, {
           icon: s.icon,
-          label: `${s.label}: ${formatDecimal(s.value as number, s.decimals, lang)} ${s.unit}`,
+          label: `${s.label}: ${formatDecimal(s.value as number, s.decimals, lang)}\u00a0${s.unit}`,
           entityId: s.entityId,
           tone: s.tone,
         }),
@@ -1076,7 +1078,9 @@ export class MeltemHouseControlCard extends LitElement {
                   ? renderEntityChip(this, {
                       icon: "mdi:progress-clock",
                       label: html`<span class="mv-chip-truncate"
-                        >${house.applying.replaceAll("{count}", String(this._busyTargetCount))}</span
+                        >${(
+                          this._busyTargetCount === 1 ? house.applying_one : house.applying
+                        ).replaceAll("{count}", String(this._busyTargetCount))}</span
                       >`,
                       tone: "info",
                       compact: true,
@@ -1362,7 +1366,7 @@ export class MeltemHouseControlCard extends LitElement {
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
-          ${this._renderAlerts(data.alerts, house, common)}
+          ${this._renderAlerts(data.alerts, house, common, lang)}
           ${this._renderCrossVentBanner(data, house, common, controlsDisabled)}
 
           <div class="mv-house-body" @keydown=${this._onActionsKeyDown}>

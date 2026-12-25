@@ -90,6 +90,7 @@ import {
   saveRememberedAirflow,
   sensorOptionIcon,
   sensorOptionLabel,
+  stripUnitAlertPrefix,
 } from "./room-logic.ts";
 import { ROOM_CARD_STYLES } from "./room-styles.ts";
 
@@ -454,9 +455,14 @@ export class MeltemRoomCard extends LitElement {
     const clampedSupply = clampAirflow(supply, data.max_airflow);
     const clampedExtract = clampAirflow(extract, data.max_airflow);
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
-    const toastMsg = roomLabels.toast_airflow_sent
-      .replaceAll("{supply}", String(clampedSupply))
-      .replaceAll("{extract}", String(clampedExtract));
+    const toastMsg =
+      clampedSupply === 0 && clampedExtract === 0
+        ? roomLabels.toast_airflow_off
+        : clampedSupply === clampedExtract
+          ? roomLabels.toast_airflow_sent_coupled.replaceAll("{value}", String(clampedSupply))
+          : roomLabels.toast_airflow_sent
+              .replaceAll("{supply}", String(clampedSupply))
+              .replaceAll("{extract}", String(clampedExtract));
 
     const prevTarget = effectiveTargetPair(data);
     this._previewSupply = clampedSupply;
@@ -619,7 +625,12 @@ export class MeltemRoomCard extends LitElement {
           option: targetOption,
         });
       },
-      { successToast: roomLabels.toast_mode_sent },
+      {
+        successToast:
+          targetOption === "inactive"
+            ? roomLabels.toast_mode_manual_sent
+            : roomLabels.toast_mode_sent,
+      },
     );
   }
 
@@ -703,7 +714,7 @@ export class MeltemRoomCard extends LitElement {
         .autoModulated=${view.isAutoModulated}
         .overrideHint=${view.isSensorControlled ? room.manual_override_preview : ""}
         .showTicks=${opts.showTicks}
-        .label=${`${data.name} ${common.balanced}`}
+        .label=${`${data.name} ${common.airflow}`}
         .unitLabel=${common.m3h_unit}
         @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
           this._previewSupply = ev.detail.value;
@@ -810,7 +821,7 @@ export class MeltemRoomCard extends LitElement {
                   <button
                     type="button"
                     class="mv-icon-btn mv-nav-btn"
-                    aria-label=${`${data.name}: ${common.open_details}`}
+                    aria-label=${common.open_room.replaceAll("{unit}", data.name)}
                     @click=${() => navigateToLovelacePath(navPath)}
                   >
                     <ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
@@ -854,7 +865,9 @@ export class MeltemRoomCard extends LitElement {
       Boolean(headline.balanceDelta);
     const balanceEntity = data.entities.airflow_balance;
     const balanceFullLabel = headline.balanceDelta
-      ? common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
+      ? headline.balanceDelta === common.balanced
+        ? common.balanced
+        : common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
       : "";
 
     return html`
@@ -1233,7 +1246,7 @@ export class MeltemRoomCard extends LitElement {
     `;
   }
 
-  private _renderAlerts(alerts: readonly AlertItemPayload[]): TemplateResult {
+  private _renderAlerts(alerts: readonly AlertItemPayload[], unitName: string): TemplateResult {
     return html`
       <div
         class="mv-alert-stack ${alerts.length === 0 ? "is-empty" : ""}"
@@ -1244,7 +1257,7 @@ export class MeltemRoomCard extends LitElement {
           const entityId = alert.entity_id;
           return renderAlertRow({
             severity: alert.severity,
-            title: alert.title,
+            title: stripUnitAlertPrefix(alert.title, unitName),
             detail: alert.detail,
             extraClass: entityId ? "mv-alert-btn" : undefined,
             onClick: entityId ? () => dispatchMoreInfo(this, entityId) : undefined,
@@ -1588,7 +1601,9 @@ export class MeltemRoomCard extends LitElement {
 
     const alertAriaLabel = tileAlert
       ? tileAlert.count > 1
-        ? `${tileAlert.count}: ${tileAlert.label}`
+        ? room.tile_alerts_aria
+            .replaceAll("{count}", String(tileAlert.count))
+            .replaceAll("{label}", tileAlert.label)
         : tileAlert.label
       : "";
     const alertCanClick = Boolean(tileAlert && (tileAlert.entityId || navPath));
@@ -1737,7 +1752,7 @@ export class MeltemRoomCard extends LitElement {
       : room.power_on_restore.replaceAll("{value}", String(restoreValue));
     const splitAriaLabel =
       headline.mode === "split"
-        ? `${common.supply} ${headline.supplyValue ?? "—"} ${common.m3h_unit}, ${common.extract} ${headline.extractValue ?? "—"} ${common.m3h_unit}`
+        ? `${common.supply} ${headline.supplyValue ?? "—"}\u00a0${common.m3h_unit}, ${common.extract} ${headline.extractValue ?? "—"}\u00a0${common.m3h_unit}`
         : undefined;
     const isPreviewing = this._previewSupply !== null || this._previewExtract !== null;
     const actualMismatch = inlineWriteBadge
@@ -1824,7 +1839,7 @@ export class MeltemRoomCard extends LitElement {
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, common.retry, this._widget.retry)}
           <span class="mv-sr-only" role="status" aria-live="polite">${view.writeAnnouncement}</span>
-          ${this._renderAlerts(data.alerts)}
+          ${this._renderAlerts(data.alerts, data.name)}
           ${this._renderHero(view)}
           ${this._renderStatusStrip(view)}
           ${this._renderSliders(view)}

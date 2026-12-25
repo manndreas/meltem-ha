@@ -370,7 +370,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     await vi.waitFor(() => {
       expect(el2.shadowRoot?.querySelector(".us-disclosure-body")).not.toBeNull();
     });
-    expect(el2.shadowRoot?.textContent).toContain("Waiting for on-demand readback");
+    expect(el2.shadowRoot?.textContent).toContain("Waiting for readback from the unit");
     expect(el2.shadowRoot?.textContent).toContain("Some external input entities are disabled");
     // External input controls stay disabled while field.value is null (waiting for readback).
     const extInput = el2.shadowRoot?.querySelector<HTMLInputElement>(
@@ -485,9 +485,9 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     expect(humBtn?.querySelector(".us-disclosure-sub")?.textContent).toContain("From 60% · 20–50%");
     expect(humBtn?.textContent).toContain("48%");
     expect(co2Btn?.querySelector(".us-disclosure-sub")?.textContent).toContain(
-      "From 800 ppm · 30–80%",
+      "From 800\u00a0ppm · 30–80%",
     );
-    expect(co2Btn?.textContent).toContain("950 ppm");
+    expect(co2Btn?.textContent).toContain("950\u00a0ppm");
     expect(co2Btn?.querySelector(".us-row-issue-icon.is-error")).not.toBeNull();
 
     // Expanding humidity curve mounts SVG + steppers, shows manual-mode hint, and sets aria-controls.
@@ -1023,7 +1023,7 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         expect(el.shadowRoot?.getElementById(id)).not.toBeNull();
       }
       expect(el.shadowRoot?.querySelector('[role="alert"]')?.textContent).toContain(
-        "zwischen 40 und 80 % liegen.",
+        "zwischen 40 und 80\u00a0% liegen.",
       );
 
       // External input disclosure links aria-controls only while expanded.
@@ -1121,12 +1121,54 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         firstInput.dispatchEvent(new Event("change"));
         await switchEl.updateComplete;
       }
-      expect(switchEl.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+      expect(switchEl.shadowRoot?.querySelector(".mv-confirm-bar")?.textContent).toContain(
+        "1 unsaved change",
+      );
+      expect(switchEl.shadowRoot?.querySelector(".mv-confirm-bar")?.textContent).not.toContain(
+        "change(s)",
+      );
       switchEl.setConfig({ unit: "dev_bedroom", default_expand_curves: true, language: "en" });
       await vi.waitFor(() => {
         expect(switchEl.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Bedroom");
       });
       expect(switchEl.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+
+      // German external input fields localize "min" as "Min." with DIN 5008 non-breaking spaces.
+      const deExtEl = mountCard<MeltemUnitSettingsCard>(
+        "mv-test-unit-settings-card",
+        { unit: "slave_2", language: "de" },
+        makeMockHass({
+          callWS: async () =>
+            sampleSettings({
+              language: "de",
+              external_input_enabled: true,
+              external_input_settings: [
+                makeSettingField({
+                  key: "external_input_on_delay",
+                  entity_id: "number.living_ext_delay",
+                  enabled: true,
+                  value: 5,
+                  min_value: 0,
+                  max_value: 30,
+                  step: 1,
+                  unit: "min",
+                }),
+              ],
+            }),
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(deExtEl.shadowRoot?.querySelector('[data-section="external_input"]')).not.toBeNull();
+      });
+      deExtEl.shadowRoot
+        ?.querySelector<HTMLButtonElement>('[data-section="external_input"]')
+        ?.click();
+      await deExtEl.updateComplete;
+      expect(deExtEl.shadowRoot?.querySelector(".us-num-unit")?.textContent).toBe("Min.");
+      expect(deExtEl.shadowRoot?.querySelector(".us-field-foot")?.textContent).toContain(
+        "0–30\u00a0Min.",
+      );
+      deExtEl.remove();
     } finally {
       moreInfo.stop();
     }

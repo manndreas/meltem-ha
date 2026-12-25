@@ -518,7 +518,7 @@ export class MeltemSystemHealthCard extends LitElement {
         : "";
     const respText =
       gw.mean_response_time_ms !== null
-        ? `${formatDecimal(gw.mean_response_time_ms, 0, lang)} ms`
+        ? `${formatDecimal(gw.mean_response_time_ms, 0, lang)}\u00a0ms`
         : "—";
     const rateText =
       gw.request_success_rate !== null ? formatPercent(gw.request_success_rate, 0, lang) : "—";
@@ -852,11 +852,16 @@ export class MeltemSystemHealthCard extends LitElement {
       : [...issueGroups, ...waitingGroups];
     const summaryText =
       issueGroups.length > 0
-        ? this._t("read_groups_summary_issues", {
-            issues: issueGroups.length,
-            fresh: healthyGroups.length,
-            total,
-          })
+        ? this._t(
+            issueGroups.length === 1
+              ? "read_groups_summary_issues_one"
+              : "read_groups_summary_issues",
+            {
+              issues: issueGroups.length,
+              fresh: healthyGroups.length,
+              total,
+            },
+          )
         : this._t("read_groups_summary_ok", {
             fresh: healthyGroups.length,
             total,

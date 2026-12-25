@@ -250,7 +250,7 @@ const _METRIC_SERIES_DEFS: Readonly<Record<MeltemChartMetric, readonly ChartSeri
   thermal: [
     {
       key: "heat_recovery_power",
-      labelKey: "series_recovery_power",
+      labelKey: "recovered_heat",
       color: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
       areaFill: true,
     },

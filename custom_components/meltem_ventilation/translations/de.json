@@ -40,43 +40,43 @@
     "step": {
       "user": {
         "title": "Meltem Modbus",
-        "description": "Richte das M-WRG-GW und seine Geräte zuerst in der Meltem-App ein. Wähle USB-seriell, rohes RTU über TCP oder Modbus TCP (MBAP). Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; verwende ausschließlich ein vertrauenswürdiges lokales Netzwerk.",
+        "description": "Richte das M-WRG-GW und seine Geräte zuerst in der Meltem-App ein. Wähle USB-seriell, reines RTU über TCP oder Modbus TCP (MBAP). Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; verwende ausschließlich ein vertrauenswürdiges lokales Netzwerk.",
         "data": {
           "connection_type": "Verbindungstyp",
           "port": "Serieller Port",
-          "host": "Hostname oder IP-Adresse des TCP-Endpunkts",
-          "network_port": "TCP-Port der RTU-over-TCP-Bridge",
-          "modbus_tcp_port": "TCP-Port für Modbus TCP"
+          "host": "Hostname oder IP-Adresse",
+          "network_port": "Port der RTU-über-TCP-Bridge",
+          "modbus_tcp_port": "Modbus-TCP-Port"
         },
         "data_description": {
           "connection_type": "Wähle die Verbindung zum Gateway.",
           "port": "Wähle einen erkannten seriellen Port oder gib einen eigenen Gerätepfad ein.",
           "host": "Hostname oder IP-Adresse der Bridge oder des Modbus-TCP-Endpunkts.",
-          "network_port": "TCP-Port der RTU-over-TCP-Bridge (Standard: 5020).",
-          "modbus_tcp_port": "TCP-Port des experimentellen Modbus-TCP/MBAP-Endpunkts (Standard: 502; Dauerbetrieb und Schreibbefehle sind auf Hardware unbestätigt)."
+          "network_port": "TCP-Port der RTU-über-TCP-Bridge (Standard: 5020).",
+          "modbus_tcp_port": "TCP-Port des experimentellen Modbus-TCP-Endpunkts (MBAP, Standard: 502; Dauerbetrieb und Schreibbefehle sind auf Hardware noch ungeprüft)."
         }
       },
       "reconfigure": {
         "title": "Gateway-Verbindung ändern",
-        "description": "Ändere die Gateway-Verbindung. Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; verwende ausschließlich ein vertrauenswürdiges lokales Netzwerk. Die Integration wird danach neu geladen.",
+        "description": "Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; verwende ausschließlich ein vertrauenswürdiges lokales Netzwerk. Nach einer Änderung wird die Integration neu geladen.",
         "data": {
           "connection_type": "Verbindungstyp",
           "port": "Serieller Port",
-          "host": "Hostname oder IP-Adresse des TCP-Endpunkts",
-          "network_port": "TCP-Port der RTU-over-TCP-Bridge",
-          "modbus_tcp_port": "TCP-Port für Modbus TCP"
+          "host": "Hostname oder IP-Adresse",
+          "network_port": "Port der RTU-über-TCP-Bridge",
+          "modbus_tcp_port": "Modbus-TCP-Port"
         },
         "data_description": {
           "connection_type": "Wähle die Verbindung zum Gateway.",
           "port": "Wähle einen erkannten seriellen Port oder gib einen eigenen Gerätepfad ein.",
           "host": "Hostname oder IP-Adresse der Bridge oder des Modbus-TCP-Endpunkts.",
-          "network_port": "TCP-Port der RTU-over-TCP-Bridge (Standard: 5020).",
-          "modbus_tcp_port": "TCP-Port des experimentellen Modbus-TCP/MBAP-Endpunkts (Standard: 502; Dauerbetrieb und Schreibbefehle sind auf Hardware unbestätigt)."
+          "network_port": "TCP-Port der RTU-über-TCP-Bridge (Standard: 5020).",
+          "modbus_tcp_port": "TCP-Port des experimentellen Modbus-TCP-Endpunkts (MBAP, Standard: 502; Dauerbetrieb und Schreibbefehle sind auf Hardware noch ungeprüft)."
         }
       },
       "confirm_usb": {
         "title": "Meltem-Modbus-Gateway erkannt",
-        "description": "Home Assistant hat ein USB-Gerät an {port} gefunden ({manufacturer}, {description}). Erforderlich ist ein M-WRG-GW-Gateway, das bereits mit allen unterstützten Meltem-M-WRG-Geräten in der Meltem-App eingerichtet und per USB mit dem Home-Assistant-Rechner verbunden ist.",
+        "description": "Home Assistant hat ein USB-Gerät an {port} gefunden ({manufacturer}, {description}). Erforderlich ist ein M-WRG-GW-Gateway, das bereits mit deinen Meltem-M-WRG-Geräten in der Meltem-App eingerichtet und per USB mit dem Home-Assistant-Host verbunden ist.",
         "data": {
           "port": "Serieller Port"
         },
@@ -105,21 +105,21 @@
           "slave_16": "Gerät 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Erkannte Sensoren: {slave_2_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_3": "Erkannte Sensoren: {slave_3_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_4": "Erkannte Sensoren: {slave_4_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_5": "Erkannte Sensoren: {slave_5_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_6": "Erkannte Sensoren: {slave_6_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_7": "Erkannte Sensoren: {slave_7_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_8": "Erkannte Sensoren: {slave_8_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_9": "Erkannte Sensoren: {slave_9_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_10": "Erkannte Sensoren: {slave_10_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_11": "Erkannte Sensoren: {slave_11_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_12": "Erkannte Sensoren: {slave_12_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_13": "Erkannte Sensoren: {slave_13_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_14": "Erkannte Sensoren: {slave_14_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_15": "Erkannte Sensoren: {slave_15_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_16": "Erkannte Sensoren: {slave_16_sensors}. Mit dem Typenschild abgleichen."
+          "slave_2": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_2_sensors}).",
+          "slave_3": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_3_sensors}).",
+          "slave_4": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_4_sensors}).",
+          "slave_5": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_5_sensors}).",
+          "slave_6": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_6_sensors}).",
+          "slave_7": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_7_sensors}).",
+          "slave_8": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_8_sensors}).",
+          "slave_9": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_9_sensors}).",
+          "slave_10": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_10_sensors}).",
+          "slave_11": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_11_sensors}).",
+          "slave_12": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_12_sensors}).",
+          "slave_13": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_13_sensors}).",
+          "slave_14": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_14_sensors}).",
+          "slave_15": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_15_sensors}).",
+          "slave_16": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_16_sensors})."
         }
       },
       "confirm_profile_mismatch": {
@@ -129,7 +129,7 @@
           "action": "Wie möchtest du fortfahren?"
         },
         "data_description": {
-          "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+          "action": "Kehre zur Profilauswahl zurück oder fahre mit deiner Auswahl fort."
         }
       }
     },
@@ -137,7 +137,7 @@
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
       "invalid_host": "Gib einen gültigen Hostnamen oder eine IP-Adresse ein.",
       "invalid_serial_port": "Gib einen gültigen seriellen Gerätepfad ein.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits im M-WRG-GW-Gateway hinzugefügt und eingerichtet wurden, bevor du sie in Home Assistant einrichtest.",
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor du sie in Home Assistant hinzufügst.",
       "port_in_use": "Eine andere Integration verwendet diese Verbindung bereits mit anderen Einstellungen.",
       "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll."
     },
@@ -165,31 +165,31 @@
           "show_sidebar_dashboard": "Meltem-Dashboard in der Seitenleiste anzeigen"
         },
         "data_description": {
-          "show_sidebar_dashboard": "Fügt das automatische Meltem-Lüftungsdashboard zur Home-Assistant-Seitenleiste hinzu. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung."
+          "show_sidebar_dashboard": "Fügt das integrierte Meltem-Lüftungsdashboard automatisch zur Home-Assistant-Seitenleiste hinzu. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung."
         }
       },
       "edit_request_rate": {
         "title": "Abfragerate ändern",
-        "description": "Lege das gemeinsame Limit für Modbus-Leseanfragen über alle Geräte fest (Standard: 4 Anfragen/s). Verringere den Wert bei Timeouts oder gemeinsam genutztem seriellem Port; erhöhe ihn für schnellere Aktualisierungen bei vielen Geräten. Die Gateway-Verbindung änderst du über die Neukonfiguration der Integration.",
+        "description": "Lege das gemeinsame Limit für Modbus-Leseanfragen über alle Geräte fest (Standard: 4\u00a0Anfragen/s). Verringere den Wert bei Timeouts oder gemeinsam genutztem seriellem Port; erhöhe ihn für schnellere Aktualisierungen bei vielen Geräten. Die Gateway-Verbindung änderst du über die Neukonfiguration der Integration.",
         "data": {
           "max_requests_per_second": "Maximale Anfragen pro Sekunde"
         },
         "data_description": {
-          "max_requests_per_second": "Maximale Modbus-Leseanfragen pro Sekunde (0,5–10, Standard: 4). Wiederholungen und Rücklesungen zählen mit; Schreibbefehle nutzen eigenes Hardware-Timing."
+          "max_requests_per_second": "Maximale Modbus-Leseanfragen pro Sekunde (0,5–10, Standard: 4). Wiederholungen und Rücklesungen nach Schreibbefehlen zählen mit; Schreibbefehle nutzen eigenes Hardware-Timing."
         }
       },
       "rescan_units": {
         "title": "Meltem-Geräteliste neu scannen",
-        "description": "Scanne das Meltem-Gateway nach eingerichteten Meltem-M-WRG-Geräten und aktualisiere die Profile. Wenn bisher eingerichtete Geräte nicht gemeldet werden, kannst du wählen, ob sie behalten oder entfernt werden sollen."
+        "description": "Scanne das Meltem-Gateway nach verbundenen Meltem-M-WRG-Geräten und aktualisiere die Profile. Wenn bisher in Home Assistant eingerichtete Geräte nicht gemeldet werden, kannst du wählen, ob du sie behalten oder entfernen möchtest."
       },
       "confirm_remove": {
         "title": "Vom Gateway nicht gemeldete Geräte",
-        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}):\n\n{removed_units}\n\nWähle aus, ob diese Geräte behalten werden sollen (z.\u00a0B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Einstellungen entfernt werden sollen. Geräte, deren Modbus-Adresse inzwischen an ein anderes erkanntes Gerät vergeben wurde, werden immer entfernt, um doppelte Adressen zu vermeiden.",
+        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}, nach Modbus-Adresse):\n\n{removed_units}\n\nWähle aus, ob du diese Geräte behalten (z.\u00a0B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Entitätseinstellungen entfernen möchtest. Geräte, deren Modbus-Adresse inzwischen an ein anderes erkanntes Gerät vergeben wurde, werden immer entfernt, um doppelte Adressen zu vermeiden.",
         "data": {
-          "action": "Wie sollen fehlende Geräte behandelt werden?"
+          "action": "Wie möchtest du mit fehlenden Geräten umgehen?"
         },
         "data_description": {
-          "action": "Fehlende Geräte mit freier Adresse behalten oder alle fehlenden Geräte samt Geräten und Entitäten entfernen."
+          "action": "Fehlende Geräte mit freier Adresse behalten oder alle fehlenden Geräte samt Geräteeinträgen und Entitäten entfernen."
         }
       },
       "profiles": {
@@ -213,21 +213,21 @@
           "slave_16": "Gerät 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Erkannte Sensoren: {slave_2_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_3": "Erkannte Sensoren: {slave_3_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_4": "Erkannte Sensoren: {slave_4_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_5": "Erkannte Sensoren: {slave_5_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_6": "Erkannte Sensoren: {slave_6_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_7": "Erkannte Sensoren: {slave_7_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_8": "Erkannte Sensoren: {slave_8_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_9": "Erkannte Sensoren: {slave_9_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_10": "Erkannte Sensoren: {slave_10_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_11": "Erkannte Sensoren: {slave_11_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_12": "Erkannte Sensoren: {slave_12_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_13": "Erkannte Sensoren: {slave_13_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_14": "Erkannte Sensoren: {slave_14_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_15": "Erkannte Sensoren: {slave_15_sensors}. Mit dem Typenschild abgleichen.",
-          "slave_16": "Erkannte Sensoren: {slave_16_sensors}. Mit dem Typenschild abgleichen."
+          "slave_2": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_2_sensors}).",
+          "slave_3": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_3_sensors}).",
+          "slave_4": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_4_sensors}).",
+          "slave_5": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_5_sensors}).",
+          "slave_6": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_6_sensors}).",
+          "slave_7": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_7_sensors}).",
+          "slave_8": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_8_sensors}).",
+          "slave_9": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_9_sensors}).",
+          "slave_10": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_10_sensors}).",
+          "slave_11": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_11_sensors}).",
+          "slave_12": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_12_sensors}).",
+          "slave_13": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_13_sensors}).",
+          "slave_14": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_14_sensors}).",
+          "slave_15": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_15_sensors}).",
+          "slave_16": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_16_sensors})."
         }
       },
       "confirm_profile_mismatch": {
@@ -237,22 +237,22 @@
           "action": "Wie möchtest du fortfahren?"
         },
         "data_description": {
-          "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+          "action": "Kehre zur Profilauswahl zurück oder fahre mit deiner Auswahl fort."
         }
       }
     },
     "error": {
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits im M-WRG-GW-Gateway hinzugefügt und eingerichtet wurden, bevor du sie in Home Assistant einrichtest."
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor du erneut scannst."
     }
   },
   "triggers": {
     "filter_change_due": {
       "name": "Filterwechsel fällig",
-      "description": "Wird ausgelöst, wenn ein ausgewähltes Meltem-Gerät (Gerät, Bereich oder dessen Entität „Filterwechsel fällig“) einen fälligen Filterwechsel meldet.",
+      "description": "Wird ausgelöst, wenn ein oder mehrere ausgewählte Meltem-Geräte (über Gerät, Bereich oder die Entität „Filterwechsel fällig“) einen fälligen Filterwechsel melden.",
       "fields": {
         "behavior": {
-          "name": "Auslösen, wenn"
+          "name": "Auslösen, sobald"
         },
         "for": {
           "name": "Für mindestens"
@@ -263,7 +263,7 @@
   "conditions": {
     "filter_change_due": {
       "name": "Filterwechsel fällig",
-      "description": "Prüft, ob ein ausgewähltes Meltem-Gerät (Gerät, Bereich oder dessen Entität „Filterwechsel fällig“) einen fälligen Filterwechsel meldet.",
+      "description": "Prüft, ob ein oder mehrere ausgewählte Meltem-Geräte (über Gerät, Bereich oder die Entität „Filterwechsel fällig“) einen fälligen Filterwechsel melden.",
       "fields": {
         "behavior": {
           "name": "Bedingung erfüllt, wenn"
@@ -343,10 +343,10 @@
         "name": "Lüfterbetriebsstunden"
       },
       "rf_last_seen_age_seconds": {
-        "name": "Zeit seit letztem RF-Signal"
+        "name": "Zeit seit letztem Funksignal"
       },
       "rf_signal_strength": {
-        "name": "RF-RSSI"
+        "name": "Funksignalstärke"
       },
       "modbus_slave_id": {
         "name": "Modbus-Slave-ID"
@@ -364,22 +364,22 @@
         "name": "Anzahl verbundener Geräte"
       },
       "gateway_rf_messages_current_hour": {
-        "name": "Gesendete RF-Nachrichten laufende Stunde"
+        "name": "Gesendete Funknachrichten (laufende Stunde)"
       },
       "gateway_rf_messages_previous_hour": {
-        "name": "Gesendete RF-Nachrichten vorherige Stunde"
+        "name": "Gesendete Funknachrichten (vorherige Stunde)"
       },
       "gateway_rf_load_current_hour": {
-        "name": "RF-Auslastung laufende Stunde"
+        "name": "Funkauslastung (laufende Stunde)"
       },
       "gateway_rf_load_previous_hour": {
-        "name": "RF-Auslastung vorherige Stunde"
+        "name": "Funkauslastung (vorherige Stunde)"
       },
       "gateway_response_time": {
         "name": "Mittlere Antwortzeit"
       },
       "gateway_success_rate": {
-        "name": "Erfolgreiche Modbus-Anfragen (5 Min.)"
+        "name": "Erfolgreiche Modbus-Anfragen (5\u00a0Min.)"
       },
       "gateway_supply_air_flow": {
         "name": "Gesamter Zuluftvolumenstrom"
@@ -388,7 +388,7 @@
         "name": "Gesamter Abluftvolumenstrom"
       },
       "gateway_airflow_delta": {
-        "name": "Gesamt-Luftmengenbilanz"
+        "name": "Gesamte Volumenstrombilanz"
       },
       "gateway_heat_recovery_power": {
         "name": "Gesamte Wärmerückgewinnungsleistung"
@@ -406,7 +406,7 @@
         "name": "Betriebszeit"
       },
       "gateway_utc_clock": {
-        "name": "UTC-Uhr"
+        "name": "UTC-Uhrzeit"
       },
       "gateway_modbus_attempts_total": {
         "name": "Modbus-Anfragen gesamt"
@@ -415,7 +415,7 @@
         "name": "Fehlgeschlagene Modbus-Anfragen"
       },
       "gateway_link_recycles_total": {
-        "name": "Neuaufbauten der Modbus-Verbindung"
+        "name": "Modbus-Neuverbindungen"
       },
       "gateway_failed_read_groups_total": {
         "name": "Fehlgeschlagene Lesegruppen"
@@ -424,18 +424,18 @@
         "name": "Probleme bei Schreibbefehlen"
       },
       "airflow_balance": {
-        "name": "Luftmengenbilanz"
+        "name": "Volumenstrombilanz"
       },
       "last_successful_update": {
-        "name": "Letzte erfolgreiche Datenaktualisierung"
+        "name": "Letzte erfolgreiche Aktualisierung"
       }
     },
     "binary_sensor": {
       "error_status": {
-        "name": "Geräte-Fehlerstatus"
+        "name": "Gerätefehler"
       },
       "frost_protection_active": {
-        "name": "Frostschutz aktiv"
+        "name": "Frostschutz"
       },
       "filter_change_due": {
         "name": "Filterwechsel fällig"
@@ -444,7 +444,7 @@
         "name": "Entfeuchtung möglich"
       },
       "rf_comm_status": {
-        "name": "RF-Kommunikationsstatus"
+        "name": "Funkkommunikation"
       },
       "device_fault": {
         "name": "Gerätestörung"
@@ -453,13 +453,13 @@
         "name": "Messwertfehler"
       },
       "data_health": {
-        "name": "Datenlesestatus"
+        "name": "Datenstatus"
       },
       "gateway_connectivity": {
         "name": "Modbus-Verbindung"
       },
       "connectivity": {
-        "name": "Erreichbar"
+        "name": "Erreichbarkeit"
       }
     },
     "button": {
@@ -542,13 +542,13 @@
       "last_job_error": "Letzter Abfragefehler",
       "last_unit_errors": "Letzter Lesefehler je Gerät",
       "unavailable_units": "Aktuell nicht verfügbare Geräte",
-      "stale_read_groups": "Veraltete Datengruppen"
+      "stale_read_groups": "Veraltete Lesegruppen"
     }
   },
   "services": {
     "set_airflow": {
-      "name": "Luftmenge einstellen",
-      "description": "Stellt den Zu- und Abluftvolumenstrom in m³/h für ein oder mehrere Meltem-Geräte in einem einzigen Befehl ein. Wähle einzelne Geräte, eine beliebige Lüfter-Entität eines Geräts oder das Gateway-Gerät für alle Geräte.",
+      "name": "Volumenstrom einstellen",
+      "description": "Stellt den Zu- und Abluftvolumenstrom in m³/h für ein oder mehrere Meltem-Geräte in einem einzigen Befehl ein. Wähle einzelne Geräte, eine beliebige Lüfter-Entität oder das Gateway für alle angeschlossenen Geräte.",
       "fields": {
         "supply_airflow": {
           "name": "Zuluftvolumenstrom",
@@ -573,18 +573,18 @@
           "description": "Meltem-Geräte, die Raumluft abführen."
         },
         "airflow": {
-          "name": "Luftmenge",
-          "description": "Ziel-Luftmenge in m³/h pro Gerät der größeren Gruppe bzw. pro Gerät ohne Ausgleich (z.\u00a0B. 2 Zu- und 1 Abluftgerät mit 30\u00a0m³/h ergibt 30\u00a0m³/h Zuluft und 60\u00a0m³/h Abluft)."
+          "name": "Volumenstrom",
+          "description": "Ziel-Volumenstrom in m³/h pro Gerät der größeren Gruppe bzw. pro Gerät ohne Ausgleich (z.\u00a0B. ergeben 2 Zuluftgeräte und 1 Abluftgerät bei 30\u00a0m³/h je 30\u00a0m³/h Zuluft und 60\u00a0m³/h Abluft)."
         },
         "balance_airflow": {
-          "name": "Gesamtluftmenge ausgleichen",
-          "description": "Verteilt die Luftmenge auf Zu- und Abluftgeräte so, dass die gesamte Zuluft der gesamten Abluft entspricht."
+          "name": "Gesamtvolumenstrom ausgleichen",
+          "description": "Verteilt den Volumenstrom auf Zu- und Abluftgeräte so, dass die gesamte Zuluft der gesamten Abluft entspricht."
         }
       }
     },
     "export_dashboard_config": {
       "name": "Dashboard-Konfiguration exportieren",
-      "description": "Exportiert das erzeugte Meltem-Lovelace-Dashboard (oder eine einzelne Ansicht) als editierbares YAML oder JSON, ohne Modbus-Abfragen auszulösen.",
+      "description": "Exportiert das erzeugte Meltem-Dashboard (oder eine einzelne Ansicht) als editierbares YAML oder JSON, ohne Modbus-Abfragen auszulösen.",
       "fields": {
         "format": {
           "name": "Format",
@@ -600,7 +600,7 @@
         },
         "unit": {
           "name": "Gerät",
-          "description": "Geräteschlüssel oder Name beim Export der Einzelraum-Detailansicht."
+          "description": "Gerätename, Geräte-ID oder Geräteschlüssel beim Export der Einzelraum-Detailansicht."
         }
       }
     }
@@ -613,25 +613,25 @@
       "message": "Der Volumenstrom der Gegenrichtung von {unit} ist aktuell unbekannt, daher kann keine einzelne Richtung ausgeschaltet werden. Versuche es erneut, sobald das Gerät seinen Volumenstrom meldet."
     },
     "airflow_unknown": {
-      "message": "Der aktuelle Volumenstrom von {unit} ist unbekannt, daher kann die Betriebsart nicht ohne geratene Stufe gewechselt werden. Setze den Volumenstrom stattdessen über die Lüfter-Entitäten."
+      "message": "Der aktuelle Volumenstrom von {unit} ist unbekannt, daher kann diese Änderung nicht sicher ausgeführt werden. Warte auf die nächste Aktualisierung oder stelle beide Richtungen direkt über die Aktion „Volumenstrom einstellen“ ein."
     },
     "control_level_range": {
       "message": "Die Minimalstufe ({minimum}\u00a0%) von {unit} darf nicht über der Maximalstufe ({maximum}\u00a0%) liegen."
     },
     "no_valid_units": {
-      "message": "Wähle mindestens ein geladenes Meltem-Lüftungsgerät aus."
+      "message": "Wähle mindestens ein aktives Meltem-Lüftungsgerät aus."
     },
     "invalid_unit_device": {
-      "message": "{device} ist kein geladenes Meltem-Lüftungsgerät."
+      "message": "{device} ist kein aktives Meltem-Lüftungsgerät."
     },
     "airflow_out_of_range": {
-      "message": "Die Luftmenge {value} m³/h für {unit} muss zwischen {minimum} und {maximum} m³/h liegen."
+      "message": "Der Volumenstrom von {value}\u00a0m³/h für {unit} muss zwischen {minimum} und {maximum}\u00a0m³/h liegen."
     },
     "overlapping_cross_ventilation_units": {
       "message": "{unit} kann nicht gleichzeitig als Zuluft- und Abluftgerät ausgewählt werden."
     },
     "cross_ventilation_frost_protection": {
-      "message": "Die Querlüftung kann nicht gestartet werden, solange auf {unit} der Frostschutz aktiv ist."
+      "message": "Die Querlüftung kann nicht gestartet werden, solange bei {unit} der Frostschutz aktiv ist."
     },
     "gateway_unavailable": {
       "message": "Die Verbindung zum Meltem-Gateway über {port} ist fehlgeschlagen. Prüfe die Verbindung und bei USB die Zugriffsrechte."
@@ -643,7 +643,7 @@
       "message": "Die Kommunikation mit dem Meltem-Gateway ist fehlgeschlagen. Prüfe die Gateway-Verbindung."
     },
     "partial_write_failed": {
-      "message": "Der Befehl konnte nicht an {unit} gesendet werden. Vorherige Geräte wurden bereits umgestellt ({updated_units}). Weitere Details stehen im Home-Assistant-Protokoll."
+      "message": "Der Befehl konnte nicht an {unit} gesendet werden. Bereits aktualisiert: {updated_units}. Weitere Details stehen im Home-Assistant-Protokoll."
     }
   },
   "issues": {
@@ -653,7 +653,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält einen Abluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog – der Sensor ist möglicherweise defekt, und diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "description": "Das Profil {profile} von {unit} enthält einen Abluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -668,7 +668,7 @@
               "action": "Wie möchtest du fortfahren?"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
             }
           }
         },
@@ -686,7 +686,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog – der Sensor ist möglicherweise defekt, und diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -701,7 +701,7 @@
               "action": "Wie möchtest du fortfahren?"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
             }
           }
         },
@@ -719,7 +719,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält einen Abluft-CO2-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog – der Sensor ist möglicherweise defekt, und diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "description": "Das Profil {profile} von {unit} enthält einen Abluft-CO2-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -734,7 +734,7 @@
               "action": "Wie möchtest du fortfahren?"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
             }
           }
         },
@@ -752,7 +752,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-VOC-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog – der Sensor ist möglicherweise defekt, und diese Meldung verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-VOC-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -767,7 +767,7 @@
               "action": "Wie möchtest du fortfahren?"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
             }
           }
         },
@@ -804,21 +804,21 @@
               "slave_16": "Gerät 16{slave_16_details}"
             },
             "data_description": {
-              "slave_2": "Erkannte Sensoren: {slave_2_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_3": "Erkannte Sensoren: {slave_3_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_4": "Erkannte Sensoren: {slave_4_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_5": "Erkannte Sensoren: {slave_5_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_6": "Erkannte Sensoren: {slave_6_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_7": "Erkannte Sensoren: {slave_7_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_8": "Erkannte Sensoren: {slave_8_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_9": "Erkannte Sensoren: {slave_9_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_10": "Erkannte Sensoren: {slave_10_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_11": "Erkannte Sensoren: {slave_11_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_12": "Erkannte Sensoren: {slave_12_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_13": "Erkannte Sensoren: {slave_13_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_14": "Erkannte Sensoren: {slave_14_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_15": "Erkannte Sensoren: {slave_15_sensors}. Mit dem Typenschild abgleichen.",
-              "slave_16": "Erkannte Sensoren: {slave_16_sensors}. Mit dem Typenschild abgleichen."
+              "slave_2": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_2_sensors}).",
+              "slave_3": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_3_sensors}).",
+              "slave_4": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_4_sensors}).",
+              "slave_5": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_5_sensors}).",
+              "slave_6": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_6_sensors}).",
+              "slave_7": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_7_sensors}).",
+              "slave_8": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_8_sensors}).",
+              "slave_9": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_9_sensors}).",
+              "slave_10": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_10_sensors}).",
+              "slave_11": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_11_sensors}).",
+              "slave_12": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_12_sensors}).",
+              "slave_13": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_13_sensors}).",
+              "slave_14": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_14_sensors}).",
+              "slave_15": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_15_sensors}).",
+              "slave_16": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_16_sensors})."
             }
           },
           "confirm_profile_mismatch": {
@@ -828,14 +828,14 @@
               "action": "Wie möchtest du fortfahren?"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit deiner Auswahl fort."
             }
           }
         },
         "abort": {
-          "entry_not_loaded": "Das Meltem-Gateway ist nicht geladen. Geräte lassen sich nur hinzufügen, solange es verbunden ist.",
+          "entry_not_loaded": "Die Meltem-Integration ist nicht geladen. Geräte lassen sich nur hinzufügen, solange das Gateway verbunden ist.",
           "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-          "no_new_units": "Das Gateway meldet keine Geräte, die noch nicht eingerichtet sind. Füge das Gerät zuerst in der Meltem-App hinzu."
+          "no_new_units": "Das Gateway meldet keine Geräte mehr, die noch eingerichtet werden müssen. Dieser Hinweis wurde entfernt."
         }
       }
     },
@@ -845,7 +845,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält Sensoren, für die das Gerät weiterhin keinen Messwert meldet. Die Sensoren zeigen deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis – die Sensoren sind möglicherweise defekt, und diese Meldung verschwindet, sobald das Gerät wieder Werte meldet.",
+            "description": "Das Profil {profile} von {unit} enthält Sensoren, für die das Gerät weiterhin keinen Messwert meldet. Die Sensoren zeigen deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Die Sensoren sind möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder Werte meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -860,7 +860,7 @@
               "action": "Wie möchtest du fortfahren?"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
             }
           }
         },
@@ -875,14 +875,14 @@
   },
   "config_subentries": {
     "unit": {
-      "entry_type": "Meltem M-WRG Gerät",
+      "entry_type": "Meltem-M-WRG-Gerät",
       "initiate_flow": {
         "user": "Gerät hinzufügen",
         "reconfigure": "Profil ändern"
       },
       "step": {
         "user": {
-          "title": "Meltem M-WRG Gerät hinzufügen",
+          "title": "Meltem-M-WRG-Gerät hinzufügen",
           "description": "Nicht eingerichtete Meltem-M-WRG-Geräte am Gateway: {device_count}. Wähle das Gerät und das genaue Modellprofil aus (der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App).\n\nGeräte (Modbus-Adresse):\n\n{unit_details}",
           "data": {
             "slave": "Modbus-Adresse",
@@ -904,21 +904,21 @@
           },
           "data_description": {
             "slave": "Modbus-Adresse des hinzuzufügenden Geräts, wie oben aufgeführt.",
-            "slave_2": "Erkannte Sensoren: {slave_2_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_3": "Erkannte Sensoren: {slave_3_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_4": "Erkannte Sensoren: {slave_4_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_5": "Erkannte Sensoren: {slave_5_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_6": "Erkannte Sensoren: {slave_6_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_7": "Erkannte Sensoren: {slave_7_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_8": "Erkannte Sensoren: {slave_8_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_9": "Erkannte Sensoren: {slave_9_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_10": "Erkannte Sensoren: {slave_10_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_11": "Erkannte Sensoren: {slave_11_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_12": "Erkannte Sensoren: {slave_12_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_13": "Erkannte Sensoren: {slave_13_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_14": "Erkannte Sensoren: {slave_14_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_15": "Erkannte Sensoren: {slave_15_sensors}. Mit dem Typenschild abgleichen.",
-            "slave_16": "Erkannte Sensoren: {slave_16_sensors}. Mit dem Typenschild abgleichen."
+            "slave_2": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_2_sensors}).",
+            "slave_3": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_3_sensors}).",
+            "slave_4": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_4_sensors}).",
+            "slave_5": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_5_sensors}).",
+            "slave_6": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_6_sensors}).",
+            "slave_7": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_7_sensors}).",
+            "slave_8": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_8_sensors}).",
+            "slave_9": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_9_sensors}).",
+            "slave_10": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_10_sensors}).",
+            "slave_11": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_11_sensors}).",
+            "slave_12": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_12_sensors}).",
+            "slave_13": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_13_sensors}).",
+            "slave_14": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_14_sensors}).",
+            "slave_15": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_15_sensors}).",
+            "slave_16": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_16_sensors})."
           }
         },
         "profile": {
@@ -948,16 +948,16 @@
             "action": "Wie möchtest du fortfahren?"
           },
           "data_description": {
-            "action": "Kehre zur Profilauswahl zurück oder fahre mit den gewählten Profilen fort."
+            "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
           }
         }
       },
       "abort": {
-        "entry_not_loaded": "Das Meltem-Gateway ist nicht geladen. Geräte lassen sich nur hinzufügen, solange es verbunden ist.",
+        "entry_not_loaded": "Die Meltem-Integration ist nicht geladen. Geräte lassen sich nur hinzufügen, solange das Gateway verbunden ist.",
         "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-        "no_new_units": "Das Gateway meldet keine Geräte, die noch nicht eingerichtet sind. Füge das Gerät zuerst in der Meltem-App hinzu.",
+        "no_new_units": "Das Gateway meldet keine weiteren Geräte zum Einrichten. Füge neue Geräte zuerst in der Meltem-App hinzu.",
         "already_configured": "Dieses Gerät ist bereits eingerichtet.",
-        "reconfigure_successful": "Das Gerät wurde aktualisiert."
+        "reconfigure_successful": "Das Profil des Geräts wurde aktualisiert."
       }
     }
   }

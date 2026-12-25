@@ -385,6 +385,157 @@
     'state': 'unknown',
   })
 # ---
+# name: test_entities[binary_sensor][binary_sensor.meltem_modbus_unit_1_data_health-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='unit' title='Unit 1'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('meltem_ventilation', 'app_setup_code:R000001'), ('meltem_ventilation', 'slave_2')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.meltem_modbus_unit_1_data_health',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Data health',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.PROBLEM: 'problem'>,
+    'original_icon': None,
+    'original_name': 'Data health',
+    'platform': 'meltem_ventilation',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'data_health',
+    'unique_id': 'meltem_ventilation_01JMELTEMSNAPSHOTENTRY0000_slave_2_data_health',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_entities[binary_sensor][binary_sensor.meltem_modbus_unit_1_data_health-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'air_quality': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'control_settings': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'problem',
+      'device_fault': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'fan_hours': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'filter': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'flow': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'flow_control': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Data health',
+      'hours': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'intensive': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'rf_last_seen': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'rf_signal': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'status': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'temperature': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'value_error': dict({
+        'consecutive_failures': 0,
+        'last_attempt': '2026-11-02T12:00:00+00:00',
+        'last_error': None,
+        'last_successful_read': '2026-11-02T12:00:00+00:00',
+        'stale': False,
+      }),
+      'writes': dict({
+      }),
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.meltem_modbus_unit_1_data_health',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
 # name: test_entities[binary_sensor][binary_sensor.meltem_modbus_unit_1_dehumidification_possible-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -687,157 +838,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'on',
-  })
-# ---
-# name: test_entities[binary_sensor][binary_sensor.meltem_modbus_unit_1_read_health-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': <ConfigSubentry subentry_type='unit' title='Unit 1'>,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('meltem_ventilation', 'app_setup_code:R000001'), ('meltem_ventilation', 'slave_2')]>,
-    'disabled_by': None,
-    'domain': 'binary_sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.meltem_modbus_unit_1_read_health',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Read health',
-    'options': dict({
-    }),
-    'original_device_class': <BinarySensorDeviceClass.PROBLEM: 'problem'>,
-    'original_icon': None,
-    'original_name': 'Read health',
-    'platform': 'meltem_ventilation',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'data_health',
-    'unique_id': 'meltem_ventilation_01JMELTEMSNAPSHOTENTRY0000_slave_2_data_health',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_entities[binary_sensor][binary_sensor.meltem_modbus_unit_1_read_health-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      'air_quality': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'control_settings': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'problem',
-      'device_fault': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'fan_hours': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'filter': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'flow': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'flow_control': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Read health',
-      'hours': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'intensive': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'rf_last_seen': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'rf_signal': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'status': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'temperature': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'value_error': dict({
-        'consecutive_failures': 0,
-        'last_attempt': '2026-11-02T12:00:00+00:00',
-        'last_error': None,
-        'last_successful_read': '2026-11-02T12:00:00+00:00',
-        'stale': False,
-      }),
-      'writes': dict({
-      }),
-    }),
-    'context': <ANY>,
-    'entity_id': 'binary_sensor.meltem_modbus_unit_1_read_health',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
   })
 # ---
 # name: test_entities[binary_sensor][binary_sensor.meltem_modbus_unit_1_rf_communication_status-entry]
@@ -1292,7 +1292,7 @@
     'state': '800.0',
   })
 # ---
-# name: test_entities[number][number.meltem_modbus_unit_1_external_control_input_airflow-entry]
+# name: test_entities[number][number.meltem_modbus_unit_1_external_control_input_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1311,7 +1311,7 @@
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.meltem_modbus_unit_1_external_control_input_airflow',
+    'entity_id': 'number.meltem_modbus_unit_1_external_control_input_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1319,12 +1319,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'External control input airflow',
+    'object_id_base': 'External control input level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'External control input airflow',
+    'original_name': 'External control input level',
     'platform': 'meltem_ventilation',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1334,10 +1334,10 @@
     'unit_of_measurement': '%',
   })
 # ---
-# name: test_entities[number][number.meltem_modbus_unit_1_external_control_input_airflow-state]
+# name: test_entities[number][number.meltem_modbus_unit_1_external_control_input_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 External control input airflow',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 External control input level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 10,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
@@ -1345,7 +1345,7 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
     'context': <ANY>,
-    'entity_id': 'number.meltem_modbus_unit_1_external_control_input_airflow',
+    'entity_id': 'number.meltem_modbus_unit_1_external_control_input_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -4357,7 +4357,7 @@
     'state': '12',
   })
 # ---
-# name: test_entities[sensor][sensor.meltem_modbus_unit_1_rf_rssi-entry]
+# name: test_entities[sensor][sensor.meltem_modbus_unit_1_rf_signal_strength-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -4373,7 +4373,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.meltem_modbus_unit_1_rf_rssi',
+    'entity_id': 'sensor.meltem_modbus_unit_1_rf_signal_strength',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -4381,7 +4381,7 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'RF RSSI',
+    'object_id_base': 'RF signal strength',
     'options': dict({
       'sensor': dict({
         'suggested_display_precision': 0,
@@ -4389,7 +4389,7 @@
     }),
     'original_device_class': <SensorDeviceClass.SIGNAL_STRENGTH: 'signal_strength'>,
     'original_icon': None,
-    'original_name': 'RF RSSI',
+    'original_name': 'RF signal strength',
     'platform': 'meltem_ventilation',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -4399,16 +4399,16 @@
     'unit_of_measurement': 'dBm',
   })
 # ---
-# name: test_entities[sensor][sensor.meltem_modbus_unit_1_rf_rssi-state]
+# name: test_entities[sensor][sensor.meltem_modbus_unit_1_rf_signal_strength-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'signal_strength',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 RF RSSI',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 RF signal strength',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'dBm',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.meltem_modbus_unit_1_rf_rssi',
+    'entity_id': 'sensor.meltem_modbus_unit_1_rf_signal_strength',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

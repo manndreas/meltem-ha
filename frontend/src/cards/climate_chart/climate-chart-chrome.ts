@@ -44,6 +44,7 @@ export interface ChartTextHelper {
   t(key: ClimateChartCardI18nKey, params?: Readonly<Record<string, string | number>>): string;
   common(key: CommonUiI18nKey, params?: Readonly<Record<string, string | number>>): string;
   metricTabLabel(metric: MeltemChartMetric): string;
+  metricAriaLabel(metric: MeltemChartMetric): string;
   seriesLabel(descriptor: ChartSeriesDescriptor): string;
 }
 
@@ -79,6 +80,11 @@ export function createChartTextHelper(lang: string): ChartTextHelper {
         case "thermal":
           return t("tab_thermal");
       }
+    },
+    metricAriaLabel(metric: MeltemChartMetric): string {
+      if (metric === "temp") return common("temperature");
+      if (metric === "hrv") return t("series_hrv");
+      return this.metricTabLabel(metric);
     },
     seriesLabel(s: ChartSeriesDescriptor): string {
       if (s.labelText) return s.labelText;

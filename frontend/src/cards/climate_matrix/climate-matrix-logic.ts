@@ -161,7 +161,7 @@ export function matrixModeBadge(
     case "co2_control":
       return { label: common.co2, tone: "info", icon: "mdi:molecule-co2" };
     case "unbalanced":
-      return { label: labels.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
+      return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
     case "off":
       return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
     default: {
@@ -174,7 +174,7 @@ export function matrixModeBadge(
         return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
       }
       if (sup !== null && ext !== null && sup !== ext) {
-        return { label: labels.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
+        return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
       }
       return { label: common.mode_manual, tone: "ok", icon: "mdi:fan" };
     }

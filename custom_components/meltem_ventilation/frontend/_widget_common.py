@@ -718,7 +718,10 @@ def _format_write_value(value: Any, lang: str, *, unit: str = "") -> str:
     if isinstance(value, int):
         if unit == "%":
             return format_percent(lang, value)
-        return f"{value}\u00a0{unit}" if unit else str(value)
+        if unit:
+            display_unit = "Min." if unit == "min" and lang == "de" else unit
+            return f"{value}\u00a0{display_unit}"
+        return str(value)
     if isinstance(value, str):
         label_key = _WRITE_STRING_VALUE_KEYS.get(value)
         return t(lang, label_key) if label_key is not None else value

@@ -549,6 +549,12 @@ export function formatDehumidifyTooltip(
   );
 }
 
+/** Remove redundant single-room `{unit}: ` prefix from alert titles shown inside that room's card. */
+export function stripUnitAlertPrefix(title: string, unitName: string): string {
+  const prefix = `${unitName}: `;
+  return title.startsWith(prefix) ? title.slice(prefix.length) : title;
+}
+
 function _tileAlertSeverityRank(severity: TileAlertInfo["severity"]): number {
   if (severity === "error") return 0;
   if (severity === "warn") return 1;
@@ -582,7 +588,12 @@ export function computeTileAlert(
             : alert.severity === "warning"
               ? "mdi:alert-outline"
               : "mdi:information-outline";
-    issues.push({ severity, icon, text: alert.title, entityId: alert.entity_id });
+    issues.push({
+      severity,
+      icon,
+      text: stripUnitAlertPrefix(alert.title, data.name),
+      entityId: alert.entity_id,
+    });
   }
 
   if (writeBadge && isTerminalWriteIssue(data.write_status)) {

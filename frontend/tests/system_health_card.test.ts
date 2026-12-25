@@ -240,10 +240,10 @@ describe("system-health-logic pure helpers", () => {
       "Setting (CO₂ starting point)",
     );
     expect(formatWriteKeyLabel("control_setting:humidity_min_level", "de")).toBe(
-      "Einstellung (Feuchte-Min-Stufe)",
+      "Einstellung (Feuchte-Minimalstufe)",
     );
     expect(formatWriteKeyLabel("control_setting:co2_max_level", "de")).toBe(
-      "Einstellung (CO₂-Max-Stufe)",
+      "Einstellung (CO₂-Maximalstufe)",
     );
     expect(formatWriteKeyLabel("control_setting:unknown_key", "en")).toContain("unknown_key");
     expect(formatWriteKeyLabel("external_input:external_input_level", "de")).toContain(
@@ -395,7 +395,7 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-card-title")?.textContent?.trim()).toBe(
-        "System & Modbus-Status",
+        "System- & Modbus-Status",
       );
     });
 

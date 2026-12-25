@@ -31,7 +31,7 @@
         "overview": "Overview",
         "cross-ventilation": "Cross-ventilation",
         "climate": "Climate & HRV",
-        "maintenance": "Maintenance & System",
+        "maintenance": "Maintenance & system",
         "room": "Single room detail"
       }
     }
@@ -44,7 +44,7 @@
         "data": {
           "connection_type": "Connection type",
           "port": "Serial port",
-          "host": "TCP endpoint hostname or IP address",
+          "host": "Hostname or IP address",
           "network_port": "RTU-over-TCP bridge port",
           "modbus_tcp_port": "Modbus TCP port"
         },
@@ -52,17 +52,17 @@
           "connection_type": "Choose the connection used to reach the gateway.",
           "port": "Choose a detected serial port or enter a custom device path.",
           "host": "Hostname or IP address of the bridge or Modbus TCP endpoint.",
-          "network_port": "TCP port of the raw RTU-over-TCP bridge (default 5020).",
-          "modbus_tcp_port": "TCP port of the experimental Modbus TCP/MBAP endpoint (default 502; sustained operation and writes are unverified on hardware)."
+          "network_port": "TCP port of the raw RTU-over-TCP bridge (default: 5020).",
+          "modbus_tcp_port": "TCP port of the experimental Modbus TCP/MBAP endpoint (default: 502; sustained operation and writes are unverified on hardware)."
         }
       },
       "reconfigure": {
         "title": "Change gateway connection",
-        "description": "Change the gateway connection. Network connections have no encryption or authentication; use a trusted local network only. The integration reloads afterwards.",
+        "description": "Network connections have no encryption or authentication; use a trusted local network only. The integration reloads after saving changes.",
         "data": {
           "connection_type": "Connection type",
           "port": "Serial port",
-          "host": "TCP endpoint hostname or IP address",
+          "host": "Hostname or IP address",
           "network_port": "RTU-over-TCP bridge port",
           "modbus_tcp_port": "Modbus TCP port"
         },
@@ -70,13 +70,13 @@
           "connection_type": "Choose the connection used to reach the gateway.",
           "port": "Choose a detected serial port or enter a custom device path.",
           "host": "Hostname or IP address of the bridge or Modbus TCP endpoint.",
-          "network_port": "TCP port of the raw RTU-over-TCP bridge (default 5020).",
-          "modbus_tcp_port": "TCP port of the experimental Modbus TCP/MBAP endpoint (default 502; sustained operation and writes are unverified on hardware)."
+          "network_port": "TCP port of the raw RTU-over-TCP bridge (default: 5020).",
+          "modbus_tcp_port": "TCP port of the experimental Modbus TCP/MBAP endpoint (default: 502; sustained operation and writes are unverified on hardware)."
         }
       },
       "confirm_usb": {
         "title": "Discovered Meltem Modbus gateway",
-        "description": "Home Assistant found a USB device on {port} ({manufacturer}, {description}). An M-WRG-GW gateway is required. It must already be set up with all supported Meltem M-WRG units in the Meltem app and connected to the Home Assistant host via USB.",
+        "description": "Home Assistant found a USB device on {port} ({manufacturer}, {description}). An M-WRG-GW gateway is required. It must already be set up with your Meltem M-WRG units in the Meltem app and connected to the Home Assistant host via USB.",
         "data": {
           "port": "Serial port"
         },
@@ -105,31 +105,31 @@
           "slave_16": "Unit 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Detected sensors: {slave_2_sensors}. Verify against the type plate.",
-          "slave_3": "Detected sensors: {slave_3_sensors}. Verify against the type plate.",
-          "slave_4": "Detected sensors: {slave_4_sensors}. Verify against the type plate.",
-          "slave_5": "Detected sensors: {slave_5_sensors}. Verify against the type plate.",
-          "slave_6": "Detected sensors: {slave_6_sensors}. Verify against the type plate.",
-          "slave_7": "Detected sensors: {slave_7_sensors}. Verify against the type plate.",
-          "slave_8": "Detected sensors: {slave_8_sensors}. Verify against the type plate.",
-          "slave_9": "Detected sensors: {slave_9_sensors}. Verify against the type plate.",
-          "slave_10": "Detected sensors: {slave_10_sensors}. Verify against the type plate.",
-          "slave_11": "Detected sensors: {slave_11_sensors}. Verify against the type plate.",
-          "slave_12": "Detected sensors: {slave_12_sensors}. Verify against the type plate.",
-          "slave_13": "Detected sensors: {slave_13_sensors}. Verify against the type plate.",
-          "slave_14": "Detected sensors: {slave_14_sensors}. Verify against the type plate.",
-          "slave_15": "Detected sensors: {slave_15_sensors}. Verify against the type plate.",
-          "slave_16": "Detected sensors: {slave_16_sensors}. Verify against the type plate."
+          "slave_2": "Verify against the type plate (detected sensors: {slave_2_sensors}).",
+          "slave_3": "Verify against the type plate (detected sensors: {slave_3_sensors}).",
+          "slave_4": "Verify against the type plate (detected sensors: {slave_4_sensors}).",
+          "slave_5": "Verify against the type plate (detected sensors: {slave_5_sensors}).",
+          "slave_6": "Verify against the type plate (detected sensors: {slave_6_sensors}).",
+          "slave_7": "Verify against the type plate (detected sensors: {slave_7_sensors}).",
+          "slave_8": "Verify against the type plate (detected sensors: {slave_8_sensors}).",
+          "slave_9": "Verify against the type plate (detected sensors: {slave_9_sensors}).",
+          "slave_10": "Verify against the type plate (detected sensors: {slave_10_sensors}).",
+          "slave_11": "Verify against the type plate (detected sensors: {slave_11_sensors}).",
+          "slave_12": "Verify against the type plate (detected sensors: {slave_12_sensors}).",
+          "slave_13": "Verify against the type plate (detected sensors: {slave_13_sensors}).",
+          "slave_14": "Verify against the type plate (detected sensors: {slave_14_sensors}).",
+          "slave_15": "Verify against the type plate (detected sensors: {slave_15_sensors}).",
+          "slave_16": "Verify against the type plate (detected sensors: {slave_16_sensors})."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Model family mismatch",
-        "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+        "description": "The profile selection does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the type plate. You can change the selection or continue anyway.",
         "data": {
           "action": "How do you want to proceed?"
         },
         "data_description": {
-          "action": "Return to the profile selection or continue with the selected profiles."
+          "action": "Return to the profile selection or continue with your selection."
         }
       }
     },
@@ -137,7 +137,7 @@
       "cannot_connect": "Failed to connect to the Meltem gateway.",
       "invalid_host": "Enter a valid hostname or IP address.",
       "invalid_serial_port": "Enter a valid serial device path.",
-      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Make sure the units are already added and configured in the M-WRG-GW gateway before setting them up in Home Assistant.",
+      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Make sure the units are already added and configured on the M-WRG-GW gateway via the Meltem app before setting them up in Home Assistant.",
       "port_in_use": "Another integration already uses this connection with different settings.",
       "unknown": "Unexpected error. Check the Home Assistant log for details."
     },
@@ -165,7 +165,7 @@
           "show_sidebar_dashboard": "Show Meltem dashboard in sidebar"
         },
         "data_description": {
-          "show_sidebar_dashboard": "Automatically add the live Meltem ventilation dashboard to the Home Assistant sidebar. Changes apply immediately without restarting the Modbus connection."
+          "show_sidebar_dashboard": "Automatically add the built-in Meltem ventilation dashboard to the Home Assistant sidebar. Changes apply immediately without restarting the Modbus connection."
         }
       },
       "edit_request_rate": {
@@ -175,16 +175,16 @@
           "max_requests_per_second": "Maximum requests per second"
         },
         "data_description": {
-          "max_requests_per_second": "Maximum Modbus read requests per second (0.5–10, default 4). Retries and post-write readbacks count toward this limit; writes use separate hardware timing."
+          "max_requests_per_second": "Maximum Modbus read requests per second (0.5–10, default: 4). Retries and post-write readbacks count toward this limit; writes use separate hardware timing."
         }
       },
       "rescan_units": {
         "title": "Rescan Meltem gateway units",
-        "description": "Scan the Meltem gateway for configured Meltem M-WRG units and update their profiles. If previously configured units are not reported, you can choose whether to keep or remove them."
+        "description": "Scan the Meltem gateway for Meltem M-WRG units and update their profiles. If units previously configured in Home Assistant are not reported, you can choose whether to keep or remove them."
       },
       "confirm_remove": {
         "title": "Units not reported by gateway",
-        "description": "No longer reported by the gateway ({removed_count}):\n\n{removed_units}\n\nChoose whether to keep these units (for example if a unit is temporarily switched off or out of radio range) or remove them together with their devices, entities, and entity settings. Units whose Modbus address was reassigned to another detected unit are always removed to avoid duplicate addresses.",
+        "description": "No longer reported by the gateway ({removed_count}, by Modbus address):\n\n{removed_units}\n\nChoose whether to keep these units (for example if a unit is temporarily switched off or out of radio range) or remove them together with their devices, entities, and entity settings. Units whose Modbus address was reassigned to another detected unit are always removed to avoid duplicate addresses.",
         "data": {
           "action": "How do you want to handle missing units?"
         },
@@ -213,43 +213,43 @@
           "slave_16": "Unit 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Detected sensors: {slave_2_sensors}. Verify against the type plate.",
-          "slave_3": "Detected sensors: {slave_3_sensors}. Verify against the type plate.",
-          "slave_4": "Detected sensors: {slave_4_sensors}. Verify against the type plate.",
-          "slave_5": "Detected sensors: {slave_5_sensors}. Verify against the type plate.",
-          "slave_6": "Detected sensors: {slave_6_sensors}. Verify against the type plate.",
-          "slave_7": "Detected sensors: {slave_7_sensors}. Verify against the type plate.",
-          "slave_8": "Detected sensors: {slave_8_sensors}. Verify against the type plate.",
-          "slave_9": "Detected sensors: {slave_9_sensors}. Verify against the type plate.",
-          "slave_10": "Detected sensors: {slave_10_sensors}. Verify against the type plate.",
-          "slave_11": "Detected sensors: {slave_11_sensors}. Verify against the type plate.",
-          "slave_12": "Detected sensors: {slave_12_sensors}. Verify against the type plate.",
-          "slave_13": "Detected sensors: {slave_13_sensors}. Verify against the type plate.",
-          "slave_14": "Detected sensors: {slave_14_sensors}. Verify against the type plate.",
-          "slave_15": "Detected sensors: {slave_15_sensors}. Verify against the type plate.",
-          "slave_16": "Detected sensors: {slave_16_sensors}. Verify against the type plate."
+          "slave_2": "Verify against the type plate (detected sensors: {slave_2_sensors}).",
+          "slave_3": "Verify against the type plate (detected sensors: {slave_3_sensors}).",
+          "slave_4": "Verify against the type plate (detected sensors: {slave_4_sensors}).",
+          "slave_5": "Verify against the type plate (detected sensors: {slave_5_sensors}).",
+          "slave_6": "Verify against the type plate (detected sensors: {slave_6_sensors}).",
+          "slave_7": "Verify against the type plate (detected sensors: {slave_7_sensors}).",
+          "slave_8": "Verify against the type plate (detected sensors: {slave_8_sensors}).",
+          "slave_9": "Verify against the type plate (detected sensors: {slave_9_sensors}).",
+          "slave_10": "Verify against the type plate (detected sensors: {slave_10_sensors}).",
+          "slave_11": "Verify against the type plate (detected sensors: {slave_11_sensors}).",
+          "slave_12": "Verify against the type plate (detected sensors: {slave_12_sensors}).",
+          "slave_13": "Verify against the type plate (detected sensors: {slave_13_sensors}).",
+          "slave_14": "Verify against the type plate (detected sensors: {slave_14_sensors}).",
+          "slave_15": "Verify against the type plate (detected sensors: {slave_15_sensors}).",
+          "slave_16": "Verify against the type plate (detected sensors: {slave_16_sensors})."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Model family mismatch",
-        "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+        "description": "The profile selection does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the type plate. You can change the selection or continue anyway.",
         "data": {
           "action": "How do you want to proceed?"
         },
         "data_description": {
-          "action": "Return to the profile selection or continue with the selected profiles."
+          "action": "Return to the profile selection or continue with your selection."
         }
       }
     },
     "error": {
       "cannot_connect": "Failed to connect to the Meltem gateway.",
-      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Make sure the units are already added and configured in the M-WRG-GW gateway before setting them up in Home Assistant."
+      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Make sure the units are already added and configured on the M-WRG-GW gateway via the Meltem app before rescanning."
     }
   },
   "triggers": {
     "filter_change_due": {
       "name": "Filter change due",
-      "description": "Triggers when a selected Meltem unit (device, area, or its Filter change due entity) reports a filter change due.",
+      "description": "Triggers when one or more selected Meltem units (by device, area, or “Filter change due” entity) report a filter change due.",
       "fields": {
         "behavior": {
           "name": "Trigger when"
@@ -263,7 +263,7 @@
   "conditions": {
     "filter_change_due": {
       "name": "Filter change due",
-      "description": "Checks whether a selected Meltem unit (device, area, or its Filter change due entity) reports a filter change due.",
+      "description": "Checks whether one or more selected Meltem units (by device, area, or “Filter change due” entity) report a filter change due.",
       "fields": {
         "behavior": {
           "name": "Condition passes if"
@@ -346,7 +346,7 @@
         "name": "RF last-seen age"
       },
       "rf_signal_strength": {
-        "name": "RF RSSI"
+        "name": "RF signal strength"
       },
       "modbus_slave_id": {
         "name": "Modbus slave ID"
@@ -453,7 +453,7 @@
         "name": "Value error"
       },
       "data_health": {
-        "name": "Read health"
+        "name": "Data health"
       },
       "gateway_connectivity": {
         "name": "Modbus connection"
@@ -495,7 +495,7 @@
         "name": "CO2 maximum level"
       },
       "external_input_level": {
-        "name": "External control input airflow"
+        "name": "External control input level"
       },
       "external_input_on_delay": {
         "name": "External control input switch-on delay"
@@ -561,8 +561,8 @@
       }
     },
     "set_cross_ventilation": {
-      "name": "Set cross ventilation",
-      "description": "Runs one group of Meltem units supply-only and another group extract-only for cross ventilation.",
+      "name": "Set cross-ventilation",
+      "description": "Runs one group of Meltem units supply-only and another group extract-only for cross-ventilation.",
       "fields": {
         "supply_devices": {
           "name": "Supply-air units",
@@ -574,7 +574,7 @@
         },
         "airflow": {
           "name": "Airflow",
-          "description": "Target airflow in m³/h per unit on the larger group, or per unit when balancing is off (for example, 2 supply + 1 extract at 30 m³/h sets 30 m³/h supply and 60 m³/h extract)."
+          "description": "Target airflow in m³/h per unit in the larger group, or per unit when balancing is off (for example, 2 supply units and 1 extract unit at 30 m³/h set 30 m³/h per supply unit and 60 m³/h on the extract unit)."
         },
         "balance_airflow": {
           "name": "Balance total airflow",
@@ -584,11 +584,11 @@
     },
     "export_dashboard_config": {
       "name": "Export dashboard configuration",
-      "description": "Exports the generated Meltem Lovelace dashboard (or a single view) as editable YAML or JSON without issuing any Modbus requests.",
+      "description": "Exports the generated Meltem dashboard (or a single view) as editable YAML or JSON without issuing any Modbus requests.",
       "fields": {
         "format": {
           "name": "Format",
-          "description": "Serialization format for the returned dashboard configuration (YAML or JSON)."
+          "description": "Output format for the returned dashboard configuration (YAML or JSON)."
         },
         "language": {
           "name": "Language",
@@ -600,7 +600,7 @@
         },
         "unit": {
           "name": "Unit",
-          "description": "Room key or unit name when exporting the single room detail view."
+          "description": "Unit name, device ID, or unit key when exporting the single room detail view."
         }
       }
     }
@@ -613,16 +613,16 @@
       "message": "The opposite airflow of {unit} is currently unknown, so a single direction cannot be switched off. Try again once the unit reports its airflow."
     },
     "airflow_unknown": {
-      "message": "The current airflow of {unit} is unknown, so the operating mode cannot be changed without guessing a level. Set the airflow with the fan entities instead."
+      "message": "The current airflow of {unit} is unknown, so this change cannot be applied safely. Wait for the next update, or set both directions explicitly with the Set airflow action."
     },
     "control_level_range": {
       "message": "The minimum level ({minimum}%) of {unit} must not be above its maximum level ({maximum}%)."
     },
     "no_valid_units": {
-      "message": "Select at least one loaded Meltem ventilation unit."
+      "message": "Select at least one active Meltem ventilation unit."
     },
     "invalid_unit_device": {
-      "message": "{device} is not a loaded Meltem ventilation unit."
+      "message": "{device} is not an active Meltem ventilation unit."
     },
     "airflow_out_of_range": {
       "message": "Airflow {value} m³/h for {unit} must be between {minimum} and {maximum} m³/h."
@@ -631,7 +631,7 @@
       "message": "{unit} cannot be selected as both a supply-air and an extract-air unit."
     },
     "cross_ventilation_frost_protection": {
-      "message": "Cross ventilation cannot be started while frost protection is active on {unit}."
+      "message": "Cross-ventilation cannot be started while frost protection is active on {unit}."
     },
     "gateway_unavailable": {
       "message": "Could not connect to the Meltem gateway via {port}. Check the connection and, for USB, access permissions."
@@ -643,7 +643,7 @@
       "message": "Communication with the Meltem gateway failed. Check the gateway connection."
     },
     "partial_write_failed": {
-      "message": "Could not send the command to {unit}. Earlier units were already updated ({updated_units}). Check the Home Assistant log for details."
+      "message": "Could not send the command to {unit}. Already updated: {updated_units}. Check the Home Assistant log for details."
     }
   },
   "issues": {
@@ -653,22 +653,22 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes an extract air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog — the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes an extract air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
             "data_description": {
-              "profile": "The model profile on the type plate decides which entities the unit gets."
+              "profile": "The model profile on the type plate determines which entities are created for the unit."
             }
           },
           "confirm_profile_mismatch": {
             "title": "Model family mismatch",
-            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the type plate. You can change the selection or continue anyway.",
             "data": {
               "action": "How do you want to proceed?"
             },
             "data_description": {
-              "action": "Return to the profile selection or continue with the selected profiles."
+              "action": "Return to the profile selection or continue with the selected profile."
             }
           }
         },
@@ -686,22 +686,22 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes a supply air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog — the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes a supply air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
             "data_description": {
-              "profile": "The model profile on the type plate decides which entities the unit gets."
+              "profile": "The model profile on the type plate determines which entities are created for the unit."
             }
           },
           "confirm_profile_mismatch": {
             "title": "Model family mismatch",
-            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the type plate. You can change the selection or continue anyway.",
             "data": {
               "action": "How do you want to proceed?"
             },
             "data_description": {
-              "action": "Return to the profile selection or continue with the selected profiles."
+              "action": "Return to the profile selection or continue with the selected profile."
             }
           }
         },
@@ -719,22 +719,22 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes an extract air CO2 sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog — the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes an extract air CO2 sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
             "data_description": {
-              "profile": "The model profile on the type plate decides which entities the unit gets."
+              "profile": "The model profile on the type plate determines which entities are created for the unit."
             }
           },
           "confirm_profile_mismatch": {
             "title": "Model family mismatch",
-            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the type plate. You can change the selection or continue anyway.",
             "data": {
               "action": "How do you want to proceed?"
             },
             "data_description": {
-              "action": "Return to the profile selection or continue with the selected profiles."
+              "action": "Return to the profile selection or continue with the selected profile."
             }
           }
         },
@@ -752,22 +752,22 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes a supply air VOC sensor, but the unit keeps reporting that no reading is available, so the sensor shows unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog — the sensor may be faulty, and this notice disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes a supply air VOC sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
             "data_description": {
-              "profile": "The model profile on the type plate decides which entities the unit gets."
+              "profile": "The model profile on the type plate determines which entities are created for the unit."
             }
           },
           "confirm_profile_mismatch": {
             "title": "Model family mismatch",
-            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the type plate. You can change the selection or continue anyway.",
             "data": {
               "action": "How do you want to proceed?"
             },
             "data_description": {
-              "action": "Return to the profile selection or continue with the selected profiles."
+              "action": "Return to the profile selection or continue with the selected profile."
             }
           }
         },
@@ -804,38 +804,38 @@
               "slave_16": "Unit 16{slave_16_details}"
             },
             "data_description": {
-              "slave_2": "Detected sensors: {slave_2_sensors}. Verify against the type plate.",
-              "slave_3": "Detected sensors: {slave_3_sensors}. Verify against the type plate.",
-              "slave_4": "Detected sensors: {slave_4_sensors}. Verify against the type plate.",
-              "slave_5": "Detected sensors: {slave_5_sensors}. Verify against the type plate.",
-              "slave_6": "Detected sensors: {slave_6_sensors}. Verify against the type plate.",
-              "slave_7": "Detected sensors: {slave_7_sensors}. Verify against the type plate.",
-              "slave_8": "Detected sensors: {slave_8_sensors}. Verify against the type plate.",
-              "slave_9": "Detected sensors: {slave_9_sensors}. Verify against the type plate.",
-              "slave_10": "Detected sensors: {slave_10_sensors}. Verify against the type plate.",
-              "slave_11": "Detected sensors: {slave_11_sensors}. Verify against the type plate.",
-              "slave_12": "Detected sensors: {slave_12_sensors}. Verify against the type plate.",
-              "slave_13": "Detected sensors: {slave_13_sensors}. Verify against the type plate.",
-              "slave_14": "Detected sensors: {slave_14_sensors}. Verify against the type plate.",
-              "slave_15": "Detected sensors: {slave_15_sensors}. Verify against the type plate.",
-              "slave_16": "Detected sensors: {slave_16_sensors}. Verify against the type plate."
+              "slave_2": "Verify against the type plate (detected sensors: {slave_2_sensors}).",
+              "slave_3": "Verify against the type plate (detected sensors: {slave_3_sensors}).",
+              "slave_4": "Verify against the type plate (detected sensors: {slave_4_sensors}).",
+              "slave_5": "Verify against the type plate (detected sensors: {slave_5_sensors}).",
+              "slave_6": "Verify against the type plate (detected sensors: {slave_6_sensors}).",
+              "slave_7": "Verify against the type plate (detected sensors: {slave_7_sensors}).",
+              "slave_8": "Verify against the type plate (detected sensors: {slave_8_sensors}).",
+              "slave_9": "Verify against the type plate (detected sensors: {slave_9_sensors}).",
+              "slave_10": "Verify against the type plate (detected sensors: {slave_10_sensors}).",
+              "slave_11": "Verify against the type plate (detected sensors: {slave_11_sensors}).",
+              "slave_12": "Verify against the type plate (detected sensors: {slave_12_sensors}).",
+              "slave_13": "Verify against the type plate (detected sensors: {slave_13_sensors}).",
+              "slave_14": "Verify against the type plate (detected sensors: {slave_14_sensors}).",
+              "slave_15": "Verify against the type plate (detected sensors: {slave_15_sensors}).",
+              "slave_16": "Verify against the type plate (detected sensors: {slave_16_sensors})."
             }
           },
           "confirm_profile_mismatch": {
             "title": "Model family mismatch",
-            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "description": "The profile selection does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the type plate. You can change the selection or continue anyway.",
             "data": {
               "action": "How do you want to proceed?"
             },
             "data_description": {
-              "action": "Return to the profile selection or continue with the selected profiles."
+              "action": "Return to the profile selection or continue with your selection."
             }
           }
         },
         "abort": {
-          "entry_not_loaded": "The Meltem gateway is not loaded. Units can only be added while it is connected.",
+          "entry_not_loaded": "The Meltem integration is not loaded. Units can only be added while the gateway is connected.",
           "cannot_connect": "Failed to connect to the Meltem gateway.",
-          "no_new_units": "The gateway reports no units that are not set up yet. Add the unit in the Meltem app first."
+          "no_new_units": "The gateway no longer reports any unconfigured units. This issue has been cleared."
         }
       }
     },
@@ -845,22 +845,22 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes sensors that keep reporting no reading, so they show unknown.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the notice — the sensors may be faulty, and this notice disappears once the unit reports values again.",
+            "description": "The profile {profile} of {unit} includes sensors for which the unit keeps reporting that no reading is available, so they show “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensors may be faulty; the issue disappears once the unit reports values again.",
             "data": {
               "profile": "Profile"
             },
             "data_description": {
-              "profile": "The model profile on the type plate decides which entities the unit gets."
+              "profile": "The model profile on the type plate determines which entities are created for the unit."
             }
           },
           "confirm_profile_mismatch": {
             "title": "Model family mismatch",
-            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+            "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the type plate. You can change the selection or continue anyway.",
             "data": {
               "action": "How do you want to proceed?"
             },
             "data_description": {
-              "action": "Return to the profile selection or continue with the selected profiles."
+              "action": "Return to the profile selection or continue with the selected profile."
             }
           }
         },
@@ -904,60 +904,60 @@
           },
           "data_description": {
             "slave": "Modbus address of the unit to add, as listed above.",
-            "slave_2": "Detected sensors: {slave_2_sensors}. Verify against the type plate.",
-            "slave_3": "Detected sensors: {slave_3_sensors}. Verify against the type plate.",
-            "slave_4": "Detected sensors: {slave_4_sensors}. Verify against the type plate.",
-            "slave_5": "Detected sensors: {slave_5_sensors}. Verify against the type plate.",
-            "slave_6": "Detected sensors: {slave_6_sensors}. Verify against the type plate.",
-            "slave_7": "Detected sensors: {slave_7_sensors}. Verify against the type plate.",
-            "slave_8": "Detected sensors: {slave_8_sensors}. Verify against the type plate.",
-            "slave_9": "Detected sensors: {slave_9_sensors}. Verify against the type plate.",
-            "slave_10": "Detected sensors: {slave_10_sensors}. Verify against the type plate.",
-            "slave_11": "Detected sensors: {slave_11_sensors}. Verify against the type plate.",
-            "slave_12": "Detected sensors: {slave_12_sensors}. Verify against the type plate.",
-            "slave_13": "Detected sensors: {slave_13_sensors}. Verify against the type plate.",
-            "slave_14": "Detected sensors: {slave_14_sensors}. Verify against the type plate.",
-            "slave_15": "Detected sensors: {slave_15_sensors}. Verify against the type plate.",
-            "slave_16": "Detected sensors: {slave_16_sensors}. Verify against the type plate."
+            "slave_2": "Verify against the type plate (detected sensors: {slave_2_sensors}).",
+            "slave_3": "Verify against the type plate (detected sensors: {slave_3_sensors}).",
+            "slave_4": "Verify against the type plate (detected sensors: {slave_4_sensors}).",
+            "slave_5": "Verify against the type plate (detected sensors: {slave_5_sensors}).",
+            "slave_6": "Verify against the type plate (detected sensors: {slave_6_sensors}).",
+            "slave_7": "Verify against the type plate (detected sensors: {slave_7_sensors}).",
+            "slave_8": "Verify against the type plate (detected sensors: {slave_8_sensors}).",
+            "slave_9": "Verify against the type plate (detected sensors: {slave_9_sensors}).",
+            "slave_10": "Verify against the type plate (detected sensors: {slave_10_sensors}).",
+            "slave_11": "Verify against the type plate (detected sensors: {slave_11_sensors}).",
+            "slave_12": "Verify against the type plate (detected sensors: {slave_12_sensors}).",
+            "slave_13": "Verify against the type plate (detected sensors: {slave_13_sensors}).",
+            "slave_14": "Verify against the type plate (detected sensors: {slave_14_sensors}).",
+            "slave_15": "Verify against the type plate (detected sensors: {slave_15_sensors}).",
+            "slave_16": "Verify against the type plate (detected sensors: {slave_16_sensors})."
           }
         },
         "profile": {
           "title": "Profile of the unit at Modbus address {slave}",
-          "description": "Choose the exact model profile of the new unit. Check the unit label.\n\nUnit {slave}{unit_details}\nDetected sensors: {detected_sensors}",
+          "description": "Choose the exact model profile of the new unit. Check the type plate.\n\nUnit {slave}{unit_details}\nDetected sensors: {detected_sensors}",
           "data": {
             "profile": "Profile"
           },
           "data_description": {
-            "profile": "The model profile on the type plate decides which entities the unit gets."
+            "profile": "The model profile on the type plate determines which entities are created for the unit."
           }
         },
         "reconfigure": {
           "title": "Change the profile of {unit}",
-          "description": "Choose the exact model profile of the unit. Check the unit label; the integration reloads afterwards.\n\nUnit {slave}{unit_details}",
+          "description": "Choose the exact model profile of the unit. Check the type plate; the integration reloads afterwards.\n\nUnit {slave}{unit_details}",
           "data": {
             "profile": "Profile"
           },
           "data_description": {
-            "profile": "The model profile on the type plate decides which entities the unit gets."
+            "profile": "The model profile on the type plate determines which entities are created for the unit."
           }
         },
         "confirm_profile_mismatch": {
           "title": "Model family mismatch",
-          "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the unit label. You can change the selection or continue anyway.",
+          "description": "The selected profile does not match the detected model family (Modbus address: detected family → selected profile):\n\n{mismatches}\n\nCheck the type plate. You can change the selection or continue anyway.",
           "data": {
             "action": "How do you want to proceed?"
           },
           "data_description": {
-            "action": "Return to the profile selection or continue with the selected profiles."
+            "action": "Return to the profile selection or continue with the selected profile."
           }
         }
       },
       "abort": {
-        "entry_not_loaded": "The Meltem gateway is not loaded. Units can only be added while it is connected.",
+        "entry_not_loaded": "The Meltem integration is not loaded. Units can only be added while the gateway is connected.",
         "cannot_connect": "Failed to connect to the Meltem gateway.",
-        "no_new_units": "The gateway reports no units that are not set up yet. Add the unit in the Meltem app first.",
-        "already_configured": "This unit is already set up.",
-        "reconfigure_successful": "The unit was updated."
+        "no_new_units": "The gateway reports no unconfigured units. Add the unit in the Meltem app first.",
+        "already_configured": "This unit is already configured.",
+        "reconfigure_successful": "The unit profile was updated."
       }
     }
   }

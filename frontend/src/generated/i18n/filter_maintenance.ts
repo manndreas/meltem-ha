@@ -18,7 +18,7 @@ export const FILTER_MAINTENANCE_CARD_I18N = {
     "filter_hours_years": "Unit {years} yr",
     "filter_motor_hours": "Fan {fan} h",
     "filter_motor_hours_years": "Fan {years} yr",
-    "filter_bar_aria": "{unit}: {status}"
+    "filter_bar_aria": "{unit}: Filter usage"
   },
   "de": {
     "title": "Filterwartung",
@@ -27,13 +27,13 @@ export const FILTER_MAINTENANCE_CARD_I18N = {
     "filters_partial_ok": "{ok}/{total} OK",
     "filters_all_ok": "Alle OK",
     "filter_due": "Wechsel fällig",
-    "filter_days_left": "noch {days} T.",
+    "filter_days_left": "Noch {days} T.",
     "filter_due_date": "ca. {date}",
     "filter_hours": "Gerät {op} h",
     "filter_hours_years": "Gerät {years} J.",
     "filter_motor_hours": "Lüfter {fan} h",
     "filter_motor_hours_years": "Lüfter {years} J.",
-    "filter_bar_aria": "{unit}: {status}"
+    "filter_bar_aria": "{unit}: Filterstand"
   }
 } as const;
 export type FilterMaintenanceCardI18nKey = keyof typeof FILTER_MAINTENANCE_CARD_I18N.en;
