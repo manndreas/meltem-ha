@@ -85,11 +85,19 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-hero-readout {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 6px;
     min-width: 0;
     flex-wrap: nowrap;
     overflow: hidden;
+  }
+
+  .mv-hero-readout .mv-chip {
+    align-items: baseline;
+  }
+
+  .mv-hero-readout .mv-chip ha-icon {
+    align-self: center;
   }
 
   .mv-hero-primary {
@@ -148,6 +156,10 @@ export const ROOM_CARD_STYLES = css`
   .mv-balance-chip,
   .mv-balance-apply-btn {
     white-space: nowrap;
+  }
+
+  .mv-balance-chip.is-dragging {
+    opacity: 0.6;
   }
 
   .mv-split-readout {

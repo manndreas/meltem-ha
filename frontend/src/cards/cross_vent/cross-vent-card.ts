@@ -559,9 +559,6 @@ export class MeltemCrossVentilationCard extends LitElement {
         <div class="mv-cv-unit-meta">
           <div class="mv-cv-unit-title-row">
             <span class="mv-cv-unit-name">${unit.name}</span>
-            <span class="mv-cv-unit-cap">
-              ${labels.unit_max.replaceAll("{max}", String(unit.max_airflow))} ${common.m3h_unit}
-            </span>
             ${
               frostLocked
                 ? html`

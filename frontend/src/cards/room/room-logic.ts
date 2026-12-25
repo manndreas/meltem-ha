@@ -385,10 +385,16 @@ export function computeAirflowHeadline(
   }
 
   if (splitMode || activeSupply !== activeExtract) {
-    const delta =
-      activeSupply !== null && activeExtract !== null ? activeSupply - activeExtract : null;
+    // Keep the balance delta anchored to the settled target while dragging so
+    // the chip does not strobe through every 1 m³/h intermediate pixel.
+    const settledDelta =
+      target.supply !== null && target.extract !== null ? target.supply - target.extract : null;
     const balanceDelta =
-      delta === null ? null : delta === 0 ? common.balanced : formatAirflow(delta, true);
+      settledDelta === null
+        ? null
+        : settledDelta === 0
+          ? common.balanced
+          : formatAirflow(settledDelta, true);
     const sText = activeSupply !== null ? String(activeSupply) : "—";
     const eText = activeExtract !== null ? String(activeExtract) : "—";
     return {

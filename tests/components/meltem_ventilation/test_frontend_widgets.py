@@ -566,6 +566,16 @@ class TestHouseAndCrossVentilationWidgets:
             a["code"] for a in house["alerts"]
         }
 
+        # Write issues alone must NOT emit duplicate unit_data_health alert banners
+        # when all read groups are fresh (cards already show dedicated write badges).
+        coord.data["slave_2"] = voc_state
+        house_write_only = build_house_overview_response(hass, language="en")
+        room_write_only = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert house_write_only["write_issue_unit_count"] == 1
+        assert room_write_only["write_status"] == "failed"
+        assert "unit_data_health" not in {a["code"] for a in house_write_only["alerts"]}
+        assert "unit_data_health" not in {a["code"] for a in room_write_only["alerts"]}
+
         # Balanced flow clears active cross-vent; pending optimistic levels re-enable it immediately.
         coord.data["slave_2"] = replace(voc_state, supply_air_flow=40, extract_air_flow=40)
         coord.data["slave_3"] = replace(bath_state, supply_air_flow=35, extract_air_flow=35)

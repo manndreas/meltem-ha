@@ -672,7 +672,7 @@ describe("<meltem-room-card> component interactions", () => {
       expect(callService).toHaveBeenCalledWith(
         "meltem_ventilation",
         "set_airflow",
-        { supply_airflow: 55, extract_airflow: 40 },
+        { supply_airflow: 55, extract_airflow: 65 },
         { device_id: "dev_living" },
       );
     });
@@ -683,7 +683,7 @@ describe("<meltem-room-card> component interactions", () => {
       expect(callService).toHaveBeenCalledWith(
         "meltem_ventilation",
         "set_airflow",
-        { supply_airflow: 40, extract_airflow: 25 },
+        { supply_airflow: 55, extract_airflow: 25 },
         { device_id: "dev_living" },
       );
     });
@@ -1898,6 +1898,76 @@ describe("<meltem-room-card> component interactions", () => {
       expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(1);
     });
 
+    card.remove();
+  });
+
+  it("keeps the balance chip steady while dragging split sliders and avoids snap-back on commit", async () => {
+    const callService = vi.fn(async () => {});
+    const { hass, push } = makeSubHass(
+      makeRoomPayload({
+        airflow_linked: false,
+        supply_level: 45,
+        extract_level: 50,
+        supply_measured: 50,
+        extract_measured: 50,
+        alerts: [],
+      }),
+      { callService },
+    );
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "compact", show_header: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBe(2);
+    });
+    const balanceBefore = card.shadowRoot!.querySelector<HTMLElement>(".mv-balance-chip")!;
+    expect(balanceBefore.textContent).toContain("−5");
+    expect(balanceBefore.classList.contains("is-dragging")).toBe(false);
+
+    // Dragging supply slider updates hero numbers live, but freezes balance chip and dims it.
+    const supplySlider = card.shadowRoot!.querySelectorAll("mv-airflow-slider")[0];
+    supplySlider.dispatchEvent(
+      new CustomEvent("airflow-preview", { detail: { value: 40 }, bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-supply-val")?.textContent).toContain("40");
+    const balanceDuringDrag = card.shadowRoot!.querySelector<HTMLElement>(".mv-balance-chip")!;
+    expect(balanceDuringDrag.textContent).toContain("−5");
+    expect(balanceDuringDrag.classList.contains("is-dragging")).toBe(true);
+
+    // Committing updates target & balance cleanly once without snapping back before WS push.
+    supplySlider.dispatchEvent(
+      new CustomEvent("airflow-commit", { detail: { value: 40 }, bubbles: true, composed: true }),
+    );
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith(
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 40, extract_airflow: 50 },
+        { device_id: "dev_living" },
+      );
+    });
+    await settle(card);
+    expect(card.shadowRoot?.querySelector(".mv-supply-val")?.textContent).toContain("40");
+    const balanceCommitted = card.shadowRoot!.querySelector<HTMLElement>(".mv-balance-chip")!;
+    expect(balanceCommitted.textContent).toContain("−10");
+    expect(balanceCommitted.classList.contains("is-dragging")).toBe(false);
+
+    // Once WS push catches up, committed hold clears and server state drives the readout.
+    push(
+      makeRoomPayload({
+        airflow_linked: false,
+        supply_level: 40,
+        extract_level: 50,
+        supply_measured: 40,
+        extract_measured: 50,
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-balance-chip")?.textContent).toContain("−10");
     card.remove();
   });
 });

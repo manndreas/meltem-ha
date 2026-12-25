@@ -95,6 +95,7 @@ import { ROOM_CARD_STYLES } from "./room-styles.ts";
 
 const _META = cardMeta("meltem-room-card");
 const _CONFIRMED_FLASH_MS = 4_000;
+const _COMMITTED_HOLD_MS = 3_000;
 
 interface RoomRenderView {
   data: RoomOverviewPayload;
@@ -150,6 +151,7 @@ export class MeltemRoomCard extends LitElement {
     _splitOverride: { state: true },
     _previewSupply: { state: true },
     _previewExtract: { state: true },
+    _committedTarget: { state: true },
     _busy: { state: true },
     _showConfirmed: { state: true },
   };
@@ -158,6 +160,7 @@ export class MeltemRoomCard extends LitElement {
   declare private _splitOverride: boolean | null;
   declare private _previewSupply: number | null;
   declare private _previewExtract: number | null;
+  declare private _committedTarget: { supply: number; extract: number } | null;
   declare private _busy: boolean;
   declare private _showConfirmed: boolean;
 
@@ -165,6 +168,7 @@ export class MeltemRoomCard extends LitElement {
   private _lastNonZeroUnitKey: string | null = null;
   private _lastAirflowLinked: boolean | null = null;
   private _confirmedTimer: ReturnType<typeof setTimeout> | null = null;
+  private _committedTargetTimer: ReturnType<typeof setTimeout> | null = null;
   private _awaitingConfirm = false;
   private _awaitingConfirmSince: string | null = null;
   private _actionGen = 0;
@@ -178,6 +182,7 @@ export class MeltemRoomCard extends LitElement {
     this._splitOverride = null;
     this._previewSupply = null;
     this._previewExtract = null;
+    this._committedTarget = null;
     this._busy = false;
     this._showConfirmed = false;
     this._widget = new WidgetDataController<RoomOverviewPayload>(this, {
@@ -221,6 +226,7 @@ export class MeltemRoomCard extends LitElement {
       this._lastAirflowLinked = null;
       this._previewSupply = null;
       this._previewExtract = null;
+      this._clearCommittedTarget();
       this._lastNonZero = DEFAULT_RESTORE_AIRFLOW;
       this._lastNonZeroUnitKey = null;
       this._awaitingConfirm = false;
@@ -254,9 +260,30 @@ export class MeltemRoomCard extends LitElement {
     this._busy = false;
     this._previewSupply = null;
     this._previewExtract = null;
+    this._clearCommittedTarget();
     this._awaitingConfirm = false;
     this._awaitingConfirmSince = null;
     this._clearConfirmedState();
+  }
+
+  private _clearCommittedTarget(): void {
+    if (this._committedTargetTimer !== null) {
+      clearTimeout(this._committedTargetTimer);
+      this._committedTargetTimer = null;
+    }
+    this._committedTarget = null;
+  }
+
+  private _holdCommittedTarget(supply: number, extract: number): void {
+    if (this._committedTargetTimer !== null) {
+      clearTimeout(this._committedTargetTimer);
+    }
+    this._committedTarget = { supply, extract };
+    this._committedTargetTimer = setTimeout(() => {
+      this._committedTargetTimer = null;
+      this._committedTarget = null;
+    }, _COMMITTED_HOLD_MS);
+    unrefTimer(this._committedTargetTimer);
   }
 
   private _clearConfirmedState(): void {
@@ -300,6 +327,19 @@ export class MeltemRoomCard extends LitElement {
     if (!payload.available) {
       this._previewSupply = null;
       this._previewExtract = null;
+      this._clearCommittedTarget();
+    } else if (this._committedTarget !== null) {
+      const targetPair = effectiveTargetPair(payload);
+      const matched =
+        targetPair.supply === this._committedTarget.supply &&
+        targetPair.extract === this._committedTarget.extract;
+      if (
+        matched ||
+        payload.level_source === "pending" ||
+        isTerminalWriteIssue(payload.write_status)
+      ) {
+        this._clearCommittedTarget();
+      }
     }
     this._lastAirflowLinked = payload.airflow_linked;
     if (payload.unit_key && this._lastNonZeroUnitKey !== payload.unit_key) {
@@ -418,10 +458,12 @@ export class MeltemRoomCard extends LitElement {
       .replaceAll("{supply}", String(clampedSupply))
       .replaceAll("{extract}", String(clampedExtract));
 
+    const prevTarget = effectiveTargetPair(data);
     this._previewSupply = clampedSupply;
     this._previewExtract = clampedExtract;
+    let ok = false;
     try {
-      await this._runAction(
+      ok = await this._runAction(
         async () => {
           if (data.device_id) {
             await callHaService(
@@ -460,6 +502,21 @@ export class MeltemRoomCard extends LitElement {
         { successToast: toastMsg },
       );
     } finally {
+      const postData = this._widget.data;
+      const postTarget = postData?.found ? effectiveTargetPair(postData) : null;
+      const alreadyUpdated =
+        postData !== data &&
+        (postData?.level_source === "pending" ||
+          isTerminalWriteIssue(postData?.write_status ?? null) ||
+          (postTarget?.supply === clampedSupply && postTarget?.extract === clampedExtract));
+      if (
+        ok &&
+        this._widget.isSubscribed &&
+        !alreadyUpdated &&
+        (clampedSupply !== prevTarget.supply || clampedExtract !== prevTarget.extract)
+      ) {
+        this._holdCommittedTarget(clampedSupply, clampedExtract);
+      }
       this._previewSupply = null;
       this._previewExtract = null;
     }
@@ -860,7 +917,7 @@ export class MeltemRoomCard extends LitElement {
                         ? headline.balanceDelta
                         : balanceFullLabel,
                   compact: true,
-                  extraClass: "mv-balance-chip",
+                  extraClass: isPreviewing ? "mv-balance-chip is-dragging" : "mv-balance-chip",
                   entityId: balanceEntity,
                   ariaLabel: balanceEntity ? balanceFullLabel : undefined,
                 })
@@ -1648,9 +1705,17 @@ export class MeltemRoomCard extends LitElement {
     const isTile = layout === "tile";
     const compact = layout === "compact";
     const splitMode = isTile ? false : resolveSplitMode(data, this._splitOverride);
-    const target = effectiveTargetPair(data);
+    const effectiveData =
+      this._committedTarget !== null
+        ? {
+            ...data,
+            supply_level: this._committedTarget.supply,
+            extract_level: this._committedTarget.extract,
+          }
+        : data;
+    const target = effectiveTargetPair(effectiveData);
     const headline = computeAirflowHeadline(
-      data,
+      effectiveData,
       { supply: this._previewSupply, extract: this._previewExtract },
       splitMode,
       common,
