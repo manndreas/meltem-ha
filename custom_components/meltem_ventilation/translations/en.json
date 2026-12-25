@@ -957,6 +957,7 @@
         "cannot_connect": "Failed to connect to the Meltem gateway.",
         "no_new_units": "The gateway reports no unconfigured units. Add the unit in the Meltem app first.",
         "already_configured": "This unit is already configured.",
+        "unknown_unit": "This unit is no longer configured.",
         "reconfigure_successful": "The unit profile was updated."
       }
     }

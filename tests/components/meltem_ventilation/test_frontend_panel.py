@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, cast
@@ -43,10 +44,19 @@ class TestI18n:
     def test_locale_loading_and_normalization(self) -> None:
         assert i18n.available_locales() == ("en", "de")
         assert i18n.normalize_language(None) == "en"
+        assert i18n.normalize_language("") == "en"
+        assert i18n.normalize_language("   ") == "en"
+        assert i18n.normalize_language("en") == "en"
+        assert i18n.normalize_language("de") == "de"
+        assert i18n.normalize_language("DE") == "de"
+        assert i18n.normalize_language(" de_CH ") == "de"
         assert i18n.normalize_language("de-AT") == "de"
+        assert i18n.normalize_language("de-Latn-DE") == "de"
+        assert i18n.normalize_language("en-US") == "en"
         assert i18n.normalize_language("fr-FR") == "en"
         assert i18n.t("de", "dashboard.view_overview") == "Übersicht"
         assert i18n.t("en", "alerts.unit_error_title", unit="Living") == "Living: Device error"
+        assert i18n.t("en", "alerts.unit_error_title", unit="{braces}") == "{braces}: Device error"
         assert i18n.t("de", "house_card.title") == "Gesamtlüftung"
         assert i18n.t("en", "common_ui.mode_manual") == "Manual"
         assert i18n.format_percent("en", 60) == "60%"
@@ -58,15 +68,71 @@ class TestI18n:
         assert isinstance(i18n._CATALOGS, MappingProxyType)
         assert isinstance(i18n._CATALOGS["en"], MappingProxyType)
         assert isinstance(i18n._CATALOGS["en"]["dashboard"], MappingProxyType)
+        with pytest.raises(TypeError):
+            cast(dict[str, Any], i18n._CATALOGS)["fr"] = {}
+        with pytest.raises(TypeError):
+            cast(dict[str, Any], i18n._CATALOGS["en"]["dashboard"])["title"] = "Mutated"
+
+        raw_en = json.loads((i18n._LOCALE_DIR / "en.json").read_text(encoding="utf-8"))
+        assert i18n._JS_ONLY_CARD_SECTIONS <= set(raw_en)
         for js_section in i18n._JS_ONLY_CARD_SECTIONS:
             assert js_section not in i18n._CATALOGS["en"]
             assert js_section not in i18n._CATALOGS["de"]
         assert i18n._freeze_value(["a", {"b": 1}]) == ("a", MappingProxyType({"b": 1}))
 
+        for missing_key in (
+            "",
+            "does.not.exist",
+            "dashboard",
+            "dashboard.title.extra",
+            "room_card.power_off",
+        ):
+            with pytest.raises(KeyError):
+                i18n.t("en", missing_key)
         with pytest.raises(KeyError):
-            i18n.t("en", "does.not.exist")
+            i18n.t("de", "does.not.exist")
+
+    def test_catalog_loading_bcp47_subtags_and_default_fallback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "en.json").write_text(
+            json.dumps(
+                {
+                    "dashboard": {"title": "English", "only_en": "Fallback"},
+                    "room_card": {"power_off": "Filtered out"},
+                    "items": ["a", {"k": "v"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / "de.json").write_text(
+            json.dumps(
+                {
+                    "dashboard": {"title": "Deutsch", "only_en": None},
+                }
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / "zh_Hans.json").write_text(
+            json.dumps({"dashboard": {"title": "简体中文"}}),
+            encoding="utf-8",
+        )
+        (tmp_path / "invalid.json").write_text(json.dumps(["not", "a", "dict"]), encoding="utf-8")
+
+        loaded = i18n._load_catalogs(tmp_path)
+        assert set(loaded) == {"en", "de", "zh-hans"}
+        assert "room_card" not in loaded["en"]
+        assert loaded["en"]["items"] == ("a", MappingProxyType({"k": "v"}))
+
+        monkeypatch.setattr(i18n, "_CATALOGS", loaded)
+        assert i18n.normalize_language("zh-Hans-CN") == "zh-hans"
+        assert i18n.normalize_language("zh_Hans") == "zh-hans"
+        assert i18n.t("zh-Hans-CN", "dashboard.title") == "简体中文"
+        # Missing key or non-string leaf in non-default locale falls back to DEFAULT_LOCALE.
+        assert i18n.t("zh-Hans", "dashboard.only_en") == "Fallback"
+        assert i18n.t("de", "dashboard.only_en") == "Fallback"
         with pytest.raises(KeyError):
-            i18n.t("en", "room_card.mode")
+            i18n.t("de", "dashboard.missing_everywhere")
 
 
 class TestFrontendPanelAndStaticAssets:

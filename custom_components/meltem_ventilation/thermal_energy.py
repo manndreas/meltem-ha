@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Final
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -18,14 +20,16 @@ from homeassistant.core import callback
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from .coercion import coerce_non_negative_float, is_finite_number
-from .const import TEMPERATURE_REFRESH_SECONDS
+from .const import GATEWAY_REQUIRED_ROOM_ENTITY, TEMPERATURE_REFRESH_SECONDS
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, MeltemGatewayEntity, room_has_entity
 from .environment import room_heat_loss_power, room_heat_recovery_power
 from .models import RoomConfig, RoomState
 
-# Skip integrating energy across outages or large clock jumps.
-HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS = TEMPERATURE_REFRESH_SECONDS * 3
+# Skip integrating energy across outages or long pauses.
+HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS: Final = TEMPERATURE_REFRESH_SECONDS * 3
+_WATT_SECONDS_PER_KWH: Final = 3_600_000.0
+_ENERGY_PRECISION_DIGITS: Final = 4
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -54,30 +58,30 @@ def _thermal_energy_description(
     )
 
 
-HEAT_RECOVERY_ENERGY_DESCRIPTION = _thermal_energy_description(
+HEAT_RECOVERY_ENERGY_DESCRIPTION: Final = _thermal_energy_description(
     "heat_recovery_energy",
     power_fn=room_heat_recovery_power,
 )
-HEAT_LOSS_ENERGY_DESCRIPTION = _thermal_energy_description(
+HEAT_LOSS_ENERGY_DESCRIPTION: Final = _thermal_energy_description(
     "heat_loss_energy",
     power_fn=room_heat_loss_power,
 )
-THERMAL_ENERGY_DESCRIPTIONS: tuple[MeltemThermalEnergySensorDescription, ...] = (
+THERMAL_ENERGY_DESCRIPTIONS: Final[tuple[MeltemThermalEnergySensorDescription, ...]] = (
     HEAT_RECOVERY_ENERGY_DESCRIPTION,
     HEAT_LOSS_ENERGY_DESCRIPTION,
 )
 
-GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION = _thermal_energy_description(
+GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION: Final = _thermal_energy_description(
     "gateway_heat_recovery_energy",
     power_fn=room_heat_recovery_power,
-    room_entity_key="heat_recovery_power",
+    room_entity_key=GATEWAY_REQUIRED_ROOM_ENTITY["gateway_heat_recovery_energy"],
 )
-GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION = _thermal_energy_description(
+GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION: Final = _thermal_energy_description(
     "gateway_heat_loss_energy",
     power_fn=room_heat_loss_power,
-    room_entity_key="heat_loss_power",
+    room_entity_key=GATEWAY_REQUIRED_ROOM_ENTITY["gateway_heat_loss_energy"],
 )
-GATEWAY_THERMAL_ENERGY_DESCRIPTIONS: tuple[MeltemThermalEnergySensorDescription, ...] = (
+GATEWAY_THERMAL_ENERGY_DESCRIPTIONS: Final[tuple[MeltemThermalEnergySensorDescription, ...]] = (
     GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION,
     GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION,
 )
@@ -104,8 +108,15 @@ def _restored_energy_kwh(restored: SensorExtraStoredData | None) -> float:
     return 0.0
 
 
+def _accumulate_energy(total_kwh: float, delta_kwh: float) -> float:
+    """Add ``delta_kwh`` to ``total_kwh`` while keeping the total finite."""
+
+    updated = total_kwh + delta_kwh
+    return updated if math.isfinite(updated) else total_kwh
+
+
 class _HeatRecoveryEnergyIntegrator:
-    """Trapezoidal kWh integrator for one unit's sensible heat recovery power."""
+    """Trapezoidal kWh integrator for one unit's sensible thermal power."""
 
     __slots__ = ("_last_power_w", "_last_sample_at")
 
@@ -120,16 +131,18 @@ class _HeatRecoveryEnergyIntegrator:
     def sample(self, power_w: float | None, now: float) -> float:
         """Record one fresh power reading and return incremental kWh."""
 
-        if not is_finite_number(power_w) or power_w < 0.0:
+        if not is_finite_number(power_w) or power_w < 0.0 or not is_finite_number(now):
             self.reset()
             return 0.0
+        power = float(power_w) + 0.0
         delta_kwh = 0.0
         if self._last_power_w is not None and self._last_sample_at is not None:
             elapsed = now - self._last_sample_at
             if 0.0 < elapsed <= HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS:
-                delta_kwh = ((self._last_power_w + power_w) / 2.0) * elapsed / 3_600_000.0
-        self._last_power_w = power_w
-        self._last_sample_at = now
+                half_kwh_per_w = elapsed / (2.0 * _WATT_SECONDS_PER_KWH)
+                delta_kwh = self._last_power_w * half_kwh_per_w + power * half_kwh_per_w
+        self._last_power_w = power
+        self._last_sample_at = float(now)
         return delta_kwh
 
 
@@ -178,15 +191,18 @@ class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
 
     @property
     def native_value(self) -> float:
-        return round(self._energy_kwh, 4)
+        return round(self._energy_kwh, _ENERGY_PRECISION_DIGITS)
 
     def _sample_power(self) -> None:
-        self._energy_kwh += _sample_room_power(
-            self.coordinator,
-            self.room.key,
-            self._integrator,
-            self.entity_description.power_fn,
-            time.monotonic(),
+        self._energy_kwh = _accumulate_energy(
+            self._energy_kwh,
+            _sample_room_power(
+                self.coordinator,
+                self.room.key,
+                self._integrator,
+                self.entity_description.power_fn,
+                time.monotonic(),
+            ),
         )
 
     @callback
@@ -216,7 +232,9 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
         self._integrators: dict[str, _HeatRecoveryEnergyIntegrator] = {}
 
     def _capable_rooms(self) -> list[RoomConfig]:
-        room_key = self.entity_description.room_entity_key or self.entity_description.key
+        room_key = self.entity_description.room_entity_key or GATEWAY_REQUIRED_ROOM_ENTITY.get(
+            self.entity_description.key, self.entity_description.key
+        )
         return [room for room in self.coordinator.rooms if room_has_entity(room, room_key)]
 
     async def async_added_to_hass(self) -> None:
@@ -237,7 +255,7 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
 
     @property
     def native_value(self) -> float:
-        return round(self._energy_kwh, 4)
+        return round(self._energy_kwh, _ENERGY_PRECISION_DIGITS)
 
     def _sample_rooms(self, *, only_updated: bool) -> bool:
         if not self.coordinator.last_update_success:
@@ -252,8 +270,9 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
                 continue
             updated_any = True
             integrator = self._integrators.setdefault(room.key, _HeatRecoveryEnergyIntegrator())
-            self._energy_kwh += _sample_room_power(
-                self.coordinator, room.key, integrator, power_fn, now
+            self._energy_kwh = _accumulate_energy(
+                self._energy_kwh,
+                _sample_room_power(self.coordinator, room.key, integrator, power_fn, now),
             )
         return updated_any
 

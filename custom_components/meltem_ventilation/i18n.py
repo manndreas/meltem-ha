@@ -17,7 +17,6 @@ from typing import Any, Final
 
 DEFAULT_LOCALE: Final = "en"
 _LOCALE_DIR: Final = Path(__file__).resolve().parent / "locale"
-_MISSING: Final = object()
 # Frontend-only card i18n sections compiled to TS modules by tools/sync_translations.py
 # and never read at Python runtime (house_card & common_ui stay loaded for backend widgets).
 _JS_ONLY_CARD_SECTIONS: Final[frozenset[str]] = frozenset(
@@ -44,13 +43,14 @@ def _freeze_value(value: Any) -> Any:
     return value
 
 
-def _load_catalogs() -> Mapping[str, Mapping[str, Any]]:
+def _load_catalogs(locale_dir: Path = _LOCALE_DIR) -> Mapping[str, Mapping[str, Any]]:
     catalogs: dict[str, Mapping[str, Any]] = {}
-    for path in sorted(_LOCALE_DIR.glob("*.json")):
+    for path in sorted(locale_dir.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            filtered = {k: v for k, v in data.items() if k not in _JS_ONLY_CARD_SECTIONS}
-            catalogs[path.stem.lower()] = _freeze_value(filtered)
+            catalogs[path.stem.lower().replace("_", "-")] = MappingProxyType(
+                {k: _freeze_value(v) for k, v in data.items() if k not in _JS_ONLY_CARD_SECTIONS}
+            )
     return MappingProxyType(catalogs)
 
 
@@ -71,36 +71,35 @@ def available_locales() -> tuple[str, ...]:
 def normalize_language(language: str | None) -> str:
     """Normalize a Home Assistant language tag (e.g. ``de-AT``) to a loaded locale code."""
 
-    if not language:
+    if not isinstance(language, str):
         return DEFAULT_LOCALE
-    base = str(language).strip().lower().replace("_", "-").split("-", maxsplit=1)[0]
-    return base if base in _CATALOGS else DEFAULT_LOCALE
+    if language in _CATALOGS:
+        return language
+    tag = language.strip().lower().replace("_", "-")
+    while tag:
+        if tag in _CATALOGS:
+            return tag
+        tag = tag.rpartition("-")[0]
+    return DEFAULT_LOCALE
 
 
-def _resolve_in_locale(code: str, key: str) -> Any:
+def _lookup_string(code: str, key: str) -> str | None:
     node: Any = _CATALOGS.get(code)
     for part in key.split("."):
-        if not isinstance(node, Mapping) or part not in node:
-            return _MISSING
-        node = node[part]
-    return node
-
-
-def _resolve_raw(language: str | None, key: str) -> Any:
-    lang = normalize_language(language)
-    codes = (lang,) if lang == DEFAULT_LOCALE else (lang, DEFAULT_LOCALE)
-    for code in codes:
-        node = _resolve_in_locale(code, key)
-        if node is not _MISSING:
-            return node
-    return _MISSING
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(part)
+    return node if isinstance(node, str) else None
 
 
 def t(language: str | None, key: str, /, **params: Any) -> str:
     """Return localized string for dotted ``key`` with optional ``str.format`` parameters."""
 
-    value = _resolve_raw(language, key)
-    if not isinstance(value, str):
+    lang = normalize_language(language)
+    value = _lookup_string(lang, key)
+    if value is None and lang != DEFAULT_LOCALE:
+        value = _lookup_string(DEFAULT_LOCALE, key)
+    if value is None:
         raise KeyError(f"Missing i18n string key: {key}")
     return value.format(**params) if params else value
 

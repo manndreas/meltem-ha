@@ -1,10 +1,20 @@
 """Purpose-specific automation conditions for Meltem units."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final, override
+
 from homeassistant.const import STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.condition import Condition, EntityStateConditionBase
 
-from .automation import FILTER_CHANGE_DUE_DOMAIN_SPECS, filter_change_due_entities
+from .automation import (
+    FILTER_CHANGE_DUE_DOMAIN_SPECS,
+    FILTER_CHANGE_DUE_ENTITY_KEY,
+    filter_change_due_entities,
+)
 
 
 class FilterChangeDueCondition(EntityStateConditionBase):
@@ -14,18 +24,22 @@ class FilterChangeDueCondition(EntityStateConditionBase):
     _states = {STATE_ON}
     _primary_entities_only = False
 
+    @override
+    @callback
     def entity_filter(self, entities: set[str]) -> set[str]:
         """Restrict targets to the Meltem filter status entity."""
 
         return filter_change_due_entities(self._hass, super().entity_filter(entities))
 
 
-CONDITIONS: dict[str, type[Condition]] = {
-    "filter_change_due": FilterChangeDueCondition,
-}
+CONDITIONS: Final[Mapping[str, type[Condition]]] = MappingProxyType(
+    {
+        FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueCondition,
+    }
+)
 
 
 async def async_get_conditions(hass: HomeAssistant) -> dict[str, type[Condition]]:
     """Return the conditions provided by the Meltem integration."""
 
-    return CONDITIONS
+    return dict(CONDITIONS)

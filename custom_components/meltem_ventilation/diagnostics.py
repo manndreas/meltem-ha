@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import Any, cast
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Final, overload
 
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
 
 from . import read_health
-from .coercion import opt_str
+from .coercion import opt_finite_round, opt_str
 from .const import CONF_CONNECTION_TYPE, CONF_HOST, CONF_PORT, CONNECTION_SERIAL
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .gateway_connection import SerialGatewayConnection, gateway_connection_from_data
@@ -25,30 +27,41 @@ from .models import (
 from .units import unit_subentries
 from .write_confirmation import WriteConfirmations
 
-TO_REDACT: set[str] = {CONF_PORT, CONF_HOST}
+if TYPE_CHECKING:
+    from .coordinator import MeltemDataUpdateCoordinator
+
+TO_REDACT: Final[frozenset[str]] = frozenset({CONF_PORT, CONF_HOST})
 DIAGNOSTICS_PROBE_TIMEOUT_SECONDS = 10.0
 # Codes are formatted as R plus six uppercase hex digits, so that form is redacted
 # even inside other text; any other casing only as a separate word, which keeps
 # ordinary words such as "ReadBack" intact.
-_SETUP_CODE = re.compile(r"R[0-9A-F]{6}|(?<![A-Za-z0-9])[Rr][0-9A-Fa-f]{6}(?![A-Za-z0-9])")
+_SETUP_CODE: Final = re.compile(r"R[0-9A-F]{6}|(?<![A-Za-z0-9])[Rr][0-9A-Fa-f]{6}(?![A-Za-z0-9])")
 
 
-def _redact_setup_codes(value: Any) -> Any:
+def _sanitize_mapping(mapping: Mapping[Any, Any]) -> dict[str, Any]:
+    return {
+        _sanitize_value(key): (
+            REDACTED if key == "app_setup_code" and item is not None else _sanitize_value(item)
+        )
+        for key, item in mapping.items()
+    }
+
+
+def _sanitize_value(value: Any) -> Any:
+    """Redact app setup codes and normalize containers and non-finite floats for JSON."""
+
     if isinstance(value, str):
         return _SETUP_CODE.sub(REDACTED, value)
-    if isinstance(value, dict):
-        return {
-            _redact_setup_codes(key): (
-                REDACTED
-                if key == "app_setup_code" and item is not None
-                else _redact_setup_codes(item)
-            )
-            for key, item in value.items()
-        }
+    if isinstance(value, float):
+        return value + 0.0 if math.isfinite(value) else None
+    if isinstance(value, Mapping):
+        return _sanitize_mapping(value)
     if isinstance(value, list):
-        return [_redact_setup_codes(item) for item in value]
+        return [_sanitize_value(item) for item in value]
     if isinstance(value, tuple):
-        return tuple(_redact_setup_codes(item) for item in value)
+        return tuple(_sanitize_value(item) for item in value)
+    if isinstance(value, set | frozenset):
+        return [_sanitize_value(item) for item in value]
     return value
 
 
@@ -66,16 +79,15 @@ def connection_secret(data: Mapping[str, Any]) -> str:
         )
         for key in keys:
             if (secret := opt_str(data.get(key))) is not None:
+                if key == CONF_HOST and secret.startswith("[") and secret.endswith("]"):
+                    return secret[1:-1].strip() or secret
                 return secret
         return ""
     return connection.port if isinstance(connection, SerialGatewayConnection) else connection.host
 
 
-def redact_port(message: str | None, port: str) -> str | None:
-    """Replace the serial port path or network host in an error message."""
-
-    if not message or not port:
-        return message
+@lru_cache(maxsize=32)
+def _port_pattern(port: str) -> re.Pattern[str]:
     trailing_dot = (
         not port.startswith(("/", "\\")) and port.endswith(".") and bool(port.rstrip("."))
     )
@@ -83,7 +95,39 @@ def redact_port(message: str | None, port: str) -> str | None:
     prefix = r"(?<![A-Za-z0-9])" if target[0].isalnum() else ""
     suffix = r"(?![A-Za-z0-9])" if target[-1].isalnum() else ""
     escaped = f"{re.escape(target)}\\.?" if trailing_dot else re.escape(target)
-    return re.sub(f"{prefix}{escaped}{suffix}", REDACTED, message, flags=re.IGNORECASE)
+    return re.compile(f"{prefix}{escaped}{suffix}", flags=re.IGNORECASE)
+
+
+@overload
+def redact_port(message: None, port: str) -> None: ...
+
+
+@overload
+def redact_port(message: str, port: str) -> str: ...
+
+
+@overload
+def redact_port(message: str | None, port: str) -> str | None: ...
+
+
+def redact_port(message: str | None, port: str) -> str | None:
+    """Replace the serial port path or network host in an error message."""
+
+    if not message or not (cleaned := port.strip()):
+        return message
+    return _port_pattern(cleaned).sub(REDACTED, message)
+
+
+@overload
+def redact_error(message: None, port: str) -> None: ...
+
+
+@overload
+def redact_error(message: str, port: str) -> str: ...
+
+
+@overload
+def redact_error(message: str | None, port: str) -> str | None: ...
 
 
 def redact_error(message: str | None, port: str) -> str | None:
@@ -143,24 +187,11 @@ def _serialize_room_state(state: RoomState, port: str) -> dict[str, Any]:
     return data
 
 
-async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant,
-    entry: MeltemIntegrationConfigEntry,
-) -> dict[str, Any]:
-    """Return diagnostics for a config entry."""
+def _snapshot_coordinator(coordinator: MeltemDataUpdateCoordinator, port: str) -> dict[str, Any]:
+    """Capture coordinator state before any live diagnostics probe runs."""
 
-    port = connection_secret(entry.data)
-    serialized_entry = _serialize_entry(entry, port)
-    runtime_data: MeltemRuntimeData | None = getattr(entry, "runtime_data", None)
-    if runtime_data is None:
-        return cast(
-            dict[str, Any],
-            _redact_setup_codes({"entry": serialized_entry, "coordinator": None}),
-        )
-
-    coordinator = runtime_data.coordinator
     rooms = list(coordinator.rooms)
-    transport = coordinator.client.transport_diagnostics()
+    transport = dict(coordinator.client.transport_diagnostics())
     cumulative = getattr(coordinator, "cumulative_diagnostics", None)
     cumulative_snapshot = (
         cumulative.diagnostics() if isinstance(cumulative, CumulativeDiagnostics) else None
@@ -178,9 +209,9 @@ async def async_get_config_entry_diagnostics(
         else None
     )
     last_job_error = coordinator.last_job_error
-    coordinator_snapshot: dict[str, Any] = {
+    return {
         "last_update_success": coordinator.last_update_success,
-        "next_poll_delay_seconds": round(coordinator.next_poll_delay, 3),
+        "next_poll_delay_seconds": opt_finite_round(coordinator.next_poll_delay, 3),
         "poll_scheduled": coordinator.poll_scheduled,
         "configured_room_count": len(rooms),
         "state_room_count": coordinator.state_room_count,
@@ -209,6 +240,22 @@ async def async_get_config_entry_diagnostics(
         },
     }
 
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant,
+    entry: MeltemIntegrationConfigEntry,
+) -> dict[str, Any]:
+    """Return diagnostics for a config entry."""
+
+    port = connection_secret(entry.data)
+    serialized_entry = _serialize_entry(entry, port)
+    runtime_data: MeltemRuntimeData | None = getattr(entry, "runtime_data", None)
+    if runtime_data is None:
+        return _sanitize_mapping({"entry": serialized_entry, "coordinator": None})
+
+    coordinator = runtime_data.coordinator
+    coordinator_snapshot = _snapshot_coordinator(coordinator, port)
+
     try:
         async with asyncio.timeout(DIAGNOSTICS_PROBE_TIMEOUT_SECONDS):
             coordinator_snapshot["gateway_units"] = await coordinator.async_discover_gateway_units()
@@ -218,12 +265,9 @@ async def async_get_config_entry_diagnostics(
         error_message = f"{type(err).__name__}: {detail}" if detail else type(err).__name__
         coordinator_snapshot["gateway_probe_error"] = redact_port(error_message, port)
 
-    return cast(
-        dict[str, Any],
-        _redact_setup_codes(
-            {
-                "entry": serialized_entry,
-                "coordinator": coordinator_snapshot,
-            }
-        ),
+    return _sanitize_mapping(
+        {
+            "entry": serialized_entry,
+            "coordinator": coordinator_snapshot,
+        }
     )

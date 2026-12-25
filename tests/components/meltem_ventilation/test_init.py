@@ -48,6 +48,7 @@ from custom_components.meltem_ventilation.const import (
     CONF_ROOMS,
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
+    DEFAULT_MAX_REQUESTS_PER_SECOND,
     DOMAIN,
     FIXED_TIMEOUT,
     MODE_MANUAL,
@@ -82,7 +83,7 @@ from custom_components.meltem_ventilation.models import (
     RoomConfig,
 )
 from custom_components.meltem_ventilation.platforms import PLATFORMS
-from custom_components.meltem_ventilation.units import unit_subentry_data
+from custom_components.meltem_ventilation.units import unit_subentry, unit_subentry_data
 
 from .common import allow_next_read, skip_startup
 from .common import unit_subentries as _units
@@ -427,6 +428,85 @@ class TestAsyncSetupEntry:
         flush.assert_awaited_once()
         assert not hasattr(entry, "runtime_data")
 
+    async def test_client_construction_error_cleans_up_diagnostics(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+    ) -> None:
+        setup_mocks.client_cls.side_effect = RuntimeError("client init failed")
+        entry = _entry(hass)
+
+        with (
+            patch.object(CumulativeDiagnostics, "async_flush", new=AsyncMock()) as flush,
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", new=AsyncMock()) as sync_sidebar,
+            pytest.raises(RuntimeError, match="client init failed"),
+        ):
+            await async_setup_entry(hass, entry)
+
+        flush.assert_awaited_once()
+        sync_sidebar.assert_awaited_once_with(hass)
+        assert not hasattr(entry, "runtime_data")
+
+    @pytest.mark.parametrize("error", [RuntimeError("sidebar failed"), asyncio.CancelledError()])
+    async def test_post_forward_sidebar_sync_failure_rolls_back_setup(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+        error: BaseException,
+    ) -> None:
+        entry = _entry(hass)
+
+        with (
+            patch.object(
+                hass.config_entries, "async_unload_platforms", new=AsyncMock(return_value=True)
+            ) as unload_platforms,
+            patch(
+                f"{_INIT}.async_sync_sidebar_dashboard", new=AsyncMock(side_effect=error)
+            ) as sync_sidebar,
+            patch(f"{_INIT}.async_notify_frontend_update") as notify_frontend,
+            pytest.raises(type(error)) as raised,
+        ):
+            await async_setup_entry(hass, entry)
+
+        assert raised.value is error
+        unload_platforms.assert_awaited_once_with(entry, PLATFORMS)
+        setup_mocks.coordinator_cls.return_value.async_shutdown.assert_awaited_once()
+        setup_mocks.client_cls.return_value.shutdown.assert_called_once()
+        assert not hasattr(entry, "runtime_data")
+        assert not entry.update_listeners
+        sync_sidebar.assert_awaited_once_with(hass)
+        notify_frontend.assert_not_called()
+
+    async def test_post_forward_background_task_failure_rolls_back_platforms_and_sidebar(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+    ) -> None:
+        entry = _entry(hass)
+
+        with (
+            patch.object(
+                hass.config_entries, "async_unload_platforms", new=AsyncMock(return_value=True)
+            ) as unload_platforms,
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", new=AsyncMock()) as sync_sidebar,
+            patch(f"{_INIT}.async_notify_frontend_update") as notify_frontend,
+            patch.object(
+                entry,
+                "async_create_background_task",
+                side_effect=RuntimeError("task scheduling failed"),
+            ),
+            pytest.raises(RuntimeError, match="task scheduling failed"),
+        ):
+            await async_setup_entry(hass, entry)
+
+        unload_platforms.assert_awaited_once_with(entry, PLATFORMS)
+        setup_mocks.coordinator_cls.return_value.async_shutdown.assert_awaited_once()
+        setup_mocks.client_cls.return_value.shutdown.assert_called_once()
+        assert not hasattr(entry, "runtime_data")
+        assert not entry.update_listeners
+        assert sync_sidebar.await_count == 2
+        notify_frontend.assert_not_called()
+
     @pytest.mark.parametrize(
         "data",
         [
@@ -523,6 +603,30 @@ class TestAsyncSetupEntry:
         await hass.async_block_till_done(wait_background_tasks=True)
 
         setup_mocks.coordinator_cls.return_value.async_read_gateway_mac.assert_not_awaited()
+        gateway = dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, entry.entry_id), entry.entry_id
+        )
+        assert gateway is not None
+        assert not gateway.connections
+
+    async def test_initial_refresh_skips_gateway_mac_registration_if_stopped_mid_read(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+    ) -> None:
+        coordinator = setup_mocks.coordinator_cls.return_value
+
+        async def _stop_while_reading_mac() -> str:
+            coordinator.polling_stopped = True
+            return _TEST_GATEWAY_MAC
+
+        coordinator.async_read_gateway_mac.side_effect = _stop_while_reading_mac
+        entry = _entry(hass)
+
+        assert await async_setup_entry(hass, entry) is True
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        coordinator.async_read_gateway_mac.assert_awaited_once()
         gateway = dr.async_get(hass).async_get_device_by_identifier(
             (DOMAIN, entry.entry_id), entry.entry_id
         )
@@ -665,6 +769,31 @@ class TestAsyncSetupEntry:
         assert setup_mocks.coordinator_cls.call_args.kwargs["max_requests_per_second"] == 5.0
         assert setup_mocks.client_cls.call_args.kwargs["max_requests_per_second"] == 5.0
 
+    @pytest.mark.parametrize(
+        "invalid_rate",
+        [None, False, True, 0, -2.5, "not-a-number", "1e400", float("nan"), float("inf")],
+    )
+    async def test_setup_falls_back_to_default_rate_when_option_is_invalid(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+        caplog: pytest.LogCaptureFixture,
+        invalid_rate: Any,
+    ) -> None:
+        entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: invalid_rate})
+
+        await async_setup_entry(hass, entry)
+
+        assert (
+            setup_mocks.coordinator_cls.call_args.kwargs["max_requests_per_second"]
+            == DEFAULT_MAX_REQUESTS_PER_SECOND
+        )
+        assert (
+            setup_mocks.client_cls.call_args.kwargs["max_requests_per_second"]
+            == DEFAULT_MAX_REQUESTS_PER_SECOND
+        )
+        assert "Invalid Meltem max request rate" in caplog.text
+
 
 # ---------------------------------------------------------------------------
 #  async_unload_entry
@@ -723,6 +852,26 @@ class TestAsyncRemoveEntry:
 
         restored = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
         assert restored.request_attempts == 0
+
+    async def test_syncs_sidebar_and_notifies_even_if_diagnostics_remove_fails(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(hass)
+
+        with (
+            patch.object(
+                CumulativeDiagnostics,
+                "async_remove",
+                new=AsyncMock(side_effect=OSError("storage unavailable")),
+            ),
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", new=AsyncMock()) as sync_sidebar,
+            patch(f"{_INIT}.async_notify_frontend_update") as notify_frontend,
+            pytest.raises(OSError, match="storage unavailable"),
+        ):
+            await async_remove_entry(hass, entry)
+
+        sync_sidebar.assert_awaited_once_with(hass, removing_entry_id=entry.entry_id)
+        notify_frontend.assert_called_once_with(hass, topic="config")
 
 
 # ---------------------------------------------------------------------------
@@ -809,6 +958,19 @@ class TestAsyncMigrateEntry:
                 {"preview": "R-Code R000001 | ID 116852", "product_id": 1, "app_setup_code": "R0"},
                 id="stored-values-win",
             ),
+            pytest.param(
+                {
+                    "preview": "R-Code R000001 | ID 116852",
+                    "product_id": None,
+                    "app_setup_code": None,
+                },
+                {
+                    "preview": "R-Code R000001 | ID 116852",
+                    "product_id": 116852,
+                    "app_setup_code": "R000001",
+                },
+                id="none-values-filled-from-preview",
+            ),
         ],
     )
     def test_identity_migration_keeps_what_it_cannot_parse(
@@ -816,14 +978,17 @@ class TestAsyncMigrateEntry:
     ) -> None:
         assert _migrate_room_identity_fields(room) == expected
 
-    async def test_migration_of_a_current_entry_changes_nothing(self, hass: HomeAssistant) -> None:
-        entry = _entry(hass)
+    @pytest.mark.parametrize("minor_version", [2, 3], ids=("current", "newer-minor"))
+    async def test_migration_of_current_or_newer_minor_version_changes_nothing(
+        self, hass: HomeAssistant, minor_version: int
+    ) -> None:
+        entry = _entry(hass, minor_version=minor_version)
         before = (dict(entry.data), dict(entry.options), set(entry.subentries))
 
         assert await async_migrate_entry(hass, entry) is True
 
         assert (dict(entry.data), dict(entry.options), set(entry.subentries)) == before
-        assert (entry.version, entry.minor_version) == (2, 2)
+        assert (entry.version, entry.minor_version) == (2, minor_version)
 
     async def test_migration_renames_the_device_fault_entity(self, hass: HomeAssistant) -> None:
         entry = _entry(hass, minor_version=1)
@@ -870,6 +1035,30 @@ class TestAsyncMigrateEntry:
         assert migrated is not None
         assert migrated.unique_id == room_entity_unique_id(entry.entry_id, "unit_1", "device_fault")
         assert migrated.config_subentry_id == _units(entry)[0].subentry_id
+        assert (entry.version, entry.minor_version) == (2, 2)
+
+    async def test_legacy_migration_leaves_skipped_legacy_renamed_entity_untouched(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _legacy_entry(hass)
+        registry = er.async_get(hass)
+        legacy = _register_legacy_entity(hass, entry, "binary_sensor", "rf_fault_status")
+        scoped = registry.async_get_or_create(
+            "binary_sensor",
+            DOMAIN,
+            room_entity_unique_id(entry.entry_id, "unit_1", "rf_fault_status"),
+            config_entry=entry,
+        )
+
+        assert await async_migrate_entry(hass, entry) is True
+
+        kept_legacy = registry.async_get(legacy.entity_id)
+        migrated_scoped = registry.async_get(scoped.entity_id)
+        assert kept_legacy is not None and kept_legacy.unique_id == legacy.unique_id
+        assert migrated_scoped is not None
+        assert migrated_scoped.unique_id == room_entity_unique_id(
+            entry.entry_id, "unit_1", "device_fault"
+        )
         assert (entry.version, entry.minor_version) == (2, 2)
 
     async def test_migration_moves_units_with_their_devices_and_entities_to_subentries(
@@ -943,6 +1132,56 @@ class TestAsyncMigrateEntry:
 
         units = sorted(entry.subentries.values(), key=lambda unit: unit.data["key"])
         assert [unit.unique_id for unit in units] == ["2", None]
+
+    async def test_migration_resumes_after_partial_subentry_migration(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Retrying a partially migrated v1 entry reuses existing subentries cleanly."""
+        rooms = [
+            {**_ROOM, "key": "unit_1", "name": "Unit 1", "slave": 2},
+            {**_ROOM, "key": "unit_2", "name": "Unit 2", "slave": 2},
+            {**_ROOM, "key": "unit_3", "name": "Unit 3", "slave": 3},
+            {**_ROOM, "key": "unit_4", "name": "Unit 4", "slave": 2},
+        ]
+        entry = _legacy_entry(hass, rooms=rooms)
+        existing_1 = unit_subentry(rooms[0])
+        existing_2 = unit_subentry(rooms[1], clear_unique_id=True)
+        hass.config_entries.async_add_subentry(entry, existing_1)
+        hass.config_entries.async_add_subentry(entry, existing_2)
+
+        devices = dr.async_get(hass)
+        entities = er.async_get(hass)
+        device_1 = devices.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, "unit_1")}, name="Unit 1"
+        )
+        already_migrated = entities.async_get_or_create(
+            "fan",
+            DOMAIN,
+            room_entity_unique_id(entry.entry_id, "unit_1", "supply_level"),
+            config_entry=entry,
+            config_subentry_id=existing_1.subentry_id,
+        )
+        still_legacy = _register_legacy_entity(hass, entry, "fan", "extract_level")
+
+        assert await async_migrate_entry(hass, entry) is True
+
+        assert CONF_ROOMS not in entry.data
+        assert (entry.version, entry.minor_version) == (2, 2)
+        by_key = {unit.data["key"]: unit for unit in entry.subentries.values()}
+        assert len(by_key) == 4
+        assert by_key["unit_1"].subentry_id == existing_1.subentry_id
+        assert by_key["unit_2"].subentry_id == existing_2.subentry_id
+        assert (by_key["unit_3"].unique_id, by_key["unit_4"].unique_id) == ("3", None)
+        assert entities.async_get(already_migrated.entity_id) == already_migrated
+        migrated_legacy = entities.async_get(still_legacy.entity_id)
+        assert migrated_legacy is not None
+        assert migrated_legacy.unique_id == room_entity_unique_id(
+            entry.entry_id, "unit_1", "extract_level"
+        )
+        assert migrated_legacy.config_subentry_id == existing_1.subentry_id
+        moved_device = devices.async_get(device_1.id)
+        assert moved_device is not None
+        assert moved_device.config_subentry_id == existing_1.subentry_id
 
     async def test_migration_skips_legacy_entity_when_target_unique_id_already_exists(
         self, hass: HomeAssistant

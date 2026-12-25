@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from unittest.mock import MagicMock, patch
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.helpers.restore_state import RestoredExtraData
 
 from custom_components.meltem_ventilation.const import (
     DIRECTION_EXTRACT,
@@ -46,6 +48,21 @@ def _assert_written(coordinator: MagicMock, direction: Direction, level: int) ->
     coordinator.async_set_direction_level.assert_awaited_once_with("unit_1", direction, level)
 
 
+async def _add_to_hass(
+    fan: MeltemDirectionalFanEntity,
+    extra_data: RestoredExtraData | None = None,
+    *,
+    extra_mock: AsyncMock | None = None,
+) -> AsyncMock:
+    mock = extra_mock if extra_mock is not None else AsyncMock(return_value=extra_data)
+    with (
+        patch("homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"),
+        patch.object(fan, "async_get_last_extra_data", new=mock),
+    ):
+        await fan.async_added_to_hass()
+    return mock
+
+
 class TestReadState:
     @pytest.mark.parametrize(
         ("room", "levels", "direction", "percentage"),
@@ -73,6 +90,13 @@ class TestReadState:
 
         assert _fan(coordinator).is_on is True
         assert _fan(coordinator, DIRECTION_EXTRACT).is_on is False
+        assert _fan(_coordinator((None, None))).is_on is None
+
+    def test_speed_count_matches_profile_max_airflow(self) -> None:
+        coordinator = _coordinator()
+
+        assert _fan(coordinator, room=_ROOM).speed_count == 100
+        assert _fan(coordinator, room=_ROOM_S).speed_count == 97
 
     def test_unique_ids_differ_per_direction(self) -> None:
         coordinator = _coordinator()
@@ -88,6 +112,17 @@ class TestReadState:
         with patch.object(fan, "async_write_ha_state"):
             fan._handle_coordinator_update()
         assert fan.available is False
+
+    def test_coordinator_update_for_another_room_is_ignored(self) -> None:
+        coordinator = _coordinator((75, 75))
+        coordinator.room_updated.return_value = False
+        fan = _fan(coordinator)
+
+        with patch.object(fan, "async_write_ha_state") as write_state:
+            fan._handle_coordinator_update()
+
+        write_state.assert_not_called()
+        assert fan.extra_restore_state_data is None
 
     def test_available_when_flow_control_is_stale(self) -> None:
         coordinator = _coordinator()
@@ -114,12 +149,13 @@ class TestWrites:
 
         _assert_written(coordinator, DIRECTION_SUPPLY, 0)
 
-    async def test_percentage_is_clamped(self) -> None:
+    @pytest.mark.parametrize(("requested", "expected"), [(-10, 0), (150, 100)])
+    async def test_percentage_is_clamped(self, requested: int, expected: int) -> None:
         coordinator = _coordinator((40, 30))
 
-        await _fan(coordinator).async_set_percentage(150)
+        await _fan(coordinator).async_set_percentage(requested)
 
-        _assert_written(coordinator, DIRECTION_SUPPLY, 100)
+        _assert_written(coordinator, DIRECTION_SUPPLY, expected)
 
     async def test_percentage_is_converted_to_airflow(self) -> None:
         coordinator = _coordinator((0, 0))
@@ -164,59 +200,58 @@ class TestTurnOn:
 
         _assert_written(coordinator, DIRECTION_SUPPLY, 80)
 
-    async def test_turn_on_with_a_zero_percentage_uses_the_default_speed(self) -> None:
+    @pytest.mark.parametrize("percentage", [0, -10])
+    async def test_turn_on_with_non_positive_percentage_uses_the_default_speed(
+        self, percentage: int
+    ) -> None:
         coordinator = _coordinator((0, 30))
 
-        await _fan(coordinator).async_turn_on(percentage=0)
+        await _fan(coordinator).async_turn_on(percentage=percentage)
 
         _assert_written(coordinator, DIRECTION_SUPPLY, 50)
 
     async def test_turn_on_restores_persisted_speed_after_restart(self) -> None:
-        from unittest.mock import AsyncMock
-
-        from homeassistant.helpers.restore_state import RestoredExtraData
-
         coordinator = _coordinator((0, 0))
         fan = _fan(coordinator)
         assert fan.extra_restore_state_data is None
-        with (
-            patch("homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"),
-            patch("homeassistant.helpers.restore_state.RestoreEntity.async_added_to_hass"),
-            patch.object(
-                fan,
-                "async_get_last_extra_data",
-                new=AsyncMock(return_value=RestoredExtraData({"last_on_percentage": 65})),
-            ),
-        ):
-            await fan.async_added_to_hass()
+        await _add_to_hass(fan, RestoredExtraData({"last_on_percentage": 65}))
 
         assert fan.extra_restore_state_data is not None
         assert fan.extra_restore_state_data.as_dict() == {"last_on_percentage": 65}
         await fan.async_turn_on()
         _assert_written(coordinator, DIRECTION_SUPPLY, 65)
 
-    async def test_live_positive_speed_wins_over_persisted_speed_on_add(self) -> None:
-        from unittest.mock import AsyncMock
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({}, id="missing-key"),
+            pytest.param({"last_on_percentage": None}, id="none"),
+            pytest.param({"last_on_percentage": True}, id="bool"),
+            pytest.param({"last_on_percentage": 0}, id="zero"),
+            pytest.param({"last_on_percentage": -5}, id="negative"),
+            pytest.param({"last_on_percentage": 101}, id="above-100"),
+            pytest.param({"last_on_percentage": "65"}, id="string"),
+        ],
+    )
+    async def test_invalid_persisted_speed_is_ignored(self, payload: dict[str, Any]) -> None:
+        coordinator = _coordinator((0, 0))
+        fan = _fan(coordinator)
+        await _add_to_hass(fan, RestoredExtraData(payload))
 
+        assert fan.extra_restore_state_data is None
+        await fan.async_turn_on()
+        _assert_written(coordinator, DIRECTION_SUPPLY, 50)
+
+    async def test_live_positive_speed_wins_over_persisted_speed_on_add(self) -> None:
         coordinator = _coordinator((80, 80))
         fan = _fan(coordinator)
-        extra_mock = AsyncMock()
-        with (
-            patch("homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"),
-            patch("homeassistant.helpers.restore_state.RestoreEntity.async_added_to_hass"),
-            patch.object(fan, "async_get_last_extra_data", new=extra_mock),
-        ):
-            await fan.async_added_to_hass()
+        extra_mock = await _add_to_hass(fan)
 
         extra_mock.assert_not_awaited()
         assert fan.extra_restore_state_data is not None
         assert fan.extra_restore_state_data.as_dict() == {"last_on_percentage": 80}
 
     async def test_reload_during_intensive_keeps_persisted_base_speed(self) -> None:
-        from unittest.mock import AsyncMock
-
-        from homeassistant.helpers.restore_state import RestoredExtraData
-
         coordinator = _coordinator((80, 80))
         coordinator.level_source.return_value = "measured"
         coordinator.safe_data = {
@@ -228,16 +263,7 @@ class TestTurnOn:
             )
         }
         fan = _fan(coordinator)
-        with (
-            patch("homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"),
-            patch("homeassistant.helpers.restore_state.RestoreEntity.async_added_to_hass"),
-            patch.object(
-                fan,
-                "async_get_last_extra_data",
-                new=AsyncMock(return_value=RestoredExtraData({"last_on_percentage": 35})),
-            ),
-        ):
-            await fan.async_added_to_hass()
+        await _add_to_hass(fan, RestoredExtraData({"last_on_percentage": 35}))
 
         with patch.object(fan, "async_write_ha_state"):
             fan._handle_coordinator_update()
@@ -247,6 +273,24 @@ class TestTurnOn:
         coordinator.effective_levels.return_value = (0, 0)
         await fan.async_turn_on()
         _assert_written(coordinator, DIRECTION_SUPPLY, 35)
+
+    async def test_pending_write_during_intensive_updates_remembered_speed(self) -> None:
+        coordinator = _coordinator((35, 35))
+        fan = _fan(coordinator)
+        with patch.object(fan, "async_write_ha_state"):
+            fan._handle_coordinator_update()
+
+        coordinator.safe_data = {"unit_1": RoomState(intensive_active=True)}
+        coordinator.level_source.return_value = "pending"
+        coordinator.effective_levels.return_value = (65, 65)
+        with patch.object(fan, "async_write_ha_state"):
+            fan._handle_coordinator_update()
+
+        coordinator.safe_data = {"unit_1": RoomState(intensive_active=False)}
+        coordinator.level_source.return_value = "target"
+        coordinator.effective_levels.return_value = (0, 0)
+        await fan.async_turn_on()
+        _assert_written(coordinator, DIRECTION_SUPPLY, 65)
 
     async def test_intensive_during_sensor_mode_keeps_pre_intensive_speed(self) -> None:
         coordinator = _coordinator((35, 35))
@@ -299,8 +343,6 @@ class TestTurnOn:
     async def test_live_update_during_restore_is_not_overwritten_by_stale_extra_data(
         self,
     ) -> None:
-        from homeassistant.helpers.restore_state import RestoredExtraData
-
         coordinator = _coordinator((0, 0))
         fan = _fan(coordinator)
 
@@ -310,12 +352,7 @@ class TestTurnOn:
                 fan._handle_coordinator_update()
             return RestoredExtraData({"last_on_percentage": 35})
 
-        with (
-            patch("homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"),
-            patch("homeassistant.helpers.restore_state.RestoreEntity.async_added_to_hass"),
-            patch.object(fan, "async_get_last_extra_data", side_effect=_restore_while_live_arrives),
-        ):
-            await fan.async_added_to_hass()
+        await _add_to_hass(fan, extra_mock=AsyncMock(side_effect=_restore_while_live_arrives))
 
         assert fan.extra_restore_state_data is not None
         assert fan.extra_restore_state_data.as_dict() == {"last_on_percentage": 80}

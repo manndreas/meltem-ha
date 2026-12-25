@@ -60,7 +60,7 @@ from ..models import (
     sensor_control_options,
 )
 from ..read_health import any_group_stale
-from ..units import gateway_aggregate, loaded_coordinator
+from ..units import GatewayAggregateKey, gateway_aggregate, loaded_coordinator
 from ..write_confirmation import confirmation_status, is_recent
 from .schemas import (
     ActiveCrossVentilationPayload,
@@ -547,7 +547,7 @@ def optional_house_thermal_power(
         return None
     if (from_state := state_float(hass, entity_id, power_unit=True)) is not None:
         return round(from_state, 1)
-    aggregate_key = "heat_loss_power" if is_loss else "heat_recovery_power"
+    aggregate_key: GatewayAggregateKey = "heat_loss_power" if is_loss else "heat_recovery_power"
     return opt_finite_round(gateway_aggregate(coordinator, aggregate_key).value)
 
 

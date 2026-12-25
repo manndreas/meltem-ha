@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import probatio as vol
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow, RepairsFlowResult
@@ -26,11 +26,12 @@ from .flow_helpers import (
 from .missing_sensors import (
     LEGACY_MISSING_SENSOR_ISSUE_PREFIX,
     MISSING_SENSORS_ISSUE_PREFIX,
+    missing_sensors_issue_id,
 )
 from .modbus_client import PROFILE_SENSORS
 from .modbus_helpers import MeltemModbusError
 from .models import UnitProbeResult
-from .new_units import NEW_UNITS_ISSUE_PREFIX
+from .new_units import NEW_UNITS_ISSUE_PREFIX, new_units_issue_id
 from .units import (
     loaded_coordinator,
     resolve_unit_display_name,
@@ -40,91 +41,114 @@ from .units import (
     unit_subentry,
 )
 
+if TYPE_CHECKING:
+    from .coordinator import MeltemDataUpdateCoordinator
+
+type _IssueData = dict[str, str | int | float | None]
+
+
+def _domain_entry(hass: HomeAssistant, entry_id: str) -> ConfigEntry[Any] | None:
+    """Return the Meltem config entry with ``entry_id``, if present."""
+
+    entry = hass.config_entries.async_get_entry(entry_id)
+    return entry if entry is not None and entry.domain == DOMAIN else None
+
 
 def _issue_entry_id(
     hass: HomeAssistant,
     issue_id: str,
-    data: dict[str, str | int | float | None] | None,
+    data: _IssueData | None,
 ) -> str | None:
     """Resolve the config entry ID attached to a repair issue."""
 
-    if data and isinstance(entry_id := data.get("entry_id"), str):
+    if data and isinstance(entry_id := data.get("entry_id"), str) and entry_id:
         return entry_id
     issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
     return issue.config_entry_id if issue is not None else None
 
 
-def _match_missing_sensor_subentry(
-    candidate: ConfigEntry[Any],
-    issue_id: str,
-    room_key: str | None,
-) -> ConfigSubentry | None:
-    """Match a grouped or legacy missing-sensor issue ID against one entry's units."""
+def _abort_and_delete_issue(flow: RepairsFlow, reason: str) -> RepairsFlowResult:
+    """Delete a stale repair issue and abort its fix flow."""
 
-    grouped_prefix = f"{MISSING_SENSORS_ISSUE_PREFIX}{candidate.entry_id}_"
-    legacy_prefix = f"{LEGACY_MISSING_SENSOR_ISSUE_PREFIX}{candidate.entry_id}_"
+    ir.async_delete_issue(flow.hass, DOMAIN, flow.issue_id)
+    return flow.async_abort(reason=reason)
+
+
+def _missing_sensor_room_key(entry_id: str, issue_id: str) -> str | None:
+    """Extract the unit key from a grouped or legacy missing-sensor issue ID."""
+
+    grouped_prefix = missing_sensors_issue_id(entry_id, "")
     if issue_id.startswith(grouped_prefix):
-        remainder = issue_id.removeprefix(grouped_prefix)
-        legacy = False
-    elif issue_id.startswith(legacy_prefix):
+        return issue_id.removeprefix(grouped_prefix) or None
+    legacy_prefix = f"{LEGACY_MISSING_SENSOR_ISSUE_PREFIX}{entry_id}_"
+    if issue_id.startswith(legacy_prefix):
         remainder = issue_id.removeprefix(legacy_prefix)
-        legacy = True
-    else:
-        return None
-
-    for subentry in unit_subentries(candidate):
-        unit_key = str(subentry.data[CONF_UNIT_KEY])
-        if room_key is not None and room_key != unit_key:
-            continue
-        if not legacy and remainder == unit_key:
-            return subentry
-        if legacy and any(remainder == f"{unit_key}_{sensor}" for sensor in PROFILE_SENSORS):
-            return subentry
+        for sensor in PROFILE_SENSORS:
+            suffix = f"_{sensor}"
+            if remainder.endswith(suffix):
+                return remainder.removesuffix(suffix) or None
     return None
 
 
 def _resolve_missing_sensor_target(
     hass: HomeAssistant,
     issue_id: str,
-    data: dict[str, str | int | float | None] | None,
+    data: _IssueData | None,
 ) -> tuple[ConfigEntry[Any], ConfigSubentry] | None:
     """Locate the config entry and unit subentry of a missing-sensor issue."""
 
     entry_id = _issue_entry_id(hass, issue_id, data)
     if entry_id is not None:
-        entry = hass.config_entries.async_get_entry(entry_id)
+        entry = _domain_entry(hass, entry_id)
         if entry is None:
             return None
         entries = [entry]
     else:
-        entries = hass.config_entries.async_entries(DOMAIN)
-    room_key = str(data["room_key"]) if data and isinstance(data.get("room_key"), str) else None
+        # Prefer longer entry IDs first so prefix-colliding entries (such as
+        # ``entry`` and ``entry_2``) resolve consistently with ``MissingSensorIssues``.
+        entries = sorted(
+            hass.config_entries.async_entries(DOMAIN),
+            key=lambda candidate: len(candidate.entry_id),
+            reverse=True,
+        )
+
+    raw_room_key = data.get("room_key") if data else None
+    data_room_key = raw_room_key if isinstance(raw_room_key, str) else None
     for candidate in entries:
-        if (subentry := _match_missing_sensor_subentry(candidate, issue_id, room_key)) is not None:
-            return candidate, subentry
+        target_room_key = _missing_sensor_room_key(candidate.entry_id, issue_id)
+        if target_room_key is None:
+            continue
+        if data_room_key is not None and data_room_key != target_room_key:
+            return None
+        for subentry in unit_subentries(candidate):
+            if str(subentry.data[CONF_UNIT_KEY]) == target_room_key:
+                return candidate, subentry
+        return None
     return None
 
 
 def _resolve_new_units_entry(
     hass: HomeAssistant,
     issue_id: str,
-    data: dict[str, str | int | float | None] | None,
+    data: _IssueData | None,
 ) -> ConfigEntry[Any] | None:
     """Locate the config entry for a new-units repair issue."""
 
     entry_id = _issue_entry_id(hass, issue_id, data)
-    if entry_id is None and issue_id.startswith(NEW_UNITS_ISSUE_PREFIX):
+    if entry_id is None:
         entry_id = issue_id.removeprefix(NEW_UNITS_ISSUE_PREFIX)
-    return hass.config_entries.async_get_entry(entry_id) if entry_id else None
+    if not entry_id or issue_id != new_units_issue_id(entry_id):
+        return None
+    return _domain_entry(hass, entry_id)
 
 
 class MissingSensorRepairFlow(RepairsFlow):
     """Let the user select the matching model profile directly from Repairs."""
 
-    def __init__(self, data: dict[str, str | int | float | None] | None) -> None:
+    def __init__(self, data: _IssueData | None) -> None:
         super().__init__()
         self._issue_data = data
-        self._selected_profile: str | None = None
+        self._selected_profile = ""
         self._profile_mismatches = ""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> RepairsFlowResult:
@@ -139,8 +163,7 @@ class MissingSensorRepairFlow(RepairsFlow):
 
         target = _resolve_missing_sensor_target(self.hass, self.issue_id, self._issue_data)
         if target is None:
-            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
-            return self.async_abort(reason="unknown_unit")
+            return _abort_and_delete_issue(self, "unknown_unit")
         entry, subentry = target
         current_profile = str(subentry.data[CONF_PROFILE])
         errors: dict[str, str] = {}
@@ -188,9 +211,8 @@ class MissingSensorRepairFlow(RepairsFlow):
 
         def _confirm() -> RepairsFlowResult:
             target = _resolve_missing_sensor_target(self.hass, self.issue_id, self._issue_data)
-            if target is None or self._selected_profile is None:
-                ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
-                return self.async_abort(reason="unknown_unit")
+            if target is None or not self._selected_profile:
+                return _abort_and_delete_issue(self, "unknown_unit")
             entry, subentry = target
             return self._apply_profile(entry, subentry, self._selected_profile)
 
@@ -208,19 +230,19 @@ class MissingSensorRepairFlow(RepairsFlow):
         subentry: ConfigSubentry,
         selected_profile: str,
     ) -> RepairsFlowResult:
-        self.hass.config_entries.async_update_subentry(
+        if self.hass.config_entries.async_update_subentry(
             entry,
             subentry,
             data={**subentry.data, CONF_PROFILE: selected_profile},
-        )
-        schedule_reload_if_unmanaged(self.hass, entry)
+        ):
+            schedule_reload_if_unmanaged(self.hass, entry)
         return self.async_create_entry(data={})
 
 
 class NewUnitsRepairFlow(RepairsFlow):
     """Let the user add all newly detected gateway units directly from Repairs."""
 
-    def __init__(self, data: dict[str, str | int | float | None] | None) -> None:
+    def __init__(self, data: _IssueData | None) -> None:
         super().__init__()
         self._issue_data = data
         self._slaves: list[int] = []
@@ -228,27 +250,42 @@ class NewUnitsRepairFlow(RepairsFlow):
         self._selected_profiles: dict[str, Any] = {}
         self._profile_mismatches = ""
 
-    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> RepairsFlowResult:
-        """Scan and probe unconfigured units on the gateway."""
+    def _resolve_loaded_entry(
+        self,
+    ) -> tuple[ConfigEntry[Any], MeltemDataUpdateCoordinator] | RepairsFlowResult:
+        """Resolve the entry and live coordinator, or return an abort result."""
 
         entry = _resolve_new_units_entry(self.hass, self.issue_id, self._issue_data)
         if entry is None:
-            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
-            return self.async_abort(reason="entry_not_loaded")
+            return _abort_and_delete_issue(self, "entry_not_loaded")
         if (coordinator := loaded_coordinator(entry)) is None:
             return self.async_abort(reason="entry_not_loaded")
+        return entry, coordinator
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> RepairsFlowResult:
+        """Scan and probe unconfigured units on the gateway."""
+
+        resolved = self._resolve_loaded_entry()
+        if not isinstance(resolved, tuple):
+            return resolved
+        _entry, coordinator = resolved
 
         try:
             slaves = await coordinator.async_discover_gateway_units()
         except MeltemModbusError:
             return self.async_abort(reason="cannot_connect")
 
+        # Re-check after awaiting I/O so removing or unloading the entry during
+        # discovery neither recreates a deleted issue nor probes a stopped client.
+        resolved = self._resolve_loaded_entry()
+        if not isinstance(resolved, tuple):
+            return resolved
+        entry, coordinator = resolved
+
         configured = set(unit_rooms(entry))
-        coordinator.new_unit_issue.update(slaves, configured)
-        self._slaves = [slave for slave in slaves if slave not in configured]
+        self._slaves = list(coordinator.new_unit_issue.update(slaves, configured))
         if not self._slaves:
-            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
-            return self.async_abort(reason="no_new_units")
+            return _abort_and_delete_issue(self, "no_new_units")
 
         self._probe_results_by_slave = await async_probe_units(
             self._slaves, coordinator.async_probe_slave_details
@@ -297,8 +334,7 @@ class NewUnitsRepairFlow(RepairsFlow):
     def _create_units(self) -> RepairsFlowResult:
         entry = _resolve_new_units_entry(self.hass, self.issue_id, self._issue_data)
         if entry is None:
-            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
-            return self.async_abort(reason="entry_not_loaded")
+            return _abort_and_delete_issue(self, "entry_not_loaded")
 
         existing = unit_rooms(entry)
         added = False
@@ -323,7 +359,7 @@ class NewUnitsRepairFlow(RepairsFlow):
 async def async_create_fix_flow(
     hass: HomeAssistant,
     issue_id: str,
-    data: dict[str, str | int | float | None] | None,
+    data: _IssueData | None,
 ) -> RepairsFlow:
     """Create a repair flow for a fixable Meltem issue."""
 

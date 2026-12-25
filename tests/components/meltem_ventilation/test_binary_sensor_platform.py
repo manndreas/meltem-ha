@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import EntityCategory
+from homeassistant.helpers.entity import Entity
 
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
+    DATA_HEALTH_DESCRIPTION,
     MeltemBinarySensorEntity,
     MeltemDataHealthBinarySensor,
     MeltemGatewayConnectivitySensor,
     MeltemRoomConnectivitySensor,
+    async_setup_entry,
 )
-from custom_components.meltem_ventilation.const import DOMAIN
+from custom_components.meltem_ventilation.const import DOMAIN, READ_GROUP_ENTITY_KEYS
 from custom_components.meltem_ventilation.models import RoomConfig, RoomState
 
 from .common import TEST_ENTRY_ID, mock_coordinator
@@ -70,19 +78,77 @@ class TestBinarySensorEntityCreation:
 
         entity = MeltemDataHealthBinarySensor(coordinator, _ROOM)
 
+        assert entity.entity_description is DATA_HEALTH_DESCRIPTION
         assert entity.unique_id == f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_data_health"
         assert entity.is_on is True
         assert entity.available is True
         flow = entity.extra_state_attributes["flow"]
         assert isinstance(flow, dict)
         assert flow["consecutive_failures"] == 3
-        assert entity.entity_category == EntityCategory.DIAGNOSTIC
+        assert entity.entity_category is EntityCategory.DIAGNOSTIC
+        assert entity.device_class is BinarySensorDeviceClass.PROBLEM
+        assert entity.entity_registry_enabled_default is True
 
     def test_data_health_details_stay_out_of_the_recorder(self) -> None:
         """The timestamps change on every poll."""
         entity = MeltemDataHealthBinarySensor(mock_coordinator(), _ROOM)
 
-        assert {"flow", "flow_control", "intensive", "writes"} <= (entity._unrecorded_attributes)
+        assert entity._unrecorded_attributes == frozenset({*READ_GROUP_ENTITY_KEYS, "writes"})
+
+    async def test_async_setup_entry_filters_room_entities_and_attaches_subentries(self) -> None:
+        full_room = replace(_ROOM, key="unit_1", subentry_id="sub_1")
+        minimal_room = replace(
+            _ROOM,
+            key="unit_2",
+            name="Unit 2",
+            slave=3,
+            subentry_id="sub_2",
+            supported_entity_keys=frozenset({"error_status"}),
+        )
+        coordinator = mock_coordinator()
+        coordinator.rooms = [full_room, minimal_room]
+        entry: Any = SimpleNamespace(
+            entry_id=TEST_ENTRY_ID,
+            runtime_data=SimpleNamespace(coordinator=coordinator),
+        )
+        added: list[tuple[list[Entity], str | None]] = []
+
+        def _add_entities(
+            new_entities: Iterable[Entity],
+            update_before_add: bool = False,
+            *,
+            config_subentry_id: str | None = None,
+        ) -> None:
+            added.append((list(new_entities), config_subentry_id))
+
+        await async_setup_entry(MagicMock(), entry, _add_entities)
+
+        assert len(added) == 3
+        gateway_entities, gateway_subentry = added[0]
+        assert gateway_subentry is None
+        assert [type(entity) for entity in gateway_entities] == [MeltemGatewayConnectivitySensor]
+
+        full_entities, full_subentry = added[1]
+        assert full_subentry == "sub_1"
+        assert {entity.unique_id for entity in full_entities} == {
+            f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_{key}"
+            for key in (
+                "error_status",
+                "frost_protection_active",
+                "filter_change_due",
+                "rf_comm_status",
+                "device_fault",
+                "value_error_status",
+                "data_health",
+                "connectivity",
+            )
+        }
+
+        minimal_entities, minimal_subentry = added[2]
+        assert minimal_subentry == "sub_2"
+        assert [entity.unique_id for entity in minimal_entities] == [
+            f"{DOMAIN}_{TEST_ENTRY_ID}_unit_2_error_status"
+        ]
 
     @pytest.mark.parametrize("has_data", [False, True])
     @pytest.mark.parametrize("update_success", [False, True])
@@ -114,6 +180,9 @@ class TestGatewayConnectivity:
         assert entity.available is True
         assert entity.is_on is connected
         assert entity.unique_id == f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_connectivity"
+        assert entity.device_class is BinarySensorDeviceClass.CONNECTIVITY
+        assert entity.entity_category is EntityCategory.DIAGNOSTIC
+        assert entity.entity_registry_enabled_default is True
 
     @pytest.mark.parametrize(
         ("age", "expected"), [(None, None), (0.0, True), (30.0, True), (30.1, False)]
@@ -202,9 +271,15 @@ class TestBinarySensorIsOn:
         [
             ("error_status", "status", False),
             ("error_status", "temperature", True),
+            ("frost_protection_active", "status", False),
+            ("frost_protection_active", "temperature", True),
+            ("filter_change_due", "filter", False),
+            ("filter_change_due", "status", True),
             ("dehumidification_possible", "air_quality", False),
             ("dehumidification_possible", "temperature", False),
             ("dehumidification_possible", "flow", True),
+            ("rf_comm_status", "status", False),
+            ("rf_comm_status", "device_fault", True),
             ("device_fault", "device_fault", False),
             ("device_fault", "status", True),
             ("value_error_status", "value_error", False),
@@ -219,6 +294,26 @@ class TestBinarySensorIsOn:
         entity = _entity(coordinator, key)
 
         assert entity.available is available
+        assert entity.is_on is True
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "error_status",
+            "frost_protection_active",
+            "filter_change_due",
+            "dehumidification_possible",
+            "rf_comm_status",
+        ],
+    )
+    def test_room_binary_sensors_become_unavailable_when_room_is_unavailable(
+        self, key: str
+    ) -> None:
+        coordinator = mock_coordinator(data={"unit_1": _state_for_sensor(key, True)})
+        coordinator.room_available.return_value = False
+        entity = _entity(coordinator, key)
+
+        assert entity.available is False
         assert entity.is_on is True
 
     @pytest.mark.parametrize("key", ["device_fault", "value_error_status"])

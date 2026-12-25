@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 import probatio as vol
-from homeassistant.const import Platform
+from homeassistant.const import ENTITY_MATCH_ALL, Platform
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -19,9 +19,12 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
+from homeassistant.helpers.target import (
+    TargetSelection,
+    async_extract_excluded_entity_ids,
+    async_extract_referenced_entity_ids,
+)
 from homeassistant.helpers.typing import VolDictType
-from homeassistant.util import slugify
 from homeassistant.util.yaml import dump as dump_yaml
 
 from .coercion import is_finite_number, is_strict_int, opt_str
@@ -34,7 +37,7 @@ from .frontend.const import (
     OVERVIEW_VIEW_PATH,
 )
 from .frontend.dashboard import build_dashboard_config, build_view_config
-from .frontend.widgets import resolve_loaded_coordinator, resolve_room
+from .frontend.widgets import resolve_loaded_coordinator, resolve_room, room_view_path
 from .i18n import available_locales, normalize_language
 from .identifiers import gateway_identifier, room_identifier
 from .models import EMPTY_ROOM_STATE, RoomConfig
@@ -109,6 +112,22 @@ class _ResolvedUnit:
     room: RoomConfig
     display_name: str
 
+    @property
+    def identity(self) -> tuple[str, str]:
+        return (self.coordinator.entry_id, self.room.key)
+
+    @classmethod
+    def from_room(
+        cls,
+        coordinator: MeltemDataUpdateCoordinator,
+        room: RoomConfig,
+    ) -> _ResolvedUnit:
+        return cls(
+            coordinator=coordinator,
+            room=room,
+            display_name=coordinator.unit_display_name(room),
+        )
+
 
 def _loaded_coordinators(hass: HomeAssistant) -> dict[str, MeltemDataUpdateCoordinator]:
     coordinators: dict[str, MeltemDataUpdateCoordinator] = {}
@@ -136,11 +155,7 @@ def _unit_for_coordinator_device(
             continue
         room = coordinator.room_config(key)
         if room is not None:
-            return _ResolvedUnit(
-                coordinator=coordinator,
-                room=room,
-                display_name=coordinator.unit_display_name(room),
-            )
+            return _ResolvedUnit.from_room(coordinator, room)
     return None
 
 
@@ -154,6 +169,54 @@ def _unit_for_device(
     return _unit_for_coordinator_device(device, coordinator)
 
 
+def _meltem_fan_device_id(ent_reg: er.EntityRegistry, entity_id: str) -> str | None:
+    """Return the owning device ID when ``entity_id`` is a Meltem fan entity."""
+
+    entry = ent_reg.async_get(entity_id)
+    if (
+        entry is not None
+        and entry.platform == DOMAIN
+        and entry.domain == Platform.FAN
+        and entry.device_id is not None
+    ):
+        return entry.device_id
+    return None
+
+
+def _resolve_exclusions(
+    hass: HomeAssistant,
+    selection: TargetSelection,
+    dev_reg: dr.DeviceRegistry,
+    coordinators: dict[str, MeltemDataUpdateCoordinator],
+) -> tuple[set[str], set[str]]:
+    """Return ``(excluded_device_ids, excluded_gateway_entry_ids)`` for an exclude block."""
+
+    if selection.exclude is None:
+        return set(), set()
+
+    excluded = async_extract_referenced_entity_ids(
+        hass, selection.exclude, primary_entities_only=False
+    )
+    excluded_devices = set(excluded.referenced_devices)
+    ent_reg = er.async_get(hass)
+    for entity_id in async_extract_excluded_entity_ids(hass, selection):
+        if (device_id := _meltem_fan_device_id(ent_reg, entity_id)) is not None:
+            excluded_devices.add(device_id)
+
+    excluded_gateways: set[str] = set()
+    for device_id in selection.exclude.device_ids:
+        device = dev_reg.async_get(device_id)
+        coordinator = _coordinator_for_device(device, coordinators)
+        if (
+            device is not None
+            and coordinator is not None
+            and gateway_identifier(coordinator.entry_id) in device.identifiers
+        ):
+            excluded_gateways.add(coordinator.entry_id)
+
+    return excluded_devices, excluded_gateways
+
+
 def _collect_target_device_ids(
     hass: HomeAssistant,
     selection: TargetSelection,
@@ -161,17 +224,11 @@ def _collect_target_device_ids(
 ) -> set[str]:
     selected = async_extract_referenced_entity_ids(hass, selection)
     ent_reg = er.async_get(hass)
-    device_ids = set(selected.referenced_devices)
+    device_ids = selected.referenced_devices - excluded_devices
     for entity_id in selected.referenced | selected.indirectly_referenced:
-        entry = ent_reg.async_get(entity_id)
-        if (
-            entry is not None
-            and entry.platform == DOMAIN
-            and entry.domain == Platform.FAN
-            and entry.device_id is not None
-            and entry.device_id not in excluded_devices
-        ):
-            device_ids.add(entry.device_id)
+        device_id = _meltem_fan_device_id(ent_reg, entity_id)
+        if device_id is not None and device_id not in excluded_devices:
+            device_ids.add(device_id)
     return device_ids
 
 
@@ -187,11 +244,8 @@ def _add_gateway_rooms(
         )
         if unit_dev is not None and unit_dev.id in excluded_devices:
             continue
-        resolved[(coordinator.entry_id, room.key)] = _ResolvedUnit(
-            coordinator=coordinator,
-            room=room,
-            display_name=coordinator.unit_display_name(room),
-        )
+        unit = _ResolvedUnit.from_room(coordinator, room)
+        resolved[unit.identity] = unit
 
 
 def _resolve_target_units(hass: HomeAssistant, call: ServiceCall) -> list[_ResolvedUnit]:
@@ -202,28 +256,29 @@ def _resolve_target_units(hass: HomeAssistant, call: ServiceCall) -> list[_Resol
             translation_key="no_valid_units",
         )
 
-    excluded_devices = (
-        async_extract_referenced_entity_ids(
-            hass, selection.exclude, primary_entities_only=False
-        ).referenced_devices
-        if selection.exclude is not None
-        else set()
-    )
     dev_reg = dr.async_get(hass)
     coordinators = _loaded_coordinators(hass)
+    excluded_devices, excluded_gateways = _resolve_exclusions(
+        hass, selection, dev_reg, coordinators
+    )
     resolved: dict[tuple[str, str], _ResolvedUnit] = {}
-    for device_id in _collect_target_device_ids(hass, selection, excluded_devices):
-        device = dev_reg.async_get(device_id)
-        coordinator = _coordinator_for_device(device, coordinators)
-        if device is None or coordinator is None:
-            continue
-        if (
-            device_id in selection.device_ids
-            and gateway_identifier(coordinator.entry_id) in device.identifiers
-        ):
-            _add_gateway_rooms(dev_reg, coordinator, excluded_devices, resolved)
-        elif (unit := _unit_for_coordinator_device(device, coordinator)) is not None:
-            resolved[(unit.coordinator.entry_id, unit.room.key)] = unit
+    if ENTITY_MATCH_ALL in selection.entity_ids:
+        for coord in coordinators.values():
+            if coord.entry_id not in excluded_gateways:
+                _add_gateway_rooms(dev_reg, coord, excluded_devices, resolved)
+    else:
+        for device_id in _collect_target_device_ids(hass, selection, excluded_devices):
+            device = dev_reg.async_get(device_id)
+            coordinator = _coordinator_for_device(device, coordinators)
+            if device is None or coordinator is None or coordinator.entry_id in excluded_gateways:
+                continue
+            if (
+                device_id in selection.device_ids
+                and gateway_identifier(coordinator.entry_id) in device.identifiers
+            ):
+                _add_gateway_rooms(dev_reg, coordinator, excluded_devices, resolved)
+            elif (unit := _unit_for_coordinator_device(device, coordinator)) is not None:
+                resolved[unit.identity] = unit
 
     if not resolved:
         raise ServiceValidationError(
@@ -234,7 +289,8 @@ def _resolve_target_units(hass: HomeAssistant, call: ServiceCall) -> list[_Resol
 
 
 def _resolve_device_list(
-    hass: HomeAssistant,
+    dev_reg: dr.DeviceRegistry,
+    coordinators: dict[str, MeltemDataUpdateCoordinator],
     device_ids: list[str],
 ) -> list[_ResolvedUnit]:
     if not device_ids:
@@ -243,8 +299,6 @@ def _resolve_device_list(
             translation_key="no_valid_units",
         )
 
-    dev_reg = dr.async_get(hass)
-    coordinators = _loaded_coordinators(hass)
     seen: set[tuple[str, str]] = set()
     units: list[_ResolvedUnit] = []
     for device_id in device_ids:
@@ -257,9 +311,8 @@ def _resolve_device_list(
                 translation_key="invalid_unit_device",
                 translation_placeholders={"device": label},
             )
-        identity = (unit.coordinator.entry_id, unit.room.key)
-        if identity not in seen:
-            seen.add(identity)
+        if unit.identity not in seen:
+            seen.add(unit.identity)
             units.append(unit)
     return units
 
@@ -335,23 +388,26 @@ async def _async_handle_set_airflow(hass: HomeAssistant, call: ServiceCall) -> N
 
 
 async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: ServiceCall) -> None:
-    supply_units = _resolve_device_list(hass, call.data[ATTR_SUPPLY_DEVICES])
-    extract_units = _resolve_device_list(hass, call.data[ATTR_EXTRACT_DEVICES])
+    dev_reg = dr.async_get(hass)
+    coordinators = _loaded_coordinators(hass)
+    supply_units = _resolve_device_list(dev_reg, coordinators, call.data[ATTR_SUPPLY_DEVICES])
+    extract_units = _resolve_device_list(dev_reg, coordinators, call.data[ATTR_EXTRACT_DEVICES])
     airflow: int = call.data[ATTR_AIRFLOW]
     balance_airflow: bool = call.data[ATTR_BALANCE_AIRFLOW]
 
-    supply_identities = {(u.coordinator.entry_id, u.room.key) for u in supply_units}
+    supply_identities = {unit.identity for unit in supply_units}
     for unit in extract_units:
-        if (unit.coordinator.entry_id, unit.room.key) in supply_identities:
+        if unit.identity in supply_identities:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="overlapping_cross_ventilation_units",
                 translation_placeholders={"unit": unit.display_name},
             )
 
+    if airflow < 1:
+        _validate_airflow_range(supply_units[0], airflow, minimum=1)
+
     for unit in (*supply_units, *extract_units):
-        if airflow < 1:
-            _validate_airflow_range(unit, airflow, minimum=1)
         state = unit.coordinator.safe_data.get(unit.room.key, EMPTY_ROOM_STATE)
         if (
             unit.coordinator.read_group_available(unit.room.key, "status")
@@ -393,31 +449,26 @@ def _handle_export_dashboard_config(hass: HomeAssistant, call: ServiceCall) -> S
     """Export the generated Lovelace dashboard (or one view) as editable YAML or JSON."""
 
     export_format: str = call.data[ATTR_FORMAT]
-    language_arg = call.data.get(ATTR_LANGUAGE)
-    resolved_lang = normalize_language(
-        language_arg if isinstance(language_arg, str) else hass.config.language
-    )
+    language_arg: str | None = call.data.get(ATTR_LANGUAGE)
+    resolved_lang = normalize_language(language_arg or hass.config.language)
     view_arg = call.data.get(ATTR_VIEW)
     unit = opt_str(call.data.get(ATTR_UNIT))
 
     if isinstance(view_arg, str):
         resolved_room_key: str | None = None
         resolved_entry_id: str | None = None
+        slug = view_arg
         if view_arg == "room":
             coordinator = resolve_loaded_coordinator(hass, unit=unit)
-            if coordinator is None:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="no_valid_units",
-                )
-            room = resolve_room(hass, coordinator, unit=unit)
-            if room is None:
+            room = resolve_room(hass, coordinator, unit=unit) if coordinator is not None else None
+            if coordinator is None or room is None:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="no_valid_units",
                 )
             resolved_room_key = room.key
             resolved_entry_id = coordinator.entry_id
+            slug = room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave)
         config = build_view_config(
             hass,
             view=view_arg,
@@ -425,11 +476,7 @@ def _handle_export_dashboard_config(hass: HomeAssistant, call: ServiceCall) -> S
             entry_id=resolved_entry_id,
             language=resolved_lang,
         )
-        slug_raw = (
-            f"room-{resolved_room_key}" if view_arg == "room" and resolved_room_key else view_arg
-        )
-        safe_slug = slugify(slug_raw, separator="-")
-        stem = f"meltem-ventilation-{safe_slug or 'view'}"
+        stem = f"meltem-ventilation-{slug}"
     else:
         config = build_dashboard_config(hass, language=resolved_lang)
         stem = "meltem-ventilation-dashboard"

@@ -1,11 +1,11 @@
 """Set up the Meltem Modbus integration entry and runtime objects.
 
 This module keeps the config-entry setup path intentionally small:
-- normalize the selected serial port
+- validate the configured gateway connection and normalize a serial port path
 - derive each configured room's entities from its profile
 - create one shared Modbus client and one shared coordinator
 
-The serial link itself belongs to Home Assistant's ``modbus`` integration,
+The Modbus link itself belongs to Home Assistant's ``modbus`` integration,
 which hands out units over a connection shared with any other integration.
 All actual Modbus traffic stays in ``modbus_client.py`` and all polling
 decisions stay in ``coordinator.py``.
@@ -14,7 +14,9 @@ decisions stay in ``coordinator.py``.
 from __future__ import annotations
 
 import logging
+import math
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import replace
 from functools import partial
 
@@ -64,7 +66,14 @@ from .platforms import PLATFORMS
 from .services import async_register_services
 from .units import room_config, unit_subentries
 
-__all__ = ["CONFIG_SCHEMA", "async_migrate_entry", "async_setup"]
+__all__ = [
+    "CONFIG_SCHEMA",
+    "async_migrate_entry",
+    "async_remove_entry",
+    "async_setup",
+    "async_setup_entry",
+    "async_unload_entry",
+]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -84,24 +93,44 @@ def _room_configs(entry: MeltemIntegrationConfigEntry) -> list[RoomConfig]:
 
     rooms = [room_config(subentry) for subentry in unit_subentries(entry)]
     code_counts = Counter(room.app_setup_code for room in rooms if room.app_setup_code)
-    ambiguous = [
-        room.key for room in rooms if room.app_setup_code and code_counts[room.app_setup_code] > 1
-    ]
-    if not ambiguous:
+    ambiguous_codes = {code for code, count in code_counts.items() if count > 1}
+    if not ambiguous_codes:
         return rooms
+    ambiguous_keys = [room.key for room in rooms if room.app_setup_code in ambiguous_codes]
     _LOGGER.warning(
         "Units %s share one stored app setup code; ignoring it until the next rescan",
-        ", ".join(ambiguous),
+        ", ".join(ambiguous_keys),
     )
-    return [replace(room, app_setup_code=None) if room.key in ambiguous else room for room in rooms]
+    return [
+        replace(room, app_setup_code=None) if room.app_setup_code in ambiguous_codes else room
+        for room in rooms
+    ]
 
 
 def _max_requests_per_second(entry: MeltemIntegrationConfigEntry) -> float:
-    return float(entry.options.get(CONF_MAX_REQUESTS_PER_SECOND, DEFAULT_MAX_REQUESTS_PER_SECOND))
+    """Return the configured positive finite read rate, falling back to the default."""
+
+    if CONF_MAX_REQUESTS_PER_SECOND not in entry.options:
+        return DEFAULT_MAX_REQUESTS_PER_SECOND
+    raw = entry.options[CONF_MAX_REQUESTS_PER_SECOND]
+    if not isinstance(raw, bool) and isinstance(raw, (int, float, str)):
+        try:
+            rate = float(raw)
+        except ValueError, OverflowError:
+            pass
+        else:
+            if math.isfinite(rate) and rate > 0:
+                return rate
+    _LOGGER.warning(
+        "Invalid Meltem max request rate %r; using default %.1f req/s",
+        raw,
+        DEFAULT_MAX_REQUESTS_PER_SECOND,
+    )
+    return DEFAULT_MAX_REQUESTS_PER_SECOND
 
 
 def _async_remove_unsupported_entities(
-    hass: HomeAssistant, entry: MeltemIntegrationConfigEntry, rooms: list[RoomConfig]
+    hass: HomeAssistant, entry: MeltemIntegrationConfigEntry, rooms: Sequence[RoomConfig]
 ) -> None:
     """Drop registry entries that no configured room/profile creates anymore."""
 
@@ -115,10 +144,11 @@ def _async_remove_unsupported_entities(
         for key, platform in gateway_entity_platforms(rooms).items()
     )
 
+    domain_prefix = f"{DOMAIN}_"
     registry = er.async_get(hass)
     for existing in er.async_entries_for_config_entry(registry, entry.entry_id):
         if (
-            not existing.unique_id.startswith(f"{DOMAIN}_")
+            not existing.unique_id.startswith(domain_prefix)
             or expected.get(existing.unique_id) == existing.domain
         ):
             continue
@@ -139,7 +169,7 @@ def _async_register_gateway_device(
 
 
 def _async_sync_devices(
-    hass: HomeAssistant, entry: MeltemIntegrationConfigEntry, rooms: list[RoomConfig]
+    hass: HomeAssistant, entry: MeltemIntegrationConfigEntry, rooms: Sequence[RoomConfig]
 ) -> None:
     """Register the gateway device and align the unit devices with the configured units.
 
@@ -191,11 +221,65 @@ async def _async_initial_refresh_and_gateway_mac(
         _LOGGER.debug("Unable to read optional gateway MAC address: %s", err)
     else:
         if (
-            not coordinator.polling_stopped
+            gateway_mac
+            and not coordinator.polling_stopped
             and not hass.is_stopping
             and hass.config_entries.async_get_entry(entry.entry_id) is not None
         ):
             _async_register_gateway_device(hass, entry, gateway_mac)
+
+
+async def _async_validate_gateway(client: MeltemModbusClient, port: str) -> None:
+    """Verify the gateway answers and translate setup-time transport errors."""
+
+    try:
+        await client.async_validate_gateway()
+    except MeltemModbusError as err:
+        _LOGGER.warning("Unable to connect to the Meltem gateway via %s: %s", port, err)
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="gateway_unavailable",
+            translation_placeholders={"port": port},
+        ) from err
+    except HomeAssistantError as err:
+        # Another integration already uses this port with other link settings.
+        _LOGGER.warning("Connection %s cannot be used by the Meltem gateway: %s", port, err)
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="port_in_use",
+        ) from err
+
+
+async def _async_cleanup_failed_setup(
+    hass: HomeAssistant,
+    entry: MeltemIntegrationConfigEntry,
+    *,
+    cumulative_diagnostics: CumulativeDiagnostics,
+    client: MeltemModbusClient | None,
+    coordinator: MeltemDataUpdateCoordinator | None,
+    forwarded: bool,
+    sync_sidebar: bool,
+) -> None:
+    """Release resources allocated before a failed or cancelled config-entry setup."""
+
+    try:
+        if forwarded:
+            await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    finally:
+        try:
+            if coordinator is not None:
+                await coordinator.async_shutdown()
+            else:
+                cumulative_diagnostics.close()
+                await cumulative_diagnostics.async_flush()
+        finally:
+            if client is not None:
+                client.shutdown()
+            if hasattr(entry, "runtime_data"):
+                # Home Assistant only drops runtime_data on unload, not after a failed setup.
+                del entry.runtime_data
+            if sync_sidebar:
+                await async_sync_sidebar_dashboard(hass)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigEntry) -> bool:
@@ -222,35 +306,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
     await async_setup_frontend(hass)
     cumulative_diagnostics = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
 
-    # All rooms share one client, and the client asks Home Assistant's modbus
-    # integration for its units, so the gateway only ever sees one connection.
-    client = MeltemModbusClient(
-        partial(async_get_unit, hass, entry, connection.modbus_params()),
-        port=port,
-        timeout=connection.timeout,
-        max_requests_per_second=max_requests_per_second,
-        on_request=cumulative_diagnostics.record_request,
-        on_link_recycle=cumulative_diagnostics.record_link_recycle,
-    )
+    client: MeltemModbusClient | None = None
     coordinator: MeltemDataUpdateCoordinator | None = None
     forwarded = False
+    syncing_sidebar = False
+    setup_completed = False
     try:
-        try:
-            await client.async_validate_gateway()
-        except MeltemModbusError as err:
-            _LOGGER.warning("Unable to connect to the Meltem gateway via %s: %s", port, err)
-            raise ConfigEntryNotReady(
-                translation_domain=DOMAIN,
-                translation_key="gateway_unavailable",
-                translation_placeholders={"port": port},
-            ) from err
-        except HomeAssistantError as err:
-            # Another integration already uses this port with other link settings.
-            _LOGGER.warning("Connection %s cannot be used by the Meltem gateway: %s", port, err)
-            raise ConfigEntryError(
-                translation_domain=DOMAIN,
-                translation_key="port_in_use",
-            ) from err
+        # All rooms share one client, and the client asks Home Assistant's modbus
+        # integration for its units, so the gateway only ever sees one connection.
+        client = MeltemModbusClient(
+            partial(async_get_unit, hass, entry, connection.modbus_params()),
+            port=port,
+            timeout=connection.timeout,
+            max_requests_per_second=max_requests_per_second,
+            on_request=cumulative_diagnostics.record_request,
+            on_link_recycle=cumulative_diagnostics.record_link_recycle,
+        )
+        await _async_validate_gateway(client, port)
 
         coordinator = MeltemDataUpdateCoordinator(
             hass,
@@ -265,35 +337,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
         )
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         forwarded = True
-    finally:
-        if not forwarded:
-            try:
-                if coordinator is not None:
-                    await coordinator.async_shutdown()
-                else:
-                    cumulative_diagnostics.close()
-                    await cumulative_diagnostics.async_flush()
-            finally:
-                client.shutdown()
-                if hasattr(entry, "runtime_data"):
-                    # Home Assistant only drops runtime_data on unload, not after a failed setup.
-                    del entry.runtime_data
-                await async_sync_sidebar_dashboard(hass)
 
-    entry.async_on_unload(entry.add_update_listener(_async_reload_on_change))
-    await async_sync_sidebar_dashboard(hass)
+        syncing_sidebar = True
+        await async_sync_sidebar_dashboard(hass)
+        syncing_sidebar = False
+
+        initial_refresh = _async_initial_refresh_and_gateway_mac(hass, entry, coordinator)
+        try:
+            entry.async_create_background_task(hass, initial_refresh, "meltem_first_refresh")
+        except BaseException:
+            initial_refresh.close()
+            raise
+        entry.async_on_unload(entry.add_update_listener(_async_reload_on_change))
+        setup_completed = True
+    finally:
+        if not setup_completed:
+            await _async_cleanup_failed_setup(
+                hass,
+                entry,
+                cumulative_diagnostics=cumulative_diagnostics,
+                client=client,
+                coordinator=coordinator,
+                forwarded=forwarded,
+                sync_sidebar=not syncing_sidebar,
+            )
+
     # Broadcast globally so all open cards pick up gateway/sidebar changes immediately.
     async_notify_frontend_update(hass, topic="config")
-    entry.async_create_background_task(
-        hass,
-        _async_initial_refresh_and_gateway_mac(hass, entry, entry.runtime_data.coordinator),
-        "meltem_first_refresh",
-    )
     return True
 
 
 def _setup_snapshot(entry: MeltemIntegrationConfigEntry) -> dict[str, object]:
-    """Return what setup reads from the entry, apart from the live request rate."""
+    """Return the connection and unit config setup reads (excluding live options)."""
 
     return {
         **gateway_connection_from_data(entry.data).as_data(),
@@ -305,10 +380,11 @@ def _setup_snapshot(entry: MeltemIntegrationConfigEntry) -> dict[str, object]:
 
 
 async def _async_reload_on_change(hass: HomeAssistant, entry: MeltemIntegrationConfigEntry) -> None:
-    """Reload once the port or the units changed.
+    """Reload once the gateway connection or the units changed.
 
-    A new request rate applies without a reload, and a rescan changes several
-    units at once, so a reload is scheduled only once per change.
+    Runtime options (request rate, sidebar dashboard) apply without a reload,
+    and a rescan changes several units at once, so a reload is scheduled only
+    once per change.
     """
 
     runtime_data: MeltemRuntimeData | None = getattr(entry, "runtime_data", None)
@@ -344,6 +420,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: MeltemIntegrationConfig
 async def async_remove_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigEntry) -> None:
     """Remove data that belongs to a permanently deleted config entry."""
 
-    await CumulativeDiagnostics.async_remove(hass, entry.entry_id)
-    await async_sync_sidebar_dashboard(hass, removing_entry_id=entry.entry_id)
-    async_notify_frontend_update(hass, topic="config")
+    try:
+        await CumulativeDiagnostics.async_remove(hass, entry.entry_id)
+    finally:
+        await async_sync_sidebar_dashboard(hass, removing_entry_id=entry.entry_id)
+        async_notify_frontend_update(hass, topic="config")

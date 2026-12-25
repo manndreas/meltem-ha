@@ -175,7 +175,11 @@ async def test_device_registry_refreshes_catalog_model_id(
     registry = dr.async_get(hass)
     device = registry.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
     assert device is not None
-    assert (device.model_id, device.hw_version) == ("VMD-22RPS44", "116852")
+    assert (device.model_id, device.hw_version, device.sw_version) == (
+        "VMD-22RPS44",
+        "116852",
+        "2326",
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     (unit,) = entry.subentries.values()
@@ -185,6 +189,6 @@ async def test_device_registry_refreshes_catalog_model_id(
 
     device = registry.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
     assert device is not None
-    assert (device.model_id, device.hw_version) == (None, "123456")
+    assert (device.model_id, device.hw_version, device.sw_version) == (None, "123456", "2326")
     assert device.model == "M-WRG-II (O/VOC-AUL)"
     assert await hass.config_entries.async_unload(entry.entry_id)

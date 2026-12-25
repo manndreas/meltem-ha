@@ -64,7 +64,7 @@ async def async_setup_entry(
 class _FanExtraStoredData(ExtraStoredData):
     """Persisted last non-zero fan speed across restarts and reloads."""
 
-    last_on_percentage: int | None
+    last_on_percentage: int
 
     def as_dict(self) -> dict[str, Any]:
         return {"last_on_percentage": self.last_on_percentage}
@@ -147,12 +147,11 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
             "opposite_airflow_known": other_level is not None,
             "level_source": level_source,
         }
-        linked = self.coordinator.airflow_linked(self.room.key)
         if (fallback := self.coordinator.level_write_fallback(self.room.key)) is not None:
             attributes["last_write_fallback"] = fallback
         elif (
-            not linked
-            and other_level is None
+            other_level is None
+            and not self.coordinator.airflow_linked(self.room.key)
             and not self.coordinator.flow_write_uncertain(self.room.key)
         ):
             attributes["next_write_fallback"] = LEVEL_WRITE_FALLBACK_BALANCED
@@ -180,7 +179,10 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
                 # Re-sending the current level would end a running sensor mode.
                 return
             percentage = self._last_on_percentage
-        await self.async_set_percentage(percentage or DEFAULT_TURN_ON_PERCENTAGE)
+        target_percentage = (
+            percentage if percentage is not None and percentage > 0 else DEFAULT_TURN_ON_PERCENTAGE
+        )
+        await self.async_set_percentage(target_percentage)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.async_set_percentage(0)
@@ -197,8 +199,9 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        if self.coordinator.room_updated(self.room.key):
-            self._remember_current_speed()
+        if not self.coordinator.room_updated(self.room.key):
+            return
+        self._remember_current_speed()
         super()._handle_coordinator_update()
 
     def _directional_levels(self) -> tuple[int | None, int | None]:

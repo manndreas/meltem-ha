@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import types
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -17,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from modbus_connection import ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection
 from pytest_homeassistant.common import MockConfigEntry
@@ -47,13 +49,15 @@ from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemReadQuarantinedError,
 )
 from custom_components.meltem_ventilation.models import UnitProbeResult
+from custom_components.meltem_ventilation.new_units import NewUnitIssue, new_units_issue_id
 from custom_components.meltem_ventilation.options_flow import MeltemVentilationOptionsFlow
+from custom_components.meltem_ventilation.units import unit_subentry_data
 
 from ._flow_helpers import (
     PATCHES_BASE as _PATCHES_BASE,
 )
 from ._flow_helpers import (
-    attach_coordinator as _attach_coordinator,
+    attach_coordinator as _base_attach_coordinator,
 )
 from ._flow_helpers import (
     flow_data as _flow_data,
@@ -72,6 +76,19 @@ from .common import (
 )
 
 pytestmark = pytest.mark.usefixtures("gateway_link")
+
+
+def _attach_coordinator(
+    hass: HomeAssistant, entry: MockConfigEntry, **methods: Any
+) -> SimpleNamespace:
+    """Attach a loaded mock coordinator with a real ``NewUnitIssue`` tracker by default."""
+
+    methods.setdefault("new_unit_issue", NewUnitIssue(hass, entry.entry_id))
+    return _base_attach_coordinator(hass, entry, **methods)
+
+
+def _new_unit_issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
+    return ir.async_get(hass).async_get_issue(DOMAIN, new_units_issue_id(entry.entry_id))
 
 
 async def _async_open_option(
@@ -619,12 +636,12 @@ class TestOptionsFlow:
     async def test_options_request_rate_reloads_without_a_coordinator(
         self, hass: HomeAssistant, entry: MockConfigEntry
     ) -> None:
-        with patch.object(hass.config_entries, "async_reload", new=AsyncMock()) as mock_reload:
+        with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
             result = await _async_submit_request_rate(hass, entry)
 
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         assert entry.options[CONF_MAX_REQUESTS_PER_SECOND] == 5.0
-        mock_reload.assert_awaited_once_with(entry.entry_id)
+        mock_reload.assert_called_once_with(entry.entry_id)
 
     async def test_options_ignores_runtime_data_when_entry_is_not_loaded(
         self, hass: HomeAssistant, entry: MockConfigEntry
@@ -633,12 +650,12 @@ class TestOptionsFlow:
         entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
         entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
 
-        with patch.object(hass.config_entries, "async_reload", new=AsyncMock()) as mock_reload:
+        with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
             result = await _async_submit_request_rate(hass, entry)
 
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         coordinator.update_request_rate.assert_not_called()
-        mock_reload.assert_awaited_once_with(entry.entry_id)
+        mock_reload.assert_called_once_with(entry.entry_id)
 
     async def test_options_init_routes_to_edit_request_rate(
         self, hass: HomeAssistant, entry: MockConfigEntry
@@ -664,13 +681,17 @@ class TestOptionsFlow:
     ) -> None:
         coordinator = _attach_coordinator(hass, entry, update_request_rate=MagicMock())
 
-        with patch.object(hass.config_entries, "async_reload", new=AsyncMock()) as mock_reload:
+        with (
+            patch.object(hass.config_entries, "async_schedule_reload") as mock_schedule_reload,
+            patch.object(hass.config_entries, "async_reload", new=AsyncMock()) as mock_reload,
+        ):
             result = await _async_submit_request_rate(hass, entry)
 
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         assert _flow_data(result)[CONF_MAX_REQUESTS_PER_SECOND] == 5.0
         assert entry.options[CONF_MAX_REQUESTS_PER_SECOND] == 5.0
         coordinator.update_request_rate.assert_called_once_with(5.0)
+        mock_schedule_reload.assert_not_called()
         mock_reload.assert_not_awaited()
 
     async def test_rescan_does_not_hijack_removed_unit_subentry_on_key_collision(
@@ -735,12 +756,6 @@ class TestOptionsFlow:
     async def test_rescan_can_keep_missing_units_while_adding_new_ones(
         self, hass: HomeAssistant, entry: MockConfigEntry
     ) -> None:
-        from types import MappingProxyType
-
-        from homeassistant.config_entries import ConfigSubentry
-
-        from custom_components.meltem_ventilation.units import unit_subentry_data
-
         (unit_1,) = _units(entry)
         hass.config_entries.async_update_subentry(
             entry, unit_1, data={**unit_1.data, "app_setup_code": "R0000AA"}
@@ -926,14 +941,22 @@ class TestOptionsFlow:
             CONF_SHOW_SIDEBAR_DASHBOARD: DEFAULT_SHOW_SIDEBAR_DASHBOARD
         }
 
-        result = await hass.config_entries.options.async_configure(
-            form["flow_id"], {CONF_SHOW_SIDEBAR_DASHBOARD: False}
-        )
+        with patch(
+            "custom_components.meltem_ventilation.options_flow.async_sync_sidebar_dashboard",
+            new=AsyncMock(),
+        ) as sync_sidebar:
+            result = await hass.config_entries.options.async_configure(
+                form["flow_id"], {CONF_SHOW_SIDEBAR_DASHBOARD: False}
+            )
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         assert _flow_data(result) == {
             CONF_MAX_REQUESTS_PER_SECOND: 2.0,
             CONF_SHOW_SIDEBAR_DASHBOARD: False,
         }
+        if loaded:
+            sync_sidebar.assert_not_awaited()
+        else:
+            sync_sidebar.assert_awaited_once_with(hass)
 
     async def test_options_profiles_without_a_rescan_return_to_the_menu(
         self, hass: HomeAssistant, entry: MockConfigEntry
@@ -965,7 +988,21 @@ class TestOptionsFlow:
             title="Meltem M-WRG-II (R0000BB)",
             unique_id="4",
         )
+        auto_plain = ConfigSubentry(
+            data=MappingProxyType(
+                {
+                    "key": "slave_5",
+                    "slave": 5,
+                    "profile": "ii_plain",
+                    CONF_NAME_IS_DEVICE_NAME: True,
+                }
+            ),
+            subentry_type=SUBENTRY_TYPE_UNIT,
+            title="Meltem M-WRG-II",
+            unique_id="5",
+        )
         hass.config_entries.async_add_subentry(entry, auto_unit)
+        hass.config_entries.async_add_subentry(entry, auto_plain)
         _attach_coordinator(
             hass,
             entry,
@@ -982,4 +1019,125 @@ class TestOptionsFlow:
         )
 
         assert result.get("step_id") == "confirm_remove"
-        assert _flow_placeholders(result)["removed_units"] == "- **4**: M-WRG-II (R0000BB)"
+        assert _flow_placeholders(result) == {
+            "removed_count": "2",
+            "removed_units": "- **4**: M-WRG-II (R0000BB)\n- **5**: Meltem M-WRG-II",
+        }
+
+    async def test_rescan_updates_and_clears_new_unit_issue(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        tracker = NewUnitIssue(hass, entry.entry_id)
+        tracker.update([2, 3, 4], configured=[2])
+        _attach_coordinator(
+            hass,
+            entry,
+            new_unit_issue=tracker,
+            async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
+            async_probe_slave_details=AsyncMock(
+                return_value=UnitProbeResult("plain", "ID | basic")
+            ),
+        )
+
+        result = await _async_open_option(hass, entry, "rescan_units")
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        assert result.get("step_id") == "profiles"
+        # Disappeared unconfigured unit 4 is dropped immediately on discovery.
+        issue = _new_unit_issue(hass, entry)
+        assert issue is not None
+        assert issue.translation_placeholders == {"count": "1", "addresses": "3"}
+
+        # Saving the rescanned units clears the issue immediately.
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"slave_2": "ii_plain", "slave_3": "ii_plain"}
+        )
+        assert result.get("type") == FlowResultType.CREATE_ENTRY
+        assert _new_unit_issue(hass, entry) is None
+        assert tracker.new_units == ()
+
+    @pytest.mark.parametrize("discovered", [[2], []], ids=("only_configured", "no_devices"))
+    async def test_rescan_clears_stale_new_unit_issue_on_discovery(
+        self, hass: HomeAssistant, entry: MockConfigEntry, discovered: list[int]
+    ) -> None:
+        tracker = NewUnitIssue(hass, entry.entry_id)
+        tracker.update([2, 3], configured=[2])
+        _attach_coordinator(
+            hass,
+            entry,
+            new_unit_issue=tracker,
+            async_discover_gateway_units=AsyncMock(return_value=discovered),
+            async_probe_slave_details=AsyncMock(
+                return_value=UnitProbeResult("plain", "ID 2 | basic")
+            ),
+        )
+
+        result = await _async_open_option(hass, entry, "rescan_units")
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        assert _new_unit_issue(hass, entry) is None
+        assert tracker.new_units == ()
+        if not discovered:
+            assert result.get("step_id") == "rescan_units"
+            assert result.get("errors") == {"base": "no_devices_found"}
+        else:
+            assert result.get("step_id") == "profiles"
+
+    async def test_failed_rescan_preserves_existing_new_unit_issue(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        tracker = NewUnitIssue(hass, entry.entry_id)
+        tracker.update([2, 3], configured=[2])
+        ir.async_ignore_issue(hass, DOMAIN, new_units_issue_id(entry.entry_id), True)
+        _attach_coordinator(
+            hass,
+            entry,
+            new_unit_issue=tracker,
+            async_discover_gateway_units=AsyncMock(
+                side_effect=MeltemConnectionError("gateway offline")
+            ),
+        )
+
+        result = await _async_open_option(hass, entry, "rescan_units")
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        assert result.get("errors") == {"base": "cannot_connect"}
+        issue = _new_unit_issue(hass, entry)
+        assert issue is not None
+        assert issue.dismissed_version is not None
+        assert issue.translation_placeholders == {"count": "1", "addresses": "3"}
+
+    @pytest.mark.parametrize(
+        ("selected_profile", "expect_reload"),
+        [("ii_f", True), ("ii_plain", False)],
+        ids=("changed", "unchanged"),
+    )
+    async def test_rescan_schedules_reload_only_on_change_when_unloaded_mid_flow(
+        self,
+        hass: HomeAssistant,
+        entry: MockConfigEntry,
+        selected_profile: str,
+        expect_reload: bool,
+    ) -> None:
+        _attach_coordinator(
+            hass,
+            entry,
+            async_discover_gateway_units=AsyncMock(return_value=[2]),
+            async_probe_slave_details=AsyncMock(
+                return_value=UnitProbeResult("plain", "ID 2 | basic")
+            ),
+        )
+
+        result = await _async_open_option(hass, entry, "rescan_units")
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        assert result.get("step_id") == "profiles"
+
+        # Entry unloads while the user is still on the profile selection form.
+        entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+        with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {"slave_2": selected_profile}
+            )
+
+        assert result.get("type") == FlowResultType.CREATE_ENTRY
+        if expect_reload:
+            mock_reload.assert_called_once_with(entry.entry_id)
+        else:
+            mock_reload.assert_not_called()
