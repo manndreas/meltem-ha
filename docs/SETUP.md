@@ -132,3 +132,15 @@ Full size: [Light](./images/screenshots/device-gateway-light.webp) · [Dark](./i
     <img alt="Meltem Gateway M-WRG-GW device page" src="./images/screenshots/device-gateway-dark.webp">
   </picture>
 </a>
+
+### Room Unit Device Page
+
+Full size: [Light](./images/screenshots/device-unit-light.webp) · [Dark](./images/screenshots/device-unit-dark.webp)
+
+<a href="./images/screenshots/device-unit-dark.webp">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/device-unit-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/device-unit-light.webp">
+    <img alt="Meltem room unit device page showing directional fan controls, sensors, and linked automations" src="./images/screenshots/device-unit-dark.webp">
+  </picture>
+</a>
