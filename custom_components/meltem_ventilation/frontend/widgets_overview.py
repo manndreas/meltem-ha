@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
+
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from ..coercion import is_finite_number, opt_str
 from ..const import (
-    HUMIDITY_PROFILES,
     LEVEL_SOURCE_PENDING,
     PRESET_MODE_INACTIVE,
     PRESET_MODE_OPTIONS,
@@ -16,6 +21,8 @@ from ..const import (
 from ..i18n import normalize_language, t
 from ..models import (
     EMPTY_ROOM_STATE,
+    RoomConfig,
+    RoomState,
     gateway_connected,
     room_has_entity,
     sensor_control_options,
@@ -42,15 +49,20 @@ from ._widget_common import (
 )
 from .schemas import (
     AlertItemPayload,
+    AlertSeverity,
     CrossVentilationPayload,
     CrossVentilationUnitPayload,
     HouseOverviewPayload,
     HouseUnitSummaryPayload,
     LevelSourceKind,
     RoomOverviewPayload,
+    WriteStatusKind,
 )
 
-_HOUSE_GATEWAY_ENTITY_KEYS: tuple[str, ...] = (
+if TYPE_CHECKING:
+    from ..coordinator import MeltemDataUpdateCoordinator
+
+_HOUSE_GATEWAY_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "gateway_connectivity",
     "gateway_supply_air_flow",
     "gateway_extract_air_flow",
@@ -61,7 +73,7 @@ _HOUSE_GATEWAY_ENTITY_KEYS: tuple[str, ...] = (
     "gateway_heat_loss_energy",
 )
 
-_ROOM_OVERVIEW_ENTITY_KEYS: tuple[str, ...] = (
+_ROOM_OVERVIEW_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "supply_level",
     "extract_level",
     "link_airflow",
@@ -98,7 +110,9 @@ _ROOM_OVERVIEW_ENTITY_KEYS: tuple[str, ...] = (
     "heat_loss_energy",
 )
 
-_CROSS_VENT_UNIT_ENTITY_KEYS: tuple[str, ...] = (
+_CROSS_VENT_GATEWAY_ENTITY_KEYS: Final[tuple[str, ...]] = ("gateway_connectivity",)
+
+_CROSS_VENT_UNIT_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "supply_level",
     "extract_level",
     "supply_air_flow",
@@ -111,6 +125,246 @@ _CROSS_VENT_UNIT_ENTITY_KEYS: tuple[str, ...] = (
     "co2_extract_air",
 )
 
+_ACTIVE_PRESET_OPTIONS: Final[tuple[str, ...]] = tuple(
+    opt for opt in PRESET_MODE_OPTIONS if opt != PRESET_MODE_INACTIVE
+)
+
+_ALERT_SEVERITY_RANK: Final[Mapping[AlertSeverity, int]] = MappingProxyType(
+    {
+        "error": 0,
+        "warning": 1,
+        "info": 2,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _RoomControlSnapshot:
+    """Resolved live control, flow, write status, and sensor target for one room."""
+
+    available: bool
+    level_source: LevelSourceKind | None
+    supply: int | None
+    extract: int | None
+    operation_mode: str | None
+    preset_mode: str | None
+    intensive_active: bool | None
+    write_status: WriteStatusKind | None
+    write_status_detail: str | None
+    operation_mode_entity_id: str | None
+    default_sensor_mode: str | None
+
+
+def _resolve_language(hass: HomeAssistant, language: str | None) -> str:
+    """Normalize an explicit language override, falling back to Home Assistant's language."""
+
+    return normalize_language(opt_str(language) or hass.config.language)
+
+
+def _select_entities(entities: Mapping[str, str], keys: tuple[str, ...]) -> dict[str, str]:
+    """Return the subset of enabled ``entities`` permitted by ``keys``."""
+
+    return {key: entities[key] for key in keys if key in entities}
+
+
+def _optional_energy_kwh(
+    hass: HomeAssistant,
+    entity_id: str | None,
+    *,
+    available: bool,
+) -> float | None:
+    """Return optional cumulative thermal energy in kWh only while its source is available."""
+
+    if not available:
+        return None
+    return state_float(hass, entity_id, energy_unit=True)
+
+
+def _finite_outdoor_temperature(
+    room: RoomConfig,
+    state: RoomState,
+    *,
+    temp_ok: bool,
+) -> float | None:
+    """Return a finite outdoor air temperature when ``room`` has a fresh outdoor sensor."""
+
+    if (
+        temp_ok
+        and room_has_entity(room, "outdoor_air_temperature")
+        and is_finite_number(state.outdoor_air_temperature)
+    ):
+        return float(state.outdoor_air_temperature)
+    return None
+
+
+def _room_control_snapshot(
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+    room: RoomConfig,
+    state: RoomState,
+    room_entities: Mapping[str, str],
+    *,
+    lang: str,
+    is_admin: bool,
+    secret: str,
+) -> _RoomControlSnapshot:
+    """Resolve live flows, operating mode, write status, and sensor target for one room."""
+
+    available = coordinator.last_update_success and coordinator.room_available(room.key)
+    level_source: LevelSourceKind | None = coordinator.level_source(room.key) if available else None
+    supply, extract = unit_live_flows(coordinator, room.key, available)
+    operation_mode, preset_mode, intensive_active = resolved_live_mode(
+        coordinator,
+        room.key,
+        state,
+        available=available,
+        supply=supply,
+        extract=extract,
+        level_source=level_source,
+    )
+    write_status, write_status_detail, _write_at = latest_write_status(
+        hass, coordinator, room.key, lang=lang, include_errors=is_admin, secret=secret
+    )
+    operation_mode_entity_id, default_sensor_mode = unit_sensor_mode_target(room, room_entities)
+    return _RoomControlSnapshot(
+        available=available,
+        level_source=level_source,
+        supply=supply,
+        extract=extract,
+        operation_mode=operation_mode,
+        preset_mode=preset_mode,
+        intensive_active=intensive_active,
+        write_status=write_status,
+        write_status_detail=write_status_detail,
+        operation_mode_entity_id=operation_mode_entity_id,
+        default_sensor_mode=default_sensor_mode,
+    )
+
+
+def _gateway_offline_alert(lang: str, gw_entities: Mapping[str, str]) -> AlertItemPayload:
+    """Build the gateway-offline error alert for house overview cards."""
+
+    return {
+        "code": "gateway_offline",
+        "severity": "error",
+        "title": t(lang, "alerts.gateway_offline_title"),
+        "detail": t(lang, "alerts.gateway_offline_detail"),
+        "unit_key": None,
+        "entity_id": gw_entities.get("gateway_connectivity"),
+        "navigation_path": None,
+    }
+
+
+def _empty_house_overview(lang: str, now_iso: str) -> HouseOverviewPayload:
+    """Return an empty house-overview payload when no loaded gateway is available."""
+
+    return {
+        "found": False,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": None,
+        "gateway_device_id": None,
+        "gateway_connected": None,
+        "configured_unit_count": 0,
+        "available_unit_count": 0,
+        "pending_unit_count": 0,
+        "write_issue_unit_count": 0,
+        "max_common_airflow": 100,
+        "total_supply_air_flow": None,
+        "total_extract_air_flow": None,
+        "total_airflow_balance": None,
+        "totals_complete": False,
+        "unknown_units": [],
+        "outdoor_air_temperature": None,
+        "outdoor_temperature_entity_id": None,
+        "heat_recovery_power_w": None,
+        "heat_recovery_energy_kwh": None,
+        "heat_loss_power_w": None,
+        "heat_loss_energy_kwh": None,
+        "active_cross_ventilation": empty_cross_ventilation(),
+        "gateway_entities": {},
+        "alerts": [],
+        "units": [],
+    }
+
+
+def _empty_room_overview(lang: str, now_iso: str, entry_id: str | None) -> RoomOverviewPayload:
+    """Return an empty room-overview payload when no matching gateway or room exists."""
+
+    return {
+        "found": False,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": entry_id,
+        "unit_key": None,
+        "device_id": None,
+        "name": "",
+        "profile_label": "",
+        "max_airflow": 100,
+        "navigation_path": "",
+        "available": False,
+        "supply_level": None,
+        "extract_level": None,
+        "supply_measured": None,
+        "extract_measured": None,
+        "level_source": None,
+        "airflow_linked": False,
+        "operation_mode": None,
+        "preset_mode": None,
+        "intensive_active": None,
+        "frost_protection_active": None,
+        "write_status": None,
+        "write_status_detail": None,
+        "write_status_at": None,
+        "sensor_control_options": [],
+        "preset_options": [],
+        "supports_intensive": False,
+        "supports_humidity": False,
+        "supports_co2": False,
+        "supports_voc": False,
+        "supports_hrv": False,
+        "extract_air_temperature": None,
+        "supply_air_temperature": None,
+        "outdoor_air_temperature": None,
+        "exhaust_temperature": None,
+        "humidity_extract_air": None,
+        "humidity_supply_air": None,
+        "absolute_humidity_extract_air": None,
+        "absolute_humidity_supply_air": None,
+        "dehumidification_possible": None,
+        "co2_extract_air": None,
+        "voc_supply_air": None,
+        "voc_extract_air": None,
+        "heat_recovery_efficiency": None,
+        "heat_recovery_status": None,
+        "heat_recovery_power_w": None,
+        "heat_recovery_energy_kwh": None,
+        "heat_loss_power_w": None,
+        "heat_loss_energy_kwh": None,
+        "days_until_filter_change": None,
+        "filter_change_due": None,
+        "entities": {},
+        "alerts": [],
+    }
+
+
+def _empty_cross_ventilation_payload(lang: str, now_iso: str) -> CrossVentilationPayload:
+    """Return an empty cross-ventilation payload when no loaded gateway is available."""
+
+    return {
+        "found": False,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": None,
+        "gateway_device_id": None,
+        "gateway_connected": None,
+        "max_common_airflow": 100,
+        "outdoor_air_temperature": None,
+        "active_cross_ventilation": empty_cross_ventilation(),
+        "gateway_entities": {},
+        "units": [],
+    }
+
 
 def build_house_overview_response(
     hass: HomeAssistant,
@@ -121,57 +375,21 @@ def build_house_overview_response(
 ) -> HouseOverviewPayload:
     """Build the whole-house overview payload strictly from in-memory coordinator data."""
 
-    lang = normalize_language(language or hass.config.language)
+    lang = _resolve_language(hass, language)
     now_iso = dt_util.utcnow().isoformat()
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
-        return {
-            "found": False,
-            "language": lang,
-            "server_now_utc": now_iso,
-            "entry_id": None,
-            "gateway_device_id": None,
-            "gateway_connected": None,
-            "configured_unit_count": 0,
-            "available_unit_count": 0,
-            "pending_unit_count": 0,
-            "write_issue_unit_count": 0,
-            "max_common_airflow": 100,
-            "total_supply_air_flow": None,
-            "total_extract_air_flow": None,
-            "total_airflow_balance": None,
-            "totals_complete": False,
-            "unknown_units": [],
-            "outdoor_air_temperature": None,
-            "outdoor_temperature_entity_id": None,
-            "heat_recovery_power_w": None,
-            "heat_recovery_energy_kwh": None,
-            "heat_loss_power_w": None,
-            "heat_loss_energy_kwh": None,
-            "active_cross_ventilation": empty_cross_ventilation(),
-            "gateway_entities": {},
-            "alerts": [],
-            "units": [],
-        }
+        return _empty_house_overview(lang, now_iso)
 
+    rooms = coordinator.rooms
     gw_connected = gateway_connected(coordinator.client.transport_diagnostics())
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in rooms)
     )
     gw_entities = entity_index.gateway
     alerts: list[AlertItemPayload] = []
     if gw_connected is False:
-        alerts.append(
-            {
-                "code": "gateway_offline",
-                "severity": "error",
-                "title": t(lang, "alerts.gateway_offline_title"),
-                "detail": t(lang, "alerts.gateway_offline_detail"),
-                "unit_key": None,
-                "entity_id": gw_entities.get("gateway_connectivity"),
-                "navigation_path": None,
-            }
-        )
+        alerts.append(_gateway_offline_alert(lang, gw_entities))
 
     units: list[HouseUnitSummaryPayload] = []
     supply_total = 0
@@ -184,80 +402,71 @@ def build_house_overview_response(
     write_issue_unit_count = 0
     secret = entry_secret(hass, coordinator.entry_id)
 
-    for room in coordinator.rooms:
+    for room in rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
         display_name = coordinator.unit_display_name(room)
-        available = coordinator.last_update_success and coordinator.room_available(room.key)
-        if available:
-            available_count += 1
-        level_source: LevelSourceKind | None = (
-            coordinator.level_source(room.key) if available else None
+        room_entities = entity_index.units[room.key]
+        ctrl = _room_control_snapshot(
+            hass,
+            coordinator,
+            room,
+            state,
+            room_entities,
+            lang=lang,
+            is_admin=is_admin,
+            secret=secret,
         )
-        supply, extract = unit_live_flows(coordinator, room.key, available)
-        if supply is not None and extract is not None:
-            supply_total += supply
-            extract_total += extract
+        if ctrl.available:
+            available_count += 1
+        if ctrl.supply is not None and ctrl.extract is not None:
+            supply_total += ctrl.supply
+            extract_total += ctrl.extract
         else:
             unknown_units.append(display_name)
-
-        filter_ok = available and coordinator.read_group_available(room.key, "filter")
-        temp_ok = available and coordinator.read_group_available(room.key, "temperature")
-        operation_mode, preset_mode, intensive_active = resolved_live_mode(
-            coordinator,
-            room.key,
-            state,
-            available=available,
-            supply=supply,
-            extract=extract,
-            level_source=level_source,
-        )
-        write_status, write_status_detail, _write_at = latest_write_status(
-            hass, coordinator, room.key, lang=lang, include_errors=is_admin, secret=secret
-        )
-        if level_source == LEVEL_SOURCE_PENDING or write_status == "pending":
+        if ctrl.level_source == LEVEL_SOURCE_PENDING or ctrl.write_status == "pending":
             pending_unit_count += 1
-        if write_status in WRITE_ISSUE_STATUSES:
+        if ctrl.write_status in WRITE_ISSUE_STATUSES:
             write_issue_unit_count += 1
-        room_entities = entity_index.units[room.key]
-        operation_mode_entity_id, default_sensor_mode = unit_sensor_mode_target(room, room_entities)
-        if (
-            temp_ok
-            and room.profile in HUMIDITY_PROFILES
-            and state.outdoor_air_temperature is not None
-        ):
-            outdoor_temps.append(state.outdoor_air_temperature)
+
+        filter_ok = ctrl.available and coordinator.read_group_available(room.key, "filter")
+        temp_ok = ctrl.available and coordinator.read_group_available(room.key, "temperature")
+        if (outdoor_temp := _finite_outdoor_temperature(room, state, temp_ok=temp_ok)) is not None:
+            outdoor_temps.append(outdoor_temp)
             if outdoor_temp_entity_id is None:
                 outdoor_temp_entity_id = room_entities.get("outdoor_air_temperature")
+
         units.append(
             {
                 "key": room.key,
                 "name": display_name,
                 "device_id": entity_index.unit_device_ids[room.key],
                 "max_airflow": profile_max_airflow(room.profile),
-                "available": available,
-                "supply_air_flow": supply,
-                "extract_air_flow": extract,
-                "operation_mode": operation_mode,
-                "operation_mode_entity_id": operation_mode_entity_id,
-                "default_sensor_mode": default_sensor_mode,
-                "preset_mode": preset_mode,
+                "available": ctrl.available,
+                "supply_air_flow": ctrl.supply,
+                "extract_air_flow": ctrl.extract,
+                "operation_mode": ctrl.operation_mode,
+                "operation_mode_entity_id": ctrl.operation_mode_entity_id,
+                "default_sensor_mode": ctrl.default_sensor_mode,
+                "preset_mode": ctrl.preset_mode,
                 "preset_mode_entity_id": room_entities.get("preset_mode"),
-                "intensive_active": intensive_active,
+                "intensive_active": ctrl.intensive_active,
                 "intensive_entity_id": room_entities.get("intensive"),
                 "filter_change_due": state.filter_change_due if filter_ok else None,
                 "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
-                "write_status": write_status,
-                "write_status_detail": write_status_detail,
-                "navigation_path": room_view_path(
-                    room.key, rooms=coordinator.rooms, slave=room.slave
-                ),
+                "write_status": ctrl.write_status,
+                "write_status_detail": ctrl.write_status_detail,
+                "navigation_path": room_view_path(room.key, rooms=rooms, slave=room.slave),
             }
         )
         alerts.extend(unit_alerts(hass, coordinator, room, lang, entities=room_entities))
 
+    # Stable severity sort keeps gateway_offline first and prioritizes errors across all rooms.
+    alerts.sort(key=lambda alert: _ALERT_SEVERITY_RANK[alert["severity"]])
+
     totals_complete = bool(units) and not unknown_units
     max_common = min((unit["max_airflow"] for unit in units), default=100)
     avg_outdoor = avg_outdoor_temp(outdoor_temps)
+    energy_available = coordinator.last_update_success
     return {
         "found": True,
         "language": lang,
@@ -282,21 +491,23 @@ def build_house_overview_response(
         "heat_recovery_power_w": optional_house_thermal_power(
             hass, coordinator, gw_entities, "gateway_heat_recovery_power", is_loss=False
         ),
-        "heat_recovery_energy_kwh": state_float(
-            hass, gw_entities.get("gateway_heat_recovery_energy"), energy_unit=True
+        "heat_recovery_energy_kwh": _optional_energy_kwh(
+            hass,
+            gw_entities.get("gateway_heat_recovery_energy"),
+            available=energy_available,
         ),
         "heat_loss_power_w": optional_house_thermal_power(
             hass, coordinator, gw_entities, "gateway_heat_loss_power", is_loss=True
         ),
-        "heat_loss_energy_kwh": state_float(
-            hass, gw_entities.get("gateway_heat_loss_energy"), energy_unit=True
+        "heat_loss_energy_kwh": _optional_energy_kwh(
+            hass,
+            gw_entities.get("gateway_heat_loss_energy"),
+            available=energy_available,
         ),
         "active_cross_ventilation": detect_active_cross_ventilation(
             (unit["name"], unit["supply_air_flow"], unit["extract_air_flow"]) for unit in units
         ),
-        "gateway_entities": {
-            key: gw_entities[key] for key in _HOUSE_GATEWAY_ENTITY_KEYS if key in gw_entities
-        },
+        "gateway_entities": _select_entities(gw_entities, _HOUSE_GATEWAY_ENTITY_KEYS),
         "alerts": alerts,
         "units": units,
     }
@@ -313,7 +524,7 @@ def build_room_overview_response(
 ) -> RoomOverviewPayload:
     """Build the single-room overview payload strictly from in-memory coordinator data."""
 
-    lang = normalize_language(language or hass.config.language)
+    lang = _resolve_language(hass, language)
     now_iso = dt_util.utcnow().isoformat()
     coordinator = resolve_loaded_coordinator(
         hass, entity_id=entity_id, unit=unit, entry_id=entry_id
@@ -324,61 +535,9 @@ def build_room_overview_response(
         else resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
     )
     if coordinator is None or room is None:
-        return {
-            "found": False,
-            "language": lang,
-            "server_now_utc": now_iso,
-            "entry_id": coordinator.entry_id if coordinator is not None else None,
-            "unit_key": None,
-            "device_id": None,
-            "name": "",
-            "profile_label": "",
-            "max_airflow": 100,
-            "navigation_path": "",
-            "available": False,
-            "supply_level": None,
-            "extract_level": None,
-            "supply_measured": None,
-            "extract_measured": None,
-            "level_source": None,
-            "airflow_linked": False,
-            "operation_mode": None,
-            "preset_mode": None,
-            "intensive_active": None,
-            "frost_protection_active": None,
-            "write_status": None,
-            "write_status_detail": None,
-            "write_status_at": None,
-            "sensor_control_options": [],
-            "preset_options": [],
-            "supports_intensive": False,
-            "supports_humidity": False,
-            "supports_co2": False,
-            "supports_voc": False,
-            "supports_hrv": False,
-            "extract_air_temperature": None,
-            "supply_air_temperature": None,
-            "outdoor_air_temperature": None,
-            "exhaust_temperature": None,
-            "humidity_extract_air": None,
-            "humidity_supply_air": None,
-            "absolute_humidity_extract_air": None,
-            "absolute_humidity_supply_air": None,
-            "dehumidification_possible": None,
-            "co2_extract_air": None,
-            "voc_supply_air": None,
-            "voc_extract_air": None,
-            "heat_recovery_efficiency": None,
-            "heat_recovery_status": None,
-            "heat_recovery_power_w": None,
-            "heat_recovery_energy_kwh": None,
-            "heat_loss_power_w": None,
-            "heat_loss_energy_kwh": None,
-            "days_until_filter_change": None,
-            "filter_change_due": None,
-            "entities": {},
-            "alerts": [],
-        }
+        return _empty_room_overview(
+            lang, now_iso, coordinator.entry_id if coordinator is not None else None
+        )
 
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
     entity_index = resolve_entry_entity_index(hass, coordinator.entry_id, (room.key,))
@@ -403,11 +562,7 @@ def build_room_overview_response(
         hass, coordinator, room.key, lang=lang, include_errors=is_admin
     )
     snap = room_climate_snapshot(coordinator, room, state, entities, available=available)
-    preset_options = (
-        [opt for opt in PRESET_MODE_OPTIONS if opt != PRESET_MODE_INACTIVE]
-        if room_has_entity(room, "preset_mode")
-        else []
-    )
+    thermal_ok = snap.temp_ok and snap.flow_ok
 
     return {
         "found": True,
@@ -435,7 +590,9 @@ def build_room_overview_response(
         "write_status_detail": write_status_detail,
         "write_status_at": write_status_at,
         "sensor_control_options": sensor_control_options(room),
-        "preset_options": preset_options,
+        "preset_options": (
+            list(_ACTIVE_PRESET_OPTIONS) if room_has_entity(room, "preset_mode") else []
+        ),
         "supports_intensive": room_has_entity(room, "intensive"),
         "supports_humidity": snap.caps.humidity,
         "supports_co2": snap.caps.co2,
@@ -464,8 +621,8 @@ def build_room_overview_response(
             state=state,
             is_loss=False,
         ),
-        "heat_recovery_energy_kwh": state_float(
-            hass, entities.get("heat_recovery_energy"), energy_unit=True
+        "heat_recovery_energy_kwh": _optional_energy_kwh(
+            hass, entities.get("heat_recovery_energy"), available=thermal_ok
         ),
         "heat_loss_power_w": optional_room_thermal_power(
             hass,
@@ -476,12 +633,12 @@ def build_room_overview_response(
             state=state,
             is_loss=True,
         ),
-        "heat_loss_energy_kwh": state_float(
-            hass, entities.get("heat_loss_energy"), energy_unit=True
+        "heat_loss_energy_kwh": _optional_energy_kwh(
+            hass, entities.get("heat_loss_energy"), available=thermal_ok
         ),
         "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
         "filter_change_due": state.filter_change_due if filter_ok else None,
-        "entities": {key: entities[key] for key in _ROOM_OVERVIEW_ENTITY_KEYS if key in entities},
+        "entities": _select_entities(entities, _ROOM_OVERVIEW_ENTITY_KEYS),
         "alerts": unit_alerts(hass, coordinator, room, lang, entities=entities),
     }
 
@@ -495,83 +652,63 @@ def build_cross_ventilation_response(
 ) -> CrossVentilationPayload:
     """Build the cross-ventilation studio payload strictly from in-memory data."""
 
-    lang = normalize_language(language or hass.config.language)
+    lang = _resolve_language(hass, language)
     now_iso = dt_util.utcnow().isoformat()
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
-        return {
-            "found": False,
-            "language": lang,
-            "server_now_utc": now_iso,
-            "entry_id": None,
-            "gateway_device_id": None,
-            "gateway_connected": None,
-            "max_common_airflow": 100,
-            "outdoor_air_temperature": None,
-            "active_cross_ventilation": empty_cross_ventilation(),
-            "gateway_entities": {},
-            "units": [],
-        }
+        return _empty_cross_ventilation_payload(lang, now_iso)
 
+    rooms = coordinator.rooms
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in rooms)
     )
-    gw_entities = entity_index.gateway
-    cv_gw_entities = {
-        key: gw_entities[key] for key in ("gateway_connectivity",) if key in gw_entities
-    }
+    cv_gw_entities = _select_entities(entity_index.gateway, _CROSS_VENT_GATEWAY_ENTITY_KEYS)
     units: list[CrossVentilationUnitPayload] = []
     outdoor_temps: list[float] = []
     secret = entry_secret(hass, coordinator.entry_id)
-    for room in coordinator.rooms:
+
+    for room in rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
         room_entities = entity_index.units[room.key]
-        available = coordinator.last_update_success and coordinator.room_available(room.key)
-        level_source: LevelSourceKind | None = (
-            coordinator.level_source(room.key) if available else None
-        )
-        supply, extract = unit_live_flows(coordinator, room.key, available)
-        operation_mode, _preset_mode, _intensive_active = resolved_live_mode(
+        ctrl = _room_control_snapshot(
+            hass,
             coordinator,
-            room.key,
+            room,
             state,
-            available=available,
-            supply=supply,
-            extract=extract,
-            level_source=level_source,
+            room_entities,
+            lang=lang,
+            is_admin=is_admin,
+            secret=secret,
         )
-        write_status, write_status_detail, _write_at = latest_write_status(
-            hass, coordinator, room.key, lang=lang, include_errors=is_admin, secret=secret
+        status_ok = ctrl.available and coordinator.read_group_available(room.key, "status")
+        snap = room_climate_snapshot(
+            coordinator, room, state, room_entities, available=ctrl.available
         )
-        operation_mode_entity_id, default_sensor_mode = unit_sensor_mode_target(room, room_entities)
-        status_ok = available and coordinator.read_group_available(room.key, "status")
-        snap = room_climate_snapshot(coordinator, room, state, room_entities, available=available)
-        if snap.temp_ok and snap.caps.humidity and state.outdoor_air_temperature is not None:
-            outdoor_temps.append(state.outdoor_air_temperature)
+        if (
+            outdoor_temp := _finite_outdoor_temperature(room, state, temp_ok=snap.temp_ok)
+        ) is not None:
+            outdoor_temps.append(outdoor_temp)
+
         units.append(
             {
                 "key": room.key,
                 "name": coordinator.unit_display_name(room),
                 "device_id": entity_index.unit_device_ids[room.key],
                 "max_airflow": profile_max_airflow(room.profile),
-                "available": available,
+                "available": ctrl.available,
                 "frost_protection_active": state.frost_protection_active if status_ok else None,
-                "supply_air_flow": supply,
-                "extract_air_flow": extract,
-                "level_source": level_source,
-                "operation_mode": operation_mode,
-                "operation_mode_entity_id": operation_mode_entity_id,
-                "default_sensor_mode": default_sensor_mode,
-                "write_status": write_status,
-                "write_status_detail": write_status_detail,
+                "supply_air_flow": ctrl.supply,
+                "extract_air_flow": ctrl.extract,
+                "level_source": ctrl.level_source,
+                "operation_mode": ctrl.operation_mode,
+                "operation_mode_entity_id": ctrl.operation_mode_entity_id,
+                "default_sensor_mode": ctrl.default_sensor_mode,
+                "write_status": ctrl.write_status,
+                "write_status_detail": ctrl.write_status_detail,
                 "extract_air_temperature": snap.extract_air_temperature,
                 "humidity_extract_air": snap.humidity_extract_air,
                 "co2_extract_air": snap.co2_extract_air,
-                "entities": {
-                    key: room_entities[key]
-                    for key in _CROSS_VENT_UNIT_ENTITY_KEYS
-                    if key in room_entities
-                },
+                "entities": _select_entities(room_entities, _CROSS_VENT_UNIT_ENTITY_KEYS),
             }
         )
 

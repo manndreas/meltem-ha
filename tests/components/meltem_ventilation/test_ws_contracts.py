@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import inspect
+import math
+import re
 import types
 import typing
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, Literal, NotRequired, ReadOnly, Required, TypedDict
 
 import pytest
@@ -20,9 +23,15 @@ from custom_components.meltem_ventilation.const import (
     CONF_PORT,
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
+    CONNECTION_SERIAL,
+    LEVEL_SOURCE_MEASURED,
+    LEVEL_SOURCE_PENDING,
+    LEVEL_SOURCE_TARGET,
+    LevelSource,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
+from custom_components.meltem_ventilation.environment import HeatRecoveryEfficiencyStatus
 from custom_components.meltem_ventilation.frontend import (
     build_climate_history_meta_response,
     build_climate_matrix_response,
@@ -34,6 +43,9 @@ from custom_components.meltem_ventilation.frontend import (
     build_unit_settings_response,
 )
 from custom_components.meltem_ventilation.frontend import schemas as ws_schemas
+from custom_components.meltem_ventilation.frontend import (
+    widgets_maintenance as ws_widgets_maintenance,
+)
 from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
@@ -54,6 +66,7 @@ from custom_components.meltem_ventilation.frontend.schemas import (
     SystemHealthPayload,
     UnitSettingsPayload,
 )
+from custom_components.meltem_ventilation.gateway_connection import ConnectionType
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
     GatewayRfStatistics,
@@ -61,7 +74,9 @@ from custom_components.meltem_ventilation.models import (
     RoomConfig,
     RoomReadError,
     RoomState,
+    WriteStatus,
 )
+from tools import generate_ws_types
 
 from ._frontend_helpers import (
     attach_loaded_entry,
@@ -170,6 +185,7 @@ def _validate_primitive(value: Any, tp: Any, *, path: str) -> None:
         assert isinstance(value, (int, float)) and not isinstance(value, bool), (
             f"{path}: expected float|int (not bool), got {value!r} ({type(value).__name__})"
         )
+        assert math.isfinite(value), f"{path}: expected finite float, got {value!r}"
         return
     if tp is str:
         assert isinstance(value, str), (
@@ -660,6 +676,18 @@ def test_recursive_typeddict_validator_enforces_strict_contracts() -> None:
             path="bool_as_float",
         )
 
+    for bad_float in (math.nan, math.inf, -math.inf):
+        with pytest.raises(AssertionError, match="expected finite float"):
+            assert_matches_typeddict(
+                {
+                    "items": [{"flag": True, "count": 1, "ratio": bad_float, "tag": "alpha"}],
+                    "pair": [1, 2],
+                    "extra": {},
+                },
+                _SampleOuter,
+                path="non_finite_float",
+            )
+
     with pytest.raises(AssertionError, match="Literal"):
         assert_matches_typeddict(
             {
@@ -670,6 +698,48 @@ def test_recursive_typeddict_validator_enforces_strict_contracts() -> None:
             _SampleOuter,
             path="bad_literal",
         )
+
+
+def _literal_values(alias: typing.TypeAliasType) -> frozenset[Any]:
+    """Extract the literal member values from a PEP 695 ``type X = Literal[...]`` alias."""
+    return frozenset(typing.get_args(alias.__value__))
+
+
+def test_schema_literal_aliases_match_canonical_backend_types() -> None:
+    """Ensure local AST-only Literal aliases in ``schemas.py`` never drift from backend types."""
+    assert _literal_values(ws_schemas.ConnectionKind) == _literal_values(ConnectionType)
+    assert _literal_values(ws_schemas.ConnectionKind) == frozenset(
+        {CONNECTION_SERIAL, CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP}
+    )
+    assert _literal_values(ws_schemas.HeatRecoveryStatusKind) == _literal_values(
+        HeatRecoveryEfficiencyStatus
+    )
+    assert _literal_values(ws_schemas.LevelSourceKind) == _literal_values(LevelSource)
+    assert _literal_values(ws_schemas.LevelSourceKind) == frozenset(
+        {LEVEL_SOURCE_PENDING, LEVEL_SOURCE_TARGET, LEVEL_SOURCE_MEASURED}
+    )
+    assert _literal_values(ws_schemas.WriteStatusKind) == _literal_values(WriteStatus)
+    assert _literal_values(ws_schemas.SettingUnitKind) == frozenset(
+        ws_widgets_maintenance._SETTING_UNIT_BY_KEY.values()
+    )
+    assert _literal_values(ws_schemas.ClimateChartScope) == frozenset({"room", "house"})
+    assert _literal_values(ws_schemas.AlertSeverity) == frozenset({"error", "warning", "info"})
+
+
+def test_schema_exports_match_all_and_generated_ts() -> None:
+    """``schemas.__all__`` must match every local schema symbol and every TS export."""
+    declared_symbols = {
+        name
+        for name, obj in inspect.getmembers(ws_schemas)
+        if not name.startswith("_")
+        and (isinstance(obj, typing.TypeAliasType) or typing.is_typeddict(obj))
+    }
+    assert ws_schemas.__all__ == sorted(set(ws_schemas.__all__))
+    assert set(ws_schemas.__all__) == declared_symbols
+
+    ts_source = generate_ws_types.generate_ts_source()
+    exported_ts = set(re.findall(r"^export (?:type|interface) (\w+)\b", ts_source, re.MULTILINE))
+    assert exported_ts == declared_symbols
 
 
 async def test_overview_and_cross_vent_ws_contracts(hass: HomeAssistant) -> None:
@@ -693,6 +763,7 @@ async def test_overview_and_cross_vent_ws_contracts(hass: HomeAssistant) -> None
     transport_diag["seconds_since_any_answer"] = 3.0
 
     # Room overview across rich VOC/fault unit, balanced HRV/intensive unit, offline unit, and missing.
+    hrv_statuses: dict[str, str | None] = {}
     for unit_key, is_admin in (
         ("slave_2", True),
         ("slave_2", False),
@@ -703,11 +774,31 @@ async def test_overview_and_cross_vent_ws_contracts(hass: HomeAssistant) -> None
         room_payload = build_room_overview_response(
             hass, unit=unit_key, language="en", is_admin=is_admin
         )
+        if is_admin:
+            hrv_statuses[unit_key] = room_payload["heat_recovery_status"]
         assert_matches_typeddict(
             room_payload,
             RoomOverviewPayload,
             path=f"room_overview.{unit_key}.admin_{is_admin}",
         )
+    assert hrv_statuses["slave_2"] == "fans_stopped"
+    assert hrv_statuses["slave_4"] == "ok"
+    assert hrv_statuses["slave_5"] is None
+
+    # Exercise remaining HeatRecoveryStatusKind branches (small ΔT and missing readings).
+    original_bedroom = coord.data["slave_4"]
+    coord.data["slave_4"] = replace(original_bedroom, outdoor_air_temperature=19.5)
+    small_dt_room = build_room_overview_response(hass, unit="slave_4", language="en")
+    assert small_dt_room["heat_recovery_status"] == "temperature_spread_too_small"
+    assert_matches_typeddict(small_dt_room, RoomOverviewPayload, path="room_overview.small_dt")
+
+    coord.data["slave_4"] = replace(original_bedroom, outdoor_air_temperature=None)
+    missing_hrv_room = build_room_overview_response(hass, unit="slave_4", language="en")
+    assert missing_hrv_room["heat_recovery_status"] == "missing_readings"
+    assert_matches_typeddict(
+        missing_hrv_room, RoomOverviewPayload, path="room_overview.missing_hrv"
+    )
+    coord.data["slave_4"] = original_bedroom
 
     # Optimistic pending airflow levels exercise level_source="pending" in both room and cross-vent.
     set_optimistic_levels(coord, "slave_2", (55, 0))

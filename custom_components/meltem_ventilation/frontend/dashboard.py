@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from homeassistant.core import HomeAssistant
 
-from ..const import HUMIDITY_PROFILES
+from ..coercion import opt_str
+from ..const import EXTERNAL_INPUT_REGISTERS, HUMIDITY_PROFILES
 from ..i18n import normalize_language, t
 from ..models import RoomConfig
 from .const import (
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
+    DASHBOARD_ICON,
     MAINTENANCE_VIEW_PATH,
     OVERVIEW_VIEW_PATH,
 )
@@ -26,23 +29,57 @@ from .widgets import (
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
+    from .schemas import ClimateChartScope
+    from .widgets import EntryEntityIndex
 
-_OVERVIEW_TILE_THRESHOLD = 7
-_CLIMATE_MATRIX_THRESHOLD = 4
+type _RoomCardLayout = Literal["full", "compact", "tile"]
+type _RoomKpiMode = Literal["all", "overview", "air_quality", "none"]
+type _ChartDefaultMetric = Literal["airflow", "temp"]
 
-_MAINTENANCE_LOGBOOK_ROOM_KEYS: tuple[str, ...] = (
+_OVERVIEW_TILE_THRESHOLD: Final = 7
+_CLIMATE_MATRIX_THRESHOLD: Final = 4
+
+_CARD_HOUSE_CONTROL: Final = "meltem-house-control-card"
+_CARD_ROOM: Final = "meltem-room-card"
+_CARD_CROSS_VENTILATION: Final = "meltem-cross-ventilation-card"
+_CARD_HEAT_RECOVERY: Final = "meltem-heat-recovery-card"
+_CARD_CLIMATE_CHART: Final = "meltem-climate-chart-card"
+_CARD_CLIMATE_MATRIX: Final = "meltem-climate-matrix-card"
+_CARD_UNIT_SETTINGS: Final = "meltem-unit-settings-card"
+_CARD_FILTER_MAINTENANCE: Final = "meltem-filter-maintenance-card"
+_CARD_SYSTEM_HEALTH: Final = "meltem-system-health-card"
+
+_MAINTENANCE_LOGBOOK_ROOM_KEYS: Final[tuple[str, ...]] = (
     "connectivity",
     "error_status",
     "filter_change_due",
     "data_health",
 )
 
-_SIMPLE_SECTIONS: dict[str, str] = {
-    "system_health": "meltem-system-health-card",
-    "cross_ventilation": "meltem-cross-ventilation-card",
-    "climate_matrix": "meltem-climate-matrix-card",
-    "filters": "meltem-filter-maintenance-card",
-}
+_SIMPLE_SECTIONS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "system_health": _CARD_SYSTEM_HEALTH,
+        "cross_ventilation": _CARD_CROSS_VENTILATION,
+        "climate_matrix": _CARD_CLIMATE_MATRIX,
+        "filters": _CARD_FILTER_MAINTENANCE,
+    }
+)
+
+_ROOM_SCOPED_SECTIONS: Final[frozenset[str]] = frozenset(
+    {"hrv", "climate_chart", "unit_settings", "room"}
+)
+
+_EMPTY_ENTITIES: Final[Mapping[str, str]] = MappingProxyType({})
+
+
+def _resolve_language(hass: HomeAssistant, language: str | None) -> str:
+    """Normalize an explicit language override, falling back to Home Assistant's language."""
+
+    return normalize_language(opt_str(language) or hass.config.language)
+
+
+def _is_climate_room(room: RoomConfig) -> bool:
+    return room.profile in HUMIDITY_PROFILES
 
 
 def _custom_card(card_type: str, **options: Any) -> dict[str, Any]:
@@ -114,7 +151,7 @@ def _hrv_card_config(
     chart_sync_enabled: bool = False,
 ) -> dict[str, Any]:
     return _custom_card(
-        "meltem-heat-recovery-card",
+        _CARD_HEAT_RECOVERY,
         unit=room.key,
         show_unit_badge=False if not show_unit_badge else None,
         room_navigation_enabled=True if room_navigation_enabled else None,
@@ -124,15 +161,15 @@ def _hrv_card_config(
 
 def _climate_chart_card_config(
     *,
-    scope: str = "room",
+    scope: ClimateChartScope = "room",
     unit: str | None = None,
-    default_metric: str = "airflow",
+    default_metric: _ChartDefaultMetric = "airflow",
     show_unit_selector: bool = False,
     show_profile_badge: bool = True,
     compact_title: bool = False,
 ) -> dict[str, Any]:
     return _custom_card(
-        "meltem-climate-chart-card",
+        _CARD_CLIMATE_CHART,
         scope=scope,
         default_metric=default_metric,
         default_range="24h",
@@ -150,7 +187,7 @@ def _unit_settings_card_config(
     show_unit_badge: bool = True,
 ) -> dict[str, Any]:
     return _custom_card(
-        "meltem-unit-settings-card",
+        _CARD_UNIT_SETTINGS,
         unit=room.key,
         show_profile_badge=False if not show_profile_badge else None,
         show_unit_badge=False if not show_unit_badge else None,
@@ -161,12 +198,12 @@ def _room_card_config(
     room: RoomConfig,
     *,
     rooms: Sequence[RoomConfig] | None = None,
-    layout: str = "compact",
+    layout: _RoomCardLayout = "compact",
     include_navigation: bool = True,
-    kpi_mode: str | None = None,
+    kpi_mode: _RoomKpiMode | None = None,
 ) -> dict[str, Any]:
     return _custom_card(
-        "meltem-room-card",
+        _CARD_ROOM,
         unit=room.key,
         layout=layout,
         kpi_mode=kpi_mode,
@@ -176,19 +213,38 @@ def _room_card_config(
     )
 
 
+def _room_has_external_input(
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+    room: RoomConfig,
+    *,
+    entity_index: EntryEntityIndex | None = None,
+) -> bool:
+    if entity_index is not None:
+        room_entities = entity_index.units.get(room.key, _EMPTY_ENTITIES)
+        return any(key in room_entities for key in EXTERNAL_INPUT_REGISTERS)
+    return has_enabled_external_input_entities(hass, coordinator.entry_id, room.key)
+
+
 def _maintenance_logbook_card_config(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     lang: str,
+    *,
+    entity_index: EntryEntityIndex | None = None,
 ) -> dict[str, Any] | None:
     tracked: list[str] = []
-    entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+    resolved_index = (
+        entity_index
+        if entity_index is not None
+        else resolve_entry_entity_index(
+            hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        )
     )
-    if (gw_conn := entity_index.gateway.get("gateway_connectivity")) is not None:
+    if (gw_conn := resolved_index.gateway.get("gateway_connectivity")) is not None:
         tracked.append(gw_conn)
     for room in coordinator.rooms:
-        room_entities = entity_index.units[room.key]
+        room_entities = resolved_index.units.get(room.key, _EMPTY_ENTITIES)
         for key in _MAINTENANCE_LOGBOOK_ROOM_KEYS:
             if (entity_id := room_entities.get(key)) is not None:
                 tracked.append(entity_id)
@@ -208,8 +264,10 @@ def _room_detail_sections(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     room: RoomConfig,
+    *,
+    entity_index: EntryEntityIndex | None = None,
 ) -> list[dict[str, Any]]:
-    has_hrv = room.profile in HUMIDITY_PROFILES
+    has_hrv = _is_climate_room(room)
     primary_cards: list[dict[str, Any]] = [
         _room_card_config(
             room,
@@ -218,7 +276,7 @@ def _room_detail_sections(
             kpi_mode="air_quality" if has_hrv else None,
         ),
     ]
-    if has_hrv or has_enabled_external_input_entities(hass, coordinator.entry_id, room.key):
+    if has_hrv or _room_has_external_input(hass, coordinator, room, entity_index=entity_index):
         primary_cards.append(
             _unit_settings_card_config(room, show_profile_badge=False, show_unit_badge=False)
         )
@@ -245,19 +303,24 @@ def _overview_view(
     lang: str,
     *,
     include_subview_links: bool = False,
+    entity_index: EntryEntityIndex | None = None,
 ) -> dict[str, Any]:
     max_columns = 2
     if coordinator is None or not coordinator.rooms:
         sections = [_empty_section(lang)]
     elif len(coordinator.rooms) == 1:
-        sections = _room_detail_sections(hass, coordinator, coordinator.rooms[0])
+        sections = _room_detail_sections(
+            hass, coordinator, coordinator.rooms[0], entity_index=entity_index
+        )
     else:
         max_columns = 3 if len(coordinator.rooms) >= 3 else 2
-        room_layout = "tile" if len(coordinator.rooms) >= _OVERVIEW_TILE_THRESHOLD else "compact"
+        room_layout: _RoomCardLayout = (
+            "tile" if len(coordinator.rooms) >= _OVERVIEW_TILE_THRESHOLD else "compact"
+        )
         sections = [
             _grid_section(
                 _custom_card(
-                    "meltem-house-control-card",
+                    _CARD_HOUSE_CONTROL,
                     cross_ventilation_path=(
                         CROSS_VENTILATION_VIEW_PATH if include_subview_links else None
                     ),
@@ -281,7 +344,7 @@ def _overview_view(
     return _sections_view(
         title=t(lang, "dashboard.view_overview"),
         path=OVERVIEW_VIEW_PATH,
-        icon="mdi:air-filter",
+        icon=DASHBOARD_ICON,
         max_columns=max_columns,
         sections=sections,
     )
@@ -294,7 +357,7 @@ def _cross_ventilation_view(
     subview: bool = False,
 ) -> dict[str, Any]:
     if coordinator is not None and len(coordinator.rooms) >= 2:
-        climate_rooms = [room for room in coordinator.rooms if room.profile in HUMIDITY_PROFILES]
+        climate_rooms = [room for room in coordinator.rooms if _is_climate_room(room)]
         if len(climate_rooms) >= 2:
             chart_card = _climate_chart_card_config(
                 scope="house", default_metric="temp", show_unit_selector=True
@@ -308,7 +371,7 @@ def _cross_ventilation_view(
                 show_unit_selector=True,
             )
         sections = [
-            _grid_section(_custom_card("meltem-cross-ventilation-card")),
+            _grid_section(_custom_card(_CARD_CROSS_VENTILATION)),
             _grid_section(chart_card),
         ]
     else:
@@ -320,6 +383,45 @@ def _cross_ventilation_view(
         sections=sections,
         subview=subview,
     )
+
+
+def _multi_climate_sections(
+    climate_rooms: Sequence[RoomConfig],
+    *,
+    max_columns: int,
+    allow_room_nav: bool,
+) -> list[dict[str, Any]]:
+    sections = [
+        _grid_section(
+            _climate_chart_card_config(
+                scope="house",
+                default_metric="temp",
+                show_unit_selector=True,
+            ),
+            column_span=max_columns,
+        )
+    ]
+    if len(climate_rooms) >= _CLIMATE_MATRIX_THRESHOLD:
+        sections.append(
+            _grid_section(
+                _nav_card(
+                    _CARD_CLIMATE_MATRIX,
+                    include_room_navigation=allow_room_nav,
+                ),
+                column_span=max_columns,
+            )
+        )
+    sections.extend(
+        _grid_section(
+            _hrv_card_config(
+                room,
+                room_navigation_enabled=allow_room_nav,
+                chart_sync_enabled=True,
+            )
+        )
+        for room in climate_rooms
+    )
+    return sections
 
 
 def _climate_view(
@@ -335,7 +437,7 @@ def _climate_view(
     else:
         has_multi_rooms = len(coordinator.rooms) >= 2
         allow_room_nav = include_subview_links and has_multi_rooms
-        climate_rooms = [room for room in coordinator.rooms if room.profile in HUMIDITY_PROFILES]
+        climate_rooms = [room for room in coordinator.rooms if _is_climate_room(room)]
         if not climate_rooms:
             title = t(lang, "dashboard.view_history")
             sections = [
@@ -370,35 +472,10 @@ def _climate_view(
             ]
         else:
             max_columns = 3 if len(climate_rooms) >= 3 else 2
-            sections = [
-                _grid_section(
-                    _climate_chart_card_config(
-                        scope="house",
-                        default_metric="temp",
-                        show_unit_selector=True,
-                    ),
-                    column_span=max_columns,
-                )
-            ]
-            if len(climate_rooms) >= _CLIMATE_MATRIX_THRESHOLD:
-                sections.append(
-                    _grid_section(
-                        _nav_card(
-                            "meltem-climate-matrix-card",
-                            include_room_navigation=allow_room_nav,
-                        ),
-                        column_span=max_columns,
-                    )
-                )
-            sections.extend(
-                _grid_section(
-                    _hrv_card_config(
-                        room,
-                        room_navigation_enabled=allow_room_nav,
-                        chart_sync_enabled=True,
-                    )
-                )
-                for room in climate_rooms
+            sections = _multi_climate_sections(
+                climate_rooms,
+                max_columns=max_columns,
+                allow_room_nav=allow_room_nav,
             )
     return _sections_view(
         title=title,
@@ -415,22 +492,21 @@ def _maintenance_view(
     lang: str,
     *,
     include_subview_links: bool = False,
+    entity_index: EntryEntityIndex | None = None,
 ) -> dict[str, Any]:
     if coordinator is None:
         sections = [_empty_section(lang)]
     else:
         allow_room_nav = include_subview_links and len(coordinator.rooms) >= 2
-        logbook_card = _maintenance_logbook_card_config(hass, coordinator, lang)
-        left_cards = [
-            _nav_card("meltem-filter-maintenance-card", include_room_navigation=allow_room_nav)
-        ]
+        logbook_card = _maintenance_logbook_card_config(
+            hass, coordinator, lang, entity_index=entity_index
+        )
+        left_cards = [_nav_card(_CARD_FILTER_MAINTENANCE, include_room_navigation=allow_room_nav)]
         if logbook_card is not None:
             left_cards.append(logbook_card)
         sections = [
             _grid_section(*left_cards),
-            _grid_section(
-                _nav_card("meltem-system-health-card", include_room_navigation=allow_room_nav)
-            ),
+            _grid_section(_nav_card(_CARD_SYSTEM_HEALTH, include_room_navigation=allow_room_nav)),
         ]
     return _sections_view(
         title=t(lang, "dashboard.view_maintenance"),
@@ -444,12 +520,14 @@ def _room_subview(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     room: RoomConfig,
+    *,
+    entity_index: EntryEntityIndex | None = None,
 ) -> dict[str, Any]:
     return _sections_view(
         title=coordinator.unit_display_name(room),
         path=room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
-        icon="mdi:air-filter",
-        sections=_room_detail_sections(hass, coordinator, room),
+        icon=DASHBOARD_ICON,
+        sections=_room_detail_sections(hass, coordinator, room, entity_index=entity_index),
         subview=True,
     )
 
@@ -462,18 +540,45 @@ def build_dashboard_config(
 ) -> dict[str, Any]:
     """Build the complete Lovelace ``sections`` dashboard configuration."""
 
-    lang = normalize_language(language or hass.config.language)
+    lang = _resolve_language(hass, language)
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
+    if coordinator is None:
+        return {
+            "title": t(lang, "dashboard.title"),
+            "views": [_overview_view(hass, None, lang, include_subview_links=True)],
+        }
+
+    # Resolve gateway and all room entities once across overview, maintenance, and room subviews.
+    entity_index = resolve_entry_entity_index(
+        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+    )
+    has_multi_rooms = len(coordinator.rooms) >= 2
     views: list[dict[str, Any]] = [
-        _overview_view(hass, coordinator, lang, include_subview_links=True)
+        _overview_view(
+            hass,
+            coordinator,
+            lang,
+            include_subview_links=True,
+            entity_index=entity_index,
+        )
     ]
-    if coordinator is not None:
-        if len(coordinator.rooms) >= 2:
-            views.append(_climate_view(coordinator, lang, include_subview_links=True))
-        views.append(_maintenance_view(hass, coordinator, lang, include_subview_links=True))
-        if len(coordinator.rooms) >= 2:
-            views.append(_cross_ventilation_view(coordinator, lang, subview=True))
-            views.extend(_room_subview(hass, coordinator, room) for room in coordinator.rooms)
+    if has_multi_rooms:
+        views.append(_climate_view(coordinator, lang, include_subview_links=True))
+    views.append(
+        _maintenance_view(
+            hass,
+            coordinator,
+            lang,
+            include_subview_links=True,
+            entity_index=entity_index,
+        )
+    )
+    if has_multi_rooms:
+        views.append(_cross_ventilation_view(coordinator, lang, subview=True))
+        views.extend(
+            _room_subview(hass, coordinator, room, entity_index=entity_index)
+            for room in coordinator.rooms
+        )
     return {
         "title": t(lang, "dashboard.title"),
         "views": views,
@@ -490,8 +595,9 @@ def build_view_config(
 ) -> dict[str, Any]:
     """Build a single Lovelace view for the Meltem view strategy."""
 
-    lang = normalize_language(language or hass.config.language)
-    coordinator = resolve_loaded_coordinator(hass, unit=unit, entry_id=entry_id)
+    lang = _resolve_language(hass, language)
+    cleaned_unit = opt_str(unit)
+    coordinator = resolve_loaded_coordinator(hass, unit=cleaned_unit, entry_id=entry_id)
     if view == CROSS_VENTILATION_VIEW_PATH:
         return _cross_ventilation_view(coordinator, lang, subview=False)
     if view == CLIMATE_VIEW_PATH:
@@ -499,7 +605,7 @@ def build_view_config(
     if view == MAINTENANCE_VIEW_PATH:
         return _maintenance_view(hass, coordinator, lang, include_subview_links=False)
     if view == "room" and coordinator is not None:
-        room = resolve_room(hass, coordinator, unit=unit)
+        room = resolve_room(hass, coordinator, unit=cleaned_unit)
         if room is not None:
             return _room_subview(hass, coordinator, room)
     return _overview_view(hass, coordinator, lang, include_subview_links=False)
@@ -532,9 +638,7 @@ def _room_scoped_section_config(
         return _grid_section(_hrv_card_config(room))
     if section == "unit_settings":
         return _grid_section(_unit_settings_card_config(room))
-    return _grid_section(
-        _room_card_config(room, rooms=coordinator.rooms, layout="full", include_navigation=False)
-    )
+    return _grid_section(_room_card_config(room, layout="full", include_navigation=False))
 
 
 def build_section_config(
@@ -547,8 +651,9 @@ def build_section_config(
 ) -> dict[str, Any]:
     """Build a single Lovelace section for the Meltem section strategy."""
 
-    lang = normalize_language(language or hass.config.language)
-    coordinator = resolve_loaded_coordinator(hass, unit=unit, entry_id=entry_id)
+    lang = _resolve_language(hass, language)
+    cleaned_unit = opt_str(unit)
+    coordinator = resolve_loaded_coordinator(hass, unit=cleaned_unit, entry_id=entry_id)
     if coordinator is None:
         return _empty_section(lang)
     if section == "system_health":
@@ -557,6 +662,8 @@ def build_section_config(
         return _empty_section(lang)
     if (card_type := _SIMPLE_SECTIONS.get(section)) is not None:
         return _grid_section(_custom_card(card_type))
-    if section in ("hrv", "climate_chart", "unit_settings", "room"):
-        return _room_scoped_section_config(hass, coordinator, section=section, unit=unit, lang=lang)
-    return _grid_section(_custom_card("meltem-house-control-card"))
+    if section in _ROOM_SCOPED_SECTIONS:
+        return _room_scoped_section_config(
+            hass, coordinator, section=section, unit=cleaned_unit, lang=lang
+        )
+    return _grid_section(_custom_card(_CARD_HOUSE_CONTROL))

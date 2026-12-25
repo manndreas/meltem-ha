@@ -5,14 +5,15 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from operator import itemgetter
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from ..coercion import is_finite_number, opt_finite_round, opt_int, opt_int_or_none
+from ..coercion import is_finite_number, opt_finite_round, opt_int, opt_int_or_none, opt_str
 from ..const import (
-    CO2_PROFILES,
     CONF_CONNECTION_TYPE,
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
@@ -20,20 +21,24 @@ from ..const import (
     CONTROL_SETTING_LIMITS,
     DOMAIN,
     EXTERNAL_INPUT_LIMITS,
-    HUMIDITY_PROFILES,
+    READ_GROUP_ENTITY_KEYS,
     profile_label,
     profile_max_airflow,
 )
 from ..cumulative_diagnostics import CumulativeDiagnostics
-from ..diagnostics import redact_error
+from ..diagnostics import connection_secret, redact_error
 from ..i18n import normalize_language
 from ..models import (
+    EMPTY_READ_HEALTH,
     EMPTY_ROOM_STATE,
     GatewayRfStatistics,
     RoomConfig,
     RoomReadError,
+    RoomState,
     gateway_connected,
+    room_has_entity,
 )
+from ..read_health import group_stale
 from ..write_confirmation import (
     CONTROL_SETTING_WRITE_PREFIX,
     EXTERNAL_INPUT_WRITE_PREFIX,
@@ -54,6 +59,7 @@ from .schemas import (
     FilterMaintenanceItemPayload,
     FilterMaintenancePayload,
     SettingFieldPayload,
+    SettingUnitKind,
     SystemHealthCumulativeCountersPayload,
     SystemHealthGatewayPayload,
     SystemHealthPayload,
@@ -67,41 +73,54 @@ from .schemas import (
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
 
-_HUMIDITY_CONTROL_FIELDS: tuple[tuple[str, str], ...] = (
+_SECONDS_PER_DAY: Final = 86_400
+
+_HUMIDITY_CONTROL_FIELDS: Final[tuple[tuple[str, SettingUnitKind], ...]] = (
     ("humidity_starting_point", "%"),
     ("humidity_min_level", "%"),
     ("humidity_max_level", "%"),
 )
 
-_CO2_CONTROL_FIELDS: tuple[tuple[str, str], ...] = (
+_CO2_CONTROL_FIELDS: Final[tuple[tuple[str, SettingUnitKind], ...]] = (
     ("co2_starting_point", "ppm"),
     ("co2_min_level", "%"),
     ("co2_max_level", "%"),
 )
 
-_EXTERNAL_INPUT_FIELDS: tuple[tuple[str, str], ...] = (
+_EXTERNAL_INPUT_FIELDS: Final[tuple[tuple[str, SettingUnitKind], ...]] = (
     ("external_input_level", "%"),
     ("external_input_on_delay", "min"),
     ("external_input_run_on", "min"),
 )
 
-_SETTING_UNIT_BY_KEY: dict[str, str] = {
-    **dict(_HUMIDITY_CONTROL_FIELDS),
-    **dict(_CO2_CONTROL_FIELDS),
-    **dict(_EXTERNAL_INPUT_FIELDS),
-}
+_SETTING_UNIT_BY_KEY: Final[Mapping[str, SettingUnitKind]] = MappingProxyType(
+    {
+        **dict(_HUMIDITY_CONTROL_FIELDS),
+        **dict(_CO2_CONTROL_FIELDS),
+        **dict(_EXTERNAL_INPUT_FIELDS),
+    }
+)
 
-_WRITE_SEVERITY_ORDER: dict[WriteStatusKind, int] = {
-    "failed": 0,
-    "mismatch": 1,
-    "unconfirmed": 2,
-    "pending": 3,
-    "unverifiable": 4,
-    "confirmed": 5,
-    "superseded": 6,
-}
+_UNIT_SETTINGS_ENTITY_KEYS: Final[tuple[str, ...]] = (
+    "connectivity",
+    "operation_mode",
+    "humidity_extract_air",
+    "co2_extract_air",
+)
 
-_CUMULATIVE_ENTITY_KEYS: tuple[tuple[str, str], ...] = (
+_WRITE_SEVERITY_ORDER: Final[Mapping[WriteStatusKind, int]] = MappingProxyType(
+    {
+        "failed": 0,
+        "mismatch": 1,
+        "unconfirmed": 2,
+        "pending": 3,
+        "unverifiable": 4,
+        "confirmed": 5,
+        "superseded": 6,
+    }
+)
+
+_CUMULATIVE_ENTITY_KEYS: Final[tuple[tuple[str, str], ...]] = (
     ("modbus_attempts_total", "gateway_modbus_attempts_total"),
     ("modbus_failures_total", "gateway_modbus_failures_total"),
     ("link_recycles_total", "gateway_link_recycles_total"),
@@ -109,7 +128,7 @@ _CUMULATIVE_ENTITY_KEYS: tuple[tuple[str, str], ...] = (
     ("write_issues_total", "gateway_write_issues_total"),
 )
 
-_SYSTEM_HEALTH_UNIT_ENTITY_KEYS: tuple[str, ...] = (
+_SYSTEM_HEALTH_UNIT_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "connectivity",
     "data_health",
     "last_successful_update",
@@ -121,7 +140,7 @@ _SYSTEM_HEALTH_UNIT_ENTITY_KEYS: tuple[str, ...] = (
     "value_error_status",
 )
 
-_SYSTEM_HEALTH_GATEWAY_ENTITY_KEYS: tuple[str, ...] = (
+_SYSTEM_HEALTH_GATEWAY_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "gateway_connectivity",
     "gateway_connected_devices",
     "gateway_response_time",
@@ -132,17 +151,49 @@ _SYSTEM_HEALTH_GATEWAY_ENTITY_KEYS: tuple[str, ...] = (
     "gateway_rf_messages_current_hour",
 )
 
-_INTEGRATION_URL = f"/config/integrations/integration/{DOMAIN}"
-_REPAIRS_URL = "/config/repairs"
+_INTEGRATION_URL: Final = f"/config/integrations/integration/{DOMAIN}"
+_REPAIRS_URL: Final = "/config/repairs"
+
+
+def _device_url(device_id: str | None, *, is_admin: bool) -> str | None:
+    return f"/config/devices/device/{device_id}" if is_admin and device_id else None
+
+
+def _redacted_error_or_none(
+    message: object,
+    secret: str,
+    *,
+    include_errors: bool,
+) -> str | None:
+    if not include_errors or (cleaned := opt_str(message)) is None:
+        return None
+    return redact_error(cleaned, secret)
+
+
+def _timestamp_to_iso(raw_ts: object) -> str | None:
+    if not is_finite_number(raw_ts):
+        return None
+    try:
+        return datetime.fromtimestamp(raw_ts, tz=UTC).isoformat()
+    except OverflowError, OSError, ValueError:
+        return None
+
+
+def _setting_unit_for_write_key(write_key: str) -> str:
+    if write_key.startswith(CONTROL_SETTING_WRITE_PREFIX):
+        return _SETTING_UNIT_BY_KEY.get(write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX), "")
+    if write_key.startswith(EXTERNAL_INPUT_WRITE_PREFIX):
+        return _SETTING_UNIT_BY_KEY.get(write_key.removeprefix(EXTERNAL_INPUT_WRITE_PREFIX), "")
+    return ""
 
 
 def _build_setting_field(
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,
-    entities: Mapping[str, str],
     key: str,
-    unit: str,
+    unit: SettingUnitKind,
     *,
+    entity_id: str | None,
     limits: tuple[int, int, int],
     value: int | None,
     write_key: str | None,
@@ -151,7 +202,6 @@ def _build_setting_field(
     include_errors: bool = True,
 ) -> SettingFieldPayload:
     min_val, max_val, step = limits
-    entity_id = entities.get(key)
     write_status, write_detail = (
         setting_write_status(
             coordinator,
@@ -234,20 +284,22 @@ def build_unit_settings_response(
     ctrl_ok = available and coordinator.read_group_available(room.key, "control_settings")
     flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
 
-    supports_humidity = room.profile in HUMIDITY_PROFILES
-    supports_co2 = room.profile in CO2_PROFILES
+    supports_humidity = any(room_has_entity(room, key) for key, _ in _HUMIDITY_CONTROL_FIELDS)
+    supports_co2 = any(room_has_entity(room, key) for key, _ in _CO2_CONTROL_FIELDS)
     secret = entry_secret(hass, coordinator.entry_id)
 
-    def _control_fields(specs: tuple[tuple[str, str], ...]) -> list[SettingFieldPayload]:
+    def _control_fields(
+        specs: tuple[tuple[str, SettingUnitKind], ...],
+    ) -> list[SettingFieldPayload]:
         return [
             _build_setting_field(
                 coordinator,
                 room.key,
-                entities,
                 key,
                 unit_label,
+                entity_id=entities.get(key),
                 limits=CONTROL_SETTING_LIMITS[key],
-                value=getattr(state, key, None) if ctrl_ok else None,
+                value=opt_int_or_none(getattr(state, key, None)) if ctrl_ok else None,
                 write_key=f"{CONTROL_SETTING_WRITE_PREFIX}{key}",
                 lang=lang,
                 secret=secret,
@@ -258,27 +310,30 @@ def build_unit_settings_response(
 
     humidity_fields = _control_fields(_HUMIDITY_CONTROL_FIELDS) if supports_humidity else []
     co2_fields = _control_fields(_CO2_CONTROL_FIELDS) if supports_co2 else []
-    ext_fields = [
-        _build_setting_field(
-            coordinator,
-            room.key,
-            entities,
-            key,
-            unit_label,
-            limits=EXTERNAL_INPUT_LIMITS[key],
-            # Strictly opt-in: only inspect cached value when the entity is enabled and available.
-            value=(
-                coordinator.external_input_value(room.key, key)
-                if (key in entities and available)
-                else None
-            ),
-            write_key=f"{EXTERNAL_INPUT_WRITE_PREFIX}{key}" if key in entities else None,
-            lang=lang,
-            secret=secret,
-            include_errors=is_admin,
+    ext_fields: list[SettingFieldPayload] = []
+    for key, unit_label in _EXTERNAL_INPUT_FIELDS:
+        field_entity_id = entities.get(key)
+        is_enabled = field_entity_id is not None
+        ext_fields.append(
+            _build_setting_field(
+                coordinator,
+                room.key,
+                key,
+                unit_label,
+                entity_id=field_entity_id,
+                limits=EXTERNAL_INPUT_LIMITS[key],
+                # Strictly opt-in: only inspect cached value when the entity is enabled and available.
+                value=(
+                    opt_int_or_none(coordinator.external_input_value(room.key, key))
+                    if is_enabled and available
+                    else None
+                ),
+                write_key=f"{EXTERNAL_INPUT_WRITE_PREFIX}{key}" if is_enabled else None,
+                lang=lang,
+                secret=secret,
+                include_errors=is_admin,
+            )
         )
-        for key, unit_label in _EXTERNAL_INPUT_FIELDS
-    ]
 
     return {
         "found": True,
@@ -286,7 +341,7 @@ def build_unit_settings_response(
         "server_now_utc": now_iso,
         "entry_id": coordinator.entry_id,
         "unit_key": room.key,
-        "device_url": f"/config/devices/device/{device_id}" if is_admin and device_id else None,
+        "device_url": _device_url(device_id, is_admin=is_admin),
         "name": coordinator.unit_display_name(room),
         "profile_label": profile_label(room.profile),
         "max_airflow": profile_max_airflow(room.profile),
@@ -303,16 +358,7 @@ def build_unit_settings_response(
         "co2_settings": co2_fields,
         "external_input_enabled": any(item["enabled"] for item in ext_fields),
         "external_input_settings": ext_fields,
-        "entities": {
-            key: entities[key]
-            for key in (
-                "connectivity",
-                "operation_mode",
-                "humidity_extract_air",
-                "co2_extract_air",
-            )
-            if key in entities
-        },
+        "entities": {key: entities[key] for key in _UNIT_SETTINGS_ENTITY_KEYS if key in entities},
     }
 
 
@@ -321,11 +367,12 @@ def _filter_sort_key(
     item: FilterMaintenanceItemPayload,
 ) -> tuple[int, int, str, str]:
     days = item["days_until_filter_change"]
+    folded_name = item["name"].casefold()
     if item["filter_change_due"] is True or (days is not None and days <= 0):
-        return (0, 0, item["name"].lower(), room_key)
+        return (0, 0, folded_name, room_key)
     if days is not None:
-        return (1, days, item["name"].lower(), room_key)
-    return (2, 0, item["name"].lower(), room_key)
+        return (1, days, folded_name, room_key)
+    return (2, 0, folded_name, room_key)
 
 
 def build_filter_maintenance_response(
@@ -388,7 +435,7 @@ def build_filter_maintenance_response(
         }
         sortable_filters.append((_filter_sort_key(room.key, item), item))
 
-    sortable_filters.sort(key=lambda pair: pair[0])
+    sortable_filters.sort(key=itemgetter(0))
     return {
         "found": True,
         "language": lang,
@@ -412,9 +459,10 @@ def _empty_cumulative_payload() -> SystemHealthCumulativeCountersPayload:
     }
 
 
-def _connection_kind(hass: HomeAssistant, entry_id: str) -> ConnectionKind:
-    entry = hass.config_entries.async_get_entry(entry_id)
-    raw = entry.data.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL) if entry is not None else None
+def _connection_kind(entry_data: Mapping[str, object] | None) -> ConnectionKind:
+    raw = (
+        entry_data.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL) if entry_data is not None else None
+    )
     if raw == CONNECTION_RTU_OVER_TCP:
         return CONNECTION_RTU_OVER_TCP
     if raw == CONNECTION_MODBUS_TCP:
@@ -422,65 +470,72 @@ def _connection_kind(hass: HomeAssistant, entry_id: str) -> ConnectionKind:
     return CONNECTION_SERIAL
 
 
-def _build_unit_read_groups_and_writes(
+def _build_unit_read_groups(
+    room: RoomConfig,
+    state: RoomState,
+    *,
+    secret: str,
+    include_errors: bool,
+) -> list[SystemHealthReadGroupPayload]:
+    health_by_group = dict(state.group_read_health)
+    read_groups: list[SystemHealthReadGroupPayload] = []
+    for group_key, entity_keys in READ_GROUP_ENTITY_KEYS.items():
+        if not room.supports_any(entity_keys):
+            continue
+        health = health_by_group.get(group_key, EMPTY_READ_HEALTH)
+        read_groups.append(
+            {
+                "group": group_key,
+                "stale": group_stale(state, group_key),
+                "consecutive_failures": health.consecutive_failures,
+                "last_successful_read": (
+                    health.last_successful_read.isoformat()
+                    if health.last_successful_read is not None
+                    else None
+                ),
+                "last_attempt": (
+                    health.last_attempt.isoformat() if health.last_attempt is not None else None
+                ),
+                "last_error": _redacted_error_or_none(
+                    health.last_error, secret, include_errors=include_errors
+                ),
+            }
+        )
+    return read_groups
+
+
+def _build_unit_recent_writes(
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,
     *,
+    now: datetime,
+    now_monotonic: float,
     lang: str,
     secret: str,
-    include_errors: bool = True,
-) -> tuple[list[SystemHealthReadGroupPayload], list[SystemHealthWriteItemPayload]]:
-    attrs = coordinator.data_health_attributes(room_key)
-    read_groups: list[SystemHealthReadGroupPayload] = []
+    include_errors: bool,
+) -> list[SystemHealthWriteItemPayload]:
+    room_writes = coordinator.write_confirmations.for_room(room_key)
+    if not room_writes:
+        return []
     recent_writes: list[SystemHealthWriteItemPayload] = []
-
-    for key, details in attrs.items():
-        if key == "writes":
-            continue
-
-        stale_raw = details.get("stale")
-        last_ok = details.get("last_successful_read")
-        last_att = details.get("last_attempt")
-        last_err = details.get("last_error") if include_errors else None
-        read_groups.append(
+    for write_key, confirmation in room_writes.items():
+        status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
+        recent_writes.append(
             {
-                "group": key,
-                "stale": stale_raw if isinstance(stale_raw, bool) else None,
-                "consecutive_failures": opt_int(details.get("consecutive_failures")),
-                "last_successful_read": last_ok if isinstance(last_ok, str) else None,
-                "last_attempt": last_att if isinstance(last_att, str) else None,
-                "last_error": last_err if isinstance(last_err, str) and last_err else None,
+                "write_key": write_key,
+                "status": status,
+                "last_error": write_status_detail(
+                    confirmation,
+                    status,
+                    lang=lang,
+                    secret=secret,
+                    unit=_setting_unit_for_write_key(write_key),
+                    include_errors=include_errors,
+                ),
             }
         )
-
-    room_writes = coordinator.write_confirmations.for_room(room_key)
-    if room_writes:
-        now = dt_util.utcnow()
-        now_monotonic = time.monotonic()
-        for write_key, confirmation in room_writes.items():
-            status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
-            setting_key = write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX).removeprefix(
-                EXTERNAL_INPUT_WRITE_PREFIX
-            )
-            recent_writes.append(
-                {
-                    "write_key": write_key,
-                    "status": status,
-                    "last_error": write_status_detail(
-                        confirmation,
-                        status,
-                        lang=lang,
-                        secret=secret,
-                        unit=_SETTING_UNIT_BY_KEY.get(setting_key, ""),
-                        include_errors=include_errors,
-                    ),
-                }
-            )
-
-        recent_writes.sort(
-            key=lambda item: (_WRITE_SEVERITY_ORDER[item["status"]], item["write_key"])
-        )
-    return read_groups, recent_writes
+    recent_writes.sort(key=lambda item: (_WRITE_SEVERITY_ORDER[item["status"]], item["write_key"]))
+    return recent_writes
 
 
 def _build_cumulative_payload(
@@ -521,21 +576,15 @@ def _build_cumulative_payload(
 
 
 def _build_system_health_gateway(
-    hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     gw_entities: Mapping[str, str],
     *,
+    connection_type: ConnectionKind,
     available_count: int,
     secret: str,
     is_admin: bool,
 ) -> SystemHealthGatewayPayload:
-    gw_device_id = coordinator.gateway_device_id
     transport = coordinator.client.transport_diagnostics()
-
-    raw_ts = transport.get("last_answer_timestamp")
-    last_answer_iso = (
-        datetime.fromtimestamp(raw_ts, tz=UTC).isoformat() if is_finite_number(raw_ts) else None
-    )
 
     # Strictly opt-in gateway observations: inspect cached values only if entity is enabled.
     reported_devices = (
@@ -548,40 +597,46 @@ def _build_system_health_gateway(
         if "gateway_uptime" in gw_entities
         else None
     )
-    uptime_days = round(raw_uptime / 86_400, 1) if raw_uptime is not None else None
+    uptime_days = (
+        opt_finite_round(raw_uptime / _SECONDS_PER_DAY, 1)
+        if raw_uptime is not None and raw_uptime >= 0
+        else None
+    )
 
     rf_load_current: float | None = None
     rf_messages_current: int | None = None
-    rf_stats = coordinator.optional_gateway_value("rf_statistics")
-    if isinstance(rf_stats, GatewayRfStatistics):
-        if "gateway_rf_load_current_hour" in gw_entities:
+    want_rf_load = "gateway_rf_load_current_hour" in gw_entities
+    want_rf_messages = "gateway_rf_messages_current_hour" in gw_entities
+    if (want_rf_load or want_rf_messages) and isinstance(
+        rf_stats := coordinator.optional_gateway_value("rf_statistics"),
+        GatewayRfStatistics,
+    ):
+        if want_rf_load:
             rf_load_current = opt_finite_round(rf_stats.load_current_hour, 2)
-        if "gateway_rf_messages_current_hour" in gw_entities:
-            rf_messages_current = rf_stats.messages_current_hour
+        if want_rf_messages:
+            rf_messages_current = opt_int_or_none(rf_stats.messages_current_hour)
 
     last_job_err = coordinator.last_job_error
     return {
         "connected": gateway_connected(transport),
-        "connection_type": _connection_kind(hass, coordinator.entry_id),
+        "connection_type": connection_type,
         "configured_unit_count": len(coordinator.rooms),
         "available_unit_count": available_count,
         "reported_device_count": reported_devices,
         "mean_response_time_ms": opt_finite_round(transport.get("mean_response_time_ms")),
         "request_success_rate": opt_finite_round(transport.get("request_success_rate")),
-        "last_answer_iso": last_answer_iso,
-        "consecutive_timeouts": opt_int(transport.get("consecutive_timeouts")),
+        "last_answer_iso": _timestamp_to_iso(transport.get("last_answer_timestamp")),
+        "consecutive_timeouts": max(0, opt_int(transport.get("consecutive_timeouts"))),
         "backoff_seconds": opt_finite_round(coordinator.backoff_seconds),
         "last_job_error": (
-            redact_error(str(last_job_err), secret)
+            redact_error(opt_str(str(last_job_err)) or type(last_job_err).__name__, secret)
             if is_admin and last_job_err is not None
             else None
         ),
         "uptime_days": uptime_days,
         "rf_load_current_hour": rf_load_current,
         "rf_messages_current_hour": rf_messages_current,
-        "device_url": (
-            f"/config/devices/device/{gw_device_id}" if is_admin and gw_device_id else None
-        ),
+        "device_url": _device_url(coordinator.gateway_device_id, is_admin=is_admin),
         "entities": {
             key: gw_entities[key]
             for key in _SYSTEM_HEALTH_GATEWAY_ENTITY_KEYS
@@ -598,18 +653,13 @@ def _build_system_health_unit(
     *,
     available: bool,
     room_err: RoomReadError | None,
+    now: datetime,
+    now_monotonic: float,
     lang: str,
     secret: str,
     is_admin: bool,
 ) -> SystemHealthUnitPayload:
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
-    read_groups, recent_writes = _build_unit_read_groups_and_writes(
-        coordinator,
-        room.key,
-        lang=lang,
-        secret=secret,
-        include_errors=is_admin,
-    )
     status_ok = available and coordinator.read_group_available(room.key, "status")
     last_update_dt = coordinator.last_successful_room_update(room.key)
     return {
@@ -617,7 +667,7 @@ def _build_system_health_unit(
         "name": coordinator.unit_display_name(room),
         "profile_label": profile_label(room.profile),
         "slave": room.slave,
-        "device_url": (f"/config/devices/device/{device_id}" if is_admin and device_id else None),
+        "device_url": _device_url(device_id, is_admin=is_admin),
         "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         "available": available,
         "connectivity": coordinator.room_connectivity(room.key),
@@ -625,8 +675,10 @@ def _build_system_health_unit(
         "last_successful_update": (
             last_update_dt.isoformat() if last_update_dt is not None else None
         ),
-        "last_room_error": (
-            redact_error(room_err.message, secret) if is_admin and room_err is not None else None
+        "last_room_error": _redacted_error_or_none(
+            room_err.message if room_err is not None else None,
+            secret,
+            include_errors=is_admin,
         ),
         "rf_signal_strength": optional_room_value(
             coordinator,
@@ -669,8 +721,21 @@ def _build_system_health_unit(
             state.value_error_status,
             requires_room_available=False,
         ),
-        "read_groups": read_groups,
-        "recent_writes": recent_writes,
+        "read_groups": _build_unit_read_groups(
+            room,
+            state,
+            secret=secret,
+            include_errors=is_admin,
+        ),
+        "recent_writes": _build_unit_recent_writes(
+            coordinator,
+            room.key,
+            now=now,
+            now_monotonic=now_monotonic,
+            lang=lang,
+            secret=secret,
+            include_errors=is_admin,
+        ),
         "entities": {
             key: room_entities[key]
             for key in _SYSTEM_HEALTH_UNIT_ENTITY_KEYS
@@ -689,7 +754,8 @@ def build_system_health_response(
     """Build gateway link telemetry, unit read/write health, and cumulative stats from memory."""
 
     lang = normalize_language(language or hass.config.language)
-    now_iso = dt_util.utcnow().isoformat()
+    now = dt_util.utcnow()
+    now_iso = now.isoformat()
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
         return {
@@ -704,7 +770,11 @@ def build_system_health_response(
             "repairs_url": _REPAIRS_URL if is_admin else None,
         }
 
-    secret = entry_secret(hass, coordinator.entry_id)
+    entry = hass.config_entries.async_get_entry(coordinator.entry_id)
+    entry_data = entry.data if entry is not None else None
+    secret = connection_secret(entry_data) if entry_data is not None else ""
+    connection_type = _connection_kind(entry_data)
+    now_monotonic = time.monotonic()
     entity_index = resolve_entry_entity_index(
         hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
     )
@@ -725,6 +795,8 @@ def build_system_health_response(
                 entity_index.unit_device_ids[room.key],
                 available=available,
                 room_err=last_room_errors.get(room.key),
+                now=now,
+                now_monotonic=now_monotonic,
                 lang=lang,
                 secret=secret,
                 is_admin=is_admin,
@@ -737,9 +809,9 @@ def build_system_health_response(
         "server_now_utc": now_iso,
         "entry_id": coordinator.entry_id,
         "gateway": _build_system_health_gateway(
-            hass,
             coordinator,
             gw_entities,
+            connection_type=connection_type,
             available_count=available_count,
             secret=secret,
             is_admin=is_admin,

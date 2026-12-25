@@ -10,9 +10,11 @@ from collections.abc import Callable, Mapping
 from typing import Any, Final, Literal
 
 from homeassistant.components import websocket_api
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 
+from ..coercion import opt_str
 from .const import SIGNAL_FRONTEND_UPDATE
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,21 +30,21 @@ FRONTEND_TOPIC_CONFIG: Final[FrontendUpdateTopic] = "config"
 ALL_SUBSCRIPTION_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
     {FRONTEND_TOPIC_ROOM, FRONTEND_TOPIC_DIAGNOSTICS}
 )
-_WILDCARD_TOPICS: Final[frozenset[str]] = frozenset({FRONTEND_TOPIC_ALL, FRONTEND_TOPIC_CONFIG})
+_WILDCARD_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {FRONTEND_TOPIC_ALL, FRONTEND_TOPIC_CONFIG}
+)
 # Pure wall-clock fields whose value drifts even when no ventilation state changed.
 _VOLATILE_CLOCK_KEYS: Final[frozenset[str]] = frozenset({"server_now_utc"})
-
-
-def _hash_json(obj: Any) -> bytes:
-    encoded = json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    return hashlib.blake2b(encoded, digest_size=16).digest()
 
 
 def _payload_digest(payload: Mapping[str, Any]) -> bytes:
     """Hash semantic payload content while ignoring wall-clock timestamp fields."""
 
     semantic = {k: v for k, v in payload.items() if k not in _VOLATILE_CLOCK_KEYS}
-    return _hash_json(semantic)
+    encoded = json.dumps(semantic, sort_keys=True, separators=(",", ":"), default=str).encode(
+        "utf-8"
+    )
+    return hashlib.blake2b(encoded, digest_size=16).digest()
 
 
 def _topic_matches(topic: str, subscribed_topics: frozenset[FrontendUpdateTopic]) -> bool:
@@ -62,19 +64,164 @@ def async_notify_frontend_update(
     async_dispatcher_send(hass, SIGNAL_FRONTEND_UPDATE, entry_id, room_key, topic)
 
 
-def _extract_str(payload: Mapping[str, Any], key: str) -> str | None:
-    """Return a string field from ``payload``, or ``None`` if absent or non-string."""
-
-    value = payload.get(key)
-    return value if isinstance(value, str) else None
-
-
 def _matches_scope(expected: str | None, actual: str | None) -> bool:
     """Return True when an optional broadcast scope matches the subscription scope."""
 
     return expected is None or actual is None or actual == expected
 
 
+@callback
+def _noop_unsubscribe() -> None:
+    """No-op unsubscribe callback used after teardown or while HA is stopping."""
+
+
+@callback
+def _send_initial(
+    connection: websocket_api.ActiveConnection,
+    msg_id: int,
+    initial: Mapping[str, Any],
+    unsubscribe: CALLBACK_TYPE,
+) -> None:
+    """Register unsubscribe, send result, and emit the initial event atomically."""
+
+    # HA WS protocol requires registering unsubscribe and sending result before any event.
+    connection.subscriptions[msg_id] = unsubscribe
+    try:
+        connection.send_result(msg_id)
+        connection.send_message(websocket_api.event_message(msg_id, initial))
+    except BaseException:
+        unsubscribe()
+        connection.subscriptions.pop(msg_id, None)
+        raise
+
+
+class _WidgetSubscription:
+    """Coalesced, scope-filtered WebSocket push subscription for one widget stream."""
+
+    __slots__ = (
+        "_active",
+        "_build_payload",
+        "_connection",
+        "_hass",
+        "_last_digest",
+        "_msg_id",
+        "_pending_handle",
+        "_resolved_room_key",
+        "_scope_to_room",
+        "_target_entry_id",
+        "_topics",
+        "_unsub_dispatcher",
+        "_unsub_stop",
+    )
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg_id: int,
+        *,
+        build_payload: Callable[[], Mapping[str, Any]],
+        topics: frozenset[FrontendUpdateTopic],
+        scope_to_room: bool,
+        initial: Mapping[str, Any],
+    ) -> None:
+        self._hass = hass
+        self._connection = connection
+        self._msg_id = msg_id
+        self._build_payload = build_payload
+        self._topics = topics
+        self._scope_to_room = scope_to_room
+        self._target_entry_id: str | None = None
+        self._resolved_room_key: str | None = None
+        self._update_scope(initial)
+        self._last_digest = _payload_digest(initial)
+        self._pending_handle: asyncio.TimerHandle | None = None
+        self._active = True
+        self._unsub_dispatcher: CALLBACK_TYPE = async_dispatcher_connect(
+            hass, SIGNAL_FRONTEND_UPDATE, self._on_signal
+        )
+        self._unsub_stop: CALLBACK_TYPE | None = hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, self._on_hass_stop
+        )
+
+    @callback
+    def _update_scope(self, payload: Mapping[str, Any]) -> None:
+        self._target_entry_id = opt_str(payload.get("entry_id"))
+        if self._scope_to_room:
+            self._resolved_room_key = opt_str(payload.get("unit_key"))
+
+    @callback
+    def _flush(self) -> None:
+        self._pending_handle = None
+        try:
+            payload = self._build_payload()
+            digest = _payload_digest(payload)
+        except Exception:
+            _LOGGER.debug(
+                "Failed building WS push payload for subscription %s",
+                self._msg_id,
+                exc_info=True,
+            )
+            return
+        if not self._active or self._hass.is_stopping:
+            return
+        self._update_scope(payload)
+        if digest == self._last_digest:
+            return
+        try:
+            self._connection.send_message(websocket_api.event_message(self._msg_id, payload))
+        except Exception:
+            _LOGGER.debug(
+                "Failed sending WS push payload for subscription %s",
+                self._msg_id,
+                exc_info=True,
+            )
+            return
+        self._last_digest = digest
+
+    @callback
+    def _on_signal(
+        self,
+        updated_entry_id: str | None,
+        updated_room_key: str | None = None,
+        topic: str = FRONTEND_TOPIC_ALL,
+    ) -> None:
+        if (
+            not self._active
+            or self._hass.is_stopping
+            or not _topic_matches(topic, self._topics)
+            or not _matches_scope(self._target_entry_id, updated_entry_id)
+            or not _matches_scope(self._resolved_room_key, updated_room_key)
+        ):
+            return
+        if self._pending_handle is None:
+            self._pending_handle = self._hass.loop.call_later(_COALESCE_DELAY_SECONDS, self._flush)
+
+    @callback
+    def _on_hass_stop(self, _event: Event[Any]) -> None:
+        self._unsub_stop = None
+        self.unsubscribe()
+
+    @callback
+    def unsubscribe(self) -> None:
+        """Cancel pending flushes and detach dispatcher/stop listeners idempotently."""
+
+        if not self._active:
+            return
+        self._active = False
+        if self._pending_handle is not None:
+            self._pending_handle.cancel()
+            self._pending_handle = None
+        unsub_dispatcher = self._unsub_dispatcher
+        self._unsub_dispatcher = _noop_unsubscribe
+        unsub_dispatcher()
+        if self._unsub_stop is not None:
+            unsub_stop = self._unsub_stop
+            self._unsub_stop = None
+            unsub_stop()
+
+
+@callback
 def subscribe_widget_payload(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -87,76 +234,16 @@ def subscribe_widget_payload(
     """Send initial payload and push coalesced changed updates until client unsubscribes."""
 
     initial = build_payload()
-    target_entry_id = _extract_str(initial, "entry_id")
-    resolved_room_key = _extract_str(initial, "unit_key") if scope_to_room else None
-    last_digest = _payload_digest(initial)
-
-    pending_handle: asyncio.TimerHandle | None = None
-    active = True
-
-    @callback
-    def _flush() -> None:
-        nonlocal pending_handle, target_entry_id, resolved_room_key, last_digest
-        pending_handle = None
-        if not active:
-            return
-        try:
-            payload = build_payload()
-        except Exception:
-            _LOGGER.debug(
-                "Failed building WS push payload for subscription %s",
-                msg_id,
-                exc_info=True,
-            )
-            return
-        target_entry_id = _extract_str(payload, "entry_id")
-        if scope_to_room:
-            resolved_room_key = _extract_str(payload, "unit_key")
-        digest = _payload_digest(payload)
-        if digest == last_digest:
-            return
-        try:
-            connection.send_message(websocket_api.event_message(msg_id, payload))
-        except Exception:
-            _LOGGER.debug(
-                "Failed sending WS push payload for subscription %s",
-                msg_id,
-                exc_info=True,
-            )
-            return
-        last_digest = digest
-
-    @callback
-    def _on_signal(
-        updated_entry_id: str | None,
-        updated_room_key: str | None = None,
-        topic: str = FRONTEND_TOPIC_ALL,
-    ) -> None:
-        nonlocal pending_handle
-        if (
-            not active
-            or not _topic_matches(topic, topics)
-            or not _matches_scope(target_entry_id, updated_entry_id)
-            or not _matches_scope(resolved_room_key, updated_room_key)
-        ):
-            return
-        if pending_handle is None:
-            pending_handle = hass.loop.call_later(_COALESCE_DELAY_SECONDS, _flush)
-
-    unsub_dispatcher = async_dispatcher_connect(hass, SIGNAL_FRONTEND_UPDATE, _on_signal)
-
-    @callback
-    def _unsubscribe() -> None:
-        nonlocal active, pending_handle
-        if not active:
-            return
-        active = False
-        if pending_handle is not None:
-            pending_handle.cancel()
-            pending_handle = None
-        unsub_dispatcher()
-
-    # HA WS protocol requires registering unsubscribe and sending result before any event.
-    connection.subscriptions[msg_id] = _unsubscribe
-    connection.send_result(msg_id)
-    connection.send_message(websocket_api.event_message(msg_id, initial))
+    if hass.is_stopping:
+        _send_initial(connection, msg_id, initial, _noop_unsubscribe)
+        return
+    subscription = _WidgetSubscription(
+        hass,
+        connection,
+        msg_id,
+        build_payload=build_payload,
+        topics=topics,
+        scope_to_room=scope_to_room,
+        initial=initial,
+    )
+    _send_initial(connection, msg_id, initial, subscription.unsubscribe)

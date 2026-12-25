@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 
 import probatio as vol
 from homeassistant.components import websocket_api
@@ -48,6 +48,19 @@ from .widgets import (
     build_unit_settings_response,
 )
 
+_CLIMATE_CHART_SCOPES: Final[tuple[str, ...]] = ("room", "house")
+_ROOM_ONLY_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset({FRONTEND_TOPIC_ROOM})
+_DASHBOARD_CONFIG_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_DASHBOARD_CONFIG,
+        vol.Optional("language"): str,
+        vol.Optional("entry_id"): str,
+        vol.Optional("view"): str,
+        vol.Optional("section"): str,
+        vol.Optional("unit"): str,
+    }
+)
+
 
 @dataclass(frozen=True, slots=True)
 class WidgetCommandSpec:
@@ -60,11 +73,11 @@ class WidgetCommandSpec:
     include_entity_id: bool = False
     include_scope: bool = False
     pass_is_admin: bool = False
-    scope_to_room: bool = True
+    scope_to_room: bool = False
     topics: frozenset[FrontendUpdateTopic] = ALL_SUBSCRIPTION_TOPICS
 
 
-WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
+WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
     WidgetCommandSpec(
         ws_type=WS_TYPE_HOUSE_OVERVIEW,
         subscribe_type=WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
@@ -79,6 +92,7 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         include_unit=True,
         include_entity_id=True,
         pass_is_admin=True,
+        scope_to_room=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
@@ -95,15 +109,15 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         include_unit=True,
         include_entity_id=True,
         include_scope=True,
+        # Must stay unscoped even in scope="room" so available_units tracks all rooms.
         scope_to_room=False,
-        topics=frozenset({FRONTEND_TOPIC_ROOM}),
+        topics=_ROOM_ONLY_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CLIMATE_MATRIX,
         subscribe_type=WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
         builder=build_climate_matrix_response,
-        scope_to_room=False,
-        topics=frozenset({FRONTEND_TOPIC_ROOM}),
+        topics=_ROOM_ONLY_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_UNIT_SETTINGS,
@@ -112,13 +126,14 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
         include_unit=True,
         include_entity_id=True,
         pass_is_admin=True,
+        scope_to_room=True,
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_FILTER_MAINTENANCE,
         subscribe_type=WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
         builder=build_filter_maintenance_response,
-        topics=frozenset({FRONTEND_TOPIC_ROOM}),
+        topics=_ROOM_ONLY_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_SYSTEM_HEALTH,
@@ -131,7 +146,7 @@ WIDGET_COMMAND_SPECS: tuple[WidgetCommandSpec, ...] = (
 
 
 def _widget_command_schema(ws_type: str, spec: WidgetCommandSpec) -> vol.Schema:
-    fields: dict[Any, Any] = {
+    fields: dict[vol.Marker, Any] = {
         vol.Required("type"): ws_type,
         vol.Optional("language"): str,
         vol.Optional("entry_id"): str,
@@ -141,21 +156,19 @@ def _widget_command_schema(ws_type: str, spec: WidgetCommandSpec) -> vol.Schema:
     if spec.include_entity_id:
         fields[vol.Optional("entity_id")] = str
     if spec.include_scope:
-        fields[vol.Optional("scope")] = vol.In(("room", "house"))
+        fields[vol.Optional("scope")] = vol.In(_CLIMATE_CHART_SCOPES)
     return websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(fields)
 
 
 def _connection_is_admin(connection: websocket_api.ActiveConnection) -> bool:
-    user = getattr(connection, "user", None)
-    return bool(user is not None and getattr(user, "is_admin", False))
+    return getattr(getattr(connection, "user", None), "is_admin", False) is True
 
 
 def _extract_widget_kwargs(
     spec: WidgetCommandSpec,
     msg: Mapping[str, Any],
-    connection: websocket_api.ActiveConnection,
-) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {
+) -> dict[str, str | None]:
+    kwargs: dict[str, str | None] = {
         "language": opt_str(msg.get("language")),
         "entry_id": opt_str(msg.get("entry_id")),
     }
@@ -165,9 +178,19 @@ def _extract_widget_kwargs(
         kwargs["entity_id"] = opt_str(msg.get("entity_id"))
     if spec.include_scope:
         kwargs["scope"] = opt_str(msg.get("scope"))
-    if spec.pass_is_admin:
-        kwargs["is_admin"] = _connection_is_admin(connection)
     return kwargs
+
+
+def _build_widget_payload(
+    spec: WidgetCommandSpec,
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    kwargs: Mapping[str, str | None],
+) -> Mapping[str, Any]:
+    if spec.pass_is_admin:
+        # Evaluate admin state on every build so permission revocation takes effect on live pushes.
+        return spec.builder(hass, **kwargs, is_admin=_connection_is_admin(connection))
+    return spec.builder(hass, **kwargs)
 
 
 def _make_oneshot_handler(
@@ -179,8 +202,8 @@ def _make_oneshot_handler(
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
-        kwargs = _extract_widget_kwargs(spec, msg, connection)
-        connection.send_result(msg["id"], spec.builder(hass, **kwargs))
+        kwargs = _extract_widget_kwargs(spec, msg)
+        connection.send_result(msg["id"], _build_widget_payload(spec, hass, connection, kwargs))
 
     return _handler
 
@@ -194,12 +217,17 @@ def _make_subscribe_handler(
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
-        kwargs = _extract_widget_kwargs(spec, msg, connection)
+        kwargs = _extract_widget_kwargs(spec, msg)
+
+        @callback
+        def _build_payload() -> Mapping[str, Any]:
+            return _build_widget_payload(spec, hass, connection, kwargs)
+
         subscribe_widget_payload(
             hass,
             connection,
             msg["id"],
-            build_payload=lambda: spec.builder(hass, **kwargs),
+            build_payload=_build_payload,
             topics=spec.topics,
             scope_to_room=spec.scope_to_room,
         )
@@ -219,24 +247,17 @@ def _ws_handle_dashboard_config(
     unit = opt_str(msg.get("unit"))
     entry_id = opt_str(msg.get("entry_id"))
     if (section := opt_str(msg.get("section"))) is not None:
-        connection.send_result(
-            msg["id"],
-            build_section_config(
-                hass, section=section, unit=unit, entry_id=entry_id, language=language
-            ),
+        result = build_section_config(
+            hass, section=section, unit=unit, entry_id=entry_id, language=language
         )
-        return
-    if (view := opt_str(msg.get("view"))) is not None:
-        connection.send_result(
-            msg["id"],
-            build_view_config(hass, view=view, unit=unit, entry_id=entry_id, language=language),
-        )
-        return
-    connection.send_result(
-        msg["id"], build_dashboard_config(hass, entry_id=entry_id, language=language)
-    )
+    elif (view := opt_str(msg.get("view"))) is not None:
+        result = build_view_config(hass, view=view, unit=unit, entry_id=entry_id, language=language)
+    else:
+        result = build_dashboard_config(hass, entry_id=entry_id, language=language)
+    connection.send_result(msg["id"], result)
 
 
+@callback
 def register_ws_commands(hass: HomeAssistant) -> None:
     """Register all one-shot and push-subscription Meltem WebSocket commands."""
 
@@ -244,16 +265,7 @@ def register_ws_commands(hass: HomeAssistant) -> None:
         hass,
         WS_TYPE_DASHBOARD_CONFIG,
         _ws_handle_dashboard_config,
-        websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
-            {
-                vol.Required("type"): WS_TYPE_DASHBOARD_CONFIG,
-                vol.Optional("language"): str,
-                vol.Optional("entry_id"): str,
-                vol.Optional("view"): str,
-                vol.Optional("section"): str,
-                vol.Optional("unit"): str,
-            }
-        ),
+        _DASHBOARD_CONFIG_SCHEMA,
     )
 
     for spec in WIDGET_COMMAND_SPECS:

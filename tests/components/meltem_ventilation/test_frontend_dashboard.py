@@ -18,6 +18,7 @@ from custom_components.meltem_ventilation.frontend.const import (
 )
 from custom_components.meltem_ventilation.frontend.widgets import (
     EntryEntityIndex,
+    resolve_entry_entity_index,
     room_view_path,
 )
 from custom_components.meltem_ventilation.models import RoomConfig, RoomState
@@ -556,3 +557,134 @@ class TestDashboardLayouts:
         )
         assert room_view_path("living_room", rooms=colliding_rooms, slave=2) == "room-living-room-2"
         assert room_view_path("living-room", rooms=colliding_rooms, slave=3) == "room-living-room-3"
+
+    async def test_whitespace_language_and_unit_fallbacks_and_bcp47_normalization(
+        self, hass: HomeAssistant
+    ) -> None:
+        rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2),
+            RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3),
+        ]
+        attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states={r.key: RoomState() for r in rooms},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        hass.config.language = "de"
+
+        # Whitespace-only language override falls back to hass.config.language instead of "en".
+        assert build_dashboard_config(hass, language="   ")["title"] == "Meltem Lüftung"
+        assert build_view_config(hass, view=MAINTENANCE_VIEW_PATH, language="  ")["title"] == (
+            "Wartung & System"
+        )
+        assert build_section_config(hass, section="room", unit="missing", language=" ")["cards"][0][
+            "title"
+        ] == ("Keine Meltem-Geräte eingerichtet")
+
+        # BCP-47 regional tag normalizes cleanly; unsupported locale falls back to English.
+        assert build_dashboard_config(hass, language="de-AT")["title"] == "Meltem Lüftung"
+        assert build_dashboard_config(hass, language="fr-FR")["title"] == "Meltem Ventilation"
+
+        # Whitespace-only unit on multi-room climate_chart resolves to house chart like unit=None.
+        blank_chart = build_section_config(hass, section="climate_chart", unit="   ")["cards"][0]
+        assert blank_chart["type"] == "custom:meltem-climate-chart-card"
+        assert blank_chart["scope"] == "house"
+        assert blank_chart["show_unit_selector"] is True
+
+    async def test_dashboard_reuses_single_entity_index_pass_for_plain_rooms(
+        self, hass: HomeAssistant
+    ) -> None:
+        rooms = [
+            RoomConfig(key="slave_4", name="Bath", profile="s_plain", slave=4),
+            RoomConfig(key="slave_5", name="Hall", profile="ii_plain", slave=5),
+        ]
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states={r.key: RoomState() for r in rooms},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        register_unit_entities(hass, entry, "slave_4", [("number", "external_input_level")])
+        coord.set_external_input_enabled("slave_4", "external_input_level", True)
+
+        with patch(
+            "custom_components.meltem_ventilation.frontend.dashboard.resolve_entry_entity_index",
+            wraps=resolve_entry_entity_index,
+        ) as spy_index:
+            dash = build_dashboard_config(hass, language="en")
+
+        assert spy_index.call_count == 1
+        bath_view = next(v for v in dash["views"] if v["path"] == "room-slave-4")
+        hall_view = next(v for v in dash["views"] if v["path"] == "room-slave-5")
+        assert [c["type"] for c in bath_view["sections"][0]["cards"]] == [
+            "custom:meltem-room-card",
+            "custom:meltem-unit-settings-card",
+        ]
+        assert [c["type"] for c in hall_view["sections"][0]["cards"]] == ["custom:meltem-room-card"]
+
+    async def test_dashboard_colliding_room_slugs_match_overview_links_and_subviews(
+        self, hass: HomeAssistant
+    ) -> None:
+        rooms = [
+            RoomConfig(key="living_room", name="Living North", profile="ii_plain", slave=2),
+            RoomConfig(key="living-room", name="Living South", profile="ii_f", slave=3),
+        ]
+        attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states={r.key: RoomState() for r in rooms},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+
+        dash = build_dashboard_config(hass, language="en")
+        ov_paths = [sec["cards"][0]["navigation_path"] for sec in dash["views"][0]["sections"][1:]]
+        subview_paths = [
+            view["path"] for view in dash["views"] if view.get("path", "").startswith("room-")
+        ]
+        assert ov_paths == ["room-living-room-2", "room-living-room-3"]
+        assert subview_paths == ov_paths
+
+    async def test_multi_entry_isolation_and_mutable_grid_options_safety(
+        self, hass: HomeAssistant
+    ) -> None:
+        gw1_rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2),
+            RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3),
+        ]
+        gw2_room = RoomConfig(key="gw2_office", name="Office", profile="ii_plain", slave=2)
+        attach_loaded_entry(
+            hass,
+            rooms=gw1_rooms,
+            states={r.key: RoomState() for r in gw1_rooms},
+            entry_id="dash-gw-1",
+            port="/dev/serial/by-id/usb-dash-gw1",
+        )
+        entry2, _coord2 = attach_loaded_entry(
+            hass,
+            rooms=[gw2_room],
+            states={"gw2_office": RoomState()},
+            entry_id="dash-gw-2",
+            port="/dev/serial/by-id/usb-dash-gw2",
+        )
+
+        # Explicit entry_id scopes the full dashboard to entry 2 (single plain unit layout).
+        gw2_dash = build_dashboard_config(hass, entry_id=entry2.entry_id, language="en")
+        assert [v["path"] for v in gw2_dash["views"]] == ["overview", MAINTENANCE_VIEW_PATH]
+        assert gw2_dash["views"][0]["sections"][0]["cards"][0]["unit"] == "gw2_office"
+
+        # Unknown entry_id falls back cleanly to empty overview without leaking entry 1.
+        missing_dash = build_dashboard_config(hass, entry_id="missing-entry", language="en")
+        assert [v["path"] for v in missing_dash["views"]] == ["overview"]
+        assert missing_dash["views"][0]["sections"][0]["cards"][0]["type"] == "markdown"
+
+        # Section strategy resolves a room on the second gateway by display name.
+        gw2_sec = build_section_config(hass, section="room", unit="Office", language="en")
+        assert gw2_sec["cards"][0]["unit"] == "gw2_office"
+
+        # Returned card configs own independent grid_options dicts.
+        gw1_dash = build_dashboard_config(hass, entry_id="dash-gw-1", language="en")
+        first_card = gw1_dash["views"][0]["sections"][0]["cards"][0]
+        second_card = gw1_dash["views"][0]["sections"][1]["cards"][0]
+        first_card["grid_options"]["columns"] = 6
+        assert second_card["grid_options"]["columns"] == "full"

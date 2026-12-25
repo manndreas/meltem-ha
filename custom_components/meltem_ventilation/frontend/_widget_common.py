@@ -6,7 +6,10 @@ import math
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from datetime import datetime
+from functools import lru_cache
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
 from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
@@ -16,7 +19,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
-from ..coercion import opt_finite_round, opt_str
+from ..coercion import is_finite_number, opt_finite_round, opt_str
 from ..const import (
     CO2_PROFILES,
     DOMAIN,
@@ -43,7 +46,7 @@ from ..environment import (
     room_heat_recovery_efficiency_status,
     room_heat_recovery_power,
 )
-from ..i18n import format_percent, t
+from ..i18n import format_percent, normalize_language, t
 from ..identifiers import (
     entry_entity_unique_id_prefix,
     gateway_identifier,
@@ -66,6 +69,7 @@ from .schemas import (
     ActiveCrossVentilationPayload,
     AlertItemPayload,
     AlertSeverity,
+    HeatRecoveryStatusKind,
     LevelSourceKind,
     WriteStatusKind,
 )
@@ -73,31 +77,44 @@ from .schemas import (
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
 
-_WRITE_STATUS_PRIORITY: dict[WriteStatusKind, int] = {
-    "pending": 0,
-    "failed": 1,
-    "mismatch": 2,
-    "unconfirmed": 3,
-    "unverifiable": 4,
-    "confirmed": 5,
-    "superseded": 6,
-}
+_WRITE_STATUS_PRIORITY: Final[Mapping[WriteStatusKind, int]] = MappingProxyType(
+    {
+        "pending": 0,
+        "failed": 1,
+        "mismatch": 2,
+        "unconfirmed": 3,
+        "unverifiable": 4,
+        "confirmed": 5,
+        "superseded": 6,
+    }
+)
 
-WRITE_ISSUE_STATUSES: frozenset[WriteStatusKind] = frozenset({"failed", "mismatch", "unconfirmed"})
+WRITE_ISSUE_STATUSES: Final[frozenset[WriteStatusKind]] = frozenset(
+    {"failed", "mismatch", "unconfirmed"}
+)
 
-_WRITE_STRING_VALUE_KEYS: dict[str, str] = {
-    OPERATION_MODE_MANUAL: "common_ui.mode_manual",
-    OPERATION_MODE_OFF: "common_ui.mode_off",
-    OPERATION_MODE_UNBALANCED: "common_ui.mode_unbalanced",
-    OPERATION_MODE_HUMIDITY_CONTROL: "common_ui.humidity",
-    OPERATION_MODE_CO2_CONTROL: "common_ui.co2",
-    OPERATION_MODE_AUTOMATIC: "common_ui.mode_automatic",
-    "low": "common_ui.preset_low",
-    "medium": "common_ui.preset_medium",
-    "high": "common_ui.preset_high",
-    PRESET_MODE_INTENSIVE: "common_ui.intensive",
-    PRESET_MODE_INACTIVE: "write_status.value_off",
-}
+_CONTROL_WRITE_KEYS: Final[tuple[str, ...]] = (
+    "airflow_levels",
+    "operation_mode",
+    "preset_mode",
+    "intensive",
+)
+
+_WRITE_STRING_VALUE_KEYS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        OPERATION_MODE_MANUAL: "common_ui.mode_manual",
+        OPERATION_MODE_OFF: "common_ui.mode_off",
+        OPERATION_MODE_UNBALANCED: "common_ui.mode_unbalanced",
+        OPERATION_MODE_HUMIDITY_CONTROL: "common_ui.humidity",
+        OPERATION_MODE_CO2_CONTROL: "common_ui.co2",
+        OPERATION_MODE_AUTOMATIC: "common_ui.mode_automatic",
+        "low": "common_ui.preset_low",
+        "medium": "common_ui.preset_medium",
+        "high": "common_ui.preset_high",
+        PRESET_MODE_INTENSIVE: "common_ui.intensive",
+        PRESET_MODE_INACTIVE: "write_status.value_off",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,19 +168,27 @@ class RoomClimateSnapshot:
     voc_supply_air: int | None
     voc_extract_air: int | None
     heat_recovery_efficiency: float | None
-    heat_recovery_status: str | None
+    heat_recovery_status: HeatRecoveryStatusKind | None
 
 
 def float_opt(value: int | float | None) -> float | None:
-    """Convert an optional numeric value to float when present."""
+    """Convert an optional finite numeric value to a canonical float."""
 
-    return float(value) if value is not None else None
+    return float(value) + 0.0 if is_finite_number(value) else None
 
 
-def avg_outdoor_temp(outdoor_temps: Sequence[float]) -> float | None:
-    """Return the mean outdoor temperature rounded to 0.1 °C, or ``None`` when empty."""
+def avg_outdoor_temp(outdoor_temps: Iterable[float]) -> float | None:
+    """Return the mean finite outdoor temperature rounded to 0.1 °C, or ``None``."""
 
-    return round(sum(outdoor_temps) / len(outdoor_temps), 1) if outdoor_temps else None
+    finite = [float(temp) for temp in outdoor_temps if is_finite_number(temp)]
+    if not finite:
+        return None
+    return opt_finite_round(math.fsum(finite) / len(finite), 1)
+
+
+@lru_cache(maxsize=256)
+def _room_base_view_path(room_key: str) -> str:
+    return f"room-{slugify(room_key, separator='-') or 'unit'}"
 
 
 def room_view_path(
@@ -174,12 +199,10 @@ def room_view_path(
 ) -> str:
     """Return a unique ASCII Lovelace subview path slug for one configured room key."""
 
-    base = f"room-{slugify(room_key, separator='-') or 'unit'}"
+    base = _room_base_view_path(room_key)
     if rooms is None:
         return base
-    colliding = [
-        room for room in rooms if f"room-{slugify(room.key, separator='-') or 'unit'}" == base
-    ]
+    colliding = [room for room in rooms if _room_base_view_path(room.key) == base]
     if len(colliding) <= 1:
         return base
     if slave is not None:
@@ -188,6 +211,20 @@ def room_view_path(
         if room.key == room_key:
             return f"{base}-{room.slave}"
     return base
+
+
+def _room_for_device(
+    coordinator: MeltemDataUpdateCoordinator,
+    device: dr.AnyDeviceEntry,
+) -> RoomConfig | None:
+    """Return the room on ``coordinator`` owned by ``device``, if any."""
+
+    if device.config_entry_id != coordinator.entry_id:
+        return None
+    for id_domain, key in device.identifiers:
+        if id_domain == DOMAIN and (room := coordinator.room_config(key)) is not None:
+            return room
+    return None
 
 
 def _loaded_coordinators(hass: HomeAssistant) -> list[MeltemDataUpdateCoordinator]:
@@ -209,11 +246,8 @@ def _coordinator_for_unit(
             return coord
     if (
         (dev := dr.async_get(hass).async_get(unit)) is not None
-        and dev.config_entry_id is not None
         and (dev_coord := by_entry_id.get(dev.config_entry_id)) is not None
-        and any(
-            dom == DOMAIN and dev_coord.room_config(key) is not None for dom, key in dev.identifiers
-        )
+        and _room_for_device(dev_coord, dev) is not None
     ):
         return dev_coord
     for coord in loaded:
@@ -257,16 +291,13 @@ def resolve_loaded_coordinator(
 
 def _entry_candidate_rooms(
     device_id: str | None,
-    all_rooms: list[str],
-    rooms_by_device_id: dict[str, list[str]],
-    deviceless_rooms: list[str],
-) -> list[str]:
+    all_rooms: Sequence[str],
+    rooms_by_device_id: Mapping[str, list[str]],
+    deviceless_rooms: Sequence[str],
+) -> Sequence[str]:
     if device_id is None:
         return all_rooms
-    matched = rooms_by_device_id.get(device_id)
-    if matched is None:
-        return deviceless_rooms
-    return [*matched, *deviceless_rooms]
+    return rooms_by_device_id.get(device_id, deviceless_rooms)
 
 
 def resolve_entry_entity_index(
@@ -282,7 +313,7 @@ def resolve_entry_entity_index(
     gateway_dev = dev_reg.async_get_device_by_identifier(gateway_identifier(entry_id), entry_id)
     gateway_device_id = gateway_dev.id if gateway_dev is not None else None
 
-    keys = list(room_keys)
+    keys = list(dict.fromkeys(room_keys))
     units: dict[str, dict[str, str]] = {key: {} for key in keys}
     unit_device_ids: dict[str, str | None] = {}
     room_prefixes: dict[str, str] = {}
@@ -311,9 +342,12 @@ def resolve_entry_entity_index(
             continue
         tail = entry.unique_id.removeprefix(entry_prefix)
         if GATEWAY_ENTITY_DOMAIN_BY_KEY.get(tail) == entry.domain and (
-            gateway_device_id is None or entry.device_id in (None, gateway_device_id)
+            (gateway_device_id is None and entry.device_id not in rooms_by_device_id)
+            or entry.device_id in (None, gateway_device_id)
         ):
             gateway[tail] = entry.entity_id
+            continue
+        if gateway_device_id is not None and entry.device_id == gateway_device_id:
             continue
         for room_key in _entry_candidate_rooms(
             entry.device_id, keys, rooms_by_device_id, deviceless_rooms
@@ -365,32 +399,34 @@ def resolve_room(
 ) -> RoomConfig | None:
     """Resolve a target room by explicit key/name, device ID, entity ID, or single-unit default."""
 
-    if entity_id:
-        ent = er.async_get(hass).async_get(entity_id.strip())
-        if ent is not None and ent.device_id is not None:
-            dev = dr.async_get(hass).async_get(ent.device_id)
-            if dev is not None:
-                for id_domain, key in dev.identifiers:
-                    if id_domain == DOMAIN and (room := coordinator.room_config(key)) is not None:
-                        return room
-        if not unit:
+    cleaned_unit = opt_str(unit)
+    if (cleaned_entity := opt_str(entity_id)) is not None:
+        ent = er.async_get(hass).async_get(cleaned_entity)
+        if (
+            ent is not None
+            and ent.config_entry_id == coordinator.entry_id
+            and ent.device_id is not None
+            and (dev := dr.async_get(hass).async_get(ent.device_id)) is not None
+            and (room := _room_for_device(coordinator, dev)) is not None
+        ):
+            return room
+        if cleaned_unit is None:
             return None
 
-    if unit:
-        cleaned = unit.strip()
-        if (direct := coordinator.room_config(cleaned)) is not None:
+    if cleaned_unit is not None:
+        if (direct := coordinator.room_config(cleaned_unit)) is not None:
             return direct
-        lowered = cleaned.lower()
-        dev_reg = dr.async_get(hass)
+        if (dev := dr.async_get(hass).async_get(cleaned_unit)) is not None and (
+            room := _room_for_device(coordinator, dev)
+        ) is not None:
+            return room
+        folded = cleaned_unit.casefold()
         for room in coordinator.rooms:
-            if room.key.lower() == lowered or room.name.lower() == lowered:
-                return room
-            if coordinator.unit_display_name(room).lower() == lowered:
-                return room
-            dev = dev_reg.async_get_device_by_identifier(
-                room_identifier(room.key), coordinator.entry_id
-            )
-            if dev is not None and dev.id == cleaned:
+            if (
+                room.key.casefold() == folded
+                or room.name.casefold() == folded
+                or coordinator.unit_display_name(room).casefold() == folded
+            ):
                 return room
         return None
 
@@ -436,7 +472,7 @@ def state_float(
             and unit in EnergyConverter.VALID_UNITS
         ):
             parsed = float(EnergyConverter.convert(parsed, unit, UnitOfEnergy.KILO_WATT_HOUR))
-    return parsed if math.isfinite(parsed) else None
+    return parsed + 0.0 if math.isfinite(parsed) else None
 
 
 def room_climate_snapshot(
@@ -460,7 +496,7 @@ def room_climate_snapshot(
     hum_both_ok = hum_temp_ok and aq_ok
 
     hrv_eff: float | None = None
-    hrv_status: str | None = None
+    hrv_status: HeatRecoveryStatusKind | None = None
     if resolved_caps.hrv:
         if temp_ok and flow_ok:
             hrv_eff = opt_finite_round(room_heat_recovery_efficiency(state))
@@ -527,7 +563,7 @@ def optional_room_thermal_power(
     if entity_id is None or not (temp_ok and flow_ok):
         return None
     if (from_state := state_float(hass, entity_id, power_unit=True)) is not None:
-        return round(from_state, 1)
+        return opt_finite_round(from_state)
     power_fn = room_heat_loss_power if is_loss else room_heat_recovery_power
     return opt_finite_round(power_fn(state))
 
@@ -546,7 +582,7 @@ def optional_house_thermal_power(
     if entity_id is None or not coordinator.last_update_success:
         return None
     if (from_state := state_float(hass, entity_id, power_unit=True)) is not None:
-        return round(from_state, 1)
+        return opt_finite_round(from_state)
     aggregate_key: GatewayAggregateKey = "heat_loss_power" if is_loss else "heat_recovery_power"
     return opt_finite_round(gateway_aggregate(coordinator, aggregate_key).value)
 
@@ -601,11 +637,7 @@ def unit_sensor_mode_target(
     entity_id = room_entities.get("operation_mode")
     if not entity_id:
         return None, None
-    default_mode = (
-        OPERATION_MODE_AUTOMATIC
-        if OPERATION_MODE_AUTOMATIC in options
-        else OPERATION_MODE_HUMIDITY_CONTROL
-    )
+    default_mode = OPERATION_MODE_AUTOMATIC if OPERATION_MODE_AUTOMATIC in options else options[0]
     return entity_id, default_mode
 
 
@@ -618,10 +650,10 @@ def unit_live_flows(
 
     if not available:
         return None, None
-    state = coordinator.safe_data.get(room_key, EMPTY_ROOM_STATE)
     if coordinator.level_source(room_key) == LEVEL_SOURCE_PENDING:
         return coordinator.effective_levels(room_key)
     if coordinator.read_group_available(room_key, "flow"):
+        state = coordinator.safe_data.get(room_key, EMPTY_ROOM_STATE)
         return state.supply_air_flow, state.extract_air_flow
     return None, None
 
@@ -638,8 +670,10 @@ def resolved_live_mode(
 ) -> tuple[str | None, str | None, bool | None]:
     """Return (operation_mode, preset_mode, intensive_active) without leaking stale state on pending writes."""
 
-    flow_ctrl_fresh = available and coordinator.read_group_fresh(room_key, "flow_control")
-    intensive_fresh = available and coordinator.read_group_fresh(room_key, "intensive")
+    if not available:
+        return None, None, None
+    flow_ctrl_fresh = coordinator.read_group_fresh(room_key, "flow_control")
+    intensive_fresh = coordinator.read_group_fresh(room_key, "intensive")
     is_pending = level_source == LEVEL_SOURCE_PENDING
     opt_preset = coordinator.optimistic_preset_mode(room_key)
     opt_intensive = coordinator.optimistic_intensive(room_key)
@@ -696,17 +730,18 @@ def detect_active_cross_ventilation(
         elif extract > 0 and supply == 0:
             extract_units.append(name)
             extract_flow += extract
-    active = bool(supply_units) and bool(extract_units)
+    if not (supply_units and extract_units):
+        return empty_cross_ventilation()
     return {
-        "active": active,
-        "supply_units": supply_units if active else [],
-        "extract_units": extract_units if active else [],
-        "supply_flow": supply_flow if active else 0,
-        "extract_flow": extract_flow if active else 0,
+        "active": True,
+        "supply_units": supply_units,
+        "extract_units": extract_units,
+        "supply_flow": supply_flow,
+        "extract_flow": extract_flow,
     }
 
 
-def _format_write_value(value: Any, lang: str, *, unit: str = "") -> str:
+def _format_write_value(value: object, lang: str, *, unit: str = "") -> str:
     if isinstance(value, tuple) and len(value) == 2:
         supply, extract = value
         if supply == extract:
@@ -718,7 +753,7 @@ def _format_write_value(value: Any, lang: str, *, unit: str = "") -> str:
         if unit == "%":
             return format_percent(lang, value)
         if unit:
-            display_unit = "Min." if unit == "min" and lang == "de" else unit
+            display_unit = "Min." if unit == "min" and normalize_language(lang) == "de" else unit
             return f"{value}\u00a0{display_unit}"
         return str(value)
     if isinstance(value, str):
@@ -738,19 +773,30 @@ def write_status_detail(
 ) -> str | None:
     """Format a user-facing, redacted write confirmation detail string."""
 
-    if include_errors and confirmation.last_error:
-        return redact_error(confirmation.last_error, secret)
-    if status == "mismatch":
-        if confirmation.expected_value is not None and confirmation.actual_value is not None:
-            return t(
-                lang,
-                "write_status.mismatch_detail",
-                expected=_format_write_value(confirmation.expected_value, lang, unit=unit),
-                actual=_format_write_value(confirmation.actual_value, lang, unit=unit),
-            )
+    if include_errors and (last_error := opt_str(confirmation.last_error)) is not None:
+        return redact_error(last_error, secret)
+    if status == "mismatch" and confirmation.actual_value is not None:
+        return t(
+            lang,
+            "write_status.mismatch_detail",
+            expected=_format_write_value(confirmation.expected_value, lang, unit=unit),
+            actual=_format_write_value(confirmation.actual_value, lang, unit=unit),
+        )
     if status == "unconfirmed":
         return t(lang, "write_status.unconfirmed_timeout")
     return None
+
+
+def _active_write_status(
+    confirmation: WriteConfirmation,
+    *,
+    now: datetime,
+    now_monotonic: float,
+) -> WriteStatusKind | None:
+    status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
+    if status != "pending" and not is_recent(confirmation, now=now, now_monotonic=now_monotonic):
+        return None
+    return status
 
 
 def latest_write_status(
@@ -767,35 +813,36 @@ def latest_write_status(
     room_writes = coordinator.write_confirmations.for_room(room_key)
     if not room_writes:
         return None, None, None
-    resolved_secret = secret if secret is not None else entry_secret(hass, coordinator.entry_id)
     now = dt_util.utcnow()
     now_monotonic = time.monotonic()
-    best_status: WriteStatusKind | None = None
-    best_detail: str | None = None
-    best_started_at: str | None = None
+    best: tuple[WriteConfirmation, WriteStatusKind] | None = None
     best_key: tuple[int, float] | None = None
-    for key in ("airflow_levels", "operation_mode", "preset_mode", "intensive"):
+    for key in _CONTROL_WRITE_KEYS:
         confirmation = room_writes.get(key)
         if confirmation is None:
             continue
-        status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
-        if status != "pending" and not is_recent(
-            confirmation, now=now, now_monotonic=now_monotonic
-        ):
+        status = _active_write_status(confirmation, now=now, now_monotonic=now_monotonic)
+        if status is None:
             continue
         candidate_key = (_WRITE_STATUS_PRIORITY[status], -confirmation.started_at.timestamp())
         if best_key is None or candidate_key < best_key:
             best_key = candidate_key
-            best_status = status
-            best_detail = write_status_detail(
-                confirmation,
-                status,
-                lang=lang,
-                secret=resolved_secret,
-                include_errors=include_errors,
-            )
-            best_started_at = confirmation.started_at.isoformat()
-    return best_status, best_detail, best_started_at
+            best = (confirmation, status)
+    if best is None:
+        return None, None, None
+    best_confirmation, best_status = best
+    resolved_secret = secret if secret is not None else entry_secret(hass, coordinator.entry_id)
+    return (
+        best_status,
+        write_status_detail(
+            best_confirmation,
+            best_status,
+            lang=lang,
+            secret=resolved_secret,
+            include_errors=include_errors,
+        ),
+        best_confirmation.started_at.isoformat(),
+    )
 
 
 def setting_write_status(
@@ -813,10 +860,10 @@ def setting_write_status(
     confirmation = coordinator.write_confirmations.get(room_key, write_key)
     if confirmation is None:
         return None, None
-    now = dt_util.utcnow()
-    now_monotonic = time.monotonic()
-    status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
-    if status != "pending" and not is_recent(confirmation, now=now, now_monotonic=now_monotonic):
+    status = _active_write_status(
+        confirmation, now=dt_util.utcnow(), now_monotonic=time.monotonic()
+    )
+    if status is None:
         return None, None
     detail = write_status_detail(
         confirmation,
@@ -839,20 +886,24 @@ def unit_alerts(
     """Build prioritized alerts for one ventilation unit from in-memory state."""
 
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
-    display_name = coordinator.unit_display_name(room)
-    nav_path = room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave)
     resolved_entities = (
         entities
         if entities is not None
         else resolve_unit_entity_ids(hass, coordinator.entry_id, room.key)
     )
     alerts: list[AlertItemPayload] = []
+    display_name: str | None = None
+    nav_path: str | None = None
 
     available = coordinator.last_update_success and coordinator.room_available(room.key)
     status_ok = available and coordinator.read_group_available(room.key, "status")
     filter_ok = available and coordinator.read_group_available(room.key, "filter")
 
     def _add(code: str, severity: AlertSeverity, entity_key: str) -> None:
+        nonlocal display_name, nav_path
+        if display_name is None:
+            display_name = coordinator.unit_display_name(room)
+            nav_path = room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave)
         alerts.append(
             {
                 "code": code,
@@ -871,17 +922,27 @@ def unit_alerts(
     if status_ok and state.error_status is True:
         _add("unit_error", "error", "error_status")
     if (
-        "device_fault" in resolved_entities
-        and coordinator.last_update_success
-        and coordinator.read_group_available(room.key, "device_fault")
-        and state.device_fault is True
+        optional_room_value(
+            coordinator,
+            room.key,
+            resolved_entities,
+            "device_fault",
+            state.device_fault,
+            requires_room_available=False,
+        )
+        is True
     ):
         _add("unit_device_fault", "error", "device_fault")
     if (
-        "value_error_status" in resolved_entities
-        and coordinator.last_update_success
-        and coordinator.read_group_available(room.key, "value_error")
-        and state.value_error_status is True
+        optional_room_value(
+            coordinator,
+            room.key,
+            resolved_entities,
+            "value_error_status",
+            state.value_error_status,
+            requires_room_available=False,
+        )
+        is True
     ):
         _add("unit_value_error", "warning", "value_error_status")
     if not offline and any_group_stale(state):

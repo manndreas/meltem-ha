@@ -1273,6 +1273,54 @@ class TestFrontendCodegenTools:
         assert generate_ws_types.main([]) == 0
         assert out_file.read_text(encoding="utf-8") == generate_ws_types.generate_ts_source()
 
+    def test_generate_ws_types_supports_qualifiers_tuples_inheritance_and_rejects_external_types(
+        self, tmp_path: Path
+    ) -> None:
+        rich_schema = tmp_path / "rich_schemas.py"
+        rich_schema.write_text(
+            "from collections.abc import Mapping\n"
+            "from typing import Literal, NotRequired, ReadOnly, Required, TypedDict\n\n"
+            'type Tag = Literal["a", "b"]\n\n'
+            "class Base(TypedDict):\n"
+            "    id: ReadOnly[str]\n\n"
+            "class Child(Base, total=False):\n"
+            "    req: Required[Tag]\n"
+            "    opt_ro: ReadOnly[NotRequired[int | None]]\n"
+            "    pair: tuple[int, str]\n"
+            "    nums: tuple[int, ...]\n"
+            "    opt_nums: tuple[int | None, ...]\n"
+            "    meta: Mapping[str, float]\n",
+            encoding="utf-8",
+        )
+        rendered = generate_ws_types.generate_ts_source(rich_schema)
+        assert 'export type Tag = "a" | "b";' in rendered
+        assert "export interface Base {\n  readonly id: string;\n}" in rendered
+        assert "export interface Child extends Base {" in rendered
+        assert "  req: Tag;" in rendered
+        assert "  readonly opt_ro?: number | null;" in rendered
+        assert "  pair?: readonly [number, string];" in rendered
+        assert "  nums?: readonly number[];" in rendered
+        assert "  opt_nums?: ReadonlyArray<number | null>;" in rendered
+        assert "  meta?: Readonly<Record<string, number>>;" in rendered
+
+        external_schema = tmp_path / "external_schemas.py"
+        external_schema.write_text(
+            "from typing import TypedDict\n\n"
+            "class BadExternal(TypedDict):\n"
+            "    status: WriteStatus\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="Unknown or non-local schema type 'WriteStatus'"):
+            generate_ws_types.generate_ts_source(external_schema)
+
+        bad_total = tmp_path / "bad_total.py"
+        bad_total.write_text(
+            "from typing import TypedDict\n\nclass BadTotal(TypedDict, total=1):\n    x: int\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="Unsupported TypedDict total="):
+            generate_ws_types.generate_ts_source(bad_total)
+
     def test_sync_translations_reports_parity_hassfest_and_out_of_sync_errors(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
