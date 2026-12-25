@@ -47,7 +47,7 @@ describe("house-logic pure helpers", () => {
 
   it("handles presets, offline filtering, intensive states, and airflow targets cleanly", () => {
     expect(HOUSE_QUICK_PRESETS.map((p) => p.option)).toEqual(["low", "medium", "high"]);
-    expect(housePresetLabel("off", enHouse, enCommon)).toBe("All Off");
+    expect(housePresetLabel("off", enHouse, enCommon)).toBe("All off");
     expect(housePresetLabel("low", enHouse, enCommon)).toBe("Low");
     expect(housePresetLabel("medium", enHouse, enCommon)).toBe("Medium");
     expect(housePresetLabel("high", enHouse, enCommon)).toBe("High");
@@ -326,8 +326,11 @@ describe("house-logic pure helpers", () => {
 
     expect(computeHouseWriteStatus(makeHousePayload(), enHouse)).toBeNull();
     expect(
+      computeHouseWriteStatus(makeHousePayload({ pending_unit_count: 1 }), enHouse),
+    ).toMatchObject({ kind: "pending", tone: "info", label: "Confirming 1 unit…" });
+    expect(
       computeHouseWriteStatus(makeHousePayload({ pending_unit_count: 2 }), enHouse),
-    ).toMatchObject({ kind: "pending", tone: "info", label: "Confirming 2 unit(s)…" });
+    ).toMatchObject({ kind: "pending", tone: "info", label: "Confirming 2 units…" });
     expect(
       computeHouseWriteStatus(
         makeHousePayload({
@@ -346,8 +349,15 @@ describe("house-logic pure helpers", () => {
     ).toMatchObject({
       kind: "issue",
       tone: "warn",
-      label: "1 write issue(s)",
+      label: "1 write issue",
       tooltip: "Living: Read back 20 m³/h",
+    });
+    expect(
+      computeHouseWriteStatus(makeHousePayload({ write_issue_unit_count: 2, units: [] }), enHouse),
+    ).toMatchObject({
+      kind: "issue",
+      tone: "warn",
+      label: "2 write issues",
     });
     expect(
       computeHouseWriteStatus(
@@ -414,7 +424,7 @@ describe("house-logic pure helpers", () => {
       direction: "positive",
       fillStartPct: 50,
       deltaValue: "+30",
-      deltaText: "+30 m³/h",
+      directionLabel: "Positive",
     });
     expect(
       computeBalanceGauge(
@@ -426,14 +436,14 @@ describe("house-logic pure helpers", () => {
         enHouse,
         enCommon,
       ),
-    ).toMatchObject({ direction: "negative", deltaValue: "−30", deltaText: "−30 m³/h" });
+    ).toMatchObject({ direction: "negative", deltaValue: "−30", directionLabel: "Negative" });
     expect(
       computeBalanceGauge(
         makeHousePayload({ totals_complete: false, total_airflow_balance: null }),
         enHouse,
         enCommon,
       ),
-    ).toMatchObject({ known: false, deltaValue: "Incomplete", deltaText: "Incomplete" });
+    ).toMatchObject({ known: false, deltaValue: "Incomplete", directionLabel: "Incomplete" });
 
     // Capacity utilization across mixed unit max_airflows, stopped fans, tiny non-zero flows, and incomplete states
     expect(
@@ -737,7 +747,7 @@ describe("house-logic pure helpers", () => {
       label: "Filter: 22 d",
       navigationPath: "room-slave_4",
     });
-    expect(singleSoon?.tooltip).toContain("Bath (22 d)");
+    expect(singleSoon?.tooltip).toContain("Bath (22\u00a0d)");
 
     const multiSoonDe = computeHouseFilterSoon(
       makeHousePayload({
@@ -860,8 +870,8 @@ describe("<meltem-house-control-card> component interactions", () => {
     const alertBtns = Array.from(
       card.shadowRoot?.querySelectorAll(".mv-house-alert-action") ?? [],
     ) as HTMLButtonElement[];
-    expect(alertBtns[0].getAttribute("aria-label")).toBe("Open details: Bath offline");
-    expect(alertBtns[1].getAttribute("aria-label")).toBe("Open details: Living frost");
+    expect(alertBtns[0].getAttribute("aria-label")).toBe("Open details — Bath offline");
+    expect(alertBtns[1].getAttribute("aria-label")).toBe("Open details — Living frost");
 
     // Click thermal, status pill, alert action, and all 3 KPI tiles
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
@@ -1272,7 +1282,7 @@ describe("<meltem-house-control-card> component interactions", () => {
 
     // Pending badge shown in live status region
     expect(card.shadowRoot?.querySelector(".mv-house-status-live")?.textContent).toContain(
-      "Confirming 1 unit(s)…",
+      "Confirming 1 unit…",
     );
 
     // Partial intensive shows aria-pressed="mixed" & .is-partial, only targets inactive Bath
@@ -1285,7 +1295,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     await card.updateComplete;
     // In-flight busy state shows exact targeted count (1) and blocks double-clicks
     expect(card.shadowRoot?.querySelector(".mv-house-status-live")?.textContent).toContain(
-      "Applying to 1 unit(s)…",
+      "Applying to 1 unit…",
     );
     expect(intensiveBtn.disabled).toBe(true);
     intensiveBtn.click();
@@ -1333,7 +1343,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     push({ ...partialPayload, max_common_airflow: 80, write_issue_unit_count: 1 });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-house-status-live")?.textContent).toContain(
-      "1 write issue(s)",
+      "1 write issue",
     );
     const applyBtn = card.shadowRoot?.querySelector(
       ".mv-custom-actions .mv-btn-tonal",
@@ -1825,7 +1835,7 @@ describe("<meltem-house-control-card> component interactions", () => {
       ".mv-house-header-end span.mv-chip.is-warn",
     );
     expect(staticFilterChip?.textContent).toContain("Filter: 22 d");
-    expect(staticFilterChip?.getAttribute("title")).toContain("Bath (22 d)");
+    expect(staticFilterChip?.getAttribute("title")).toContain("Bath (22\u00a0d)");
 
     // Enabling room_navigation_enabled turns the filter-soon chip into a working navigation button.
     card.setConfig({ show_header: true, room_navigation_enabled: true });
@@ -1856,7 +1866,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     const multiBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
       ".mv-house-header-end button.mv-chip.is-warn",
     );
-    expect(multiBtn?.textContent).toContain("2 filters soon");
+    expect(multiBtn?.textContent).toContain("2 filters due soon");
     multiBtn?.click();
     expect(navEvents[1]).toContain("maintenance");
     window.removeEventListener("location-changed", onLoc);

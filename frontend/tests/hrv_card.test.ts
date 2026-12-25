@@ -190,8 +190,8 @@ describe("hrv-logic pure helpers", () => {
     expect(hrvExplanationText("missing_readings", en, commonEn)).toBe(en.status_missing);
     expect(hrvExplanationText(null, en, commonEn, false)).toBe(en.status_unavailable);
     expect(hrvCoreSubLabel("temperature_spread_too_small", en)).toBe("ΔT < 2 °C");
-    expect(hrvCoreSubLabel("fans_stopped", en)).toBe("Standby");
-    expect(hrvCoreSubLabel("fans_stopped", HRV_CARD_I18N.de)).toBe("Aus");
+    expect(hrvCoreSubLabel("fans_stopped", en)).toBe("Inactive");
+    expect(hrvCoreSubLabel("fans_stopped", HRV_CARD_I18N.de)).toBe("Inaktiv");
     expect(hrvCoreSubLabel("ok", en)).toBe("");
     expect(hrvCoreSubLabel("fans_stopped", en, false)).toBe("");
     expect(computeSupplyRoomDelta(makeHrvRoomPayload())).toBe(-2.2);
@@ -392,9 +392,9 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
 
     // Opt-in thermal tiles rendered (power+energy for recovery, energy-only for loss)
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-kpis .mv-kpi-tile").length).toBe(4);
-    expect(card.shadowRoot?.textContent).toContain("215 W");
-    expect(card.shadowRoot?.textContent).toContain("14,2 kWh");
-    expect(card.shadowRoot?.textContent).toContain("2,8 kWh");
+    expect(card.shadowRoot?.textContent).toContain("215\u00a0W");
+    expect(card.shadowRoot?.textContent).toContain("14,2\u00a0kWh");
+    expect(card.shadowRoot?.textContent).toContain("2,8\u00a0kWh");
     expect(card.shadowRoot?.textContent).toContain("Nicht möglich");
 
     // Clicking loss KPI opens sensor.living_loss_kwh (NOT unknown sensor.living_loss_w).
@@ -431,9 +431,9 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       }),
     );
     await card.updateComplete;
-    expect(card.shadowRoot?.textContent).toContain("120 W");
-    expect(card.shadowRoot?.textContent).toContain("45 W");
-    expect(card.shadowRoot?.textContent).toContain("1,5 kWh");
+    expect(card.shadowRoot?.textContent).toContain("120\u00a0W");
+    expect(card.shadowRoot?.textContent).toContain("45\u00a0W");
+    expect(card.shadowRoot?.textContent).toContain("1,5\u00a0kWh");
     // Unbacked Dehumidification tile degrades cleanly to non-interactive <div>
     expect(
       card.shadowRoot?.querySelector(".mv-hrv-kpi-tile-wrap > div.mv-kpi-tile"),

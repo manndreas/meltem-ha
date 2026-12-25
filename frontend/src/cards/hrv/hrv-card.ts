@@ -420,9 +420,9 @@ export class MeltemHeatRecoveryCard extends LitElement {
       typeof opts.energyKwh === "number" && Number.isFinite(opts.energyKwh) ? opts.energyKwh : null;
     let primaryText: string;
     if (powerVal !== null) {
-      primaryText = `${formatDecimal(powerVal, 0, opts.lang)} W`;
+      primaryText = `${formatDecimal(powerVal, 0, opts.lang)}\u00a0W`;
     } else if (energyVal !== null) {
-      primaryText = `${formatDecimal(energyVal, 1, opts.lang)} kWh`;
+      primaryText = `${formatDecimal(energyVal, 1, opts.lang)}\u00a0kWh`;
     } else {
       return nothing;
     }
@@ -451,7 +451,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
           powerVal !== null && energyVal !== null
             ? html`
                 <span class="mv-hrv-kpi-sub">
-                  ${formatDecimal(energyVal, 1, opts.lang)} kWh
+                  ${formatDecimal(energyVal, 1, opts.lang)}\u00a0kWh
                 </span>
               `
             : nothing
@@ -586,7 +586,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
 
         ${this._renderThermalKpi({
           icon: "mdi:fire-circle",
-          label: labels.kpi_recovery_power,
+          label: common.recovered_heat,
           powerW: data.heat_recovery_power_w,
           energyKwh: data.heat_recovery_energy_kwh,
           powerEntity: data.entities.heat_recovery_power,

@@ -737,7 +737,9 @@ describe("<meltem-room-card> component interactions", () => {
       });
     });
     await settle(card);
-    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Intensive start sent");
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe(
+      "Intensive ventilation sent",
+    );
 
     const sensorButtons = Array.from(
       card.shadowRoot?.querySelectorAll(".mv-sensor-segmented .mv-seg-btn") ?? [],
@@ -750,7 +752,7 @@ describe("<meltem-room-card> component interactions", () => {
       });
     });
     await settle(card);
-    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Operating mode sent");
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Sensor control sent");
 
     // Power off & power on restores remembered airflow (aria-label advertises restore value)
     const powerBtn = card.shadowRoot?.querySelector(".mv-power-btn") as HTMLButtonElement;
@@ -1181,7 +1183,7 @@ describe("<meltem-room-card> component interactions", () => {
 
     // Nav button aria-label includes room name.
     expect(card.shadowRoot?.querySelector(".mv-nav-btn")?.getAttribute("aria-label")).toBe(
-      "Living Room: Open details",
+      "Open room view: Living Room",
     );
 
     // In split mode with extract=null, supply slider is disabled & commit is prevented (never writes extract=0).
@@ -1555,7 +1557,7 @@ describe("<meltem-room-card> component interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-tile-mode-chip")?.textContent).toContain("Manual");
     const alertBtn = card.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tile-alert");
     expect(alertBtn?.querySelector(".mv-tile-alert-count")?.textContent).toBe("2");
-    expect(alertBtn?.getAttribute("aria-label")).toContain("2:");
+    expect(alertBtn?.getAttribute("aria-label")).toContain("2 alerts:");
 
     // Row 2: Compact slider with showTicks=false.
     const slider = card.shadowRoot?.querySelector("mv-airflow-slider.mv-tile-slider") as
@@ -1968,6 +1970,60 @@ describe("<meltem-room-card> component interactions", () => {
     );
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-balance-chip")?.textContent).toContain("−10");
+    card.remove();
+  });
+
+  it("avoids Balance Balanced duplication, uses Airflow coupled label, and strips redundant room alert prefix", async () => {
+    const callService = vi.fn(async () => {});
+    const { hass } = makeSubHass(
+      makeRoomPayload({
+        language: "de",
+        name: "Wohnzimmer",
+        airflow_linked: true,
+        supply_level: 40,
+        extract_level: 40,
+        supply_measured: 40,
+        extract_measured: 40,
+        alerts: [
+          {
+            code: "unit_data_health",
+            severity: "warning",
+            title: "Wohnzimmer: Veraltete Messwerte",
+            detail: "Mindestens eine Lesegruppe konnte zuletzt nicht aktualisiert werden.",
+            unit_key: "slave_2",
+            entity_id: "binary_sensor.living_health",
+            navigation_path: "room-slave_2",
+          },
+        ],
+      }),
+      { callService },
+    );
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "full", language: "de" },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-alert-row-title")).not.toBeNull();
+    });
+    expect(card.shadowRoot?.querySelector(".mv-alert-row-title")?.textContent?.trim()).toBe(
+      "Veraltete Messwerte",
+    );
+
+    // Coupled slider aria-label uses Airflow ("Luftstrom"), not Balanced ("Ausgeglichen").
+    const coupledSlider = card.shadowRoot?.querySelector("mv-airflow-slider") as
+      | (HTMLElement & { label?: string })
+      | null;
+    expect(coupledSlider?.label).toBe("Wohnzimmer Luftstrom");
+
+    // Switching to split mode while supply == extract renders "Ausgeglichen" (never "Bilanz Ausgeglichen").
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle")?.click();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-balance-chip")).not.toBeNull();
+    });
+    const balanceChip = card.shadowRoot?.querySelector<HTMLElement>(".mv-balance-chip");
+    expect(balanceChip?.textContent?.trim()).toBe("Ausgeglichen");
+    expect(balanceChip?.textContent).not.toContain("Bilanz Ausgeglichen");
     card.remove();
   });
 });

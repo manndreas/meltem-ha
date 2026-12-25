@@ -327,8 +327,12 @@ export class MeltemCrossVentilationCard extends LitElement {
     const missingCount = countMissingUnitRefs(units, favorite);
     if (missingCount > 0) {
       const labels = resolveCardLabels(CROSS_VENT_CARD_I18N, this._lang());
+      const missingTemplate =
+        missingCount === 1
+          ? labels.toast_favorite_missing_units_one
+          : labels.toast_favorite_missing_units;
       showToast(
-        labels.toast_favorite_missing_units
+        missingTemplate
           .replaceAll("{name}", favorite.name)
           .replaceAll("{count}", String(missingCount)),
         { host: this, kind: "warning" },
@@ -752,7 +756,10 @@ export class MeltemCrossVentilationCard extends LitElement {
 
     const writeIssueSeverity = writeSummary.failedUnits.length > 0 ? "error" : "warning";
     const writeIssueList = writeSummary.issueUnits
-      .map((u) => (u.write_status_detail ? `${u.name} (${u.write_status_detail})` : u.name))
+      .map((u) => {
+        const detail = u.write_status_detail?.trim().replace(/\.+$/, "");
+        return detail ? `${u.name} (${detail})` : u.name;
+      })
       .join(", ");
 
     return html`
@@ -890,10 +897,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                   String(suggestion.peakCo2),
                 );
               } else if (suggestion.peakHumidity !== undefined) {
-                detail = labels.suggestion_air_quality_humidity.replaceAll(
-                  "{humidity}",
-                  formatPercent(suggestion.peakHumidity, 0, lang),
-                );
+                detail = formatPercent(suggestion.peakHumidity, 0, lang);
               }
             }
             return html`
@@ -1033,7 +1037,7 @@ export class MeltemCrossVentilationCard extends LitElement {
                   `
                 : nothing
             }
-            <span class="mv-cv-slider-val">${this._airflow} ${common.m3h_unit}</span>
+            <span class="mv-cv-slider-val">${this._airflow}\u00a0${common.m3h_unit}</span>
           </span>
         </div>
 
@@ -1377,7 +1381,7 @@ export class MeltemCrossVentilationCard extends LitElement {
               icon=${sensorBusy ? "mdi:progress-clock" : "mdi:fan-auto"}
               aria-hidden="true"
             ></ha-icon>
-            <span>${sensorBusy ? labels.resuming_sensor : common.cross_vent_return_sensor}</span>
+            <span>${sensorBusy ? labels.resuming_sensor : common.sensor_control}</span>
           </button>
         `
       : nothing;

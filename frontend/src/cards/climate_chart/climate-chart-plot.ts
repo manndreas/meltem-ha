@@ -698,7 +698,7 @@ function renderLegend(opts: {
                 <span>${text.common("temp_cooling")}</span>
                 <mv-tooltip
                   text=${text.t("temp_cooling_tooltip")}
-                  label=${text.t("temp_gain_tooltip_aria")}
+                  label=${text.t("temp_cooling_tooltip_aria")}
                 ></mv-tooltip>
               </span>
             `
@@ -886,14 +886,14 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
   const ariaLabel = bounds
     ? text.t("aria_plot_with_bounds", {
         target: targetName,
-        metric: text.metricTabLabel(renderMetric),
+        metric: text.metricAriaLabel(renderMetric),
         range: text.t(`range_${seriesRange}`),
         min: formatChartValue(renderMetric, bounds.min, lang, displayUnit, renderHumidityMode),
         max: formatChartValue(renderMetric, bounds.max, lang, displayUnit, renderHumidityMode),
       })
     : text.t("aria_plot", {
         target: targetName,
-        metric: text.metricTabLabel(renderMetric),
+        metric: text.metricAriaLabel(renderMetric),
         range: text.t(`range_${seriesRange}`),
       });
 

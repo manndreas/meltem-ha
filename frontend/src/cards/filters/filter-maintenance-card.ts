@@ -316,7 +316,7 @@ export class MeltemFilterMaintenanceCard extends LitElement {
           aria-valuemax="100"
           aria-valuenow=${pct ?? nothing}
           aria-valuetext=${statusText}
-          aria-label=${this._t("filter_bar_aria", { unit: item.name, status: statusText })}
+          aria-label=${this._t("filter_bar_aria", { unit: item.name })}
         >
           <div class="fm-bar-fill ${urgency}" style="width: ${pct ?? 0}%"></div>
         </div>

@@ -71,7 +71,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     flex-wrap: wrap;
   }
 
-  @container (min-width: 440px) {
+  @container (min-width: 480px) {
     .sh-kpi-grid {
       --mv-kpi-cols: 4;
     }
@@ -90,9 +90,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: break-word;
     max-width: 100%;
   }
 

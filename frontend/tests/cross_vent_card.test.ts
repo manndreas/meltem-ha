@@ -1450,7 +1450,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("50 m³/h");
+    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
+      "50\u00a0m³/h",
+    );
     const livingSupply = card.shadowRoot?.querySelector(
       '[data-unit-key="slave_2"] .role-supply',
     ) as HTMLButtonElement;
@@ -1482,7 +1484,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       }),
     );
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("65 m³/h");
+    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
+      "65\u00a0m³/h",
+    );
   });
 
   it("syncs M-WRG-S 97 m³/h clamp, handles preset > 97, resets cleared defaults, and handles impossible capacity & missing gateway/device", async () => {
@@ -1528,7 +1532,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     };
     expect(slider.max).toBe(97);
     expect(slider.value).toBe(97);
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("97 m³/h");
+    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
+      "97\u00a0m³/h",
+    );
     expect(
       (card.shadowRoot?.querySelector(".mv-cv-resume-btn") as HTMLButtonElement | null)?.disabled,
     ).toBe(true);
@@ -1540,13 +1546,17 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     expect(slider.value).toBe(100);
     expect(slider.softMax).toBe(97);
     expect(slider.invalid).toBe(true);
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("100 m³/h");
+    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
+      "100\u00a0m³/h",
+    );
 
     // Re-calling setConfig with cleared defaults resets airflow=30, balance=true, and activePreset=null
     card.setConfig({});
     await card.updateComplete;
     expect(slider.max).toBe(97);
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("30 m³/h");
+    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
+      "30\u00a0m³/h",
+    );
     expect(card.shadowRoot?.querySelector(".mv-cv-balance-btn")?.getAttribute("aria-checked")).toBe(
       "true",
     );
@@ -1929,7 +1939,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       '[data-suggestion-kind="summer_cooling"]',
     );
     expect(coolingBtn?.textContent).toContain("Cool warmest rooms");
-    expect(coolingBtn?.textContent).toContain("25.4\u00a0°C vs. 17.2\u00a0°C");
+    expect(coolingBtn?.textContent).toContain("25.4\u00a0°C (outdoor 17.2\u00a0°C)");
     coolingBtn?.click();
     await card.updateComplete;
 
@@ -1951,7 +1961,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         ?.getAttribute("aria-pressed"),
     ).toBe("true");
     // 2 supply (97, 97) vs 1 extract (100) -> maxFeasibleAirflow is 50; initial 70 clamped cleanly to 50
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("50 m³/h");
+    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
+      "50\u00a0m³/h",
+    );
 
     // Air quality suggestion also works and sends 0 commands
     const aqBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
@@ -2022,7 +2034,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         ?.querySelector('[data-unit-key="slave_2"] .role-supply')
         ?.getAttribute("aria-pressed"),
     ).toBe("true");
-    expect(card2.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("50 m³/h");
+    expect(card2.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
+      "50\u00a0m³/h",
+    );
 
     // Different entry_id sees isolated (empty) favorites
     push({ ...summerAqPayload, entry_id: "house_beta" });

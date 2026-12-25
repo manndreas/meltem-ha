@@ -79,7 +79,6 @@ interface BalanceGaugeGeometry {
   fillStartPct: number;
   fillWidthPct: number;
   deltaValue: string;
-  deltaText: string;
   directionLabel: string;
 }
 
@@ -385,7 +384,10 @@ export function computeHouseWriteStatus(
       kind: "issue",
       tone: "warn",
       icon: "mdi:alert-outline",
-      label: labels.write_issue_units.replaceAll("{count}", String(data.write_issue_unit_count)),
+      label: (data.write_issue_unit_count === 1
+        ? labels.write_issue_units_one
+        : labels.write_issue_units
+      ).replaceAll("{count}", String(data.write_issue_unit_count)),
       tooltip: issueDetails.length > 0 ? issueDetails.join(" · ") : labels.write_issue_tooltip,
     };
   }
@@ -394,7 +396,10 @@ export function computeHouseWriteStatus(
       kind: "pending",
       tone: "info",
       icon: "mdi:progress-clock",
-      label: labels.write_pending_units.replaceAll("{count}", String(data.pending_unit_count)),
+      label: (data.pending_unit_count === 1
+        ? labels.write_pending_units_one
+        : labels.write_pending_units
+      ).replaceAll("{count}", String(data.pending_unit_count)),
       tooltip: labels.write_pending_tooltip,
     };
   }
@@ -481,7 +486,7 @@ export function computeHouseFilterSoon(
   const details = soonUnits
     .map((u) => {
       const days = Math.max(0, Math.round(u.days_until_filter_change));
-      return de ? `${u.name} (${days}\u00a0T.)` : `${u.name} (${days} d)`;
+      return de ? `${u.name} (${days}\u00a0T.)` : `${u.name} (${days}\u00a0d)`;
     })
     .join(", ");
   const tooltip = labels.filter_soon_tooltip.replaceAll("{details}", details);
@@ -508,7 +513,6 @@ export function computeBalanceGauge(
       fillStartPct: 50,
       fillWidthPct: 0,
       deltaValue: labels.totals_incomplete,
-      deltaText: labels.totals_incomplete,
       directionLabel: labels.totals_incomplete,
     };
   }
@@ -529,7 +533,6 @@ export function computeBalanceGauge(
       fillStartPct: 50,
       fillWidthPct: Math.max(6, widthPct),
       deltaValue,
-      deltaText: `${deltaValue} ${common.m3h_unit}`,
       directionLabel: labels.balance_positive,
     };
   }
@@ -542,7 +545,6 @@ export function computeBalanceGauge(
       fillStartPct: 50 - w,
       fillWidthPct: w,
       deltaValue,
-      deltaText: `${deltaValue} ${common.m3h_unit}`,
       directionLabel: labels.balance_negative,
     };
   }
@@ -552,7 +554,6 @@ export function computeBalanceGauge(
     fillStartPct: 50,
     fillWidthPct: 0,
     deltaValue: "0",
-    deltaText: `0 ${common.m3h_unit}`,
     directionLabel: common.balanced,
   };
 }

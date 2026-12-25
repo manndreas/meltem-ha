@@ -801,7 +801,9 @@ export function computeCrossVentPlan(
   const maxFeasibleAirflow = computeMaxFeasibleAirflow(supplyCaps, extractCaps, balanceAirflow);
   const overloaded = [...supplyAssignments, ...extractAssignments]
     .filter((entry) => entry.exceedsMax)
-    .map((entry) => `${entry.unit.name} (${entry.flow}/${entry.unit.max_airflow} ${unitLabel})`);
+    .map(
+      (entry) => `${entry.unit.name} (${entry.flow}/${entry.unit.max_airflow}\u00a0${unitLabel})`,
+    );
   if (overloaded.length > 0) {
     issues.push({
       kind: "capacity",

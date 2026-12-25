@@ -496,7 +496,7 @@ class TestConfigFlowUser:
             result = await _async_submit_port(hass)
             assert _flow_schema(result)({}) == {"slave_2": "s_plain"}
             assert _flow_placeholders(result)["slave_2_details"] == ": M-WRG"
-            assert _flow_placeholders(result)["slave_2_sensors"] == "—"
+            assert _flow_placeholders(result)["slave_2_sensors"] == "–"
             result = await _async_submit_profiles(hass, result, {"slave_2": "s_plain"})
 
         assert _units(_flow_entry(result))[0].data["profile"] == "s_plain"
@@ -1117,6 +1117,6 @@ class TestUsbPortEdit:
         assert result.get("step_id") == "confirm_usb"
         assert _flow_placeholders(result) == {
             "port": "/dev/serial/by-id/test",
-            "manufacturer": "—",
-            "description": "—",
+            "manufacturer": "–",
+            "description": "–",
         }

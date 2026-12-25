@@ -163,9 +163,10 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
           "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--error-color,#e53935) 10%,transparent);border:1px solid color-mix(in srgb,var(--error-color,#e53935) 40%,transparent);border-inline-start:3px solid var(--error-color,#e53935);color:var(--primary-text-color);font-size:13px;line-height:1.4;";
         const text = document.createElement("span");
         text.style.cssText = "min-width:0;flex:1 1 160px;overflow-wrap:anywhere;";
+        const cardName = spec.cardName ? spec.cardName(lang) : spec.card.name;
         text.textContent = de
-          ? `Laden von ${spec.tagName} fehlgeschlagen: ${msg}`
-          : `Failed to load ${spec.tagName}: ${msg}`;
+          ? `Laden von ${cardName} fehlgeschlagen: ${msg}`
+          : `Failed to load ${cardName}: ${msg}`;
         const retryBtn = document.createElement("button");
         retryBtn.type = "button";
         retryBtn.className = "mv-lazy-retry";

@@ -341,6 +341,8 @@ class TestWidgetPrimitivesAndRoomResolution:
         hass.states.async_set("sensor.nan_power", "nan")
         assert state_float(hass, "sensor.nan_power", power_unit=True) is None
         assert _format_write_value(42, "en") == "42"
+        assert _format_write_value(5, "en", unit="min") == "5\u00a0min"
+        assert _format_write_value(5, "de", unit="min") == "5\u00a0Min."
         assert _format_write_value(3.5, "en") == "3.5"
 
         room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)

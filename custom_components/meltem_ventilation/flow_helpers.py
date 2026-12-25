@@ -85,7 +85,7 @@ _M_WRG_SUFFIX_DEFAULT_PROFILES: dict[str, str] = {
     "fc_voc": "s_fc",
 }
 _DETECTED_SENSORS_BY_SUFFIX: dict[str, str] = {
-    "plain": "—",
+    "plain": "–",
     "f": "rH",
     "fc": "rH, CO2",
     "fc_voc": "rH, CO2, VOC",
@@ -324,7 +324,7 @@ def unit_detected_sensors(probe: UnitProbeResult | None) -> str:
 
     if probe is None or probe.preview is None:
         return "?"
-    return _DETECTED_SENSORS_BY_SUFFIX.get(probe.profile, "—")
+    return _DETECTED_SENSORS_BY_SUFFIX.get(probe.profile, "–")
 
 
 def unit_detail_placeholders(

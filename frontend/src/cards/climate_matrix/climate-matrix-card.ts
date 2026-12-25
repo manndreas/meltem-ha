@@ -216,6 +216,7 @@ export class MeltemClimateMatrixCard extends LitElement {
       pill?: boolean;
       subText?: string | null;
       srValueText?: string;
+      srMetricLabel?: string;
       showMobileLabel?: boolean;
       extraCls?: string;
     },
@@ -225,12 +226,13 @@ export class MeltemClimateMatrixCard extends LitElement {
     const toneCls = isMuted ? " is-muted" : chipToneClass(tone);
     const pillCls = opts?.pill && !isMuted ? " is-pill" : "";
     const isInteractive = Boolean(entityId && !isMuted);
-    const openDetailsSr = this._t("open_details", { unit: unitName, metric: metricLabel });
+    const fullMetricLabel = opts?.srMetricLabel ?? metricLabel;
+    const openDetailsSr = this._t("open_details", { unit: unitName, metric: fullMetricLabel });
     const mobileLabelCls = opts?.showMobileLabel ? "cm-cell-lbl" : "cm-cell-lbl mv-sr-only";
     const dashSep = formatDashSep(this._lang());
     const inner = html`
       <span class="cm-val-inner">
-        <span class=${mobileLabelCls}>${metricLabel} </span>
+        <span class=${mobileLabelCls}>${opts?.showMobileLabel ? metricLabel : fullMetricLabel} </span>
         ${
           opts?.srValueText
             ? html`
@@ -273,7 +275,7 @@ export class MeltemClimateMatrixCard extends LitElement {
         <div class="cm-cell cm-cell-dehum" role="cell">
           <span class="cm-val-static">
             <span class="cm-val-inner">
-              <span class="cm-cell-lbl mv-sr-only">${labels.col_dehum} </span>
+              <span class="cm-cell-lbl mv-sr-only">${labels.col_dehum_aria} </span>
               <span class="cm-val-main is-muted">—</span>
             </span>
           </span>
@@ -421,6 +423,7 @@ export class MeltemClimateMatrixCard extends LitElement {
                 labels.col_temp,
                 tempText,
                 unit.entities.extract_air_temperature,
+                { srMetricLabel: common.temperature },
               )
             : nothing
         }
@@ -433,6 +436,7 @@ export class MeltemClimateMatrixCard extends LitElement {
                 rhText,
                 unit.entities.humidity_extract_air,
                 {
+                  srMetricLabel: common.humidity,
                   tone: matrixHumidityTone(unit.humidity_extract_air),
                   pill: matrixHumidityTone(unit.humidity_extract_air) === "warn",
                 },
@@ -558,7 +562,7 @@ export class MeltemClimateMatrixCard extends LitElement {
               }
               ${
                 cols.hasDehum
-                  ? html`<span class="cm-col-head is-center" role="columnheader">${this._t("col_dehum")}</span>`
+                  ? html`<span class="cm-col-head is-center" role="columnheader" title=${this._t("col_dehum_aria")}>${this._t("col_dehum")}</span>`
                   : nothing
               }
             </div>

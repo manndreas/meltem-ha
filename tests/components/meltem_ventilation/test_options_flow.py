@@ -25,6 +25,7 @@ from custom_components.meltem_ventilation.const import (
     CONF_CONNECTION_TYPE,
     CONF_HOST,
     CONF_MAX_REQUESTS_PER_SECOND,
+    CONF_NAME_IS_DEVICE_NAME,
     CONF_NETWORK_PORT,
     CONF_PORT,
     CONF_SHOW_SIDEBAR_DASHBOARD,
@@ -33,6 +34,7 @@ from custom_components.meltem_ventilation.const import (
     DEFAULT_MAX_REQUESTS_PER_SECOND,
     DEFAULT_SHOW_SIDEBAR_DASHBOARD,
     DOMAIN,
+    PRODUCT_ID_M_WRG_II,
     SUBENTRY_TYPE_UNIT,
 )
 from custom_components.meltem_ventilation.coordinator import (
@@ -944,3 +946,40 @@ class TestOptionsFlow:
 
         assert result.get("type") == FlowResultType.MENU
         assert result.get("step_id") == "init"
+
+    async def test_confirm_remove_avoids_duplicating_auto_generated_model_and_code(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        auto_unit = ConfigSubentry(
+            data=MappingProxyType(
+                {
+                    "key": "slave_4",
+                    "slave": 4,
+                    "profile": "ii_plain",
+                    "product_id": PRODUCT_ID_M_WRG_II,
+                    "app_setup_code": "R0000BB",
+                    CONF_NAME_IS_DEVICE_NAME: True,
+                }
+            ),
+            subentry_type=SUBENTRY_TYPE_UNIT,
+            title="Meltem M-WRG-II (R0000BB)",
+            unique_id="4",
+        )
+        hass.config_entries.async_add_subentry(entry, auto_unit)
+        _attach_coordinator(
+            hass,
+            entry,
+            async_discover_gateway_units=AsyncMock(return_value=[2]),
+            async_probe_slave_details=AsyncMock(
+                return_value=UnitProbeResult("plain", None, app_setup_code="R0000AA")
+            ),
+        )
+
+        result = await _async_open_option(hass, entry, "rescan_units")
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"slave_2": "ii_plain"}
+        )
+
+        assert result.get("step_id") == "confirm_remove"
+        assert _flow_placeholders(result)["removed_units"] == "- **4**: M-WRG-II (R0000BB)"

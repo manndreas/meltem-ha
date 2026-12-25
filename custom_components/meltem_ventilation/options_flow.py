@@ -16,6 +16,7 @@ from homeassistant.helpers.selector import BooleanSelector
 
 from .const import (
     CONF_MAX_REQUESTS_PER_SECOND,
+    CONF_NAME_IS_DEVICE_NAME,
     CONF_SHOW_SIDEBAR_DASHBOARD,
     CONF_SLAVE,
     CONF_UNIT_KEY,
@@ -36,6 +37,7 @@ from .flow_helpers import (
     profiles_form,
     selected_profiles_by_slave,
     stored_unit_probe,
+    unit_detail,
     unit_details,
 )
 from .frontend.panel import async_sync_sidebar_dashboard
@@ -336,24 +338,24 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         names = device_names_by_slave(
             self.hass, self.config_entry.entry_id, self._existing_rooms.values()
         )
+        probes = {
+            int(subentry.data[CONF_SLAVE]): stored_unit_probe(subentry.data) for subentry in stale
+        }
+        removed_names: dict[int, str] = {}
+        for subentry in stale:
+            slave = int(subentry.data[CONF_SLAVE])
+            if slave in names:
+                removed_names[slave] = names[slave]
+            elif subentry.data.get(CONF_NAME_IS_DEVICE_NAME) is not True or not unit_detail(
+                probes[slave]
+            ):
+                removed_names[slave] = subentry.title
         return self.async_show_form(
             step_id="confirm_remove",
             data_schema=CONFIRM_REMOVE_SCHEMA,
             description_placeholders={
                 "removed_count": str(len(stale)),
-                "removed_units": unit_details(
-                    slaves,
-                    {
-                        int(subentry.data[CONF_SLAVE]): stored_unit_probe(subentry.data)
-                        for subentry in stale
-                    },
-                    {
-                        int(subentry.data[CONF_SLAVE]): names.get(
-                            int(subentry.data[CONF_SLAVE]), subentry.title
-                        )
-                        for subentry in stale
-                    },
-                ),
+                "removed_units": unit_details(slaves, probes, removed_names),
             },
         )
 

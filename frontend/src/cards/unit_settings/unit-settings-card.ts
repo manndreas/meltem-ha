@@ -509,6 +509,10 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._extExpanded = !this._extExpanded;
   }
 
+  private _displayUnit(unit: string, lang: string): string {
+    return unit === "min" && isGermanLang(lang) ? "Min." : unit;
+  }
+
   private _formatCurveSummary(
     kind: CurveKind,
     startVal: number | null,
@@ -518,7 +522,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     const lang = this._lang();
     const isCo2 = kind === "co2";
     const startText =
-      startVal !== null ? (isCo2 ? `${startVal} ppm` : formatPercent(startVal, 0, lang)) : "";
+      startVal !== null ? (isCo2 ? `${startVal}\u00a0ppm` : formatPercent(startVal, 0, lang)) : "";
     const rangeText =
       minVal !== null && maxVal !== null ? `${minVal}–${formatPercent(maxVal, 0, lang)}` : "";
     if (startText && rangeText) {
@@ -630,15 +634,17 @@ export class MeltemUnitSettingsCard extends LitElement {
         writtenKeys.some((key) =>
           isTerminalWriteIssue(findField(latestData as UnitSettingsPayload, key)?.write_status),
         );
-      showToast(
-        this._t(hasReadbackIssue ? "toast_saved_with_issues" : "toast_saved", {
-          count: completed,
-        }),
-        {
-          host: this,
-          kind: hasReadbackIssue ? "warning" : "success",
-        },
-      );
+      const toastKey = hasReadbackIssue
+        ? completed === 1
+          ? "toast_saved_with_issues_one"
+          : "toast_saved_with_issues"
+        : completed === 1
+          ? "toast_saved_one"
+          : "toast_saved";
+      showToast(this._t(toastKey, { count: completed }), {
+        host: this,
+        kind: hasReadbackIssue ? "warning" : "success",
+      });
     } catch (err) {
       if (saveGen !== this._saveGen || !this.isConnected) return;
       this._actionError = extractHaErrorMessage(err, undefined, this._lang());
@@ -660,8 +666,9 @@ export class MeltemUnitSettingsCard extends LitElement {
       });
     }
     const lang = this._lang();
-    const unitSep = issue.unit === "%" && !isGermanLang(lang) ? "" : " ";
-    const maxWithUnit = issue.unit ? `${issue.max}${unitSep}${issue.unit}` : String(issue.max);
+    const displayUnit = this._displayUnit(issue.unit, lang);
+    const unitSep = displayUnit === "%" && !isGermanLang(lang) ? "" : "\u00a0";
+    const maxWithUnit = displayUnit ? `${issue.max}${unitSep}${displayUnit}` : String(issue.max);
     return this._t("validation_out_of_range", {
       field: this._scopedFieldLabel(issue.fieldKey ?? ""),
       min: issue.min,
@@ -813,8 +820,9 @@ export class MeltemUnitSettingsCard extends LitElement {
     const approxM3h = _PERCENT_AIRFLOW_KEYS.has(field.key)
       ? percentToApproxAirflow(val, maxAirflow)
       : null;
-    const unitSep = field.unit === "%" && !isGermanLang(lang) ? "" : " ";
-    const rangeText = `${field.min_value}–${field.max_value}${field.unit ? `${unitSep}${field.unit}` : ""}`;
+    const displayUnit = this._displayUnit(field.unit, lang);
+    const unitSep = displayUnit === "%" && !isGermanLang(lang) ? "" : "\u00a0";
+    const rangeText = `${field.min_value}–${field.max_value}${displayUnit ? `${unitSep}${displayUnit}` : ""}`;
     const inputCh = Math.max(2, displayValue.length) + 0.6;
     const footId = `${this._uid}-foot-${field.key}`;
     const describedBy = isInvalid ? `${footId} ${alertId}` : footId;
@@ -878,8 +886,8 @@ export class MeltemUnitSettingsCard extends LitElement {
                 @change=${(ev: Event) => this._onNumberInput(field, ev)}
               />
               ${
-                field.unit
-                  ? html`<span class="us-num-unit" aria-hidden="true">${field.unit}</span>`
+                displayUnit
+                  ? html`<span class="us-num-unit" aria-hidden="true">${displayUnit}</span>`
                   : nothing
               }
             </span>
@@ -934,7 +942,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     const liveShortText =
       liveValue !== null
         ? isCo2
-          ? `${Math.round(liveValue)} ppm`
+          ? `${Math.round(liveValue)}\u00a0ppm`
           : formatPercent(liveValue, 0, lang)
         : "";
     const liveBadgeText = liveShortText
@@ -1412,7 +1420,10 @@ export class MeltemUnitSettingsCard extends LitElement {
                               done: this._saveDone,
                               total: this._saveTotal,
                             })
-                          : this._t("unsaved_changes", { count: dirtyKeys.length })
+                          : this._t(
+                              dirtyKeys.length === 1 ? "unsaved_changes_one" : "unsaved_changes",
+                              { count: dirtyKeys.length },
+                            )
                       }
                     </span>
                     <span class="mv-confirm-actions">

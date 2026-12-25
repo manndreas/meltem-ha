@@ -2449,5 +2449,44 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(dashes.slice(4, 8)).toEqual(["6 3", "3 3", "8 3 2 3", "2 3"]);
     expect(legBtns[0].getAttribute("aria-label")).toContain("Room 1");
     expect(legBtns[0].getAttribute("aria-label")).toContain("20.0");
+
+    // Pre-cooling legend tooltip uses cooling-specific ARIA label, and temp plot uses full "Temperatur" in DE.
+    const coolMeta = sampleMeta({
+      language: "de",
+      name: "Wohnzimmer",
+      live: { outdoor_air_temperature: 30.0, supply_air_temperature: 23.0 },
+    });
+    const coolEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", default_metric: "temp", language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return coolMeta;
+          return {
+            "sensor.living_outdoor_temp": [
+              { s: "30.0", lu: t0 / 1000 },
+              { s: "31.0", lu: t1 / 1000 },
+            ],
+            "sensor.living_supply_temp": [
+              { s: "23.0", lu: t0 / 1000 },
+              { s: "23.5", lu: t1 / 1000 },
+            ],
+          };
+        },
+      }),
+      { clientWidth: 760 },
+    );
+    await vi.waitFor(() => {
+      expect(coolEl.shadowRoot?.querySelector(".mc-swatch-area.is-cooling")).not.toBeNull();
+    });
+    const coolingTip = coolEl.shadowRoot
+      ?.querySelector(".mc-swatch-area.is-cooling")
+      ?.parentElement?.querySelector("mv-tooltip") as (HTMLElement & { label?: string }) | null;
+    expect(coolingTip?.label).toBe("Info zur Vorkühlung");
+    const plotAria = coolEl.shadowRoot?.querySelector(".mc-plot-wrap")?.getAttribute("aria-label");
+    expect(plotAria).toContain("Verlauf für Temperatur");
+    expect(plotAria).not.toContain("Temp.-Verlauf");
+    coolEl.remove();
   });
 });

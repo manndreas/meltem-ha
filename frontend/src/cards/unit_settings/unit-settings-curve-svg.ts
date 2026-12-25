@@ -23,9 +23,11 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
   const { kind, geom, startVal, accent, gradId, liveStroke, ariaLabel, lang } = opts;
   const isCo2 = kind === "co2";
   const startText =
-    startVal !== null ? (isCo2 ? `${startVal} ppm` : formatPercent(startVal, 0, lang)) : "—";
+    startVal !== null ? (isCo2 ? `${startVal}\u00a0ppm` : formatPercent(startVal, 0, lang)) : "—";
   const minAxisText = isCo2 ? `${geom.xDomainMin}` : formatPercent(geom.xDomainMin, 0, lang);
-  const maxAxisText = isCo2 ? `${geom.xDomainMax} ppm` : formatPercent(geom.xDomainMax, 0, lang);
+  const maxAxisText = isCo2
+    ? `${geom.xDomainMax}\u00a0ppm`
+    : formatPercent(geom.xDomainMax, 0, lang);
   const plotRight = geom.width - geom.padRight;
   const showMinAxis = geom.xStart - geom.padLeft > (isCo2 ? 62 : 48);
   const showMaxAxis = plotRight - geom.xStart > (isCo2 ? 88 : 56);
