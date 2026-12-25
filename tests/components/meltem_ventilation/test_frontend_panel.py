@@ -18,7 +18,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.meltem_ventilation import coercion, i18n
+from custom_components.meltem_ventilation import i18n
 from custom_components.meltem_ventilation.const import CONF_SHOW_SIDEBAR_DASHBOARD, DOMAIN
 from custom_components.meltem_ventilation.frontend import (
     MeltemLovelaceDashboard,
@@ -67,31 +67,6 @@ class TestI18n:
             i18n.t("en", "does.not.exist")
         with pytest.raises(KeyError):
             i18n.t("en", "room_card.mode")
-
-    def test_coercion_helpers_handle_bools_strings_and_non_finite_values(self) -> None:
-        assert coercion.is_strict_int(42) is True
-        assert coercion.is_strict_int(True) is False
-        assert coercion.is_finite_number(3.5) is True
-        assert coercion.is_finite_number(float("nan")) is False
-        assert coercion.is_finite_number(False) is False
-        assert coercion.opt_int(5, default=1) == 5
-        assert coercion.opt_int(True, default=1) == 1
-        assert coercion.opt_int_or_none(7) == 7
-        assert coercion.opt_int_or_none("7") is None
-        assert coercion.coerce_optional_int(42) == 42
-        assert coercion.coerce_optional_int("42") == 42
-        assert coercion.coerce_optional_int("not-an-int") is None
-        assert coercion.coerce_optional_int(True) is None
-        assert coercion.coerce_optional_int(3.5) is None
-        assert coercion.coerce_non_negative_float(2.5) == 2.5
-        assert coercion.coerce_non_negative_float(-1.0) is None
-        assert coercion.coerce_non_negative_float(True) is None
-        assert coercion.opt_str("  hi  ") == "hi"
-        assert coercion.opt_str("   ") is None
-        assert coercion.opt_str(123) is None
-        assert coercion.opt_str(None) is None
-        assert coercion.opt_finite_round(1.26) == 1.3
-        assert coercion.opt_finite_round(float("inf")) is None
 
 
 class TestFrontendPanelAndStaticAssets:

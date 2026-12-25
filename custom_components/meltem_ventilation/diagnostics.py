@@ -57,7 +57,7 @@ def connection_secret(data: Mapping[str, Any]) -> str:
 
     try:
         connection = gateway_connection_from_data(data)
-    except KeyError, ValueError:
+    except ValueError:
         connection_type = data.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL)
         keys = (
             (CONF_PORT, CONF_HOST)

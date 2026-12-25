@@ -28,6 +28,7 @@ from .const import (
     DIRECTION_SUPPLY,
     LEVEL_SOURCE_PENDING,
     LEVEL_WRITE_FALLBACK_BALANCED,
+    Direction,
     profile_max_airflow,
 )
 from .coordinator import MeltemDataUpdateCoordinator
@@ -81,10 +82,10 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
         self,
         coordinator: MeltemDataUpdateCoordinator,
         room: RoomConfig,
-        direction: str,
+        direction: Direction,
     ) -> None:
         super().__init__(coordinator, room, f"{direction}_level")
-        self._direction = direction
+        self._direction: Direction = direction
         self._last_on_percentage: int | None = None
         self._level_range = (1, profile_max_airflow(room.profile))
         # One step per m3/h, so the slider cannot land between device values.

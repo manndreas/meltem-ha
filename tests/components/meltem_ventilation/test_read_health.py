@@ -100,8 +100,32 @@ def test_a_failed_read_keeps_the_monotonic_stamp_of_the_last_success() -> None:
     assert health.last_success_monotonic == 12.5
 
 
-def test_a_group_without_any_successful_read_is_too_old() -> None:
+def test_a_group_without_any_successful_read_is_too_old(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(read_health, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+
     assert read_health.read_too_old("flow", ReadHealth())
+    assert read_health.read_too_old("flow", ReadHealth(last_success_monotonic=1000.0))
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "stale"),
+    [
+        (float(AIRFLOW_STALE_AFTER_SECONDS), False),
+        (AIRFLOW_STALE_AFTER_SECONDS + 0.001, True),
+    ],
+    ids=("at-limit", "past-limit"),
+)
+def test_monotonic_freshness_boundary(
+    monkeypatch: pytest.MonkeyPatch, elapsed: float, stale: bool
+) -> None:
+    monkeypatch.setattr(read_health, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    health = ReadHealth(
+        last_attempt=_NOW,
+        last_successful_read=_NOW,
+        last_success_monotonic=1000.0 - elapsed,
+    )
+
+    assert read_health.read_too_old("flow", health) is stale
 
 
 @pytest.mark.parametrize("group", ["flow", "status"])
@@ -329,3 +353,157 @@ def test_mode_read_since_detects_new_monotonic_read_at_same_wall_clock() -> None
     )
     assert read_health.read_group_for_entity("supply_air_flow") == "flow"
     assert read_health.read_group_for_entity("unknown_entity") is None
+
+
+def test_mode_read_since_handles_failed_baseline_and_inconsistent_attempts() -> None:
+    """Recovery after a failed baseline counts even if wall clock repeats the old stamp."""
+
+    failed_baseline = ReadHealth(
+        last_attempt=_NOW + timedelta(seconds=5),
+        last_successful_read=_NOW,
+        consecutive_failures=1,
+        last_error="timeout",
+        last_error_timed_out=True,
+    )
+    recovered = RoomState().with_read_health(
+        "flow_control", ReadHealth(last_attempt=_NOW, last_successful_read=_NOW)
+    )
+    assert read_health.mode_read_since(recovered, failed_baseline)
+
+    # An aged successful read after baseline still clears fallback, unlike read_since.
+    aged_at = _NOW - timedelta(seconds=AIRFLOW_STALE_AFTER_SECONDS + 10)
+    aged = RoomState().with_read_health(
+        "flow_control", ReadHealth(last_attempt=aged_at, last_successful_read=aged_at)
+    )
+    assert read_health.mode_read_since(aged, ReadHealth())
+    assert not read_health.read_since(aged, "flow_control", ReadHealth())
+
+    # Health whose latest attempt did not match last_successful_read or has failures is rejected.
+    mismatched_attempt = RoomState().with_read_health(
+        "flow_control",
+        ReadHealth(last_attempt=_NOW + timedelta(seconds=1), last_successful_read=_NOW),
+    )
+    failed_without_error = RoomState().with_read_health(
+        "flow_control",
+        ReadHealth(last_attempt=_NOW, last_successful_read=_NOW, consecutive_failures=1),
+    )
+    assert not read_health.mode_read_since(mismatched_attempt, ReadHealth())
+    assert not read_health.mode_read_since(failed_without_error, ReadHealth())
+
+
+def test_combined_airflow_plan_keeps_non_airflow_primary_groups() -> None:
+    plan = RefreshPlan.only(refresh_airflow=True, refresh_status=True)
+    # flow was skipped while status failed; status still determines the job outcome.
+    failed_status = _outcome(failed={"status": "timeout"}, answered=False)
+    failure = read_health.job_read_failure(_ROOM, failed_status, plan)
+    assert failure is not None
+    assert str(failure.error) == "timeout"
+    assert failure.link_failure is True
+
+    # A clean unit success without decoded values still counts as a succeeded job.
+    clean_status = _outcome(ok=("status",))
+    assert not read_health.job_read_received_values(_ROOM, clean_status, plan)
+    assert read_health.job_read_succeeded(_ROOM, clean_status, plan)
+
+
+def test_any_group_stale_and_data_health_stale_cover_all_states() -> None:
+    fresh = ReadHealth(last_attempt=_NOW, last_successful_read=_NOW)
+    pending_timeout = ReadHealth(
+        last_attempt=_NOW,
+        consecutive_failures=1,
+        last_error="timeout",
+        last_error_timed_out=True,
+    )
+    stale = ReadHealth(
+        last_attempt=_NOW,
+        consecutive_failures=READ_FAILURE_THRESHOLD,
+        last_error="timeout",
+        last_error_timed_out=True,
+    )
+
+    assert read_health.data_health_stale(None, writes_unhealthy=False, has_writes=False) is None
+    assert read_health.data_health_stale(None, writes_unhealthy=True, has_writes=True) is None
+
+    empty = RoomState()
+    assert not read_health.any_group_stale(empty)
+    assert read_health.data_health_stale(empty, writes_unhealthy=False, has_writes=False) is None
+    assert read_health.data_health_stale(empty, writes_unhealthy=False, has_writes=True) is False
+    assert read_health.data_health_stale(empty, writes_unhealthy=True, has_writes=True) is True
+
+    inconclusive = RoomState().with_read_health("flow", pending_timeout)
+    assert not read_health.any_group_stale(inconclusive)
+    assert (
+        read_health.data_health_stale(inconclusive, writes_unhealthy=False, has_writes=False)
+        is None
+    )
+    assert (
+        read_health.data_health_stale(inconclusive, writes_unhealthy=False, has_writes=True)
+        is False
+    )
+
+    healthy = (
+        RoomState().with_read_health("flow", fresh).with_read_health("status", pending_timeout)
+    )
+    assert not read_health.any_group_stale(healthy)
+    assert read_health.data_health_stale(healthy, writes_unhealthy=False, has_writes=False) is False
+    assert read_health.data_health_stale(healthy, writes_unhealthy=True, has_writes=True) is True
+
+    degraded = healthy.with_read_health("status", stale)
+    assert read_health.any_group_stale(degraded)
+    assert read_health.data_health_stale(degraded, writes_unhealthy=False, has_writes=False) is True
+
+
+def test_data_health_attributes_filters_supported_groups_and_redacts_errors() -> None:
+    room = RoomConfig(
+        key="unit_1",
+        name="Unit 1",
+        profile="ii_plain",
+        slave=2,
+        supported_entity_keys=frozenset({"supply_air_flow", "error_status"}),
+    )
+    ok_health = ReadHealth(last_attempt=_NOW, last_successful_read=_NOW)
+    err_health = ReadHealth(
+        last_attempt=_NOW,
+        consecutive_failures=1,
+        last_error="failed on /dev/ttyACM0",
+        last_error_timed_out=False,
+    )
+    state = RoomState().with_read_health("flow", ok_health).with_read_health("status", err_health)
+    writes: dict[str, object] = {"preset_mode": {"status": "confirmed"}}
+
+    attrs = read_health.data_health_attributes(
+        room,
+        state,
+        writes,
+        redact_error=lambda msg: None if msg is None else msg.replace("/dev/ttyACM0", "<redacted>"),
+    )
+    assert set(attrs) == {"flow", "status", "writes"}
+    assert attrs["flow"] == {
+        "last_attempt": _NOW.isoformat(),
+        "last_successful_read": _NOW.isoformat(),
+        "consecutive_failures": 0,
+        "last_error": None,
+        "stale": False,
+    }
+    assert attrs["status"] == {
+        "last_attempt": _NOW.isoformat(),
+        "last_successful_read": None,
+        "consecutive_failures": 1,
+        "last_error": "failed on <redacted>",
+        "stale": True,
+    }
+    assert attrs["writes"] == writes
+    assert attrs["writes"] is not writes
+
+    # Without redact_error, errors are preserved verbatim and unattempted groups stay None.
+    unredacted = read_health.data_health_attributes(
+        room, RoomState().with_read_health("status", err_health), {}
+    )
+    assert unredacted["flow"] == {
+        "last_attempt": None,
+        "last_successful_read": None,
+        "consecutive_failures": 0,
+        "last_error": None,
+        "stale": None,
+    }
+    assert unredacted["status"]["last_error"] == "failed on /dev/ttyACM0"

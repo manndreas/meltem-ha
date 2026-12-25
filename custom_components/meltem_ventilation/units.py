@@ -17,16 +17,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 
-from .coercion import coerce_optional_int, is_strict_int
+from .coercion import coerce_optional_int, opt_int_or_none
 from .const import (
     CONF_NAME_IS_DEVICE_NAME,
     CONF_PROFILE,
     CONF_SLAVE,
     CONF_UNIT_KEY,
-    DOMAIN,
     SUBENTRY_TYPE_UNIT,
 )
 from .environment import room_heat_loss_power, room_heat_recovery_power
+from .identifiers import room_identifier
 from .modbus_helpers import supported_entity_keys_for_profile
 from .models import MeltemRuntimeData, RoomConfig, RoomState, room_has_entity
 
@@ -177,7 +177,7 @@ def resolve_unit_display_name(
     """
 
     dev_reg = dr.async_get(hass)
-    target_device = dev_reg.async_get_device_by_identifier((DOMAIN, target.key), entry_id)
+    target_device = dev_reg.async_get_device_by_identifier(room_identifier(target.key), entry_id)
     base_name = device_display_name(target_device, target.name)
     area_name = device_area_name(hass, target_device)
     if area_name is None or area_name.casefold() in base_name.casefold():
@@ -190,7 +190,7 @@ def resolve_unit_display_name(
     for room in rooms:
         if room.key == target.key:
             continue
-        other_dev = dev_reg.async_get_device_by_identifier((DOMAIN, room.key), entry_id)
+        other_dev = dev_reg.async_get_device_by_identifier(room_identifier(room.key), entry_id)
         if device_display_name(other_dev, room.name).casefold() == base_folded:
             same_base += 1
         other_area = device_area_name(hass, other_dev)
@@ -220,8 +220,7 @@ class _GatewayAggregateSpec:
 def _int_field(room: RoomConfig, state: RoomState, key: str) -> int | None:
     if not room.supports(key):
         return None
-    value = getattr(state, key, None)
-    return value if is_strict_int(value) else None
+    return opt_int_or_none(getattr(state, key, None))
 
 
 def _room_airflow_delta(room: RoomConfig, state: RoomState) -> int | None:

@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
-from ..coercion import opt_finite_round, opt_int, opt_int_or_none, opt_str
+from ..coercion import opt_finite_round, opt_str
 from ..const import (
     CO2_PROFILES,
     DOMAIN,
@@ -32,6 +32,7 @@ from ..const import (
     OPERATION_MODE_OFF,
     OPERATION_MODE_UNBALANCED,
     PRESET_MODE_INACTIVE,
+    PRESET_MODE_INTENSIVE,
     VOC_PROFILES,
 )
 from ..diagnostics import connection_secret, redact_error
@@ -43,7 +44,13 @@ from ..environment import (
     room_heat_recovery_power,
 )
 from ..i18n import format_percent, t
-from ..identifiers import gateway_entity_unique_id
+from ..identifiers import (
+    entry_entity_unique_id_prefix,
+    gateway_identifier,
+    room_entity_unique_id_prefix,
+    room_identifier,
+)
+from ..levels import pending_operation_mode
 from ..models import (
     EMPTY_ROOM_STATE,
     RoomConfig,
@@ -52,7 +59,7 @@ from ..models import (
     room_has_entity,
     sensor_control_options,
 )
-from ..read_health import group_stale
+from ..read_health import any_group_stale
 from ..units import gateway_aggregate, loaded_coordinator
 from ..write_confirmation import confirmation_status, is_recent
 from .schemas import (
@@ -65,13 +72,6 @@ from .schemas import (
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
-
-__all__ = [
-    "opt_finite_round",
-    "opt_int",
-    "opt_int_or_none",
-    "opt_str",
-]
 
 _WRITE_STATUS_PRIORITY: dict[WriteStatusKind, int] = {
     "pending": 0,
@@ -95,6 +95,7 @@ _WRITE_STRING_VALUE_KEYS: dict[str, str] = {
     "low": "common_ui.preset_low",
     "medium": "common_ui.preset_medium",
     "high": "common_ui.preset_high",
+    PRESET_MODE_INTENSIVE: "common_ui.intensive",
     PRESET_MODE_INACTIVE: "write_status.value_off",
 }
 
@@ -278,7 +279,7 @@ def resolve_entry_entity_index(
     """Resolve gateway and all room entity mappings in a single entity-registry pass."""
 
     dev_reg = dr.async_get(hass)
-    gateway_dev = dev_reg.async_get_device_by_identifier((DOMAIN, entry_id), entry_id)
+    gateway_dev = dev_reg.async_get_device_by_identifier(gateway_identifier(entry_id), entry_id)
     gateway_device_id = gateway_dev.id if gateway_dev is not None else None
 
     keys = list(room_keys)
@@ -289,16 +290,16 @@ def resolve_entry_entity_index(
     deviceless_rooms: list[str] = []
 
     for key in keys:
-        dev = dev_reg.async_get_device_by_identifier((DOMAIN, key), entry_id)
+        dev = dev_reg.async_get_device_by_identifier(room_identifier(key), entry_id)
         dev_id = dev.id if dev is not None else None
         unit_device_ids[key] = dev_id
-        room_prefixes[key] = f"{key}_"
+        room_prefixes[key] = room_entity_unique_id_prefix(entry_id, key)
         if dev_id is None:
             deviceless_rooms.append(key)
         else:
             rooms_by_device_id.setdefault(dev_id, []).append(key)
 
-    entry_prefix = gateway_entity_unique_id(entry_id, "")
+    entry_prefix = entry_entity_unique_id_prefix(entry_id)
     registry_entries = (
         entries
         if entries is not None
@@ -309,19 +310,21 @@ def resolve_entry_entity_index(
         if entry.disabled_by is not None or not entry.unique_id.startswith(entry_prefix):
             continue
         tail = entry.unique_id.removeprefix(entry_prefix)
-        if tail in GATEWAY_ENTITY_DOMAIN_BY_KEY and (
+        if GATEWAY_ENTITY_DOMAIN_BY_KEY.get(tail) == entry.domain and (
             gateway_device_id is None or entry.device_id in (None, gateway_device_id)
         ):
             gateway[tail] = entry.entity_id
+            continue
         for room_key in _entry_candidate_rooms(
             entry.device_id, keys, rooms_by_device_id, deviceless_rooms
         ):
             room_prefix = room_prefixes[room_key]
-            if not tail.startswith(room_prefix):
+            if not entry.unique_id.startswith(room_prefix):
                 continue
-            object_key = tail.removeprefix(room_prefix)
-            if object_key in ENTITY_DOMAIN_BY_KEY:
+            object_key = entry.unique_id.removeprefix(room_prefix)
+            if ENTITY_DOMAIN_BY_KEY.get(object_key) == entry.domain:
                 units[room_key][object_key] = entry.entity_id
+                break
 
     return EntryEntityIndex(
         gateway=gateway,
@@ -384,7 +387,9 @@ def resolve_room(
                 return room
             if coordinator.unit_display_name(room).lower() == lowered:
                 return room
-            dev = dev_reg.async_get_device_by_identifier((DOMAIN, room.key), coordinator.entry_id)
+            dev = dev_reg.async_get_device_by_identifier(
+                room_identifier(room.key), coordinator.entry_id
+            )
             if dev is not None and dev.id == cleaned:
                 return room
         return None
@@ -543,8 +548,7 @@ def optional_house_thermal_power(
     if (from_state := state_float(hass, entity_id, power_unit=True)) is not None:
         return round(from_state, 1)
     aggregate_key = "heat_loss_power" if is_loss else "heat_recovery_power"
-    total = gateway_aggregate(coordinator, aggregate_key).value
-    return round(float(total), 1) if total is not None else None
+    return opt_finite_round(gateway_aggregate(coordinator, aggregate_key).value)
 
 
 def optional_room_read_available(
@@ -641,12 +645,7 @@ def resolved_live_mode(
     opt_intensive = coordinator.optimistic_intensive(room_key)
 
     if is_pending and supply is not None and extract is not None:
-        if supply == 0 and extract == 0:
-            operation_mode: str | None = OPERATION_MODE_OFF
-        elif supply != extract:
-            operation_mode = OPERATION_MODE_UNBALANCED
-        else:
-            operation_mode = OPERATION_MODE_MANUAL
+        operation_mode: str | None = pending_operation_mode(supply, extract)
     else:
         operation_mode = state.operation_mode if flow_ctrl_fresh else None
 
@@ -779,7 +778,7 @@ def latest_write_status(
         confirmation = room_writes.get(key)
         if confirmation is None:
             continue
-        status = confirmation_status(confirmation)
+        status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
         if status != "pending" and not is_recent(
             confirmation, now=now, now_monotonic=now_monotonic
         ):
@@ -814,8 +813,10 @@ def setting_write_status(
     confirmation = coordinator.write_confirmations.get(room_key, write_key)
     if confirmation is None:
         return None, None
-    status = confirmation_status(confirmation)
-    if status != "pending" and not is_recent(confirmation):
+    now = dt_util.utcnow()
+    now_monotonic = time.monotonic()
+    status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
+    if status != "pending" and not is_recent(confirmation, now=now, now_monotonic=now_monotonic):
         return None, None
     detail = write_status_detail(
         confirmation,
@@ -883,9 +884,7 @@ def unit_alerts(
         and state.value_error_status is True
     ):
         _add("unit_value_error", "warning", "value_error_status")
-    if not offline and any(
-        group_stale(state, group_key) is True for group_key, _ in state.group_read_health
-    ):
+    if not offline and any_group_stale(state):
         _add("unit_data_health", "warning", "data_health")
     if status_ok and state.frost_protection_active is True:
         _add("unit_frost", "warning", "frost_protection_active")

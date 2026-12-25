@@ -36,6 +36,7 @@ from .frontend.const import (
 from .frontend.dashboard import build_dashboard_config, build_view_config
 from .frontend.widgets import resolve_loaded_coordinator, resolve_room
 from .i18n import available_locales, normalize_language
+from .identifiers import gateway_identifier, room_identifier
 from .models import EMPTY_ROOM_STATE, RoomConfig
 from .units import device_display_name, loaded_coordinator
 
@@ -68,10 +69,10 @@ _EXPORT_VIEWS: Final = (
 def _coerce_int(value: Any) -> int:
     if is_strict_int(value):
         return value
-    if isinstance(value, (float, str)) and not isinstance(value, bool):
+    if isinstance(value, (float, str)):
         try:
             numeric = float(value)
-        except (ValueError, OverflowError) as err:
+        except ValueError as err:
             raise vol.Invalid("Expected an integer airflow value") from err
         if is_finite_number(numeric) and numeric.is_integer():
             return int(numeric)
@@ -181,7 +182,9 @@ def _add_gateway_rooms(
     resolved: dict[tuple[str, str], _ResolvedUnit],
 ) -> None:
     for room in coordinator.rooms:
-        unit_dev = dev_reg.async_get_device_by_identifier((DOMAIN, room.key), coordinator.entry_id)
+        unit_dev = dev_reg.async_get_device_by_identifier(
+            room_identifier(room.key), coordinator.entry_id
+        )
         if unit_dev is not None and unit_dev.id in excluded_devices:
             continue
         resolved[(coordinator.entry_id, room.key)] = _ResolvedUnit(
@@ -216,7 +219,7 @@ def _resolve_target_units(hass: HomeAssistant, call: ServiceCall) -> list[_Resol
             continue
         if (
             device_id in selection.device_ids
-            and (DOMAIN, coordinator.entry_id) in device.identifiers
+            and gateway_identifier(coordinator.entry_id) in device.identifiers
         ):
             _add_gateway_rooms(dev_reg, coordinator, excluded_devices, resolved)
         elif (unit := _unit_for_coordinator_device(device, coordinator)) is not None:

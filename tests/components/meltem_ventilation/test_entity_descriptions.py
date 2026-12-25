@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 import pytest
-from homeassistant.const import UnitOfRatio
+from homeassistant.const import Platform, UnitOfRatio
 
+from custom_components.meltem_ventilation import const, platforms
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
 )
@@ -326,3 +329,113 @@ class TestDescriptionMetadata:
         ):
             assert _DESCRIPTIONS[key].entity_category is None
             assert _DESCRIPTIONS[key].entity_registry_enabled_default is False
+
+
+# ---------------------------------------------------------------------------
+#  Constants helpers and cross-table invariants
+# ---------------------------------------------------------------------------
+
+
+class TestConstMetadataAndInvariants:
+    def test_product_and_profile_lookup_helpers_handle_known_and_unknown_values(self) -> None:
+        m_wrg = const.product_metadata(const.PRODUCT_ID_M_WRG)
+        assert m_wrg is not None
+        assert m_wrg.series == "M-WRG"
+        assert const.product_metadata(None) is None
+        assert const.product_metadata(999999) is None
+
+        assert const.profile_label("s_fc") == "M-WRG-S (-FC)"
+        assert const.profile_label("unknown_profile") == "M-WRG"
+        assert const.profile_max_airflow("s_plain") == 97
+        assert const.profile_max_airflow("ii_fc_voc") == 100
+        assert const.profile_max_airflow("unknown_profile") == 100
+
+    def test_public_mapping_constants_are_immutable(self) -> None:
+        mappings = [
+            (name, value)
+            for name, value in vars(const).items()
+            if name.isupper() and isinstance(value, Mapping)
+        ]
+        assert mappings
+        for name, mapping in mappings:
+            assert isinstance(mapping, MappingProxyType), f"const.{name} should be MappingProxyType"
+            with pytest.raises(TypeError):
+                mapping["__mutated__"] = "nope"  # type: ignore[index]
+
+    def test_entity_domain_and_read_group_tables_are_consistent(self) -> None:
+        room_keys = set(const.ENTITY_DOMAIN_BY_KEY)
+        gateway_keys = set(const.GATEWAY_ENTITY_DOMAIN_BY_KEY)
+
+        assert room_keys.isdisjoint(gateway_keys)
+        assert set(const.ENTITY_DOMAIN_BY_KEY.values()) <= set(const.PLATFORM_DOMAINS)
+        assert set(const.GATEWAY_ENTITY_DOMAIN_BY_KEY.values()) <= set(const.PLATFORM_DOMAINS)
+
+        seen_group_keys: set[str] = set()
+        for group_key, entity_keys in const.READ_GROUP_ENTITY_KEYS.items():
+            assert entity_keys <= room_keys, f"Unknown entity in read group {group_key}"
+            assert seen_group_keys.isdisjoint(entity_keys), f"Duplicate entity in {group_key}"
+            seen_group_keys |= entity_keys
+
+        assert const.OPTIONAL_DIAGNOSTIC_READ_GROUPS <= set(const.READ_GROUP_ENTITY_KEYS)
+        assert set(const.ENTITY_PROFILES) <= room_keys
+        for entity_key, profiles in const.ENTITY_PROFILES.items():
+            assert profiles <= const.ALL_PROFILES, entity_key
+        for gw_key, required_room_key in const.GATEWAY_REQUIRED_ROOM_ENTITY.items():
+            assert gw_key in gateway_keys
+            assert required_room_key in room_keys
+
+    def test_register_and_mode_lookup_tables_are_consistent(self) -> None:
+        assert set(const.CONTROL_SETTING_REGISTERS) == set(const.CONTROL_SETTING_LIMITS)
+        assert set(const.EXTERNAL_INPUT_REGISTERS) == set(const.EXTERNAL_INPUT_LIMITS)
+        for key, (minimum, maximum, step) in (
+            *const.CONTROL_SETTING_LIMITS.items(),
+            *const.EXTERNAL_INPUT_LIMITS.items(),
+        ):
+            assert minimum <= maximum and step > 0, key
+        for min_key, max_key in const.CONTROL_LEVEL_RANGES:
+            assert min_key in const.CONTROL_SETTING_REGISTERS
+            assert max_key in const.CONTROL_SETTING_REGISTERS
+
+        assert const.RAW_CODE_TO_PRESET_MODE == {
+            code: mode for mode, code in const.PRESET_MODE_TO_RAW_CODE.items()
+        }
+        assert const.RAW_VALUE_TO_SENSOR_MODE == {
+            raw: mode for mode, raw in const.SENSOR_MODE_TO_RAW_VALUE.items()
+        }
+        assert set(const.MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE.values()) <= set(
+            const.RAW_VALUE_TO_SENSOR_MODE
+        )
+
+    def test_platform_mappings_mirror_const_and_are_immutable(self) -> None:
+        assert isinstance(platforms.PLATFORMS, tuple)
+        assert len(platforms.PLATFORMS) == len(const.PLATFORM_DOMAINS)
+        assert len(set(platforms.PLATFORMS)) == len(platforms.PLATFORMS)
+        assert all(isinstance(platform, Platform) for platform in platforms.PLATFORMS)
+        assert tuple(platform.value for platform in platforms.PLATFORMS) == const.PLATFORM_DOMAINS
+
+        platform_mappings = [
+            (name, value)
+            for name, value in vars(platforms).items()
+            if not name.startswith("_") and name.isupper() and isinstance(value, Mapping)
+        ]
+        assert {name for name, _ in platform_mappings} == {
+            "GATEWAY_ENTITY_PLATFORM_BY_KEY",
+            "ENTITY_PLATFORM_BY_KEY",
+        }
+        for name, mapping in platform_mappings:
+            assert isinstance(mapping, MappingProxyType), (
+                f"platforms.{name} should be MappingProxyType"
+            )
+            with pytest.raises(TypeError):
+                mapping["__mutated__"] = Platform.SENSOR  # type: ignore[index]
+
+        for platform_map, domain_map in (
+            (platforms.GATEWAY_ENTITY_PLATFORM_BY_KEY, const.GATEWAY_ENTITY_DOMAIN_BY_KEY),
+            (platforms.ENTITY_PLATFORM_BY_KEY, const.ENTITY_DOMAIN_BY_KEY),
+        ):
+            assert list(platform_map) == list(domain_map)
+            assert all(isinstance(platform, Platform) for platform in platform_map.values())
+            assert {key: platform.value for key, platform in platform_map.items()} == dict(
+                domain_map
+            )
+            assert set(platform_map.values()) <= set(platforms.PLATFORMS)

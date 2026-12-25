@@ -6,11 +6,13 @@ import asyncio
 import itertools
 import logging
 import math
+import operator
 import time
 from collections.abc import Callable, Coroutine, Iterator, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from types import MappingProxyType
-from typing import Any, NamedTuple
+from typing import Any, Final, NamedTuple
 
 from homeassistant.core import HomeAssistant
 
@@ -26,7 +28,7 @@ from .const import (
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
 from .modbus_helpers import MeltemModbusError, MeltemReadQuarantinedError
-from .models import CoordinatorClient, GatewayRfStatistics, RoomConfig
+from .models import CoordinatorClient, RoomConfig
 from .new_units import NEW_UNIT_CHECK_FIRST_DELAY_SECONDS, NEW_UNIT_CHECK_SECONDS, NewUnitIssue
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,7 +38,10 @@ class OptionalReadResult(NamedTuple):
     """Outcome of one optional-read sweep under the gateway lock."""
 
     gateway_updated: bool
-    room_keys: set[str]
+    room_keys: frozenset[str]
+
+
+EMPTY_OPTIONAL_READ_RESULT: Final = OptionalReadResult(False, frozenset())
 
 
 class OptionalGatewayRead[T]:
@@ -67,7 +72,7 @@ class OptionalGatewayRead[T]:
         self._read = read
         self._refresh_seconds = refresh_seconds
         self._stale_seconds = stale_seconds
-        self._retry_seconds = min(retry_seconds, refresh_seconds)
+        self._retry_seconds = min(max(0.0, retry_seconds), refresh_seconds)
         # Doublings until a retry waits the full refresh interval; capping the
         # failure count there keeps the power of two from overflowing a float.
         self._max_failures = 1 + (
@@ -134,10 +139,13 @@ class OptionalGatewayRead[T]:
                 self._task.cancel()
         return True
 
-    def seconds_until_due(self) -> float | None:
+    def seconds_until_due(self, *, now: float | None = None) -> float | None:
         """Return how long until the next read, or ``None`` while disabled."""
 
-        return self._next_due - time.monotonic() if self.enabled else None
+        if not self.enabled:
+            return None
+        current = time.monotonic() if now is None else now
+        return self._next_due - current
 
     def _record_value(self, value: T, *, now: float) -> None:
         self._value = value
@@ -153,11 +161,26 @@ class OptionalGatewayRead[T]:
         self._record_value(value, now=now)
         self._next_due = now + self._refresh_seconds
 
-    def schedule_retry(self, delay: float) -> None:
-        """Move the next read earlier when an immediate post-write readback failed."""
+    def schedule_retry(self, delay: float) -> bool:
+        """Move the next read earlier; return whether its due time moved."""
 
-        if self.enabled:
-            self._next_due = min(self._next_due, time.monotonic() + max(0.0, delay))
+        if not self.enabled:
+            return False
+        due_at = time.monotonic() + max(0.0, delay)
+        if due_at >= self._next_due:
+            return False
+        self._next_due = due_at
+        return True
+
+    def _is_external_cancel(self, generation: int) -> bool:
+        if self._disable_generation == generation:
+            return True
+        current = asyncio.current_task()
+        return current is not None and current.cancelling() > 0
+
+    def _next_retry_delay(self) -> float:
+        self._failures = min(self._failures + 1, self._max_failures)
+        return min(self._refresh_seconds, self._retry_seconds * 2 ** (self._failures - 1))
 
     async def async_read_if_due(self) -> bool:
         """Read the value if it is due; the caller holds the gateway lock."""
@@ -174,7 +197,8 @@ class OptionalGatewayRead[T]:
             if self._disable_generation == generation:
                 self._record_value(value, now=time.monotonic())
         except asyncio.CancelledError:
-            if self._disable_generation == generation:
+            if self._is_external_cancel(generation):
+                delay = TRANSPORT_READ_RECOVERY_SECONDS
                 raise
             attempted = False
         except MeltemReadQuarantinedError as err:
@@ -187,16 +211,18 @@ class OptionalGatewayRead[T]:
                 err,
             )
         except MeltemModbusError as err:
-            self._failures = min(self._failures + 1, self._max_failures)
-            delay = min(self._refresh_seconds, self._retry_seconds * 2 ** (self._failures - 1))
-            _LOGGER.debug(
-                "Optional gateway %s read failed, retrying in %.0f s: %s", self.name, delay, err
-            )
+            if self._disable_generation == generation:
+                delay = self._next_retry_delay()
+                _LOGGER.debug(
+                    "Optional gateway %s read failed, retrying in %.0f s: %s",
+                    self.name,
+                    delay,
+                    err,
+                )
         finally:
             self._task = None
-            if self.enabled and self._disable_generation != generation:
-                delay = self._first_read_delay
-            self._next_due = time.monotonic() + delay
+            if self._disable_generation == generation:
+                self._next_due = time.monotonic() + delay
         return attempted
 
 
@@ -223,6 +249,18 @@ class OnDemandReads:
             seconds = await self._client().async_read_gateway_utc_clock()
             return datetime.fromtimestamp(seconds, tz=UTC)
 
+        def _diagnostic_read[T](
+            name: str,
+            read: Callable[[], Coroutine[Any, Any, T]],
+        ) -> OptionalGatewayRead[T]:
+            return OptionalGatewayRead[T](
+                hass,
+                name,
+                read,
+                refresh_seconds=GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
+                stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
+            )
+
         unit_list = OptionalGatewayRead[list[int]](
             hass,
             "unit list",
@@ -239,33 +277,15 @@ class OnDemandReads:
         unit_list.set_enabled("new_unit_issue", True)
         self.gateway_reads: Mapping[str, OptionalGatewayRead[Any]] = MappingProxyType(
             {
-                "uptime": OptionalGatewayRead[int](
-                    hass,
-                    "uptime",
-                    lambda: self._client().async_read_gateway_uptime(),
-                    refresh_seconds=GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
-                    stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
+                "uptime": _diagnostic_read(
+                    "uptime", lambda: self._client().async_read_gateway_uptime()
                 ),
-                "utc_clock": OptionalGatewayRead[datetime](
-                    hass,
-                    "UTC clock",
-                    _read_utc_clock,
-                    refresh_seconds=GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
-                    stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
+                "utc_clock": _diagnostic_read("UTC clock", _read_utc_clock),
+                "connected_devices": _diagnostic_read(
+                    "device count", lambda: self._client().async_read_gateway_node_count()
                 ),
-                "connected_devices": OptionalGatewayRead[int](
-                    hass,
-                    "device count",
-                    lambda: self._client().async_read_gateway_node_count(),
-                    refresh_seconds=GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
-                    stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
-                ),
-                "rf_statistics": OptionalGatewayRead[GatewayRfStatistics](
-                    hass,
-                    "RF statistics",
-                    lambda: self._client().async_read_gateway_rf_statistics(),
-                    refresh_seconds=GATEWAY_DIAGNOSTIC_REFRESH_SECONDS,
-                    stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
+                "rf_statistics": _diagnostic_read(
+                    "RF statistics", lambda: self._client().async_read_gateway_rf_statistics()
                 ),
                 "unit_list": unit_list,
             }
@@ -285,19 +305,17 @@ class OnDemandReads:
         if read is None:
             if not enabled:
                 return
-            callback_fn = self._on_external_input_value
-
-            def _notify_external_input(value: int, rk: str = room_key, sk: str = key) -> None:
-                if callback_fn is not None:
-                    callback_fn(rk, sk, value)
-
             read = self.room_reads[read_key] = OptionalGatewayRead[int](
                 self._hass,
                 f"{room_key} {key}",
                 lambda: self._client().async_read_external_input_setting(room, key),
                 refresh_seconds=EXTERNAL_INPUT_REFRESH_SECONDS,
                 stale_seconds=EXTERNAL_INPUT_STALE_SECONDS,
-                on_value=None if callback_fn is None else _notify_external_input,
+                on_value=(
+                    None
+                    if self._on_external_input_value is None
+                    else partial(self._on_external_input_value, room_key, key)
+                ),
                 clear_on_disable=True,
             )
         self.set_enabled(read, key, enabled)
@@ -310,23 +328,23 @@ class OnDemandReads:
         """Store a post-write readback value; return whether ``on_external_input_value`` ran."""
 
         read = self.room_reads.get((room_key, key))
-        if read is None:
+        if read is None or not read.enabled:
             return False
         read.store_value(value)
         return self._on_external_input_value is not None
 
     def schedule_external_input_retry(self, room_key: str, key: str, delay: float) -> None:
         read = self.room_reads.get((room_key, key))
-        if read is not None and read.enabled:
-            read.schedule_retry(delay)
+        if read is not None and read.schedule_retry(delay):
             self._on_toggle()
 
     def _all_reads(self) -> Iterator[OptionalGatewayRead[Any]]:
         return itertools.chain(self.gateway_reads.values(), self.room_reads.values())
 
     def next_due_seconds(self, seconds: float, *, tick_seconds: float) -> float:
+        now = time.monotonic()
         for read in self._all_reads():
-            if (due_in := read.seconds_until_due()) is not None:
+            if (due_in := read.seconds_until_due(now=now)) is not None:
                 seconds = min(seconds, max(tick_seconds, due_in))
         return seconds
 
@@ -336,16 +354,19 @@ class OnDemandReads:
             if await read.async_read_if_due():
                 on_read()
                 gateway_updated = True
+        now = time.monotonic()
         due_reads = [
             (due, room_key, read)
             for (room_key, _key), read in self.room_reads.items()
-            if (due := read.seconds_until_due()) is not None and due <= 0
+            if (due := read.seconds_until_due(now=now)) is not None and due <= 0
         ]
-        for _, room_key, read in sorted(due_reads, key=lambda item: item[0]):
+        for _, room_key, read in sorted(due_reads, key=operator.itemgetter(0)):
             if await read.async_read_if_due():
                 on_read()
-                return OptionalReadResult(gateway_updated, {room_key})
-        return OptionalReadResult(gateway_updated, set())
+                return OptionalReadResult(gateway_updated, frozenset((room_key,)))
+        if gateway_updated:
+            return OptionalReadResult(True, frozenset())
+        return EMPTY_OPTIONAL_READ_RESULT
 
     def shutdown(self) -> None:
         for read in self._all_reads():

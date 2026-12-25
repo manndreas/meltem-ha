@@ -3,23 +3,26 @@
 This module contains everything that does **not** need the long-lived
 :class:`MeltemModbusClient` runtime object:
 
-* serial link parameters and unit preparation
+* error classification and translation
+* serial port resolution/discovery, transport policy creation, and unit preparation
 * gateway node discovery
 * setup-time profile probes
-* plausibility checks and pure helper functions
+* plausibility checks, setting normalization, and pure helper functions
 
-The config flow imports exclusively from here. The runtime client in
-``modbus_client.py`` also imports the shared helpers it needs.
+The flow helpers in ``flow_helpers.py`` and the runtime client in
+``modbus_client.py`` share these helpers, while link parameter construction
+lives in ``gateway_connection.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from enum import Enum, auto
 from pathlib import Path
-from typing import cast
+from types import MappingProxyType
+from typing import Final, cast
 
 from modbus_connection import (
     ModbusConnectionError,
@@ -33,13 +36,11 @@ from .const import (
     ALL_PROFILES,
     BASE_SUPPORTED_ENTITY_KEYS,
     CONTROL_SETTING_LIMITS,
-    CONTROL_SETTING_REGISTERS,
     DATA_HEALTH_ENTITY_KEY,
     DEFAULT_GATEWAY_DEVICE_ID,
     ENTITY_DOMAIN_BY_KEY,
     ENTITY_PROFILES,
     EXTERNAL_INPUT_LIMITS,
-    EXTERNAL_INPUT_REGISTERS,
     FIXED_TIMEOUT,
     PROFILE_METADATA,
     REQUEST_GAP_SECONDS,
@@ -50,6 +51,7 @@ from .const import (
     product_metadata,
 )
 from .device import MeltemGateway, MeltemProbe, PolicyUnit, TransportPolicy
+from .device.components import Register, Uint32Register
 from .device.transport import ReadQuarantinedError, RequestOutcome
 from .models import UnitProbeResult
 
@@ -108,27 +110,28 @@ def translate_modbus_error(
 # ---------------------------------------------------------------------------
 
 
+_SERIAL_BY_ID_DIR: Final = "/dev/serial/by-id"
+
+
 def resolve_preferred_port_path(port: str) -> str:
     """Prefer a stable /dev/serial/by-id path when one points to the same device."""
 
-    if port.startswith("/dev/serial/by-id/"):
+    if port.startswith(f"{_SERIAL_BY_ID_DIR}/"):
         return port
 
-    serial_by_id_dir = Path("/dev/serial/by-id")
-    port_path = Path(port)
-
-    if not serial_by_id_dir.is_dir() or not port_path.exists():
+    serial_by_id_dir = Path(_SERIAL_BY_ID_DIR)
+    if not serial_by_id_dir.is_dir():
         return port
 
     try:
-        resolved_port = port_path.resolve()
+        resolved_port = Path(port).resolve(strict=True)
         candidates = sorted(serial_by_id_dir.iterdir())
     except OSError:
         return port
 
     for candidate in candidates:
         try:
-            if candidate.resolve() == resolved_port:
+            if candidate.resolve(strict=True) == resolved_port:
                 return str(candidate)
         except OSError:
             continue
@@ -137,7 +140,7 @@ def resolve_preferred_port_path(port: str) -> str:
 
 
 def _iter_serial_candidates() -> Iterator[Path]:
-    serial_by_id_dir = Path("/dev/serial/by-id")
+    serial_by_id_dir = Path(_SERIAL_BY_ID_DIR)
     if serial_by_id_dir.is_dir():
         try:
             yield from sorted(serial_by_id_dir.iterdir())
@@ -217,7 +220,7 @@ def prepare_unit(
 #  Gateway node discovery
 # ---------------------------------------------------------------------------
 
-_MAX_NODE_ADDRESSES = 32
+_MAX_NODE_ADDRESSES: Final = 32
 
 
 async def read_gateway_node_count(unit: ModbusUnit) -> int:
@@ -310,29 +313,20 @@ def _discovery_failed(
 #  Setup-time profile detection
 # ---------------------------------------------------------------------------
 
-# Read in this order by the setup probe; the product ID does not determine capabilities.
-# Only the sensors of the manufacturer's matrix and the supply-air VOC sensor
-# decide the profile; the app-only registers 41008 and 41012 are not probed.
-_PROBE_COMPONENTS = (
-    "product_id",
-    "humidity_extract_air",
-    "humidity_supply_air",
-    "co2_extract_air",
-    "voc_supply_air",
+# Value range in which a probed or polled register counts as a fitted sensor.
+PLAUSIBLE_RANGES: Final[Mapping[str, tuple[int, int]]] = MappingProxyType(
+    {
+        "humidity_extract_air": (0, 100),
+        "humidity_supply_air": (0, 100),
+        "co2_extract_air": (250, 10000),
+        "co2_supply_air": (250, 10000),
+        "voc_extract_air": (0, 10000),
+        "voc_supply_air": (0, 10000),
+    }
 )
 
-# Value range in which a probed or polled register counts as a fitted sensor.
-PLAUSIBLE_RANGES: dict[str, tuple[int, int]] = {
-    "humidity_extract_air": (0, 100),
-    "humidity_supply_air": (0, 100),
-    "co2_extract_air": (250, 10000),
-    "co2_supply_air": (250, 10000),
-    "voc_extract_air": (0, 10000),
-    "voc_supply_air": (0, 10000),
-}
-
 # Richest suffix first: the first one with a detected sensor wins.
-_SUFFIXES: tuple[tuple[str, str, frozenset[str]], ...] = (
+_SUFFIXES: Final[tuple[tuple[str, str, frozenset[str]], ...]] = (
     ("fc_voc", "VOC", frozenset({"voc_supply_air"})),
     ("fc", "CO2", frozenset({"co2_extract_air"})),
     ("f", "humidity", frozenset({"humidity_extract_air", "humidity_supply_air"})),
@@ -380,6 +374,29 @@ async def _probe_read[T](
         await async_sleep(TRANSPORT_READ_RECOVERY_SECONDS)
 
 
+def _build_probe_result(values: Mapping[str, int], app_setup_code: str | None) -> UnitProbeResult:
+    """Infer the sensor capability suffix and format the setup preview from probed values."""
+
+    detected = {key for key in PLAUSIBLE_RANGES if is_plausible(key, values.get(key))}
+    detected_profile, capability_preview = next(
+        ((suffix, preview) for suffix, preview, keys in _SUFFIXES if keys & detected),
+        ("plain", "basic"),
+    )
+    product_id = values.get("product_id")
+    preview_parts = [f"R-Code {app_setup_code}"] if app_setup_code is not None else []
+    if product_id is not None:
+        preview_parts.append(f"ID {product_id}")
+        if product := product_metadata(product_id):
+            preview_parts.append(f"App: {product.series} ({product.model_id})")
+    preview_parts.append(capability_preview)
+    return UnitProbeResult(
+        profile=detected_profile,
+        preview=" | ".join(preview_parts),
+        product_id=product_id,
+        app_setup_code=app_setup_code,
+    )
+
+
 async def detect_slave_details(unit: ModbusUnit) -> UnitProbeResult:
     """Run the minimal setup-time probe on one unit.
 
@@ -394,10 +411,19 @@ async def detect_slave_details(unit: ModbusUnit) -> UnitProbeResult:
     """
 
     probe = MeltemProbe(unit)
+    # Read in this order; the product ID does not determine capabilities.
+    # Only the sensors of the manufacturer's matrix and the supply-air VOC
+    # sensor decide the profile; the app-only registers 41008 and 41012 are not probed.
+    probe_components: tuple[tuple[str, Register | Uint32Register], ...] = (
+        ("product_id", probe.product_id),
+        ("humidity_extract_air", probe.humidity_extract_air),
+        ("humidity_supply_air", probe.humidity_supply_air),
+        ("co2_extract_air", probe.co2_extract_air),
+        ("voc_supply_air", probe.voc_supply_air),
+    )
     values: dict[str, int] = {}
     answered = silent = False
-    for name in _PROBE_COMPONENTS:
-        component = getattr(probe, name)
+    for name, component in probe_components:
         outcome, _ = await _probe_read(unit, component.async_update, answered=answered)
         if outcome is _ProbeOutcome.SILENT:
             silent = True
@@ -412,25 +438,7 @@ async def detect_slave_details(unit: ModbusUnit) -> UnitProbeResult:
             unit, probe.async_read_app_setup_code, answered=answered
         )
 
-    detected = {key for key in PLAUSIBLE_RANGES if is_plausible(key, values.get(key))}
-    detected_profile, capability_preview = next(
-        ((suffix, preview) for suffix, preview, keys in _SUFFIXES if keys & detected),
-        ("plain", "basic"),
-    )
-    product_id = values.get("product_id")
-    preview_parts = [f"R-Code {app_setup_code}"] if app_setup_code is not None else []
-    if product_id is not None:
-        preview_parts.append(f"ID {product_id}")
-        if product := product_metadata(product_id):
-            preview_parts.append(f"App: {product.series} ({product.model_id})")
-    preview_parts.append(capability_preview)
-    preview = " | ".join(preview_parts)
-    return UnitProbeResult(
-        profile=detected_profile,
-        preview=preview,
-        product_id=product_id,
-        app_setup_code=app_setup_code,
-    )
+    return _build_probe_result(values, app_setup_code)
 
 
 # ---------------------------------------------------------------------------
@@ -467,7 +475,7 @@ def normalize_control_setting(setting_key: str, value: int) -> int:
     """Clamp one control setting to its limits and round it to the register step."""
 
     limits = CONTROL_SETTING_LIMITS.get(setting_key)
-    if setting_key not in CONTROL_SETTING_REGISTERS or limits is None:
+    if limits is None:
         raise MeltemModbusError(f"Unsupported control setting {setting_key!r}")
     return _normalize_stepped_setting(limits, value)
 
@@ -476,7 +484,7 @@ def normalize_external_input_setting(setting_key: str, value: int) -> int:
     """Clamp one external-input setting to its limits and round it to the register step."""
 
     limits = EXTERNAL_INPUT_LIMITS.get(setting_key)
-    if setting_key not in EXTERNAL_INPUT_REGISTERS or limits is None:
+    if limits is None:
         raise MeltemModbusError(f"Unknown external input setting {setting_key!r}")
     return _normalize_stepped_setting(limits, value)
 

@@ -6,7 +6,10 @@ scaling of the set registers, and the decoding of ``41100..41102``.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from types import MappingProxyType
+from typing import Final, Literal
 
 from .const import (
     APP_UNBALANCED_PRESET_BASE,
@@ -29,10 +32,30 @@ from .const import (
     profile_max_airflow,
 )
 from .modbus_helpers import MeltemModbusError, derive_balanced_airflow
-from .models import RoomConfig, RoomState
+from .models import RoomConfig, RoomState, sensor_control_options
+
+type ModeRegister = Literal[
+    "mode",
+    "current_level",
+    "extract_target_level",
+    "preset_mode",
+    "preset_value",
+]
+type ModeWrite = tuple[ModeRegister, int]
+
+# Upper bound of the raw 0..200 airflow scaling used by set and status registers.
+RAW_AIRFLOW_MAX: Final = 200
 
 # Zero in both intensive shadow registers ends a running override.
-CLEAR_INTENSIVE: tuple[tuple[str, int], ...] = (("preset_mode", 0), ("preset_value", 0))
+CLEAR_INTENSIVE: Final[tuple[ModeWrite, ...]] = (("preset_mode", 0), ("preset_value", 0))
+
+_DIRECT_OPERATION_MODES: Final[Mapping[int, str]] = MappingProxyType(
+    {
+        MODE_OFF: OPERATION_MODE_OFF,
+        MODE_MANUAL: OPERATION_MODE_MANUAL,
+        MODE_UNBALANCED: OPERATION_MODE_UNBALANCED,
+    }
+)
 
 
 @dataclass(slots=True, frozen=True)
@@ -45,12 +68,16 @@ class ModeRead:
 
 
 def scale_airflow_to_raw(room: RoomConfig, level: int) -> int:
+    """Scale an airflow target in m³/h to the raw ``0..200`` register range."""
+
     max_airflow = profile_max_airflow(room.profile)
-    return max(0, min(200, round(level * 200 / max_airflow)))
+    return max(0, min(RAW_AIRFLOW_MAX, round(level * RAW_AIRFLOW_MAX / max_airflow)))
 
 
 def scale_raw_level_to_airflow(room: RoomConfig, raw_level: int) -> int:
-    return round(raw_level * profile_max_airflow(room.profile) / 200)
+    """Scale a raw ``0..200`` register value back to m³/h for ``room``."""
+
+    return round(raw_level * profile_max_airflow(room.profile) / RAW_AIRFLOW_MAX)
 
 
 def operating_mode_writes(
@@ -58,29 +85,31 @@ def operating_mode_writes(
     operation_mode: str,
     balanced_level: int,
     extract_level: int,
-) -> tuple[tuple[str, int], ...]:
+) -> tuple[ModeWrite, ...]:
     """Build the mode-block register writes for ``operation_mode``."""
 
-    balanced = ("current_level", scale_airflow_to_raw(room, balanced_level))
     if operation_mode == OPERATION_MODE_OFF:
         return (*CLEAR_INTENSIVE, ("mode", MODE_OFF), ("current_level", 0))
     if operation_mode == OPERATION_MODE_MANUAL:
-        return (("mode", MODE_MANUAL), balanced)
+        return (
+            ("mode", MODE_MANUAL),
+            ("current_level", scale_airflow_to_raw(room, balanced_level)),
+        )
     if operation_mode == OPERATION_MODE_UNBALANCED:
         return (
             ("mode", MODE_UNBALANCED),
-            balanced,
+            ("current_level", scale_airflow_to_raw(room, balanced_level)),
             ("extract_target_level", scale_airflow_to_raw(room, extract_level)),
         )
     sensor_control_value = SENSOR_MODE_TO_RAW_VALUE.get(operation_mode)
-    if sensor_control_value is None:
+    if sensor_control_value is None or operation_mode not in sensor_control_options(room):
         raise MeltemModbusError(
             f"Unsupported operating mode {operation_mode!r} for room {room.key}"
         )
     return (("mode", MODE_SENSOR_CONTROL), ("current_level", sensor_control_value))
 
 
-def preset_mode_writes(room: RoomConfig, preset_mode: str) -> tuple[tuple[str, int], ...]:
+def preset_mode_writes(room: RoomConfig, preset_mode: str) -> tuple[ModeWrite, ...]:
     """Build the mode-block register writes for ``preset_mode``."""
 
     raw_code = PRESET_MODE_TO_RAW_CODE.get(preset_mode)
@@ -94,108 +123,102 @@ def preset_mode_writes(room: RoomConfig, preset_mode: str) -> tuple[tuple[str, i
 def apply_mode_read(room: RoomConfig, state: RoomState, block: ModeRead | None) -> RoomState:
     """Apply a decoded mode-status read (or its absence) to ``state``."""
 
-    raw_status = state.mode_status_raw
-    if block is not None:
-        raw_status = (block.mode, block.current_level, block.extract_target_level)
-        if block.mode == MODE_SENSOR_CONTROL:
-            block = replace(
-                block,
-                current_level=MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE.get(
-                    block.current_level, block.current_level
-                ),
-            )
-    if block is not None and _mode_status_reports_intensive(block):
+    if block is None:
+        if state.intensive_active:
+            # While intensive is active, measured airflow reflects the override
+            # rather than the preserved base target.
+            return state
+        if state.operation_mode == OPERATION_MODE_UNBALANCED:
+            return replace(state, balanced_target_readback=None)
+        return replace(
+            state,
+            target_level=derive_balanced_airflow(state.extract_air_flow, state.supply_air_flow),
+            balanced_target_readback=None,
+            extract_target_level=None,
+        )
+
+    raw_status = (block.mode, block.current_level, block.extract_target_level)
+    if _mode_status_reports_intensive(block):
         # The intensive status hides the base mode, so the last known one stays.
         return replace(state, intensive_active=True, mode_status_raw=raw_status)
 
-    operation_mode = (
-        _decode_operation_mode(block.mode, block.current_level)
-        if block is not None
-        else state.operation_mode
-    )
-    raw_current_level = block.current_level if block is not None else None
-    extract_target_level: int | None = None
-
-    if operation_mode == OPERATION_MODE_UNBALANCED:
-        target_level = (
-            _decode_target_level(room, raw_current_level)
-            if raw_current_level is not None
-            else state.target_level
-        )
-        extract_target_level = (
-            _decode_target_level(room, block.extract_target_level)
-            if block is not None
-            else state.extract_target_level
-        )
-    elif operation_mode in (OPERATION_MODE_OFF, OPERATION_MODE_MANUAL):
-        # Measured airflow can lag after writes, so prefer the current
-        # target in the status map when it is plausible.
-        target_level = _decode_target_level(room, raw_current_level)
-        if target_level is None:
-            target_level = derive_balanced_airflow(state.extract_air_flow, state.supply_air_flow)
-    else:
-        # Sensor control or an unknown mode carries no balanced target register.
-        target_level = derive_balanced_airflow(state.extract_air_flow, state.supply_air_flow)
-
+    operation_mode = _decode_operation_mode(block.mode, block.current_level)
+    target_level, extract_target_level = _decode_targets(room, state, block, operation_mode)
     return replace(
         state,
         operation_mode=operation_mode,
         target_level=target_level,
         balanced_target_readback=None,
         extract_target_level=extract_target_level,
-        preset_mode=_decode_preset_mode(block, state.preset_mode),
-        intensive_active=state.intensive_active if block is None else False,
+        preset_mode=_decode_preset_mode(block),
+        intensive_active=False,
         mode_status_raw=raw_status,
     )
 
 
-def _decode_target_level(room: RoomConfig, raw_level: int | None) -> int | None:
+def _decode_targets(
+    room: RoomConfig,
+    state: RoomState,
+    block: ModeRead,
+    operation_mode: str | None,
+) -> tuple[int | None, int | None]:
+    """Decode supply/balanced and extract target levels from a non-intensive status read."""
+
+    if operation_mode == OPERATION_MODE_OFF:
+        # Register 41101 is unused in off mode; report 0 instead of decoding it.
+        return 0, None
+    if operation_mode == OPERATION_MODE_UNBALANCED:
+        return (
+            _decode_target_level(room, block.current_level),
+            _decode_target_level(room, block.extract_target_level),
+        )
+    if operation_mode == OPERATION_MODE_MANUAL:
+        # Measured airflow can lag after writes, so prefer the current
+        # target in the status map when it is plausible.
+        target_level = _decode_target_level(room, block.current_level)
+        if target_level is not None:
+            return target_level, None
+    # Quick modes, sensor control, or an unknown mode carry no balanced target register.
+    return derive_balanced_airflow(state.extract_air_flow, state.supply_air_flow), None
+
+
+def _decode_target_level(room: RoomConfig, raw_level: int) -> int | None:
     """Decode a raw 0..200 target or app ``200 + airflow / 10`` preset value."""
 
-    if raw_level is None or raw_level < 0:
+    if raw_level < 0:
         return None
-    if raw_level <= 200:
+    if raw_level <= RAW_AIRFLOW_MAX:
         return scale_raw_level_to_airflow(room, raw_level)
     airflow = (raw_level - APP_UNBALANCED_PRESET_BASE) * 10
     return airflow if airflow <= profile_max_airflow(room.profile) else None
 
 
-_DIRECT_OPERATION_MODES: dict[int, str] = {
-    MODE_OFF: OPERATION_MODE_OFF,
-    MODE_MANUAL: OPERATION_MODE_MANUAL,
-    MODE_UNBALANCED: OPERATION_MODE_UNBALANCED,
-}
-
-
 def _decode_operation_mode(mode_value: int, current_value: int) -> str | None:
     if mode_value == MODE_SENSOR_CONTROL:
-        return RAW_VALUE_TO_SENSOR_MODE.get(current_value)
+        normalized = MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE.get(current_value, current_value)
+        return RAW_VALUE_TO_SENSOR_MODE.get(normalized)
     return _DIRECT_OPERATION_MODES.get(mode_value)
 
 
-def _decode_preset_mode(
-    block: ModeRead | None,
-    previous_preset_mode: str | None,
-) -> str | None:
+def _decode_preset_mode(block: ModeRead) -> str | None:
     """Return the base quick mode from a status read that does not report intensive."""
 
-    if block is None:
-        return previous_preset_mode
+    if block.mode == MODE_MANUAL:
+        return RAW_CODE_TO_PRESET_MODE.get(block.current_level)
     if block.mode == MODE_UNBALANCED:
         if block.current_level == 0 and block.extract_target_level > APP_UNBALANCED_PRESET_BASE:
             return PRESET_MODE_EXTRACT_ONLY
         if block.extract_target_level == 0 and block.current_level > APP_UNBALANCED_PRESET_BASE:
             return PRESET_MODE_SUPPLY_ONLY
-    if block.mode != MODE_MANUAL:
-        return None
-    return RAW_CODE_TO_PRESET_MODE.get(block.current_level)
+    return None
 
 
 def _mode_status_reports_intensive(block: ModeRead) -> bool:
     """Return whether the read-only mode map reports an intensive state.
 
-    ``0/0`` was observed for an override started from the app; ``3/227`` is the
-    community decode for intensive written to the base registers.
+    ``0/0`` was observed for an override started from the app or over Modbus;
+    ``3/227`` is the community decode for intensive written to the base
+    registers.
     """
 
     return (block.mode == MODE_MANUAL and block.current_level == PRESET_MODE_CODE_INTENSIVE) or (

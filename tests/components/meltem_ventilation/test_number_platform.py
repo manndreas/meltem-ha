@@ -60,7 +60,7 @@ class TestControlSettingNumber:
 
         async_set_control_setting.assert_awaited_once_with("unit_1", "humidity_min_level", 45)
 
-    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), True, 10**400])
     async def test_rejects_non_finite_values(self, value: float) -> None:
         number = _number()
 
@@ -145,7 +145,7 @@ class TestExternalInputNumber:
             "unit_1", "external_input_level", False
         )
 
-    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), True, 10**400])
     async def test_rejects_non_finite_values(self, value: float) -> None:
         coordinator = mock_coordinator()
         entity = MeltemExternalInputNumber(

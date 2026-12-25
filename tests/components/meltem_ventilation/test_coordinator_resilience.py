@@ -343,7 +343,7 @@ class TestCoordinatorResilience:
         self,
         hass: HomeAssistant,
     ) -> None:
-        """_read_one_job swallows the error, so success must not be assumed."""
+        """_async_execute_job swallows the error, so success must not be assumed."""
         coordinator, _ = build_coordinator(
             hass,
             RoomConfig(key="broken", name="Broken", profile="ii_plain", slave=2),
@@ -378,16 +378,36 @@ class TestCoordinatorResilience:
 
 
 class TestSilentUnitScheduling:
-    def test_silent_units_are_polled_less_often(self, hass: HomeAssistant) -> None:
+    async def test_silent_units_are_polled_less_often(
+        self, hass: HomeAssistant, clock: object
+    ) -> None:
         coordinator, client = build_coordinator(hass, ROOM_1)
+        now = getattr(clock, "now")
         flow_job = next(job for job in coordinator.poll_jobs if job.key == "flow")
         hours_job = next(job for job in coordinator.poll_jobs if job.key == "hours")
-        assert coordinator._job_interval(flow_job) == flow_job.interval_seconds
+        coordinator.data = {
+            "unit_1": with_fresh_read_groups(
+                RoomState(target_level=30), "flow", "flow_control", "hours", "fan_hours"
+            )
+        }
+        skip_startup(coordinator)
+
+        for job in coordinator.poll_jobs:
+            job.next_due = now + 9999.0
+        flow_job.next_due = now
+        await run_tick(coordinator)
+        assert flow_job.next_due == pytest.approx(now + flow_job.interval_seconds)
 
         client.silent_seconds_by_slave[ROOM_1.slave] = ROOM_SILENT_AFTER_SECONDS + 1
+        flow_job.next_due = now
+        allow_next_read(coordinator)
+        await run_tick(coordinator)
+        assert flow_job.next_due == pytest.approx(now + SILENT_ROOM_POLL_SECONDS)
 
-        assert coordinator._job_interval(flow_job) == SILENT_ROOM_POLL_SECONDS
-        assert coordinator._job_interval(hours_job) == hours_job.interval_seconds
+        hours_job.next_due = now
+        allow_next_read(coordinator)
+        await run_tick(coordinator)
+        assert hours_job.next_due == pytest.approx(now + hours_job.interval_seconds)
 
     def test_units_that_never_answered_count_as_silent(
         self,

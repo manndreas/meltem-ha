@@ -49,10 +49,11 @@ from .gateway_connection import (
     gateway_connection_from_data,
 )
 from .identifiers import (
-    APP_SETUP_CODE_IDENTIFIER_PREFIX,
     gateway_entity_unique_id,
     gateway_identifiers,
+    is_app_setup_code_identifier,
     room_entity_unique_id,
+    room_identifier,
     room_identifiers,
 )
 from .migration import async_migrate_entry
@@ -151,7 +152,9 @@ def _async_sync_devices(
     # Unit devices reference the gateway via ``via_device_id``, so it must exist first.
     _async_register_gateway_device(hass, entry)
     expected = {room.key: room_identifiers(room) for room in rooms}
-    configured = {(DOMAIN, room_key) for room_key in expected} | gateway_identifiers(entry.entry_id)
+    configured = {room_identifier(room_key) for room_key in expected} | gateway_identifiers(
+        entry.entry_id
+    )
     for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
         if not device.identifiers & configured:
             _LOGGER.info("Removing device of unconfigured Meltem unit %s", device.name)
@@ -166,9 +169,7 @@ def _async_sync_devices(
         stale = {
             identifier
             for identifier in device.identifiers
-            if identifier[0] == DOMAIN
-            and identifier[1].startswith(APP_SETUP_CODE_IDENTIFIER_PREFIX)
-            and identifier not in expected[room_key]
+            if is_app_setup_code_identifier(identifier) and identifier not in expected[room_key]
         }
         if stale:
             registry.async_update_device(device.id, new_identifiers=device.identifiers - stale)
