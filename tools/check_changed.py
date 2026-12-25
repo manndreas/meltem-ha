@@ -83,6 +83,25 @@ def collect_pr_files(base_sha: str, head_sha: str, *, repo_root: Path = REPO_ROO
     )
 
 
+def _check_unpinned_actions(workflows_dir: Path, repo_root: Path) -> list[str]:
+    """Return workflow action references that are not pinned to a 40-char commit SHA."""
+    unpinned: list[str] = []
+    if not workflows_dir.is_dir():
+        return unpinned
+    for wf in sorted(p for p in workflows_dir.iterdir() if p.suffix in {".yml", ".yaml"}):
+        rel = wf.relative_to(repo_root).as_posix()
+        for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), start=1):
+            match = _WORKFLOW_USES_RE.match(line)
+            if not match:
+                continue
+            ref = match.group(1)
+            if ref.startswith("./"):
+                continue
+            if not _PINNED_ACTION_RE.match(ref):
+                unpinned.append(f"{rel}:{lineno} ({ref})")
+    return unpinned
+
+
 def check_hygiene(repo_root: Path = REPO_ROOT) -> list[str]:
     """Return repository hygiene errors (CodeQL, workflow SHA pins, executable bits)."""
     errors: list[str] = []
@@ -90,29 +109,29 @@ def check_hygiene(repo_root: Path = REPO_ROOT) -> list[str]:
     if not (workflows_dir / "codeql.yml").is_file():
         errors.append("CodeQL workflow is missing")
 
-    if workflows_dir.is_dir():
-        unpinned: list[str] = []
-        for wf in sorted(p for p in workflows_dir.iterdir() if p.suffix in {".yml", ".yaml"}):
-            rel = wf.relative_to(repo_root).as_posix()
-            for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), start=1):
-                match = _WORKFLOW_USES_RE.match(line)
-                if not match:
-                    continue
-                ref = match.group(1)
-                if ref.startswith("./"):
-                    continue
-                if not _PINNED_ACTION_RE.match(ref):
-                    unpinned.append(f"{rel}:{lineno} ({ref})")
-        if unpinned:
-            errors.append(f"Unpinned GitHub Actions (pin to a 40-char commit SHA): {unpinned[:10]}")
+    unpinned = _check_unpinned_actions(workflows_dir, repo_root)
+    if unpinned:
+        errors.append(f"Unpinned GitHub Actions (pin to a 40-char commit SHA): {unpinned[:10]}")
 
-    ls_files = subprocess.check_output(["git", "ls-files", "-s"], cwd=repo_root, text=True)
+    proc = subprocess.run(
+        ["git", "ls-files", "-s"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        errors.append(f"git ls-files -s failed with exit code {proc.returncode}")
+        return errors
+
     bad_exec: list[str] = []
-    for line in ls_files.splitlines():
+    for line in proc.stdout.splitlines():
         mode, _oid, rest = line.split(" ", 2)
-        _stage, path = rest.split("\t", 1)
-        if mode == "100755" and not (repo_root / path).read_bytes().startswith(b"#!"):
-            bad_exec.append(path)
+        _stage, rel_path = rest.split("\t", 1)
+        if mode == "100755":
+            full_path = repo_root / rel_path
+            if full_path.is_file() and not full_path.read_bytes().startswith(b"#!"):
+                bad_exec.append(rel_path)
     if bad_exec:
         errors.append(f"Unexpected executable bit on tracked files: {bad_exec[:10]}")
     return errors

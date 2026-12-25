@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Diagnostics & troubleshooting guide
+    url: https://github.com/manndreas/meltem-ha/blob/main/docs/DIAGNOSTICS.md
+    about: Check read health, repairs, and diagnostics first. Never share Meltem app setup R-codes or unredacted logs publicly.
+  - name: Setup & hardware compatibility
+    url: https://github.com/manndreas/meltem-ha/blob/main/docs/SETUP.md
+    about: Gateway wiring, Modbus TCP/RTU bridge settings, and supported Meltem M-WRG profiles.
+  - name: Report a security vulnerability
+    url: https://github.com/manndreas/meltem-ha/security/advisories/new
+    about: Report security issues privately via GitHub Security Advisories, never in a public issue.

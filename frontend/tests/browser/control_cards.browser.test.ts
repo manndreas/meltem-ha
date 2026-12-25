@@ -4,6 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
+import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
 import { makeSubHass } from "../helpers/hass.ts";
 import {
@@ -11,9 +12,11 @@ import {
   assertNoOverflow,
   makeBrowserCrossVentPayload,
   makeBrowserHass,
+  makeBrowserHealthPayload,
   makeBrowserHousePayload,
   makeBrowserRoomPayload,
   mountCard,
+  parseRgba,
   setupBrowserSuite,
 } from "./browser_helpers.ts";
 
@@ -875,5 +878,170 @@ describe("Meltem control cards in real Chromium", () => {
       assertNoOverflow(haCard, `cross-vent favorites@${width}`);
       cleanup();
     }
+  });
+
+  it("preserves active and semantic status colors on hover while keeping hover feedback on neutral controls", async () => {
+    // 1. Room card: active power icon button (.mv-power-btn.is-on) and active segmented button (.mv-seg-btn.is-active)
+    const room = await mountCard<MeltemRoomCard>({
+      tag: "mv-browser-room-card",
+      width: 560,
+      height: 900,
+      dark: false,
+      config: { unit: "slave_2", layout: "full", navigation_path: "room-slave-2" },
+      hass: makeBrowserHass(makeBrowserRoomPayload({ airflow_linked: true, supply_level: 50 })),
+      waitForSelector: ".mv-power-btn.is-on",
+    });
+
+    const powerOnBtn =
+      room.card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-power-btn.is-on")!;
+    const navBtn = room.card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-nav-btn")!;
+    const activeSeg = room.card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".mv-link-seg-btn.is-active",
+    )!;
+    const idleSeg = room.card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".mv-link-seg-btn:not(.is-active)",
+    )!;
+
+    for (const el of [powerOnBtn, navBtn, activeSeg, idleSeg]) {
+      el.style.transition = "none";
+    }
+
+    const powerBgBefore = getComputedStyle(powerOnBtn).backgroundColor;
+    const powerBorderBefore = getComputedStyle(powerOnBtn).borderColor;
+    await userEvent.hover(powerOnBtn);
+    expect(getComputedStyle(powerOnBtn).backgroundColor).toBe(powerBgBefore);
+    expect(getComputedStyle(powerOnBtn).borderColor).toBe(powerBorderBefore);
+
+    await userEvent.hover(navBtn);
+    const [nr, ng, nb] = parseRgba(getComputedStyle(navBtn).borderColor);
+    expect(nr).toBeLessThan(30);
+    expect(ng).toBeGreaterThan(140);
+    expect(nb).toBeGreaterThan(220);
+
+    const activeSegBgBefore = getComputedStyle(activeSeg).backgroundColor;
+    expect(parseRgba(activeSegBgBefore).slice(0, 3)).toEqual([255, 255, 255]);
+    await userEvent.hover(activeSeg);
+    expect(getComputedStyle(activeSeg).backgroundColor).toBe(activeSegBgBefore);
+
+    const idleSegBgBefore = getComputedStyle(idleSeg).backgroundColor;
+    await userEvent.hover(idleSeg);
+    expect(getComputedStyle(idleSeg).backgroundColor).not.toBe(idleSegBgBefore);
+    room.cleanup();
+
+    // 2. House card: status chips (button.mv-chip.is-warn & .is-error) vs neutral button.mv-chip
+    const house = await mountCard<MeltemHouseControlCard>({
+      tag: "mv-browser-house-card",
+      width: 960,
+      height: 900,
+      dark: false,
+      config: { show_header: true, room_navigation_enabled: true },
+      hass: makeBrowserHass(
+        makeBrowserHousePayload({
+          gateway_connected: false,
+          outdoor_air_temperature: 6.2,
+          outdoor_temperature_entity_id: "sensor.outdoor_temp",
+          units: makeBrowserHousePayload().units.map((u) =>
+            u.key === "slave_4"
+              ? { ...u, filter_change_due: false, days_until_filter_change: 22 }
+              : u,
+          ),
+        }),
+      ),
+      waitForSelector: "button.mv-chip.is-warn",
+    });
+
+    const warnChip =
+      house.card.shadowRoot!.querySelector<HTMLButtonElement>("button.mv-chip.is-warn")!;
+    const errorChip =
+      house.card.shadowRoot!.querySelector<HTMLButtonElement>("button.mv-chip.is-error")!;
+    const neutralChip = house.card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".mv-house-header-end button.mv-chip:not(.is-warn):not(.is-error):not(.is-ok):not(.is-info)",
+    )!;
+
+    for (const el of [warnChip, errorChip, neutralChip]) {
+      el.style.transition = "none";
+    }
+
+    const warnChipBg = getComputedStyle(warnChip).backgroundColor;
+    const warnChipBorder = getComputedStyle(warnChip).borderColor;
+    const [wr, wg, wb] = parseRgba(warnChipBorder);
+    expect(wr).toBeGreaterThan(200);
+    expect(wg).toBeGreaterThan(120);
+    expect(wb).toBeLessThan(40);
+    await userEvent.hover(warnChip);
+    expect(getComputedStyle(warnChip).backgroundColor).toBe(warnChipBg);
+    expect(getComputedStyle(warnChip).borderColor).toBe(warnChipBorder);
+
+    const errChipBg = getComputedStyle(errorChip).backgroundColor;
+    const errChipBorder = getComputedStyle(errorChip).borderColor;
+    const [er, eg, eb] = parseRgba(errChipBorder);
+    expect(er).toBeGreaterThan(180);
+    expect(eg).toBeLessThan(100);
+    expect(eb).toBeLessThan(80);
+    await userEvent.hover(errorChip);
+    expect(getComputedStyle(errorChip).backgroundColor).toBe(errChipBg);
+    expect(getComputedStyle(errorChip).borderColor).toBe(errChipBorder);
+
+    await userEvent.hover(neutralChip);
+    const [cr, cg, cb] = parseRgba(getComputedStyle(neutralChip).borderColor);
+    expect(cr).toBeLessThan(30);
+    expect(cg).toBeGreaterThan(140);
+    expect(cb).toBeGreaterThan(220);
+    house.cleanup();
+
+    // 3. System Health card: button.mv-kpi-tile.is-warn vs neutral button.mv-kpi-tile
+    const healthBase = makeBrowserHealthPayload();
+    const healthGateway = healthBase.gateway!;
+    const health = await mountCard<MeltemSystemHealthCard>({
+      tag: "mv-browser-system-health-card",
+      width: 960,
+      height: 900,
+      dark: false,
+      config: { show_header: true },
+      hass: makeBrowserHass(
+        makeBrowserHealthPayload({
+          gateway: {
+            ...healthGateway,
+            entities: {
+              ...healthGateway.entities,
+              gateway_connected_devices: "sensor.gw_devices",
+              gateway_response_time: "sensor.gw_response_time",
+            },
+          },
+        }),
+      ),
+      waitForSelector: "button.mv-kpi-tile.is-warn",
+    });
+
+    const warnTile = health.card.shadowRoot!.querySelector<HTMLButtonElement>(
+      "button.mv-kpi-tile.is-warn",
+    )!;
+    const neutralTile = health.card.shadowRoot!.querySelector<HTMLButtonElement>(
+      "button.mv-kpi-tile:not(.is-warn):not(.is-error)",
+    )!;
+
+    warnTile.style.transition = "none";
+    neutralTile.style.transition = "none";
+
+    const warnTileBg = getComputedStyle(warnTile).backgroundColor;
+    const warnTileBorder = getComputedStyle(warnTile).borderColor;
+    const [tr, tg, tb] = parseRgba(warnTileBorder);
+    expect(tr).toBeGreaterThan(200);
+    expect(tg).toBeGreaterThan(120);
+    expect(tb).toBeLessThan(40);
+    await userEvent.hover(warnTile);
+    expect(getComputedStyle(warnTile).backgroundColor).toBe(warnTileBg);
+    expect(getComputedStyle(warnTile).borderColor).toBe(warnTileBorder);
+
+    const neutralTileBg = getComputedStyle(neutralTile).backgroundColor;
+    const neutralTileBorder = getComputedStyle(neutralTile).borderColor;
+    await userEvent.hover(neutralTile);
+    expect(getComputedStyle(neutralTile).backgroundColor).not.toBe(neutralTileBg);
+    expect(getComputedStyle(neutralTile).borderColor).not.toBe(neutralTileBorder);
+    const [ntr, ntg, ntb] = parseRgba(getComputedStyle(neutralTile).borderColor);
+    expect(ntr).toBeLessThan(30);
+    expect(ntg).toBeGreaterThan(140);
+    expect(ntb).toBeGreaterThan(220);
+    health.cleanup();
   });
 });

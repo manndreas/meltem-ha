@@ -357,11 +357,43 @@ class TestCheckChangedAndHygiene:
     ) -> None:
         bad_file = tmp_path / "notes.txt"
         bad_file.write_text("plain text\n", encoding="utf-8")
-        ls_output = "100755 deadbeef 0\tnotes.txt\n"
-        with patch.object(subprocess, "check_output", return_value=ls_output):
+        ls_proc = subprocess.CompletedProcess(
+            ["git", "ls-files", "-s"], 0, stdout="100755 deadbeef 0\tnotes.txt\n", stderr=""
+        )
+        with patch.object(subprocess, "run", return_value=ls_proc):
             errors = check_changed.check_hygiene(tmp_path)
         assert any("CodeQL" in err for err in errors)
         assert any("notes.txt" in err for err in errors)
+
+    def test_check_hygiene_ignores_unstaged_deleted_executable_and_handles_git_error(
+        self, tmp_path: Path
+    ) -> None:
+        wf_dir = tmp_path / ".github" / "workflows"
+        wf_dir.mkdir(parents=True)
+        (wf_dir / "codeql.yml").write_text(
+            "steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n",
+            encoding="utf-8",
+        )
+        valid_script = tmp_path / "run.sh"
+        valid_script.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+
+        # Tracked 100755 path deleted in the working tree (unstaged) must not crash with FileNotFoundError.
+        ls_deleted = subprocess.CompletedProcess(
+            ["git", "ls-files", "-s"],
+            0,
+            stdout="100755 deadbeef 0\tdeleted_script.sh\n100755 cafebabe 0\trun.sh\n",
+            stderr="",
+        )
+        with patch.object(subprocess, "run", return_value=ls_deleted):
+            assert check_changed.check_hygiene(tmp_path) == []
+
+        # Non-zero git ls-files exit code returns a clean hygiene error.
+        ls_failed = subprocess.CompletedProcess(
+            ["git", "ls-files", "-s"], 128, stdout="", stderr="fatal: not a git repository\n"
+        )
+        with patch.object(subprocess, "run", return_value=ls_failed):
+            errors = check_changed.check_hygiene(tmp_path)
+        assert errors == ["git ls-files -s failed with exit code 128"]
 
     def test_check_hygiene_flags_unpinned_workflow_actions_and_accepts_sha_pins(
         self, tmp_path: Path
@@ -374,14 +406,15 @@ class TestCheckChangedAndHygiene:
             "  - uses: ./.github/actions/local\n",
             encoding="utf-8",
         )
-        with patch.object(subprocess, "check_output", return_value=""):
+        empty_ls = subprocess.CompletedProcess(["git", "ls-files", "-s"], 0, stdout="", stderr="")
+        with patch.object(subprocess, "run", return_value=empty_ls):
             assert check_changed.check_hygiene(tmp_path) == []
 
         (wf_dir / "ci.yml").write_text(
             "steps:\n  - uses: actions/checkout@v4\n",
             encoding="utf-8",
         )
-        with patch.object(subprocess, "check_output", return_value=""):
+        with patch.object(subprocess, "run", return_value=empty_ls):
             errors = check_changed.check_hygiene(tmp_path)
         assert any("actions/checkout@v4" in err for err in errors)
 

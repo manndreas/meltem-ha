@@ -312,7 +312,7 @@ fi
 echo "FILES_BEGIN"
 (
   cd "$TARGET"
-  RAW_LIST=$(find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -name '*.pyo' ! -name '.DS_Store' ! -name 'Thumbs.db')
+  RAW_LIST=$(find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -name '*.pyo' ! -name '.DS_Store' ! -name 'Thumbs.db' ! -name '._*')
   if [ -n "$RAW_LIST" ]; then
     FILE_LIST=$(printf '%s\n' "$RAW_LIST" | sort)
     printf '%s\n' "$FILE_LIST" | while IFS= read -r f; do
@@ -336,7 +336,7 @@ echo "FILES_END"
 set -efu
 TARGET={target_q}
 [ -d "$TARGET" ] && [ ! -L "$TARGET" ] || exit 10
-tar -czf - --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' --exclude='.DS_Store' --exclude='Thumbs.db' -C "$TARGET" .
+COPYFILE_DISABLE=1 tar -czf - --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' --exclude='.DS_Store' --exclude='Thumbs.db' --exclude='._*' -C "$TARGET" .
 """
         proc = self._run_ssh(f"sh -c {shlex.quote(script)}")
         if proc.returncode == 10:

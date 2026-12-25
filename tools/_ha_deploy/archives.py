@@ -62,7 +62,12 @@ class _ExtractionTracker:
 def _is_excluded_path(rel_path: Path) -> bool:
     if any(part in _EXCLUDED_DIR_NAMES for part in rel_path.parts[:-1]):
         return True
-    return rel_path.name in _EXCLUDED_FILE_NAMES or rel_path.suffix in _EXCLUDED_SUFFIXES
+    name = rel_path.name
+    return (
+        name in _EXCLUDED_FILE_NAMES
+        or name.startswith("._")
+        or rel_path.suffix in _EXCLUDED_SUFFIXES
+    )
 
 
 def collect_directory_hashes(root: Path, *, allow_symlinks: bool = False) -> dict[str, str]:
