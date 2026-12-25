@@ -58,7 +58,7 @@ export const ROOM_CARD_I18N = {
     "kpi_outdoor_temp": "Außen",
     "dehumidify_tooltip": "Zuluft ({supply} g/m³) ist trockener als Raumluft ({extract} g/m³) – Lüften senkt die Raumfeuchte.",
     "hrv_fans_stopped": "Der WRG-Wirkungsgrad ist nicht verfügbar, solange der Zu- oder Abluftlüfter steht.",
-    "hrv_missing": "Warte auf Temperatur- und Luftstromwerte.",
+    "hrv_missing": "Warten auf Temperatur- und Luftstromwerte.",
     "filter_due": "Filterwechsel fällig",
     "tile_alerts_aria": "{count} Hinweise: {label}",
     "toast_airflow_sent": "Luftstrom-Ziel gesendet ({supply}/{extract} m³/h)",

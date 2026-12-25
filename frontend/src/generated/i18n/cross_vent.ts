@@ -108,7 +108,7 @@ export const CROSS_VENT_CARD_I18N = {
     "balance_tooltip_label": "Info zu Gesamt-Luftstrom automatisch ausgleichen",
     "swap_direction": "Richtung umkehren",
     "preview_heading": "Verteilungsvorschau",
-    "preview_empty": "Weise mindestens ein Zuluft- und ein Abluftgerät zu, um die Verteilung zu berechnen.",
+    "preview_empty": "Mindestens ein Zuluft- und ein Abluftgerät zuweisen, um die Verteilung zu berechnen.",
     "preview_balanced": "Gesamt {total} m³/h · Ausgeglichen",
     "preview_unbalanced": "Zuluft {supply} / Abluft {extract} m³/h · Unbalanciert",
     "preview_pill_aria": "{unit}: {role} {flow} m³/h",
@@ -129,7 +129,7 @@ export const CROSS_VENT_CARD_I18N = {
     "resume_balanced_btn": "Alle ausgeglichen ({value} m³/h)",
     "resuming": "Ausgeglichener Betrieb wird hergestellt…",
     "resuming_sensor": "Sensorregelung wird aktiviert…",
-    "active_banner_pending": "Warte auf Modbus-Bestätigung…",
+    "active_banner_pending": "Warten auf Modbus-Bestätigung…",
     "toast_started": "Querlüftung gesendet ({supply} ↑ / {extract} ↓ m³/h)",
     "toast_resumed": "Ausgeglichene Lüftung ({value} m³/h) gesendet"
   }

@@ -47,7 +47,7 @@ export const HRV_CARD_I18N = {
     "dehumidify_equal": "Gleiche Feuchte",
     "status_ok": "Sensibler WRG-Wirkungsgrad aus aktuellen Temperaturen und Luftströmen berechnet.",
     "status_fans_stopped": "Der Wirkungsgrad ist nicht verfügbar, solange der Zu- oder Abluftlüfter steht.",
-    "status_missing": "Warte auf aktuelle Temperatur- und Luftstromwerte.",
+    "status_missing": "Warten auf aktuelle Temperatur- und Luftstromwerte.",
     "status_unavailable": "Gerät ist derzeit nicht verfügbar.",
     "show_in_chart": "{unit} im Klimaverlauf anzeigen",
     "aria_temp_gain_open": "{label}: {value} – Details zu {entity} öffnen",
