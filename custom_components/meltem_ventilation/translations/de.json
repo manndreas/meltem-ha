@@ -40,7 +40,7 @@
     "step": {
       "user": {
         "title": "Meltem Modbus",
-        "description": "Richte das M-WRG-GW und seine Geräte zuerst in der Meltem-App ein. Wähle USB-seriell, reines RTU über TCP oder Modbus TCP (MBAP). Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; verwende ausschließlich ein vertrauenswürdiges lokales Netzwerk.",
+        "description": "Das M-WRG-GW und seine Geräte zuerst in der Meltem-App einrichten. USB-seriell, reines RTU über TCP oder Modbus TCP (MBAP) auswählen. Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; ausschließlich ein vertrauenswürdiges lokales Netzwerk verwenden.",
         "data": {
           "connection_type": "Verbindungstyp",
           "port": "Serieller Port",
@@ -49,8 +49,8 @@
           "modbus_tcp_port": "Modbus-TCP-Port"
         },
         "data_description": {
-          "connection_type": "Wähle die Verbindung zum Gateway.",
-          "port": "Wähle einen erkannten seriellen Port oder gib einen eigenen Gerätepfad ein.",
+          "connection_type": "Verbindung zum Gateway auswählen.",
+          "port": "Einen erkannten seriellen Port auswählen oder einen eigenen Gerätepfad eingeben.",
           "host": "Hostname oder IP-Adresse der Bridge oder des Modbus-TCP-Endpunkts.",
           "network_port": "TCP-Port der RTU-über-TCP-Bridge (Standard: 5020).",
           "modbus_tcp_port": "TCP-Port des experimentellen Modbus-TCP-Endpunkts (MBAP, Standard: 502; Dauerbetrieb und Schreibbefehle sind auf Hardware noch ungeprüft)."
@@ -58,7 +58,7 @@
       },
       "reconfigure": {
         "title": "Gateway-Verbindung ändern",
-        "description": "Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; verwende ausschließlich ein vertrauenswürdiges lokales Netzwerk. Nach einer Änderung wird die Integration neu geladen.",
+        "description": "Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; ausschließlich ein vertrauenswürdiges lokales Netzwerk verwenden. Nach einer Änderung wird die Integration neu geladen.",
         "data": {
           "connection_type": "Verbindungstyp",
           "port": "Serieller Port",
@@ -67,8 +67,8 @@
           "modbus_tcp_port": "Modbus-TCP-Port"
         },
         "data_description": {
-          "connection_type": "Wähle die Verbindung zum Gateway.",
-          "port": "Wähle einen erkannten seriellen Port oder gib einen eigenen Gerätepfad ein.",
+          "connection_type": "Verbindung zum Gateway auswählen.",
+          "port": "Einen erkannten seriellen Port auswählen oder einen eigenen Gerätepfad eingeben.",
           "host": "Hostname oder IP-Adresse der Bridge oder des Modbus-TCP-Endpunkts.",
           "network_port": "TCP-Port der RTU-über-TCP-Bridge (Standard: 5020).",
           "modbus_tcp_port": "TCP-Port des experimentellen Modbus-TCP-Endpunkts (MBAP, Standard: 502; Dauerbetrieb und Schreibbefehle sind auf Hardware noch ungeprüft)."
@@ -76,17 +76,17 @@
       },
       "confirm_usb": {
         "title": "Meltem-Modbus-Gateway erkannt",
-        "description": "Home Assistant hat ein USB-Gerät an {port} gefunden ({manufacturer}, {description}). Erforderlich ist ein M-WRG-GW-Gateway, das bereits mit deinen Meltem-M-WRG-Geräten in der Meltem-App eingerichtet und per USB mit dem Home-Assistant-Host verbunden ist.",
+        "description": "Home Assistant hat ein USB-Gerät an {port} gefunden ({manufacturer}, {description}). Erforderlich ist ein M-WRG-GW-Gateway, das bereits mit den Meltem-M-WRG-Geräten in der Meltem-App eingerichtet und per USB mit dem Home-Assistant-Host verbunden ist.",
         "data": {
           "port": "Serieller Port"
         },
         "data_description": {
-          "port": "Bestätige den von Home Assistant erkannten USB-Gerätepfad des Gateways oder passe ihn bei Bedarf an."
+          "port": "Den von Home Assistant erkannten USB-Gerätepfad des Gateways bestätigen oder bei Bedarf anpassen."
         }
       },
       "profiles": {
         "title": "Erkannte Meltem-M-WRG-Geräte",
-        "description": "Gefundene Meltem-M-WRG-Geräte: {device_count}. Wähle für jedes Gerät das passende Profil aus. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
+        "description": "Gefundene Meltem-M-WRG-Geräte: {device_count}. Für jedes Gerät das passende Profil auswählen. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
         "data": {
           "slave_2": "Gerät 2{slave_2_details}",
           "slave_3": "Gerät 3{slave_3_details}",
@@ -105,39 +105,39 @@
           "slave_16": "Gerät 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_2_sensors}).",
-          "slave_3": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_3_sensors}).",
-          "slave_4": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_4_sensors}).",
-          "slave_5": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_5_sensors}).",
-          "slave_6": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_6_sensors}).",
-          "slave_7": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_7_sensors}).",
-          "slave_8": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_8_sensors}).",
-          "slave_9": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_9_sensors}).",
-          "slave_10": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_10_sensors}).",
-          "slave_11": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_11_sensors}).",
-          "slave_12": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_12_sensors}).",
-          "slave_13": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_13_sensors}).",
-          "slave_14": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_14_sensors}).",
-          "slave_15": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_15_sensors}).",
-          "slave_16": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_16_sensors})."
+          "slave_2": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_2_sensors}).",
+          "slave_3": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_3_sensors}).",
+          "slave_4": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_4_sensors}).",
+          "slave_5": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_5_sensors}).",
+          "slave_6": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_6_sensors}).",
+          "slave_7": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_7_sensors}).",
+          "slave_8": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_8_sensors}).",
+          "slave_9": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_9_sensors}).",
+          "slave_10": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_10_sensors}).",
+          "slave_11": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_11_sensors}).",
+          "slave_12": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_12_sensors}).",
+          "slave_13": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_13_sensors}).",
+          "slave_14": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_14_sensors}).",
+          "slave_15": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_15_sensors}).",
+          "slave_16": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_16_sensors})."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Abweichende Gerätefamilie",
-        "description": "Die Profilauswahl passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+        "description": "Die Profilauswahl passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nTypenschild prüfen und die Profilauswahl ändern oder trotzdem fortfahren.",
         "data": {
-          "action": "Wie möchtest du fortfahren?"
+          "action": "Weiteres Vorgehen"
         },
         "data_description": {
-          "action": "Kehre zur Profilauswahl zurück oder fahre mit deiner Auswahl fort."
+          "action": "Zur Profilauswahl zurückkehren oder mit der aktuellen Auswahl fortfahren."
         }
       }
     },
     "error": {
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-      "invalid_host": "Gib einen gültigen Hostnamen oder eine IP-Adresse ein.",
-      "invalid_serial_port": "Gib einen gültigen seriellen Gerätepfad ein.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor du sie in Home Assistant hinzufügst.",
+      "invalid_host": "Bitte einen gültigen Hostnamen oder eine IP-Adresse eingeben.",
+      "invalid_serial_port": "Bitte einen gültigen seriellen Gerätepfad eingeben.",
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor sie in Home Assistant hinzugefügt werden.",
       "port_in_use": "Eine andere Integration verwendet diese Verbindung bereits mit anderen Einstellungen.",
       "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll."
     },
@@ -151,7 +151,7 @@
     "step": {
       "init": {
         "title": "Meltem Modbus konfigurieren",
-        "description": "Wähle aus, ob du die Abfragerate ändern, die Dashboard-Einstellungen anpassen oder das Gateway nach neuen, verschobenen oder entfernten Geräten durchsuchen möchtest. Das Profil eines einzelnen Geräts änderst du über **Profil ändern** an diesem Gerät.",
+        "description": "Abfragerate ändern, Dashboard-Einstellungen anpassen oder das Gateway nach neuen, verschobenen oder entfernten Geräten durchsuchen. Das Profil eines einzelnen Geräts lässt sich über **Profil ändern** an diesem Gerät anpassen.",
         "menu_options": {
           "edit_request_rate": "Abfragerate ändern",
           "dashboard_settings": "Dashboard-Einstellungen",
@@ -160,7 +160,7 @@
       },
       "dashboard_settings": {
         "title": "Dashboard-Einstellungen",
-        "description": "Konfiguriere das integrierte Meltem-Lüftungsdashboard in Home Assistant.",
+        "description": "Das integrierte Meltem-Lüftungsdashboard in Home Assistant konfigurieren.",
         "data": {
           "show_sidebar_dashboard": "Meltem-Dashboard in der Seitenleiste anzeigen"
         },
@@ -170,7 +170,7 @@
       },
       "edit_request_rate": {
         "title": "Abfragerate ändern",
-        "description": "Lege das gemeinsame Limit für Modbus-Leseanfragen über alle Geräte fest (Standard: 4\u00a0Anfragen/s). Verringere den Wert bei Timeouts oder gemeinsam genutztem seriellem Port; erhöhe ihn für schnellere Aktualisierungen bei vielen Geräten. Die Gateway-Verbindung änderst du über die Neukonfiguration der Integration.",
+        "description": "Gemeinsames Limit für Modbus-Leseanfragen über alle Geräte festlegen (Standard: 4\u00a0Anfragen/s). Wert bei Timeouts oder gemeinsam genutztem seriellem Port verringern; für schnellere Aktualisierungen bei vielen Geräten erhöhen. Die Gateway-Verbindung lässt sich über die Neukonfiguration der Integration ändern.",
         "data": {
           "max_requests_per_second": "Maximale Anfragen pro Sekunde"
         },
@@ -180,13 +180,13 @@
       },
       "rescan_units": {
         "title": "Meltem-Geräteliste neu scannen",
-        "description": "Scanne das Meltem-Gateway nach verbundenen Meltem-M-WRG-Geräten und aktualisiere die Profile. Wenn bisher in Home Assistant eingerichtete Geräte nicht gemeldet werden, kannst du wählen, ob du sie behalten oder entfernen möchtest."
+        "description": "Das Meltem-Gateway nach verbundenen Meltem-M-WRG-Geräten durchsuchen und die Profile aktualisieren. Werden bisher in Home Assistant eingerichtete Geräte nicht mehr gemeldet, lässt sich im nächsten Schritt wählen, ob sie behalten oder entfernt werden sollen."
       },
       "confirm_remove": {
         "title": "Vom Gateway nicht gemeldete Geräte",
-        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}, nach Modbus-Adresse):\n\n{removed_units}\n\nWähle aus, ob du diese Geräte behalten (z.\u00a0B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Entitätseinstellungen entfernen möchtest. Geräte, deren Modbus-Adresse inzwischen an ein anderes erkanntes Gerät vergeben wurde, werden immer entfernt, um doppelte Adressen zu vermeiden.",
+        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}, nach Modbus-Adresse):\n\n{removed_units}\n\nFestlegen, ob diese Geräte behalten (z.\u00a0B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Entitätseinstellungen entfernt werden sollen. Geräte, deren Modbus-Adresse inzwischen an ein anderes erkanntes Gerät vergeben wurde, werden immer entfernt, um doppelte Adressen zu vermeiden.",
         "data": {
-          "action": "Wie möchtest du mit fehlenden Geräten umgehen?"
+          "action": "Umgang mit fehlenden Geräten"
         },
         "data_description": {
           "action": "Fehlende Geräte mit freier Adresse behalten oder alle fehlenden Geräte samt Geräteeinträgen und Entitäten entfernen."
@@ -194,7 +194,7 @@
       },
       "profiles": {
         "title": "Erkannte Meltem-M-WRG-Geräte",
-        "description": "Beim erneuten Scan gefundene Meltem-M-WRG-Geräte: {device_count}. Wähle für jedes Gerät das passende Profil aus. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
+        "description": "Beim erneuten Scan gefundene Meltem-M-WRG-Geräte: {device_count}. Für jedes Gerät das passende Profil auswählen. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
         "data": {
           "slave_2": "Gerät 2{slave_2_details}",
           "slave_3": "Gerät 3{slave_3_details}",
@@ -213,37 +213,37 @@
           "slave_16": "Gerät 16{slave_16_details}"
         },
         "data_description": {
-          "slave_2": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_2_sensors}).",
-          "slave_3": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_3_sensors}).",
-          "slave_4": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_4_sensors}).",
-          "slave_5": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_5_sensors}).",
-          "slave_6": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_6_sensors}).",
-          "slave_7": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_7_sensors}).",
-          "slave_8": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_8_sensors}).",
-          "slave_9": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_9_sensors}).",
-          "slave_10": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_10_sensors}).",
-          "slave_11": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_11_sensors}).",
-          "slave_12": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_12_sensors}).",
-          "slave_13": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_13_sensors}).",
-          "slave_14": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_14_sensors}).",
-          "slave_15": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_15_sensors}).",
-          "slave_16": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_16_sensors})."
+          "slave_2": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_2_sensors}).",
+          "slave_3": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_3_sensors}).",
+          "slave_4": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_4_sensors}).",
+          "slave_5": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_5_sensors}).",
+          "slave_6": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_6_sensors}).",
+          "slave_7": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_7_sensors}).",
+          "slave_8": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_8_sensors}).",
+          "slave_9": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_9_sensors}).",
+          "slave_10": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_10_sensors}).",
+          "slave_11": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_11_sensors}).",
+          "slave_12": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_12_sensors}).",
+          "slave_13": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_13_sensors}).",
+          "slave_14": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_14_sensors}).",
+          "slave_15": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_15_sensors}).",
+          "slave_16": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_16_sensors})."
         }
       },
       "confirm_profile_mismatch": {
         "title": "Abweichende Gerätefamilie",
-        "description": "Die Profilauswahl passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+        "description": "Die Profilauswahl passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nTypenschild prüfen und die Profilauswahl ändern oder trotzdem fortfahren.",
         "data": {
-          "action": "Wie möchtest du fortfahren?"
+          "action": "Weiteres Vorgehen"
         },
         "data_description": {
-          "action": "Kehre zur Profilauswahl zurück oder fahre mit deiner Auswahl fort."
+          "action": "Zur Profilauswahl zurückkehren oder mit der aktuellen Auswahl fortfahren."
         }
       }
     },
     "error": {
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Stelle sicher, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor du erneut scannst."
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor erneut gescannt wird."
     }
   },
   "triggers": {
@@ -548,7 +548,7 @@
   "services": {
     "set_airflow": {
       "name": "Volumenstrom einstellen",
-      "description": "Stellt den Zu- und Abluftvolumenstrom in m³/h für ein oder mehrere Meltem-Geräte in einem einzigen Befehl ein. Wähle einzelne Geräte, eine beliebige Lüfter-Entität oder das Gateway für alle angeschlossenen Geräte.",
+      "description": "Stellt den Zu- und Abluftvolumenstrom in m³/h für ein oder mehrere Meltem-Geräte in einem einzigen Befehl ein. Einzelne Geräte, eine beliebige Lüfter-Entität oder das Gateway für alle angeschlossenen Geräte auswählen.",
       "fields": {
         "supply_airflow": {
           "name": "Zuluftvolumenstrom",
@@ -610,16 +610,16 @@
       "message": "Der Befehl konnte nicht an {unit} gesendet werden. Weitere Details stehen im Home-Assistant-Protokoll."
     },
     "opposite_airflow_unknown": {
-      "message": "Der Volumenstrom der Gegenrichtung von {unit} ist aktuell unbekannt, daher kann keine einzelne Richtung ausgeschaltet werden. Versuche es erneut, sobald das Gerät seinen Volumenstrom meldet."
+      "message": "Der Volumenstrom der Gegenrichtung von {unit} ist aktuell unbekannt, daher kann keine einzelne Richtung ausgeschaltet werden. Bitte erneut versuchen, sobald das Gerät seinen Volumenstrom meldet."
     },
     "airflow_unknown": {
-      "message": "Der aktuelle Volumenstrom von {unit} ist unbekannt, daher kann diese Änderung nicht sicher ausgeführt werden. Warte auf die nächste Aktualisierung oder stelle beide Richtungen direkt über die Aktion „Volumenstrom einstellen“ ein."
+      "message": "Der aktuelle Volumenstrom von {unit} ist unbekannt, daher kann diese Änderung nicht sicher ausgeführt werden. Auf die nächste Aktualisierung warten oder beide Richtungen direkt über die Aktion „Volumenstrom einstellen“ vorgeben."
     },
     "control_level_range": {
       "message": "Die Minimalstufe ({minimum}\u00a0%) von {unit} darf nicht über der Maximalstufe ({maximum}\u00a0%) liegen."
     },
     "no_valid_units": {
-      "message": "Wähle mindestens ein aktives Meltem-Lüftungsgerät aus."
+      "message": "Bitte mindestens ein aktives Meltem-Lüftungsgerät auswählen."
     },
     "invalid_unit_device": {
       "message": "{device} ist kein aktives Meltem-Lüftungsgerät."
@@ -634,13 +634,13 @@
       "message": "Die Querlüftung kann nicht gestartet werden, solange bei {unit} der Frostschutz aktiv ist."
     },
     "gateway_unavailable": {
-      "message": "Die Verbindung zum Meltem-Gateway über {port} ist fehlgeschlagen. Prüfe die Verbindung und bei USB die Zugriffsrechte."
+      "message": "Die Verbindung zum Meltem-Gateway über {port} ist fehlgeschlagen. Bitte Verbindung und bei USB die Zugriffsrechte prüfen."
     },
     "port_in_use": {
       "message": "Die Gateway-Verbindung wird bereits mit anderen Einstellungen verwendet."
     },
     "gateway_communication_failed": {
-      "message": "Die Kommunikation mit dem Meltem-Gateway ist fehlgeschlagen. Prüfe die Gateway-Verbindung."
+      "message": "Die Kommunikation mit dem Meltem-Gateway ist fehlgeschlagen. Bitte die Gateway-Verbindung prüfen."
     },
     "partial_write_failed": {
       "message": "Der Befehl konnte nicht an {unit} gesendet werden. Bereits aktualisiert: {updated_units}. Weitere Details stehen im Home-Assistant-Protokoll."
@@ -653,7 +653,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält einen Abluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "description": "Das Profil {profile} von {unit} enthält einen Abluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nTypenschild des Geräts prüfen und unten das passende Profil auswählen; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, diesen Dialog schließen und den Hinweis ignorieren. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -663,12 +663,12 @@
           },
           "confirm_profile_mismatch": {
             "title": "Abweichende Gerätefamilie",
-            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nTypenschild prüfen und die Profilauswahl ändern oder trotzdem fortfahren.",
             "data": {
-              "action": "Wie möchtest du fortfahren?"
+              "action": "Weiteres Vorgehen"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
+              "action": "Zur Profilauswahl zurückkehren oder mit dem gewählten Profil fortfahren."
             }
           }
         },
@@ -676,7 +676,7 @@
           "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet."
         },
         "error": {
-          "profile_unchanged": "Wähle ein anderes Profil oder schließe diesen Dialog und ignoriere den Hinweis, wenn das aktuelle Profil zum Typenschild passt."
+          "profile_unchanged": "Bitte ein anderes Profil auswählen oder diesen Dialog schließen und den Hinweis ignorieren, wenn das aktuelle Profil zum Typenschild passt."
         }
       }
     },
@@ -686,7 +686,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-Feuchtesensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nTypenschild des Geräts prüfen und unten das passende Profil auswählen; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, diesen Dialog schließen und den Hinweis ignorieren. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -696,12 +696,12 @@
           },
           "confirm_profile_mismatch": {
             "title": "Abweichende Gerätefamilie",
-            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nTypenschild prüfen und die Profilauswahl ändern oder trotzdem fortfahren.",
             "data": {
-              "action": "Wie möchtest du fortfahren?"
+              "action": "Weiteres Vorgehen"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
+              "action": "Zur Profilauswahl zurückkehren oder mit dem gewählten Profil fortfahren."
             }
           }
         },
@@ -709,7 +709,7 @@
           "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet."
         },
         "error": {
-          "profile_unchanged": "Wähle ein anderes Profil oder schließe diesen Dialog und ignoriere den Hinweis, wenn das aktuelle Profil zum Typenschild passt."
+          "profile_unchanged": "Bitte ein anderes Profil auswählen oder diesen Dialog schließen und den Hinweis ignorieren, wenn das aktuelle Profil zum Typenschild passt."
         }
       }
     },
@@ -719,7 +719,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält einen Abluft-CO2-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "description": "Das Profil {profile} von {unit} enthält einen Abluft-CO2-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nTypenschild des Geräts prüfen und unten das passende Profil auswählen; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, diesen Dialog schließen und den Hinweis ignorieren. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -729,12 +729,12 @@
           },
           "confirm_profile_mismatch": {
             "title": "Abweichende Gerätefamilie",
-            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nTypenschild prüfen und die Profilauswahl ändern oder trotzdem fortfahren.",
             "data": {
-              "action": "Wie möchtest du fortfahren?"
+              "action": "Weiteres Vorgehen"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
+              "action": "Zur Profilauswahl zurückkehren oder mit dem gewählten Profil fortfahren."
             }
           }
         },
@@ -742,7 +742,7 @@
           "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet."
         },
         "error": {
-          "profile_unchanged": "Wähle ein anderes Profil oder schließe diesen Dialog und ignoriere den Hinweis, wenn das aktuelle Profil zum Typenschild passt."
+          "profile_unchanged": "Bitte ein anderes Profil auswählen oder diesen Dialog schließen und den Hinweis ignorieren, wenn das aktuelle Profil zum Typenschild passt."
         }
       }
     },
@@ -752,7 +752,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-VOC-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "description": "Das Profil {profile} von {unit} enthält einen Zuluft-VOC-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nTypenschild des Geräts prüfen und unten das passende Profil auswählen; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, diesen Dialog schließen und den Hinweis ignorieren. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -762,12 +762,12 @@
           },
           "confirm_profile_mismatch": {
             "title": "Abweichende Gerätefamilie",
-            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nTypenschild prüfen und die Profilauswahl ändern oder trotzdem fortfahren.",
             "data": {
-              "action": "Wie möchtest du fortfahren?"
+              "action": "Weiteres Vorgehen"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
+              "action": "Zur Profilauswahl zurückkehren oder mit dem gewählten Profil fortfahren."
             }
           }
         },
@@ -775,7 +775,7 @@
           "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet."
         },
         "error": {
-          "profile_unchanged": "Wähle ein anderes Profil oder schließe diesen Dialog und ignoriere den Hinweis, wenn das aktuelle Profil zum Typenschild passt."
+          "profile_unchanged": "Bitte ein anderes Profil auswählen oder diesen Dialog schließen und den Hinweis ignorieren, wenn das aktuelle Profil zum Typenschild passt."
         }
       }
     },
@@ -785,7 +785,7 @@
         "step": {
           "profiles": {
             "title": "Erkannte Meltem-M-WRG-Geräte hinzufügen",
-            "description": "Neue vom Gateway gemeldete Meltem-M-WRG-Geräte: {device_count}. Wähle für jedes Gerät das passende Profil aus. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
+            "description": "Neue vom Gateway gemeldete Meltem-M-WRG-Geräte: {device_count}. Für jedes Gerät das passende Profil auswählen. Die Nummern sind Modbus-Adressen; der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App.",
             "data": {
               "slave_2": "Gerät 2{slave_2_details}",
               "slave_3": "Gerät 3{slave_3_details}",
@@ -804,31 +804,31 @@
               "slave_16": "Gerät 16{slave_16_details}"
             },
             "data_description": {
-              "slave_2": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_2_sensors}).",
-              "slave_3": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_3_sensors}).",
-              "slave_4": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_4_sensors}).",
-              "slave_5": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_5_sensors}).",
-              "slave_6": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_6_sensors}).",
-              "slave_7": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_7_sensors}).",
-              "slave_8": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_8_sensors}).",
-              "slave_9": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_9_sensors}).",
-              "slave_10": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_10_sensors}).",
-              "slave_11": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_11_sensors}).",
-              "slave_12": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_12_sensors}).",
-              "slave_13": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_13_sensors}).",
-              "slave_14": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_14_sensors}).",
-              "slave_15": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_15_sensors}).",
-              "slave_16": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_16_sensors})."
+              "slave_2": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_2_sensors}).",
+              "slave_3": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_3_sensors}).",
+              "slave_4": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_4_sensors}).",
+              "slave_5": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_5_sensors}).",
+              "slave_6": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_6_sensors}).",
+              "slave_7": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_7_sensors}).",
+              "slave_8": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_8_sensors}).",
+              "slave_9": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_9_sensors}).",
+              "slave_10": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_10_sensors}).",
+              "slave_11": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_11_sensors}).",
+              "slave_12": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_12_sensors}).",
+              "slave_13": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_13_sensors}).",
+              "slave_14": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_14_sensors}).",
+              "slave_15": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_15_sensors}).",
+              "slave_16": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_16_sensors})."
             }
           },
           "confirm_profile_mismatch": {
             "title": "Abweichende Gerätefamilie",
-            "description": "Die Profilauswahl passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "description": "Die Profilauswahl passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nTypenschild prüfen und die Profilauswahl ändern oder trotzdem fortfahren.",
             "data": {
-              "action": "Wie möchtest du fortfahren?"
+              "action": "Weiteres Vorgehen"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit deiner Auswahl fort."
+              "action": "Zur Profilauswahl zurückkehren oder mit der aktuellen Auswahl fortfahren."
             }
           }
         },
@@ -845,7 +845,7 @@
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält Sensoren, für die das Gerät weiterhin keinen Messwert meldet. Die Sensoren zeigen deshalb „Unbekannt“.\n\nPrüfe das Typenschild des Geräts und wähle unten das passende Profil aus; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, schließe diesen Dialog und ignoriere den Hinweis. Die Sensoren sind möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder Werte meldet.",
+            "description": "Das Profil {profile} von {unit} enthält Sensoren, für die das Gerät weiterhin keinen Messwert meldet. Die Sensoren zeigen deshalb „Unbekannt“.\n\nTypenschild des Geräts prüfen und unten das passende Profil auswählen; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, diesen Dialog schließen und den Hinweis ignorieren. Die Sensoren sind möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder Werte meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -855,12 +855,12 @@
           },
           "confirm_profile_mismatch": {
             "title": "Abweichende Gerätefamilie",
-            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+            "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nTypenschild prüfen und die Profilauswahl ändern oder trotzdem fortfahren.",
             "data": {
-              "action": "Wie möchtest du fortfahren?"
+              "action": "Weiteres Vorgehen"
             },
             "data_description": {
-              "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
+              "action": "Zur Profilauswahl zurückkehren oder mit dem gewählten Profil fortfahren."
             }
           }
         },
@@ -868,7 +868,7 @@
           "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet."
         },
         "error": {
-          "profile_unchanged": "Wähle ein anderes Profil oder schließe diesen Dialog und ignoriere den Hinweis, wenn das aktuelle Profil zum Typenschild passt."
+          "profile_unchanged": "Bitte ein anderes Profil auswählen oder diesen Dialog schließen und den Hinweis ignorieren, wenn das aktuelle Profil zum Typenschild passt."
         }
       }
     }
@@ -883,7 +883,7 @@
       "step": {
         "user": {
           "title": "Meltem-M-WRG-Gerät hinzufügen",
-          "description": "Nicht eingerichtete Meltem-M-WRG-Geräte am Gateway: {device_count}. Wähle das Gerät und das genaue Modellprofil aus (der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App).\n\nGeräte (Modbus-Adresse):\n\n{unit_details}",
+          "description": "Nicht eingerichtete Meltem-M-WRG-Geräte am Gateway: {device_count}. Gerät und genaues Modellprofil auswählen (der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App).\n\nGeräte (Modbus-Adresse):\n\n{unit_details}",
           "data": {
             "slave": "Modbus-Adresse",
             "slave_2": "Gerät 2{slave_2_details}",
@@ -904,26 +904,26 @@
           },
           "data_description": {
             "slave": "Modbus-Adresse des hinzuzufügenden Geräts, wie oben aufgeführt.",
-            "slave_2": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_2_sensors}).",
-            "slave_3": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_3_sensors}).",
-            "slave_4": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_4_sensors}).",
-            "slave_5": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_5_sensors}).",
-            "slave_6": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_6_sensors}).",
-            "slave_7": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_7_sensors}).",
-            "slave_8": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_8_sensors}).",
-            "slave_9": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_9_sensors}).",
-            "slave_10": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_10_sensors}).",
-            "slave_11": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_11_sensors}).",
-            "slave_12": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_12_sensors}).",
-            "slave_13": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_13_sensors}).",
-            "slave_14": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_14_sensors}).",
-            "slave_15": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_15_sensors}).",
-            "slave_16": "Gleiche die Auswahl mit dem Typenschild ab (erkannte Sensoren: {slave_16_sensors})."
+            "slave_2": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_2_sensors}).",
+            "slave_3": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_3_sensors}).",
+            "slave_4": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_4_sensors}).",
+            "slave_5": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_5_sensors}).",
+            "slave_6": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_6_sensors}).",
+            "slave_7": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_7_sensors}).",
+            "slave_8": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_8_sensors}).",
+            "slave_9": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_9_sensors}).",
+            "slave_10": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_10_sensors}).",
+            "slave_11": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_11_sensors}).",
+            "slave_12": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_12_sensors}).",
+            "slave_13": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_13_sensors}).",
+            "slave_14": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_14_sensors}).",
+            "slave_15": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_15_sensors}).",
+            "slave_16": "Auswahl mit dem Typenschild abgleichen (erkannte Sensoren: {slave_16_sensors})."
           }
         },
         "profile": {
           "title": "Profil des Geräts an Modbus-Adresse {slave}",
-          "description": "Wähle das genaue Modellprofil des neuen Geräts. Prüfe das Typenschild.\n\nGerät {slave}{unit_details}\nErkannte Sensoren: {detected_sensors}",
+          "description": "Genaues Modellprofil des neuen Geräts auswählen und mit dem Typenschild abgleichen.\n\nGerät {slave}{unit_details}\nErkannte Sensoren: {detected_sensors}",
           "data": {
             "profile": "Profil"
           },
@@ -933,7 +933,7 @@
         },
         "reconfigure": {
           "title": "Profil von {unit} ändern",
-          "description": "Wähle das genaue Modellprofil des Geräts. Prüfe das Typenschild; die Integration wird danach neu geladen.\n\nGerät {slave}{unit_details}",
+          "description": "Genaues Modellprofil des Geräts auswählen und mit dem Typenschild abgleichen; die Integration wird danach neu geladen.\n\nGerät {slave}{unit_details}",
           "data": {
             "profile": "Profil"
           },
@@ -943,19 +943,19 @@
         },
         "confirm_profile_mismatch": {
           "title": "Abweichende Gerätefamilie",
-          "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nPrüfe das Typenschild. Du kannst die Auswahl ändern oder trotzdem fortfahren.",
+          "description": "Das gewählte Profil passt nicht zur erkannten Gerätefamilie (Modbus-Adresse: erkannte Familie → gewähltes Profil):\n\n{mismatches}\n\nTypenschild prüfen und die Profilauswahl ändern oder trotzdem fortfahren.",
           "data": {
-            "action": "Wie möchtest du fortfahren?"
+            "action": "Weiteres Vorgehen"
           },
           "data_description": {
-            "action": "Kehre zur Profilauswahl zurück oder fahre mit dem gewählten Profil fort."
+            "action": "Zur Profilauswahl zurückkehren oder mit dem gewählten Profil fortfahren."
           }
         }
       },
       "abort": {
         "entry_not_loaded": "Die Meltem-Integration ist nicht geladen. Geräte lassen sich nur hinzufügen, solange das Gateway verbunden ist.",
         "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-        "no_new_units": "Das Gateway meldet keine weiteren Geräte zum Einrichten. Füge neue Geräte zuerst in der Meltem-App hinzu.",
+        "no_new_units": "Das Gateway meldet keine weiteren Geräte zum Einrichten. Neue Geräte zuerst in der Meltem-App hinzufügen.",
         "already_configured": "Dieses Gerät ist bereits eingerichtet.",
         "reconfigure_successful": "Das Profil des Geräts wurde aktualisiert."
       }
