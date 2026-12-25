@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -41,6 +42,8 @@ from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
 )
 from custom_components.meltem_ventilation.models import UnitProbeResult
+from custom_components.meltem_ventilation.options_flow import MeltemVentilationOptionsFlow
+from custom_components.meltem_ventilation.subentry_flow import MeltemUnitSubentryFlow
 
 from ._flow_helpers import (
     PATCHES_BASE as _PATCHES_BASE,
@@ -407,6 +410,78 @@ class TestConfigFlowUser:
                 result["flow_id"], {CONF_PORT: _PORT}
             )
 
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "already_configured"
+
+    async def test_flow_exposes_options_and_unit_subentry_handlers(
+        self, entry: MockConfigEntry
+    ) -> None:
+        assert isinstance(
+            MeltemVentilationConfigFlow.async_get_options_flow(entry),
+            MeltemVentilationOptionsFlow,
+        )
+        assert MeltemVentilationConfigFlow.async_get_supported_subentry_types(entry) == {
+            SUBENTRY_TYPE_UNIT: MeltemUnitSubentryFlow
+        }
+
+    async def test_user_flow_aborts_on_symlink_collision_with_existing_serial_entry(
+        self, hass: HomeAssistant, tmp_path: Path
+    ) -> None:
+        device = tmp_path / "ttyACM0"
+        device.write_text("", encoding="utf-8")
+        symlink = tmp_path / "meltem-gw"
+        symlink.symlink_to(device)
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=str(symlink),
+            data={CONF_PORT: str(symlink)},
+            version=2,
+        ).add_to_hass(hass)
+
+        with _patch_resolve_unchanged():
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PORT: str(device)}
+            )
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "already_configured"
+
+    async def test_user_flow_allows_configuring_ignored_entry(self, hass: HomeAssistant) -> None:
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=_STABLE_PORT,
+            data={},
+            source=config_entries.SOURCE_IGNORE,
+            version=2,
+        ).add_to_hass(hass)
+
+        with _patch_scan([2]), _patch_detect(), _patch_resolve():
+            result = await _async_submit_port(hass)
+            assert result.get("step_id") == "profiles"
+            result = await _async_submit_profiles(hass, result, {"slave_2": "ii_plain"})
+
+        assert result.get("type") == FlowResultType.CREATE_ENTRY
+        assert _flow_entry(result).unique_id == _STABLE_PORT
+
+    async def test_profiles_step_aborts_if_gateway_was_configured_while_selecting_profiles(
+        self, hass: HomeAssistant
+    ) -> None:
+        with _patch_scan([2]), _patch_detect(), _patch_resolve():
+            result = await _async_submit_port(hass)
+        assert result.get("step_id") == "profiles"
+
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=_STABLE_PORT,
+            data={CONF_PORT: _STABLE_PORT},
+            version=2,
+        ).add_to_hass(hass)
+
+        result = await _async_submit_profiles(hass, result, {"slave_2": "ii_plain"})
         assert result.get("type") == FlowResultType.ABORT
         assert result.get("reason") == "already_configured"
 
@@ -828,6 +903,7 @@ class TestReconfigureFlow:
         _assert_connection_visibility(result)
         defaults = _flow_schema(result)({})
         assert defaults[CONF_CONNECTION_TYPE] == CONNECTION_RTU_OVER_TCP
+        assert defaults[CONF_PORT] == _STABLE_PORT
         assert defaults[CONF_HOST] == "bridge.local"
         assert defaults[CONF_NETWORK_PORT] == 15020
 
@@ -1027,6 +1103,180 @@ class TestReconfigureFlow:
         assert entry.unique_id == "modbus-tcp://bridge.local:502"
         listener.assert_awaited_once_with(hass, entry)
 
+    async def test_reconfigure_aborts_for_unkeyed_and_unresolved_sibling_entries(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        # A corrupt sibling entry must be skipped safely while checking others.
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=None,
+            data={CONF_CONNECTION_TYPE: "corrupt"},
+            version=2,
+        ).add_to_hass(hass)
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=None,
+            data={
+                CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                CONF_HOST: "bridge.local",
+                CONF_NETWORK_PORT: 5020,
+            },
+            version=2,
+        ).add_to_hass(hass)
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id="/dev/ttyACM1",
+            data={CONF_PORT: "/dev/ttyACM1"},
+            version=2,
+        ).add_to_hass(hass)
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id="/dev/ttyACM2",
+            data={CONF_PORT: "/dev/ttyACM2"},
+            version=2,
+        ).add_to_hass(hass)
+
+        result = await entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                CONF_HOST: "BRIDGE.LOCAL",
+                CONF_NETWORK_PORT: 5020,
+            },
+        )
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "already_configured"
+
+        with patch(
+            f"{_PATCHES_BASE}.resolve_preferred_port_path",
+            side_effect=lambda port: (
+                "/dev/serial/by-id/ttyACM1" if port == "/dev/ttyACM1" else port
+            ),
+        ):
+            result = await _async_reconfigure(hass, entry, "/dev/serial/by-id/ttyACM1")
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "already_configured"
+
+        with (
+            _patch_validate_ok(),
+            _patch_resolve_unchanged(),
+            patch.object(hass.config_entries, "async_schedule_reload"),
+        ):
+            result = await _async_reconfigure(hass, entry, "/dev/ttyACM3")
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "reconfigure_successful"
+        assert entry.data[CONF_PORT] == "/dev/ttyACM3"
+
+    async def test_reconfigure_recovers_corrupt_entry_data(self, hass: HomeAssistant) -> None:
+        corrupt_entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Meltem",
+            data={CONF_CONNECTION_TYPE: "invalid_transport"},
+            version=2,
+            source="user",
+        )
+        corrupt_entry.add_to_hass(hass)
+
+        with (
+            patch(
+                "custom_components.meltem_ventilation.config_flow.async_serial_port_options",
+                new=AsyncMock(return_value=["/dev/serial/by-id/detected"]),
+            ),
+            _patch_validate_ok(),
+            _patch_resolve_unchanged(),
+            patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
+        ):
+            result = await corrupt_entry.start_reconfigure_flow(hass)
+            assert result.get("type") == FlowResultType.FORM
+            assert result.get("step_id") == "reconfigure"
+            assert _flow_schema(result)({})[CONF_PORT] == "/dev/serial/by-id/detected"
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_SERIAL,
+                    CONF_PORT: "/dev/serial/by-id/detected",
+                },
+            )
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "reconfigure_successful"
+        assert corrupt_entry.data == {CONF_PORT: "/dev/serial/by-id/detected"}
+        assert corrupt_entry.unique_id == "/dev/serial/by-id/detected"
+        mock_reload.assert_called_once_with(corrupt_entry.entry_id)
+
+    async def test_reconfigure_loaded_serial_entry_validates_same_device_symlink_through_coordinator(
+        self, hass: HomeAssistant, entry: MockConfigEntry, tmp_path: Path
+    ) -> None:
+        device = tmp_path / "ttyACM0"
+        device.write_text("", encoding="utf-8")
+        symlink = tmp_path / "meltem-gw"
+        symlink.symlink_to(device)
+        hass.config_entries.async_update_entry(
+            entry,
+            unique_id=str(device),
+            data={CONF_PORT: str(device)},
+        )
+        validated = False
+
+        async def _validate_replacement(validate: Callable[[], Awaitable[Any]]) -> None:
+            nonlocal validated
+            validated = True
+            await validate()
+
+        coordinator = _attach_coordinator(
+            hass,
+            entry,
+            async_validate_replacement=AsyncMock(side_effect=_validate_replacement),
+        )
+        listener = AsyncMock()
+        entry.add_update_listener(listener)
+
+        with _patch_validate_ok(), _patch_resolve_unchanged():
+            result = await _async_reconfigure(hass, entry, str(symlink))
+            await hass.async_block_till_done()
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "reconfigure_successful"
+        assert validated
+        coordinator.async_validate_replacement.assert_awaited_once()
+        assert entry.data == {CONF_PORT: str(symlink)}
+        assert entry.unique_id == str(symlink)
+        listener.assert_awaited_once_with(hass, entry)
+
+    async def test_reconfigure_loaded_serial_entry_to_other_endpoint_validates_directly(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        coordinator = _attach_coordinator(
+            hass,
+            entry,
+            async_validate_replacement=AsyncMock(),
+        )
+        listener = AsyncMock()
+        entry.add_update_listener(listener)
+
+        with _patch_validate_ok(), _patch_resolve_unchanged():
+            result = await _async_reconfigure(hass, entry, "/dev/ttyACM1")
+            await hass.async_block_till_done()
+
+        assert result.get("reason") == "reconfigure_successful"
+        coordinator.async_validate_replacement.assert_not_called()
+
+        with _patch_validate_ok():
+            result = await entry.start_reconfigure_flow(hass)
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                    CONF_HOST: "bridge.local",
+                    CONF_NETWORK_PORT: 5020,
+                },
+            )
+            await hass.async_block_till_done()
+
+        assert result.get("reason") == "reconfigure_successful"
+        coordinator.async_validate_replacement.assert_not_called()
+
 
 class TestUsbPortEdit:
     @pytest.mark.parametrize("bad_port", ["", "   ", "socket://bridge.local:5020"])
@@ -1120,3 +1370,109 @@ class TestUsbPortEdit:
             "manufacturer": "–",
             "description": "–",
         }
+
+    async def test_usb_discovery_strips_whitespace_device_and_metadata(
+        self, hass: HomeAssistant
+    ) -> None:
+        padded_discovery = UsbServiceInfo(
+            device=f" {_PORT} ",
+            pid="010A",
+            vid="10AC",
+            serial_number=None,
+            description="  Modbus  ",
+            manufacturer="   ",
+        )
+        seen_ports: list[str] = []
+
+        def _record_resolve(port: str) -> str:
+            seen_ports.append(port)
+            return _STABLE_PORT
+
+        with patch(f"{_PATCHES_BASE}.resolve_preferred_port_path", side_effect=_record_resolve):
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": config_entries.SOURCE_USB}, data=padded_discovery
+            )
+
+        assert seen_ports == [_PORT]
+        assert result.get("step_id") == "confirm_usb"
+        assert _flow_placeholders(result) == {
+            "port": _STABLE_PORT,
+            "manufacturer": "–",
+            "description": "Modbus",
+        }
+
+    async def test_usb_discovery_updates_port_without_duplicate_reload_for_loaded_entry(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        hass.config_entries.async_update_entry(
+            entry,
+            unique_id=_STABLE_PORT,
+            data={CONF_PORT: _PORT},
+        )
+        entry.mock_state(hass, ConfigEntryState.LOADED)
+        listener = AsyncMock()
+        entry.add_update_listener(listener)
+
+        flow = MeltemVentilationConfigFlow()
+        flow.hass = hass
+        flow.handler = DOMAIN
+        flow.flow_id = "usb-loaded-update"
+        flow.context = {"source": config_entries.SOURCE_USB}
+
+        with (
+            _patch_resolve(),
+            patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
+            pytest.raises(data_entry_flow.AbortFlow) as exc_info,
+        ):
+            await flow.async_step_usb(_USB_DISCOVERY)
+        await hass.async_block_till_done()
+
+        assert exc_info.value.reason == "already_configured"
+        assert entry.data[CONF_PORT] == _STABLE_PORT
+        mock_reload.assert_not_called()
+        listener.assert_awaited_once_with(hass, entry)
+
+    async def test_usb_discovery_does_not_mutate_ignored_entry_and_aborts(
+        self, hass: HomeAssistant
+    ) -> None:
+        ignored = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=_STABLE_PORT,
+            data={},
+            source=config_entries.SOURCE_IGNORE,
+            version=2,
+        )
+        ignored.add_to_hass(hass)
+
+        flow = MeltemVentilationConfigFlow()
+        flow.hass = hass
+        flow.handler = DOMAIN
+        flow.flow_id = "usb-ignored"
+        flow.context = {"source": config_entries.SOURCE_USB}
+
+        with _patch_resolve(), pytest.raises(data_entry_flow.AbortFlow) as exc_info:
+            await flow.async_step_usb(_USB_DISCOVERY)
+
+        assert exc_info.value.reason == "already_configured"
+        assert dict(ignored.data) == {}
+
+    async def test_usb_discovery_aborts_when_existing_entry_has_unresolved_serial_path(
+        self, hass: HomeAssistant
+    ) -> None:
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=_PORT,
+            data={CONF_PORT: _PORT},
+            version=2,
+        ).add_to_hass(hass)
+
+        flow = MeltemVentilationConfigFlow()
+        flow.hass = hass
+        flow.handler = DOMAIN
+        flow.flow_id = "usb-unresolved-existing"
+        flow.context = {"source": config_entries.SOURCE_USB}
+
+        with _patch_resolve(), pytest.raises(data_entry_flow.AbortFlow) as exc_info:
+            await flow.async_step_usb(_USB_DISCOVERY)
+
+        assert exc_info.value.reason == "already_configured"

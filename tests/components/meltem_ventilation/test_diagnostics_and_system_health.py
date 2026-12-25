@@ -9,6 +9,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -27,12 +28,16 @@ from custom_components.meltem_ventilation.const import (
     CONF_ROOMS,
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
+    CONNECTION_SERIAL,
     DOMAIN,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.diagnostics import (
     async_get_config_entry_diagnostics,
+    connection_secret,
+    redact_error,
+    redact_port,
 )
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
@@ -422,7 +427,7 @@ class TestDiagnostics:
         result = await async_get_config_entry_diagnostics(hass, entry)
         # Unlike ExtendedJSONEncoder, this fails on an unsupported object
         # instead of silently turning it into an opaque repr marker.
-        reloaded = json.loads(json.dumps(result, cls=JSONEncoder))
+        reloaded = json.loads(json.dumps(result, cls=JSONEncoder, allow_nan=False))
 
         assert reloaded == json.loads(_dump(result))
         assert reloaded["entry"]["data"][CONF_PORT] == REDACTED
@@ -688,6 +693,101 @@ class TestDiagnostics:
         with pytest.raises(asyncio.CancelledError):
             await async_get_config_entry_diagnostics(hass, entry)
 
+    async def test_sanitizes_non_finite_floats_and_non_dict_containers(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(hass)
+        coordinator = entry.runtime_data.coordinator
+        coordinator.next_poll_delay = float("inf")
+        coordinator.rooms = [replace(_ROOM, supported_entity_keys=None)]
+        coordinator.safe_data = {
+            "unit_1": RoomState(
+                exhaust_temperature=float("nan"),
+                outdoor_air_temperature=float("-inf"),
+                supply_air_temperature=-0.0,
+            )
+        }
+        coordinator.client.transport_diagnostics.return_value = MappingProxyType(
+            {
+                "mean_response_time_ms": float("nan"),
+                "seconds_since_any_answer": 1.5,
+                "nested": MappingProxyType({"tags": frozenset({"R00AB12"})}),
+            }
+        )
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+        serialized = json.dumps(result, cls=JSONEncoder, allow_nan=False)
+        reloaded = json.loads(serialized)
+        diagnostics = reloaded["coordinator"]
+
+        assert "-0.0" not in serialized
+        assert diagnostics["next_poll_delay_seconds"] is None
+        assert diagnostics["rooms"][0]["supported_entity_keys"] is None
+        assert diagnostics["room_states"]["unit_1"]["exhaust_temperature"] is None
+        assert diagnostics["room_states"]["unit_1"]["outdoor_air_temperature"] is None
+        assert diagnostics["room_states"]["unit_1"]["supply_air_temperature"] == 0.0
+        assert diagnostics["transport"] == {
+            "mean_response_time_ms": None,
+            "seconds_since_any_answer": 1.5,
+            "nested": {"tags": [REDACTED]},
+        }
+
+    async def test_snapshots_mutable_transport_dict_before_discovery_probe(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(hass)
+        coordinator = entry.runtime_data.coordinator
+        live_transport: dict[str, Any] = {"consecutive_timeouts": 3}
+        coordinator.client.transport_diagnostics.return_value = live_transport
+
+        async def _discover_and_mutate() -> list[int]:
+            live_transport["consecutive_timeouts"] = 0
+            return [2]
+
+        coordinator.async_discover_gateway_units = AsyncMock(side_effect=_discover_and_mutate)
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+
+        assert result["coordinator"]["transport"]["consecutive_timeouts"] == 3
+
+    @pytest.mark.parametrize(
+        ("data", "expected"),
+        [
+            (
+                {CONF_CONNECTION_TYPE: CONNECTION_SERIAL, CONF_PORT: "", CONF_HOST: "gw.local"},
+                "gw.local",
+            ),
+            (
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                    CONF_HOST: "",
+                    CONF_PORT: "/dev/ttyACM0",
+                },
+                "/dev/ttyACM0",
+            ),
+            (
+                {CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP, CONF_HOST: "[2001:db8::1a]"},
+                "2001:db8::1a",
+            ),
+            ({CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP, CONF_HOST: "[ ]"}, "[ ]"),
+            ({}, ""),
+            ({CONF_PORT: "   "}, ""),
+        ],
+    )
+    def test_connection_secret_fallbacks(self, data: dict[str, Any], expected: str) -> None:
+        assert connection_secret(data) == expected
+
+    def test_redact_port_and_error_edge_cases(self) -> None:
+        assert redact_port(None, _PORT) is None
+        assert redact_port("", _PORT) == ""
+        assert redact_port("keep   spaces", "   ") == "keep   spaces"
+        assert redact_port("Cannot reach 2001:db8::1a", "2001:db8::1a") == (
+            f"Cannot reach {REDACTED}"
+        )
+        assert redact_error(None, _PORT) is None
+        assert redact_error("", _PORT) == ""
+        assert redact_error("Code R00AB12", "") == f"Code {REDACTED}"
+
 
 class TestSystemHealth:
     @pytest.mark.parametrize("connection_type", [CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP])
@@ -878,3 +978,135 @@ class TestSystemHealth:
             "unavailable_units": "Gateway B: Unit 3",
             "stale_read_groups": "Gateway B: Unit 2: flow",
         }
+
+    async def test_handles_loaded_entry_with_no_configured_units(self, hass: HomeAssistant) -> None:
+        coordinator = _loaded_coordinator(hass)
+        coordinator.rooms = []
+        coordinator.state_room_count = 0
+
+        assert await system_health_info(hass) == {
+            "loaded_entries": 1,
+            "configured_units": 0,
+            "state_units": 0,
+            "last_update_success": True,
+            "last_job_error": "none",
+            "last_unit_errors": "none",
+            "unavailable_units": "none",
+            "stale_read_groups": "none",
+        }
+
+    async def test_normalizes_blank_and_multiline_error_messages(self, hass: HomeAssistant) -> None:
+        coordinator = _loaded_coordinator(hass)
+        unit_2 = replace(_ROOM, key="unit_2", name="Unit 2", slave=3)
+        coordinator.rooms = [_ROOM, unit_2]
+        coordinator.last_job_error = MeltemModbusError("   ")
+        at = datetime(2026, 11, 2, 12, 0, 5, tzinfo=UTC)
+        coordinator.last_room_errors = {
+            "unit_1": RoomReadError("   \n\t ", at),
+            "unit_2": RoomReadError(f"Lost {_PORT}\n  for R00AB12  ", at),
+        }
+
+        info = await system_health_info(hass)
+
+        assert _SECRET not in str(info)
+        assert "R00AB12" not in str(info)
+        assert info["last_job_error"] == "MeltemModbusError"
+        assert info["last_unit_errors"] == (
+            "Unit 1: unknown error (2026-11-02T12:00:05+00:00); "
+            f"Unit 2: Lost {REDACTED} for {REDACTED} (2026-11-02T12:00:05+00:00)"
+        )
+
+    async def test_redacts_unit_labels_and_resolves_each_unhealthy_unit_once(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _loaded_coordinator(hass)
+        healthy = replace(_ROOM, key="unit_ok", name="Healthy Unit", slave=2)
+        sensitive = replace(_ROOM, key="unit_2", name=f"Unit ({_PORT}) R00AB12", slave=3)
+        blank_name = replace(_ROOM, key="unit_R00CD34", name="   ", slave=4)
+        coordinator.rooms = [healthy, sensitive, blank_name]
+        at = datetime(2026, 11, 2, 12, 0, 5, tzinfo=UTC)
+        coordinator.last_room_errors = {
+            sensitive.key: RoomReadError("timeout", at),
+            blank_name.key: RoomReadError("crc error", at),
+        }
+        coordinator.room_available.side_effect = lambda key: key == healthy.key
+        coordinator.data_health_attributes.side_effect = lambda key: (
+            {"flow": {"stale": True}, "writes": {}} if key != healthy.key else {}
+        )
+
+        info = await system_health_info(hass)
+
+        assert _SECRET not in str(info)
+        assert "R00AB12" not in str(info)
+        assert "R00CD34" not in str(info)
+        assert info["unavailable_units"] == f"Unit ({REDACTED}) {REDACTED}, unit_{REDACTED}"
+        assert info["stale_read_groups"] == (
+            f"Unit ({REDACTED}) {REDACTED}: flow; unit_{REDACTED}: flow"
+        )
+        assert info["last_unit_errors"] == (
+            f"Unit ({REDACTED}) {REDACTED}: timeout (2026-11-02T12:00:05+00:00); "
+            f"unit_{REDACTED}: crc error (2026-11-02T12:00:05+00:00)"
+        )
+        # Healthy units skip display-name resolution; unhealthy units resolve once.
+        assert [call.args[0].key for call in coordinator.unit_display_name.call_args_list] == [
+            sensitive.key,
+            blank_name.key,
+        ]
+
+    async def test_multi_entry_prefixes_every_unit_record_and_redacts_entry_titles(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry_1 = _entry(hass)
+        hass.config_entries.async_update_entry(entry_1, title=f"Gateway A ({_PORT}) R00AB12")
+        entry_1.mock_state(hass, ConfigEntryState.LOADED)
+        coordinator_1 = entry_1.runtime_data.coordinator
+        at = datetime(2026, 11, 2, 12, 0, 5, tzinfo=UTC)
+        coordinator_1.last_job_error = MeltemModbusError(f"Lost {_PORT}\nretrying")
+        coordinator_1.last_room_errors = {"unit_1": RoomReadError("timeout", at)}
+        coordinator_1.room_available.return_value = False
+        coordinator_1.data_health_attributes.return_value = {"status": {"stale": True}}
+
+        entry_2 = MockConfigEntry(
+            domain=DOMAIN,
+            title="   ",
+            data={
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: "bridge-b.local",
+                CONF_NETWORK_PORT: 502,
+            },
+            version=2,
+            source="user",
+        )
+        entry_2.add_to_hass(hass)
+        coordinator_2 = _coordinator()
+        unit_2 = replace(_ROOM, key="unit_2", name="Unit 2", slave=3)
+        unit_3 = replace(_ROOM, key="unit_3", name="Unit 3", slave=4)
+        coordinator_2.rooms = [unit_2, unit_3]
+        coordinator_2.last_room_errors = {
+            "unit_2": RoomReadError("bridge-b.local timeout", at),
+            "unit_3": RoomReadError("crc error", at),
+        }
+        coordinator_2.room_available.return_value = False
+        coordinator_2.data_health_attributes.side_effect = lambda key: (
+            {"flow": {"stale": True}} if key == "unit_2" else {"temperature": {"stale": True}}
+        )
+        entry_2.runtime_data = types.SimpleNamespace(coordinator=coordinator_2)
+        entry_2.mock_state(hass, ConfigEntryState.LOADED)
+
+        info = await system_health_info(hass)
+
+        assert _SECRET not in str(info)
+        assert "R00AB12" not in str(info)
+        assert "bridge-b.local" not in str(info)
+        prefix_1 = f"Gateway A ({REDACTED}) {REDACTED}"
+        prefix_2 = entry_2.entry_id
+        assert info["last_job_error"] == f"{prefix_1}: Lost {REDACTED} retrying"
+        assert info["last_unit_errors"] == (
+            f"{prefix_1}: Unit 1: timeout (2026-11-02T12:00:05+00:00); "
+            f"{prefix_2}: Unit 2: {REDACTED} timeout (2026-11-02T12:00:05+00:00); "
+            f"{prefix_2}: Unit 3: crc error (2026-11-02T12:00:05+00:00)"
+        )
+        assert info["unavailable_units"] == f"{prefix_1}: Unit 1; {prefix_2}: Unit 2, Unit 3"
+        assert info["stale_read_groups"] == (
+            f"{prefix_1}: Unit 1: status; {prefix_2}: Unit 2: flow; {prefix_2}: Unit 3: temperature"
+        )

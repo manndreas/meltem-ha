@@ -11,10 +11,10 @@ from dataclasses import dataclass
 from operator import attrgetter
 
 from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.components.binary_sensor.const import BinarySensorDeviceClass
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -104,6 +104,13 @@ ROOM_CONNECTIVITY_DESCRIPTION = BinarySensorEntityDescription(
 )
 
 
+DATA_HEALTH_DESCRIPTION = BinarySensorEntityDescription(
+    key=DATA_HEALTH_ENTITY_KEY,
+    device_class=BinarySensorDeviceClass.PROBLEM,
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
+
+
 # The coordinator serializes all gateway access itself.
 PARALLEL_UPDATES = 0
 
@@ -125,7 +132,7 @@ async def async_setup_entry(
             for description in BINARY_SENSOR_DESCRIPTIONS
             if room_has_entity(room, description.key)
         ]
-        if room_has_entity(room, DATA_HEALTH_ENTITY_KEY):
+        if room_has_entity(room, DATA_HEALTH_DESCRIPTION.key):
             entities.append(MeltemDataHealthBinarySensor(coordinator, room))
         if room_has_entity(room, ROOM_CONNECTIVITY_DESCRIPTION.key):
             entities.append(MeltemRoomConnectivitySensor(coordinator, room))
@@ -187,13 +194,12 @@ class MeltemBinarySensorEntity(MeltemEntity, BinarySensorEntity):
 class MeltemDataHealthBinarySensor(MeltemRoomDiagnosticEntity, BinarySensorEntity):
     """Report stale read groups and expose their last outcomes."""
 
-    _attr_device_class = BinarySensorDeviceClass.PROBLEM
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    entity_description = DATA_HEALTH_DESCRIPTION
     # The timestamps change on every poll and would bloat the recorder.
     _unrecorded_attributes = frozenset({*READ_GROUP_ENTITY_KEYS, "writes"})
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
-        super().__init__(coordinator, room, DATA_HEALTH_ENTITY_KEY)
+        super().__init__(coordinator, room, self.entity_description.key)
 
     @property
     def is_on(self) -> bool | None:

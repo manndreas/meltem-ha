@@ -957,6 +957,7 @@
         "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
         "no_new_units": "Das Gateway meldet keine weiteren Geräte zum Einrichten. Neue Geräte zuerst in der Meltem-App hinzufügen.",
         "already_configured": "Dieses Gerät ist bereits eingerichtet.",
+        "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet.",
         "reconfigure_successful": "Das Profil des Geräts wurde aktualisiert."
       }
     }

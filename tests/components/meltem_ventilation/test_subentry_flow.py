@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import MappingProxyType, SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import probatio
@@ -17,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.field_visibility import is_field_visible
 from modbus_connection import ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection
@@ -34,10 +36,11 @@ from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemReadQuarantinedError,
 )
 from custom_components.meltem_ventilation.models import UnitProbeResult
-from custom_components.meltem_ventilation.units import unit_subentry_data
+from custom_components.meltem_ventilation.new_units import NewUnitIssue, new_units_issue_id
+from custom_components.meltem_ventilation.units import unit_subentry, unit_subentry_data
 
 from ._flow_helpers import (
-    attach_coordinator as _attach_coordinator,
+    attach_coordinator as _attach_base_coordinator,
 )
 from ._flow_helpers import (
     flow_placeholders as _flow_placeholders,
@@ -53,6 +56,19 @@ from .common import (
 )
 
 pytestmark = pytest.mark.usefixtures("gateway_link")
+
+
+def _attach_coordinator(
+    hass: HomeAssistant, entry: MockConfigEntry, **methods: Any
+) -> SimpleNamespace:
+    """Attach a loaded coordinator double with a real ``NewUnitIssue`` tracker by default."""
+
+    methods.setdefault("new_unit_issue", NewUnitIssue(hass, entry.entry_id))
+    return _attach_base_coordinator(hass, entry, **methods)
+
+
+def _new_units_issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
+    return ir.async_get(hass).async_get_issue(DOMAIN, new_units_issue_id(entry.entry_id))
 
 
 async def _async_start_add_unit(hass: HomeAssistant, entry: MockConfigEntry) -> SubentryFlowResult:
@@ -496,3 +512,255 @@ class TestUnitSubentryFlow:
         assert _units(entry)[0].data["profile"] == "ii_f"
         mock_reload.assert_not_called()
         listener.assert_awaited_once_with(hass, entry)
+
+    async def test_reconfigure_unchanged_profile_skips_reload(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        (unit,) = _units(entry)
+
+        result = await entry.start_subentry_reconfigure_flow(hass, unit.subentry_id)
+        with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+            result = await hass.config_entries.subentries.async_configure(
+                result["flow_id"], {"profile": "ii_plain"}
+            )
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "reconfigure_successful"
+        mock_reload.assert_not_called()
+
+    async def test_adding_a_unit_clears_stale_new_unit_issue_when_none_remain(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        tracker = NewUnitIssue(hass, entry.entry_id)
+        tracker.update([2, 3], configured=[2])
+        assert _new_units_issue(hass, entry) is not None
+
+        _attach_coordinator(
+            hass,
+            entry,
+            new_unit_issue=tracker,
+            async_discover_gateway_units=AsyncMock(return_value=[2]),
+            async_probe_slave_details=AsyncMock(),
+        )
+
+        result = await _async_start_add_unit(hass, entry)
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "no_new_units"
+        assert _new_units_issue(hass, entry) is None
+        assert tracker.new_units == ()
+
+    async def test_adding_one_of_several_units_syncs_and_narrows_new_unit_issue(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        tracker = NewUnitIssue(hass, entry.entry_id)
+        tracker.update([2, 3], configured=[2])
+        ir.async_ignore_issue(hass, DOMAIN, new_units_issue_id(entry.entry_id), True)
+
+        # Unsorted, duplicate, and out-of-range addresses are sanitized and sorted.
+        _attach_coordinator(
+            hass,
+            entry,
+            new_unit_issue=tracker,
+            async_discover_gateway_units=AsyncMock(return_value=[99, 4, 2, 3, 3, 1]),
+            async_probe_slave_details=AsyncMock(
+                return_value=UnitProbeResult("plain", None, 116852)
+            ),
+        )
+
+        result = await _async_start_add_unit(hass, entry)
+
+        assert result.get("step_id") == "user"
+        assert _flow_placeholders(result)["unit_details"] == "- **3**: M-WRG-II\n- **4**: M-WRG-II"
+        raised = _new_units_issue(hass, entry)
+        assert raised is not None
+        assert raised.translation_placeholders == {"count": "2", "addresses": "3, 4"}
+        assert raised.dismissed_version is not None
+
+        # Confirming a mismatched profile on the multi-unit path succeeds and narrows the issue.
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"slave": "3", "slave_3": "s_plain"}
+        )
+        assert result.get("step_id") == "confirm_profile_mismatch"
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"action": "confirm"}
+        )
+
+        assert result.get("type") == FlowResultType.CREATE_ENTRY
+        narrowed = _new_units_issue(hass, entry)
+        assert narrowed is not None
+        assert narrowed.translation_placeholders == {"count": "1", "addresses": "4"}
+        assert narrowed.dismissed_version is not None
+        assert tracker.new_units == (4,)
+
+    async def test_adding_a_unit_clears_new_unit_issue_even_if_unloaded_before_save(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        tracker = NewUnitIssue(hass, entry.entry_id)
+        _attach_coordinator(
+            hass,
+            entry,
+            new_unit_issue=tracker,
+            async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
+            async_probe_slave_details=AsyncMock(return_value=UnitProbeResult("plain", "basic")),
+        )
+
+        result = await _async_start_add_unit(hass, entry)
+        assert _new_units_issue(hass, entry) is not None
+
+        # Unloading before save still creates the unit and clears the active issue.
+        entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"profile": "ii_plain"}
+        )
+
+        assert result.get("type") == FlowResultType.CREATE_ENTRY
+        assert _new_units_issue(hass, entry) is None
+
+    @pytest.mark.parametrize("remove_entry", [False, True], ids=["unloaded", "removed"])
+    async def test_adding_a_unit_aborts_if_entry_changes_during_discovery(
+        self, hass: HomeAssistant, entry: MockConfigEntry, remove_entry: bool
+    ) -> None:
+        async def _discover() -> list[int]:
+            if remove_entry:
+                await hass.config_entries.async_remove(entry.entry_id)
+            else:
+                entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+            return [2, 3]
+
+        probe = AsyncMock()
+        _attach_coordinator(
+            hass,
+            entry,
+            async_discover_gateway_units=AsyncMock(side_effect=_discover),
+            async_probe_slave_details=probe,
+        )
+
+        result = await _async_start_add_unit(hass, entry)
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "entry_not_loaded"
+        probe.assert_not_awaited()
+        assert _new_units_issue(hass, entry) is None
+
+    async def test_adding_a_unit_handles_entry_removed_or_unit_configured_during_probe(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        # 1. All discovered units configured concurrently while probing -> aborts no_new_units.
+        async def _probe_adds_unit(slave: int) -> UnitProbeResult:
+            hass.config_entries.async_add_subentry(
+                entry,
+                unit_subentry({"key": "slave_3", "name": "Unit 2", "slave": 3, "profile": "ii_f"}),
+            )
+            return UnitProbeResult("f", "humidity")
+
+        _attach_coordinator(
+            hass,
+            entry,
+            async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
+            async_probe_slave_details=AsyncMock(side_effect=_probe_adds_unit),
+        )
+        result = await _async_start_add_unit(hass, entry)
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "no_new_units"
+        assert _new_units_issue(hass, entry) is None
+
+        # 2. One of two units configured while probing -> narrows directly to profile step.
+        async def _probe_adds_one(slave: int) -> UnitProbeResult:
+            if slave == 4:
+                hass.config_entries.async_add_subentry(
+                    entry,
+                    unit_subentry(
+                        {"key": "slave_4", "name": "Unit 3", "slave": 4, "profile": "ii_f"}
+                    ),
+                )
+            return UnitProbeResult("fc", "CO2")
+
+        _attach_coordinator(
+            hass,
+            entry,
+            async_discover_gateway_units=AsyncMock(return_value=[2, 3, 4, 5]),
+            async_probe_slave_details=AsyncMock(side_effect=_probe_adds_one),
+        )
+        result = await _async_start_add_unit(hass, entry)
+        assert result.get("step_id") == "profile"
+        assert _flow_placeholders(result)["slave"] == "5"
+
+        # 3. Entry removed while probing -> aborts entry_not_loaded.
+        async def _probe_removes_entry(_slave: int) -> UnitProbeResult:
+            await hass.config_entries.async_remove(entry.entry_id)
+            return UnitProbeResult("plain", "basic")
+
+        _attach_coordinator(
+            hass,
+            entry,
+            async_discover_gateway_units=AsyncMock(return_value=[2, 3, 4, 5]),
+            async_probe_slave_details=AsyncMock(side_effect=_probe_removes_entry),
+        )
+        result = await _async_start_add_unit(hass, entry)
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "entry_not_loaded"
+
+    async def test_adding_a_unit_aborts_if_entry_removed_while_form_was_open(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        _attach_coordinator(
+            hass,
+            entry,
+            async_discover_gateway_units=AsyncMock(return_value=[2, 3]),
+            async_probe_slave_details=AsyncMock(return_value=UnitProbeResult("plain", "basic")),
+        )
+        result = await _async_start_add_unit(hass, entry)
+        assert result.get("step_id") == "profile"
+
+        await hass.config_entries.async_remove(entry.entry_id)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"profile": "ii_plain"}
+        )
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "entry_not_loaded"
+
+    @pytest.mark.parametrize(
+        "remove_entry", [False, True], ids=["subentry-removed", "entry-removed"]
+    )
+    async def test_reconfigure_aborts_if_target_disappears_before_submit(
+        self, hass: HomeAssistant, entry: MockConfigEntry, remove_entry: bool
+    ) -> None:
+        (unit,) = _units(entry)
+        result = await entry.start_subentry_reconfigure_flow(hass, unit.subentry_id)
+        assert result.get("step_id") == "reconfigure"
+
+        if remove_entry:
+            await hass.config_entries.async_remove(entry.entry_id)
+        else:
+            hass.config_entries.async_remove_subentry(entry, unit.subentry_id)
+
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"profile": "ii_fc"}
+        )
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "unknown_unit"
+
+    @pytest.mark.parametrize("action", ["correct", "confirm"])
+    async def test_reconfigure_aborts_if_subentry_disappears_during_mismatch_confirmation(
+        self, hass: HomeAssistant, entry: MockConfigEntry, action: str
+    ) -> None:
+        (unit,) = _units(entry)
+        hass.config_entries.async_update_subentry(
+            entry, unit, data={**unit.data, "product_id": 116852}
+        )
+        result = await entry.start_subentry_reconfigure_flow(hass, unit.subentry_id)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"profile": "s_f"}
+        )
+        assert result.get("step_id") == "confirm_profile_mismatch"
+
+        hass.config_entries.async_remove_subentry(entry, unit.subentry_id)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"action": action}
+        )
+
+        assert result.get("type") == FlowResultType.ABORT
+        assert result.get("reason") == "unknown_unit"

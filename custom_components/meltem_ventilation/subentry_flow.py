@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-import logging
-from typing import Any, Literal
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Literal
 
 import probatio as vol
 from homeassistant import data_entry_flow
 from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigSubentry,
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
@@ -35,9 +37,19 @@ from .flow_helpers import (
 )
 from .modbus_helpers import MeltemModbusError
 from .models import UnitProbeResult
+from .new_units import NewUnitIssue
 from .units import loaded_coordinator, unit_data, unit_rooms
 
-_LOGGER = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from .coordinator import MeltemDataUpdateCoordinator
+
+type _ProfileSource = Literal["user", "profile", "reconfigure"]
+
+
+def _single_profile_schema(default: str) -> vol.Schema:
+    """Build the profile selection form schema for one unit."""
+
+    return vol.Schema({vol.Required(CONF_PROFILE, default=default): PROFILE_SELECTOR})
 
 
 class MeltemUnitSubentryFlow(ConfigSubentryFlow):
@@ -49,7 +61,37 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
         self._probe_results_by_slave: dict[int, UnitProbeResult] = {}
         self._selected_profile = ""
         self._profile_mismatches = ""
-        self._profile_source: Literal["user", "profile", "reconfigure"] = "user"
+        self._profile_source: _ProfileSource = "user"
+
+    def _entry(self) -> ConfigEntry[Any] | None:
+        """Return the parent config entry, or ``None`` if it was removed mid-flow."""
+
+        return self.hass.config_entries.async_get_entry(self._entry_id)
+
+    def _loaded_entry(self) -> tuple[ConfigEntry[Any], MeltemDataUpdateCoordinator] | None:
+        """Return the parent config entry and its running coordinator, or ``None``."""
+
+        if (entry := self._entry()) is None:
+            return None
+        if (coordinator := loaded_coordinator(entry)) is None:
+            return None
+        return entry, coordinator
+
+    def _reconfigure_target(self) -> tuple[ConfigEntry[Any], ConfigSubentry] | None:
+        """Return the entry and unit subentry being reconfigured, or ``None`` if gone."""
+
+        if (entry := self._entry()) is None:
+            return None
+        if (subentry := entry.subentries.get(self._reconfigure_subentry_id)) is None:
+            return None
+        return entry, subentry
+
+    def _profile_default(self, slave: int) -> str:
+        """Return the preselected profile for one unit (previous choice, then probed)."""
+
+        if slave == self._slave and self._selected_profile:
+            return self._selected_profile
+        return detected_profile_default(self._probe_results_by_slave.get(slave))
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """Choose an unconfigured unit and its profile."""
@@ -57,22 +99,34 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
         if user_input is not None:
             slave = int(user_input[CONF_SLAVE])
             return await self._async_select_profile(
-                slave, str(user_input[profile_field_key(slave)]), "user"
+                slave,
+                str(user_input[profile_field_key(slave)]),
+                "user",
+                self._probe_results_by_slave,
             )
 
-        if (coordinator := loaded_coordinator(self._get_entry())) is None:
+        if (loaded := self._loaded_entry()) is None:
             return self.async_abort(reason="entry_not_loaded")
+        _, coordinator = loaded
         try:
             slaves = await coordinator.async_discover_gateway_units()
         except MeltemModbusError:
             return self.async_abort(reason="cannot_connect")
-        configured = set(unit_rooms(self._get_entry()))
-        self._slaves = [slave for slave in slaves if slave not in configured]
+        if (loaded := self._loaded_entry()) is None:
+            return self.async_abort(reason="entry_not_loaded")
+        entry, coordinator = loaded
+        self._slaves = list(coordinator.new_unit_issue.update(slaves, unit_rooms(entry)))
         if not self._slaves:
             return self.async_abort(reason="no_new_units")
         self._probe_results_by_slave = await async_probe_units(
             self._slaves, coordinator.async_probe_slave_details
         )
+        if (current_entry := self._entry()) is None:
+            return self.async_abort(reason="entry_not_loaded")
+        issue = (loaded_coordinator(current_entry) or coordinator).new_unit_issue
+        self._slaves = list(issue.update(slaves, unit_rooms(current_entry)))
+        if not self._slaves:
+            return self.async_abort(reason="no_new_units")
         if len(self._slaves) == 1:
             self._slave = self._slaves[0]
             return await self.async_step_profile()
@@ -103,13 +157,7 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
                     **{
                         data_entry_flow.Required(
                             profile_field_key(slave),
-                            default=(
-                                self._selected_profile
-                                if slave == self._slave and self._selected_profile
-                                else detected_profile_default(
-                                    self._probe_results_by_slave.get(slave)
-                                )
-                            ),
+                            default=self._profile_default(slave),
                             visible={"field": CONF_SLAVE, "value": str(slave)},
                         ): PROFILE_SELECTOR
                         for slave in self._slaves
@@ -130,35 +178,34 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
 
         slave = self._slave
         if user_input is not None:
-            return await self._async_select_profile(slave, str(user_input[CONF_PROFILE]), "profile")
+            return await self._async_select_profile(
+                slave,
+                str(user_input[CONF_PROFILE]),
+                "profile",
+                self._probe_results_by_slave,
+            )
 
+        probe = self._probe_results_by_slave.get(slave)
         return self.async_show_form(
             step_id="profile",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_PROFILE,
-                        default=self._selected_profile
-                        or detected_profile_default(self._probe_results_by_slave.get(slave)),
-                    ): PROFILE_SELECTOR
-                }
-            ),
+            data_schema=_single_profile_schema(self._profile_default(slave)),
             description_placeholders={
                 "slave": str(slave),
-                "unit_details": unit_detail(self._probe_results_by_slave.get(slave)),
-                "detected_sensors": unit_detected_sensors(self._probe_results_by_slave.get(slave)),
+                "unit_details": unit_detail(probe),
+                "detected_sensors": unit_detected_sensors(probe),
             },
         )
 
     async def _async_select_profile(
-        self, slave: int, profile: str, source: Literal["user", "profile", "reconfigure"]
+        self,
+        slave: int,
+        profile: str,
+        source: _ProfileSource,
+        probes: Mapping[int, UnitProbeResult],
     ) -> SubentryFlowResult:
         self._slave = slave
         self._selected_profile = profile
         self._profile_source = source
-        probes = self._probe_results_by_slave
-        if source == "reconfigure":
-            probes = {slave: stored_unit_probe(self._get_reconfigure_subentry().data)}
         self._profile_mismatches = profile_mismatches({slave: profile}, probes)
         if self._profile_mismatches:
             return await self.async_step_confirm_profile_mismatch()
@@ -166,10 +213,13 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
 
     def _finish_profile(self) -> SubentryFlowResult:
         if self._profile_source == "reconfigure":
+            if (target := self._reconfigure_target()) is None:
+                return self.async_abort(reason="unknown_unit")
+            entry, subentry = target
             return finish_reconfigure_update(
                 self,
-                self._get_entry(),
-                self._get_reconfigure_subentry(),
+                entry,
+                subentry,
                 data_updates={CONF_PROFILE: self._selected_profile},
             )
         return self._create_unit(self._slave, self._selected_profile)
@@ -197,7 +247,9 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
     def _create_unit(self, slave: int, profile: str) -> SubentryFlowResult:
         """Create the selected unit using its probed details."""
 
-        existing_rooms = unit_rooms(self._get_entry())
+        if (entry := self._entry()) is None:
+            return self.async_abort(reason="entry_not_loaded")
+        existing_rooms = unit_rooms(entry)
         if slave in existing_rooms:
             return self.async_abort(reason="already_configured")
         room = new_unit(
@@ -206,6 +258,11 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
             self._probe_results_by_slave.get(slave),
             existing_rooms.values(),
         )
+        (
+            coordinator.new_unit_issue
+            if (coordinator := loaded_coordinator(entry)) is not None
+            else NewUnitIssue(self.hass, entry.entry_id)
+        ).restore((*existing_rooms, slave))
         return self.async_create_entry(
             title=str(room["name"]), data=unit_data(room), unique_id=str(slave)
         )
@@ -215,28 +272,25 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Change the profile of one unit."""
 
-        entry = self._get_entry()
-        subentry = self._get_reconfigure_subentry()
+        if (target := self._reconfigure_target()) is None:
+            return self.async_abort(reason="unknown_unit")
+        entry, subentry = target
         slave = int(subentry.data[CONF_SLAVE])
+        probe = stored_unit_probe(subentry.data)
         if user_input is not None:
             return await self._async_select_profile(
-                slave, str(user_input[CONF_PROFILE]), "reconfigure"
+                slave, str(user_input[CONF_PROFILE]), "reconfigure", {slave: probe}
             )
 
-        names = device_names_by_slave(self.hass, entry.entry_id, unit_rooms(entry).values())
+        user_name = device_names_by_slave(self.hass, entry.entry_id, (subentry.data,)).get(slave)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_PROFILE,
-                        default=self._selected_profile or str(subentry.data[CONF_PROFILE]),
-                    ): PROFILE_SELECTOR
-                }
+            data_schema=_single_profile_schema(
+                self._selected_profile or str(subentry.data[CONF_PROFILE])
             ),
             description_placeholders={
-                "unit": names.get(slave, subentry.title),
+                "unit": user_name or subentry.title,
                 "slave": str(slave),
-                "unit_details": unit_detail(stored_unit_probe(subentry.data), names.get(slave)),
+                "unit_details": unit_detail(probe, user_name),
             },
         )

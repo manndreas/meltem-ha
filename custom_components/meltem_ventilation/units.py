@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 
-from .coercion import coerce_optional_int, opt_int_or_none
+from .coercion import coerce_optional_int, opt_int_or_none, opt_str
 from .const import (
     CONF_NAME_IS_DEVICE_NAME,
     CONF_PROFILE,
@@ -33,8 +33,16 @@ from .models import MeltemRuntimeData, RoomConfig, RoomState, room_has_entity
 if TYPE_CHECKING:
     from .coordinator import MeltemDataUpdateCoordinator
 
+type GatewayAggregateKey = Literal[
+    "supply_air_flow",
+    "extract_air_flow",
+    "airflow_delta",
+    "heat_recovery_power",
+    "heat_loss_power",
+]
+
 # Unit facts kept in a subentry's data; the name is the subentry title.
-UNIT_DATA_KEYS = (
+UNIT_DATA_KEYS: Final[tuple[str, ...]] = (
     CONF_UNIT_KEY,
     CONF_SLAVE,
     CONF_PROFILE,
@@ -52,7 +60,7 @@ def unit_data(room: Mapping[str, Any]) -> dict[str, Any]:
     entities now follow from the profile, so those are dropped.
     """
 
-    return {key: room[key] for key in UNIT_DATA_KEYS if room.get(key) is not None}
+    return {key: value for key in UNIT_DATA_KEYS if (value := room.get(key)) is not None}
 
 
 def unit_subentry_data(room: Mapping[str, Any]) -> ConfigSubentryData:
@@ -114,19 +122,14 @@ def room_config(subentry: ConfigSubentry) -> RoomConfig:
 
     data = subentry.data
     profile = str(data[CONF_PROFILE])
-    product_id = coerce_optional_int(data.get("product_id"))
-    raw_app_setup_code = data.get("app_setup_code")
-    app_setup_code = (
-        str(raw_app_setup_code).strip() or None if raw_app_setup_code is not None else None
-    )
     return RoomConfig(
         key=str(data[CONF_UNIT_KEY]),
         name=subentry.title,
         profile=profile,
         slave=int(data[CONF_SLAVE]),
-        preview=data.get("preview"),
-        product_id=product_id,
-        app_setup_code=app_setup_code,
+        preview=opt_str(data.get("preview")),
+        product_id=coerce_optional_int(data.get("product_id")),
+        app_setup_code=opt_str(data.get("app_setup_code")),
         supported_entity_keys=frozenset(supported_entity_keys_for_profile(profile)),
         subentry_id=subentry.subentry_id,
         name_is_device_name=data.get(CONF_NAME_IS_DEVICE_NAME) is True,
@@ -139,7 +142,7 @@ def device_display_name(
 ) -> str:
     """Return the user-visible device name (custom name, registry name, or fallback)."""
 
-    if device is not None and (name := device.name_by_user or device.name):
+    if device is not None and (name := opt_str(device.name_by_user) or opt_str(device.name)):
         return name
     return fallback
 
@@ -153,9 +156,7 @@ def device_area_name(
     if device is None or not device.area_id:
         return None
     area = ar.async_get(hass).async_get_area(device.area_id)
-    if area is None:
-        return None
-    return area.name.strip() or None
+    return opt_str(area.name) if area is not None else None
 
 
 def resolve_unit_display_name(
@@ -179,30 +180,31 @@ def resolve_unit_display_name(
     dev_reg = dr.async_get(hass)
     target_device = dev_reg.async_get_device_by_identifier(room_identifier(target.key), entry_id)
     base_name = device_display_name(target_device, target.name)
-    area_name = device_area_name(hass, target_device)
-    if area_name is None or area_name.casefold() in base_name.casefold():
+    if target_device is None or (area_name := device_area_name(hass, target_device)) is None:
         return base_name
 
     base_folded = base_name.casefold()
-    area_folded = area_name.casefold()
-    same_base = 1
-    same_area = 1
+    if area_name.casefold() in base_folded:
+        return base_name
+
+    target_area_id = target_device.area_id
+    shared_base_name = False
     for room in rooms:
         if room.key == target.key:
             continue
         other_dev = dev_reg.async_get_device_by_identifier(room_identifier(room.key), entry_id)
-        if device_display_name(other_dev, room.name).casefold() == base_folded:
-            same_base += 1
-        other_area = device_area_name(hass, other_dev)
-        if other_area is not None and other_area.casefold() == area_folded:
-            same_area += 1
+        if other_dev is not None and other_dev.area_id == target_area_id:
+            return f"{area_name} · {base_name}"
+        if (
+            not shared_base_name
+            and device_display_name(other_dev, room.name).casefold() == base_folded
+        ):
+            shared_base_name = True
 
-    if same_base > 1 and same_area == 1:
-        return area_name
-    return f"{area_name} · {base_name}"
+    return area_name if shared_base_name else f"{area_name} · {base_name}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class GatewayAggregate:
     """Aggregated gateway-level measurement across all eligible units."""
 
@@ -229,33 +231,40 @@ def _room_airflow_delta(room: RoomConfig, state: RoomState) -> int | None:
     return None if supply is None or extract is None else supply - extract
 
 
-_GATEWAY_AGGREGATE_SPECS: dict[str, _GatewayAggregateSpec] = {
-    "supply_air_flow": _GatewayAggregateSpec(
-        read_groups=("flow",),
-        room_value=lambda room, state: _int_field(room, state, "supply_air_flow"),
-    ),
-    "extract_air_flow": _GatewayAggregateSpec(
-        read_groups=("flow",),
-        room_value=lambda room, state: _int_field(room, state, "extract_air_flow"),
-    ),
-    "airflow_delta": _GatewayAggregateSpec(
-        read_groups=("flow",),
-        room_value=_room_airflow_delta,
-    ),
-    "heat_recovery_power": _GatewayAggregateSpec(
-        read_groups=("temperature", "flow"),
-        room_value=lambda _room, state: room_heat_recovery_power(state),
-        only_supported_entity="heat_recovery_power",
-    ),
-    "heat_loss_power": _GatewayAggregateSpec(
-        read_groups=("temperature", "flow"),
-        room_value=lambda _room, state: room_heat_loss_power(state),
-        only_supported_entity="heat_loss_power",
-    ),
-}
+_GATEWAY_AGGREGATE_SPECS: Final[Mapping[GatewayAggregateKey, _GatewayAggregateSpec]] = (
+    MappingProxyType(
+        {
+            "supply_air_flow": _GatewayAggregateSpec(
+                read_groups=("flow",),
+                room_value=lambda room, state: _int_field(room, state, "supply_air_flow"),
+            ),
+            "extract_air_flow": _GatewayAggregateSpec(
+                read_groups=("flow",),
+                room_value=lambda room, state: _int_field(room, state, "extract_air_flow"),
+            ),
+            "airflow_delta": _GatewayAggregateSpec(
+                read_groups=("flow",),
+                room_value=_room_airflow_delta,
+            ),
+            "heat_recovery_power": _GatewayAggregateSpec(
+                read_groups=("temperature", "flow"),
+                room_value=lambda _room, state: room_heat_recovery_power(state),
+                only_supported_entity="heat_recovery_power",
+            ),
+            "heat_loss_power": _GatewayAggregateSpec(
+                read_groups=("temperature", "flow"),
+                room_value=lambda _room, state: room_heat_loss_power(state),
+                only_supported_entity="heat_loss_power",
+            ),
+        }
+    )
+)
 
 
-def gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> GatewayAggregate:
+def gateway_aggregate(
+    coordinator: MeltemDataUpdateCoordinator,
+    key: GatewayAggregateKey,
+) -> GatewayAggregate:
     """Aggregate one house-wide metric across all eligible, available units."""
 
     spec = _GATEWAY_AGGREGATE_SPECS[key]
@@ -267,15 +276,14 @@ def gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> Gat
             room, spec.only_supported_entity
         ):
             continue
-        state = coordinator.safe_data.get(room.key)
-        value = None if state is None else spec.room_value(room, state)
         if (
             not update_ok
-            or value is None
             or not coordinator.room_available(room.key)
             or not all(
                 coordinator.read_group_available(room.key, group) for group in spec.read_groups
             )
+            or (state := coordinator.safe_data.get(room.key)) is None
+            or (value := spec.room_value(room, state)) is None
         ):
             unknown_units[room.key] = coordinator.unit_display_name(room)
             continue

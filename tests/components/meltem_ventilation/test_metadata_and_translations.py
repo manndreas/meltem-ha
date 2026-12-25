@@ -11,6 +11,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import probatio as vol
 import pytest
 import yaml
 from homeassistant.core import HomeAssistant
@@ -265,24 +266,44 @@ class TestTranslations:
         services_yaml: dict[str, Any] = yaml.safe_load(
             (_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8")
         )
-        strings_services: dict[str, Any] = _load_json(_STRINGS)["services"]
+        strings = _load_json(_STRINGS)
+        strings_services: dict[str, Any] = strings["services"]
+        strings_selectors: dict[str, Any] = strings.get("selector", {})
         registered = hass.services.async_services_for_domain(DOMAIN)
         target_keys = {str(getattr(k, "schema", k)) for k in cv.TARGET_SERVICE_FIELDS}
 
         assert set(registered) == set(services_yaml) == set(strings_services)
 
         for service_name, yaml_spec in services_yaml.items():
-            yaml_fields = set((yaml_spec or {}).get("fields") or {})
+            yaml_field_map: dict[str, Any] = (yaml_spec or {}).get("fields") or {}
+            yaml_fields = set(yaml_field_map)
             strings_fields = set(strings_services[service_name].get("fields") or {})
             schema = registered[service_name].schema
             assert schema is not None, f"Missing schema for service {service_name}"
-            raw_schema = getattr(schema, "schema", {})
-            schema_fields = {str(getattr(k, "schema", k)) for k in raw_schema} - target_keys
+            raw_schema: dict[Any, Any] = getattr(schema, "schema", {})
+            validators_by_field = {str(getattr(k, "schema", k)): v for k, v in raw_schema.items()}
+            schema_fields = set(validators_by_field) - target_keys
             assert yaml_fields == strings_fields == schema_fields, (
                 f"Field mismatch for service {service_name}: "
                 f"yaml={sorted(yaml_fields)}, strings={sorted(strings_fields)}, "
                 f"schema={sorted(schema_fields)}"
             )
+            for field_name, field_spec in yaml_field_map.items():
+                select_cfg = ((field_spec or {}).get("selector") or {}).get("select")
+                if not isinstance(select_cfg, dict):
+                    continue
+                yaml_options = tuple(select_cfg.get("options") or ())
+                validator = validators_by_field[field_name]
+                assert isinstance(validator, vol.In), (
+                    f"Expected vol.In validator for {service_name}.{field_name}"
+                )
+                assert tuple(validator.container) == yaml_options, (
+                    f"Select option mismatch for {service_name}.{field_name}"
+                )
+                if (translation_key := select_cfg.get("translation_key")) is not None:
+                    assert set(strings_selectors[translation_key]["options"]) == set(
+                        yaml_options
+                    ), f"Selector translation mismatch for {service_name}.{field_name}"
 
     @pytest.mark.parametrize("section", ["triggers", "conditions"])
     def test_automation_translations_match_yaml(self, section: str) -> None:

@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.const import STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
@@ -81,12 +82,34 @@ class MeltemLinkAirflowSwitch(MeltemEntity, RestoreEntity, SwitchEntity):
         return self.coordinator.airflow_linked(self.room.key)
 
     async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        if (last_state := await self.async_get_last_state()) is not None:
+        if (last_state := await self.async_get_last_state()) is not None and last_state.state in (
+            STATE_ON,
+            STATE_OFF,
+        ):
             self.coordinator.set_airflow_linked(self.room.key, last_state.state == STATE_ON)
+        await super().async_added_to_hass()
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Keep airflow coupling intact when the entity ID is renamed in place."""
+
+        super().async_entity_id_changed(old_entity_id)
+
+    def _should_uncouple_on_remove(self) -> bool:
+        """Return whether removing this switch should uncouple directional fans.
+
+        Disabling or deleting the entity while the config entry stays loaded
+        releases the coupling so a hidden switch does not silently keep linking
+        the fans. Unloading, reloading, or stopping leaves it untouched.
+        """
+
+        if self.coordinator.polling_stopped or (self.hass is not None and self.hass.is_stopping):
+            return False
+        config_entry = self.coordinator.config_entry
+        return config_entry is None or config_entry.state is ConfigEntryState.LOADED
 
     async def async_will_remove_from_hass(self) -> None:
-        if not self.coordinator.polling_stopped:
+        if self._should_uncouple_on_remove():
             self.coordinator.set_airflow_linked(self.room.key, False)
         await super().async_will_remove_from_hass()
 

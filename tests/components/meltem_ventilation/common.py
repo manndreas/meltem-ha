@@ -409,6 +409,7 @@ def mock_coordinator(
     coordinator = create_autospec(MeltemDataUpdateCoordinator, instance=True)
     coordinator.entry_id = TEST_ENTRY_ID
     coordinator.hass = None
+    coordinator.config_entry = None
     coordinator.data = {} if data is None else dict(data)
     type(coordinator).safe_data = property(
         lambda self: self.data if isinstance(self.data, dict) else {},
