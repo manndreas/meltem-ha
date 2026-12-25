@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import pickle
 import subprocess
 import sys
 from argparse import ArgumentTypeError, Namespace
@@ -66,6 +68,7 @@ from tools import (
     generate_ws_types,
     raw_requests,
     scan_register_windows,
+    ship_pr,
     sync_translations,
     watch_register_changes,
     write_registers,
@@ -278,6 +281,14 @@ class TestCheckChangedAndHygiene:
         ]
         assert check_changed.select_targets([], include_browser=True, quiet=True) == []
 
+        helper_scope = check_changed.classify_changes(["frontend/tests/helpers/hass.ts"])
+        assert helper_scope["frontend"] is True
+        assert helper_scope["frontend_browser"] is True
+
+        browser_cfg_scope = check_changed.classify_changes(["vitest.browser.config.ts"])
+        assert browser_cfg_scope["frontend"] is True
+        assert browser_cfg_scope["frontend_browser"] is True
+
     def test_stale_screenshot_files_respects_screenshot_updates(self) -> None:
         ui_file = "frontend/src/cards/room/room-card.ts"
         widget_file = "custom_components/meltem_ventilation/frontend/widgets_overview.py"
@@ -347,11 +358,66 @@ class TestCheckChangedAndHygiene:
     ) -> None:
         bad_file = tmp_path / "notes.txt"
         bad_file.write_text("plain text\n", encoding="utf-8")
-        ls_output = "100755 deadbeef 0\tnotes.txt\n"
-        with patch.object(subprocess, "check_output", return_value=ls_output):
+        ls_proc = subprocess.CompletedProcess(
+            ["git", "ls-files", "-s"], 0, stdout="100755 deadbeef 0\tnotes.txt\n", stderr=""
+        )
+        with patch.object(subprocess, "run", return_value=ls_proc):
             errors = check_changed.check_hygiene(tmp_path)
         assert any("CodeQL" in err for err in errors)
         assert any("notes.txt" in err for err in errors)
+
+    def test_check_hygiene_ignores_unstaged_deleted_executable_and_handles_git_error(
+        self, tmp_path: Path
+    ) -> None:
+        wf_dir = tmp_path / ".github" / "workflows"
+        wf_dir.mkdir(parents=True)
+        (wf_dir / "codeql.yml").write_text(
+            "steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n",
+            encoding="utf-8",
+        )
+        valid_script = tmp_path / "run.sh"
+        valid_script.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+
+        # Tracked 100755 path deleted in the working tree (unstaged) must not crash with FileNotFoundError.
+        ls_deleted = subprocess.CompletedProcess(
+            ["git", "ls-files", "-s"],
+            0,
+            stdout="100755 deadbeef 0\tdeleted_script.sh\n100755 cafebabe 0\trun.sh\n",
+            stderr="",
+        )
+        with patch.object(subprocess, "run", return_value=ls_deleted):
+            assert check_changed.check_hygiene(tmp_path) == []
+
+        # Non-zero git ls-files exit code returns a clean hygiene error.
+        ls_failed = subprocess.CompletedProcess(
+            ["git", "ls-files", "-s"], 128, stdout="", stderr="fatal: not a git repository\n"
+        )
+        with patch.object(subprocess, "run", return_value=ls_failed):
+            errors = check_changed.check_hygiene(tmp_path)
+        assert errors == ["git ls-files -s failed with exit code 128"]
+
+    def test_check_hygiene_flags_unpinned_workflow_actions_and_accepts_sha_pins(
+        self, tmp_path: Path
+    ) -> None:
+        wf_dir = tmp_path / ".github" / "workflows"
+        wf_dir.mkdir(parents=True)
+        (wf_dir / "codeql.yml").write_text(
+            "steps:\n"
+            "  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n"
+            "  - uses: ./.github/actions/local\n",
+            encoding="utf-8",
+        )
+        empty_ls = subprocess.CompletedProcess(["git", "ls-files", "-s"], 0, stdout="", stderr="")
+        with patch.object(subprocess, "run", return_value=empty_ls):
+            assert check_changed.check_hygiene(tmp_path) == []
+
+        (wf_dir / "ci.yml").write_text(
+            "steps:\n  - uses: actions/checkout@v4\n",
+            encoding="utf-8",
+        )
+        with patch.object(subprocess, "run", return_value=empty_ls):
+            errors = check_changed.check_hygiene(tmp_path)
+        assert any("actions/checkout@v4" in err for err in errors)
 
 
 def test_capture_screenshots_demo_curves_hit_expected_endpoints() -> None:
@@ -395,6 +461,67 @@ def test_capture_screenshots_demo_curves_hit_expected_endpoints() -> None:
     assert curves["sensor.gw_supply"](48) == 95
     assert curves["sensor.gw_extract"](48) == 100
     assert curves["sensor.gw_delta"](48) == -5
+
+
+def test_capture_screenshots_dark_audit_pickling_and_crash_log_tail(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify dark-mode bottom-margin audit, picklable WebP workers, and crash log tail."""
+
+    class _FakeRgb:
+        def __init__(self, width: int, height: int, empty_rows: int) -> None:
+            self.size = (width, height)
+            fg_row = b"\xff\xff\xff" * width
+            bg_row = b"\x11\x11\x11" * width
+            self._raw = fg_row * (height - empty_rows) + bg_row * empty_rows
+
+        def tobytes(self) -> bytes:
+            return self._raw
+
+    assert (
+        capture_screenshots._audit_dark_rgb("overview-light.webp", _FakeRgb(40, 200, 100)) is None
+    )
+    assert capture_screenshots._audit_dark_rgb("overview-dark.webp", _FakeRgb(40, 200, 95)) == (
+        "overview-dark.webp",
+        40,
+        200,
+        95,
+    )
+    assert capture_screenshots._audit_dark_rgb("room-dark.webp", _FakeRgb(40, 200, 12)) == (
+        "room-dark.webp",
+        40,
+        200,
+        12,
+    )
+
+    capture_screenshots._report_optimization_and_audit(
+        [
+            (10_000, 4_000, ("overview-dark.webp", 1200, 900, 95)),
+            (8_000, 3_000, ("room-dark.webp", 1200, 700, 18)),
+        ],
+        lossless=True,
+    )
+    out = capsys.readouterr().out
+    assert "Screenshot framing audit (dark mode):" in out
+    assert "overview-dark.webp" in out and "[WARN: >80px blank bottom]" in out
+    assert "room-dark.webp" in out
+
+    # Top-level ProcessPoolExecutor workers must remain picklable.
+    assert pickle.loads(pickle.dumps(capture_screenshots._encode_webp_and_audit_worker)) is (
+        capture_screenshots._encode_webp_and_audit_worker
+    )
+    assert pickle.loads(pickle.dumps(capture_screenshots._reoptimize_webp_and_audit_worker)) is (
+        capture_screenshots._reoptimize_webp_and_audit_worker
+    )
+
+    log_path = tmp_path / "capture-hass.log"
+    log_path.write_text("\n".join(f"line-{idx}" for idx in range(1, 71)) + "\n", encoding="utf-8")
+    capture_screenshots._print_hass_log_tail(log_path, lines=50)
+    err = capsys.readouterr().err
+    assert "--- Last 50 lines of capture-hass.log ---" in err
+    assert "line-20\n" not in err
+    assert "line-21" in err
+    assert "line-70" in err
 
 
 class TestIntegrationLikeBenchmark:
@@ -1123,3 +1250,210 @@ class TestFrontendCodegenTools:
     def test_ws_types_and_translations_scripts_are_in_sync(self) -> None:
         assert generate_ws_types.main(["--check"]) == 0
         assert sync_translations.main(["--check"]) == 0
+
+    def test_generate_ws_types_rejects_unsupported_ast_and_detects_drift(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        bad_schema = tmp_path / "schemas.py"
+        bad_schema.write_text(
+            "from typing import TypedDict\n\nclass Bad(TypedDict):\n    x: set[str]\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="Unsupported schema annotation AST"):
+            generate_ws_types.generate_ts_source(bad_schema)
+
+        out_file = tmp_path / "ws_types.ts"
+        out_file.write_text("// stale\n", encoding="utf-8")
+        monkeypatch.setattr(generate_ws_types, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(generate_ws_types, "OUTPUT_PATH", out_file)
+
+        assert generate_ws_types.main(["--check"]) == 1
+        assert "out of sync" in capsys.readouterr().out
+
+        assert generate_ws_types.main([]) == 0
+        assert out_file.read_text(encoding="utf-8") == generate_ws_types.generate_ts_source()
+
+    def test_sync_translations_reports_parity_hassfest_and_out_of_sync_errors(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        base = tmp_path / "en.json"
+        bad_root = tmp_path / "bad_root.json"
+        bad_tree = tmp_path / "de.json"
+        base.write_text(
+            json.dumps(
+                {
+                    "title": "Hello {name}",
+                    "items": ["{count} rooms", {"nested": "{x}"}],
+                    "flag": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        bad_root.write_text(json.dumps(["not", "an", "object"]), encoding="utf-8")
+        bad_tree.write_text(
+            json.dumps(
+                {
+                    "title": "Hallo '{wrong}'",
+                    "items": ["only-one"],
+                    "flag": "wrong-type",
+                    "extra": "x",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        root_errors = sync_translations.validate_json_tree_parity(bad_root, [base])
+        assert any("root must be a JSON object" in err for err in root_errors)
+
+        parity_errors = sync_translations.validate_json_tree_parity(base, [bad_root, bad_tree])
+        assert any("root must be a JSON object" in err for err in parity_errors)
+        assert any("extra 1 keys" in err for err in parity_errors)
+        assert any("placeholder mismatch" in err for err in parity_errors)
+        assert any("list length mismatch" in err for err in parity_errors)
+        assert any("type mismatch" in err for err in parity_errors)
+
+        hassfest_errors = sync_translations.validate_hassfest_strings([bad_tree])
+        assert any("quoted placeholder forbidden by Hassfest" in err for err in hassfest_errors)
+
+        # Non-flat card i18n section raises ValueError during generation.
+        locale_dir = tmp_path / "locale"
+        locale_dir.mkdir()
+        (locale_dir / "en.json").write_text(
+            json.dumps({"common_ui": {"nested": {"bad": "value"}}}), encoding="utf-8"
+        )
+        monkeypatch.setattr(sync_translations, "LOCALE_DIR", locale_dir)
+        with pytest.raises(ValueError, match="must be a flat string map"):
+            sync_translations.generate_card_i18n_sources()
+
+        # --check fails when EN translation, card i18n, or locale codes drift.
+        translations_dir = tmp_path / "translations"
+        translations_dir.mkdir()
+        strings_path = tmp_path / "strings.json"
+        strings_path.write_text(json.dumps({"a": "ok"}), encoding="utf-8")
+        en_trans = translations_dir / "en.json"
+        en_trans.write_text(json.dumps({"a": "stale"}), encoding="utf-8")
+        (translations_dir / "de.json").write_text(json.dumps({"a": "ok"}), encoding="utf-8")
+        monkeypatch.setattr(sync_translations, "STRINGS_PATH", strings_path)
+        monkeypatch.setattr(sync_translations, "EN_TRANSLATION_PATH", en_trans)
+        monkeypatch.setattr(sync_translations, "TRANSLATIONS_DIR", translations_dir)
+        monkeypatch.setattr(sync_translations, "sync_card_i18n", lambda *, check_only=False: False)
+        assert sync_translations.main(["--check"]) == 1
+        err_out = capsys.readouterr().err
+        assert "translations/en.json is out of sync" in err_out
+        assert "frontend/src/generated/i18n/*.ts is out of sync" in err_out
+        assert "Locale code mismatch" in err_out
+
+    def test_sync_translations_validates_hassfest_keys(self, tmp_path: Path) -> None:
+        valid_path = tmp_path / "valid.json"
+        valid_path.write_text(
+            json.dumps(
+                {
+                    "a": "ok",
+                    "entity_name": {"foo-bar_2": "value"},
+                    "items": [{"nested_key": "ok"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert sync_translations.validate_hassfest_strings([valid_path]) == []
+
+        invalid_path = tmp_path / "invalid.json"
+        invalid_path.write_text(
+            json.dumps(
+                {
+                    "BadUpper": "x",
+                    "_leading": "y",
+                    "nested": {"bad space": "z"},
+                    "items": [{"trailing_": "w"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        errors = sync_translations.validate_hassfest_strings([invalid_path])
+        assert len(errors) == 4
+        assert any("BadUpper" in err for err in errors)
+        assert any("_leading" in err for err in errors)
+        assert any("bad space" in err for err in errors)
+        assert any("trailing_" in err for err in errors)
+
+
+class TestShipPrTool:
+    @pytest.mark.parametrize("branch", ["main", "master", "HEAD"])
+    def test_refuses_default_or_detached_branch(
+        self, branch: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with patch.object(ship_pr, "_current_branch", return_value=branch):
+            assert ship_pr.main([]) == 2
+        assert f"Refusing to ship from '{branch}'" in capsys.readouterr().err
+
+    def test_refuses_dirty_tree_without_commit_flag(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with (
+            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
+            patch.object(ship_pr, "_working_tree_dirty", return_value=True),
+        ):
+            assert ship_pr.main(["--skip-check"]) == 2
+        assert "uncommitted changes" in capsys.readouterr().err
+
+    def test_dry_run_sync_full_commit_and_custom_pr_flags(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with (
+            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
+            patch.object(ship_pr, "_working_tree_dirty", return_value=True),
+        ):
+            rc = ship_pr.main(
+                [
+                    "--sync",
+                    "--full",
+                    "--commit",
+                    "feat: demo",
+                    "--title",
+                    "Demo PR",
+                    "--body",
+                    "Body text",
+                    "--no-auto-merge",
+                    "--dry-run",
+                ]
+            )
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "[dry-run] make sync" in out
+        assert "[dry-run] make check-full" in out
+        assert "[dry-run] git add -A" in out
+        assert "[dry-run] git commit -m feat: demo" in out
+        assert "[dry-run] git push -u origin feat/demo" in out
+        assert "[dry-run] gh pr create --title Demo PR --body Body text" in out
+        assert "gh pr merge" not in out
+
+    def test_reuses_existing_open_pr_and_propagates_step_failures(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        cmds: list[list[str]] = []
+
+        def fake_run(
+            cmd: list[str], *, env: dict[str, str] | None = None, dry_run: bool = False
+        ) -> int:
+            cmds.append(cmd)
+            return 0
+
+        with (
+            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
+            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
+            patch.object(ship_pr, "_existing_pr_url", return_value="https://example.invalid/pr/1"),
+            patch.object(ship_pr, "_run", side_effect=fake_run),
+        ):
+            assert ship_pr.main([]) == 0
+        assert ["make", "check-ai"] in cmds
+        assert ["git", "push", "-u", "origin", "feat/demo"] in cmds
+        assert ["gh", "pr", "merge", "--auto", "--squash"] in cmds
+        assert not any(cmd[:3] == ["gh", "pr", "create"] for cmd in cmds)
+        assert "Using existing open PR: https://example.invalid/pr/1" in capsys.readouterr().out
+
+        with (
+            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
+            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
+            patch.object(ship_pr, "_run", return_value=1),
+        ):
+            assert ship_pr.main(["--skip-check"]) == 1

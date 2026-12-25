@@ -8,7 +8,7 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 import { type ChartPoint, findNearestPointIndex } from "./climate-chart-logic.ts";
 
-export type ChartScrubHost = ReactiveControllerHost &
+type ChartScrubHost = ReactiveControllerHost &
   HTMLElement & {
     readonly shadowRoot: ShadowRoot | null;
   };

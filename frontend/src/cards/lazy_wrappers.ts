@@ -10,16 +10,22 @@
 import { defineElementOnce, registerCustomCard } from "../registry.ts";
 import { detectLang, isGermanLang } from "../shared/format.ts";
 import type { HomeAssistant } from "../types.ts";
-import { CARD_METAS, type CardMeta, resolveCardSize, resolveGridOptions } from "./meta.ts";
+import {
+  CARD_METAS,
+  type CardMeta,
+  type CardTagName,
+  resolveCardSize,
+  resolveGridOptions,
+} from "./meta.ts";
 
-export interface LovelaceCardElement extends HTMLElement {
+interface LovelaceCardElement extends HTMLElement {
   hass?: HomeAssistant;
   setConfig(config: Record<string, unknown>): void;
   getCardSize?(): number;
   getGridOptions?(): Record<string, unknown>;
 }
 
-export interface LazyCardSpec extends CardMeta {
+interface LazyCardSpec extends CardMeta {
   load: () => Promise<CustomElementConstructor>;
 }
 
@@ -193,7 +199,7 @@ export function registerLazyCard(spec: LazyCardSpec): void {
   registerCustomCard(spec.card);
 }
 
-const _LOADERS: Readonly<Record<string, () => Promise<CustomElementConstructor>>> = {
+const _LOADERS: Readonly<Record<CardTagName, () => Promise<CustomElementConstructor>>> = {
   "meltem-room-card": async () => (await import("./room/room-card.ts")).MeltemRoomCard,
   "meltem-house-control-card": async () =>
     (await import("./house/house-card.ts")).MeltemHouseControlCard,
@@ -215,9 +221,6 @@ const _LOADERS: Readonly<Record<string, () => Promise<CustomElementConstructor>>
 
 export function registerAllLazyCards(): void {
   for (const meta of CARD_METAS) {
-    const loader = _LOADERS[meta.tagName];
-    if (loader) {
-      registerLazyCard({ ...meta, load: loader });
-    }
+    registerLazyCard({ ...meta, load: _LOADERS[meta.tagName] });
   }
 }

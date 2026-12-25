@@ -1,8 +1,5 @@
 """Switch entities for Meltem units."""
 
-# Home Assistant types entity state as cached_property; like Home Assistant Core,
-# these entities override it with plain properties computed from coordinator data.
-# pyright: reportIncompatibleVariableOverride=false
 from __future__ import annotations
 
 from typing import Any

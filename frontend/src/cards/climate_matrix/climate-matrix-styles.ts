@@ -53,10 +53,6 @@ function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
 }
 
 export const CLIMATE_MATRIX_CARD_STYLES = css`
-  .cm-title {
-    margin: 0;
-  }
-
   .cm-header-meta {
     display: inline-flex;
     align-items: center;

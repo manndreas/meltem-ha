@@ -5,11 +5,9 @@
  */
 
 import { html, nothing, svg, type TemplateResult } from "lit";
-
-import { formatDecimal } from "../../shared/format.ts";
+import { formatDecimal, isGermanLang } from "../../shared/format.ts";
 import type { ClimateHistoryMetaPayload, HassEntityState } from "../../types.ts";
 import { renderErrorBox } from "../chrome.ts";
-import { isGermanLang } from "../shared.ts";
 import type { ChartTextHelper } from "./climate-chart-chrome.ts";
 import {
   buildAreaPath,
@@ -53,7 +51,7 @@ import {
 } from "./climate-chart-logic.ts";
 import type { ChartScrubController } from "./climate-chart-scrub.ts";
 
-export interface SeriesRenderItem {
+interface SeriesRenderItem {
   descriptor: ChartSeriesDescriptor;
   linePath: string;
   areaPath: string;
@@ -86,7 +84,7 @@ export interface PlotGeometry {
   bounds: SeriesBounds | null;
 }
 
-export interface PlotGeometryInput {
+interface PlotGeometryInput {
   prevCache: PlotGeometry | null;
   meta: ClimateHistoryMetaPayload;
   states: Record<string, HassEntityState | undefined> | undefined;
@@ -730,7 +728,7 @@ function renderLegend(opts: {
   `;
 }
 
-export interface RenderChartPlotOptions {
+interface RenderChartPlotOptions {
   svgUid: number;
   meta: ClimateHistoryMetaPayload;
   states: Record<string, HassEntityState | undefined> | undefined;
@@ -801,7 +799,7 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
 
   if ((isLoading || isSwitching) && !geom.hasPoints) {
     return html`
-      <div class="mc-skel-stage" aria-busy="true">
+      <div class="mc-skel-stage" aria-busy="true" aria-label=${text.common("loading")}>
         <div class="mv-skel-box mc-skel-plot"></div>
         <div class="mv-skel-box mc-skel-legend"></div>
       </div>

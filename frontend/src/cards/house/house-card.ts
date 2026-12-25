@@ -13,6 +13,7 @@ import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
+import { EscapeController } from "../../controllers/escape.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
@@ -30,6 +31,7 @@ import {
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
+  MV_CROSS_BANNER_STYLES,
   MV_SEGMENTED_STYLES,
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
@@ -47,11 +49,14 @@ import {
 import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   buildEntityWatchKey,
+  buildSensorReturnTargets,
   callHaService,
   canNavigateRoom,
+  DEFAULT_BALANCED_RETURN_AIRFLOW,
   dispatchMoreInfo,
   focusShadowElement,
   navigateToLovelacePath,
+  planSensorReturn,
   resolveCardLabels,
   resolveCardLang,
   runSequentialUnitWrites,
@@ -71,7 +76,6 @@ import {
   computeHouseSensorState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
-  DEFAULT_BALANCED_RETURN_AIRFLOW,
   defaultHouseCustomAirflow,
   HOUSE_QUICK_PRESETS,
   type HouseCardConfig,
@@ -80,7 +84,6 @@ import {
   hasIntensiveCapableUnits,
   hasSensorCapableUnits,
   housePresetLabel,
-  planSensorReturn,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   sortHouseAlerts,
@@ -118,6 +121,7 @@ export class MeltemHouseControlCard extends LitElement {
     MV_CONFIRM_BAR_STYLES,
     MV_CHIP_STYLES,
     MV_STATUS_TONE_STYLES,
+    MV_CROSS_BANNER_STYLES,
     HOUSE_CARD_STYLES,
   ];
 
@@ -143,6 +147,7 @@ export class MeltemHouseControlCard extends LitElement {
 
   private _actionGen = 0;
   private readonly _widget: WidgetDataController<HouseOverviewPayload>;
+  private readonly _escape: EscapeController;
 
   constructor() {
     super();
@@ -162,6 +167,7 @@ export class MeltemHouseControlCard extends LitElement {
       }),
       getWatchKey: () => this._watchKey(),
     });
+    this._escape = new EscapeController(this);
   }
 
   static getStubConfig(): Record<string, unknown> {
@@ -213,6 +219,13 @@ export class MeltemHouseControlCard extends LitElement {
     this._customOpen = false;
   }
 
+  protected override updated(): void {
+    this._escape.sync(
+      this.isConnected && (this._confirmAllOff || this._customOpen),
+      this._onActionsKeyDown,
+    );
+  }
+
   private _watchKey(): string {
     const data = this._widget.data;
     if (!data?.found) return "";
@@ -244,7 +257,7 @@ export class MeltemHouseControlCard extends LitElement {
   }
 
   private _onActionsKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.key !== "Escape") return;
+    if (ev.key !== "Escape" || this._busy) return;
     if (this._confirmAllOff) {
       ev.preventDefault();
       this._confirmAllOff = false;
@@ -424,7 +437,8 @@ export class MeltemHouseControlCard extends LitElement {
   ): Promise<void> {
     const hass = this._widget.hass;
     if (!hass || this._busy || data.gateway_connected === false) return;
-    const { sensorTargets, plainBalancedTargets } = planSensorReturn(data.units, returnFlow);
+    const plan = planSensorReturn(data.units, returnFlow);
+    const { sensorTargets, plainBalancedTargets } = plan;
     if (sensorTargets.length + plainBalancedTargets.length === 0) {
       this._actionError = null;
       this._confirmAllOff = false;
@@ -432,27 +446,7 @@ export class MeltemHouseControlCard extends LitElement {
       showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
       return;
     }
-    const batchTargets: SequentialUnitWriteTarget[] = [
-      ...sensorTargets.map((target) => ({
-        unitName: target.unitName,
-        run: () =>
-          callHaService(hass, "select", "select_option", {
-            entity_id: target.entityId,
-            option: target.option,
-          }),
-      })),
-      ...plainBalancedTargets.map((target) => ({
-        unitName: target.unitName,
-        run: () =>
-          callHaService(
-            hass,
-            "meltem_ventilation",
-            "set_airflow",
-            { supply_airflow: target.airflow, extract_airflow: target.airflow },
-            { device_id: target.deviceId },
-          ),
-      })),
-    ];
+    const batchTargets = buildSensorReturnTargets(hass, plan);
     await this._runUnitWriteBatch(batchTargets, () => {
       if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
         return common.toast_sensor_mixed

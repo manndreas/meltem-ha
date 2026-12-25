@@ -18,6 +18,7 @@ import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
 import type { AlertItemPayload, RoomOverviewPayload } from "../../generated/ws_types.ts";
 import { formatPercent, formatTemperature, resolveTemperatureUnit } from "../../shared/format.ts";
+import { unrefTimer } from "../../shared/timer.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -39,24 +40,24 @@ import {
 import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   buildEntityWatchKey,
+  type CardTone,
+  type ChipTone,
   callHaService,
+  co2ChipTone,
   dispatchMoreInfo,
+  isSensorControlledOperationMode as isSensorControlledMode,
   isTerminalWriteIssue,
   navigateToLovelacePath,
   normalizeTargetRef,
   resolveCardLabels,
   resolveCardLang,
-  unrefTimer,
 } from "../shared.ts";
 import {
   airflowToFanPercentage,
   averageMeasuredAirflow,
   buildTileKpis,
-  type CardTone,
-  type ChipTone,
   type CommonLabels,
   clampAirflow,
-  co2ChipTone,
   computeActualMismatchText,
   computeAirflowHeadline,
   computeModeBadge,
@@ -72,7 +73,6 @@ import {
   formatDehumidifyTooltip,
   hrvStatusTooltip,
   isRoomStopped,
-  isSensorControlledMode,
   isTransientWriteStatus,
   loadRememberedAirflow,
   type ModeBadgeInfo,

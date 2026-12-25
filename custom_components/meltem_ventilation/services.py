@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -25,6 +24,7 @@ from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import slugify
 from homeassistant.util.yaml import dump as dump_yaml
 
+from .coercion import is_finite_number, is_strict_int, opt_str
 from .const import DOMAIN, profile_max_airflow
 from .coordinator import MeltemDataUpdateCoordinator
 from .frontend.const import (
@@ -37,7 +37,7 @@ from .frontend.dashboard import build_dashboard_config, build_view_config
 from .frontend.widgets import resolve_loaded_coordinator, resolve_room
 from .i18n import available_locales, normalize_language
 from .models import EMPTY_ROOM_STATE, RoomConfig
-from .units import loaded_coordinator
+from .units import device_display_name, loaded_coordinator
 
 SERVICE_SET_AIRFLOW: Final = "set_airflow"
 SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
@@ -66,16 +66,14 @@ _EXPORT_VIEWS: Final = (
 
 
 def _coerce_int(value: Any) -> int:
-    if isinstance(value, bool):
-        raise vol.Invalid("Expected an integer airflow value")
-    if isinstance(value, int):
+    if is_strict_int(value):
         return value
-    if isinstance(value, (float, str)):
+    if isinstance(value, (float, str)) and not isinstance(value, bool):
         try:
             numeric = float(value)
         except (ValueError, OverflowError) as err:
             raise vol.Invalid("Expected an integer airflow value") from err
-        if math.isfinite(numeric) and numeric.is_integer():
+        if is_finite_number(numeric) and numeric.is_integer():
             return int(numeric)
     raise vol.Invalid("Expected an integer airflow value")
 
@@ -85,7 +83,7 @@ _SET_AIRFLOW_FIELDS: VolDictType = {
     vol.Required(ATTR_SUPPLY_AIRFLOW): _coerce_int,
     vol.Required(ATTR_EXTRACT_AIRFLOW): _coerce_int,
 }
-SET_AIRFLOW_SCHEMA: Final = vol.Schema(_SET_AIRFLOW_FIELDS)
+_SET_AIRFLOW_SCHEMA: Final = vol.Schema(_SET_AIRFLOW_FIELDS)
 
 _SET_CROSS_VENTILATION_FIELDS: VolDictType = {
     vol.Required(ATTR_SUPPLY_DEVICES): vol.All(cv.ensure_list, [cv.string]),
@@ -93,7 +91,7 @@ _SET_CROSS_VENTILATION_FIELDS: VolDictType = {
     vol.Required(ATTR_AIRFLOW): _coerce_int,
     vol.Optional(ATTR_BALANCE_AIRFLOW, default=True): cv.boolean,
 }
-SET_CROSS_VENTILATION_SCHEMA: Final = vol.Schema(_SET_CROSS_VENTILATION_FIELDS)
+_SET_CROSS_VENTILATION_SCHEMA: Final = vol.Schema(_SET_CROSS_VENTILATION_FIELDS)
 
 _EXPORT_DASHBOARD_CONFIG_FIELDS: VolDictType = {
     vol.Optional(ATTR_FORMAT, default="yaml"): vol.In(_EXPORT_FORMATS),
@@ -101,7 +99,7 @@ _EXPORT_DASHBOARD_CONFIG_FIELDS: VolDictType = {
     vol.Optional(ATTR_VIEW): vol.In(_EXPORT_VIEWS),
     vol.Optional(ATTR_UNIT): cv.string,
 }
-EXPORT_DASHBOARD_CONFIG_SCHEMA: Final = vol.Schema(_EXPORT_DASHBOARD_CONFIG_FIELDS)
+_EXPORT_DASHBOARD_CONFIG_SCHEMA: Final = vol.Schema(_EXPORT_DASHBOARD_CONFIG_FIELDS)
 
 
 @dataclass(slots=True, frozen=True)
@@ -137,8 +135,11 @@ def _unit_for_coordinator_device(
             continue
         room = coordinator.room_config(key)
         if room is not None:
-            display_name = device.name_by_user or device.name or room.name
-            return _ResolvedUnit(coordinator=coordinator, room=room, display_name=display_name)
+            return _ResolvedUnit(
+                coordinator=coordinator,
+                room=room,
+                display_name=device_display_name(device, room.name),
+            )
     return None
 
 
@@ -183,13 +184,10 @@ def _add_gateway_rooms(
         unit_dev = dev_reg.async_get_device_by_identifier((DOMAIN, room.key), coordinator.entry_id)
         if unit_dev is not None and unit_dev.id in excluded_devices:
             continue
-        display_name = (
-            (unit_dev.name_by_user or unit_dev.name or room.name)
-            if unit_dev is not None
-            else room.name
-        )
         resolved[(coordinator.entry_id, room.key)] = _ResolvedUnit(
-            coordinator=coordinator, room=room, display_name=display_name
+            coordinator=coordinator,
+            room=room,
+            display_name=device_display_name(unit_dev, room.name),
         )
 
 
@@ -250,9 +248,7 @@ def _resolve_device_list(
         device = dev_reg.async_get(device_id)
         unit = _unit_for_device(device, coordinators)
         if unit is None:
-            label = (
-                device_id if device is None else (device.name_by_user or device.name or device_id)
-            )
+            label = device_display_name(device, device_id)
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_unit_device",
@@ -399,13 +395,13 @@ def _handle_export_dashboard_config(hass: HomeAssistant, call: ServiceCall) -> S
         language_arg if isinstance(language_arg, str) else hass.config.language
     )
     view_arg = call.data.get(ATTR_VIEW)
-    unit_raw = call.data.get(ATTR_UNIT)
-    unit = unit_raw.strip() if isinstance(unit_raw, str) and unit_raw.strip() else None
+    unit = opt_str(call.data.get(ATTR_UNIT))
 
     if isinstance(view_arg, str):
         resolved_room_key: str | None = None
+        resolved_entry_id: str | None = None
         if view_arg == "room":
-            coordinator = resolve_loaded_coordinator(hass)
+            coordinator = resolve_loaded_coordinator(hass, unit=unit)
             if coordinator is None:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -418,8 +414,13 @@ def _handle_export_dashboard_config(hass: HomeAssistant, call: ServiceCall) -> S
                     translation_key="no_valid_units",
                 )
             resolved_room_key = room.key
+            resolved_entry_id = coordinator.entry_id
         config = build_view_config(
-            hass, view=view_arg, unit=resolved_room_key or unit, language=resolved_lang
+            hass,
+            view=view_arg,
+            unit=resolved_room_key or unit,
+            entry_id=resolved_entry_id,
+            language=resolved_lang,
         )
         slug_raw = (
             f"room-{resolved_room_key}" if view_arg == "room" and resolved_room_key else view_arg
@@ -464,20 +465,20 @@ def async_register_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SERVICE_SET_AIRFLOW,
             handle_set_airflow,
-            schema=SET_AIRFLOW_SCHEMA,
+            schema=_SET_AIRFLOW_SCHEMA,
         )
     if not hass.services.has_service(DOMAIN, SERVICE_SET_CROSS_VENTILATION):
         hass.services.async_register(
             DOMAIN,
             SERVICE_SET_CROSS_VENTILATION,
             handle_set_cross_ventilation,
-            schema=SET_CROSS_VENTILATION_SCHEMA,
+            schema=_SET_CROSS_VENTILATION_SCHEMA,
         )
     if not hass.services.has_service(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG):
         hass.services.async_register(
             DOMAIN,
             SERVICE_EXPORT_DASHBOARD_CONFIG,
             handle_export_dashboard_config,
-            schema=EXPORT_DASHBOARD_CONFIG_SCHEMA,
+            schema=_EXPORT_DASHBOARD_CONFIG_SCHEMA,
             supports_response=SupportsResponse.ONLY,
         )

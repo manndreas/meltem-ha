@@ -24,16 +24,20 @@ from custom_components.meltem_ventilation.const import (
     DOMAIN,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
 )
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.frontend import (
     build_climate_history_meta_response,
     build_climate_matrix_response,
     build_cross_ventilation_response,
+    build_dashboard_config,
     build_filter_maintenance_response,
     build_house_overview_response,
     build_room_overview_response,
+    build_section_config,
     build_system_health_response,
     build_unit_settings_response,
+    build_view_config,
 )
 from custom_components.meltem_ventilation.frontend.const import SIGNAL_FRONTEND_UPDATE
 from custom_components.meltem_ventilation.frontend.widgets import (
@@ -176,6 +180,214 @@ class TestWidgetPrimitivesAndRoomResolution:
         assert build_climate_matrix_response(hass)["units"] == []
         assert build_filter_maintenance_response(hass)["filters"] == []
         assert build_system_health_response(hass)["units"] == []
+
+    async def test_multi_gateway_resolution_targets_second_entry_by_entity_unit_and_entry_id(
+        self, hass: HomeAssistant
+    ) -> None:
+        gw1_room = RoomConfig(key="slave_2", name="Living Room", profile="ii_fc", slave=2)
+        gw2_studio = RoomConfig(key="gw2_studio", name="Studio", profile="ii_fc", slave=2)
+        gw2_shared = RoomConfig(key="slave_2", name="Upstairs Bath", profile="ii_f", slave=3)
+
+        gw1_state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=35,
+                extract_air_flow=35,
+                humidity_starting_point=50,
+                co2_starting_point=750,
+            ),
+            "flow",
+            "control_settings",
+        )
+        gw2_studio_state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=65,
+                extract_air_flow=65,
+                humidity_starting_point=62,
+                co2_starting_point=900,
+            ),
+            "flow",
+            "control_settings",
+        )
+        gw2_shared_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=45, extract_air_flow=45, humidity_starting_point=58),
+            "flow",
+            "control_settings",
+        )
+
+        entry1, _coord1 = attach_loaded_entry(
+            hass,
+            rooms=[gw1_room],
+            states={"slave_2": gw1_state},
+            entry_id="gw-entry-1",
+            port="/dev/serial/by-id/usb-gw1",
+            title="Meltem GW 1",
+        )
+        entry2, _coord2 = attach_loaded_entry(
+            hass,
+            rooms=[gw2_studio, gw2_shared],
+            states={"gw2_studio": gw2_studio_state, "slave_2": gw2_shared_state},
+            entry_id="gw-entry-2",
+            port="/dev/serial/by-id/usb-gw2",
+            title="Meltem GW 2",
+        )
+
+        # Foreign entity in ER must not hijack Meltem coordinator resolution.
+        foreign_entry = MockConfigEntry(domain="other", entry_id="other-entry", data={})
+        foreign_entry.add_to_hass(hass)
+        foreign_ent = er.async_get(hass).async_get_or_create(
+            "sensor", "other", "other_uid", config_entry=foreign_entry
+        )
+
+        gw2_studio_ents = resolve_unit_entity_ids(hass, entry2.entry_id, "gw2_studio")
+        gw2_shared_ents = resolve_unit_entity_ids(hass, entry2.entry_id, "slave_2")
+        gw2_shared_dev = dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, "slave_2"), entry2.entry_id
+        )
+        assert gw2_shared_dev is not None
+
+        # Default (no target) preserves first loaded entry.
+        assert build_house_overview_response(hass)["entry_id"] == entry1.entry_id
+
+        # Explicit room key, entity_id, device_id, and name resolve gateway #2 across builders.
+        room_by_key = build_room_overview_response(hass, unit="gw2_studio")
+        assert room_by_key["found"] is True
+        assert room_by_key["entry_id"] == entry2.entry_id
+        assert room_by_key["supply_measured"] == 65
+
+        room_by_entity = build_room_overview_response(
+            hass, entity_id=gw2_shared_ents["supply_level"]
+        )
+        assert room_by_entity["found"] is True
+        assert room_by_entity["entry_id"] == entry2.entry_id
+        assert room_by_entity["unit_key"] == "slave_2"
+        assert room_by_entity["name"] == "Upstairs Bath"
+
+        room_by_device = build_room_overview_response(hass, unit=gw2_shared_dev.id)
+        assert room_by_device["entry_id"] == entry2.entry_id
+        assert room_by_device["name"] == "Upstairs Bath"
+
+        room_by_name = build_room_overview_response(hass, unit="upstairs bath")
+        assert room_by_name["entry_id"] == entry2.entry_id
+        assert room_by_name["unit_key"] == "slave_2"
+
+        settings_by_entity = build_unit_settings_response(
+            hass, entity_id=gw2_studio_ents["supply_level"]
+        )
+        assert settings_by_entity["found"] is True
+        assert settings_by_entity["entry_id"] == entry2.entry_id
+        assert settings_by_entity["humidity_settings"][0]["value"] == 62
+
+        climate_by_unit = build_climate_history_meta_response(hass, scope="room", unit="gw2_studio")
+        assert climate_by_unit["found"] is True
+        assert climate_by_unit["entry_id"] == entry2.entry_id
+        assert climate_by_unit["co2_starting_point"] == 900
+
+        climate_by_entity = build_climate_history_meta_response(
+            hass, scope="room", entity_id=gw2_shared_ents["supply_level"]
+        )
+        assert climate_by_entity["entry_id"] == entry2.entry_id
+        assert climate_by_entity["name"] == "Upstairs Bath"
+
+        # Explicit entry_id targets gateway #2 across house/matrix/filter/health/dashboard builders.
+        assert build_house_overview_response(hass, entry_id=entry2.entry_id)["entry_id"] == (
+            entry2.entry_id
+        )
+        assert build_cross_ventilation_response(hass, entry_id=entry2.entry_id)["entry_id"] == (
+            entry2.entry_id
+        )
+        assert build_climate_matrix_response(hass, entry_id=entry2.entry_id)["entry_id"] == (
+            entry2.entry_id
+        )
+        assert build_filter_maintenance_response(hass, entry_id=entry2.entry_id)["entry_id"] == (
+            entry2.entry_id
+        )
+        assert build_system_health_response(hass, entry_id=entry2.entry_id)["entry_id"] == (
+            entry2.entry_id
+        )
+        assert build_house_overview_response(hass, entry_id="missing-entry")["found"] is False
+
+        # Dashboard/view/section builders respect unit and entry_id for gateway #2.
+        gw2_dash = build_dashboard_config(hass, entry_id=entry2.entry_id)
+        assert "room-gw2-studio" in [v["path"] for v in gw2_dash["views"]]
+        gw2_room_view = build_view_config(hass, view="room", unit="gw2_studio")
+        assert gw2_room_view["title"] == "Studio"
+        gw2_room_section = build_section_config(hass, section="room", unit="gw2_studio")
+        assert gw2_room_section["cards"][0]["unit"] == "gw2_studio"
+
+        # Foreign entity_id does not resolve to a Meltem room.
+        assert build_room_overview_response(hass, entity_id=foreign_ent.entity_id)["found"] is False
+
+    async def test_widget_common_edge_cases_for_paths_states_and_overlays(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend._widget_common import (
+            _format_write_value,
+            optional_room_read_available,
+            room_view_path,
+            state_float,
+            unit_live_flows,
+        )
+
+        # Colliding room view path without explicit slave falls back to room lookup, then base.
+        colliding = (
+            RoomConfig(key="living_room", name="Living 1", profile="ii_plain", slave=2),
+            RoomConfig(key="living-room", name="Living 2", profile="ii_plain", slave=3),
+        )
+        assert room_view_path("living_room", rooms=colliding) == "room-living-room-2"
+        assert room_view_path("living room", rooms=colliding) == "room-living-room"
+
+        # Non-finite state string returns None; _format_write_value falls back to str() for unknown types.
+        hass.states.async_set("sensor.nan_power", "nan")
+        assert state_float(hass, "sensor.nan_power", power_unit=True) is None
+        assert _format_write_value(42, "en") == "42"
+        assert _format_write_value(3.5, "en") == "3.5"
+
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        state = with_fresh_read_groups(
+            RoomState(supply_air_flow=30, extract_air_flow=30, operation_mode="manual"),
+            "flow_control",
+            "hours",
+        )
+        entry, coord = attach_loaded_entry(hass, rooms=[room], states={"slave_2": state})
+
+        # Deviceless entity in ER still indexes cleanly; entity_id with fallback unit resolves room.
+        deviceless = er.async_get(hass).async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{DOMAIN}_{entry.entry_id}_slave_2_operating_hours",
+            config_entry=entry,
+            device_id=None,
+        )
+        assert resolve_unit_entity_ids(hass, entry.entry_id, "slave_2")["operating_hours"] == (
+            deviceless.entity_id
+        )
+        assert resolve_room(hass, coord, unit="slave_2", entity_id=deviceless.entity_id) == room
+
+        # Missing flow group yields (None, None); optimistic preset/intensive overlays surface live.
+        assert unit_live_flows(coord, "slave_2", available=True) == (None, None)
+        with (
+            patch.object(coord, "optimistic_preset_mode", return_value="high"),
+            patch.object(coord, "optimistic_intensive", return_value=True),
+        ):
+            live = build_room_overview_response(hass, unit="slave_2")
+        assert live["preset_mode"] == "high"
+        assert live["intensive_active"] is True
+
+        # optional_room_read_available handles unavailable room and failed coordinator updates.
+        coord.room_runtime("slave_2").read_failures = 3
+        assert (
+            optional_room_read_available(
+                coord, "slave_2", "operating_hours", requires_room_available=True
+            )
+            is False
+        )
+        coord.last_update_success = False
+        assert (
+            optional_room_read_available(
+                coord, "slave_2", "operating_hours", requires_room_available=False
+            )
+            is False
+        )
 
 
 class TestHouseAndCrossVentilationWidgets:
@@ -794,10 +1006,18 @@ class TestRoomOverviewWidget:
         assert "usb-secret-gw" not in failed["write_status_detail"]
         assert "R00A123" not in failed["write_status_detail"]
 
-        # Expired write failures (> retention) are pruned from active status.
+        # Wall-clock jumps alone do not expire a write while monotonic age is fresh,
+        # whereas monotonic expiry (> retention) prunes it from active status.
         old = coord.write_confirmations.by_room["slave_2"]["airflow_levels"]
         coord.write_confirmations.by_room["slave_2"]["airflow_levels"] = replace(
             old, started_at=ts - timedelta(seconds=900)
+        )
+        assert build_room_overview_response(hass, unit="slave_2")["write_status"] == "failed"
+
+        coord.write_confirmations.by_room["slave_2"]["airflow_levels"] = replace(
+            old,
+            started_at=ts - timedelta(seconds=900),
+            started_monotonic=(old.started_monotonic or 0.0) - 900.0,
         )
         assert build_room_overview_response(hass, unit="slave_2")["write_status"] is None
 
@@ -929,9 +1149,10 @@ class TestClimateChartAndMatrixWidgets:
         set_coordinator_rooms(coord, [bath], {"slave_3": bath_state})
         assert build_climate_history_meta_response(hass)["scope"] == "room"
 
-    async def test_multi_room_compare_units_thermal_opt_in_and_climate_matrix(
-        self, hass: HomeAssistant
-    ) -> None:
+    @staticmethod
+    def _setup_multi_room_climate_entry(
+        hass: HomeAssistant,
+    ) -> tuple[MockConfigEntry, MeltemDataUpdateCoordinator]:
         living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
         bedroom = RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3)
         office = RoomConfig(key="slave_4", name="Office", profile="ii_fc_voc", slave=4)
@@ -1057,6 +1278,12 @@ class TestClimateChartAndMatrixWidgets:
             ],
         )
         register_unit_entities(hass, entry, "slave_5", [("sensor", "humidity_extract_air")])
+        return entry, coord
+
+    async def test_house_compare_units_skips_plain_rooms_and_disabled_entities(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry, _ = self._setup_multi_room_climate_entry(hass)
 
         # House compare_units includes only climate rooms (skips s_plain) and hides opt-in thermal power.
         house_meta = build_climate_history_meta_response(hass, scope="house", language="en")
@@ -1092,6 +1319,11 @@ class TestClimateChartAndMatrixWidgets:
             for u in build_climate_history_meta_response(hass, scope="house")["compare_units"]
         ] == ["slave_2", "slave_3", "slave_4"]
 
+    async def test_room_and_house_history_meta_surface_opt_in_thermal_power(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry, _ = self._setup_multi_room_climate_entry(hass)
+
         # Room scope exposes enabled absolute_humidity_* and keeps thermal power opt-in.
         room_meta = build_climate_history_meta_response(hass, scope="room", unit="slave_2")
         assert room_meta["compare_units"] == []
@@ -1120,6 +1352,17 @@ class TestClimateChartAndMatrixWidgets:
         house_thermal = build_climate_history_meta_response(hass, scope="house")
         assert house_thermal["live"]["heat_recovery_power"] == 480.0
         assert house_thermal["live"]["heat_loss_power"] == 62.0
+
+    async def test_climate_matrix_live_metrics_pending_overlay_and_offline_isolation(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry, coord = self._setup_multi_room_climate_entry(hass)
+        register_unit_entities(
+            hass,
+            entry,
+            "slave_2",
+            [("sensor", "heat_recovery_power"), ("sensor", "heat_loss_power")],
+        )
 
         # Climate matrix surfaces averages, opt-in HRV power, VOC, watch keys, and handles offline/stale/pending.
         matrix = build_climate_matrix_response(hass, language="de")
@@ -1277,7 +1520,11 @@ class TestUnitSettingsWidget:
             "control_setting:humidity_starting_point"
         ]
         coord.write_confirmations.by_room["slave_2"]["control_setting:humidity_starting_point"] = (
-            replace(old_setting, started_at=ts - timedelta(seconds=900))
+            replace(
+                old_setting,
+                started_at=ts - timedelta(seconds=900),
+                started_monotonic=(old_setting.started_monotonic or 0.0) - 900.0,
+            )
         )
         coord.write_confirmations.record_pending(
             "slave_2", "control_setting:co2_starting_point", 800, baseline=fresh

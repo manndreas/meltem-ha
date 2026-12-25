@@ -1,8 +1,5 @@
 """Select entities for Meltem operating modes."""
 
-# Home Assistant types entity state as cached_property; like Home Assistant Core,
-# these entities override it with plain properties computed from coordinator data.
-# pyright: reportIncompatibleVariableOverride=false
 from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity

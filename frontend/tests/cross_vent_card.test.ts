@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MeltemCrossVentilationCard } from "../src/cards/cross_vent/cross-vent-card.ts";
 import {
@@ -41,7 +41,14 @@ import {
   makeCrossVentPayload as makePayload,
   makeCrossVentUnit as makeUnit,
 } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass, mockCallWS, settle } from "./helpers/hass.ts";
+import {
+  captureEvents,
+  makeMockHass,
+  makeSubHass,
+  mockCallWS,
+  mountCard,
+  settle,
+} from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-cross-vent-card", MeltemCrossVentilationCard);
 
@@ -143,9 +150,9 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     ).toEqual({ slave_2: "supply", slave_3: "neutral", slave_4: "extract" });
   });
 
-  it("handles live active draft derivation, single-side pre-validation, write badges, tones, and status pills", () => {
+  it("derives active drafts, plans balanced/unbalanced splits, and enforces pre-validation guards", () => {
     const payload = makePayload();
-    const [living, bedroom, bath] = payload.units;
+    const [living, bedroom] = payload.units;
 
     const activeUnits = [
       makeUnit({ key: "slave_2", name: "Living", supply_air_flow: 30, extract_air_flow: 0 }),
@@ -225,14 +232,6 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     expect(okPlan.totalSupply).toBe(60);
     expect(okPlan.totalExtract).toBe(60);
     expect(okPlan.extractAssignments[0]?.flow).toBe(60);
-    expect(computeCrossVentCardTone(payload, okPlan)).toBe("green");
-    const common = COMMON_UI_I18N.en;
-    expect(
-      computeCrossVentStatusPill(payload, okPlan, CROSS_VENT_CARD_I18N.en, common),
-    ).toMatchObject({
-      label: "Ready",
-      tone: "ok",
-    });
 
     // Unbalanced 2 supply vs 1 extract at 30 m³/h -> 60 vs 30
     const unbalPlan = computeCrossVentPlan(payload.units, presetRoles, 30, false);
@@ -245,10 +244,6 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     const capPlan = computeCrossVentPlan(payload.units, presetRoles, 55, true, "m³/h");
     expect(capPlan.canStart).toBe(false);
     expect(capPlan.issues.find((i) => i.kind === "capacity")?.suggestedMax).toBe(48);
-    expect(computeCrossVentCardTone(payload, capPlan)).toBe("amber");
-    expect(computeCrossVentStatusPill(payload, capPlan, CROSS_VENT_CARD_I18N.en, common).tone).toBe(
-      "warn",
-    );
 
     // Single-side pre-validation surfaces frost/device_missing/offline even before both sides are picked
     const singleSideGuarded = computeCrossVentPlan(
@@ -263,12 +258,8 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       "device_missing",
       "offline",
     ]);
-    expect(computeCrossVentCardTone(payload, singleSideGuarded)).toBe("red");
-    expect(
-      computeCrossVentStatusPill(payload, singleSideGuarded, CROSS_VENT_CARD_I18N.en, common).tone,
-    ).toBe("warn");
 
-    // Offline warning alone -> amber card tone (CV-7)
+    // Offline warning alone allows starting with amber card tone
     const offlineOnlyPlan = computeCrossVentPlan(
       [{ ...living, available: false }, bedroom],
       { slave_2: "supply", slave_3: "extract" },
@@ -277,6 +268,41 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     );
     expect(offlineOnlyPlan.canStart).toBe(true);
     expect(computeCrossVentCardTone(payload, offlineOnlyPlan)).toBe("amber");
+  });
+
+  it("computes card tones, status pills, per-unit write badges, and write-state summaries", () => {
+    const payload = makePayload();
+    const [living, bedroom, bath] = payload.units;
+    const common = COMMON_UI_I18N.en;
+    const presetRoles = rolesFromPreset(payload.units, {
+      name: "Night",
+      supply_units: ["Living Room", "slave_3"],
+      extract_units: ["dev_slave_4"],
+    });
+    const okPlan = computeCrossVentPlan(payload.units, presetRoles, 30, true);
+    const capPlan = computeCrossVentPlan(payload.units, presetRoles, 55, true, "m³/h");
+    const singleSideGuarded = computeCrossVentPlan(
+      [{ ...living, frost_protection_active: true, device_id: null, available: false }, bedroom],
+      { slave_2: "supply" },
+      30,
+      true,
+    );
+
+    expect(computeCrossVentCardTone(payload, okPlan)).toBe("green");
+    expect(
+      computeCrossVentStatusPill(payload, okPlan, CROSS_VENT_CARD_I18N.en, common),
+    ).toMatchObject({
+      label: "Ready",
+      tone: "ok",
+    });
+    expect(computeCrossVentCardTone(payload, capPlan)).toBe("amber");
+    expect(computeCrossVentStatusPill(payload, capPlan, CROSS_VENT_CARD_I18N.en, common).tone).toBe(
+      "warn",
+    );
+    expect(computeCrossVentCardTone(payload, singleSideGuarded)).toBe("red");
+    expect(
+      computeCrossVentStatusPill(payload, singleSideGuarded, CROSS_VENT_CARD_I18N.en, common).tone,
+    ).toBe("warn");
 
     // Idle empty plan -> green card tone (no resting grey stripe) & neutral "Select rooms" pill
     const emptyPlan = computeCrossVentPlan(
@@ -294,7 +320,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       tone: "neutral",
     });
 
-    // Gateway offline takes priority over Ready AND Active in both tone and status pill (CV-1)
+    // Gateway offline takes priority over Ready AND Active in both tone and status pill
     const offlineActivePayload = makePayload({
       gateway_connected: false,
       active_cross_ventilation: {
@@ -329,7 +355,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       computeCrossVentStatusPill(activePayload, emptyPlan, CROSS_VENT_CARD_I18N.en, common).tone,
     ).toBe("info");
 
-    // Per-unit write badges & summary (CV-2)
+    // Per-unit write badges & summary
     expect(
       computeUnitWriteBadge(
         makeUnit({ key: "a", name: "A", write_status: "failed", write_status_detail: "Timeout" }),
@@ -437,7 +463,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     ).toBe("amber");
   });
 
-  it("computes smart suggestions safely with summer cooling physics and non-finite guards", () => {
+  it("computes summer cooling and air-quality suggestions with deduplication and plain fallbacks", () => {
     // < 2 eligible units (frost-locked or offline) -> no suggestions
     const blockedPayload = makePayload({
       outdoor_air_temperature: 16.0,
@@ -648,8 +674,10 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
         }),
       ),
     ).toEqual([]);
+  });
 
-    // M6: Refuses to warm a cooler supply room (21.5 °C bedroom with 25 °C outdoor & 27 °C living).
+  it("enforces summer cooling thermal physics, offline gateway guards, and non-finite safety", () => {
+    // Refuses to warm a cooler supply room (21.5 °C bedroom with 25 °C outdoor & 27 °C living).
     expect(
       computeSmartCrossVentSuggestions(
         makePayload({
@@ -674,7 +702,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       ),
     ).toEqual([]);
 
-    // M6: Excludes chilly cellar (< outdoor) while still cooling hallway (23 °C) -> living (27 °C) at 21 °C outdoor.
+    // Excludes chilly cellar (< outdoor) while still cooling hallway (23 °C) -> living (27 °C) at 21 °C outdoor.
     const partialCooling = computeSmartCrossVentSuggestions(
       makePayload({
         outdoor_air_temperature: 21.0,
@@ -720,7 +748,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       ),
     ).toBe(true);
 
-    // Minor #2: gateway_connected === false and NaN/Infinity telemetry return no invalid suggestions.
+    // gateway_connected === false and NaN/Infinity telemetry return no invalid suggestions.
     expect(
       computeSmartCrossVentSuggestions(
         makePayload({
@@ -915,10 +943,6 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
 });
 
 describe("MeltemCrossVentilationCard DOM & service interactions", () => {
-  afterEach(() => {
-    window.localStorage.clear();
-  });
-
   it("renders loading skeleton, error/retry, post-load banner, found:false, and < 2 units states", async () => {
     const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
     expect(() => card.setConfig(null as unknown as CrossVentCardConfig)).toThrow(
@@ -928,7 +952,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     card.setConfig({ show_header: true });
     document.body.appendChild(card);
 
-    // Loading skeleton while initial callWS promise is pending (CV-12)
+    // Loading skeleton while initial callWS promise is pending
     let rejectFirst!: (err: Error) => void;
     let mode: "pending" | "not_found" | "one_unit" | "ok" | "post_error" = "pending";
     const callWS = mockCallWS(
@@ -988,7 +1012,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       );
     });
 
-    // Reload -> valid data, then state change triggers callWS fallback _watchKey refresh -> post-load error banner (CV-8, SH-5)
+    // Reload -> valid data, then state change triggers callWS fallback _watchKey refresh -> post-load error banner
     mode = "ok";
     card.setConfig({ show_header: true, language: "en" });
     await vi.waitFor(() => {
@@ -1014,32 +1038,33 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
   });
 
   it("supports 3-way assignment, presets, capacity recovery, direction swap, and start", async () => {
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card.setConfig({
-      show_header: true,
-      default_airflow: 30,
-      default_balance_airflow: true,
-      presets: [
-        {
-          name: "Night cool",
-          supply_units: ["slave_2", "slave_3"],
-          extract_units: ["slave_4"],
-          airflow: 60,
-          balance_airflow: true,
-        },
-      ],
-    });
     const { hass, callService } = makeSubHass(makePayload());
-    card.hass = hass;
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      {
+        show_header: true,
+        default_airflow: 30,
+        default_balance_airflow: true,
+        presets: [
+          {
+            name: "Night cool",
+            supply_units: ["slave_2", "slave_3"],
+            extract_units: ["slave_4"],
+            airflow: 60,
+            balance_airflow: true,
+          },
+        ],
+      },
+      hass,
+    );
     expect(card.hass).toBe(hass);
-    document.body.appendChild(card);
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelectorAll(".mv-cv-unit-row").length).toBe(3);
     });
     await card.updateComplete;
 
-    // Persistent status live regions exist even when idle/empty (CV-11)
+    // Persistent status live regions exist even when idle/empty
     expect(
       card.shadowRoot?.querySelector(".mv-cv-live-region.is-empty[role='status']"),
     ).not.toBeNull();
@@ -1048,13 +1073,13 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     ).not.toBeNull();
     expect(card.shadowRoot?.querySelector("ha-card")?.className).toContain("tone-green");
 
-    // Presets group and aria-pressed semantics (CV-10)
+    // Presets group and aria-pressed semantics
     const presetsRow = card.shadowRoot?.querySelector(".mv-cv-presets-row");
     expect(presetsRow?.getAttribute("role")).toBe("group");
     const presetBtn = card.shadowRoot?.querySelector(".mv-cv-preset-btn") as HTMLButtonElement;
     expect(presetBtn.getAttribute("aria-pressed")).toBe("false");
 
-    // Tooltip label is distinct from switch label (CV-10)
+    // Tooltip label is distinct from switch label
     const balanceTooltip = card.shadowRoot?.querySelector(
       ".mv-cv-balance-wrap mv-tooltip",
     ) as HTMLElement & {
@@ -1077,7 +1102,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     expect(slider.invalid).toBe(true);
     expect(slider.description).toContain("48");
 
-    // Screen-reader text on overloaded preview pill & live flow (CV-10)
+    // Screen-reader text on overloaded preview pill & live flow
     expect(
       card.shadowRoot?.querySelector(".mv-cv-flow-pill.is-overloaded .mv-sr-only")?.textContent,
     ).toContain("exceeds max 97");
@@ -1133,8 +1158,6 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
   });
 
   it("handles active banner, balanced return, frost locks, write badges, neutral-unbalanced note, and service errors", async () => {
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card.setConfig({ show_header: true, default_airflow: 35 });
     const { hass, push, callService } = makeSubHass(
       makePayload({
         active_cross_ventilation: {
@@ -1163,11 +1186,14 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         ],
       }),
     );
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      { show_header: true, default_airflow: 35 },
+      hass,
+    );
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-cv-banner")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
     });
     await card.updateComplete;
 
@@ -1271,7 +1297,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     expect(startBtn.disabled).toBe(false);
     expect(card.shadowRoot?.querySelector(".mv-cv-neutral-note")?.textContent).toContain("Bedroom");
 
-    // Service error renders dismissible error box, and slider adjustment clears stale error (CV-13)
+    // Service error renders dismissible error box, and slider adjustment clears stale error
     callService.mockRejectedValueOnce(new Error("Frost lock rejected"));
     startBtn.click();
     await vi.waitFor(() => {
@@ -1299,20 +1325,6 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
   });
 
   it("handles gateway offline, busy locking, aria-busy, callWS refresh after actions, and unmount safety", async () => {
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card.setConfig({
-      show_header: false,
-      presets: [
-        {
-          name: "Overload",
-          supply_units: ["slave_2", "slave_3"],
-          extract_units: ["slave_4"],
-          airflow: 60,
-          balance_airflow: true,
-        },
-      ],
-    });
-
     let resolveService!: () => void;
     const callService = vi.fn(
       () =>
@@ -1321,8 +1333,22 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         }),
     );
     const callWS = mockCallWS(async () => makePayload({ gateway_connected: false }));
-    card.hass = makeMockHass({ callWS, callService });
-    document.body.appendChild(card);
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      {
+        show_header: false,
+        presets: [
+          {
+            name: "Overload",
+            supply_units: ["slave_2", "slave_3"],
+            extract_units: ["slave_4"],
+            airflow: 60,
+            balance_airflow: true,
+          },
+        ],
+      },
+      makeMockHass({ callWS, callService }),
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-cv-gateway-offline")).not.toBeNull();
@@ -1333,7 +1359,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     expect(resumeBtn.disabled).toBe(true);
     expect(card.shadowRoot?.querySelector("ha-card")?.className).toContain("tone-red");
 
-    // Bring gateway back online via hass.states watchKey change (CV-8 callWS fallback)
+    // Bring gateway back online via hass.states watchKey change (callWS fallback)
     callWS.mockResolvedValue(makePayload({ gateway_connected: true }));
     card.hass = {
       ...card.hass,
@@ -1387,8 +1413,6 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
   });
 
   it("hydrates active roles, airflow, and balance mode cleanly without clobbering user edits", async () => {
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card.setConfig({ show_header: false });
     const { hass, push } = makeSubHass(
       makePayload({
         language: "de",
@@ -1415,11 +1439,14 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         ],
       }),
     );
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      { show_header: false },
+      hass,
+    );
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-cv-banner")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
     });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
@@ -1429,7 +1456,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     ) as HTMLButtonElement;
     expect(livingSupply.getAttribute("aria-pressed")).toBe("true");
 
-    // User edits slider -> subsequent WS push must NOT clobber user's edited draft (CV-5)
+    // User edits slider -> subsequent WS push must NOT clobber user's edited draft
     const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
     slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 65 } }));
     await card.updateComplete;
@@ -1459,20 +1486,6 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
   });
 
   it("syncs M-WRG-S 97 m³/h clamp, handles preset > 97, resets cleared defaults, and handles impossible capacity & missing gateway/device", async () => {
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card.setConfig({
-      default_airflow: 100,
-      default_balance_airflow: false,
-      presets: [
-        {
-          name: "Full 100",
-          supply_units: ["slave_2"],
-          extract_units: ["slave_3"],
-          airflow: 100,
-          balance_airflow: true,
-        },
-      ],
-    });
     const { hass, push } = makeSubHass(
       makePayload({
         gateway_device_id: null,
@@ -1483,15 +1496,30 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         ],
       }),
     );
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      {
+        default_airflow: 100,
+        default_balance_airflow: false,
+        presets: [
+          {
+            name: "Full 100",
+            supply_units: ["slave_2"],
+            extract_units: ["slave_3"],
+            airflow: 100,
+            balance_airflow: true,
+          },
+        ],
+      },
+      hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector("mv-airflow-slider")).not.toBeNull();
     });
     await card.updateComplete;
 
-    // Initial default_airflow: 100 clamps cleanly to 97 on all-M-WRG-S house (CV-4)
+    // Initial default_airflow: 100 clamps cleanly to 97 on all-M-WRG-S house
     const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement & {
       max: number;
       value: number;
@@ -1505,7 +1533,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       (card.shadowRoot?.querySelector(".mv-cv-resume-btn") as HTMLButtonElement | null)?.disabled,
     ).toBe(true);
 
-    // Preset with airflow 100 keeps slider, readout, and softMax=97 completely in sync (CV-4)
+    // Preset with airflow 100 keeps slider, readout, and softMax=97 completely in sync
     (card.shadowRoot?.querySelector(".mv-cv-preset-btn") as HTMLButtonElement | null)?.click();
     await card.updateComplete;
     expect(slider.max).toBe(100);
@@ -1514,7 +1542,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     expect(slider.invalid).toBe(true);
     expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain("100 m³/h");
 
-    // Re-calling setConfig with cleared defaults resets airflow=30, balance=true, and activePreset=null (CV-3)
+    // Re-calling setConfig with cleared defaults resets airflow=30, balance=true, and activePreset=null
     card.setConfig({});
     await card.updateComplete;
     expect(slider.max).toBe(97);
@@ -1524,7 +1552,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     );
     expect(card.shadowRoot?.querySelector(".mv-cv-presets")).toBeNull();
 
-    // Missing device_id disables supply/extract; impossible 0-capacity does NOT render "0 m³/h" or quick-fix (CV-13)
+    // Missing device_id disables supply/extract; impossible 0-capacity does NOT render "0 m³/h" or quick-fix
     push(
       makePayload({
         units: [
@@ -1558,15 +1586,8 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     );
   });
 
-  it("supports Sensor auto return in cross-vent footer across pure-sensor, mixed, plain-only, already-active, and partial-failure flows", async () => {
-    const plainPayload = makePayload({
-      units: [
-        makeUnit({ key: "slave_2", name: "Hall", profile: "ii_plain" }),
-        makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
-      ],
-    });
-
-    const mixedActivePayload = makePayload({
+  const makeMixedActiveCrossVent = () =>
+    makePayload({
       active_cross_ventilation: {
         active: true,
         supply_units: ["Living Room", "Bedroom"],
@@ -1603,12 +1624,22 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       ],
     });
 
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card.setConfig({ show_header: true });
+  it("adapts Sensor auto footer prominence across plain-only, mixed, and pure-sensor setups", async () => {
+    const plainPayload = makePayload({
+      units: [
+        makeUnit({ key: "slave_2", name: "Hall", profile: "ii_plain" }),
+        makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
+      ],
+    });
+    const mixedActivePayload = makeMixedActiveCrossVent();
+
     const callService = vi.fn(async () => {});
     const { hass, push } = makeSubHass(plainPayload, { callService });
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      { show_header: true },
+      hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-cv-resume-btn")).not.toBeNull();
@@ -1702,9 +1733,12 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       ],
     ]);
     await settle(card);
+  });
 
-    // When all sensor units are already in target sensor mode and plain units are balanced, 0 service calls are sent.
-    push(
+  it("handles already-active Sensor auto no-op, unbalanced plain restore, partial failures, and offline disabling", async () => {
+    const mixedActivePayload = makeMixedActiveCrossVent();
+    const callService = vi.fn(async () => {});
+    const { hass, push } = makeSubHass(
       makePayload({
         units: [
           makeUnit({
@@ -1728,9 +1762,20 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
           }),
         ],
       }),
+      { callService },
     );
-    await card.updateComplete;
-    callService.mockClear();
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      { show_header: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).not.toBeNull();
+    });
+    const getSensorBtn = () =>
+      card.shadowRoot?.querySelector(".mv-cv-sensor-btn") as HTMLButtonElement;
+
+    // When all sensor units are already in target sensor mode and plain units are balanced, 0 service calls are sent.
     getSensorBtn().click();
     await card.updateComplete;
     expect(callService).not.toHaveBeenCalled();
@@ -1854,24 +1899,25 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       ],
     });
 
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card.setConfig({
-      show_header: true,
-      default_airflow: 70,
-      presets: [
-        {
-          name: "YAML Night",
-          supply_units: ["slave_2"],
-          extract_units: ["slave_4"],
-          airflow: 35,
-          balance_airflow: true,
-        },
-      ],
-    });
     const callService = vi.fn(async () => {});
     const { hass, push } = makeSubHass(summerAqPayload, { callService });
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      {
+        show_header: true,
+        default_airflow: 70,
+        presets: [
+          {
+            name: "YAML Night",
+            supply_units: ["slave_2"],
+            extract_units: ["slave_4"],
+            airflow: 35,
+            balance_airflow: true,
+          },
+        ],
+      },
+      hass,
+    );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelectorAll(".mv-cv-suggestion-btn").length).toBe(2);
@@ -1959,11 +2005,8 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     );
 
     // Mount a second card with same entry_id (and NO YAML presets) -> loads persisted favorite from localStorage
-    const card2 = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card2.setConfig({});
     const sub2 = makeSubHass(summerAqPayload);
-    card2.hass = sub2.hass;
-    document.body.appendChild(card2);
+    const card2 = mountCard<MeltemCrossVentilationCard>("mv-test-cross-vent-card", {}, sub2.hass);
     await vi.waitFor(() => {
       expect(card2.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
     });
@@ -2082,11 +2125,12 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         }),
       ],
     });
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card.setConfig({ show_header: true, default_airflow: 40 });
     const { hass, push } = makeSubHass(payload);
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      { show_header: true, default_airflow: 40 },
+      hass,
+    );
 
     try {
       await vi.waitFor(() => {
@@ -2218,16 +2262,17 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     }
   });
 
-  it("M15 & M16: couples preview arrow with extract group, mounts persistent error live region, and restores focus across save/delete/error flows", async () => {
+  it("couples preview arrow with extract group, mounts persistent error live region, and restores focus across save/delete/error flows", async () => {
     const callService = vi.fn(async () => {
       throw new Error("Command failed");
     });
     const payload = makePayload({ entry_id: "focus_house" });
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
-    card.setConfig({ show_header: true });
     const { hass } = makeSubHass(payload, { callService });
-    card.hass = hass;
-    document.body.appendChild(card);
+    const card = mountCard<MeltemCrossVentilationCard>(
+      "mv-test-cross-vent-card",
+      { show_header: true },
+      hass,
+    );
 
     try {
       await vi.waitFor(() => {
@@ -2239,7 +2284,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       expect(errorLive).not.toBeNull();
       expect(errorLive?.classList.contains("is-empty")).toBe(true);
 
-      // Assign supply + extract -> M16 preview arrow sits inside .mv-cv-extract-flow alongside extract group.
+      // Assign supply + extract -> preview arrow sits inside .mv-cv-extract-flow alongside extract group.
       card.shadowRoot
         ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_2"] .role-supply')
         ?.click();

@@ -13,10 +13,8 @@ import {
   isSensorCapableUnit,
   isSensorControlledOperationMode,
   isTerminalWriteIssue,
-  type PlainBalancedTarget,
   planSensorReturn,
   type SensorModeTarget,
-  type SensorReturnPlan,
 } from "../shared.ts";
 
 export interface HouseCardConfig {
@@ -27,7 +25,7 @@ export interface HouseCardConfig {
   language?: string;
 }
 
-export type HouseQuickPresetId = "low" | "medium" | "high";
+type HouseQuickPresetId = "low" | "medium" | "high";
 
 export interface HouseQuickPresetSpec {
   id: HouseQuickPresetId;
@@ -35,24 +33,24 @@ export interface HouseQuickPresetSpec {
   icon: string;
 }
 
-export interface HouseEntityTarget {
+interface HouseEntityTarget {
   entityId: string;
   unitName: string;
 }
 
-export interface HouseAirflowTarget {
+interface HouseAirflowTarget {
   target: { device_id: string | string[] };
   targetCount: number;
 }
 
-export interface HouseIntensiveState {
+interface HouseIntensiveState {
   state: "all" | "partial" | "none";
   activeCount: number;
   onlineCapableCount: number;
   allOnlineActive: boolean;
 }
 
-export interface HouseSensorState {
+interface HouseSensorState {
   state: "all" | "partial" | "none";
   activeCount: number;
   onlineCapableCount: number;
@@ -61,7 +59,7 @@ export interface HouseSensorState {
   allUnitsCapable: boolean;
 }
 
-export interface HouseWriteStatusInfo {
+interface HouseWriteStatusInfo {
   kind: "pending" | "issue";
   tone: ChipTone;
   icon: string;
@@ -75,7 +73,7 @@ export const HOUSE_QUICK_PRESETS: readonly HouseQuickPresetSpec[] = [
   { id: "high", option: "high", icon: "mdi:fan-speed-3" },
 ];
 
-export interface BalanceGaugeGeometry {
+interface BalanceGaugeGeometry {
   known: boolean;
   direction: "negative" | "balanced" | "positive";
   fillStartPct: number;
@@ -85,7 +83,7 @@ export interface BalanceGaugeGeometry {
   directionLabel: string;
 }
 
-export interface HouseAirflowCapacity {
+interface HouseAirflowCapacity {
   maxTotalAirflow: number;
   supplyPct: number | null;
   extractPct: number | null;
@@ -93,7 +91,7 @@ export interface HouseAirflowCapacity {
   extractFillPct: number;
 }
 
-export interface HouseFilterSoonInfo {
+interface HouseFilterSoonInfo {
   count: number;
   minDays: number;
   label: string;
@@ -101,19 +99,10 @@ export interface HouseFilterSoonInfo {
   navigationPath: string;
 }
 
-export const HOUSE_FILTER_SOON_DAYS = 30;
+const HOUSE_FILTER_SOON_DAYS = 30;
 
 export type HouseLabels = Readonly<Record<HouseCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
-
-export {
-  DEFAULT_BALANCED_RETURN_AIRFLOW,
-  isSensorControlledOperationMode,
-  type PlainBalancedTarget,
-  planSensorReturn,
-  type SensorModeTarget,
-  type SensorReturnPlan,
-};
 
 /** Return the sanitized whole-house maximum airflow cap (`> 0`, fallback `100`). */
 export function resolveHouseAirflowCap(data: HouseOverviewPayload): number {

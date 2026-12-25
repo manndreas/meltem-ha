@@ -7,8 +7,8 @@ import { type Mock, vi } from "vitest";
 
 import type { HassConnection, HomeAssistant } from "../../src/types.ts";
 
-export type MockCallWS = HomeAssistant["callWS"] & Mock;
-export type MockCallService = NonNullable<HomeAssistant["callService"]> & Mock;
+type MockCallWS = HomeAssistant["callWS"] & Mock;
+type MockCallService = NonNullable<HomeAssistant["callService"]> & Mock;
 
 /** Create a Vitest mock assignable to `HomeAssistant["callWS"]` without unsafe casts. */
 export function mockCallWS(
@@ -26,7 +26,7 @@ export function mockCallWS(
 }
 
 /** Create a Vitest mock assignable to `HomeAssistant["callService"]`. */
-export function mockCallService(
+function mockCallService(
   impl: (
     domain: string,
     service: string,
@@ -52,7 +52,7 @@ export function mockCallService(
   return fn as unknown as MockCallService;
 }
 
-export interface MockHassOptions extends Omit<Partial<HomeAssistant>, "callWS" | "callService"> {
+interface MockHassOptions extends Omit<Partial<HomeAssistant>, "callWS" | "callService"> {
   callWS?: ((msg: Record<string, unknown>) => unknown) | MockCallWS;
   callService?:
     | ((
@@ -79,14 +79,14 @@ export function makeMockHass(options: MockHassOptions = {}): HomeAssistant {
   };
 }
 
-export interface SubHassOptions extends Omit<MockHassOptions, "connection"> {
+interface SubHassOptions extends Omit<MockHassOptions, "connection"> {
   /** Extra fields to merge onto `hass.connection` (e.g. `addEventListener`). */
   connectionExtra?: Partial<HassConnection>;
   /** Custom `unsubscribe` mock returned by `subscribeMessage`. */
   unsubscribe?: Mock;
 }
 
-export interface SubHassHandle<T> {
+interface SubHassHandle<T> {
   hass: HomeAssistant;
   push: (next: T) => void;
   callWS: MockCallWS;
@@ -149,7 +149,7 @@ export function makeSubHass<T>(initialPayload: T, options: SubHassOptions = {}):
   };
 }
 
-export interface EventCapture<T = unknown> {
+interface EventCapture<T = unknown> {
   events: T[];
   rawEvents: CustomEvent<T>[];
   stop: () => void;
@@ -175,15 +175,72 @@ export function captureEvents<T = unknown>(
   };
 }
 
-/** Wait for pending microtasks and Lit `updateComplete` cycles to flush. */
+// Capture native scheduling primitives before any test installs vi.useFakeTimers(),
+// so settle() flushes microtasks and one real macrotask turn without deadlocking.
+const _nativeSetImmediate =
+  typeof globalThis.setImmediate === "function" ? globalThis.setImmediate.bind(globalThis) : null;
+const _nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+
+/** Wait for pending microtasks, Lit `updateComplete` cycles, and one real macrotask turn. */
 export async function settle(
   el?: { updateComplete?: Promise<unknown> } | null,
   ticks = 2,
 ): Promise<void> {
-  for (let i = 0; i < ticks; i++) {
-    await Promise.resolve();
-    if (el?.updateComplete) {
-      await el.updateComplete;
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < ticks; i++) {
+      await Promise.resolve();
+      if (el?.updateComplete) {
+        await el.updateComplete;
+      }
     }
+  };
+  await flush();
+  if (_nativeSetImmediate) {
+    await new Promise<void>((resolve) => {
+      _nativeSetImmediate(resolve);
+    });
+  } else {
+    await new Promise<void>((resolve) => {
+      _nativeSetTimeout(resolve, 0);
+    });
   }
+  await flush();
+}
+
+interface MountableCard extends HTMLElement {
+  setConfig(config: never): void;
+  hass?: HomeAssistant | null;
+}
+
+/** Create, configure, optionally bind `hass`, and attach a custom card element to `document.body`. */
+export function mountCard<T extends MountableCard>(
+  tag: string,
+  config: Parameters<T["setConfig"]>[0] | undefined,
+  hass: HomeAssistant,
+  options?: { clientWidth?: number },
+): T & { hass: HomeAssistant };
+export function mountCard<T extends MountableCard>(
+  tag: string,
+  config?: Parameters<T["setConfig"]>[0],
+  hass?: HomeAssistant | null,
+  options?: { clientWidth?: number },
+): T;
+export function mountCard<T extends MountableCard>(
+  tag: string,
+  config?: Parameters<T["setConfig"]>[0],
+  hass?: HomeAssistant | null,
+  options?: { clientWidth?: number },
+): T {
+  const el = document.createElement(tag) as T;
+  if (options?.clientWidth !== undefined) {
+    Object.defineProperty(el, "clientWidth", { value: options.clientWidth, configurable: true });
+  }
+  if (config !== undefined) {
+    (el.setConfig as (cfg: unknown) => void)(config);
+  }
+  if (hass !== undefined) {
+    el.hass = hass;
+  }
+  document.body.appendChild(el);
+  return el;
 }

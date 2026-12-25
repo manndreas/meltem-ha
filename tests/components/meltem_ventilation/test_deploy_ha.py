@@ -302,6 +302,8 @@ class TestVersioningAndArchives:
                 "__pycache__/mod.cpython-314.pyc": "bytecode",
                 "stale.pyc": "pyc",
                 ".DS_Store": "macos",
+                "._manifest.json": "appledouble-root",
+                "frontend/bundle/._meltem-ventilation-strategy.js": "appledouble-nested",
                 "Thumbs.db": "win",
             },
         )
@@ -309,6 +311,8 @@ class TestVersioningAndArchives:
         assert "manifest.json" in hashes
         assert not any("__pycache__" in k or k.endswith(".pyc") for k in hashes)
         assert ".DS_Store" not in hashes
+        assert "._manifest.json" not in hashes
+        assert "frontend/bundle/._meltem-ventilation-strategy.js" not in hashes
         assert "Thumbs.db" not in hashes
 
         (src / "evil_link").symlink_to(src / "manifest.json")
@@ -532,6 +536,8 @@ class TestLocalAndSshTransports:
         transport = transports.SshTransport(ssh_cfg)
         assert transport.describe_target() == f"ssh://root@[fd00::1]:22{ha_config}"
 
+        captured_scripts: list[str] = []
+
         def _fake_run_ssh(
             remote_command: str,
             *,
@@ -541,6 +547,7 @@ class TestLocalAndSshTransports:
             del timeout
             parts = shlex.split(remote_command)
             assert parts[:2] == ["sh", "-c"]
+            captured_scripts.append(parts[2])
             return subprocess.run(
                 ["/bin/sh", "-c", parts[2]], input=stdin_bytes, capture_output=True, check=False
             )
@@ -559,13 +566,24 @@ class TestLocalAndSshTransports:
                 "meltem_ventilation", tar_v1, len(files_v1), files_v1["manifest.json"]
             )
 
+            # macOS AppleDouble files on the remote target must be ignored by inspect and backup.
+            remote_target = ha_config / "custom_components" / "meltem_ventilation"
+            (remote_target / "._manifest.json").write_bytes(b"\x00\x05\x16\x07appledouble")
+            (remote_target / "frontend" / "._extra.js").write_bytes(b"\x00\x05\x16\x07nested")
+
             inspected = transport.inspect_remote("meltem_ventilation")
             assert inspected.installed is True
             assert inspected.version == "6.0.2"
             assert inspected.files == files_v1
+            assert "! -name '._*'" in captured_scripts[-1]
 
             backup_path = tmp_path / "ssh-backup.tar.gz"
             assert transport.backup_remote("meltem_ventilation", backup_path) is True
+            assert "COPYFILE_DISABLE=1 tar -czf -" in captured_scripts[-1]
+            assert "--exclude='._*'" in captured_scripts[-1]
+            with tarfile.open(backup_path, "r:gz") as backup_tar:
+                member_names = [Path(m.name).name for m in backup_tar.getmembers()]
+            assert not any(name.startswith("._") for name in member_names)
             rb = sources.prepare_rollback_payload(
                 deploy_ha.SPEC, backup_path, tmp_path / "rb_extract"
             )

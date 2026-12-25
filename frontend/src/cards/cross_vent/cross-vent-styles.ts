@@ -16,12 +16,9 @@ export const CROSS_VENT_CARD_STYLES = css`
     gap: 6px;
   }
 
-  /* Keep status live regions mounted for screen readers while occupying 0px when empty. */
+  /* Collapse stack gap beneath empty mounted live regions (zero-height box from MV_CARD_CHROME_STYLES). */
   .mv-cv-live-region.is-empty {
-    height: 0;
-    overflow: hidden;
     margin-block-end: calc(-1 * var(--mv-stack-gap, 12px));
-    pointer-events: none;
   }
 
   .mv-divider-list {
@@ -57,59 +54,11 @@ export const CROSS_VENT_CARD_STYLES = css`
     border-radius: var(--mv-radius-s, 6px);
   }
 
-  .mv-cv-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px 10px;
-    padding: 9px 11px;
-    border-radius: var(--mv-radius-m);
-    border: 1px solid color-mix(in srgb, var(--mv-supply-color) 42%, transparent);
-    background: color-mix(in srgb, var(--mv-supply-color) 11%, transparent);
-  }
-
-  .mv-cv-banner-info {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    min-width: 0;
-    flex: 1 1 190px;
-  }
-
-  .mv-cv-banner-info ha-icon {
-    --mdc-icon-size: 18px;
-    color: var(--mv-supply-accent);
-    flex-shrink: 0;
-    margin-top: 1px;
-  }
-
-  .mv-cv-banner-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-
   .mv-cv-banner-title-row {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-  }
-
-  .mv-cv-banner-title {
-    font-size: var(--mv-font-s);
-    font-weight: 700;
-    line-height: var(--mv-lh-tight);
-    color: var(--primary-text-color);
-  }
-
-  .mv-cv-banner-flow {
-    font-size: var(--mv-font-xs);
-    color: var(--mv-subtle-muted);
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
   }
 
   .mv-cv-suggestions,

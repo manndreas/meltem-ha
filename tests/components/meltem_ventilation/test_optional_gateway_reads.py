@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -185,6 +185,30 @@ class TestGatewayRfStatistics:
         coordinator.set_optional_gateway_read_enabled("rf_statistics", "load", False)
         await coordinator.async_refresh()
         assert client.rf_statistics_calls == 3
+        await coordinator.async_shutdown()
+
+    async def test_gateway_only_optional_read_tick_emits_diagnostics_ws_update(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        coordinator, _client = _build(hass)
+        coordinator.data = {"unit_1": RoomState(target_level=30)}
+        skip_startup(coordinator)
+        _set_jobs_due(coordinator, clock.now + 99_999)
+        coordinator.set_optional_gateway_read_enabled("uptime", "sensor", True)
+
+        with patch(
+            "custom_components.meltem_ventilation.coordinator.async_notify_frontend_update"
+        ) as notify_fe:
+            await coordinator.async_refresh()
+            notify_fe.assert_called_once_with(
+                hass, entry_id=coordinator.entry_id, topic="diagnostics"
+            )
+            notify_fe.reset_mock()
+
+            # An idle tick where no gateway or room read is due emits nothing.
+            await coordinator.async_refresh()
+            notify_fe.assert_not_called()
+
         await coordinator.async_shutdown()
 
     @pytest.mark.parametrize("shutdown", [False, True])

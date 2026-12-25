@@ -234,10 +234,11 @@ Assistant's `modbus` integration for one `ModbusUnit` per Modbus address:
 - `gateway_connection.py` interprets existing entries without a connection
   type as serial and builds parameters for serial, raw RTU-over-TCP, or
   Modbus TCP/MBAP links
-- the backend is always tmodbus via `modbus-connection`; HA `2026.11.0` pins
-  `modbus-connection` `4.12.7`. Version `4.12.3` first added `require_timeout`
-  and the device-modelling framework used here; the integration's minimum
-  dependency is aligned with the supported HA baseline
+- the backend is always tmodbus via `modbus-connection`; HA `2026.12.3` pins
+  `modbus-connection[tmodbus]==4.12.8` (manifest lower bound `>=4.12.7`).
+  Version `4.12.3` first added `require_timeout` and the device-modelling
+  framework used here; the dev test pin in `pyproject.toml` tracks the
+  supported HA baseline
 - serial parameters from `SerialGatewayConnection` are fixed at 19200 baud, 8E1,
   RTU; raw RTU-over-TCP uses `socket://host:port` with RTU framing; MBAP uses
   `ModbusTcpParams` with the host and TCP port
@@ -1114,28 +1115,32 @@ frontend (`custom_components/meltem_ventilation/frontend/` + `frontend/`),
 requiring no external HACS frontend resources:
 
 - **Strict Modbus-bus protection:** Every WebSocket payload builder under
-  `frontend/widgets.py` (`widgets_overview.py`, `widgets_climate.py`,
-  `widgets_maintenance.py`) and every dashboard/export builder in
-  `frontend/dashboard.py` reads strictly from in-memory coordinator state
-  (`safe_data`, `rooms`, `write_confirmations`, `transport_diagnostics()`,
-  `cumulative_diagnostics`) and Home Assistant registries. Builders never issue
-  Modbus requests and never enable disabled-by-default on-demand entities
-  (`gateway_uptime`, `gateway_rf_*`, `external_input_*`, `operating_hours`,
-  `fan_motor_hours`, `rf_*`, cumulative counters, or thermal power/energy).
-  Those values appear automatically only while the corresponding entity is
-  enabled in Home Assistant.
-- **Typed wire contracts & coalesced push updates:** `frontend/schemas.py`
-  (`TypedDict`) is compiled into `frontend/src/generated/ws_types.ts` by
-  `tools/generate_ws_types.py` (`make ws-types`). `frontend/subscriptions.py`
-  coalesces coordinator room, overlay, write-confirmation, and diagnostic
-  signals over a 50 ms window, deduplicates semantic payloads with Blake2b
-  (ignoring volatile `server_now_utc`), and omits unchanged static `labels`
-  after the initial push.
+  `custom_components/meltem_ventilation/frontend/widgets.py`
+  (`widgets_overview.py`, `widgets_climate.py`, `widgets_maintenance.py`) and
+  every dashboard/export builder in
+  `custom_components/meltem_ventilation/frontend/dashboard.py` reads strictly
+  from in-memory coordinator state (`safe_data`, `rooms`,
+  `write_confirmations`, `transport_diagnostics()`, `cumulative_diagnostics`)
+  and Home Assistant registries. Builders never issue Modbus requests and never
+  enable disabled-by-default on-demand entities (`gateway_uptime`,
+  `gateway_rf_*`, `external_input_*`, `operating_hours`, `fan_motor_hours`,
+  `rf_*`, cumulative counters, or thermal power/energy). Those values appear
+  automatically only while the corresponding entity is enabled in Home
+  Assistant.
+- **Typed wire contracts & coalesced push updates:**
+  `custom_components/meltem_ventilation/frontend/schemas.py` (`TypedDict`) is
+  compiled into `frontend/src/generated/ws_types.ts` by
+  `tools/generate_ws_types.py` (`make ws-types`).
+  `custom_components/meltem_ventilation/frontend/subscriptions.py` coalesces
+  coordinator room, overlay, write-confirmation, and diagnostic signals over a
+  50 ms window, deduplicates semantic payloads with Blake2b (ignoring volatile
+  `server_now_utc`), and omits unchanged static `labels` after the initial push.
 - **Code-splitting & Card Picker metadata:** `frontend/build.mjs` compiles
   TypeScript + Lit into a tiny uncached strategy/lazy-shell entry bundle
   (`meltem-ventilation-strategy.js`, ~6 KB, loaded with `?v=<manifest.version>`)
-  and content-hashed immutable chunks under `bundle/chunks/` for all 9 custom
-  cards (`meltem-room-card`, `meltem-house-control-card`,
+  and content-hashed immutable chunks under
+  `custom_components/meltem_ventilation/frontend/bundle/chunks/` for all 9
+  custom cards (`meltem-room-card`, `meltem-house-control-card`,
   `meltem-cross-ventilation-card`, `meltem-heat-recovery-card`,
   `meltem-climate-chart-card`, `meltem-climate-matrix-card`,
   `meltem-unit-settings-card`, `meltem-filter-maintenance-card`,
@@ -1243,8 +1248,65 @@ scheduler tests drive single steps of a real coordinator through the helpers in
 `common.py` (`run_job`, `run_tick`, `skip_startup`, `allow_next_read`), the one
 place that reaches into its internals for that.
 
-CI also runs `mypy` (configured in `pyproject.toml`) against the Home
-Assistant version the test harness installs, Ruff, and Markdownlint.
+CI (`.github/workflows/ci.yml` and `.github/workflows/codeql.yml`) enforces
+the following jobs behind `CI Gate`:
+
+- **Detect Changes & Hygiene:** runs `python3 -m tools.check_changed --hygiene`
+  (verifying `codeql.yml`, 40-char commit-SHA pinning on all GitHub Actions,
+  and executable bits), classifies changed PR scopes (`ha_meta`, `python`,
+  `frontend`, `frontend_browser`, `docs`), and emits a non-blocking hint if UI
+  or locale files changed without refreshing screenshots.
+- **Ruff:** `ruff format --check` and `ruff check` across `custom_components`,
+  `tests`, and `tools`.
+- **Pytest:** `mypy --strict` (configured in `pyproject.toml`) across
+  `custom_components/meltem_ventilation`, `tests`, and `tools`, plus parallel
+  `pytest` with the `>= 98%` statement/branch coverage gate.
+- **Frontend JS:** `tools/generate_ws_types.py --check`,
+  `tools/sync_translations.py --check`, Biome (`format:check`),
+  `tsc --noEmit`, non-mutating `build:check`, JS syntax check, Vitest with V8
+  coverage gates, and `markdownlint-cli2` (`lint:md`).
+- **Frontend Browser (Chromium):** real-Chromium Vitest Browser Mode suite
+  (`vitest.browser.config.ts`) checking Lit layout, RTL, hover states, and
+  overflow at mobile and desktop widths.
+- **Hassfest, Marketplace Validation (HACS) & CodeQL:** manifest/translation
+  validation, HACS integration checks, and Python + JavaScript/TypeScript
+  CodeQL static analysis.
+
+### Developer workflow & tooling
+
+Common local `Makefile` targets:
+
+- `make sync`: regenerates `ws_types.ts`, `translations/en.json`,
+  `frontend/src/generated/i18n/*.ts`, and the frontend bundle, then formats
+  Python and TypeScript.
+- `make check` / `make check-ai` / `make check-changed` / `make check-full`:
+  parallel local CI mirrors (`check-ai` uses compact output, `check-changed`
+  runs only affected scopes, `check-full` adds real-Chromium browser tests).
+- `make pre-push` / `make install-hooks`: 2–3 s sanity gate (`lint`, `hygiene`,
+  `i18n-check`, `ws-types-check`, Biome, `build:check`).
+- `make ws-types` / `make ws-types-check`, `make i18n-sync` / `make i18n-check`,
+  `make hygiene`, `make js-check`, `make test-browser`, `make docs-lint`.
+- `make deploy-check` / `make deploy` / `make deploy-official`: safe local HA
+  deploy, rollback, and official GitHub Release restore via `tools/deploy_ha.py`.
+
+Key automation scripts:
+
+- `tools/check_changed.py`: single source of truth for `--hygiene` (CodeQL,
+  action SHA pins, executable bits), CI scope classification (`--github-outputs`),
+  PR screenshot staleness hints (`--screenshot-staleness`), and `make check-changed`.
+- `tools/ship_pr.py` (`make ship`): runs local checks (`--sync`, `--full`,
+  `--skip-check`), optionally commits (`--commit`), pushes the topic branch,
+  opens or reuses a PR (`--title`, `--body`), and arms squash auto-merge
+  (`--no-auto-merge`, `--dry-run`).
+- `tools/capture_screenshots.py` (`make screenshots`): boots a deterministic
+  local Home Assistant demo instance backed by `RtuTcpMockGateway` using
+  `.venv-screenshots` (installed from the `screenshots` dependency group in
+  `pyproject.toml` via `SCREENSHOT_PYTHON`), encodes lossless WebP screenshots
+  across CPU cores with `ProcessPoolExecutor`, audits dark-mode bottom margins
+  (`[WARN: >80px blank bottom]`), and prints the last 50 lines of
+  `capture-hass.log` on failure. Supports `--theme {both,light,dark}`,
+  `--only PATTERN` (repeatable or comma-separated), `--optimize-only`,
+  `--quantize` (lossy q=88), and `--responsive-dir DIR`.
 
 See `CONTRIBUTING.md` for environment setup, the test commands, and the
 Windows-specific workarounds.

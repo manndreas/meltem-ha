@@ -53,7 +53,7 @@ import {
 } from "./filter-maintenance-logic.ts";
 import { FILTER_MAINTENANCE_CARD_STYLES } from "./filter-maintenance-styles.ts";
 
-export interface FilterMaintenanceCardConfig {
+interface FilterMaintenanceCardConfig {
   type?: string;
   show_header?: boolean;
   room_navigation_enabled?: boolean;
@@ -200,7 +200,6 @@ export class MeltemFilterMaintenanceCard extends LitElement {
     return renderCardHeader({
       icon: "mdi:air-filter",
       title: this._t("title"),
-      titleClass: "fm-title",
       heading: true,
       trailing: renderEntityChip(this, {
         icon: badgeIcon,

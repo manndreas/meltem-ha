@@ -1,47 +1,66 @@
 # Support
 
-If you open an issue, please include enough detail to reproduce the problem.
+## Before opening an issue
 
-## Please include
+Many questions are already answered in the documentation:
 
-- Home Assistant version
-- integration version
-- unit series (`M-WRG-S` or `M-WRG-II`) and the selected profile
-- gateway connection type (USB serial, RTU over TCP, or Modbus TCP/MBAP)
-- whether the issue happens during setup, discovery, reading, or writing
-- whether another integration, for example a Modbus hub in
+- **Something behaves unexpectedly:** Check read health, repairs, and
+  troubleshooting in [Diagnostics & Polling](./docs/DIAGNOSTICS.md).
+- **Setup, gateway wiring, or profiles:** See the
+  [Setup Guide](./docs/SETUP.md) and [Control Behavior](./docs/CONTROLS.md).
+- **Built-in dashboard and custom cards:** See the
+  [Dashboard Guide](./docs/DASHBOARD.md).
+
+Only the **latest release** is supported — please update first and check
+whether the problem persists.
+
+## Reporting a bug or requesting a feature
+
+Search the [existing issues](https://github.com/manndreas/meltem-ha/issues)
+first, then use one of the templates:
+
+- [Bug report](https://github.com/manndreas/meltem-ha/issues/new?template=bug_report.yml)
+- [Feature request](https://github.com/manndreas/meltem-ha/issues/new?template=feature_request.yml)
+
+Please include enough detail to reproduce the problem:
+
+- Home Assistant and Meltem Modbus versions (shown under **Settings → Devices &
+  services → Meltem Modbus**)
+- Unit series (`M-WRG-S` or `M-WRG-II`) and the selected profile
+- Gateway connection type (USB serial, RTU over TCP, or Modbus TCP/MBAP)
+- Whether the issue happens during setup, discovery, reading, or writing
+- Whether another integration, for example a Modbus hub in
   `configuration.yaml`, shares the same serial port or network endpoint
-- relevant Home Assistant logs, with debug logging enabled if possible (see
-  the [diagnostics guide](./docs/DIAGNOSTICS.md#logs))
-- the integration diagnostics download when the entry is available; the serial
-  port or network hostname and the app setup codes (R-codes) of the units are
-  redacted automatically
+- What you expected to happen, what happened instead, whether it is
+  reproducible, and whether it started after an update or configuration change
+- A diagnostics download (**Settings → Devices & services → Meltem Modbus → ⋮ →
+  Download diagnostics**). Serial ports, network hostnames, and unit app setup
+  codes (R-codes) are redacted automatically, but please review the file before
+  attaching it.
+- A debug log excerpt covering the problem (see below)
 
-## Helpful logs
+## Enabling debug logging
 
-In Home Assistant:
+Open **Settings → Devices & services → Meltem Modbus → ⋮ → Enable debug
+logging**, reproduce the problem, then select **Disable debug logging** to
+download the log. To keep debug logging enabled across restarts, add this to
+`configuration.yaml`:
 
-1. Open `Settings`
-2. Open `System`
-3. Open `Logs`
+```yaml
+logger:
+  default: warning
+  logs:
+    custom_components.meltem_ventilation: debug
+```
 
-With the `Terminal & SSH` add-on:
+You can also inspect recent logs under **Settings → System → Logs** or with the
+`Terminal & SSH` add-on:
 
 ```bash
 ha core logs | grep meltem_ventilation
 ```
 
-Download diagnostics from `Settings` -> `Devices & Services` ->
-`Meltem Modbus` -> the three-dot menu -> `Download diagnostics`. It includes
-the configured units, their current states, read health and write outcomes,
-availability, scheduler status, counters of the Modbus link, and a best-effort
-gateway unit list.
+## Security issues
 
-## Good issue reports
-
-Good reports usually include:
-
-- what you expected to happen
-- what happened instead
-- whether the problem is reproducible
-- whether it started after a specific version or configuration change
+Please **do not** report security vulnerabilities in public issues. Follow the
+[Security Policy](./SECURITY.md) instead.

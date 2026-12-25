@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import struct
 import sys
 import tomllib
 from pathlib import Path
@@ -12,6 +13,8 @@ from typing import Any
 
 import pytest
 import yaml
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
@@ -22,6 +25,7 @@ from custom_components.meltem_ventilation.button import GATEWAY_RESET_DIAGNOSTIC
 from custom_components.meltem_ventilation.const import (
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
+    DOMAIN,
     OPERATION_MODE_INACTIVE,
     PRESET_MODE_OPTIONS,
     SENSOR_OPERATION_MODES,
@@ -41,6 +45,7 @@ from custom_components.meltem_ventilation.sensor import (
     ROOM_DIAGNOSTIC_DESCRIPTIONS,
     SENSOR_DESCRIPTIONS,
 )
+from custom_components.meltem_ventilation.services import async_register_services
 from custom_components.meltem_ventilation.thermal_energy import (
     GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
     THERMAL_ENERGY_DESCRIPTIONS,
@@ -253,6 +258,31 @@ class TestTranslations:
                     f"Hassfest forbids target.device on service {service_key!r}; use target.entity"
                 )
             assert set(strings[service_key]["fields"]) == set(config.get("fields", {}))
+
+    async def test_services_yaml_strings_and_schema_field_parity(self, hass: HomeAssistant) -> None:
+        """Verify every service's YAML fields, strings.json fields, and live schema match."""
+        async_register_services(hass)
+        services_yaml: dict[str, Any] = yaml.safe_load(
+            (_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8")
+        )
+        strings_services: dict[str, Any] = _load_json(_STRINGS)["services"]
+        registered = hass.services.async_services_for_domain(DOMAIN)
+        target_keys = {str(getattr(k, "schema", k)) for k in cv.TARGET_SERVICE_FIELDS}
+
+        assert set(registered) == set(services_yaml) == set(strings_services)
+
+        for service_name, yaml_spec in services_yaml.items():
+            yaml_fields = set((yaml_spec or {}).get("fields") or {})
+            strings_fields = set(strings_services[service_name].get("fields") or {})
+            schema = registered[service_name].schema
+            assert schema is not None, f"Missing schema for service {service_name}"
+            raw_schema = getattr(schema, "schema", {})
+            schema_fields = {str(getattr(k, "schema", k)) for k in raw_schema} - target_keys
+            assert yaml_fields == strings_fields == schema_fields, (
+                f"Field mismatch for service {service_name}: "
+                f"yaml={sorted(yaml_fields)}, strings={sorted(strings_fields)}, "
+                f"schema={sorted(schema_fields)}"
+            )
 
     @pytest.mark.parametrize("section", ["triggers", "conditions"])
     def test_automation_translations_match_yaml(self, section: str) -> None:
@@ -481,3 +511,60 @@ class TestReleaseAndTestHarnessMetadata:
         install_windows_posix_shims(platform="win32")
         assert fake_modules["fcntl"] is sentinel
         assert fake_modules["resource"] is sentinel
+
+    def test_every_public_const_is_referenced_in_component(self) -> None:
+        """Guard against dead public UPPER_CASE constants lingering in const.py."""
+        const_path = _COMPONENT_DIR / "const.py"
+        const_tree = ast.parse(const_path.read_text(encoding="utf-8"))
+        upper_re = re.compile(r"^[A-Z][A-Z0-9_]*$")
+        defined: set[str] = set()
+        for node in const_tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and upper_re.fullmatch(target.id):
+                        defined.add(target.id)
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and upper_re.fullmatch(node.target.id)
+            ):
+                defined.add(node.target.id)
+
+        referenced: set[str] = set()
+        for py_path in _COMPONENT_DIR.rglob("*.py"):
+            tree = const_tree if py_path == const_path else ast.parse(py_path.read_text("utf-8"))
+            for ast_node in ast.walk(tree):
+                if isinstance(ast_node, ast.Name) and isinstance(ast_node.ctx, ast.Load):
+                    referenced.add(ast_node.id)
+                elif py_path != const_path:
+                    if isinstance(ast_node, ast.Attribute):
+                        referenced.add(ast_node.attr)
+                    elif isinstance(ast_node, ast.ImportFrom):
+                        for alias in ast_node.names:
+                            referenced.add(alias.name)
+
+        unused = sorted(defined - referenced)
+        assert not unused, f"Unused public constants in const.py: {unused}"
+
+    def test_frontend_bundle_size_budget_and_code_split_chunks(self) -> None:
+        """Verify the uncached strategy entrypoint stays lean and cards are code-split."""
+        bundle_dir = _COMPONENT_DIR / "frontend" / "bundle"
+        entry = bundle_dir / "meltem-ventilation-strategy.js"
+        assert entry.is_file(), f"Missing frontend entrypoint bundle: {entry}"
+        size = entry.stat().st_size
+        assert 2_000 < size < 50_000, f"Unexpected strategy entry bundle size: {size} bytes"
+
+        chunks = sorted((bundle_dir / "chunks").glob("*.js"))
+        assert len(chunks) >= 5, f"Expected >= 5 code-split JS chunks, found {len(chunks)}"
+
+    def test_brand_png_headers_and_dimensions(self) -> None:
+        """Verify local 256x256 PNG brand assets have valid PNG signatures and dimensions."""
+        for asset_name in ("icon.png", "logo.png"):
+            asset = _COMPONENT_DIR / "brand" / asset_name
+            assert asset.is_file(), f"Missing brand asset: {asset}"
+            raw = asset.read_bytes()
+            assert raw.startswith(b"\x89PNG\r\n\x1a\n"), f"Invalid PNG header: {asset_name}"
+            width, height = struct.unpack(">II", raw[16:24])
+            assert (width, height) == (256, 256), (
+                f"Expected 256x256 PNG for {asset_name}, got {width}x{height}"
+            )

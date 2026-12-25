@@ -6,6 +6,8 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime
+from types import MappingProxyType
+from typing import Final
 
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
@@ -49,6 +51,7 @@ _CONFIRMABLE_STATUSES: frozenset[WriteStatus] = frozenset(
 )
 # Outcomes that flag data health while they are recent.
 _UNHEALTHY_STATUSES: frozenset[WriteStatus] = frozenset({"unconfirmed", "mismatch", "failed"})
+_EMPTY_CONFIRMATIONS: Final[Mapping[str, WriteConfirmation]] = MappingProxyType({})
 
 
 def write_group(write_key: str) -> str:
@@ -239,7 +242,7 @@ class WriteConfirmations:
 
     def _has_recent_write(self, room_key: str, write_key: str) -> bool:
         confirmation = self.by_room.get(room_key, {}).get(write_key)
-        return confirmation is not None and _recent(confirmation)
+        return confirmation is not None and is_recent(confirmation)
 
     def _mark_issue_counted(
         self,
@@ -308,7 +311,7 @@ class WriteConfirmations:
                 checked = _checked_confirmation(state, write_key, confirmation)
                 if checked is not None:
                     confirmations[write_key] = checked
-                    if checked.status in _UNHEALTHY_STATUSES and _recent(
+                    if checked.status in _UNHEALTHY_STATUSES and is_recent(
                         confirmation, now=now, now_monotonic=now_monotonic
                     ):
                         self._mark_issue_counted(room_key, write_key, checked, checked.status)
@@ -324,6 +327,17 @@ class WriteConfirmations:
                     changed = True
         return changed
 
+    def for_room(self, room_key: str) -> Mapping[str, WriteConfirmation]:
+        """Return a read-only view of all typed write outcomes recorded for one unit."""
+
+        confirmations = self.by_room.get(room_key)
+        return MappingProxyType(confirmations) if confirmations else _EMPTY_CONFIRMATIONS
+
+    def get(self, room_key: str, write_key: str) -> WriteConfirmation | None:
+        """Return one typed write outcome for ``room_key`` and ``write_key``, if present."""
+
+        return self.by_room.get(room_key, {}).get(write_key)
+
     def has_any(self, room_key: str) -> bool:
         return bool(self.by_room.get(room_key))
 
@@ -338,14 +352,14 @@ class WriteConfirmations:
         return (
             confirmation is not None
             and confirmation.status in _CONFIRMABLE_STATUSES
-            and _recent(confirmation)
+            and is_recent(confirmation)
         )
 
     def unhealthy(self, room_key: str) -> bool:
         """Return whether a recent write failed, mismatched, or stayed unconfirmed."""
 
         return any(
-            confirmation_status(confirmation) in _UNHEALTHY_STATUSES and _recent(confirmation)
+            confirmation_status(confirmation) in _UNHEALTHY_STATUSES and is_recent(confirmation)
             for confirmation in self.by_room.get(room_key, {}).values()
         )
 
@@ -373,12 +387,14 @@ class WriteConfirmations:
         }
 
 
-def _recent(
+def is_recent(
     confirmation: WriteConfirmation,
     *,
     now: datetime | None = None,
     now_monotonic: float | None = None,
 ) -> bool:
+    """Return whether ``confirmation`` is still within the write-health retention window."""
+
     return (
         _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
         <= WRITE_HEALTH_RETENTION_SECONDS

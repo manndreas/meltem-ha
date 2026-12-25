@@ -46,7 +46,7 @@ function _paramsEqual(
   return true;
 }
 
-export interface WidgetDataOptions<T> {
+interface WidgetDataOptions<T> {
   subscribeType: string;
   fallbackType: string;
   getParams: () => Record<string, unknown>;
@@ -154,11 +154,13 @@ export class WidgetDataController<T> implements ReactiveController {
     }
   }
 
-  private _teardown(): void {
+  private _teardown(keepReadyConn: HassConnection | null = null): void {
     this._gen += 1;
     this._state = "idle";
     this._connection = null;
-    this._detachReadyListener();
+    if (!keepReadyConn || this._readyConn !== keepReadyConn) {
+      this._detachReadyListener();
+    }
     this._fallbackInFlight = false;
     const unsub = this._unsub;
     this._unsub = null;
@@ -216,6 +218,9 @@ export class WidgetDataController<T> implements ReactiveController {
       this._host.requestUpdate();
       return;
     }
+    if (!this._connected) {
+      return;
+    }
     this._attachReadyListener(this._hass.connection ?? null);
     if (!this._data && !this._loading) {
       if (Date.now() < this._retryAfterMs) {
@@ -255,23 +260,43 @@ export class WidgetDataController<T> implements ReactiveController {
     const canFetch =
       typeof this._hass.connection?.subscribeMessage === "function" ||
       typeof this._hass.callWS === "function";
-    if (!this._data && canFetch) {
-      this._loading = true;
-      this._host.requestUpdate();
+    if (!canFetch) {
+      // Do not enter fallback cooldown on a transport-less stub hass; start immediately once WS attaches.
+      this._teardown(nextConn);
+      this._attachReadyListener(nextConn);
+      this._retryAfterMs = 0;
+      if (this._loading) {
+        this._loading = false;
+        this._host.requestUpdate();
+      }
+      return false;
     }
     if (!paramsChanged && !connChanged) {
       if (this._state === "subscribed" || this._state === "subscribing") {
+        if (!this._data && this._state === "subscribing" && !this._loading) {
+          this._loading = true;
+          this._host.requestUpdate();
+        }
         return false;
       }
       if (
         this._state === "fallback" &&
         (this._fallbackInFlight || Date.now() < this._retryAfterMs)
       ) {
-        if (forceRefresh) {
+        const refreshing = forceRefresh && typeof this._hass.callWS === "function";
+        if (!this._data && (this._fallbackInFlight || refreshing) && !this._loading) {
+          this._loading = true;
+          this._host.requestUpdate();
+        }
+        if (refreshing) {
           void this.refresh();
         }
         return false;
       }
+    }
+    if (!this._data && !this._loading) {
+      this._loading = true;
+      this._host.requestUpdate();
     }
     void this._start(this._hass, params);
     return true;
@@ -316,14 +341,18 @@ export class WidgetDataController<T> implements ReactiveController {
     forceRefresh = false,
     options?: { resync?: boolean },
   ): void {
+    const shouldResync = options?.resync ?? true;
     if (targetChanged) {
       this._data = null;
       this._clockOffsetMs = 0;
+      this._loading = false;
+      this._lastParams = null;
+      // Tear down any previous target's push stream immediately so late events cannot leak in.
+      this._teardown(shouldResync ? (this._hass?.connection ?? null) : null);
     }
     this._lastWatchKey = "";
     this._error = null;
     this._retryAfterMs = 0;
-    const shouldResync = options?.resync ?? true;
     if (this._hass && shouldResync) {
       this.sync(forceRefresh);
     }
@@ -335,9 +364,10 @@ export class WidgetDataController<T> implements ReactiveController {
   }
 
   private async _start(hass: HomeAssistant, params: Record<string, unknown>): Promise<void> {
-    this._teardown();
+    const nextConn = hass.connection ?? null;
+    this._teardown(nextConn);
     const gen = this._gen;
-    this._connection = hass.connection ?? null;
+    this._connection = nextConn;
     this._attachReadyListener(this._connection);
 
     let subscribeErr: unknown = null;
@@ -349,6 +379,12 @@ export class WidgetDataController<T> implements ReactiveController {
           hass.connection,
           (payload: unknown) => {
             if (gen !== this._gen || !this._connected) return;
+            // HA delivers the initial push before subscribeMessage() resolves; promote state
+            // immediately so onData callbacks and initial renders see isSubscribed === true.
+            if (this._state === "subscribing") {
+              this._state = "subscribed";
+              this._retryAfterMs = 0;
+            }
             this._applyData(payload as T);
           },
           { type: this._options.subscribeType, ...params },

@@ -6,7 +6,7 @@
  */
 
 import { html, LitElement } from "lit";
-import { expect, test } from "vitest";
+import { afterEach, expect, test } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
 import "../../src/components/airflow_slider.ts";
@@ -31,6 +31,10 @@ class MvBrowserSelectFixture extends LitElement {
 }
 
 defineElementOnce("mv-browser-select-fixture", MvBrowserSelectFixture);
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
 
 async function nextFrame(el?: { updateComplete?: Promise<boolean> } | null): Promise<void> {
   if (el?.updateComplete) {

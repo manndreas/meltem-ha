@@ -5,9 +5,6 @@ balanced from a single register; different levels switch it to unbalanced
 mode with separate supply and extract targets.
 """
 
-# Home Assistant types entity state as cached_property; like Home Assistant Core,
-# these entities override it with plain properties computed from coordinator data.
-# pyright: reportIncompatibleVariableOverride=false
 from __future__ import annotations
 
 import math
@@ -25,6 +22,7 @@ from homeassistant.util.percentage import (
 )
 from homeassistant.util.scaling import int_states_in_range
 
+from .coercion import is_strict_int
 from .const import (
     DIRECTION_EXTRACT,
     DIRECTION_SUPPLY,
@@ -116,8 +114,7 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
             restored = extra.as_dict().get("last_on_percentage")
             if (
                 self._last_on_percentage is None
-                and isinstance(restored, int)
-                and not isinstance(restored, bool)
+                and is_strict_int(restored)
                 and 1 <= restored <= 100
             ):
                 self._last_on_percentage = restored

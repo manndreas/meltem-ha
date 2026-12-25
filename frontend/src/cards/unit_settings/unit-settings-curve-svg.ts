@@ -7,7 +7,7 @@ import { html, nothing, svg, type TemplateResult } from "lit";
 import { formatPercent } from "../../shared/format.ts";
 import type { CurveKind, CurveSvgGeometry } from "./unit-settings-logic.ts";
 
-export interface ControlCurveSvgOptions {
+interface ControlCurveSvgOptions {
   kind: CurveKind;
   geom: CurveSvgGeometry;
   startVal: number | null;

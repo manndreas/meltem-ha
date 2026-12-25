@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import probatio as vol
 from homeassistant import data_entry_flow
@@ -19,6 +20,7 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.field_visibility import ConditionOperator, FieldCondition
 from modbus_connection import ModbusUnit
 
+from .coercion import opt_int_or_none
 from .const import (
     CONF_CONNECTION_TYPE,
     CONF_HOST,
@@ -345,15 +347,71 @@ def unit_detail_placeholders(
 def stored_unit_probe(room: Mapping[str, Any]) -> UnitProbeResult:
     """Use a stored unit's identity in a flow without another gateway read."""
 
-    product_id = room.get("product_id")
     setup_code = room.get("app_setup_code")
     return UnitProbeResult(
         profile="",
         preview=None,
-        product_id=(
-            product_id if isinstance(product_id, int) and not isinstance(product_id, bool) else None
-        ),
+        product_id=opt_int_or_none(room.get("product_id")),
         app_setup_code=setup_code if isinstance(setup_code, str) else None,
+    )
+
+
+async def async_confirm_profile_mismatch_step[TResult](
+    flow: Any,
+    user_input: dict[str, Any] | None,
+    *,
+    mismatches: str,
+    on_correct: Callable[[], Awaitable[TResult] | TResult],
+    on_confirm: Callable[[], Awaitable[TResult] | TResult],
+) -> TResult:
+    """Handle the shared confirm_profile_mismatch step across all Meltem flows."""
+
+    if user_input is not None:
+        outcome = on_correct() if user_input["action"] == "correct" else on_confirm()
+        if inspect.isawaitable(outcome):
+            return cast(TResult, await outcome)
+        return outcome
+    return cast(
+        TResult,
+        flow.async_show_form(
+            step_id="confirm_profile_mismatch",
+            data_schema=PROFILE_MISMATCH_SCHEMA,
+            description_placeholders={"mismatches": mismatches},
+        ),
+    )
+
+
+def schedule_reload_if_unmanaged(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
+    """Schedule a reload only when the entry has no update listener that already reloads it."""
+
+    if not entry.update_listeners:
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+
+class _ReconfigureFlow[TResult](Protocol):
+    """Protocol shared by ConfigFlow and ConfigSubentryFlow reconfigure updates."""
+
+    def async_update_and_abort(self, *args: Any, **kwargs: Any) -> TResult: ...
+    def async_update_reload_and_abort(self, *args: Any, **kwargs: Any) -> TResult: ...
+
+
+def finish_reconfigure_update[TResult](
+    flow: _ReconfigureFlow[TResult],
+    entry: ConfigEntry[Any],
+    *args: Any,
+    reason: str = "reconfigure_successful",
+    **kwargs: Any,
+) -> TResult:
+    """Update a config entry or subentry without triggering a duplicate reload."""
+
+    if entry.update_listeners:
+        return flow.async_update_and_abort(entry, *args, reason=reason, **kwargs)
+    return flow.async_update_reload_and_abort(
+        entry,
+        *args,
+        reason=reason,
+        reload_even_if_entry_is_unchanged=False,
+        **kwargs,
     )
 
 

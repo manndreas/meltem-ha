@@ -53,7 +53,7 @@ make docs-lint
 make test-browser
 ```
 
-After changing `frontend/src/`, `frontend/schemas.py`, or `locale/*.json` /
+After changing `frontend/src/`, `custom_components/meltem_ventilation/frontend/schemas.py`, or `locale/*.json` /
 `strings.json`, regenerate all derived artifacts and auto-format with
 `make sync` (runs `ws-types`, `i18n-sync`, `frontend-build`, and `format`).
 

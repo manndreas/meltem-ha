@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  CLIMATE_CHART_SELECT_UNIT_EVENT,
-  MeltemClimateChartCard,
-} from "../src/cards/climate_chart/climate-chart-card.ts";
+import { MeltemClimateChartCard } from "../src/cards/climate_chart/climate-chart-card.ts";
 import {
   availableMetricsForMeta,
   buildAreaPath,
@@ -48,10 +45,11 @@ import {
   thresholdForMetric,
   toEpochMs,
 } from "../src/cards/climate_chart/climate-chart-logic.ts";
+import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/shared.ts";
 import type { ClimateHistoryMetaPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import { makeClimateHistoryMeta as sampleMeta } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass, mockCallWS } from "./helpers/hass.ts";
+import { captureEvents, makeMockHass, makeSubHass, mockCallWS, mountCard } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-climate-chart-card", MeltemClimateChartCard);
 
@@ -202,7 +200,7 @@ describe("climate chart pure logic", () => {
     expect(downsampleSeries(dense.slice(0, 5), 20)).toHaveLength(5);
   });
 
-  it("computes Y domains, bounds, sampling, SVG paths, and localized formatters", () => {
+  it("computes Y domains, bounds, interpolation, and gap-split SVG paths", () => {
     const meta = sampleMeta();
     expect(availableMetricsForMeta(meta)).toEqual(["airflow", "temp", "co2", "humidity", "hrv"]);
     expect(availableMetricsForMeta(null)).toEqual([]);
@@ -245,7 +243,7 @@ describe("climate chart pure logic", () => {
     const co2Dom = computeMultiSeriesYDomain("co2", { a: pts }, 1000);
     expect(co2Dom.max).toBeGreaterThanOrEqual(1000);
     expect(computeMultiSeriesBounds({ a: pts })).toEqual({ min: 480, max: 940 });
-    // CC-6: includeMinMax=false ignores hidden hourly min/max extremes.
+    // includeMinMax=false ignores hidden hourly min/max extremes.
     const spikyMulti: ChartPoint[] = [
       { t: 1000, v: 40, min: 0, max: 100 },
       { t: 2000, v: 42, min: 5, max: 95 },
@@ -264,7 +262,7 @@ describe("climate chart pure logic", () => {
     });
     expect(winterDom.min).toBeLessThan(0);
 
-    // CC-3 & CC-9: interpolateSeriesAtTimestamp defaults to clampEnds=false and honors gaps.
+    // interpolateSeriesAtTimestamp defaults to clampEnds=false and honors gaps.
     expect(interpolateSeriesAtTimestamp([], 1500)).toBeNull();
     expect(interpolateSeriesAtTimestamp(pts, 500)).toBeNull();
     expect(interpolateSeriesAtTimestamp(pts, 500, true)).toBe(500);
@@ -299,7 +297,7 @@ describe("climate chart pure logic", () => {
     expect(buildMinMaxBandPath(pts, 1000, 3000, co2Dom)).toContain("Z");
     expect(buildMinMaxBandPath([{ t: 1, v: 2 }], 0, 10, co2Dom)).toBe("");
 
-    // CC-10 & CC-3: Crossing curves split cleanly at exact zero-crossing into heating gain vs cooling triangles
+    // Crossing curves split cleanly at exact zero-crossing into heating gain vs cooling triangles
     // with PLOT_PAD_Y=6 inset, and gaps split temp-gain shading into disjoint closed polygons.
     const crossDom = { min: 10, max: 30, ticks: [10, 20, 30] };
     const crossDelta = buildTempDeltaPolygons(
@@ -341,6 +339,24 @@ describe("climate chart pure logic", () => {
     expect(interpolateSeriesAtTimestamp(stepPts, 1500, false, "step-after")).toBe(25);
     expect(interpolateSeriesAtTimestamp(stepPts, 1500, false, "linear")).toBe(35);
 
+    const gappedTempDelta = buildTempDeltaPolygons(
+      [
+        { t: 0, v: 20 },
+        { t: 1000, v: 21 },
+        { t: 3000, v: 19, gapBefore: true },
+        { t: 4000, v: 20 },
+      ],
+      [
+        { t: 0, v: 5 },
+        { t: 4000, v: 6 },
+      ],
+      0,
+      4000,
+      { min: 0, max: 25, ticks: [0, 25] },
+    );
+    expect(gappedTempDelta.gainPath.match(/Z/g)).toHaveLength(2);
+    expect(buildTempDeltaPolygons([], [], 1000, 2000, crossDom).mode).toBe("none");
+
     // Tighter Y-axis domain avoids wasting 30% headroom on typical temp & airflow ranges.
     const tempDom = computeMultiSeriesYDomain("temp", {
       room: [{ t: 1, v: 21.8 }],
@@ -355,6 +371,19 @@ describe("climate chart pure logic", () => {
     expect(houseFlowDom.max).toBeLessThanOrEqual(125);
     const vocDom = computeMultiSeriesYDomain("voc", {});
     expect(vocDom.ticks).toEqual([0, 250, 500, 750, 1000]);
+  });
+
+  it("computes X-axis ticks, daily gaps, display unit conversions, and localized formatters", () => {
+    const meta = sampleMeta();
+    const pts: ChartPoint[] = [
+      { t: 1000, v: 500, min: 480, max: 520 },
+      { t: 2000, v: 700, min: 650, max: 760 },
+      { t: 3000, v: 900, min: 850, max: 940 },
+    ];
+    const stepPts: ChartPoint[] = [
+      { t: 1000, v: 25 },
+      { t: 2000, v: 45 },
+    ];
 
     // Day-aligned 7d/30d ticks, 24h midnight markers, daily gap threshold, peak, and control status.
     const tEnd = Date.parse("2026-12-22T10:00:00Z");
@@ -393,25 +422,7 @@ describe("climate chart pure logic", () => {
     expect(dailyStats[1].gapBefore).toBeUndefined();
     expect(dailyStats[2].gapBefore).toBe(true);
 
-    const gappedTempDelta = buildTempDeltaPolygons(
-      [
-        { t: 0, v: 20 },
-        { t: 1000, v: 21 },
-        { t: 3000, v: 19, gapBefore: true },
-        { t: 4000, v: 20 },
-      ],
-      [
-        { t: 0, v: 5 },
-        { t: 4000, v: 6 },
-      ],
-      0,
-      4000,
-      { min: 0, max: 25, ticks: [0, 25] },
-    );
-    expect(gappedTempDelta.gainPath.match(/Z/g)).toHaveLength(2);
-    expect(buildTempDeltaPolygons([], [], 1000, 2000, crossDom).mode).toBe("none");
-
-    // CC-11: Display unit resolution, conversion, statistics units, and signed deltas.
+    // Display unit resolution, conversion, statistics units, and signed deltas.
     const imperialStates = {
       "sensor.living_extract_temp": { state: "71.6", attributes: { unit_of_measurement: "°F" } },
       "sensor.living_supply_flow": {
@@ -460,7 +471,7 @@ describe("climate chart pure logic", () => {
     expect(formatAxisTime(Date.parse("2026-12-22T15:30:00Z"), "24h", "en")).toMatch(/\d{2}:\d{2}/);
     expect(formatAxisTime(Date.parse("2026-12-22T15:30:00Z"), "7d", "de")).toBeTruthy();
     expect(formatTooltipTime(Date.parse("2026-12-22T15:30:00Z"), "7d", "en")).toBeTruthy();
-    // CC-16: Same-day 24h tooltip shows HH:MM only; cross-day 24h tooltip includes day/date.
+    // Same-day 24h tooltip shows HH:MM only; cross-day 24h tooltip includes day/date.
     const refEnd = new Date(2026, 11, 22, 20, 0).getTime();
     const sameDayTs = new Date(2026, 11, 22, 14, 30).getTime();
     const prevDayTs = new Date(2026, 11, 21, 20, 0).getTime();
@@ -607,7 +618,7 @@ describe("climate chart pure logic", () => {
       resolveSeriesLiveValue(tempSeries[0], undefined, houseCompareMeta, "temp", "°C"),
     ).toEqual({ value: 21.6, unavailable: false });
 
-    // M4: Fractional Y-axis ticks for kW and m³/min stay evenly spaced and formatted with real decimals.
+    // Fractional Y-axis ticks for kW and m³/min stay evenly spaced and formatted with real decimals.
     const kwDomain = computeMultiSeriesYDomain(
       "thermal",
       {
@@ -638,7 +649,7 @@ describe("climate chart pure logic", () => {
     expect(m3MinDomain.ticks).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25]);
     expect(resolveYTickDecimals(m3MinDomain.ticks)).toBe(2);
 
-    // Minor #11: > 8 rooms assign distinct secondary dash patterns so rooms 9-16 don't collide with rooms 1-8.
+    // > 8 rooms assign distinct secondary dash patterns so rooms 9-16 don't collide with rooms 1-8.
     const thirteenUnits = Array.from({ length: 13 }, (_, idx) => ({
       key: `slave_${idx + 2}`,
       name: `Room ${idx + 1}`,
@@ -656,7 +667,7 @@ describe("climate chart pure logic", () => {
     expect(manySeries[4].dash).toBe("6 3");
     expect(manySeries[12].dash).toBe("2 2 6 2");
 
-    // M2: abs-only humidity detection
+    // Absolute-humidity-only capability detection
     const absOnlyMeta = sampleMeta({
       entities: {
         supply_air_flow: "sensor.living_supply_flow",
@@ -736,10 +747,11 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       return {};
     });
 
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({ unit: "slave_2", show_unit_selector: true });
-    el.hass = makeMockHass({ callWS });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", show_unit_selector: true },
+      makeMockHass({ callWS }),
+    );
 
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
@@ -873,16 +885,17 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       return {};
     });
 
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({
-      scope: "room",
-      entity: "sensor.living_co2",
-      default_metric: "co2",
-      default_range: "6h",
-      show_header: false,
-    });
-    el.hass = makeMockHass({ callWS });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      {
+        scope: "room",
+        entity: "sensor.living_co2",
+        default_metric: "co2",
+        default_range: "6h",
+        show_header: false,
+      },
+      makeMockHass({ callWS }),
+    );
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mv-skeleton")).not.toBeNull();
 
@@ -896,10 +909,11 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
     // Initial meta error -> error box + retry recovers.
     mode = "meta_err";
-    const el2 = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el2.setConfig({ unit: "slave_2" });
-    el2.hass = makeMockHass({ callWS });
-    document.body.appendChild(el2);
+    const el2 = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2" },
+      makeMockHass({ callWS }),
+    );
     await vi.waitFor(() => {
       expect(el2.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
     });
@@ -912,26 +926,27 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
 
   it("handles recorder_unavailable, generic series errors with retry, and not-found states", async () => {
     let mode: "recorder_missing" | "ws_error" | "not_found" | "ok" = "recorder_missing";
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({ unit: "slave_2", language: "de" });
-    el.hass = makeMockHass({
-      language: "de",
-      callWS: async (msg) => {
-        if (msg.type === "meltem_ventilation/climate_history_meta") {
-          return mode === "not_found"
-            ? sampleMeta({ found: false })
-            : sampleMeta({ available: false });
-        }
-        if (mode === "recorder_missing") {
-          throw { code: "unknown_command", message: "Unknown command" };
-        }
-        if (mode === "ws_error") {
-          throw new Error("Database busy");
-        }
-        return {};
-      },
-    });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") {
+            return mode === "not_found"
+              ? sampleMeta({ found: false })
+              : sampleMeta({ available: false });
+          }
+          if (mode === "recorder_missing") {
+            throw { code: "unknown_command", message: "Unknown command" };
+          }
+          if (mode === "ws_error") {
+            throw new Error("Database busy");
+          }
+          return {};
+        },
+      }),
+    );
 
     await vi.waitFor(() => {
       expect(el.shadowRoot?.textContent).toContain("Recorder");
@@ -970,10 +985,11 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         return {};
       },
     });
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({ unit: "slave_2", language: "en" });
-    el.hass = hass;
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", language: "en" },
+      hass,
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-empty-plot")).not.toBeNull();
     });
@@ -989,23 +1005,24 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     await vi.waitFor(() => expect(historyCalls).toBe(2));
 
     // Blur and pointercancel clear crosshair hover cleanly.
-    const singleEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    singleEl.setConfig({
-      unit: "slave_2",
-      language: "en",
-      compact_title: true,
-      show_profile_badge: false,
-    });
-    singleEl.hass = makeMockHass({
-      callWS: async (msg) => {
-        if (msg.type === "meltem_ventilation/climate_history_meta") return sampleMeta();
-        return {
-          "sensor.living_supply_flow": [{ s: "40", lu: 1_766_430_000 }],
-          "sensor.living_extract_flow": [{ s: "40", lu: 1_766_430_000 }],
-        };
+    const singleEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      {
+        unit: "slave_2",
+        language: "en",
+        compact_title: true,
+        show_profile_badge: false,
       },
-    });
-    document.body.appendChild(singleEl);
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return sampleMeta();
+          return {
+            "sensor.living_supply_flow": [{ s: "40", lu: 1_766_430_000 }],
+            "sensor.living_extract_flow": [{ s: "40", lu: 1_766_430_000 }],
+          };
+        },
+      }),
+    );
     await vi.waitFor(() => {
       expect(singleEl.shadowRoot?.querySelector(".mc-plot-wrap")).not.toBeNull();
     });
@@ -1028,7 +1045,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(singleEl.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
   });
 
-  it("recovers cleanly after disconnecting mid-fetch (CC-1) and ignores out-of-order responses", async () => {
+  it("recovers cleanly after disconnecting mid-fetch and ignores out-of-order responses", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const deferredHistory: Array<(val: Record<string, unknown>) => void> = [];
     const callWS = vi.fn(async (msg: Record<string, unknown>) => {
@@ -1043,10 +1060,11 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       return {};
     });
 
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({ unit: "slave_2" });
-    el.hass = makeMockHass({ callWS });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2" },
+      makeMockHass({ callWS }),
+    );
     await vi.waitFor(() => expect(deferredHistory).toHaveLength(1));
 
     // Disconnect while first history fetch is still in flight.
@@ -1105,7 +1123,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(el.shadowRoot?.querySelector(".mc-span-text")?.textContent).toContain("°C");
   });
 
-  it("keeps select value, shows loading state, clears stale errors, and surfaces post-load WS errors on unit switch (CC-2, SH-5)", async () => {
+  it("keeps select value, shows loading state, clears stale errors, and surfaces post-load WS errors on unit switch", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const pendingMeta: {
       resolve?: (val: ClimateHistoryMetaPayload) => void;
@@ -1144,10 +1162,11 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       };
     });
 
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({ unit: "slave_2", show_unit_selector: true });
-    el.hass = makeMockHass({ callWS });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", show_unit_selector: true },
+      makeMockHass({ callWS }),
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
     });
@@ -1159,6 +1178,9 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     sel.dispatchEvent(new Event("change", { bubbles: true }));
     await el.updateComplete;
     expect(sel.value).toBe("slave_3");
+    const skelStage = el.shadowRoot?.querySelector(".mc-skel-stage");
+    expect(skelStage?.getAttribute("aria-busy")).toBe("true");
+    expect(skelStage?.getAttribute("aria-label")).toBe("Loading…");
     expect(el.shadowRoot?.querySelector(".mc-skel-plot")).not.toBeNull();
     expect(el.shadowRoot?.querySelector(".mc-empty-plot")).toBeNull();
 
@@ -1180,7 +1202,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     });
   });
 
-  it("preserves user tab/range on unrelated setConfig updates, normalizes YAML params, and falls back unsupported metrics (CC-8)", async () => {
+  it("preserves user tab/range on unrelated setConfig updates, normalizes YAML params, and falls back unsupported metrics", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const metaCalls: Array<Record<string, unknown>> = [];
     const callWS = vi.fn(async (msg: Record<string, unknown>) => {
@@ -1202,17 +1224,18 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       };
     });
 
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
     // Numeric YAML unit + invalid scope should normalize cleanly.
-    el.setConfig({
-      scope: "invalid" as unknown as "room",
-      unit: 2 as unknown as string,
-      default_metric: "airflow",
-      default_range: "24h",
-      show_unit_selector: true,
-    });
-    el.hass = makeMockHass({ callWS });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      {
+        scope: "invalid" as unknown as "room",
+        unit: 2 as unknown as string,
+        default_metric: "airflow",
+        default_range: "24h",
+        show_unit_selector: true,
+      },
+      makeMockHass({ callWS }),
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
     });
@@ -1256,7 +1279,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     });
   });
 
-  it("handles imperial units (CC-11), 7d multi-series bounds (CC-6), gap tooltips (CC-3/CC-9), and visibility refresh (CC-7)", async () => {
+  it("handles imperial units, 7d multi-series bounds, gap tooltips, and visibility refresh", async () => {
     vi.useFakeTimers();
     try {
       const baseNow = Date.parse("2026-12-22T20:00:00Z");
@@ -1294,43 +1317,44 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         };
       });
 
-      const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-      el.setConfig({ unit: "slave_2", default_metric: "temp" });
-      el.hass = makeMockHass({
-        states: {
-          "sensor.living_extract_temp": {
-            state: "72.5",
-            attributes: { unit_of_measurement: "°F" },
+      const el = mountCard<MeltemClimateChartCard>(
+        "mv-test-climate-chart-card",
+        { unit: "slave_2", default_metric: "temp" },
+        makeMockHass({
+          states: {
+            "sensor.living_extract_temp": {
+              state: "72.5",
+              attributes: { unit_of_measurement: "°F" },
+            },
+            "sensor.living_supply_temp": {
+              state: "68.4",
+              attributes: { unit_of_measurement: "°F" },
+            },
+            "sensor.living_outdoor_temp": {
+              state: "41.0",
+              attributes: { unit_of_measurement: "°F" },
+            },
+            "sensor.living_supply_flow": {
+              state: "25",
+              attributes: { unit_of_measurement: "ft³/min" },
+            },
+            "sensor.living_extract_flow": {
+              state: "24",
+              attributes: { unit_of_measurement: "ft³/min" },
+            },
           },
-          "sensor.living_supply_temp": {
-            state: "68.4",
-            attributes: { unit_of_measurement: "°F" },
-          },
-          "sensor.living_outdoor_temp": {
-            state: "41.0",
-            attributes: { unit_of_measurement: "°F" },
-          },
-          "sensor.living_supply_flow": {
-            state: "25",
-            attributes: { unit_of_measurement: "ft³/min" },
-          },
-          "sensor.living_extract_flow": {
-            state: "24",
-            attributes: { unit_of_measurement: "ft³/min" },
-          },
-        },
-        callWS,
-      });
-      document.body.appendChild(el);
+          callWS,
+        }),
+      );
       await vi.waitFor(() => {
         expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
       });
 
-      // CC-11: °F unit shown on Y-axis and span text.
+      // °F unit shown on Y-axis and span text.
       expect(el.shadowRoot?.querySelector(".mc-y-unit")?.textContent).toBe("°F");
       expect(el.shadowRoot?.querySelector(".mc-span-text")?.textContent).toContain("°F");
 
-      // CC-9: Hovering at first point (outside outdoor_temp span) shows — for Outdoor & omits ΔT.
+      // Hovering at first point (outside outdoor_temp span) shows — for Outdoor & omits ΔT.
       const plotWrap = el.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
       plotWrap.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
       await el.updateComplete;
@@ -1359,7 +1383,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       expect(span).toContain("26\u00a0ft³/min");
       expect(span).not.toContain("60\u00a0ft³/min");
 
-      // CC-7: Visibility refresh ignores < 60s returns and fires when returning visible after >= 60s.
+      // Visibility refresh ignores < 60s returns and fires when returning visible after >= 60s.
       const beforeShortVisCalls = wsCalls.length;
       vi.advanceTimersByTime(10_000);
       Object.defineProperty(document, "hidden", { value: false, configurable: true });
@@ -1381,7 +1405,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     }
   });
 
-  it("supports touch scrubbing with outside-tap dismiss (CC-4) and dynamic tooltip clamping", async () => {
+  it("supports touch scrubbing with outside-tap dismiss and dynamic tooltip clamping", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const callWS = vi.fn(async (msg: Record<string, unknown>) => {
       if (msg.type === "meltem_ventilation/climate_history_meta") {
@@ -1401,10 +1425,11 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       };
     });
 
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({ unit: "slave_2", language: "en" });
-    el.hass = makeMockHass({ callWS });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", language: "en" },
+      makeMockHass({ callWS }),
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-wrap")).not.toBeNull();
     });
@@ -1508,7 +1533,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(el.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
   });
 
-  it("implements WAI-ARIA tabs, interactive plot role, sr-live extraLine, contextual tooltips, and zero-CLS stale switching (CC-5, CC-13, CC-14)", async () => {
+  it("implements WAI-ARIA tabs, interactive plot role, sr-live extraLine, contextual tooltips, and zero-CLS stale switching", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     let deferTemp = false;
     let resolveTemp!: (val: Record<string, unknown>) => void;
@@ -1551,15 +1576,16 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       };
     });
 
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({ unit: "slave_2", language: "en" });
-    el.hass = makeMockHass({ callWS });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", language: "en" },
+      makeMockHass({ callWS }),
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
     });
 
-    // CC-5: Complete tablist/tab/tabpanel semantics + roving tabindex.
+    // Complete tablist/tab/tabpanel semantics + roving tabindex.
     const tablist = el.shadowRoot?.querySelector(".mc-tabs");
     expect(tablist?.getAttribute("role")).toBe("tablist");
     expect(tablist?.getAttribute("aria-label")).toBe("Chart metrics");
@@ -1572,7 +1598,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(tabpanel?.getAttribute("role")).toBe("tabpanel");
     expect(tabpanel?.getAttribute("aria-labelledby")).toBe("mc-tab-airflow");
 
-    // CC-14: Range group aria-label, interactive plot role, enriched aria-label, and sr-live gating.
+    // Range group aria-label, interactive plot role, enriched aria-label, and sr-live gating.
     const rangeGroup = el.shadowRoot?.querySelector(".mc-ranges");
     expect(rangeGroup?.getAttribute("aria-label")).toBe("Time range");
     const plotWrap = el.shadowRoot?.querySelector(".mc-plot-wrap") as HTMLElement;
@@ -1606,7 +1632,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(srLive?.textContent).toContain("Balance");
     expect(srLive?.textContent).toContain("+5\u00a0m³/h");
 
-    // CC-5 + CC-13: ArrowRight on active tab switches to Temps, keeping previous chart dimmed under .is-stale (zero CLS).
+    // ArrowRight on active tab switches to Temps, keeping previous chart dimmed under .is-stale (zero CLS).
     deferTemp = true;
     tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     await el.updateComplete;
@@ -1663,7 +1689,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     );
   });
 
-  it("handles house-unavailable copy (CC-16), recovery selector on not_found, non-duplicate threshold, quarter X labels, and plain-unit 7d color (CC-17)", async () => {
+  it("handles house-unavailable copy, recovery selector on not_found, non-duplicate threshold, quarter X labels, and plain-unit 7d color", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     let mode: "not_found" | "house_offline" | "plain_7d" | "co2_empty" = "not_found";
 
@@ -1712,19 +1738,20 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       return {};
     });
 
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    el.setConfig({ unit: "deleted_unit", show_unit_selector: true, language: "en" });
-    el.hass = makeMockHass({ callWS });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "deleted_unit", show_unit_selector: true, language: "en" },
+      makeMockHass({ callWS }),
+    );
 
-    // CC-17: not_found with show_unit_selector still renders the dropdown so the user can recover.
+    // not_found with show_unit_selector still renders the dropdown so the user can recover.
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
     const recoverySel = el.shadowRoot?.querySelector<HTMLSelectElement>(".mc-unit-select");
     expect(recoverySel).not.toBeNull();
 
-    // CC-16: Recover to offline whole-house -> shows house-specific unavailable alert.
+    // Recover to offline whole-house -> shows house-specific unavailable alert.
     mode = "house_offline";
     if (recoverySel) {
       recoverySel.value = "__house__";
@@ -1736,7 +1763,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       );
     });
 
-    // CC-17: Plain M-WRG-S 7d exhaust temperature derives min-max band color from exhaust series (not orange).
+    // Plain M-WRG-S 7d exhaust temperature derives min-max band color from exhaust series (not orange).
     mode = "plain_7d";
     el.setConfig({ unit: "slave_3", default_metric: "temp", default_range: "7d", language: "en" });
     await vi.waitFor(() => {
@@ -1748,7 +1775,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       1,
     );
 
-    // CC-17: When CO2 has no plotted points (no legend), toolbar displays threshold text.
+    // When CO2 has no plotted points (no legend), toolbar displays threshold text.
     mode = "co2_empty";
     el.setConfig({ unit: "slave_2", default_metric: "co2", default_range: "24h", language: "en" });
     await vi.waitFor(() => {
@@ -1775,60 +1802,61 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         voc_extract_air: 410,
       },
     });
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    Object.defineProperty(el, "clientWidth", { value: 860, configurable: true });
-    el.setConfig({
-      unit: "slave_2",
-      default_metric: "temp",
-      default_range: "24h",
-      show_unit_selector: true,
-      language: "en",
-    });
-    el.hass = makeMockHass({
-      callWS: async (msg) => {
-        wsCalls.push(msg);
-        if (msg.type === "meltem_ventilation/climate_history_meta") {
-          return msg.unit === "slave_3"
-            ? { ...vocMeta, unit_key: "slave_3", name: "Bath" }
-            : vocMeta;
-        }
-        if (msg.type === "recorder/statistics_during_period") {
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      {
+        unit: "slave_2",
+        default_metric: "temp",
+        default_range: "24h",
+        show_unit_selector: true,
+        language: "en",
+      },
+      makeMockHass({
+        callWS: async (msg) => {
+          wsCalls.push(msg);
+          if (msg.type === "meltem_ventilation/climate_history_meta") {
+            return msg.unit === "slave_3"
+              ? { ...vocMeta, unit_key: "slave_3", name: "Bath" }
+              : vocMeta;
+          }
+          if (msg.type === "recorder/statistics_during_period") {
+            return {
+              "sensor.living_voc_supply": [
+                { start: nowMs - 2 * 86_400_000, mean: 320, min: 250, max: 400 },
+                { start: nowMs - 86_400_000, mean: 380, min: 300, max: 460 },
+              ],
+            };
+          }
           return {
+            "sensor.living_extract_temp": [
+              { s: "21.2", lu: (nowMs - 6 * 3_600_000) / 1000 },
+              { s: "21.8", lu: nowMs / 1000 },
+            ],
+            "sensor.living_supply_temp": [
+              { s: "19.2", lu: (nowMs - 6 * 3_600_000) / 1000 },
+              { s: "19.6", lu: nowMs / 1000 },
+            ],
+            "sensor.living_outdoor_temp": [
+              { s: "4.0", lu: (nowMs - 6 * 3_600_000) / 1000 },
+              { s: "7.4", lu: nowMs / 1000 },
+            ],
+            "sensor.living_exhaust_temp": [
+              { s: "7.2", lu: (nowMs - 6 * 3_600_000) / 1000 },
+              { s: "9.8", lu: nowMs / 1000 },
+            ],
+            "sensor.living_co2": [
+              { s: "620", lu: (nowMs - 6 * 3_600_000) / 1000 },
+              { s: "840", lu: nowMs / 1000 },
+            ],
             "sensor.living_voc_supply": [
-              { start: nowMs - 2 * 86_400_000, mean: 320, min: 250, max: 400 },
-              { start: nowMs - 86_400_000, mean: 380, min: 300, max: 460 },
+              { s: "320", lu: (nowMs - 6 * 3_600_000) / 1000 },
+              { s: "380", lu: nowMs / 1000 },
             ],
           };
-        }
-        return {
-          "sensor.living_extract_temp": [
-            { s: "21.2", lu: (nowMs - 6 * 3_600_000) / 1000 },
-            { s: "21.8", lu: nowMs / 1000 },
-          ],
-          "sensor.living_supply_temp": [
-            { s: "19.2", lu: (nowMs - 6 * 3_600_000) / 1000 },
-            { s: "19.6", lu: nowMs / 1000 },
-          ],
-          "sensor.living_outdoor_temp": [
-            { s: "4.0", lu: (nowMs - 6 * 3_600_000) / 1000 },
-            { s: "7.4", lu: nowMs / 1000 },
-          ],
-          "sensor.living_exhaust_temp": [
-            { s: "7.2", lu: (nowMs - 6 * 3_600_000) / 1000 },
-            { s: "9.8", lu: nowMs / 1000 },
-          ],
-          "sensor.living_co2": [
-            { s: "620", lu: (nowMs - 6 * 3_600_000) / 1000 },
-            { s: "840", lu: nowMs / 1000 },
-          ],
-          "sensor.living_voc_supply": [
-            { s: "320", lu: (nowMs - 6 * 3_600_000) / 1000 },
-            { s: "380", lu: nowMs / 1000 },
-          ],
-        };
-      },
-    });
-    document.body.appendChild(el);
+        },
+      }),
+      { clientWidth: 860 },
+    );
 
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
@@ -1891,16 +1919,17 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     });
 
     // Narrow card (< 480px) renders docked scrub readout above plot with dismiss button.
-    const narrowEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    Object.defineProperty(narrowEl, "clientWidth", { value: 360, configurable: true });
-    narrowEl.setConfig({
-      unit: "slave_2",
-      default_metric: "co2",
-      show_header: false,
-      show_unit_selector: true,
-    });
-    narrowEl.hass = el.hass;
-    document.body.appendChild(narrowEl);
+    const narrowEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      {
+        unit: "slave_2",
+        default_metric: "co2",
+        show_header: false,
+        show_unit_selector: true,
+      },
+      el.hass,
+      { clientWidth: 360 },
+    );
     await vi.waitFor(() => {
       expect(narrowEl.shadowRoot?.querySelector(".mc-plot-wrap")).not.toBeNull();
     });
@@ -1913,7 +1942,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(narrowEl.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
   });
 
-  it("supports AP 6 house multi-room comparison and opt-in thermal power curves", async () => {
+  it("supports house multi-room comparison and opt-in thermal power curves", async () => {
     const nowMs = Date.parse("2026-12-22T20:00:00Z");
     const t0 = nowMs - 7_200_000;
     const t1 = nowMs - 3_600_000;
@@ -1997,41 +2026,42 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     });
 
     const wsCalls: Array<Record<string, unknown>> = [];
-    const el = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    Object.defineProperty(el, "clientWidth", { value: 760, configurable: true });
-    el.setConfig({ scope: "house", default_metric: "temp", show_unit_selector: true });
-    el.hass = makeMockHass({
-      callWS: async (msg) => {
-        wsCalls.push(msg);
-        if (msg.type === "meltem_ventilation/climate_history_meta") {
-          return houseCompareMeta;
-        }
-        if (msg.type === "history/history_during_period") {
-          const ids = (msg.entity_ids as string[]) ?? [];
-          const res: Record<string, unknown[]> = {};
-          for (const id of ids) {
-            const val = id.includes("office_temp")
-              ? 22.8
-              : id.includes("living_temp")
-                ? 21.6
-                : id.includes("bed_temp")
-                  ? 19.4
-                  : id.includes("hrv_power")
-                    ? 420
-                    : id.includes("loss_power")
-                      ? 68
-                      : 50;
-            res[id] = [
-              { s: String(val - 0.4), lu: t0 / 1000 },
-              { s: String(val), lu: t1 / 1000 },
-            ];
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { scope: "house", default_metric: "temp", show_unit_selector: true },
+      makeMockHass({
+        callWS: async (msg) => {
+          wsCalls.push(msg);
+          if (msg.type === "meltem_ventilation/climate_history_meta") {
+            return houseCompareMeta;
           }
-          return res;
-        }
-        return {};
-      },
-    });
-    document.body.appendChild(el);
+          if (msg.type === "history/history_during_period") {
+            const ids = (msg.entity_ids as string[]) ?? [];
+            const res: Record<string, unknown[]> = {};
+            for (const id of ids) {
+              const val = id.includes("office_temp")
+                ? 22.8
+                : id.includes("living_temp")
+                  ? 21.6
+                  : id.includes("bed_temp")
+                    ? 19.4
+                    : id.includes("hrv_power")
+                      ? 420
+                      : id.includes("loss_power")
+                        ? 68
+                        : 50;
+              res[id] = [
+                { s: String(val - 0.4), lu: t0 / 1000 },
+                { s: String(val), lu: t1 / 1000 },
+              ];
+            }
+            return res;
+          }
+          return {};
+        },
+      }),
+      { clientWidth: 760 },
+    );
 
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(3);
@@ -2106,33 +2136,34 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         absolute_humidity_supply_air: 7.9,
       },
     });
-    const roomEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    Object.defineProperty(roomEl, "clientWidth", { value: 760, configurable: true });
-    roomEl.setConfig({ unit: "slave_2", default_metric: "humidity" });
-    roomEl.hass = makeMockHass({
-      callWS: async (msg) => {
-        if (msg.type === "meltem_ventilation/climate_history_meta") return roomWithAbsMeta;
-        if (msg.type === "history/history_during_period") {
-          const res: Record<string, unknown[]> = {};
-          for (const id of (msg.entity_ids as string[]) ?? []) {
-            const v = id.includes("abs_ext")
-              ? 10.2
-              : id.includes("abs_sup")
-                ? 7.9
-                : id.includes("rh_extract")
-                  ? 55
-                  : 40;
-            res[id] = [
-              { s: String(v), lu: t0 / 1000 },
-              { s: String(v), lu: t1 / 1000 },
-            ];
+    const roomEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", default_metric: "humidity" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return roomWithAbsMeta;
+          if (msg.type === "history/history_during_period") {
+            const res: Record<string, unknown[]> = {};
+            for (const id of (msg.entity_ids as string[]) ?? []) {
+              const v = id.includes("abs_ext")
+                ? 10.2
+                : id.includes("abs_sup")
+                  ? 7.9
+                  : id.includes("rh_extract")
+                    ? 55
+                    : 40;
+              res[id] = [
+                { s: String(v), lu: t0 / 1000 },
+                { s: String(v), lu: t1 / 1000 },
+              ];
+            }
+            return res;
           }
-          return res;
-        }
-        return {};
-      },
-    });
-    document.body.appendChild(roomEl);
+          return {};
+        },
+      }),
+      { clientWidth: 760 },
+    );
     await vi.waitFor(() => {
       expect(roomEl.shadowRoot?.querySelector(".mc-hum-mode")).not.toBeNull();
     });
@@ -2157,7 +2188,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     );
     roomEl.remove();
 
-    // M2 & M3: abs-only humidity auto-selects g/m³, hides switch, and suppresses delta when supply hidden.
+    // Absolute-humidity-only units auto-select g/m³, hide mode switch, and suppress delta when supply is hidden.
     const absOnlyMeta = sampleMeta({
       entities: {
         supply_air_flow: "sensor.living_supply_flow",
@@ -2171,29 +2202,30 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       },
     });
     const absFetchedIds: string[][] = [];
-    const absEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    Object.defineProperty(absEl, "clientWidth", { value: 760, configurable: true });
-    absEl.setConfig({ unit: "slave_2", default_metric: "humidity" });
-    absEl.hass = makeMockHass({
-      callWS: async (msg) => {
-        if (msg.type === "meltem_ventilation/climate_history_meta") return absOnlyMeta;
-        if (msg.type === "history/history_during_period") {
-          const ids = (msg.entity_ids as string[]) ?? [];
-          absFetchedIds.push(ids);
-          const res: Record<string, unknown[]> = {};
-          for (const id of ids) {
-            const val = id.includes("abs_ext") ? 10.4 : 8.1;
-            res[id] = [
-              { s: String(val), lu: t0 / 1000 },
-              { s: String(val), lu: t1 / 1000 },
-            ];
+    const absEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", default_metric: "humidity" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return absOnlyMeta;
+          if (msg.type === "history/history_during_period") {
+            const ids = (msg.entity_ids as string[]) ?? [];
+            absFetchedIds.push(ids);
+            const res: Record<string, unknown[]> = {};
+            for (const id of ids) {
+              const val = id.includes("abs_ext") ? 10.4 : 8.1;
+              res[id] = [
+                { s: String(val), lu: t0 / 1000 },
+                { s: String(val), lu: t1 / 1000 },
+              ];
+            }
+            return res;
           }
-          return res;
-        }
-        return {};
-      },
-    });
-    document.body.appendChild(absEl);
+          return {};
+        },
+      }),
+      { clientWidth: 760 },
+    );
     await vi.waitFor(() => {
       expect(absEl.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("g/m³");
     });
@@ -2219,41 +2251,42 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     const t1 = nowMs - 1_800_000;
     let resolveTempFetch!: (val: Record<string, unknown>) => void;
     let resolveStatsFetch!: (val: Record<string, unknown>) => void;
-    const raceEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    Object.defineProperty(raceEl, "clientWidth", { value: 760, configurable: true });
-    raceEl.setConfig({ unit: "slave_2", default_metric: "airflow" });
-    raceEl.hass = makeMockHass({
-      callWS: (msg) => {
-        if (msg.type === "meltem_ventilation/climate_history_meta") {
-          return Promise.resolve(sampleMeta());
-        }
-        if (msg.type === "history/history_during_period") {
-          const ids = (msg.entity_ids as string[]) ?? [];
-          if (ids.includes("sensor.living_extract_temp")) {
-            return new Promise<Record<string, unknown>>((resolve) => {
-              resolveTempFetch = resolve;
+    const raceEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", default_metric: "airflow" },
+      makeMockHass({
+        callWS: (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") {
+            return Promise.resolve(sampleMeta());
+          }
+          if (msg.type === "history/history_during_period") {
+            const ids = (msg.entity_ids as string[]) ?? [];
+            if (ids.includes("sensor.living_extract_temp")) {
+              return new Promise<Record<string, unknown>>((resolve) => {
+                resolveTempFetch = resolve;
+              });
+            }
+            return Promise.resolve({
+              "sensor.living_supply_flow": [
+                { s: "40", lu: t0 / 1000 },
+                { s: "45", lu: t1 / 1000 },
+              ],
+              "sensor.living_extract_flow": [
+                { s: "35", lu: t0 / 1000 },
+                { s: "40", lu: t1 / 1000 },
+              ],
             });
           }
-          return Promise.resolve({
-            "sensor.living_supply_flow": [
-              { s: "40", lu: t0 / 1000 },
-              { s: "45", lu: t1 / 1000 },
-            ],
-            "sensor.living_extract_flow": [
-              { s: "35", lu: t0 / 1000 },
-              { s: "40", lu: t1 / 1000 },
-            ],
-          });
-        }
-        if (msg.type === "recorder/statistics_during_period") {
-          return new Promise<Record<string, unknown>>((resolve) => {
-            resolveStatsFetch = resolve;
-          });
-        }
-        return Promise.resolve({});
-      },
-    });
-    document.body.appendChild(raceEl);
+          if (msg.type === "recorder/statistics_during_period") {
+            return new Promise<Record<string, unknown>>((resolve) => {
+              resolveStatsFetch = resolve;
+            });
+          }
+          return Promise.resolve({});
+        },
+      }),
+      { clientWidth: 760 },
+    );
     await vi.waitFor(() => {
       expect(raceEl.shadowRoot?.querySelectorAll('svg.mc-plot-svg path[fill="none"]').length).toBe(
         2,
@@ -2292,7 +2325,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     expect(raceEl.shadowRoot?.querySelector(".mc-no-data")).toBeNull();
     expect(raceEl.shadowRoot?.querySelectorAll('svg.mc-plot-svg path[fill="none"]').length).toBe(2);
 
-    // M3: Hide extract airflow on 24h -> Balance delta disappears; switch to 7d with 1 visible series -> Min/Max shown.
+    // Hiding extract airflow on 24h removes Balance delta; switching to 7d with 1 visible series shows Min/Max.
     const flowLegBtns = Array.from(
       raceEl.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.mc-leg-btn") ?? [],
     );
@@ -2332,7 +2365,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     const t0 = nowMs - 3_600_000;
     const t1 = nowMs - 1_800_000;
 
-    // Minor #10: Multi-room tab live summary collapses equal rounded bounds (87.1 & 87.4 -> "87%", never "87–87%").
+    // Multi-room tab live summary collapses equal rounded bounds (87.1 & 87.4 -> "87%", never "87–87%").
     const dupBoundsMeta = sampleMeta({
       scope: "house",
       unit_key: null,
@@ -2355,21 +2388,22 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         },
       ],
     });
-    const dupEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    Object.defineProperty(dupEl, "clientWidth", { value: 760, configurable: true });
-    dupEl.setConfig({ scope: "house", default_metric: "hrv" });
-    dupEl.hass = makeMockHass({
-      callWS: async (msg) =>
-        msg.type === "meltem_ventilation/climate_history_meta" ? dupBoundsMeta : {},
-    });
-    document.body.appendChild(dupEl);
+    const dupEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { scope: "house", default_metric: "hrv" },
+      makeMockHass({
+        callWS: async (msg) =>
+          msg.type === "meltem_ventilation/climate_history_meta" ? dupBoundsMeta : {},
+      }),
+      { clientWidth: 760 },
+    );
     await vi.waitFor(() => {
       expect(dupEl.shadowRoot?.querySelector(".mc-single-live")?.textContent).toContain("87%");
     });
     expect(dupEl.shadowRoot?.querySelector(".mc-single-live")?.textContent).not.toContain("87–87");
     dupEl.remove();
 
-    // M14 & Nit #4: Legend renders inline SVG swatches with distinct real stroke-dasharray values per room and includes live values in aria-label.
+    // Legend renders inline SVG swatches with distinct real stroke-dasharray values per room and includes live values in aria-label.
     const eightRoomsMeta = sampleMeta({
       scope: "house",
       unit_key: null,
@@ -2383,24 +2417,25 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
         live: { extract_air_temperature: 20 + idx * 0.5 },
       })),
     });
-    const legEl = document.createElement("mv-test-climate-chart-card") as MeltemClimateChartCard;
-    Object.defineProperty(legEl, "clientWidth", { value: 760, configurable: true });
-    legEl.setConfig({ scope: "house", default_metric: "temp" });
-    legEl.hass = makeMockHass({
-      callWS: async (msg) => {
-        if (msg.type === "meltem_ventilation/climate_history_meta") return eightRoomsMeta;
-        const ids = (msg.entity_ids as string[]) ?? [];
-        const out: Record<string, unknown[]> = {};
-        ids.forEach((id, idx) => {
-          out[id] = [
-            { s: String(20 + idx * 0.5), lu: t0 / 1000 },
-            { s: String(20.4 + idx * 0.5), lu: t1 / 1000 },
-          ];
-        });
-        return out;
-      },
-    });
-    document.body.appendChild(legEl);
+    const legEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { scope: "house", default_metric: "temp" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return eightRoomsMeta;
+          const ids = (msg.entity_ids as string[]) ?? [];
+          const out: Record<string, unknown[]> = {};
+          ids.forEach((id, idx) => {
+            out[id] = [
+              { s: String(20 + idx * 0.5), lu: t0 / 1000 },
+              { s: String(20.4 + idx * 0.5), lu: t1 / 1000 },
+            ];
+          });
+          return out;
+        },
+      }),
+      { clientWidth: 760 },
+    );
     await vi.waitFor(() => {
       expect(legEl.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(8);
     });

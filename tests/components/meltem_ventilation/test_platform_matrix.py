@@ -28,6 +28,7 @@ from custom_components.meltem_ventilation.const import (
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
 )
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemModbusError,
     supported_entity_keys_for_profile,
@@ -644,7 +645,7 @@ async def test_external_input_number_reads_only_while_enabled(
     read_setting.return_value = value
     coordinator.async_set_updated_data({"unit_1": RoomState(target_level=30)})
     async with coordinator._gateway_lock:
-        assert await coordinator._async_read_optional_gateway_values_due() == {"unit_1"}
+        assert (await coordinator._async_read_optional_gateway_values_due()).room_keys == {"unit_1"}
     coordinator.async_update_listeners()
     await hass.async_block_till_done()
 
@@ -715,6 +716,13 @@ async def test_app_setup_code_keeps_stored_code_when_runtime_read_fails(
     assert await hass.config_entries.async_unload(entry_id)
 
 
+def _stop_polling(coordinator: MeltemDataUpdateCoordinator) -> None:
+    """Pause scheduled Modbus polls while keeping entity diagnostic timers active."""
+
+    coordinator._polling_stopped = True
+    coordinator._async_cancel_poll_timer()
+
+
 async def test_room_connectivity_updates_without_reads_and_stops_after_unload(
     hass: HomeAssistant, setup_profile: SetupProfile
 ) -> None:
@@ -722,7 +730,7 @@ async def test_room_connectivity_updates_without_reads_and_stops_after_unload(
     entry = hass.config_entries.async_get_entry(entry_id)
     assert entry is not None
     coordinator = entry.runtime_data.coordinator
-    await coordinator.async_shutdown()
+    _stop_polling(coordinator)
     coordinator.client.read_room.reset_mock()
     registry = er.async_get(hass)
     connectivity_id = registry.async_get_entity_id(
@@ -774,7 +782,7 @@ async def test_read_health_updates_without_reads_and_stops_after_unload(
     entry = hass.config_entries.async_get_entry(entry_id)
     assert entry is not None
     coordinator = entry.runtime_data.coordinator
-    await coordinator.async_shutdown()
+    _stop_polling(coordinator)
     coordinator.client.read_room.reset_mock()
     entity_id = er.async_get(hass).async_get_entity_id(
         Platform.BINARY_SENSOR, DOMAIN, f"{DOMAIN}_{entry_id}_unit_1_data_health"
@@ -841,7 +849,7 @@ async def test_gateway_answer_timestamp_survives_outage_without_reads(
     entry = hass.config_entries.async_get_entry(entry_id)
     assert entry is not None
     coordinator = entry.runtime_data.coordinator
-    await coordinator.async_shutdown()
+    _stop_polling(coordinator)
     coordinator.client.read_room.reset_mock()
     coordinator.last_update_success = False
 

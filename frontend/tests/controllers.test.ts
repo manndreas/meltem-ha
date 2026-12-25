@@ -1,7 +1,8 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CardWidthController, type CardWidthHost } from "../src/controllers/card_width.ts";
+import { EscapeController } from "../src/controllers/escape.ts";
 import { IntervalController } from "../src/controllers/interval.ts";
 import { WidgetDataController } from "../src/controllers/widget_data.ts";
 import type { HomeAssistant } from "../src/types.ts";
@@ -35,38 +36,140 @@ class TestHost implements ReactiveControllerHost {
 }
 
 describe("IntervalController", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it("starts, deduplicates identical intervals, stops, and cleans up on disconnect", () => {
     vi.useFakeTimers();
+    try {
+      const host = new TestHost();
+      const ctrl = new IntervalController(host);
+      const cb = vi.fn();
+
+      expect(ctrl.running).toBe(false);
+      expect(ctrl.intervalMs).toBe(0);
+      ctrl.ensure(cb, 1000);
+      ctrl.ensure(cb, 1000);
+      expect(ctrl.running).toBe(true);
+      expect(ctrl.intervalMs).toBe(1000);
+
+      vi.advanceTimersByTime(2500);
+      expect(cb).toHaveBeenCalledTimes(2);
+
+      host.disconnect();
+      expect(ctrl.running).toBe(false);
+      vi.advanceTimersByTime(3000);
+      expect(cb).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pauses ticks when hidden, invokes onVisible on resume, updates callbacks at same ms, and detaches visibility listener", () => {
+    vi.useFakeTimers();
+    const origHiddenDesc = Object.getOwnPropertyDescriptor(document, "hidden");
+    const origVisDesc = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    const setHidden = (hidden: boolean): void => {
+      Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+      Object.defineProperty(document, "visibilityState", {
+        value: hidden ? "hidden" : "visible",
+        configurable: true,
+      });
+    };
+    try {
+      const host = new TestHost();
+      const ctrl = new IntervalController(host);
+      const tick1 = vi.fn();
+      const tick2 = vi.fn();
+      const onVisible = vi.fn();
+
+      setHidden(true);
+      ctrl.ensure(tick1, 1000, { pauseWhenHidden: true, onVisible });
+      vi.advanceTimersByTime(3000);
+      expect(tick1).not.toHaveBeenCalled();
+
+      // visibilitychange while still hidden does not invoke onVisible.
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(onVisible).not.toHaveBeenCalled();
+
+      // Returning visible triggers onVisible immediately and resumes ticks.
+      setHidden(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(onVisible).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1000);
+      expect(tick1).toHaveBeenCalledTimes(1);
+
+      // Calling ensure() with the same ms refreshes callback and detaches visibility listener when onVisible is omitted.
+      ctrl.ensure(tick2, 1000);
+      vi.advanceTimersByTime(1000);
+      expect(tick1).toHaveBeenCalledTimes(1);
+      expect(tick2).toHaveBeenCalledTimes(1);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(onVisible).toHaveBeenCalledTimes(1);
+
+      // Re-attaching onVisible at same ms and disconnecting removes the listener cleanly.
+      const onVisible2 = vi.fn();
+      ctrl.ensure(tick2, 1000, { pauseWhenHidden: true, onVisible: onVisible2 });
+      host.disconnect();
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(onVisible2).not.toHaveBeenCalled();
+    } finally {
+      if (origHiddenDesc) {
+        Object.defineProperty(document, "hidden", origHiddenDesc);
+      } else {
+        Object.defineProperty(document, "hidden", { value: false, configurable: true });
+      }
+      if (origVisDesc) {
+        Object.defineProperty(document, "visibilityState", origVisDesc);
+      } else {
+        Object.defineProperty(document, "visibilityState", {
+          value: "visible",
+          configurable: true,
+        });
+      }
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("EscapeController", () => {
+  it("listens on document only while active, ignores non-Escape and defaultPrevented events, and cleans up on disconnect", () => {
     const host = new TestHost();
-    const ctrl = new IntervalController(host);
-    const cb = vi.fn();
+    const ctrl = new EscapeController(host);
+    const onEscape = vi.fn();
 
-    expect(ctrl.running).toBe(false);
-    expect(ctrl.intervalMs).toBe(0);
-    ctrl.ensure(cb, 1000);
-    ctrl.ensure(cb, 1000);
-    expect(ctrl.running).toBe(true);
-    expect(ctrl.intervalMs).toBe(1000);
+    expect(ctrl.active).toBe(false);
+    ctrl.sync(false, onEscape);
+    expect(ctrl.active).toBe(false);
 
-    vi.advanceTimersByTime(2500);
-    expect(cb).toHaveBeenCalledTimes(2);
+    ctrl.sync(true, onEscape);
+    expect(ctrl.active).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onEscape).not.toHaveBeenCalled();
 
+    const prevented = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    prevented.preventDefault();
+    document.dispatchEvent(prevented);
+    expect(onEscape).not.toHaveBeenCalled();
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onEscape).toHaveBeenCalledTimes(1);
+
+    ctrl.sync(false);
+    expect(ctrl.active).toBe(false);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onEscape).toHaveBeenCalledTimes(1);
+
+    ctrl.sync(true, onEscape);
     host.disconnect();
-    expect(ctrl.running).toBe(false);
-    vi.advanceTimersByTime(3000);
-    expect(cb).toHaveBeenCalledTimes(2);
+    expect(ctrl.active).toBe(false);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onEscape).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("CardWidthController", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it("seeds width from clientWidth, observes ha-card contentRect changes, swaps targets, and disconnects", () => {
     const callbacks: ResizeObserverCallback[] = [];
     const observed: Element[] = [];
@@ -226,7 +329,7 @@ describe("WidgetDataController", () => {
     expect(ctrl.isSubscribed).toBe(false);
     await ctrl.refresh();
 
-    // Missing callWS enters fallback cleanly without throwing.
+    // Missing transport stays idle cleanly without throwing or arming cooldown.
     host.connect();
     params = { k: 4 };
     ctrl.setHass({} as HomeAssistant);
@@ -507,6 +610,309 @@ describe("WidgetDataController", () => {
     const cooldownSpy = vi.spyOn(JSON, "stringify");
     errCtrl.setHass(errHass);
     expect(cooldownSpy).not.toHaveBeenCalled();
-    cooldownSpy.mockRestore();
+  });
+
+  it("skips ready listener while detached, avoids loading-tick update churn, and keeps listener across param resyncs", async () => {
+    const addSpy = vi.fn();
+    const removeSpy = vi.fn();
+    let resolveSub!: (fn: () => void) => void;
+    const subscribeSpy = vi.fn(
+      () =>
+        new Promise<() => void>((resolve) => {
+          resolveSub = resolve;
+        }),
+    );
+    const hass: HomeAssistant = {
+      connection: {
+        subscribeMessage: subscribeSpy,
+        addEventListener: addSpy,
+        removeEventListener: removeSpy,
+      },
+      callWS: mockCallWS(async () => ({ ok: true })),
+    };
+
+    // 1. Detached Element host must not attach a "ready" listener on setHass().
+    const detachedEl = document.createElement("div") as unknown as HTMLElement &
+      ReactiveControllerHost;
+    const controllers: ReactiveController[] = [];
+    let elUpdates = 0;
+    detachedEl.addController = (c) => controllers.push(c);
+    detachedEl.removeController = () => {};
+    detachedEl.requestUpdate = () => {
+      elUpdates += 1;
+    };
+    Object.defineProperty(detachedEl, "updateComplete", { value: Promise.resolve(true) });
+
+    let unit = "slave_2";
+    const ctrl = new WidgetDataController<{ ok: boolean }>(detachedEl, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => ({ unit }),
+      getWatchKey: () => "",
+    });
+    ctrl.setHass(hass);
+    expect(addSpy).not.toHaveBeenCalled();
+    expect(subscribeSpy).not.toHaveBeenCalled();
+
+    // Connecting attaches the ready listener once and starts loading once.
+    ctrl.hostConnected();
+    expect(addSpy).toHaveBeenCalledTimes(1);
+    expect(removeSpy).not.toHaveBeenCalled();
+    expect(ctrl.loading).toBe(true);
+    const updatesAfterStart = elUpdates;
+
+    // 2. Repeated HA state ticks during initial load must not trigger extra requestUpdate() calls.
+    ctrl.setHass(hass);
+    ctrl.setHass(hass);
+    expect(elUpdates).toBe(updatesAfterStart);
+    expect(addSpy).toHaveBeenCalledTimes(1);
+    expect(removeSpy).not.toHaveBeenCalled();
+
+    const firstUnsub = vi.fn();
+    resolveSub(firstUnsub);
+    await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
+
+    // 3. Re-subscribing on the same connection (param change) must not detach/re-attach "ready".
+    unit = "slave_3";
+    ctrl.setHass(hass);
+    expect(firstUnsub).toHaveBeenCalledOnce();
+    expect(addSpy).toHaveBeenCalledTimes(1);
+    expect(removeSpy).not.toHaveBeenCalled();
+
+    ctrl.hostDisconnected();
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not enter fallback cooldown on a transport-less stub hass and clears loading if transport disappears", async () => {
+    const host = new TestHost();
+    const ctrl = new WidgetDataController<{ supply: number }>(host, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => ({ unit: "slave_2" }),
+      getWatchKey: () => "",
+    });
+
+    // Stub hass without subscribeMessage or callWS stays idle with zero cooldown.
+    ctrl.setHass({} as HomeAssistant);
+    expect(ctrl.loading).toBe(false);
+    expect(ctrl.retryAfterMs).toBe(0);
+    expect(ctrl.sync(false)).toBe(false);
+
+    // Subsequent callWS-only hass with connection=null and unchanged params fetches immediately.
+    const callWS = mockCallWS(async () => ({ supply: 42 }));
+    ctrl.setHass({
+      connection: null as unknown as HomeAssistant["connection"],
+      callWS,
+    });
+    await vi.waitFor(() => expect(ctrl.data).toEqual({ supply: 42 }));
+    expect(callWS).toHaveBeenCalledTimes(1);
+    expect(ctrl.loading).toBe(false);
+
+    // Losing transport mid-load clears loading so the card is not stuck in a skeleton.
+    const loadHost = new TestHost();
+    const loadCtrl = new WidgetDataController<{ supply: number }>(loadHost, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => ({ unit: "slave_2" }),
+      getWatchKey: () => "",
+    });
+    let resolveSlow!: (val: { supply: number }) => void;
+    loadCtrl.setHass(
+      makeMockHass({
+        callWS: () =>
+          new Promise<{ supply: number }>((resolve) => {
+            resolveSlow = resolve;
+          }),
+      }),
+    );
+    expect(loadCtrl.loading).toBe(true);
+    loadCtrl.setHass({} as HomeAssistant);
+    expect(loadCtrl.loading).toBe(false);
+    expect(loadCtrl.retryAfterMs).toBe(0);
+    resolveSlow({ supply: 99 });
+    await Promise.resolve();
+    expect(loadCtrl.data).toBeNull();
+  });
+
+  it("does not trap loading state when sync() runs during fallback cooldown without data", async () => {
+    const host = new TestHost();
+    let fail = true;
+    const callWS = mockCallWS(async () => {
+      if (fail) throw new Error("Gateway busy");
+      return { ok: true };
+    });
+    const hass = makeMockHass({ callWS });
+
+    const ctrl = new WidgetDataController<{ ok: boolean }>(host, {
+      subscribeType: "meltem_ventilation/subscribe_house_overview",
+      fallbackType: "meltem_ventilation/house_overview",
+      getParams: () => ({ language: "en" }),
+      getWatchKey: () => "",
+      retryCooldownMs: 30_000,
+    });
+
+    ctrl.setHass(hass);
+    await vi.waitFor(() => expect(ctrl.error).toBe("Gateway busy"));
+    expect(ctrl.loading).toBe(false);
+    expect(ctrl.retryAfterMs).toBeGreaterThan(Date.now());
+
+    // sync(false) during active fallback cooldown must leave loading=false.
+    const updatesBefore = host.updates;
+    expect(ctrl.sync(false)).toBe(false);
+    expect(ctrl.loading).toBe(false);
+    expect(host.updates).toBe(updatesBefore);
+    expect(callWS).toHaveBeenCalledTimes(1);
+
+    // sync(true) with callWS refreshes and clears loading once complete.
+    fail = false;
+    expect(ctrl.sync(true)).toBe(false);
+    expect(ctrl.loading).toBe(true);
+    await vi.waitFor(() => expect(ctrl.data).toEqual({ ok: true }));
+    expect(ctrl.loading).toBe(false);
+
+    // Subscribe-only hass in error cooldown must not set loading on sync(false) or sync(true).
+    const subOnlyHost = new TestHost();
+    const subOnlyCtrl = new WidgetDataController<{ ok: boolean }>(subOnlyHost, {
+      subscribeType: "meltem_ventilation/subscribe_house_overview",
+      fallbackType: "meltem_ventilation/house_overview",
+      getParams: () => ({ language: "en" }),
+      getWatchKey: () => "",
+      retryCooldownMs: 30_000,
+    });
+    subOnlyCtrl.setHass({
+      connection: {
+        subscribeMessage: vi.fn(async () => {
+          throw new Error("socket closed");
+        }),
+      },
+      callWS: undefined as unknown as HomeAssistant["callWS"],
+    });
+    await vi.waitFor(() => expect(subOnlyCtrl.error).toBe("socket closed"));
+    expect(subOnlyCtrl.sync(false)).toBe(false);
+    expect(subOnlyCtrl.loading).toBe(false);
+    expect(subOnlyCtrl.sync(true)).toBe(false);
+    expect(subOnlyCtrl.loading).toBe(false);
+  });
+
+  it("tears down active subscriptions and resets loading on target change without resync or hass", async () => {
+    const host = new TestHost();
+    const pushHold: { cb: ((payload: unknown) => void) | null } = { cb: null };
+    const unsub = vi.fn();
+    let unit = "slave_2";
+
+    const ctrl = new WidgetDataController<{ unit: string; server_now_utc?: string }>(host, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => ({ unit }),
+      getWatchKey: () => "",
+    });
+
+    const hass = makeMockHass({
+      connection: {
+        subscribeMessage: vi.fn(async (cb) => {
+          pushHold.cb = cb as (payload: unknown) => void;
+          return unsub;
+        }),
+      },
+    });
+
+    ctrl.setHass(hass);
+    await vi.waitFor(() => expect(ctrl.isSubscribed).toBe(true));
+    pushHold.cb?.({ unit: "slave_2", server_now_utc: "2026-12-22T20:00:00Z" });
+    expect(ctrl.data?.unit).toBe("slave_2");
+
+    // Target change with resync=false must unsubscribe and block late pushes from the old unit.
+    unit = "slave_3";
+    ctrl.resetForConfig(true, false, { resync: false });
+    expect(unsub).toHaveBeenCalledOnce();
+    expect(ctrl.data).toBeNull();
+    expect(ctrl.loading).toBe(false);
+    expect(ctrl.isSubscribed).toBe(false);
+    expect(ctrl.clockOffsetMs).toBe(0);
+
+    pushHold.cb?.({ unit: "slave_2" });
+    expect(ctrl.data).toBeNull();
+
+    // Target change while an initial subscribe is still pending clears loading and drops late ack.
+    let resolvePending!: (fn: () => void) => void;
+    const pendingUnsub = vi.fn();
+    const pendingHass = makeMockHass({
+      connection: {
+        subscribeMessage: vi.fn(
+          () =>
+            new Promise<() => void>((resolve) => {
+              resolvePending = resolve;
+            }),
+        ),
+      },
+    });
+    ctrl.setHass(pendingHass);
+    expect(ctrl.loading).toBe(true);
+    unit = "slave_4";
+    ctrl.resetForConfig(true, false, { resync: false });
+    expect(ctrl.loading).toBe(false);
+    resolvePending(pendingUnsub);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(pendingUnsub).toHaveBeenCalledOnce();
+
+    // Target change with hass=null resets state cleanly.
+    ctrl.setHass(null);
+    ctrl.resetForConfig(true);
+    expect(ctrl.data).toBeNull();
+    expect(ctrl.loading).toBe(false);
+    expect(ctrl.clockOffsetMs).toBe(0);
+  });
+
+  it("promotes isSubscribed before onData when initial push arrives before subscribeMessage resolves", async () => {
+    const observed: Array<{ subscribed: boolean; loading: boolean; retryAfter: number }> = [];
+    const renderStates: boolean[] = [];
+    const host = new TestHost();
+    let resolveSub!: (fn: () => void) => void;
+    const unsub = vi.fn();
+
+    const ctrl = new WidgetDataController<{ supply: number }>(host, {
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      getParams: () => ({ unit: "slave_2" }),
+      getWatchKey: () => "",
+      onData: () => {
+        observed.push({
+          subscribed: ctrl.isSubscribed,
+          loading: ctrl.loading,
+          retryAfter: ctrl.retryAfterMs,
+        });
+      },
+    });
+    const origRequestUpdate = host.requestUpdate.bind(host);
+    host.requestUpdate = () => {
+      if (ctrl.data !== null) {
+        renderStates.push(ctrl.isSubscribed);
+      }
+      origRequestUpdate();
+    };
+
+    const hass = makeMockHass({
+      connection: {
+        subscribeMessage: vi.fn((cb) => {
+          (cb as (payload: unknown) => void)({ supply: 55 });
+          return new Promise<() => void>((resolve) => {
+            resolveSub = resolve;
+          });
+        }),
+      },
+    });
+
+    ctrl.setHass(hass);
+    expect(ctrl.data).toEqual({ supply: 55 });
+    expect(ctrl.isSubscribed).toBe(true);
+    expect(observed).toEqual([{ subscribed: true, loading: false, retryAfter: 0 }]);
+    expect(renderStates).toEqual([true]);
+
+    resolveSub(unsub);
+    await Promise.resolve();
+    await Promise.resolve();
+    host.disconnect();
+    expect(unsub).toHaveBeenCalledOnce();
   });
 });

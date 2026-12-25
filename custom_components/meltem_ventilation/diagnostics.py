@@ -12,6 +12,7 @@ from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
 
 from . import read_health
+from .coercion import opt_str
 from .const import CONF_CONNECTION_TYPE, CONF_HOST, CONF_PORT, CONNECTION_SERIAL
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .gateway_connection import SerialGatewayConnection, gateway_connection_from_data
@@ -64,8 +65,7 @@ def connection_secret(data: Mapping[str, Any]) -> str:
             else (CONF_HOST, CONF_PORT)
         )
         for key in keys:
-            raw = data.get(key)
-            if isinstance(raw, str) and (secret := raw.strip()):
+            if (secret := opt_str(data.get(key))) is not None:
                 return secret
         return ""
     return connection.port if isinstance(connection, SerialGatewayConnection) else connection.host

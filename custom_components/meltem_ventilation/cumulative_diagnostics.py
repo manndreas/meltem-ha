@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .coercion import is_strict_int
 from .const import DOMAIN
 from .device.transport import RequestOutcome
 
@@ -287,7 +288,7 @@ class CumulativeDiagnostics:
 
 
 def _count(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+    return value if is_strict_int(value) and value >= 0 else 0
 
 
 def _nested_counters(value: object, *, depth: int = 2) -> dict[str, Any]:

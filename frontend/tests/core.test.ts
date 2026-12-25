@@ -32,7 +32,6 @@ import {
   resolveRoomHref,
   runSequentialUnitWrites,
   tCard,
-  unrefTimer,
 } from "../src/cards/shared.ts";
 import { MeltemSystemHealthCard } from "../src/cards/system_health/system-health-card.ts";
 import { MeltemUnitSettingsCard } from "../src/cards/unit_settings/unit-settings-card.ts";
@@ -55,6 +54,7 @@ import {
   resolveIntlLocale,
   resolveTemperatureUnit,
 } from "../src/shared/format.ts";
+import { unrefTimer } from "../src/shared/timer.ts";
 import {
   MeltemDashboardStrategy,
   MeltemSectionStrategy,
@@ -62,7 +62,7 @@ import {
 } from "../src/strategy.ts";
 import { dismissFallbackToast, showToast } from "../src/toast.ts";
 import type { HomeAssistant } from "../src/types.ts";
-import { captureEvents, makeMockHass, mockCallWS } from "./helpers/hass.ts";
+import { captureEvents, makeMockHass, mockCallWS, settle } from "./helpers/hass.ts";
 
 describe("errors", () => {
   it("extracts messages from Error, strings, HA objects, nested errors, codes, and fallback", () => {
@@ -212,7 +212,26 @@ describe("format & shared utilities", () => {
     expect(detectLang(undefined, undefined, "de")).toBe("de");
     document.documentElement.lang = "de-AT";
     expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-AT");
+    const shell = document.createElement("home-assistant") as HTMLElement & {
+      hass?: { language?: string };
+    };
+    shell.hass = { language: "de-CH" };
+    document.body.appendChild(shell);
+    expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-CH");
+    shell.remove();
+    document.documentElement.lang = "";
+    expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe(
+      navigator.language,
+    );
     document.documentElement.lang = "en";
+
+    // settle() resolves cleanly even when fake timers are active.
+    vi.useFakeTimers();
+    try {
+      await settle({ updateComplete: Promise.resolve(true) });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("covers shared domain, navigation, focus, and sequential Modbus write helpers", async () => {

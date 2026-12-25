@@ -134,6 +134,7 @@ def _widget_command_schema(ws_type: str, spec: WidgetCommandSpec) -> vol.Schema:
     fields: dict[Any, Any] = {
         vol.Required("type"): ws_type,
         vol.Optional("language"): str,
+        vol.Optional("entry_id"): str,
     }
     if spec.include_unit:
         fields[vol.Optional("unit")] = str
@@ -154,7 +155,10 @@ def _extract_widget_kwargs(
     msg: Mapping[str, Any],
     connection: websocket_api.ActiveConnection,
 ) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {"language": opt_str(msg.get("language"))}
+    kwargs: dict[str, Any] = {
+        "language": opt_str(msg.get("language")),
+        "entry_id": opt_str(msg.get("entry_id")),
+    }
     if spec.include_unit:
         kwargs["unit"] = opt_str(msg.get("unit"))
     if spec.include_entity_id:
@@ -213,19 +217,24 @@ def _ws_handle_dashboard_config(
 
     language = opt_str(msg.get("language"))
     unit = opt_str(msg.get("unit"))
+    entry_id = opt_str(msg.get("entry_id"))
     if (section := opt_str(msg.get("section"))) is not None:
         connection.send_result(
             msg["id"],
-            build_section_config(hass, section=section, unit=unit, language=language),
+            build_section_config(
+                hass, section=section, unit=unit, entry_id=entry_id, language=language
+            ),
         )
         return
     if (view := opt_str(msg.get("view"))) is not None:
         connection.send_result(
             msg["id"],
-            build_view_config(hass, view=view, unit=unit, language=language),
+            build_view_config(hass, view=view, unit=unit, entry_id=entry_id, language=language),
         )
         return
-    connection.send_result(msg["id"], build_dashboard_config(hass, language=language))
+    connection.send_result(
+        msg["id"], build_dashboard_config(hass, entry_id=entry_id, language=language)
+    )
 
 
 def register_ws_commands(hass: HomeAssistant) -> None:
@@ -239,6 +248,7 @@ def register_ws_commands(hass: HomeAssistant) -> None:
             {
                 vol.Required("type"): WS_TYPE_DASHBOARD_CONFIG,
                 vol.Optional("language"): str,
+                vol.Optional("entry_id"): str,
                 vol.Optional("view"): str,
                 vol.Optional("section"): str,
                 vol.Optional("unit"): str,

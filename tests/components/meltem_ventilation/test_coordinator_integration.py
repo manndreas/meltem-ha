@@ -73,6 +73,9 @@ from ._coordinator_test_helpers import (
     build_polling_coordinator as _build,
 )
 from ._coordinator_test_helpers import (
+    build_with_fresh_airflow as _build_with_fresh_airflow,
+)
+from ._coordinator_test_helpers import (
     due_job as _due_job,
 )
 from ._coordinator_test_helpers import (
@@ -85,7 +88,6 @@ from ._coordinator_test_helpers import (
     with_health as _with_health,
 )
 from .common import (
-    FakeCoordinatorClient,
     allow_next_read,
     confirm_pending_writes,
     execute_job,
@@ -97,12 +99,6 @@ from .common import (
 )
 
 pytestmark = pytest.mark.usefixtures("skip_settle_delays")
-
-
-def _build_with_fresh_airflow(
-    hass: HomeAssistant,
-) -> tuple[MeltemDataUpdateCoordinator, FakeCoordinatorClient]:
-    return _build(hass, fresh_read_groups=("flow", "flow_control"))
 
 
 def _fresh_manual_state() -> RoomState:

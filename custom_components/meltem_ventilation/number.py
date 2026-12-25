@@ -4,9 +4,6 @@ Each write is read back from the gateway before the call returns, so the
 entity shows the value the unit actually stored after step normalization.
 """
 
-# Home Assistant types entity state as cached_property; like Home Assistant Core,
-# these entities override it with plain properties computed from coordinator data.
-# pyright: reportIncompatibleVariableOverride=false
 from __future__ import annotations
 
 import math

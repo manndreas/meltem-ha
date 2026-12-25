@@ -35,6 +35,9 @@
     "value_on": "Ein",
     "value_off": "Aus"
   },
+  "format": {
+    "percent": "{value} %"
+  },
   "common_ui": {
     "retry": "Erneut versuchen",
     "cancel": "Abbrechen",

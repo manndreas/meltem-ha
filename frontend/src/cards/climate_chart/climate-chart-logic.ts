@@ -47,7 +47,7 @@ export interface ClimateChartCardConfig {
   language?: string;
 }
 
-export type ChartSeriesLabelKey = ClimateChartCardI18nKey | CommonUiI18nKey;
+type ChartSeriesLabelKey = ClimateChartCardI18nKey | CommonUiI18nKey;
 
 export interface ChartSeriesDescriptor {
   key: string;
@@ -73,7 +73,7 @@ export interface SeriesBounds {
   max: number;
 }
 
-export interface LiveValueResult {
+interface LiveValueResult {
   value: number | null;
   unavailable: boolean;
 }

@@ -92,7 +92,7 @@ export function renderCardSkeleton(heights: readonly number[], ariaLabel?: strin
   `;
 }
 
-export interface CardChromeStateOptions {
+interface CardChromeStateOptions {
   loading: boolean;
   hasData: boolean;
   error: string | null;
@@ -142,29 +142,25 @@ export function renderCardChromeState(opts: CardChromeStateOptions): TemplateRes
   return null;
 }
 
-export interface CardHeaderOptions {
+interface CardHeaderOptions {
   icon: string;
   title: string;
   titleSuffix?: TemplateResult | typeof nothing;
   trailing?: TemplateResult | typeof nothing;
-  headerClass?: string;
-  titleClass?: string;
   /** Render the title wrapper as a semantic `<h2>` instead of a `<div>`. */
   heading?: boolean;
 }
 
 /** Render a standard Tier-0 `.mv-card-header` bar. */
 export function renderCardHeader(opts: CardHeaderOptions): TemplateResult {
-  const headerCls = opts.headerClass ? `mv-card-header ${opts.headerClass}` : "mv-card-header";
-  const titleCls = opts.titleClass ? `mv-card-title ${opts.titleClass}` : "mv-card-title";
   const titleBody = html`
     <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
     <span>${opts.title}</span>
     ${opts.titleSuffix ?? nothing}
   `;
   return html`
-    <div class=${headerCls}>
-      ${opts.heading ? html`<h2 class=${titleCls}>${titleBody}</h2>` : html`<div class=${titleCls}>${titleBody}</div>`}
+    <div class="mv-card-header">
+      ${opts.heading ? html`<h2 class="mv-card-title">${titleBody}</h2>` : html`<div class="mv-card-title">${titleBody}</div>`}
       ${opts.trailing ?? nothing}
     </div>
   `;
@@ -177,7 +173,7 @@ export function alertSeverityIcon(severity: AlertSeverity): string {
   return "mdi:information-outline";
 }
 
-export interface AlertRowOptions {
+interface AlertRowOptions {
   severity: AlertSeverity;
   icon?: string;
   title: string;
@@ -218,7 +214,7 @@ export function renderAlertRow(opts: AlertRowOptions): TemplateResult {
   `;
 }
 
-export interface EntityChipOptions {
+interface EntityChipOptions {
   entityId?: string | null;
   icon?: string;
   label: string | TemplateResult;

@@ -4,9 +4,6 @@ This platform exposes read-only measurements. Which sensors a unit gets follows
 from the profile selected for it during setup.
 """
 
-# Home Assistant types entity state as cached_property; like Home Assistant Core,
-# these entities override it with plain properties computed from coordinator data.
-# pyright: reportIncompatibleVariableOverride=false
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +12,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from operator import attrgetter
-from typing import TypeIs
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -37,6 +33,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .coercion import is_strict_int
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import (
     MeltemEntity,
@@ -67,6 +64,7 @@ from .thermal_energy import (
     MeltemGatewayHeatRecoveryEnergySensor,
     MeltemHeatRecoveryEnergySensor,
 )
+from .units import GatewayAggregate, gateway_aggregate
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -122,92 +120,6 @@ class MeltemGatewayAggregateSensorDescription(SensorEntityDescription):
     entity_registry_enabled_default: bool = True
 
 
-@dataclass(frozen=True)
-class _GatewayAggregate:
-    value: int | float | None
-    attributes: dict[str, object]
-
-
-@dataclass(frozen=True, slots=True)
-class _GatewayAggregateSpec:
-    read_groups: tuple[str, ...]
-    room_value: Callable[[RoomConfig, RoomState], int | float | None]
-    only_supported_entity: str | None = None
-
-
-def _is_int(value: object) -> TypeIs[int]:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _int_field(room: RoomConfig, state: RoomState, key: str) -> int | None:
-    if not room.supports(key):
-        return None
-    value = getattr(state, key, None)
-    return value if _is_int(value) else None
-
-
-def _room_airflow_delta(room: RoomConfig, state: RoomState) -> int | None:
-    supply = _int_field(room, state, "supply_air_flow")
-    extract = _int_field(room, state, "extract_air_flow")
-    return None if supply is None or extract is None else supply - extract
-
-
-_GATEWAY_AGGREGATE_SPECS: dict[str, _GatewayAggregateSpec] = {
-    "supply_air_flow": _GatewayAggregateSpec(
-        read_groups=("flow",),
-        room_value=lambda room, state: _int_field(room, state, "supply_air_flow"),
-    ),
-    "extract_air_flow": _GatewayAggregateSpec(
-        read_groups=("flow",),
-        room_value=lambda room, state: _int_field(room, state, "extract_air_flow"),
-    ),
-    "airflow_delta": _GatewayAggregateSpec(
-        read_groups=("flow",),
-        room_value=_room_airflow_delta,
-    ),
-    "heat_recovery_power": _GatewayAggregateSpec(
-        read_groups=("temperature", "flow"),
-        room_value=lambda _room, state: room_heat_recovery_power(state),
-        only_supported_entity="heat_recovery_power",
-    ),
-    "heat_loss_power": _GatewayAggregateSpec(
-        read_groups=("temperature", "flow"),
-        room_value=lambda _room, state: room_heat_loss_power(state),
-        only_supported_entity="heat_loss_power",
-    ),
-}
-
-
-def _gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> _GatewayAggregate:
-    spec = _GATEWAY_AGGREGATE_SPECS[key]
-    update_ok = coordinator.last_update_success
-    values: list[int | float] = []
-    unknown_units: dict[str, str] = {}
-    for room in coordinator.rooms:
-        if spec.only_supported_entity is not None and not room_has_entity(
-            room, spec.only_supported_entity
-        ):
-            continue
-        state = coordinator.safe_data.get(room.key)
-        value = None if state is None else spec.room_value(room, state)
-        if (
-            not update_ok
-            or value is None
-            or not coordinator.room_available(room.key)
-            or not all(
-                coordinator.read_group_available(room.key, group) for group in spec.read_groups
-            )
-        ):
-            unknown_units[room.key] = coordinator.unit_display_name(room)
-            continue
-        values.append(value)
-    complete = bool(values) and not unknown_units
-    return _GatewayAggregate(
-        sum(values) if complete else None,
-        {"complete": complete, "unknown_units": unknown_units},
-    )
-
-
 def _gateway_transport_sample_attributes(
     coordinator: MeltemDataUpdateCoordinator,
 ) -> dict[str, object]:
@@ -225,7 +137,7 @@ def _gateway_last_answer(coordinator: MeltemDataUpdateCoordinator) -> datetime |
 
 def _gateway_uptime_days(coordinator: MeltemDataUpdateCoordinator) -> float | None:
     uptime = coordinator.optional_gateway_value("uptime")
-    return None if not isinstance(uptime, int) else uptime / 86_400
+    return None if not is_strict_int(uptime) else uptime / 86_400
 
 
 def _gateway_utc_clock(coordinator: MeltemDataUpdateCoordinator) -> datetime | None:
@@ -235,7 +147,7 @@ def _gateway_utc_clock(coordinator: MeltemDataUpdateCoordinator) -> datetime | N
 
 def _gateway_connected_devices(coordinator: MeltemDataUpdateCoordinator) -> int | None:
     count = coordinator.optional_gateway_value("connected_devices")
-    return count if isinstance(count, int) else None
+    return count if is_strict_int(count) else None
 
 
 def _gateway_rf_value(coordinator: MeltemDataUpdateCoordinator, key: str) -> int | float | None:
@@ -790,16 +702,16 @@ class MeltemGatewayAggregateSensor(MeltemGatewayEntity, SensorEntity):
     ) -> None:
         super().__init__(coordinator, entry_id, description.key)
         self.entity_description = description
-        self._cached_aggregate: _GatewayAggregate | None = None
+        self._cached_aggregate: GatewayAggregate | None = None
 
-    def _aggregate(self) -> _GatewayAggregate:
+    def _aggregate(self) -> GatewayAggregate:
         if self._cached_aggregate is not None:
             return self._cached_aggregate
-        return _gateway_aggregate(self.coordinator, self.entity_description.aggregate_key)
+        return gateway_aggregate(self.coordinator, self.entity_description.aggregate_key)
 
     @callback
     def _async_write_ha_state(self) -> None:
-        self._cached_aggregate = _gateway_aggregate(
+        self._cached_aggregate = gateway_aggregate(
             self.coordinator, self.entity_description.aggregate_key
         )
         try:

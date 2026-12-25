@@ -30,6 +30,7 @@ import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   CLIMATE_CHART_SELECT_UNIT_EVENT,
   dispatchMoreInfo,
+  focusShadowElement,
   normalizeTargetRef,
   resolveCardLang,
 } from "../shared.ts";
@@ -44,7 +45,6 @@ import {
 } from "./climate-chart-chrome.ts";
 import {
   availableMetricsForMeta,
-  type ChartPoint,
   type ChartSeriesDescriptor,
   type ClimateChartCardConfig,
   type HumidityChartMode,
@@ -68,16 +68,6 @@ import {
 import { ChartScrubController } from "./climate-chart-scrub.ts";
 import { ChartSeriesController } from "./climate-chart-series.ts";
 import { CLIMATE_CHART_STYLES, MV_SELECT_STYLES } from "./climate-chart-styles.ts";
-
-export type {
-  ChartPoint,
-  ClimateChartCardConfig,
-  HumidityChartMode,
-  MeltemChartMetric,
-  MeltemChartRange,
-};
-
-export { CLIMATE_CHART_SELECT_UNIT_EVENT };
 
 const _META = cardMeta("meltem-climate-chart-card");
 const _RANGES: readonly MeltemChartRange[] = ["6h", "24h", "7d", "30d"];
@@ -495,9 +485,7 @@ export class MeltemClimateChartCard extends LitElement {
     ev.preventDefault();
     const nextMetric = availMetrics[nextIdx];
     this._selectMetric(nextMetric);
-    void this.updateComplete.then(() => {
-      this.shadowRoot?.getElementById(`mc-tab-${nextMetric}`)?.focus();
-    });
+    focusShadowElement(this, `#mc-tab-${nextMetric}`);
   }
 
   private _selectTarget(val: string): void {
@@ -543,7 +531,7 @@ export class MeltemClimateChartCard extends LitElement {
       const houseSkel = this._config.scope === "house";
       return html`
         <ha-card>
-          <div class="mv-skeleton" aria-busy="true">
+          <div class="mv-skeleton" aria-busy="true" aria-label=${text.common("loading")}>
             <div class="mv-skel-box" style="width:48%"></div>
             ${
               !houseSkel

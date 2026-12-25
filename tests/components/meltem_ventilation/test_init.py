@@ -281,6 +281,9 @@ class TestAsyncSetupEntry:
         # The first refresh runs in the background so setup stays fast.
         create_task.assert_called_once()
         assert isinstance(entry.runtime_data, MeltemRuntimeData)
+        assert hass.services.has_service(DOMAIN, "set_airflow")
+        assert hass.services.has_service(DOMAIN, "set_cross_ventilation")
+        assert hass.services.has_service(DOMAIN, "export_dashboard_config")
 
     @pytest.mark.parametrize("error", [RuntimeError("platform failed"), asyncio.CancelledError()])
     async def test_setup_failure_after_coordinator_removes_runtime_data(

@@ -10,6 +10,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.util.hass_dict import HassKey
 
 from ..const import DOMAIN
 from .dashboard import (
@@ -55,9 +56,9 @@ __all__ = [
     "register_entity_registry_sync",
 ]
 
-_WS_REGISTERED_KEY = "meltem_ventilation_frontend_ws_registered"
-_LIFECYCLE_LISTENER_KEY = "meltem_ventilation_frontend_lifecycle_listener"
-_ER_SYNC_REGISTERED_KEY = "meltem_ventilation_frontend_er_sync_registered"
+_WS_REGISTERED_KEY: HassKey[bool] = HassKey("meltem_ventilation_frontend_ws_registered")
+_LIFECYCLE_LISTENER_KEY: HassKey[bool] = HassKey("meltem_ventilation_frontend_lifecycle_listener")
+_ER_SYNC_REGISTERED_KEY: HassKey[bool] = HassKey("meltem_ventilation_frontend_er_sync_registered")
 _UNLOADED_SYNC_STATES = frozenset(
     {
         ConfigEntryState.NOT_LOADED,

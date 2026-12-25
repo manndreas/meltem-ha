@@ -20,6 +20,7 @@ from custom_components.meltem_ventilation.frontend import (
     build_filter_maintenance_response,
     build_system_health_response,
     build_unit_settings_response,
+    subscriptions,
 )
 from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_CLIMATE_HISTORY_META,
@@ -61,7 +62,17 @@ from ._frontend_helpers import (
 from .common import FakeCoordinatorClient, with_fresh_read_groups
 
 
+async def _flush_coalesced() -> None:
+    """Drain zero-delay `call_later(0, ...)` callbacks deterministically."""
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+
 class TestSubscriptions:
+    @pytest.fixture(autouse=True)
+    def _zero_coalesce_delay(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
+
     async def test_subscription_deduplicates_semantic_updates(self, hass: HomeAssistant) -> None:
         conn = FakeWsConnection()
         tick = {"count": 0, "flow": 30}
@@ -92,20 +103,20 @@ class TestSubscriptions:
         async_notify_frontend_update(
             hass, entry_id="e1", room_key="slave_9", topic=FRONTEND_TOPIC_ROOM
         )
-        await asyncio.sleep(0.08)
+        await _flush_coalesced()
         assert len(conn.events) == 1
 
         # Matching signal with only volatile server_now_utc changed pushes nothing.
         async_notify_frontend_update(
             hass, entry_id="e1", room_key="slave_2", topic=FRONTEND_TOPIC_ROOM
         )
-        await asyncio.sleep(0.08)
+        await _flush_coalesced()
         assert len(conn.events) == 1
 
         # Semantic change pushes updated payload.
         tick["flow"] = 50
         async_notify_frontend_update(hass, entry_id="e1", topic=FRONTEND_TOPIC_CONFIG)
-        await asyncio.sleep(0.08)
+        await _flush_coalesced()
         assert len(conn.events) == 2
         assert conn.events[1][1]["supply_level"] == 50
 
@@ -114,7 +125,7 @@ class TestSubscriptions:
         async_notify_frontend_update(hass, entry_id="e1", topic=FRONTEND_TOPIC_ROOM)
         conn.subscriptions[1]()
         conn.subscriptions[1]()
-        await asyncio.sleep(0.08)
+        await _flush_coalesced()
         assert len(conn.events) == 2
 
     async def test_subscription_tolerates_builder_and_send_errors(
@@ -132,13 +143,13 @@ class TestSubscriptions:
         conn = FakeWsConnection()
         subscribe_widget_payload(hass, conn, 1, build_payload=_flaky_build)  # type: ignore[arg-type]
         async_notify_frontend_update(hass, entry_id="e1")
-        await asyncio.sleep(0.08)
+        await _flush_coalesced()
         assert len(conn.events) == 1
 
         # Send failure on push does not crash loop.
         conn._fail_send = True
         async_notify_frontend_update(hass, entry_id="e1")
-        await asyncio.sleep(0.08)
+        await _flush_coalesced()
         assert len(conn.events) == 1
         conn.subscriptions[1]()
 
@@ -197,13 +208,13 @@ class TestSubscriptions:
         async_notify_frontend_update(
             hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_DIAGNOSTICS
         )
-        await asyncio.sleep(0.08)
+        await _flush_coalesced()
         assert len(conn.events) == 1
 
         async_notify_frontend_update(
             hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_ROOM
         )
-        await asyncio.sleep(0.08)
+        await _flush_coalesced()
         assert len(conn.events) == 2
         unsub()
         unsub()
@@ -351,6 +362,55 @@ class TestWsCommandsAndSchemas:
 
         conn, unsub = ws_subscribe(hass, sub_cmd, msg_id=10, **params)
         assert conn.events[-1][1][expected_key] == expected_val
+        unsub()
+
+    async def test_multi_gateway_ws_commands_resolve_second_gateway(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend.widgets import resolve_unit_entity_ids
+
+        gw1_room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        gw2_room = RoomConfig(key="gw2_office", name="Office", profile="ii_fc", slave=2)
+        attach_loaded_entry(
+            hass,
+            rooms=[gw1_room],
+            states={"slave_2": RoomState()},
+            entry_id="ws-gw-1",
+            port="/dev/serial/by-id/usb-ws-gw1",
+        )
+        entry2, _coord2 = attach_loaded_entry(
+            hass,
+            rooms=[gw2_room],
+            states={"gw2_office": RoomState()},
+            entry_id="ws-gw-2",
+            port="/dev/serial/by-id/usb-ws-gw2",
+        )
+        gw2_ent = resolve_unit_entity_ids(hass, entry2.entry_id, "gw2_office")["supply_level"]
+
+        assert (
+            ws_call(hass, WS_TYPE_ROOM_OVERVIEW, entity_id=gw2_ent)["entry_id"] == entry2.entry_id
+        )
+        assert (
+            ws_call(hass, WS_TYPE_UNIT_SETTINGS, unit="gw2_office")["entry_id"] == entry2.entry_id
+        )
+        assert (
+            ws_call(hass, WS_TYPE_CLIMATE_HISTORY_META, scope="room", entity_id=gw2_ent)["entry_id"]
+            == entry2.entry_id
+        )
+        assert (
+            ws_call(hass, WS_TYPE_HOUSE_OVERVIEW, entry_id=entry2.entry_id)["entry_id"]
+            == entry2.entry_id
+        )
+        assert (
+            ws_call(hass, WS_TYPE_DASHBOARD_CONFIG, view="room", unit="gw2_office")["title"]
+            == "Office"
+        )
+
+        conn, unsub = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW, msg_id=20, entity_id=gw2_ent
+        )
+        assert conn.events[-1][1]["entry_id"] == entry2.entry_id
+        assert conn.events[-1][1]["unit_key"] == "gw2_office"
         unsub()
 
 

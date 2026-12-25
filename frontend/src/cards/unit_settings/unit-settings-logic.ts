@@ -4,9 +4,6 @@
  */
 
 import type { SettingFieldPayload, UnitSettingsPayload } from "../../types.ts";
-import { isTerminalWriteIssue, type TerminalWriteIssueKind } from "../shared.ts";
-
-export { isTerminalWriteIssue, type TerminalWriteIssueKind as TerminalWriteIssue };
 
 export type CurveKind = "humidity" | "co2";
 
@@ -30,7 +27,7 @@ export interface SettingValidationIssue {
   unit: string;
 }
 
-export interface OrderedSettingWrite {
+interface OrderedSettingWrite {
   key: string;
   entity_id: string;
   value: number;
@@ -59,8 +56,8 @@ export interface CurveSvgGeometry {
   liveActive: boolean;
 }
 
-export const CURVE_W = 300;
-export const CURVE_H = 128;
+const CURVE_W = 300;
+const CURVE_H = 128;
 
 const _LEVEL_PAIRS: ReadonlyArray<{
   curve: "humidity" | "co2";

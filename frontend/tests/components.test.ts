@@ -1,5 +1,5 @@
 import { render } from "lit";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import "../src/components/airflow_slider.ts";
 import "../src/components/tooltip.ts";
@@ -18,22 +18,15 @@ import {
 } from "../src/cards/chrome.ts";
 import type { MeltemAirflowSlider } from "../src/components/airflow_slider.ts";
 import type { MeltemTooltip } from "../src/components/tooltip.ts";
-
-async function flush(el: { updateComplete: Promise<boolean> }): Promise<void> {
-  await el.updateComplete;
-}
+import { settle } from "./helpers/hass.ts";
 
 describe("<mv-tooltip>", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   it("opens on click/hover/focus, pins on click, flips/clamps to viewport, and closes cleanly", async () => {
     const tip = document.createElement("mv-tooltip") as MeltemTooltip;
     tip.text = "Balanced airflow info";
     tip.label = "Airflow info";
     document.body.appendChild(tip);
-    await flush(tip);
+    await settle(tip);
 
     const btn = tip.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn");
     const bubble = tip.shadowRoot?.querySelector<HTMLElement>("[role='tooltip']");
@@ -54,19 +47,19 @@ describe("<mv-tooltip>", () => {
     });
 
     btn!.dispatchEvent(new MouseEvent("mouseenter"));
-    await flush(tip);
+    await settle(tip);
     expect(bubble?.classList.contains("is-open")).toBe(true);
     expect(bubble?.classList.contains("is-bottom")).toBe(true);
 
     btn!.dispatchEvent(new MouseEvent("mouseleave"));
-    await flush(tip);
+    await settle(tip);
     expect(bubble?.classList.contains("is-open")).toBe(false);
 
     btn!.dispatchEvent(new FocusEvent("focus"));
-    await flush(tip);
+    await settle(tip);
     expect(bubble?.classList.contains("is-open")).toBe(true);
     btn!.dispatchEvent(new FocusEvent("blur"));
-    await flush(tip);
+    await settle(tip);
     expect(bubble?.classList.contains("is-open")).toBe(false);
 
     // Bottom tooltip overflowing bottom and left edges flips upward and shifts right.
@@ -84,13 +77,13 @@ describe("<mv-tooltip>", () => {
     });
 
     btn!.click();
-    await flush(tip);
+    await settle(tip);
     expect(btn!.getAttribute("aria-expanded")).toBe("true");
     expect(bubble?.classList.contains("is-top")).toBe(true);
     // While pinned, mouseleave and blur keep tooltip open.
     btn!.dispatchEvent(new MouseEvent("mouseleave"));
     btn!.dispatchEvent(new FocusEvent("blur"));
-    await flush(tip);
+    await settle(tip);
     expect(bubble?.classList.contains("is-open")).toBe(true);
 
     // Second click unpins and closes; Enter/Space stops propagation.
@@ -101,31 +94,31 @@ describe("<mv-tooltip>", () => {
     document.body.removeEventListener("keydown", parentKey);
 
     btn!.click();
-    await flush(tip);
+    await settle(tip);
     expect(btn!.getAttribute("aria-expanded")).toBe("false");
 
     btn!.click();
-    await flush(tip);
+    await settle(tip);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await flush(tip);
+    await settle(tip);
     expect(btn!.getAttribute("aria-expanded")).toBe("false");
 
     btn!.click();
-    await flush(tip);
+    await settle(tip);
     tip.close();
-    await flush(tip);
+    await settle(tip);
     expect(btn!.getAttribute("aria-expanded")).toBe("false");
 
     btn!.click();
-    await flush(tip);
+    await settle(tip);
     document.body.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
-    await flush(tip);
+    await settle(tip);
     expect(btn!.getAttribute("aria-expanded")).toBe("false");
 
     btn!.click();
-    await flush(tip);
+    await settle(tip);
     tip.text = "";
-    await flush(tip);
+    await settle(tip);
     expect(tip.shadowRoot?.querySelector("button")).toBeNull();
   });
 
@@ -135,7 +128,7 @@ describe("<mv-tooltip>", () => {
     tip.label = "Info";
     const externalBtn = document.createElement("button");
     document.body.append(tip, externalBtn);
-    await flush(tip);
+    await settle(tip);
 
     const btn = tip.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn");
     const bubble = tip.shadowRoot?.querySelector<HTMLElement>("[role='tooltip']");
@@ -156,7 +149,7 @@ describe("<mv-tooltip>", () => {
 
     // Pin via click, then trigger window resize with overflow to verify dynamic reclamp.
     btn.click();
-    await flush(tip);
+    await settle(tip);
     expect(bubble.classList.contains("is-open")).toBe(true);
     rectSpy.mockReturnValue({
       top: 100,
@@ -174,15 +167,15 @@ describe("<mv-tooltip>", () => {
 
     // Keyboard Tab keydown closes pinned tooltip.
     btn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
-    await flush(tip);
+    await settle(tip);
     expect(bubble.classList.contains("is-open")).toBe(false);
 
     // Focus moving via blur to an external element also closes a pinned tooltip.
     btn.click();
-    await flush(tip);
+    await settle(tip);
     expect(bubble.classList.contains("is-open")).toBe(true);
     btn.dispatchEvent(new FocusEvent("blur", { relatedTarget: externalBtn }));
-    await flush(tip);
+    await settle(tip);
     expect(bubble.classList.contains("is-open")).toBe(false);
   });
 });
@@ -199,7 +192,7 @@ describe("<mv-airflow-slider>", () => {
     slider.pending = true;
     slider.label = "Supply airflow";
     document.body.appendChild(slider);
-    await flush(slider);
+    await settle(slider);
 
     const previewSpy = vi.fn();
     const commitSpy = vi.fn();
@@ -222,7 +215,7 @@ describe("<mv-airflow-slider>", () => {
     slider.overrideHint = "→ Manual";
     input!.value = "65";
     input!.dispatchEvent(new Event("input", { bubbles: true }));
-    await flush(slider);
+    await settle(slider);
     expect(previewSpy).toHaveBeenCalledWith(65);
     expect(commitSpy).not.toHaveBeenCalled();
     const bubble = slider.shadowRoot?.querySelector(".mv-drag-bubble");
@@ -231,7 +224,7 @@ describe("<mv-airflow-slider>", () => {
 
     // Release commits once and hides floating drag bubble.
     input!.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush(slider);
+    await settle(slider);
     expect(commitSpy).toHaveBeenCalledWith(65);
     expect(slider.value).toBe(65);
     expect(slider.shadowRoot?.querySelector(".mv-drag-bubble")).toBeNull();
@@ -240,7 +233,7 @@ describe("<mv-airflow-slider>", () => {
     commitSpy.mockClear();
     slider.autoModulated = false;
     slider.value = 40;
-    await flush(slider);
+    await settle(slider);
     const tickBtns = Array.from(
       slider.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.mv-tick") ?? [],
     );
@@ -248,19 +241,19 @@ describe("<mv-airflow-slider>", () => {
     tickBtns.find((b) => b.textContent?.trim() === "40")?.click();
     expect(commitSpy).not.toHaveBeenCalled();
     tickBtns.find((b) => b.textContent?.trim() === "60")?.click();
-    await flush(slider);
+    await settle(slider);
     expect(commitSpy).toHaveBeenCalledWith(60);
 
     commitSpy.mockClear();
     slider.autoModulated = true;
-    await flush(slider);
+    await settle(slider);
     tickBtns.find((b) => b.textContent?.trim() === "60")?.click();
     expect(commitSpy).toHaveBeenCalledWith(60);
 
     // Clamps out-of-range values to model max (97 for M-WRG-S).
     input!.value = "120";
     input!.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush(slider);
+    await settle(slider);
     expect(slider.value).toBe(97);
 
     // Disabled, hidden ticks, close measured value, and non-finite fallback bounds.
@@ -270,7 +263,7 @@ describe("<mv-airflow-slider>", () => {
     slider.min = Number.NaN;
     slider.max = 0;
     slider.value = Number.NaN;
-    await flush(slider);
+    await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-ticks")).toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-track-shell.is-disabled")).not.toBeNull();
@@ -283,7 +276,7 @@ describe("<mv-airflow-slider>", () => {
       slider.value = 30;
       slider.max = 100;
       document.body.appendChild(slider);
-      await flush(slider);
+      await settle(slider);
 
       const commitSpy = vi.fn();
       const cancelSpy = vi.fn();
@@ -338,7 +331,7 @@ describe("<mv-airflow-slider>", () => {
     slider.invalid = true;
     slider.description = "Limited by frost protection";
     document.body.appendChild(slider);
-    await flush(slider);
+    await settle(slider);
 
     const input = slider.shadowRoot?.querySelector<HTMLInputElement>("input.mv-range-input");
     expect(input).not.toBeNull();
@@ -362,7 +355,7 @@ describe("<mv-airflow-slider>", () => {
     slider.addEventListener("airflow-commit", rejectListener);
     input.value = "75";
     input.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush(slider);
+    await settle(slider);
     expect(slider.value).toBe(30);
     expect(input.value).toBe("30");
     slider.removeEventListener("airflow-commit", rejectListener);
@@ -370,7 +363,7 @@ describe("<mv-airflow-slider>", () => {
     // Inverted bounds (min > max) still guarantee hi > lo on the native input.
     slider.min = 120;
     slider.max = 100;
-    await flush(slider);
+    await settle(slider);
     expect(input.getAttribute("min")).toBe("120");
     expect(input.getAttribute("max")).toBe("121");
 
@@ -380,7 +373,7 @@ describe("<mv-airflow-slider>", () => {
     slider.addEventListener("airflow-commit", commitSpy);
     slider.addEventListener("airflow-preview", previewSpy);
     slider.disabled = true;
-    await flush(slider);
+    await settle(slider);
     input.value = "121";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
@@ -512,20 +505,11 @@ describe("shared card chrome templates", () => {
       }),
     ).toBeNull();
 
-    // renderCardHeader with and without extra classes/slots.
-    render(
-      renderCardHeader({
-        icon: "mdi:fan",
-        title: "Living",
-        headerClass: "custom-head",
-        titleClass: "custom-title",
-      }),
-      host,
-    );
-    expect(host.querySelector(".mv-card-header.custom-head")).not.toBeNull();
-    expect(host.querySelector(".mv-card-title.custom-title")?.textContent).toContain("Living");
+    // renderCardHeader with heading=true (<h2>) and default <div>.
+    render(renderCardHeader({ icon: "mdi:fan", title: "Living", heading: true }), host);
+    expect(host.querySelector(".mv-card-header h2.mv-card-title")?.textContent).toContain("Living");
     render(renderCardHeader({ icon: "mdi:fan", title: "Plain" }), host);
-    expect(host.querySelector(".mv-card-header")).not.toBeNull();
+    expect(host.querySelector(".mv-card-header div.mv-card-title")?.textContent).toContain("Plain");
 
     // alertSeverityIcon + renderAlertRow
     expect(alertSeverityIcon("error")).toBe("mdi:alert-circle-outline");

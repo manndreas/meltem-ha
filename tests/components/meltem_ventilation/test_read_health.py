@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 
 from custom_components.meltem_ventilation import read_health
 from custom_components.meltem_ventilation.const import (
@@ -26,8 +27,8 @@ _NOW = datetime(2026, 10, 29, 10, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
-def _freeze_now(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(read_health, "dt_util", SimpleNamespace(utcnow=lambda: _NOW))
+def _freeze_now(freezer: FrozenDateTimeFactory) -> None:
+    freezer.move_to(_NOW)
 
 
 def test_documented_freshness_limits() -> None:

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
@@ -12,7 +13,9 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryData,
 )
+from homeassistant.helpers import device_registry as dr
 
+from .coercion import coerce_optional_int, is_strict_int
 from .const import (
     CONF_NAME_IS_DEVICE_NAME,
     CONF_PROFILE,
@@ -20,8 +23,9 @@ from .const import (
     CONF_UNIT_KEY,
     SUBENTRY_TYPE_UNIT,
 )
+from .environment import room_heat_loss_power, room_heat_recovery_power
 from .modbus_helpers import supported_entity_keys_for_profile
-from .models import MeltemRuntimeData, RoomConfig
+from .models import MeltemRuntimeData, RoomConfig, RoomState, room_has_entity
 
 if TYPE_CHECKING:
     from .coordinator import MeltemDataUpdateCoordinator
@@ -107,12 +111,7 @@ def room_config(subentry: ConfigSubentry) -> RoomConfig:
 
     data = subentry.data
     profile = str(data[CONF_PROFILE])
-    raw_product_id = data.get("product_id")
-    product_id = (
-        int(raw_product_id)
-        if raw_product_id is not None and not isinstance(raw_product_id, bool)
-        else None
-    )
+    product_id = coerce_optional_int(data.get("product_id"))
     raw_app_setup_code = data.get("app_setup_code")
     app_setup_code = (
         str(raw_app_setup_code).strip() or None if raw_app_setup_code is not None else None
@@ -128,4 +127,101 @@ def room_config(subentry: ConfigSubentry) -> RoomConfig:
         supported_entity_keys=frozenset(supported_entity_keys_for_profile(profile)),
         subentry_id=subentry.subentry_id,
         name_is_device_name=data.get(CONF_NAME_IS_DEVICE_NAME) is True,
+    )
+
+
+def device_display_name(
+    device: dr.DeviceEntry | dr.ChildDeviceEntry | None,
+    fallback: str,
+) -> str:
+    """Return the user-visible device name (custom name, registry name, or fallback)."""
+
+    if device is not None and (name := device.name_by_user or device.name):
+        return name
+    return fallback
+
+
+@dataclass(frozen=True)
+class GatewayAggregate:
+    """Aggregated gateway-level measurement across all eligible units."""
+
+    value: int | float | None
+    attributes: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class _GatewayAggregateSpec:
+    read_groups: tuple[str, ...]
+    room_value: Callable[[RoomConfig, RoomState], int | float | None]
+    only_supported_entity: str | None = None
+
+
+def _int_field(room: RoomConfig, state: RoomState, key: str) -> int | None:
+    if not room.supports(key):
+        return None
+    value = getattr(state, key, None)
+    return value if is_strict_int(value) else None
+
+
+def _room_airflow_delta(room: RoomConfig, state: RoomState) -> int | None:
+    supply = _int_field(room, state, "supply_air_flow")
+    extract = _int_field(room, state, "extract_air_flow")
+    return None if supply is None or extract is None else supply - extract
+
+
+_GATEWAY_AGGREGATE_SPECS: dict[str, _GatewayAggregateSpec] = {
+    "supply_air_flow": _GatewayAggregateSpec(
+        read_groups=("flow",),
+        room_value=lambda room, state: _int_field(room, state, "supply_air_flow"),
+    ),
+    "extract_air_flow": _GatewayAggregateSpec(
+        read_groups=("flow",),
+        room_value=lambda room, state: _int_field(room, state, "extract_air_flow"),
+    ),
+    "airflow_delta": _GatewayAggregateSpec(
+        read_groups=("flow",),
+        room_value=_room_airflow_delta,
+    ),
+    "heat_recovery_power": _GatewayAggregateSpec(
+        read_groups=("temperature", "flow"),
+        room_value=lambda _room, state: room_heat_recovery_power(state),
+        only_supported_entity="heat_recovery_power",
+    ),
+    "heat_loss_power": _GatewayAggregateSpec(
+        read_groups=("temperature", "flow"),
+        room_value=lambda _room, state: room_heat_loss_power(state),
+        only_supported_entity="heat_loss_power",
+    ),
+}
+
+
+def gateway_aggregate(coordinator: MeltemDataUpdateCoordinator, key: str) -> GatewayAggregate:
+    """Aggregate one house-wide metric across all eligible, available units."""
+
+    spec = _GATEWAY_AGGREGATE_SPECS[key]
+    update_ok = coordinator.last_update_success
+    values: list[int | float] = []
+    unknown_units: dict[str, str] = {}
+    for room in coordinator.rooms:
+        if spec.only_supported_entity is not None and not room_has_entity(
+            room, spec.only_supported_entity
+        ):
+            continue
+        state = coordinator.safe_data.get(room.key)
+        value = None if state is None else spec.room_value(room, state)
+        if (
+            not update_ok
+            or value is None
+            or not coordinator.room_available(room.key)
+            or not all(
+                coordinator.read_group_available(room.key, group) for group in spec.read_groups
+            )
+        ):
+            unknown_units[room.key] = coordinator.unit_display_name(room)
+            continue
+        values.append(value)
+    complete = bool(values) and not unknown_units
+    return GatewayAggregate(
+        sum(values) if complete else None,
+        {"complete": complete, "unknown_units": unknown_units},
     )

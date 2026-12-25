@@ -32,7 +32,7 @@ import {
 
 const _VISIBILITY_REFRESH_MIN_MS = 60_000;
 
-export interface ChartSeriesHostCallbacks {
+interface ChartSeriesHostCallbacks {
   getHass: () => HomeAssistant | null;
   getMeta: () => ClimateHistoryMetaPayload | null;
   getMetric: () => MeltemChartMetric;
@@ -67,14 +67,6 @@ export class ChartSeriesController implements ReactiveController {
   private _seriesSeq = 0;
   private _lastDisplayUnit = "";
 
-  private readonly _onVisibilityChange = (): void => {
-    if (typeof document === "undefined" || document.hidden) return;
-    if (!this._cb.getMeta()?.found || this.loadingSeries) return;
-    if (this._cb.serverNowMs() - this.seriesWindowEndMs >= _VISIBILITY_REFRESH_MIN_MS) {
-      void this.fetchSeries(true);
-    }
-  };
-
   constructor(host: ReactiveControllerHost, callbacks: ChartSeriesHostCallbacks) {
     this._host = host;
     this._cb = callbacks;
@@ -88,25 +80,29 @@ export class ChartSeriesController implements ReactiveController {
   }
 
   hostConnected(): void {
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", this._onVisibilityChange);
-    }
-    if (!this._poll.running) {
-      this._poll.ensure(() => {
-        if (this._cb.getMeta()?.found && (typeof document === "undefined" || !document.hidden)) {
+    this._poll.ensure(
+      () => {
+        if (this._cb.getMeta()?.found) {
           void this.fetchSeries(true);
         }
-      }, HISTORY_REFRESH_MS);
-    }
+      },
+      HISTORY_REFRESH_MS,
+      {
+        pauseWhenHidden: true,
+        onVisible: () => {
+          if (!this._cb.getMeta()?.found || this.loadingSeries) return;
+          if (this._cb.serverNowMs() - this.seriesWindowEndMs >= _VISIBILITY_REFRESH_MIN_MS) {
+            void this.fetchSeries(true);
+          }
+        },
+      },
+    );
     if (this._cb.getMeta()?.found) {
       void this.fetchSeries(false);
     }
   }
 
   hostDisconnected(): void {
-    if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", this._onVisibilityChange);
-    }
     this._seriesSeq += 1;
     this._inFlightSeriesKey = "";
     this.loadingSeries = false;

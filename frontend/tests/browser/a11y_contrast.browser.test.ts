@@ -277,7 +277,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           }),
           "en",
         ),
-        waitForSelector: ".mv-cv-banner",
+        waitForSelector: ".mv-cross-banner",
       });
 
       const primaryBtn = cv.card.shadowRoot!.querySelector<HTMLElement>(".mv-btn-primary")!;

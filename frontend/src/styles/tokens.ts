@@ -231,6 +231,7 @@ export const MV_CARD_CHROME_STYLES = css`
   }
 
   .mv-card-title {
+    margin: 0;
     font-size: var(--mv-card-title-size, 1rem);
     font-weight: 600;
     line-height: var(--mv-lh-tight, 1.28);
@@ -473,7 +474,7 @@ export const MV_BUTTON_STYLES = css`
     text-decoration: none;
   }
 
-  .mv-btn-secondary:hover:not(:disabled) {
+  .mv-btn-secondary:hover:where(:not(:disabled)) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
     color: var(--primary-text-color);
@@ -500,7 +501,7 @@ export const MV_BUTTON_STYLES = css`
     transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
   }
 
-  .mv-icon-btn:hover:not(:disabled) {
+  .mv-icon-btn:hover:where(:not(:disabled)) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
     color: var(--primary-text-color);
@@ -509,6 +510,12 @@ export const MV_BUTTON_STYLES = css`
   .mv-btn-secondary.is-danger {
     border-color: color-mix(in srgb, var(--error-color, #e53935) 55%, transparent);
     background: color-mix(in srgb, var(--error-color, #e53935) 11%, transparent);
+  }
+
+  .mv-btn-secondary.is-danger:hover:where(:not(:disabled)) {
+    border-color: var(--error-color, #e53935);
+    background: color-mix(in srgb, var(--error-color, #e53935) 18%, transparent);
+    color: var(--primary-text-color);
   }
 
   .mv-btn-primary:disabled,
@@ -579,7 +586,7 @@ export const MV_SEGMENTED_STYLES = css`
     flex-shrink: 0;
   }
 
-  .mv-seg-btn:hover:not(:disabled) {
+  .mv-seg-btn:hover:where(:not(:disabled)) {
     color: var(--primary-text-color);
     background: var(--mv-hover-bg);
   }
@@ -711,7 +718,7 @@ export const MV_CHIP_STYLES = css`
     min-height: 24px;
   }
 
-  button.mv-chip:hover:not(:disabled) {
+  .mv-chip:hover:where(button:not(:disabled)) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
   }
@@ -797,7 +804,7 @@ export const MV_KPI_TILE_STYLES = css`
     cursor: default;
   }
 
-  button.mv-kpi-tile:hover:not(:disabled) {
+  .mv-kpi-tile:hover:where(button:not(:disabled)) {
     background: var(--mv-hover-bg);
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent);
   }
@@ -950,5 +957,56 @@ export const MV_STATUS_TONE_STYLES = css`
   }
   ha-card.tone-grey {
     --mv-status-accent: var(--disabled-text-color, #9e9e9e);
+  }
+`;
+
+export const MV_CROSS_BANNER_STYLES = css`
+  .mv-cross-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 10px 12px;
+    border-radius: var(--mv-radius-m);
+    border: 1px solid color-mix(in srgb, var(--mv-supply-color) 42%, transparent);
+    background: color-mix(in srgb, var(--mv-supply-color) 10%, transparent);
+    color: var(--primary-text-color);
+  }
+
+  .mv-cross-banner-info {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 200px;
+  }
+
+  .mv-cross-banner-info ha-icon {
+    --mdc-icon-size: 19px;
+    color: var(--mv-supply-accent);
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .mv-cross-banner-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .mv-cross-banner-title {
+    font-size: var(--mv-font-s);
+    font-weight: 700;
+    line-height: var(--mv-lh-tight);
+    color: var(--primary-text-color);
+  }
+
+  .mv-cross-banner-flow {
+    font-size: var(--mv-font-xs);
+    color: var(--mv-subtle-muted);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
   }
 `;

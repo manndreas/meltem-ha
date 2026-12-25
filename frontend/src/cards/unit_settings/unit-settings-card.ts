@@ -25,6 +25,7 @@ import {
   type UnitSettingsCardI18nKey,
 } from "../../generated/i18n/unit_settings.ts";
 import { formatDashSep, formatPercent, isGermanLang } from "../../shared/format.ts";
+import { unrefTimer } from "../../shared/timer.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -54,11 +55,12 @@ import {
   buildEntityWatchKey,
   callHaService,
   dispatchMoreInfo,
+  isTerminalWriteIssue,
   navigateToLovelacePath,
   normalizeTargetRef,
   resolveCardLang,
+  type TerminalWriteIssueKind,
   tCard,
-  unrefTimer,
 } from "../shared.ts";
 import { renderControlCurveSvg } from "./unit-settings-curve-svg.ts";
 import {
@@ -71,18 +73,14 @@ import {
   findField,
   isCurveModeActive,
   isSettingFieldWritable,
-  isTerminalWriteIssue,
   normalizeSettingInput,
   percentToApproxAirflow,
   type SettingValidationIssue,
   stepSettingValue,
-  type TerminalWriteIssue,
   type UnitSettingsCardConfig,
   validateSettingDrafts,
 } from "./unit-settings-logic.ts";
 import { UNIT_SETTINGS_STYLES } from "./unit-settings-styles.ts";
-
-export type { UnitSettingsCardConfig };
 
 const _META = cardMeta("meltem-unit-settings-card");
 const _APPLIED_EXPIRY_MS = 20_000;
@@ -108,7 +106,7 @@ interface DisclosureHeaderOptions {
   dataSection?: string;
   hasDirty: boolean;
   hasInvalid: boolean;
-  worstWriteIssue: TerminalWriteIssue | null;
+  worstWriteIssue: TerminalWriteIssueKind | null;
   onToggle: () => void;
 }
 
@@ -534,8 +532,8 @@ export class MeltemUnitSettingsCard extends LitElement {
 
   private _worstSectionWriteIssue(
     fields: readonly SettingFieldPayload[],
-  ): TerminalWriteIssue | null {
-    let worst: TerminalWriteIssue | null = null;
+  ): TerminalWriteIssueKind | null {
+    let worst: TerminalWriteIssueKind | null = null;
     for (const f of fields) {
       if (!isTerminalWriteIssue(f.write_status)) continue;
       if (f.write_status === "failed") return "failed";
@@ -1225,6 +1223,7 @@ export class MeltemUnitSettingsCard extends LitElement {
             ? "off_mode_hint"
             : null
         : null;
+    const hasStatusAlert = !data.available || (hasCurves && !data.control_settings_available);
     const hasHeaderMeta = Boolean(
       modeChipKey || (showUnitBadge && data.name) || (showProfileBadge && data.profile_label),
     );
@@ -1267,29 +1266,27 @@ export class MeltemUnitSettingsCard extends LitElement {
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, this._common("retry"), this._ctrl.retry)}
-          ${
-            !data.available
-              ? html`
-                  <div class="mv-alert-stack" role="status" aria-live="polite">
-                    ${renderAlertRow({
-                      severity: "error",
-                      icon: "mdi:lan-disconnect",
-                      title: this._t("unit_offline"),
-                    })}
-                  </div>
-                `
-              : hasCurves && !data.control_settings_available
-                ? html`
-                    <div class="mv-alert-stack" role="status" aria-live="polite">
-                      ${renderAlertRow({
-                        severity: "warning",
-                        icon: "mdi:clock-alert-outline",
-                        title: this._t("control_unavailable"),
-                      })}
-                    </div>
-                  `
-                : nothing
-          }
+          <div
+            class="mv-alert-stack ${hasStatusAlert ? "" : "is-empty"}"
+            role="status"
+            aria-live="polite"
+          >
+            ${
+              !data.available
+                ? renderAlertRow({
+                    severity: "error",
+                    icon: "mdi:lan-disconnect",
+                    title: this._t("unit_offline"),
+                  })
+                : hasCurves && !data.control_settings_available
+                  ? renderAlertRow({
+                      severity: "warning",
+                      icon: "mdi:clock-alert-outline",
+                      title: this._t("control_unavailable"),
+                    })
+                  : nothing
+            }
+          </div>
           ${
             modeHintKey
               ? renderAlertRow({

@@ -78,6 +78,9 @@ from ._coordinator_test_helpers import (
     build_polling_coordinator as _build,
 )
 from ._coordinator_test_helpers import (
+    build_with_fresh_airflow as _build_with_fresh_airflow,
+)
+from ._coordinator_test_helpers import (
     read_ok as _read_ok,
 )
 from ._coordinator_test_helpers import (
@@ -87,7 +90,6 @@ from ._coordinator_test_helpers import (
     set_jobs_due as _set_jobs_due,
 )
 from .common import (
-    FakeCoordinatorClient,
     allow_next_read,
     has_startup_jobs,
     record_transport_failure,
@@ -104,12 +106,6 @@ from .common import (
 )
 
 pytestmark = pytest.mark.usefixtures("skip_settle_delays")
-
-
-def _build_with_fresh_airflow(
-    hass: HomeAssistant,
-) -> tuple[MeltemDataUpdateCoordinator, FakeCoordinatorClient]:
-    return _build(hass, fresh_read_groups=("flow", "flow_control"))
 
 
 def _update_interval_seconds(coordinator: MeltemDataUpdateCoordinator) -> float:
@@ -1441,6 +1437,43 @@ class TestListenerScope:
         coordinator.cumulative_diagnostics = None
         coordinator.async_add_cumulative_diagnostic_listener(lambda: None)()
         await coordinator.async_shutdown()
+
+    async def test_shutdown_cancels_shared_diagnostic_timers_and_clears_listeners(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.coordinator import (
+            CUMULATIVE_DIAGNOSTIC_REFRESH_INTERVAL,
+        )
+
+        coordinator, _ = _build(hass)
+        diag_calls: list[str] = []
+        cum_calls: list[str] = []
+
+        remove_diag = coordinator.async_add_diagnostic_listener(lambda: diag_calls.append("diag"))
+        remove_cum = coordinator.async_add_cumulative_diagnostic_listener(
+            lambda: cum_calls.append("cum")
+        )
+        assert coordinator._diagnostic_timers._remove_timer is not None
+        assert coordinator._cumulative_diagnostic_timers._remove_timer is not None
+
+        await coordinator.async_shutdown()
+
+        assert coordinator._diagnostic_timers._remove_timer is None
+        assert coordinator._cumulative_diagnostic_timers._remove_timer is None
+        assert not coordinator._diagnostic_timers._listeners
+        assert not coordinator._cumulative_diagnostic_timers._listeners
+
+        # Advancing past both intervals fires neither listener, and late unsub calls are safe no-ops.
+        async_fire_time_changed(
+            hass,
+            dt_util.utcnow()
+            + max(LOCAL_DIAGNOSTIC_REFRESH_INTERVAL, CUMULATIVE_DIAGNOSTIC_REFRESH_INTERVAL),
+        )
+        await hass.async_block_till_done()
+        assert diag_calls == []
+        assert cum_calls == []
+        remove_diag()
+        remove_cum()
 
 
 class TestPollScheduler:

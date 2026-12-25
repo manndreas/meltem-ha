@@ -633,4 +633,78 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     }
     expect(stale, "Remove unused entries from DOM_TEST_HOOK_ALLOWLIST").toEqual([]);
   });
+
+  it("every card rendering shared chrome.ts helpers loads MV_TOKENS and matching MV_*_STYLES in static styles", () => {
+    const helperStyleRequirements: ReadonlyArray<{
+      helper: string;
+      requiredStyles: readonly string[];
+    }> = [
+      { helper: "renderAlertRow", requiredStyles: ["MV_TOKENS", "MV_ALERT_STYLES"] },
+      { helper: "renderEntityChip", requiredStyles: ["MV_TOKENS", "MV_CHIP_STYLES"] },
+      { helper: "renderCardHeader", requiredStyles: ["MV_TOKENS", "MV_CARD_CHROME_STYLES"] },
+      { helper: "renderCardChromeState", requiredStyles: ["MV_TOKENS", "MV_CARD_CHROME_STYLES"] },
+      { helper: "renderErrorBox", requiredStyles: ["MV_TOKENS", "MV_CARD_CHROME_STYLES"] },
+      {
+        helper: "renderDismissibleErrorBox",
+        requiredStyles: ["MV_TOKENS", "MV_CARD_CHROME_STYLES"],
+      },
+      {
+        helper: "renderPostLoadErrorBanner",
+        requiredStyles: ["MV_TOKENS", "MV_CARD_CHROME_STYLES"],
+      },
+      { helper: "renderEmptyState", requiredStyles: ["MV_TOKENS", "MV_CARD_CHROME_STYLES"] },
+      { helper: "renderCardSkeleton", requiredStyles: ["MV_TOKENS", "MV_CARD_CHROME_STYLES"] },
+    ];
+    const violations: string[] = [];
+    for (const target of cardTargets) {
+      const cardSrc = fs.readFileSync(target.elementFile, "utf8");
+      const stylesMatch = cardSrc.match(/static\s+(?:override\s+)?styles\s*=\s*\[([\s\S]*?)\];/);
+      const stylesExpr = stylesMatch?.[1] ?? "";
+      const allSrc = target.sourceFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+      for (const { helper, requiredStyles } of helperStyleRequirements) {
+        if (!allSrc.includes(helper)) continue;
+        for (const styleName of requiredStyles) {
+          if (!new RegExp(`\\b${styleName}\\b`).test(stylesExpr)) {
+            violations.push(
+              `${target.name}: uses ${helper} without loading ${styleName} in static styles`,
+            );
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("keeps frontend test titles, comments, and fixture IDs free of internal review ticket IDs", () => {
+    const testsDir = path.join(REPO_ROOT, "frontend/tests");
+    const testFiles = listTsFiles(testsDir).filter(
+      (f) => path.basename(f) !== "css_parity.test.ts",
+    );
+    const reviewIdRe =
+      /\b(?:CC-\d+|SH-\d+|HRV-\d+|RM-\d+|HS-\d+|CV-\d+|US-\d+|FM-\d+|CM-\d+|AP[- ]?\d+|browser_ap\d+|M1\d|M[1-9]|C1|Minor #\d+|Nit #\d+)\b/;
+    const testTitleRe = /\b(?:it|test|describe)\s*\(\s*(["'`])([\s\S]*?)\1/g;
+
+    const offenders: string[] = [];
+    for (const file of testFiles) {
+      const src = fs.readFileSync(file, "utf8");
+      for (const match of src.matchAll(testTitleRe)) {
+        const title = match[2];
+        if (reviewIdRe.test(title)) {
+          const line = src.slice(0, match.index ?? 0).split("\n").length;
+          offenders.push(`${path.relative(REPO_ROOT, file)}:${line}: ${title}`);
+        }
+      }
+      const lines = src.split("\n");
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const line = lines[idx];
+        const commentIdx = line.indexOf("//");
+        if (commentIdx !== -1 && reviewIdRe.test(line.slice(commentIdx))) {
+          offenders.push(`${path.relative(REPO_ROOT, file)}:${idx + 1}: ${line.trim()}`);
+        } else if (/\bbrowser_ap\d+\b/i.test(line)) {
+          offenders.push(`${path.relative(REPO_ROOT, file)}:${idx + 1}: ${line.trim()}`);
+        }
+      }
+    }
+    expect(offenders, "Use behavior-describing test copy instead of review IDs").toEqual([]);
+  });
 });

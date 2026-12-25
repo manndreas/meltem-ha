@@ -19,7 +19,7 @@ import {
   makeClimateMatrixPayload as sampleMatrix,
   makeClimateMatrixUnit as sampleUnit,
 } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, mockCallWS } from "./helpers/hass.ts";
+import { captureEvents, makeMockHass, mockCallWS, mountCard } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-climate-matrix-card", MeltemClimateMatrixCard);
 
@@ -146,17 +146,17 @@ describe("climate matrix pure logic", () => {
 describe("meltem-climate-matrix-card element", () => {
   it("renders table rows, outdoor chip, opt-in power hint, navigation links, more-info clicks, and offline chrome", async () => {
     const payload = sampleMatrix();
-    const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
-    el.setConfig({ show_header: true, room_navigation_enabled: true });
-
-    el.hass = makeMockHass({
-      states: {
-        "sensor.living_outdoor_temp": { state: "4.5" },
-        "sensor.living_co2": { state: "840" },
-      },
-      callWS: async () => payload,
-    });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateMatrixCard>(
+      "mv-test-climate-matrix-card",
+      { show_header: true, room_navigation_enabled: true },
+      makeMockHass({
+        states: {
+          "sensor.living_outdoor_temp": { state: "4.5" },
+          "sensor.living_co2": { state: "840" },
+        },
+        callWS: async () => payload,
+      }),
+    );
 
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll(".cm-row").length).toBe(3);
@@ -194,23 +194,22 @@ describe("meltem-climate-matrix-card element", () => {
     }
 
     // Without room_navigation_enabled, room name falls back to more-info button; offline badge renders cleanly.
-    const offlineEl = document.createElement(
+    const offlineEl = mountCard<MeltemClimateMatrixCard>(
       "mv-test-climate-matrix-card",
-    ) as MeltemClimateMatrixCard;
-    offlineEl.setConfig({ show_header: true, room_navigation_enabled: false, language: "de" });
-    offlineEl.hass = makeMockHass({
-      language: "de",
-      callWS: async () =>
-        sampleMatrix({
-          language: "de",
-          outdoor_temperature_entity_id: null,
-          units: [
-            sampleUnit({ available: false }),
-            sampleUnit({ key: "slave_9", name: "Static", entities: {} }),
-          ],
-        }),
-    });
-    document.body.appendChild(offlineEl);
+      { show_header: true, room_navigation_enabled: false, language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async () =>
+          sampleMatrix({
+            language: "de",
+            outdoor_temperature_entity_id: null,
+            units: [
+              sampleUnit({ available: false }),
+              sampleUnit({ key: "slave_9", name: "Static", entities: {} }),
+            ],
+          }),
+      }),
+    );
     await vi.waitFor(() => {
       expect(offlineEl.shadowRoot?.querySelector(".cm-row.is-offline")).not.toBeNull();
     });
@@ -226,15 +225,16 @@ describe("meltem-climate-matrix-card element", () => {
 
   it("handles loading, WS error + retry, empty state, and show_header=false cleanly", async () => {
     let failFirst = true;
-    const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
-    el.setConfig({ show_header: false });
-    el.hass = makeMockHass({
-      callWS: async () => {
-        if (failFirst) throw new Error("WS unavailable");
-        return sampleMatrix({ found: false, units: [] });
-      },
-    });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateMatrixCard>(
+      "mv-test-climate-matrix-card",
+      { show_header: false },
+      makeMockHass({
+        callWS: async () => {
+          if (failFirst) throw new Error("WS unavailable");
+          return sampleMatrix({ found: false, units: [] });
+        },
+      }),
+    );
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
     });
@@ -268,19 +268,20 @@ describe("meltem-climate-matrix-card element", () => {
       });
     });
 
-    const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
-    el.setConfig({ show_header: true, language: "  de  " });
-    el.hass = makeMockHass({
-      states: {
-        "sensor.living_outdoor_temp": { state: "4.5", last_updated: "t1" },
-        "sensor.living_supply_flow": { state: "40", last_updated: "t1" },
-        "select.living_operation_mode": { state: "automatic", last_updated: "t1" },
-        "switch.living_intensive": { state: "off", last_updated: "t1" },
-        "binary_sensor.living_frost": { state: "off", last_updated: "t1" },
-      },
-      callWS,
-    });
-    document.body.appendChild(el);
+    const el = mountCard<MeltemClimateMatrixCard>(
+      "mv-test-climate-matrix-card",
+      { show_header: true, language: "  de  " },
+      makeMockHass({
+        states: {
+          "sensor.living_outdoor_temp": { state: "4.5", last_updated: "t1" },
+          "sensor.living_supply_flow": { state: "40", last_updated: "t1" },
+          "select.living_operation_mode": { state: "automatic", last_updated: "t1" },
+          "switch.living_intensive": { state: "off", last_updated: "t1" },
+          "binary_sensor.living_frost": { state: "off", last_updated: "t1" },
+        },
+        callWS,
+      }),
+    );
     await vi.waitFor(() => {
       expect(callCount).toBe(1);
       expect(el.shadowRoot?.querySelector(".mv-card-title")?.textContent).toContain("Raumklima");
@@ -312,22 +313,23 @@ describe("meltem-climate-matrix-card element", () => {
     });
   });
 
-  it("C1 & M11: preserves visible readings in button accessible names, emits valid WAI-ARIA table roles, data-cols, mobile labels, and fallback room button context", async () => {
-    const el = document.createElement("mv-test-climate-matrix-card") as MeltemClimateMatrixCard;
-    el.setConfig({ show_header: true, room_navigation_enabled: false });
-    el.hass = makeMockHass({ callWS: async () => sampleMatrix() });
-    document.body.appendChild(el);
+  it("preserves visible readings in button accessible names, emits valid WAI-ARIA table roles, data-cols, mobile labels, and fallback room button context", async () => {
+    const el = mountCard<MeltemClimateMatrixCard>(
+      "mv-test-climate-matrix-card",
+      { show_header: true, room_navigation_enabled: false },
+      makeMockHass({ callWS: async () => sampleMatrix() }),
+    );
 
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelectorAll(".cm-row").length).toBe(3);
     });
     await el.updateComplete;
 
-    // M11: data-cols attribute matches column count (8 for full matrix).
+    // data-cols attribute matches column count (8 for full matrix).
     const table = el.shadowRoot?.querySelector<HTMLElement>('.cm-table[role="table"]');
     expect(table?.getAttribute("data-cols")).toBe("8");
 
-    // C1: Proper rowgroup -> row -> columnheader/rowheader/cell ARIA table hierarchy.
+    // Proper rowgroup -> row -> columnheader/rowheader/cell ARIA table hierarchy.
     const headGroup = table?.querySelector('.cm-head-group[role="rowgroup"]');
     expect(headGroup).not.toBeNull();
     expect(headGroup?.querySelector('.cm-head[role="row"]')).not.toBeNull();
@@ -346,7 +348,7 @@ describe("meltem-climate-matrix-card element", () => {
       }
     }
 
-    // C1: Metric buttons do NOT override child text with aria-label; visible readings stay in accessible name!
+    // Metric buttons do NOT override child text with aria-label; visible readings stay in accessible name!
     const livingBtns = Array.from(rows[0].querySelectorAll<HTMLButtonElement>("button.cm-val-btn"));
     expect(livingBtns.length).toBeGreaterThanOrEqual(5);
     for (const btn of livingBtns) {
@@ -371,7 +373,7 @@ describe("meltem-climate-matrix-card element", () => {
     expect(officeFlowBtn?.textContent).toContain("Supply 60\u00a0m³/h, extract 40\u00a0m³/h");
     expect(officeFlowBtn?.textContent).toContain("Office: open Airflow details");
 
-    // C1: .cm-cell-lbl never sets aria-hidden="true", so static cells retain metric labels on mobile.
+    // .cm-cell-lbl never sets aria-hidden="true", so static cells retain metric labels on mobile.
     const cellLabels = Array.from(el.shadowRoot?.querySelectorAll(".cm-cell-lbl") ?? []);
     expect(cellLabels.length).toBeGreaterThan(0);
     for (const lbl of cellLabels) {
@@ -381,27 +383,26 @@ describe("meltem-climate-matrix-card element", () => {
     expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Temp"))).toBe(true);
     expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Dry"))).toBe(true);
 
-    // Nit #4: Fallback room more-info button keeps visible room name + sr-only open-details context.
+    // Fallback room more-info button keeps visible room name + sr-only open-details context.
     const fallbackRoomBtn = rows[0].querySelector<HTMLButtonElement>("button.cm-room-link");
     expect(fallbackRoomBtn?.textContent).toContain("Living room");
     expect(fallbackRoomBtn?.querySelector(".mv-sr-only")?.textContent).toContain("Open details");
 
-    // Nit #1 & #2: Single-room matrix renders singular "1 room" / "1 Raum", German DIN 5008 dash, and imperial °F.
-    const singleEl = document.createElement(
-      "mv-test-climate-matrix-card",
-    ) as MeltemClimateMatrixCard;
-    singleEl.setConfig({ show_header: true });
+    // Single-room matrix renders singular "1 room" / "1 Raum", German DIN 5008 dash, and imperial °F.
     const singlePayload = sampleMatrix({
       language: "de",
       outdoor_air_temperature: 10.0,
       units: [sampleUnit({ extract_air_temperature: 20.0 })],
     });
-    singleEl.hass = makeMockHass({
-      language: "de",
-      config: { unit_system: { temperature: "°F" } },
-      callWS: async () => singlePayload,
-    });
-    document.body.appendChild(singleEl);
+    const singleEl = mountCard<MeltemClimateMatrixCard>(
+      "mv-test-climate-matrix-card",
+      { show_header: true },
+      makeMockHass({
+        language: "de",
+        config: { unit_system: { temperature: "°F" } },
+        callWS: async () => singlePayload,
+      }),
+    );
     await vi.waitFor(() => {
       expect(singleEl.shadowRoot?.querySelectorAll(".cm-row").length).toBe(1);
     });
