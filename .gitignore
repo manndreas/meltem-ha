@@ -7,8 +7,10 @@ build/
 dist/
 *.egg-info/
 
-# Environments and local dependencies
+# Environments, local secrets, and dependencies
 .env
+.env.*
+!.env.example
 .envrc
 .venv/
 .venv-screenshots/
@@ -25,19 +27,28 @@ dmypy.json
 .pyright/
 .pytest_cache/
 .ruff_cache/
+.vite/
 .vitest/
+*.tsbuildinfo
+coverage/
 coverage.xml
 htmlcov/
 *.log
 
+# Temporary frontend bundle staging directories (frontend/build.mjs)
+custom_components/meltem_ventilation/frontend/.bundle-tmp-*/
+custom_components/meltem_ventilation/frontend/.bundle-old-*/
+
 # OS and editor noise
 .DS_Store
+._*
 Thumbs.db
+[Dd]esktop.ini
 .cursorignore
 .cursorindexingignore
 
 # Manufacturer PDFs (never commit originals)
 docs/meltem/
 
-# Raw captures and logs from live gateway tests
+# Local scratch outputs (HA deploy backups/releases, setting captures, gateway logs)
 tmp/

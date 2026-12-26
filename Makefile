@@ -16,45 +16,65 @@ VITEST_CMD := npm run --silent test:cov
 VITEST_BROWSER_CMD := npm run --silent test:browser
 endif
 
-.PHONY: help sync check check-ai check-changed check-full pre-push install-hooks ship deploy-check deploy deploy-official lint hygiene format mypy test frontend-build js-check test-browser brand-assets ws-types ws-types-check i18n-sync i18n-check docs-lint screenshots
+.PHONY: help sync check check-ai check-changed check-full pre-push install-hooks \
+	ship deploy-check deploy deploy-official \
+	lint hygiene format mypy test \
+	frontend-build js-check test-browser \
+	brand-assets brand-assets-check ws-types ws-types-check i18n-sync i18n-check \
+	docs-lint screenshots
 
 help:
 	@echo "Meltem developer targets:"
-	@echo "  make sync            Regenerate all derived artifacts (ws-types, i18n, bundle) and auto-format Python + TS"
-	@echo "  make check           Run the parallel local CI mirror (lint/hygiene/mypy/i18n || js-check/docs-lint, then test)"
-	@echo "  make check-ai        Run make check with compact, low-noise output for AI agents (QUIET=1)"
-	@echo "  make check-changed   Run only checks affected by branch and working-tree changes"
-	@echo "  make check-full      Run make check plus real-Chromium Vitest Browser Mode tests"
-	@echo "  make pre-push        Fast 2-3s sanity gate (lint, hygiene, i18n, ws-types, Biome, bundle check)"
-	@echo "  make install-hooks   Install local .git/hooks/pre-push hook running make pre-push"
-	@echo "  make ship            Validate, push, open PR, and arm GitHub auto-merge (see tools/ship_pr.py)"
-	@echo "  make deploy-check    Read-only dry run comparing local files against HA (pass extra flags via DEPLOY_ARGS)"
-	@echo "  make deploy          Install or update the local integration on HA and restart Core (DEPLOY_ARGS optional)"
-	@echo "  make deploy-official Restore the latest official GitHub Release on HA and restart Core (DEPLOY_ARGS optional)"
-	@echo "  make lint            Run ruff format --check and ruff check"
-	@echo "  make hygiene         Run repository hygiene checks (CodeQL workflow, workflow SHA pins, executable bits)"
-	@echo "  make format          Auto-format Python and TypeScript files"
-	@echo "  make mypy            Run strict mypy type checking across code, tests, and tools"
-	@echo "  make test            Run pytest in parallel with >= 98% branch coverage gate"
-	@echo "  make frontend-build  Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"
-	@echo "  make js-check        Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
-	@echo "  make test-browser    Run real-Chromium Vitest Browser Mode Lit component tests"
-	@echo "  make brand-assets    Regenerate brand SVGs (docs/images/brand/) and banner/HA brand PNGs"
-	@echo "  make ws-types        Regenerate frontend/src/generated/ws_types.ts from custom_components/meltem_ventilation/frontend/schemas.py"
-	@echo "  make ws-types-check  Verify frontend/src/generated/ws_types.ts is in sync without writing"
-	@echo "  make i18n-sync       Sync translations/en.json & per-card i18n/*.ts and validate locale parity"
-	@echo "  make i18n-check      Verify translations, Hassfest rules, locale parity, and i18n/*.ts without writing"
-	@echo "  make docs-lint       Run pinned local markdownlint-cli2 on all tracked Markdown files"
-	@echo "  make screenshots     Regenerate README and docs screenshots using .venv-screenshots"
+	@echo "  make sync                Regenerate all derived artifacts (ws-types, i18n, bundle) and auto-format Python + TS"
+	@echo "  make check               Run the parallel local CI mirror (lint/hygiene/mypy/i18n || js-check/docs-lint, then test)"
+	@echo "  make check-ai            Run make check with compact, low-noise output for AI agents (QUIET=1)"
+	@echo "  make check-changed       Run only checks affected by branch and working-tree changes"
+	@echo "  make check-full          Run make check plus real-Chromium Vitest Browser Mode tests"
+	@echo "  make pre-push            Fast 2-3s sanity gate (lint, hygiene, i18n, ws-types, Biome, bundle check)"
+	@echo "  make install-hooks       Install local Git pre-push hook running make pre-push"
+	@echo "  make ship                Validate, push, open PR, and arm GitHub auto-merge (see tools/ship_pr.py)"
+	@echo "  make deploy-check        Read-only dry run comparing local files against HA (pass extra flags via DEPLOY_ARGS)"
+	@echo "  make deploy              Install or update the local integration on HA and restart Core (DEPLOY_ARGS optional)"
+	@echo "  make deploy-official     Restore the latest official GitHub Release on HA and restart Core (DEPLOY_ARGS optional)"
+	@echo "  make lint                Run ruff format --check and ruff check"
+	@echo "  make hygiene             Run repository hygiene checks (CodeQL workflow, workflow SHA pins, executable bits)"
+	@echo "  make format              Auto-format Python and TypeScript files"
+	@echo "  make mypy                Run strict mypy type checking across code, tests, and tools"
+	@echo "  make test                Run pytest in parallel with >= 98% branch coverage gate"
+	@echo "  make frontend-build      Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"
+	@echo "  make js-check            Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
+	@echo "  make test-browser        Run real-Chromium Vitest Browser Mode Lit component tests"
+	@echo "  make brand-assets        Regenerate brand SVGs (docs/images/brand/) and banner/HA brand PNGs"
+	@echo "  make brand-assets-check  Verify brand SVGs and banner/HA brand PNGs are in sync without writing"
+	@echo "  make ws-types            Regenerate frontend/src/generated/ws_types.ts from custom_components/meltem_ventilation/frontend/schemas.py"
+	@echo "  make ws-types-check      Verify frontend/src/generated/ws_types.ts is in sync without writing"
+	@echo "  make i18n-sync           Sync translations/en.json & per-card i18n/*.ts and validate locale parity"
+	@echo "  make i18n-check          Verify translations, Hassfest rules, locale parity, and i18n/*.ts without writing"
+	@echo "  make docs-lint           Run pinned local markdownlint-cli2 on all tracked Markdown files"
+	@echo "  make screenshots         Regenerate README and docs screenshots using .venv-screenshots"
 
-sync: ws-types i18n-sync frontend-build format
+sync:
+	@$(MAKE) --no-print-directory ws-types i18n-sync
+	@$(MAKE) --no-print-directory format
+	@$(MAKE) --no-print-directory frontend-build
 
 check:
-	@set -e; \
+	@set -eu; \
+	py_log=""; js_log=""; pid_py=""; pid_js=""; \
+	cleanup() { [ -n "$$py_log" ] && rm -f "$$py_log"; [ -n "$$js_log" ] && rm -f "$$js_log"; return 0; }; \
+	abort() { \
+		[ -n "$$pid_py" ] && kill "$$pid_py" 2>/dev/null || true; \
+		[ -n "$$pid_js" ] && kill "$$pid_js" 2>/dev/null || true; \
+		[ -n "$$pid_py" ] && wait "$$pid_py" 2>/dev/null || true; \
+		[ -n "$$pid_js" ] && wait "$$pid_js" 2>/dev/null || true; \
+		trap - EXIT; cleanup; exit "$$1"; \
+	}; \
+	trap cleanup EXIT; \
+	trap 'abort 130' INT; \
+	trap 'abort 143' TERM; \
 	py_log=$$(mktemp); js_log=$$(mktemp); \
-	trap 'rm -f "$$py_log" "$$js_log"' EXIT; \
-	( $(MAKE) --no-print-directory QUIET=$(QUIET) lint hygiene mypy i18n-check ) >"$$py_log" 2>&1 & pid_py=$$!; \
-	( $(MAKE) --no-print-directory QUIET=$(QUIET) js-check docs-lint ) >"$$js_log" 2>&1 & pid_js=$$!; \
+	$(MAKE) --no-print-directory QUIET="$(QUIET)" lint hygiene mypy i18n-check >"$$py_log" 2>&1 & pid_py=$$!; \
+	$(MAKE) --no-print-directory QUIET="$(QUIET)" js-check docs-lint >"$$js_log" 2>&1 & pid_js=$$!; \
 	rc_py=0; rc_js=0; \
 	wait "$$pid_py" || rc_py=$$?; \
 	wait "$$pid_js" || rc_js=$$?; \
@@ -65,7 +85,7 @@ check:
 		cat "$$py_log"; cat "$$js_log"; \
 	fi; \
 	[ "$$rc_py" -eq 0 ] && [ "$$rc_js" -eq 0 ]
-	@$(MAKE) --no-print-directory QUIET=$(QUIET) test
+	@$(MAKE) --no-print-directory QUIET="$(QUIET)" test
 
 check-ai:
 	@$(MAKE) --no-print-directory QUIET=1 check
@@ -80,10 +100,12 @@ pre-push: lint hygiene i18n-check ws-types-check
 	npm run --silent build:check
 
 install-hooks:
-	@mkdir -p .git/hooks
-	@printf '#!/usr/bin/env bash\nset -euo pipefail\nmake pre-push\n' > .git/hooks/pre-push
-	@chmod +x .git/hooks/pre-push
-	@echo "Installed .git/hooks/pre-push (runs make pre-push)."
+	@set -eu; \
+	hooks_dir=$$(git rev-parse --git-path hooks); \
+	mkdir -p "$$hooks_dir"; \
+	printf '#!/usr/bin/env bash\nset -euo pipefail\nexec make pre-push\n' > "$$hooks_dir/pre-push"; \
+	chmod +x "$$hooks_dir/pre-push"; \
+	echo "Installed $$hooks_dir/pre-push (runs make pre-push)."
 
 ship:
 	$(PYTHON) -m tools.ship_pr
@@ -105,8 +127,8 @@ hygiene:
 	$(PYTHON) -m tools.check_changed --hygiene
 
 format:
-	$(RUFF) format custom_components tests tools
 	$(RUFF) check --fix custom_components tests tools
+	$(RUFF) format custom_components tests tools
 	npm run --silent format
 
 mypy:
@@ -130,6 +152,9 @@ test-browser:
 
 brand-assets:
 	$(PYTHON) tools/generate_brand_assets.py
+
+brand-assets-check:
+	$(PYTHON) tools/generate_brand_assets.py --check
 
 ws-types:
 	$(PYTHON) tools/generate_ws_types.py

@@ -14,9 +14,11 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: read
-  actions: read
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
 
 # A tag push and a published release can both fire for one tag.
 concurrency:
@@ -27,10 +29,49 @@ jobs:
   verify_ci:
     name: Verify CI for release commit
     runs-on: ubuntu-slim
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
     outputs:
       release_sha: ${{ steps.release_commit.outputs.sha }}
+      tag_name: ${{ steps.release_meta.outputs.tag_name }}
+      zip_name: ${{ steps.release_meta.outputs.zip_name }}
+      prerelease: ${{ steps.release_meta.outputs.prerelease }}
 
     steps:
+      - name: Determine release tag
+        id: release_meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG_NAME="${INPUT_TAG}"
+          elif [ "${EVENT_NAME}" = "release" ]; then
+            TAG_NAME="${RELEASE_TAG}"
+          else
+            TAG_NAME="${REF_NAME}"
+          fi
+
+          if ! [[ "${TAG_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Invalid release tag '${TAG_NAME}'; expected semantic version tag starting with 'v' (for example v1.2.3 or v1.2.3-rc.1)."
+            exit 1
+          fi
+
+          ZIP_NAME="meltem-ha-${TAG_NAME}.zip"
+          if [[ "${TAG_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            IS_PRERELEASE="false"
+          else
+            IS_PRERELEASE="true"
+          fi
+
+          printf 'tag_name=%s\n' "${TAG_NAME}" >> "${GITHUB_OUTPUT}"
+          printf 'zip_name=%s\n' "${ZIP_NAME}" >> "${GITHUB_OUTPUT}"
+          printf 'prerelease=%s\n' "${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,14 +80,45 @@ jobs:
 
       - name: Resolve release commit
         id: release_commit
-        shell: bash
-        run: echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          if ! [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Unexpected commit SHA '${SHA}'."
+            exit 1
+          fi
+          printf 'sha=%s\n' "${SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check release version
+        env:
+          TAG_NAME: ${{ steps.release_meta.outputs.tag_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          tag_name = os.environ["TAG_NAME"]
+          expected = tag_name.removeprefix("v")
+          manifest_path = Path("custom_components/meltem_ventilation/manifest.json")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          domain = manifest.get("domain")
+          manifest_version = manifest.get("version")
+          if domain != "meltem_ventilation":
+              print(f"::error::Unexpected manifest.json domain {domain!r}.")
+              sys.exit(1)
+          if not isinstance(manifest_version, str) or manifest_version != expected:
+              print(
+                  f"::error::Tag {tag_name} and manifest.json version {manifest_version!r} disagree."
+              )
+              sys.exit(1)
+          print(f"Verified manifest.json version {manifest_version} matches tag {tag_name}.")
+          PY
 
       - name: Require successful CI run for this commit
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ steps.release_commit.outputs.sha }}
-        shell: bash
         run: |
           MAX_WAIT_SECONDS=1800
           POLL_INTERVAL_SECONDS=30
@@ -56,11 +128,14 @@ jobs:
             CI_STATE=$(gh api \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${RELEASE_SHA}&branch=main&per_page=100" \
               --jq '
-                if any(.workflow_runs[]; .conclusion == "success") then "success"
-                elif any(.workflow_runs[]; .status != "completed") then "pending"
-                elif (.workflow_runs | length) == 0 then "missing"
-                else "failed"
-                end')
+                [.workflow_runs[]
+                  | select((.event == "push" or .event == "workflow_dispatch") and .head_branch == "main")
+                ] as $runs
+                | if any($runs[]; .status == "completed" and .conclusion == "success") then "success"
+                  elif any($runs[]; .status != "completed") then "pending"
+                  elif ($runs | length) == 0 then "missing"
+                  else "failed"
+                  end')
 
             case "${CI_STATE}" in
               success)
@@ -77,7 +152,7 @@ jobs:
                 WAITED_SECONDS=$((WAITED_SECONDS + POLL_INTERVAL_SECONDS))
                 ;;
               missing)
-                echo "::error::No CI run for ${RELEASE_SHA} on main was found."
+                echo "::error::No push/workflow_dispatch CI run for ${RELEASE_SHA} on main was found."
                 exit 1
                 ;;
               failed)
@@ -94,6 +169,7 @@ jobs:
   build:
     name: Build Release Artifact
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     needs: verify_ci
     permissions:
       contents: write
@@ -103,122 +179,202 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.verify_ci.outputs.release_sha }}
-          fetch-depth: 0
-
-      - name: Determine release tag
-        id: release_meta
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ github.event.inputs.tag_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
-            TAG_NAME="${INPUT_TAG}"
-          elif [ "${EVENT_NAME}" = "release" ]; then
-            TAG_NAME="${RELEASE_TAG}"
-          else
-            TAG_NAME="${REF_NAME}"
-          fi
-
-          if ! [[ "${TAG_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid release tag '${TAG_NAME}'; expected semantic version tag starting with 'v' (for example v1.2.3)."
-            exit 1
-          fi
-
-          ZIP_NAME="meltem-ha-${TAG_NAME}.zip"
-
-          echo "tag_name=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
-          echo "zip_name=${ZIP_NAME}" >> "${GITHUB_OUTPUT}"
-
-      - name: Check release version
-        shell: bash
-        env:
-          TAG_NAME: ${{ steps.release_meta.outputs.tag_name }}
-        run: |
-          MANIFEST_VERSION=$(python3 -c "import json; print(json.load(open('custom_components/meltem_ventilation/manifest.json'))['version'])")
-          if [ "${TAG_NAME#v}" != "${MANIFEST_VERSION}" ]; then
-            echo "::error::Tag ${TAG_NAME} and manifest.json ${MANIFEST_VERSION} disagree"
-            exit 1
-          fi
+          persist-credentials: false
 
       - name: Ensure release tag does not point to another commit
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.verify_ci.outputs.release_sha }}
-          TAG_NAME: ${{ steps.release_meta.outputs.tag_name }}
-        shell: bash
-        run: |
-          TAG_REF="refs/tags/${TAG_NAME}"
-          REMOTE_TAG=$(git ls-remote --refs origin "${TAG_REF}")
-
-          if [ -z "${REMOTE_TAG}" ]; then
-            echo "Tag ${TAG_NAME} does not exist and will be created for ${RELEASE_SHA}."
-            exit 0
-          fi
-
-          git fetch --no-tags origin "${TAG_REF}:${TAG_REF}"
-          EXISTING_TAG_SHA=$(git rev-parse "${TAG_REF}^{commit}")
-          if [ "${EXISTING_TAG_SHA}" != "${RELEASE_SHA}" ]; then
-            echo "::error::Tag ${TAG_NAME} already points to ${EXISTING_TAG_SHA}, not the verified release commit ${RELEASE_SHA}."
-            exit 1
-          fi
-
-      - name: Build release archive
-        shell: bash
-        env:
-          ZIP_NAME: ${{ steps.release_meta.outputs.zip_name }}
-        run: |
-          mkdir -p dist
-          zip -r "dist/${ZIP_NAME}" \
-            custom_components \
-            CHANGELOG.md \
-            LICENSE \
-            README.md \
-            hacs.json \
-            -x '*/__pycache__/*' '*.pyc' '*.pyo' '*/.DS_Store' '.DS_Store'
-
-      - name: Extract release notes from CHANGELOG.md
-        shell: bash
-        env:
-          TAG_NAME: ${{ steps.release_meta.outputs.tag_name }}
+          TAG_NAME: ${{ needs.verify_ci.outputs.tag_name }}
         run: |
           python3 - <<'PY'
-          import os, re
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          repo, tag, release_sha = (
+              os.environ["GITHUB_REPOSITORY"],
+              os.environ["TAG_NAME"],
+              os.environ["RELEASE_SHA"],
+          )
+          sha_re = re.compile(r"^[0-9a-f]{40}$")
+
+          def fail(msg: str) -> None:
+              print(f"::error::{msg}")
+              sys.exit(1)
+
+          def gh_api(endpoint: str) -> object:
+              proc = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True)
+              if proc.returncode != 0:
+                  fail(f"gh api {endpoint} failed: {proc.stderr.strip() or proc.stdout.strip()}")
+              return json.loads(proc.stdout)
+
+          refs = gh_api(f"repos/{repo}/git/matching-refs/tags/{tag}")
+          if not isinstance(refs, list):
+              fail(f"Unexpected matching-refs response for {tag!r}.")
+          match = next(
+              (r for r in refs if isinstance(r, dict) and r.get("ref") == f"refs/tags/{tag}"),
+              None,
+          )
+          if match is None:
+              print(f"Tag {tag} does not exist and will be created for {release_sha}.")
+              sys.exit(0)
+
+          obj = match.get("object")
+          if not isinstance(obj, dict):
+              fail(f"Malformed ref object for refs/tags/{tag}.")
+          obj_type, obj_sha = obj.get("type"), obj.get("sha")
+          for _ in range(10):
+              if obj_type != "tag":
+                  break
+              if not isinstance(obj_sha, str) or not sha_re.fullmatch(obj_sha):
+                  fail(f"Malformed annotated tag SHA for {tag}: {obj_sha!r}.")
+              tag_obj = gh_api(f"repos/{repo}/git/tags/{obj_sha}")
+              inner = tag_obj.get("object") if isinstance(tag_obj, dict) else None
+              if not isinstance(inner, dict):
+                  fail(f"Malformed annotated tag object {obj_sha} for {tag}.")
+              obj_type, obj_sha = inner.get("type"), inner.get("sha")
+
+          if obj_type != "commit" or not isinstance(obj_sha, str) or not sha_re.fullmatch(obj_sha):
+              fail(f"Tag {tag} points to non-commit object ({obj_type!r}: {obj_sha!r}).")
+          if obj_sha != release_sha:
+              fail(f"Tag {tag} already points to {obj_sha}, not {release_sha}.")
+          print(f"Verified existing tag {tag} points to {release_sha}.")
+          PY
+
+      - name: Build release archive
+        env:
+          ZIP_NAME: ${{ needs.verify_ci.outputs.zip_name }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import stat
+          import subprocess
+          import sys
+          import zipfile
+          from datetime import datetime, timezone
           from pathlib import Path
 
-          version = os.environ["TAG_NAME"].lstrip("v")
+          def fail(msg: str) -> None:
+              print(f"::error::{msg}")
+              sys.exit(1)
+
+          # Deterministic ZIP timestamp from the release commit (clamped to ZIP epoch 1980-2107).
+          date_time = (1980, 1, 1, 0, 0, 0)
+          ts = subprocess.run(
+              ["git", "show", "-s", "--format=%ct", "HEAD"], capture_output=True, text=True
+          )
+          if ts.returncode == 0 and ts.stdout.strip().isdigit():
+              dt = datetime.fromtimestamp(int(ts.stdout.strip()), tz=timezone.utc)
+              if 1980 <= dt.year <= 2107:
+                  date_time = (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
+
+          root = Path("custom_components")
+          if root.is_symlink() or not root.is_dir():
+              fail("Missing custom_components directory.")
+
+          entries: list[Path] = []
+          for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+              cur = Path(dirpath)
+              dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+              for d in dirnames:
+                  if (cur / d).is_symlink():
+                      fail(f"Refusing symlink in release archive: {cur / d}")
+              for name in sorted(filenames):
+                  if name in {".DS_Store", "Thumbs.db"} or name.startswith("._") or Path(name).suffix in {".pyc", ".pyo"}:
+                      continue
+                  path = cur / name
+                  if path.is_symlink() or not path.is_file():
+                      fail(f"Refusing non-regular file or symlink in release archive: {path}")
+                  entries.append(path)
+
+          for top in ("CHANGELOG.md", "LICENSE", "README.md", "hacs.json"):
+              path = Path(top)
+              if path.is_symlink() or not path.is_file():
+                  fail(f"Missing required release file: {path}")
+              entries.append(path)
+
+          entries.sort(key=lambda p: p.as_posix())
+          out_path = Path("dist") / os.environ["ZIP_NAME"]
+          out_path.parent.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for path in entries:
+                  info = zipfile.ZipInfo(path.as_posix(), date_time=date_time)
+                  info.compress_type = zipfile.ZIP_DEFLATED
+                  info.create_system = 3
+                  info.external_attr = (stat.S_IFREG | 0o644) << 16
+                  zf.writestr(info, path.read_bytes())
+
+          with zipfile.ZipFile(out_path, "r") as zf:
+              if (bad := zf.testzip()) is not None:
+                  fail(f"Corrupt ZIP member detected: {bad}")
+              if "custom_components/meltem_ventilation/manifest.json" not in zf.namelist():
+                  fail("Archive is missing custom_components/meltem_ventilation/manifest.json")
+
+          digest = hashlib.sha256(out_path.read_bytes()).hexdigest()
+          print(f"Built {out_path} ({len(entries)} files, {out_path.stat().st_size} bytes, sha256:{digest}).")
+          PY
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG_NAME: ${{ needs.verify_ci.outputs.tag_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["TAG_NAME"].removeprefix("v")
           text = Path("CHANGELOG.md").read_text(encoding="utf-8")
           pattern = re.compile(
-              rf"^## \[?{re.escape(version)}\]?[^\n]*\n(.*?)(?=\n^## |\n^\[[^\]]+\]:|\Z)",
+              rf"^## (?:\[{re.escape(version)}\]|{re.escape(version)})(?:[ \t][^\r\n]*)?\r?\n"
+              r"(.*?)(?=^## |^\[[^\]]+\]:|\Z)",
               re.MULTILINE | re.DOTALL,
           )
+          notes_path = Path("dist/release-notes.md")
+          notes_path.parent.mkdir(parents=True, exist_ok=True)
           match = pattern.search(text)
           if match and match.group(1).strip():
-              Path("dist/release-notes.md").write_text(
-                  match.group(1).strip() + "\n", encoding="utf-8"
-              )
-              print(f"Extracted release notes for v{version} into dist/release-notes.md.")
+              notes_path.write_text(match.group(1).strip() + "\n", encoding="utf-8")
+              print(f"Extracted release notes for v{version} into {notes_path}.")
           else:
-              print(f"No CHANGELOG.md section found for v{version}; will fall back to --generate-notes.")
+              notes_path.unlink(missing_ok=True)
+              print(
+                  f"No CHANGELOG.md section found for v{version}; "
+                  "will fall back to --generate-notes."
+              )
           PY
 
       - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.verify_ci.outputs.release_sha }}
-          TAG_NAME: ${{ steps.release_meta.outputs.tag_name }}
-          ZIP_NAME: ${{ steps.release_meta.outputs.zip_name }}
-        shell: bash
+          TAG_NAME: ${{ needs.verify_ci.outputs.tag_name }}
+          ZIP_NAME: ${{ needs.verify_ci.outputs.zip_name }}
+          IS_PRERELEASE: ${{ needs.verify_ci.outputs.prerelease }}
         run: |
-          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
-            gh release upload "${TAG_NAME}" "dist/${ZIP_NAME}" --clobber
-          elif [ -s dist/release-notes.md ]; then
-            gh release create "${TAG_NAME}" "dist/${ZIP_NAME}" \
-              --target "${RELEASE_SHA}" \
-              --notes-file dist/release-notes.md
+          if gh release view "${TAG_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" "dist/${ZIP_NAME}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
           else
-            gh release create "${TAG_NAME}" "dist/${ZIP_NAME}" \
-              --target "${RELEASE_SHA}" \
-              --generate-notes
+            CREATE_ARGS=(
+              "${TAG_NAME}"
+              "dist/${ZIP_NAME}"
+              --repo "${GITHUB_REPOSITORY}"
+              --target "${RELEASE_SHA}"
+              --title "${TAG_NAME}"
+            )
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            if [ -s dist/release-notes.md ]; then
+              CREATE_ARGS+=(--notes-file dist/release-notes.md)
+            else
+              CREATE_ARGS+=(--generate-notes)
+            fi
+            gh release create "${CREATE_ARGS[@]}"
           fi

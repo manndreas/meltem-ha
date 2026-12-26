@@ -1,11 +1,21 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true,
+    "defaultBranch": "main"
+  },
   "files": {
     "includes": [
       "frontend/**/*.ts",
+      "frontend/**/*.mts",
       "frontend/**/*.mjs",
       "vitest.config.ts",
       "vitest.browser.config.ts",
+      "biome.json",
+      "package.json",
+      "tsconfig.json",
       "!frontend/src/generated"
     ]
   },
@@ -13,6 +23,7 @@
     "enabled": true,
     "indentStyle": "space",
     "indentWidth": 2,
+    "lineEnding": "lf",
     "lineWidth": 100
   },
   "javascript": {
@@ -26,11 +37,22 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
+      "correctness": {
+        "noUndeclaredVariables": "error",
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error"
+      },
       "style": {
         "noNonNullAssertion": "off"
       },
       "suspicious": {
-        "noExplicitAny": "error"
+        "noConstantBinaryExpressions": "error",
+        "noDuplicateDependencies": "error",
+        "noExplicitAny": "error",
+        "noFocusedTests": "error",
+        "noTsIgnore": "error",
+        "noUnassignedVariables": "error",
+        "noVar": "error"
       }
     }
   },

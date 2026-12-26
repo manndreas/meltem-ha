@@ -11,17 +11,24 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-permissions:
-  contents: read
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
 
 env:
   # Home Assistant's test helpers dictate the minimum Python version.
   PYTHON_VERSION: "3.14"
+  NODE_VERSION: "26"
 
 jobs:
   changes:
     name: Detect Changes & Hygiene
     runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       ha_meta: ${{ steps.filter.outputs.ha_meta }}
       python: ${{ steps.filter.outputs.python }}
@@ -68,6 +75,9 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.ha_meta == 'true' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
 
     steps:
       - name: Check out repository
@@ -83,6 +93,9 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.ha_meta == 'true' && !github.event.repository.private }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
 
     steps:
       - name: Check out repository
@@ -100,6 +113,9 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.python == 'true' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
 
     steps:
       - name: Check out repository
@@ -114,7 +130,7 @@ jobs:
 
       - name: Install ruff from pyproject.toml pin
         run: |
-          RUFF_SPEC="$(python -c "import tomllib; deps = tomllib.load(open('pyproject.toml', 'rb'))['dependency-groups']['dev']; print(next(d for d in deps if d.startswith('ruff==')))")"
+          RUFF_SPEC="$(python -c "from pathlib import Path; import tomllib; deps = tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))['dependency-groups']['dev']; print(next(d for d in deps if d.startswith('ruff==')))")"
           python -m pip install --disable-pip-version-check --no-deps "${RUFF_SPEC}"
 
       - name: Run Ruff
@@ -127,6 +143,9 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
 
     steps:
       - name: Check out repository
@@ -140,15 +159,6 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-          cache: "npm"
-
-      - name: Install frontend dependencies
-        run: npm ci
-
       - name: Verify generated WS TypeScript types are in sync
         if: ${{ needs.changes.outputs.frontend == 'true' }}
         run: python tools/generate_ws_types.py --check
@@ -156,6 +166,15 @@ jobs:
       - name: Verify English translation sync, locale parity, and generated card i18n
         if: ${{ needs.changes.outputs.frontend == 'true' }}
         run: python tools/sync_translations.py --check
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+
+      - name: Install frontend dependencies
+        run: npm ci
 
       - name: Check TypeScript formatting and lint (Biome)
         if: ${{ needs.changes.outputs.frontend == 'true' }}
@@ -186,6 +205,9 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.frontend_browser == 'true' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
 
     steps:
       - name: Check out repository
@@ -196,7 +218,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26"
+          node-version: ${{ env.NODE_VERSION }}
           cache: "npm"
 
       - name: Install frontend dependencies
@@ -204,18 +226,20 @@ jobs:
 
       - name: Resolve Playwright version
         id: pw-ver
-        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")" >> "${GITHUB_OUTPUT}"
+        run: |
+          PW_VERSION="$(node -e "const v = require('./package-lock.json').packages['node_modules/playwright']?.version ?? ''; if (!/^[0-9A-Za-z._+-]+$/.test(v)) process.exit(1); process.stdout.write(v)")"
+          printf 'version=%s\n' "${PW_VERSION}" >> "${GITHUB_OUTPUT}"
 
       - name: Cache Playwright Chromium headless shell
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-shell-${{ steps.pw-ver.outputs.version }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-shell-${{ steps.pw-ver.outputs.version }}
 
       - name: Install Playwright Chromium headless shell
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --only-shell chromium
+        if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
+        run: ./node_modules/.bin/playwright install --only-shell chromium
 
       - name: Run real-Chromium Vitest Browser Mode suite
         run: npm run test:browser
@@ -225,6 +249,9 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.python == 'true' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
 
     steps:
       - name: Check out repository
@@ -246,9 +273,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .mypy_cache
-          key: ${{ runner.os }}-mypy-${{ hashFiles('uv.lock', 'pyproject.toml') }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-py${{ env.PYTHON_VERSION }}-mypy-${{ hashFiles('uv.lock', 'pyproject.toml') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-mypy-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
+            ${{ runner.os }}-${{ runner.arch }}-py${{ env.PYTHON_VERSION }}-mypy-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
 
       - name: Run mypy
         run: uv run --no-sync mypy
@@ -268,22 +295,60 @@ jobs:
       - frontend-browser
       - pytest
     runs-on: ubuntu-slim
+    timeout-minutes: 5
 
     steps:
       - name: Verify all required CI checks passed
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
-          echo "${NEEDS_JSON}" | python3 -c "
-          import json, sys
-          needs = json.load(sys.stdin)
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          changes = needs["changes"]
+          outputs = changes.get("outputs") or {}
           failed = False
+
           for name, data in needs.items():
-              result = data['result']
-              print(f'{name}: {result}')
-              if name == 'changes':
-                  failed |= result != 'success'
+              result = data["result"]
+              print(f"{name}: {result}")
+              if name == "changes":
+                  failed |= result != "success"
               else:
-                  failed |= result not in ('success', 'skipped')
+                  failed |= result not in ("success", "skipped")
+
+          if changes["result"] == "success":
+              expected_scopes = ("ha_meta", "python", "frontend", "frontend_browser", "docs")
+              for scope in expected_scopes:
+                  value = outputs.get(scope)
+                  if value not in ("true", "false"):
+                      print(f"::error::Missing or invalid changes output '{scope}': {value!r}")
+                      failed = True
+
+              must_run = {
+                  "hassfest": outputs.get("ha_meta") == "true",
+                  "marketplace": (
+                      outputs.get("ha_meta") == "true"
+                      and os.environ.get("REPO_PRIVATE") != "true"
+                  ),
+                  "ruff": outputs.get("python") == "true",
+                  "pytest": outputs.get("python") == "true",
+                  "frontend-js": (
+                      outputs.get("frontend") == "true" or outputs.get("docs") == "true"
+                  ),
+                  "frontend-browser": outputs.get("frontend_browser") == "true",
+              }
+              for job, required in must_run.items():
+                  if required and needs[job]["result"] != "success":
+                      print(
+                          f"::error::Required job '{job}' did not succeed "
+                          f"(result={needs[job]['result']!r})."
+                      )
+                      failed = True
+
           sys.exit(1 if failed else 0)
-          "
+          PY

@@ -5,10 +5,7 @@
       "siblings_only": true
     },
     "MD033": {
-      "allowed_elements": ["a", "details", "div", "img", "picture", "source", "strong", "sub", "summary"]
-    },
-    "MD041": {
-      "allow_preamble": true
+      "allowed_elements": ["a", "img", "picture", "source"]
     }
   }
 }
