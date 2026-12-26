@@ -1,1 +1,21 @@
+# Normalize text files to LF across platforms (matches .editorconfig) while
+# keeping binary auto-detection active for unlisted formats.
 * text=auto eol=lf
+
+# Language-aware hunk headers in `git diff`.
+*.py diff=python
+*.md diff=markdown
+
+# Explicit binary markings for tracked raster assets (also clears inherited eol=lf).
+*.png binary !eol
+*.webp binary !eol
+
+# Generated artifacts and lockfiles: collapse in GitHub PR diffs and exclude
+# from repository language stats while keeping local `git diff` intact.
+custom_components/meltem_ventilation/frontend/bundle/** linguist-generated=true
+frontend/src/generated/** linguist-generated=true
+custom_components/meltem_ventilation/translations/en.json linguist-generated=true
+docs/images/brand/*.svg linguist-generated=true
+*.ambr linguist-generated=true
+package-lock.json linguist-generated=true
+uv.lock linguist-generated=true

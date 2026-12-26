@@ -5,6 +5,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # CodeQL sub-actions (init and analyze) must move together on the same release SHA.
+      codeql:
+        patterns:
+          - "github/codeql-action*"
   # Keeps the lint and test tools in pyproject.toml / uv.lock current.
   - package-ecosystem: uv
     directory: /
@@ -13,6 +18,7 @@ updates:
     ignore:
       # These follow the supported Home Assistant release and move together by hand.
       - dependency-name: homeassistant
+      - dependency-name: home-assistant-frontend
       - dependency-name: pytest-homeassistant
       - dependency-name: habluetooth
       - dependency-name: modbus-connection
@@ -23,3 +29,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # Vitest and its @vitest/* plugins enforce exact matching peerDependency versions.
+      vitest:
+        patterns:
+          - vitest
+          - "@vitest/*"
