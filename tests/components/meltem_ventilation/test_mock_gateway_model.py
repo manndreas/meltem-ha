@@ -79,6 +79,7 @@ from tools._mock_model import (
     RegisterMapError,
     load_register_map,
     parse_register_range,
+    unit_registers,
     word_swapped_float,
     word_swapped_u32,
 )
@@ -236,6 +237,8 @@ def test_gateway_initial_registers_and_profile_matrix_coverage() -> None:
 
     assert model.answers(GATEWAY_ADDRESS)
     assert not model.answers(9)
+    assert not model.answers(True)
+    assert not model.answers(False)
     assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_MAC_START, 3) == [0x0200, 0, 1]
     assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR, 1) == [75]
     assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR, 1) == [
@@ -259,7 +262,12 @@ def test_reads_outside_the_readable_islands_fail_as_a_whole() -> None:
     assert model.read(2, 40020, 5) == ILLEGAL_DATA_ADDRESS
     # Crossing from a set register into an unreadable register returns Illegal Data Address.
     assert model.read(2, REGISTER_PRESET_VALUE, 2) == ILLEGAL_DATA_ADDRESS
-    # Count and u16 address-range bounds fail with Illegal Data Value.
+    # Count and u16 address-range bounds (including negative and bool inputs) fail with 0x03.
+    assert model.read(2, -1, 1) == ILLEGAL_DATA_VALUE
+    assert model.read(2, -5, 10) == ILLEGAL_DATA_VALUE
+    assert model.read(2, True, 1) == ILLEGAL_DATA_VALUE
+    assert model.read(2, 41000, True) == ILLEGAL_DATA_VALUE
+    assert model.read(2, 41000, False) == ILLEGAL_DATA_VALUE
     assert model.read(2, 41000, 0) == ILLEGAL_DATA_VALUE
     assert model.read(2, 41000, -1) == ILLEGAL_DATA_VALUE
     assert model.read(2, 41000, MAX_REGISTER_COUNT + 1) == ILLEGAL_DATA_VALUE
@@ -275,6 +283,47 @@ def test_reads_outside_the_readable_islands_fail_as_a_whole() -> None:
     assert model.writes == 0
     with pytest.raises(ValueError):
         model.read(9, 41000, 1)
+    with pytest.raises(ValueError):
+        model.read(True, REGISTER_GATEWAY_UPTIME, 2)
+
+
+def test_writes_enforce_u16_bounds_and_register_islands() -> None:
+    model, _ = _model()
+
+    # Negative, > 0xFFFF, and bool registers or values return Illegal Data Value.
+    for register, value in (
+        (-1, 0),
+        (0x10000, 0),
+        (True, 0),
+        (False, 0),
+        (REGISTER_CURRENT_LEVEL, -1),
+        (REGISTER_CURRENT_LEVEL, 0x10000),
+        (REGISTER_CURRENT_LEVEL, True),
+        (REGISTER_APPLY, False),
+    ):
+        assert model.write(2, register, value) == ILLEGAL_DATA_VALUE
+
+    # Registers outside the modeled islands (and not set/apply/extra) return Illegal Data Address.
+    for register in (0, 30000, 40023, 41035, 41125, 41133, 51100, 0xFFFF):
+        assert model.write(2, register, 1) == ILLEGAL_DATA_ADDRESS
+        assert register not in model.registers[2]
+
+    assert model.writes == 0
+    assert model.readable_set_registers(2) == frozenset()
+
+    # An extra register exposed via set_register becomes writable on units, not on the gateway.
+    model.set_register(2, 51100, 4354)
+    assert model.write(2, 51100, 4355) is None
+    assert _read_words(model, 2, 51100, 1) == [4355]
+    assert model.writes == 1
+
+    model.set_register(GATEWAY_ADDRESS, 52000, 7)
+    assert model.write(GATEWAY_ADDRESS, 52000, 8) == ILLEGAL_DATA_ADDRESS
+    assert model.writes == 1
+    with pytest.raises(ValueError):
+        model.write(9, REGISTER_CURRENT_LEVEL, 80)
+    with pytest.raises(ValueError):
+        model.write(True, REGISTER_GATEWAY_UPTIME, 1)
 
 
 def test_set_registers_acknowledge_until_written() -> None:
@@ -495,6 +544,18 @@ def test_intensive_runs_on_until_the_shadow_registers_are_cleared() -> None:
     _write_all(model, ((REGISTER_PRESET_MODE, 0), (REGISTER_PRESET_VALUE, 0)))
     assert _status_and_airflow(model) == ([MODE_OFF, 0, 0], [0, 0])
 
+    # Clearing either shadow register breaks the 3/227 pair and ends intensive on commit.
+    for clear_register in (REGISTER_PRESET_MODE, REGISTER_PRESET_VALUE):
+        _write_all(
+            model,
+            (
+                (REGISTER_PRESET_MODE, MODE_MANUAL),
+                (REGISTER_PRESET_VALUE, PRESET_MODE_CODE_INTENSIVE),
+            ),
+        )
+        _write_all(model, ((clear_register, 0),))
+        assert _status_and_airflow(model) == ([MODE_OFF, 0, 0], [0, 0])
+
 
 def test_settle_delays_status_and_airflow_but_not_the_set_registers() -> None:
     model, clock = _model(settle_seconds=2)
@@ -528,7 +589,16 @@ def test_a_reboot_completes_a_pending_commit_and_app_change_cancels_it() -> None
     model.reboot()
     assert _status_and_airflow(model) == ([MODE_OFF, 0, 0], [0, 0])
 
-    # An app change overrides immediately and cancels any in-flight Modbus settle.
+    # An invalid app change must leave any in-flight Modbus settle intact.
+    _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 120)))
+    with pytest.raises(ValueError):
+        model.app_change(2, "high", "40")
+    with pytest.raises(ValueError):
+        model.app_change(2, "500")
+    clock.now += 60
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 120, 120], [60, 60])
+
+    # A valid app change overrides immediately and cancels any in-flight Modbus settle.
     _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 160)))
     model.app_change(2, "low")
     clock.now += 60
@@ -579,7 +649,24 @@ def test_app_changes_bypass_the_set_registers(
     assert model.read(2, REGISTER_CURRENT_LEVEL, 1) == ACKNOWLEDGE
 
 
-@pytest.mark.parametrize("change", [("500",), ("fast",), ("60", "-1")])
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("500",),
+        ("fast",),
+        ("+40",),
+        ("4_0",),
+        (" 40 ",),
+        ("٤٠",),
+        ("60", "-1"),
+        ("60", "high"),
+        ("off", "0"),
+        ("low", "20"),
+        ("medium", "30"),
+        ("high", "60"),
+        ("intensive", "80"),
+    ],
+)
 def test_app_changes_reject_invalid_airflow(change: tuple[str, ...]) -> None:
     model, _ = _model({2: "ii_plain"})
 
@@ -736,6 +823,23 @@ def test_flags_and_refused_registers() -> None:
     assert model.read(GATEWAY_ADDRESS, REGISTER_GATEWAY_UPTIME, 2) == ILLEGAL_DATA_ADDRESS
     assert "gateway refuses 41019-41020" in model.describe()
 
+    for bad_range in ((-1, 0), (0, 0x10000), (41008, 41007), (True, 1), (0, True), (False, 5)):
+        with pytest.raises(ValueError):
+            model.refuse(2, bad_range)
+    assert model.refused(2) == frozenset()
+
+    for register, count in (
+        (-1, 1),
+        (0x10000, 1),
+        (0xFFFF, 2),
+        (41000, 0),
+        (41000, -1),
+        (True, 1),
+        (41000, True),
+    ):
+        with pytest.raises(ValueError):
+            model.peek(2, register, count)
+
 
 def test_set_register_makes_other_addresses_readable() -> None:
     model, _ = _model()
@@ -748,7 +852,27 @@ def test_set_register_makes_other_addresses_readable() -> None:
     assert _read_words(model, 2, 0xFFFF, 1) == [42]
     assert _read_words(model, GATEWAY_ADDRESS, 52000, 1) == [7]
 
-    for register, value in ((-1, 0), (70000, 0), (41006, -1), (41006, 70000)):
+    # Setting a previously refused register clears the refusal for both reads and writes.
+    model.refuse(2, (41007, 41007))
+    model.refuse(2, (51100, 51100))
+    model.set_register(2, 41007, 500)
+    model.set_register(2, 51100, 4356)
+    assert model.refused(2) == frozenset()
+    assert _read_words(model, 2, 41007, 1) == [500]
+    assert _read_words(model, 2, 51100, 1) == [4356]
+    assert model.write(2, 41007, 501) is None
+    assert model.write(2, 51100, 4357) is None
+
+    for register, value in (
+        (-1, 0),
+        (70000, 0),
+        (41006, -1),
+        (41006, 70000),
+        (True, 0),
+        (False, 0),
+        (41006, True),
+        (41006, False),
+    ):
         with pytest.raises(ValueError):
             model.set_register(2, register, value)
 
@@ -816,6 +940,9 @@ def test_register_maps_round_trip() -> None:
         REGISTER_GATEWAY_UPTIME,
         REGISTER_GATEWAY_UPTIME + 1,
     }
+    # Write-only APPLY must stay unreadable across register-map round trips.
+    assert str(REGISTER_APPLY) not in data["units"]["2"]["registers"]
+    assert target.read(2, REGISTER_APPLY, 1) == ILLEGAL_DATA_ADDRESS
 
     # Omitting "profile" for an already-configured unit keeps its existing profile.
     target.apply_register_map({"format": 1, "units": {"2": {"registers": {"41006": 61}}}})
@@ -823,21 +950,51 @@ def test_register_maps_round_trip() -> None:
     assert target.peek(2, 41006) == [61]
 
 
+def test_apply_register_map_rejects_bad_register_atomically() -> None:
+    model, _ = _model()
+    before = model.peek(2, 41006)
+
+    with pytest.raises(RegisterMapError):
+        model.apply_register_map(
+            {
+                "metadata": {"slave": 2},
+                "values": {"41006": 99, "41007": True},
+            }
+        )
+
+    assert model.peek(2, 41006) == before
+
+
 @pytest.mark.parametrize(
     "data",
     [
         pytest.param({"format": 99}, id="format"),
+        pytest.param({"format": True}, id="format-bool"),
+        pytest.param({"format": 1.0}, id="format-float"),
         pytest.param({"format": 1, "units": []}, id="units-type"),
         pytest.param({"format": 1, "gateway": []}, id="gateway-type"),
         pytest.param({"format": 1, "gateway": {"registers": []}}, id="gateway-registers-type"),
         pytest.param({"format": 1, "units": {"4": {}}}, id="missing-profile"),
+        pytest.param({"format": 1, "units": {"4": {"profile": 123}}}, id="profile-type"),
+        pytest.param(
+            {"format": 1, "units": {"2": {"profile": "ii_f", "paired": "false"}}},
+            id="paired-type",
+        ),
         pytest.param({"format": 1, "units": {"abc": {"profile": "ii_f"}}}, id="unit-key"),
+        pytest.param({"format": 1, "units": {"+2": {"profile": "ii_f"}}}, id="unit-key-plus"),
+        pytest.param({"format": 1, "units": {"٢": {"profile": "ii_f"}}}, id="unit-key-non-ascii"),
         pytest.param({"format": 1, "units": {"20": {"profile": "ii_f"}}}, id="address"),
         pytest.param({"format": 1, "units": {"4": {"profile": "nope"}}}, id="profile"),
         pytest.param({"format": 1, "units": {"2": []}}, id="unit-type"),
         pytest.param({"format": 1, "units": {"2": {"registers": []}}}, id="registers-type"),
         pytest.param({"format": 1, "units": {"2": {"registers": {"x": 1}}}}, id="register"),
         pytest.param({"format": 1, "units": {"2": {"registers": {"-1": 1}}}}, id="register-neg"),
+        pytest.param(
+            {"format": 1, "units": {"2": {"registers": {"+41006": 1}}}}, id="register-plus"
+        ),
+        pytest.param(
+            {"format": 1, "units": {"2": {"registers": {"٤١٠٠٦": 1}}}}, id="register-non-ascii"
+        ),
         pytest.param({"format": 1, "units": {"2": {"registers": {"70000": 1}}}}, id="range"),
         pytest.param({"format": 1, "units": {"2": {"registers": {"41006": -1}}}}, id="value-neg"),
         pytest.param(
@@ -846,6 +1003,9 @@ def test_register_maps_round_trip() -> None:
         pytest.param({"format": 1, "units": {"2": {"registers": {"41006": 1.5}}}}, id="value"),
         pytest.param({"format": 1, "units": {"2": {"registers": {"41006": True}}}}, id="bool"),
         pytest.param({"metadata": {"slave": 5}, "values": {}}, id="capture-unit"),
+        pytest.param({"metadata": {"slave": True}, "values": {}}, id="capture-slave-bool-true"),
+        pytest.param({"metadata": {"slave": False}, "values": {}}, id="capture-slave-bool-false"),
+        pytest.param({"metadata": {"slave": 2.0}, "values": {}}, id="capture-slave-float"),
         pytest.param({"metadata": [], "values": {}}, id="capture-metadata"),
         pytest.param({"metadata": {"slave": 2}, "values": []}, id="capture-values"),
     ],
@@ -885,17 +1045,47 @@ def test_parse_register_range(text: str, expected: tuple[int, int]) -> None:
     assert parse_register_range(text) == expected
 
 
-@pytest.mark.parametrize("text", ["", "x", "41008-41007", "1-2-3", "70000", "0-65536", "-1"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "x",
+        "-",
+        "-1",
+        "-41007",
+        "41007-",
+        "41007--41008",
+        "41008-41007",
+        "1-2-3",
+        "70000",
+        "0-65536",
+        "+41007",
+        "41_007",
+        " 41007 ",
+        "41007- 41008",
+        "٤١٠٠٧",
+        "41007-٤١٠٠٨",
+    ],
+)
 def test_parse_register_range_rejects_invalid_ranges(text: str) -> None:
     with pytest.raises(ValueError):
         parse_register_range(text)
 
 
+def test_unit_registers_encodes_wide_setup_code_and_validates_profile() -> None:
+    registers = unit_registers("ii_plain", 0x123456)
+    assert registers[REGISTER_APP_SETUP_CODE] == 0x3456
+    assert registers[REGISTER_APP_SETUP_CODE + 1] == 0x0012
+    with pytest.raises(ValueError):
+        unit_registers("nope", 1)
+
+
 def test_invalid_model_arguments_are_rejected() -> None:
-    with pytest.raises(ValueError):
-        MockGatewayModel({2: "ii_plain"}, warmup_seconds=-1)
-    with pytest.raises(ValueError):
-        MockGatewayModel({2: "ii_plain"}, settle_seconds=-1)
+    for bad_seconds in (-1, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError):
+            MockGatewayModel({2: "ii_plain"}, warmup_seconds=bad_seconds)
+        with pytest.raises(ValueError):
+            MockGatewayModel({2: "ii_plain"}, settle_seconds=bad_seconds)
     with pytest.raises(ValueError):
         MockGatewayModel({2: "ii_plain"}, silent_units=[3])
     with pytest.raises(ValueError):
@@ -903,12 +1093,19 @@ def test_invalid_model_arguments_are_rejected() -> None:
     with pytest.raises(ValueError):
         MockGatewayModel({GATEWAY_ADDRESS: "ii_plain"})
     with pytest.raises(ValueError):
+        MockGatewayModel({True: "ii_plain"})
+    with pytest.raises(ValueError):
         MockGatewayModel({17: "ii_plain"})
     with pytest.raises(ValueError):
         MockGatewayModel({2: "nope"})
 
     model, _ = _model()
-    with pytest.raises(ValueError):
-        model.reboot(-1)
+    for bad_seconds in (-1, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError):
+            model.reboot(bad_seconds)
+        with pytest.raises(ValueError):
+            model.start_warmup(bad_seconds)
     with pytest.raises(ValueError):
         model.check_address(9)
+    with pytest.raises(ValueError):
+        model.check_address(True)

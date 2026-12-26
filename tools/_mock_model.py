@@ -8,12 +8,14 @@ a real gateway or unit behaves.
 from __future__ import annotations
 
 import json
+import math
 import struct
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Final, TypeGuard
 
 from custom_components.meltem_ventilation.const import (
     APP_UNBALANCED_PRESET_BASE,
@@ -80,21 +82,21 @@ from custom_components.meltem_ventilation.const import (
     profile_max_airflow,
 )
 
-GATEWAY_ADDRESS = 1
-MIN_UNIT_ADDRESS = 2
-MAX_UNIT_ADDRESS = 16
-MAX_REGISTER_COUNT = 125
+GATEWAY_ADDRESS: Final = 1
+MIN_UNIT_ADDRESS: Final = 2
+MAX_UNIT_ADDRESS: Final = 16
+MAX_REGISTER_COUNT: Final = 125
 # What the sensor registers of units without that sensor reported on hardware
 # (MELTEM.md, "App-derived register survey on 2026-11-03").
-NO_HUMIDITY_VALUE = 239
-NO_SENSOR_VALUE = 32767
+NO_HUMIDITY_VALUE: Final = 239
+NO_SENSOR_VALUE: Final = 32767
 
-ILLEGAL_DATA_ADDRESS = 0x02
-ILLEGAL_DATA_VALUE = 0x03
-ACKNOWLEDGE = 0x05
+ILLEGAL_DATA_ADDRESS: Final = 0x02
+ILLEGAL_DATA_VALUE: Final = 0x03
+ACKNOWLEDGE: Final = 0x05
 
-INITIAL_UPTIME_SECONDS = 12345
-REGISTER_MAP_FORMAT = 1
+INITIAL_UPTIME_SECONDS: Final = 12345
+REGISTER_MAP_FORMAT: Final = 1
 
 # An inclusive ``(first, last)`` register range.
 type RegisterRange = tuple[int, int]
@@ -103,7 +105,7 @@ type RegisterRange = tuple[int, int]
 # "Product registers and readable islands"). A block read that touches any
 # other register fails as a whole with Illegal Data Address. 41113 answered in
 # the later app-derived survey.
-UNIT_READABLE_RANGES: tuple[RegisterRange, ...] = (
+UNIT_READABLE_RANGES: Final[tuple[RegisterRange, ...]] = (
     (40000, 40022),
     (40024, 40033),
     (40041, 40041),
@@ -119,7 +121,7 @@ UNIT_READABLE_RANGES: tuple[RegisterRange, ...] = (
 )
 # The gateway serves only its own registers; 41998..42001 returned 0x02
 # (MELTEM.md, "Gateway registers and function codes").
-GATEWAY_READABLE_RANGES: tuple[RegisterRange, ...] = (
+GATEWAY_READABLE_RANGES: Final[tuple[RegisterRange, ...]] = (
     (REGISTER_GATEWAY_MAC_START, REGISTER_GATEWAY_UTC_CLOCK + 1),
     (REGISTER_GATEWAY_UPTIME, REGISTER_GATEWAY_UPTIME + 1),
     (REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR, REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR + 1),
@@ -127,40 +129,65 @@ GATEWAY_READABLE_RANGES: tuple[RegisterRange, ...] = (
 )
 # Set registers refuse reads with Acknowledge until they were written in this
 # gateway session (MELTEM.md, "Set-register readback at 41120..41124").
-SET_REGISTERS = range(REGISTER_MODE, REGISTER_PRESET_VALUE + 1)
+SET_REGISTERS: Final = range(REGISTER_MODE, REGISTER_PRESET_VALUE + 1)
 # Blocks a unit answered with Acknowledge during the RF warm-up after the
 # gateway connection, while it already answered others (MELTEM.md, "Request
 # pacing and block reads", T-8).
-WARMUP_ACKNOWLEDGE_RANGES: tuple[RegisterRange, ...] = (
+WARMUP_ACKNOWLEDGE_RANGES: Final[tuple[RegisterRange, ...]] = (
     (41000, 41006),
     (41009, 41011),
     (41016, 41021),
 )
 # Mock choice for the quick-mode airflow; intensive ran at 80/80 m³/h in W-8.
-QUICK_MODE_AIRFLOW = {
-    PRESET_MODE_CODE_LOW: 20,
-    PRESET_MODE_CODE_MEDIUM: 30,
-    PRESET_MODE_CODE_HIGH: 60,
-    PRESET_MODE_CODE_INTENSIVE: 80,
-}
-QUICK_MODE_CODES = {
-    "low": PRESET_MODE_CODE_LOW,
-    "medium": PRESET_MODE_CODE_MEDIUM,
-    "high": PRESET_MODE_CODE_HIGH,
-}
+QUICK_MODE_AIRFLOW: Final[Mapping[int, int]] = MappingProxyType(
+    {
+        PRESET_MODE_CODE_LOW: 20,
+        PRESET_MODE_CODE_MEDIUM: 30,
+        PRESET_MODE_CODE_HIGH: 60,
+        PRESET_MODE_CODE_INTENSIVE: 80,
+    }
+)
+QUICK_MODE_CODES: Final[Mapping[str, int]] = MappingProxyType(
+    {
+        "low": PRESET_MODE_CODE_LOW,
+        "medium": PRESET_MODE_CODE_MEDIUM,
+        "high": PRESET_MODE_CODE_HIGH,
+    }
+)
+_APP_NAMED_MODES: Final[frozenset[str]] = frozenset({"off", "intensive", *QUICK_MODE_CODES})
 # The sensor-control status subcodes are the write values with bit 32 set,
 # as in the community decode the integration implements (MELTEM.md, "Status
 # values without hardware evidence").
-SENSOR_STATUS_BIT = 0x20
-STATUS_FLAGS = {
-    "error": REGISTER_ERROR_STATUS,
-    "filter": REGISTER_FILTER_CHANGE_DUE,
-    "frost": REGISTER_FROST_PROTECTION_ACTIVE,
-}
+SENSOR_STATUS_BIT: Final = 0x20
+STATUS_FLAGS: Final[Mapping[str, int]] = MappingProxyType(
+    {
+        "error": REGISTER_ERROR_STATUS,
+        "filter": REGISTER_FILTER_CHANGE_DUE,
+        "frost": REGISTER_FROST_PROTECTION_ACTIVE,
+    }
+)
 
 
 class RegisterMapError(ValueError):
     """A register map file cannot be applied."""
+
+
+def _is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_u16(value: object) -> TypeGuard[int]:
+    return _is_int(value) and 0 <= value <= 0xFFFF
+
+
+def _parse_ascii_uint(text: str) -> int | None:
+    return int(text) if text.isascii() and text.isdigit() else None
+
+
+def _validate_seconds(value: float, message: str) -> float:
+    if isinstance(value, bool) or not math.isfinite(value) or value < 0:
+        raise ValueError(message)
+    return value
 
 
 def word_swapped_u32(address: int, value: int) -> dict[int, int]:
@@ -177,15 +204,12 @@ def in_ranges(register: int, ranges: Iterable[RegisterRange]) -> bool:
 
 
 def parse_register_range(text: str) -> RegisterRange:
-    """Parse ``REG`` or ``FIRST-LAST`` into an inclusive range."""
+    """Parse ``REG`` or ``FIRST-LAST`` into an inclusive u16 range."""
 
-    first_text, _, last_text = text.partition("-")
-    try:
-        first = int(first_text)
-        last = int(last_text) if last_text else first
-    except ValueError as err:
-        raise ValueError(f"invalid register range {text!r}") from err
-    if not 0 <= first <= last <= 0xFFFF:
+    first_text, separator, last_text = text.partition("-")
+    first = _parse_ascii_uint(first_text)
+    last = _parse_ascii_uint(last_text) if separator else first
+    if first is None or last is None or first > last or last > 0xFFFF:
         raise ValueError(f"invalid register range {text!r}")
     return first, last
 
@@ -197,7 +221,7 @@ def validate_profile(profile: str) -> str:
 
 
 def validate_unit_address(address: int) -> int:
-    if not MIN_UNIT_ADDRESS <= address <= MAX_UNIT_ADDRESS:
+    if not _is_int(address) or not MIN_UNIT_ADDRESS <= address <= MAX_UNIT_ADDRESS:
         raise ValueError(
             f"unit addresses must be between {MIN_UNIT_ADDRESS} and {MAX_UNIT_ADDRESS}"
         )
@@ -207,14 +231,14 @@ def validate_unit_address(address: int) -> int:
 def unit_registers(profile: str, app_setup_code: int) -> dict[int, int]:
     """Build the readable registers with sensor values matching ``profile``."""
 
+    validate_profile(profile)
     registers = {
         address: 0 for first, last in UNIT_READABLE_RANGES for address in range(first, last + 1)
     }
     capabilities = PROFILE_METADATA[profile].capabilities
     product_id = PRODUCT_ID_M_WRG if profile.startswith("s_") else PRODUCT_ID_M_WRG_II
     registers.update(word_swapped_u32(REGISTER_PRODUCT_ID, product_id))
-    registers[REGISTER_APP_SETUP_CODE] = app_setup_code
-    registers[REGISTER_APP_SETUP_CODE + 1] = 0
+    registers.update(word_swapped_u32(REGISTER_APP_SETUP_CODE, app_setup_code))
     registers[REGISTER_SOFTWARE_VERSION] = 2326
     # Signed 16-bit two's complement for -43 dBm so E2E tests exercise negative RSSI decode.
     registers[REGISTER_RF_SIGNAL_STRENGTH] = 0x10000 - 43
@@ -340,6 +364,9 @@ class _Device:
             or (self.profile is not None and register in SET_REGISTERS)
         )
 
+    def writable(self, register: int) -> bool:
+        return self.profile is not None and (self.readable(register) or register == REGISTER_APPLY)
+
 
 class MockGatewayModel:
     """Registers and modeled behavior of one gateway and its units.
@@ -359,8 +386,8 @@ class MockGatewayModel:
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
-        if warmup_seconds < 0 or settle_seconds < 0:
-            raise ValueError("warm-up and settle times must be non-negative")
+        _validate_seconds(warmup_seconds, "warm-up and settle times must be non-negative")
+        _validate_seconds(settle_seconds, "warm-up and settle times must be non-negative")
         self._clock = clock
         self._wall_clock = wall_clock
         self.warmup_seconds = warmup_seconds
@@ -412,6 +439,8 @@ class MockGatewayModel:
         such requests time out instead of getting an exception response.
         """
 
+        if not _is_int(address):
+            return False
         if address == GATEWAY_ADDRESS:
             return True
         return address in self.paired and address not in self.silent
@@ -430,7 +459,7 @@ class MockGatewayModel:
     def describe(self) -> str:
         """Return a short multi-line summary of the simulated state."""
 
-        uptime = self._uptime_at_boot + int(self._clock() - self._boot)
+        uptime = max(0, self._uptime_at_boot + int(self._clock() - self._boot))
         lines = [
             f"gateway: uptime {uptime} s, clock offset {self.clock_offset} s, "
             f"warm-up {self.warmup_remaining:.0f} s left, settle {self.settle_seconds * 1000:.0f} ms,"
@@ -472,7 +501,12 @@ class MockGatewayModel:
     def read(self, address: int, register: int, count: int) -> list[int] | int:
         """Return the values of a holding-register read, or an exception code."""
 
-        if not 1 <= count <= MAX_REGISTER_COUNT or register + count > 0x10000:
+        if (
+            not _is_u16(register)
+            or not _is_int(count)
+            or not 1 <= count <= MAX_REGISTER_COUNT
+            or register + count > 0x10000
+        ):
             return ILLEGAL_DATA_VALUE
         device = self._device(address)
         if device.profile is None:
@@ -493,8 +527,10 @@ class MockGatewayModel:
     def write(self, address: int, register: int, value: int) -> int | None:
         """Apply a single-register write; return an exception code on refusal."""
 
+        if not _is_u16(register) or not _is_u16(value):
+            return ILLEGAL_DATA_VALUE
         device = self._device(address)
-        if device.profile is None or register in device.refused:
+        if register in device.refused or not device.writable(register):
             return ILLEGAL_DATA_ADDRESS
         self._settle(device)
         device.registers[register] = value
@@ -533,15 +569,17 @@ class MockGatewayModel:
             self.silent.discard(address)
 
     def set_register(self, address: int, register: int, value: int) -> None:
-        if not 0 <= register <= 0xFFFF or not 0 <= value <= 0xFFFF:
+        if not _is_u16(register) or not _is_u16(value):
             raise ValueError("registers and values must be between 0 and 65535")
         device = self._device(address)
         self._settle(device)
-        device.registers[register] = value
-        if not device.readable(register):
-            device.readable_extra.add(register)
+        self._store_override(device, register, value)
 
     def peek(self, address: int, register: int, count: int = 1) -> list[int]:
+        if not _is_u16(register) or not _is_int(count) or count < 1 or register + count > 0x10000:
+            raise ValueError(
+                "register and count must address at least one register within 0..65535"
+            )
         device = self._device(address)
         if device.profile is None:
             self._refresh_gateway_clock()
@@ -549,13 +587,16 @@ class MockGatewayModel:
         return [device.registers.get(item, 0) for item in range(register, register + count)]
 
     def refuse(self, address: int, registers: RegisterRange, refused: bool = True) -> None:
-        device = self._device(address)
         first, last = registers
-        for register in range(first, last + 1):
-            if refused:
-                device.refused.add(register)
-            else:
-                device.refused.discard(register)
+        if not _is_u16(first) or not _is_u16(last) or first > last:
+            raise ValueError(
+                f"register range must be within 0..65535 with first <= last, got {registers!r}"
+            )
+        device = self._device(address)
+        if refused:
+            device.refused.update(range(first, last + 1))
+        else:
+            device.refused.difference_update(range(first, last + 1))
 
     def set_flag(self, address: int, flag: str, active: bool) -> None:
         register = STATUS_FLAGS.get(flag)
@@ -569,18 +610,20 @@ class MockGatewayModel:
         device = self._unit(address)
         assert device.profile is not None
         max_airflow = profile_max_airflow(device.profile)
-        device.pending = None
-        if supply == "off":
-            updates = _status(MODE_OFF, 0, 0, 0, 0)
-        elif supply == "intensive":
-            # An override started in the app showed 0/0/0 (MELTEM.md, "Read-only
-            # mode status at 41100..41102").
-            airflow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow)
-            updates = _status(0, 0, 0, airflow, airflow)
-        elif supply in QUICK_MODE_CODES:
-            code = QUICK_MODE_CODES[supply]
-            airflow = _airflow(code, max_airflow)
-            updates = _status(MODE_MANUAL, code, code, airflow, airflow)
+        if supply in _APP_NAMED_MODES:
+            if extract is not None:
+                raise ValueError(f"extract airflow cannot be combined with {supply!r}")
+            if supply == "off":
+                updates = _status(MODE_OFF, 0, 0, 0, 0)
+            elif supply == "intensive":
+                # An override started in the app showed 0/0/0 (MELTEM.md, "Read-only
+                # mode status at 41100..41102").
+                airflow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow)
+                updates = _status(0, 0, 0, airflow, airflow)
+            else:
+                code = QUICK_MODE_CODES[supply]
+                airflow = _airflow(code, max_airflow)
+                updates = _status(MODE_MANUAL, code, code, airflow, airflow)
         else:
             supply_airflow = self._parse_airflow(supply, max_airflow)
             extract_airflow = (
@@ -590,15 +633,16 @@ class MockGatewayModel:
             extract_raw = round(extract_airflow * 200 / max_airflow)
             mode = MODE_MANUAL if supply_raw == extract_raw else MODE_UNBALANCED
             updates = _status(mode, supply_raw, extract_raw, extract_airflow, supply_airflow)
+        device.pending = None
         device.registers.update(updates)
 
     def reboot(self, warmup_seconds: float | None = None) -> None:
         """Restart the gateway: uptime restarts, warm-up begins, set registers lock."""
 
         if warmup_seconds is not None:
-            if warmup_seconds < 0:
-                raise ValueError("the warm-up must be non-negative")
-            self.warmup_seconds = warmup_seconds
+            self.warmup_seconds = _validate_seconds(
+                warmup_seconds, "the warm-up must be non-negative"
+            )
         self._boot = self._clock()
         self._uptime_at_boot = 0
         self._warmup_until = self._boot + self.warmup_seconds
@@ -607,8 +651,7 @@ class MockGatewayModel:
             device.written.clear()
 
     def start_warmup(self, seconds: float) -> None:
-        if seconds < 0:
-            raise ValueError("the warm-up must be non-negative")
+        _validate_seconds(seconds, "the warm-up must be non-negative")
         self._warmup_until = self._clock() + seconds
 
     # -- Register maps ----------------------------------------------------
@@ -623,15 +666,16 @@ class MockGatewayModel:
         if "metadata" in data and "values" in data:
             metadata = data["metadata"]
             address = metadata.get("slave") if isinstance(metadata, Mapping) else None
-            if not isinstance(address, int) or address not in self.units:
+            if not _is_int(address) or address not in self.units:
                 raise RegisterMapError(
-                    f"the capture is for unit {address}; add that unit with --units first"
+                    f"the capture is for unit {address!r}; add that unit with --units first"
                 )
             self._apply_values(address, data["values"])
             return
-        if data.get("format") != REGISTER_MAP_FORMAT:
+        fmt = data.get("format")
+        if not _is_int(fmt) or fmt != REGISTER_MAP_FORMAT:
             raise RegisterMapError(
-                f"unknown register map format {data.get('format')!r}; "
+                f"unknown register map format {fmt!r}; "
                 f"expected {REGISTER_MAP_FORMAT} or a capture_setting_family capture"
             )
         gateway = data.get("gateway", {})
@@ -642,19 +686,7 @@ class MockGatewayModel:
         if not isinstance(units, Mapping):
             raise RegisterMapError("'units' must be an object")
         for key, unit in units.items():
-            if not isinstance(unit, Mapping):
-                raise RegisterMapError(f"unit {key} must be an object")
-            try:
-                address = validate_unit_address(int(key))
-                profile = unit.get("profile", self.units.get(address))
-                if profile is None:
-                    raise RegisterMapError(f"unit {key} needs a profile")
-                self.pair(address, str(profile))
-            except ValueError as err:
-                raise RegisterMapError(f"unit {key}: {err}") from err
-            if not unit.get("paired", True):
-                self.unpair(address)
-            self._apply_values(address, unit.get("registers", {}))
+            self._apply_unit_map(key, unit)
 
     def to_register_map(self) -> dict[str, Any]:
         """Return the current registers in the format ``apply_register_map`` reads."""
@@ -662,7 +694,9 @@ class MockGatewayModel:
         def values(device: _Device) -> dict[str, int | None]:
             self._settle(device)
             result: dict[str, int | None] = {
-                str(register): value for register, value in sorted(device.registers.items())
+                str(register): value
+                for register, value in sorted(device.registers.items())
+                if device.readable(register)
             }
             result.update({str(register): None for register in sorted(device.refused)})
             return result
@@ -691,7 +725,7 @@ class MockGatewayModel:
         )
 
     def _device(self, address: int) -> _Device:
-        device = self._devices.get(address)
+        device = self._devices.get(address) if _is_int(address) else None
         if device is None:
             raise ValueError(f"no unit {address} is configured")
         return device
@@ -701,6 +735,37 @@ class MockGatewayModel:
         if device.profile is None:
             raise ValueError("this needs a unit address, not the gateway")
         return device
+
+    @staticmethod
+    def _store_override(device: _Device, register: int, value: int) -> None:
+        device.refused.discard(register)
+        device.registers[register] = value
+        if not device.readable(register):
+            device.readable_extra.add(register)
+
+    def _apply_unit_map(self, key: object, unit: Any) -> None:
+        if not isinstance(unit, Mapping):
+            raise RegisterMapError(f"unit {key} must be an object")
+        raw_address = _parse_ascii_uint(key) if isinstance(key, str) else None
+        if raw_address is None:
+            raise RegisterMapError(f"unit {key!r}: invalid unit address")
+        try:
+            address = validate_unit_address(raw_address)
+        except ValueError as err:
+            raise RegisterMapError(f"unit {key}: {err}") from err
+        profile = unit.get("profile", self.units.get(address))
+        if not isinstance(profile, str):
+            raise RegisterMapError(f"unit {key} needs a profile")
+        paired = unit.get("paired", True)
+        if not isinstance(paired, bool):
+            raise RegisterMapError(f"unit {key}: 'paired' must be a boolean")
+        try:
+            self.pair(address, profile)
+        except ValueError as err:
+            raise RegisterMapError(f"unit {key}: {err}") from err
+        if not paired:
+            self.unpair(address)
+        self._apply_values(address, unit.get("registers", {}))
 
     def _sync_node_list(self) -> None:
         registers = self._devices[GATEWAY_ADDRESS].registers
@@ -712,7 +777,7 @@ class MockGatewayModel:
 
     def _refresh_gateway_clock(self) -> None:
         registers = self._devices[GATEWAY_ADDRESS].registers
-        uptime = self._uptime_at_boot + int(self._clock() - self._boot)
+        uptime = max(0, self._uptime_at_boot + int(self._clock() - self._boot))
         registers.update(word_swapped_u32(REGISTER_GATEWAY_UPTIME, uptime))
         utc = int(self._wall_clock()) + self.clock_offset
         registers.update(word_swapped_u32(REGISTER_GATEWAY_UTC_CLOCK, utc & 0xFFFFFFFF))
@@ -738,8 +803,11 @@ class MockGatewayModel:
         level = registers.get(REGISTER_CURRENT_LEVEL, 0)
         extract = registers.get(REGISTER_EXTRACT_AIR_TARGET_LEVEL, level)
         max_airflow = profile_max_airflow(device.profile)
-        # Intensive keeps running until both shadow registers are cleared, even
-        # when the base registers switch the unit off (MELTEM.md, W-8).
+        # Intensive stays active while the shadow registers still hold 3/227,
+        # even when the base registers switch the unit off (MELTEM.md, W-8).
+        # Reporting 3/227/227 here (versus 0/0/0 in ``app_change``) is a mock
+        # choice so both intensive status encodings in ``mode_codec`` are
+        # exercised.
         if (
             registers.get(REGISTER_PRESET_MODE) == MODE_MANUAL
             and registers.get(REGISTER_PRESET_VALUE) == PRESET_MODE_CODE_INTENSIVE
@@ -772,39 +840,40 @@ class MockGatewayModel:
     def _apply_values(self, address: int, values: Any) -> None:
         if not isinstance(values, Mapping):
             raise RegisterMapError(f"the registers of address {address} must be an object")
-        device = self._device(address)
+        parsed: list[tuple[int, int | None]] = []
         for key, value in values.items():
-            try:
-                register = int(key)
-            except ValueError as err:
-                raise RegisterMapError(f"invalid register {key!r}") from err
-            if not 0 <= register <= 0xFFFF:
+            register = _parse_ascii_uint(key) if isinstance(key, str) else None
+            if register is None or register > 0xFFFF:
                 raise RegisterMapError(f"invalid register {key!r}")
+            if value is not None and not _is_u16(value):
+                raise RegisterMapError(f"register {key} needs a value between 0 and 65535")
+            parsed.append((register, value))
+        device = self._device(address)
+        for register, value in parsed:
             if value is None:
                 # Unreadable set registers in a capture mean "not written yet",
                 # which the set-register model already covers.
-                if register not in SET_REGISTERS and register != REGISTER_APPLY:
+                if not (
+                    device.profile is not None
+                    and (register in SET_REGISTERS or register == REGISTER_APPLY)
+                ):
                     device.refused.add(register)
                 continue
-            if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 0xFFFF:
-                raise RegisterMapError(f"register {key} needs a value between 0 and 65535")
-            device.refused.discard(register)
-            device.registers[register] = value
-            if not device.readable(register):
-                device.readable_extra.add(register)
+            self._store_override(device, register, value)
         if address == GATEWAY_ADDRESS:
             # The node list follows the paired units, not the map.
             self._sync_node_list()
 
     @staticmethod
     def _parse_airflow(text: str, max_airflow: int) -> int:
-        try:
-            airflow = int(text)
-        except ValueError as err:
+        airflow = _parse_ascii_uint(text)
+        if airflow is None:
+            if text.startswith("-") and _parse_ascii_uint(text[1:]) is not None:
+                raise ValueError(f"the airflow must be between 0 and {max_airflow} m3/h")
             raise ValueError(
                 f"expected off, low, medium, high, intensive, or an airflow in m3/h, not {text!r}"
-            ) from err
-        if not 0 <= airflow <= max_airflow:
+            )
+        if airflow > max_airflow:
             raise ValueError(f"the airflow must be between 0 and {max_airflow} m3/h")
         return airflow
 

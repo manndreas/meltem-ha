@@ -4,23 +4,26 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import fnmatch
+import importlib.util
 import io
 import json
 import math
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import repeat
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Protocol, TypedDict
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -64,7 +67,8 @@ OUTPUT_DIR: Final = REPO_ROOT / "docs" / "images" / "screenshots"
 
 MOCK_GATEWAY_HOST: Final = "127.0.0.1"
 MOCK_GATEWAY_PORT: Final = 15020
-BASE_URL: Final = "http://127.0.0.1:18124"
+HA_PORT: Final = 18124
+BASE_URL: Final = f"http://127.0.0.1:{HA_PORT}"
 CLIENT_ID: Final = f"{BASE_URL}/"
 
 # Fixed daytime anchor (10:00 CET = 09:00 UTC) so 24h charts, filter due dates,
@@ -75,14 +79,14 @@ DEMO_FIXED_NOW_UTC: Final = DEMO_FIXED_NOW.astimezone(UTC)
 
 # Explicit offline components instead of default_config so local LAN discovery
 # (zeroconf/ssdp/dhcp/bluetooth) never leaks personal devices into screenshots.
-_DEMO_CONFIGURATION_YAML: Final = """\
+_DEMO_CONFIGURATION_YAML: Final = f"""\
 homeassistant:
   name: Meltem Demo
   unit_system: metric
-  time_zone: Europe/Berlin
+  time_zone: {DEMO_TIMEZONE}
 
 http:
-  server_port: 18124
+  server_port: {HA_PORT}
 
 config:
 diagnostics:
@@ -113,6 +117,7 @@ VIEWPORT_DIALOG: Final = {"width": 1000, "height": 740}
 MEASURE_HEIGHT: Final = 2800
 BOTTOM_PADDING_PX: Final = 24
 WEBP_LOSSLESS_QUALITY: Final = 90
+WEBP_LOSSY_QUALITY: Final = 88
 WEBP_LOSSLESS_METHOD: Final = 6
 
 ALL_SHOT_NAMES: Final[tuple[str, ...]] = (
@@ -302,6 +307,24 @@ _OVERFLOW_CHECK_JS: Final = (
 )
 
 
+class _DemoMetadata(TypedDict):
+    """Resolved Home Assistant registry identifiers for the demo Meltem devices."""
+
+    gatewayId: str
+    unitBySlave: dict[str, str]
+    byDevice: dict[str, dict[str, str]]
+    livingPath: str
+
+
+class _RgbImageLike(Protocol):
+    """Minimal Pillow RGB image interface needed by the dark-mode framing audit."""
+
+    @property
+    def size(self) -> tuple[int, int]: ...
+
+    def tobytes(self) -> bytes: ...
+
+
 @dataclass(slots=True)
 class _DemoClient:
     """Persistent keep-alive HTTP and WebSocket client for the local demo HA instance."""
@@ -313,9 +336,10 @@ class _DemoClient:
     _ws_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def close(self) -> None:
-        if self._ws is not None and not self._ws.closed:
-            await self._ws.close()
+        ws = self._ws
         self._ws = None
+        if ws is not None and not ws.closed:
+            await ws.close()
 
     async def http_json(
         self,
@@ -347,35 +371,46 @@ class _DemoClient:
                 raise RuntimeError(f"HTTP {resp.status} on POST {path}: {body}")
             return json.loads(body) if body else {}
 
+    async def _ensure_ws(self) -> aiohttp.ClientWebSocketResponse:
+        if self._ws is not None and not self._ws.closed:
+            return self._ws
+        if not self.token:
+            raise RuntimeError("WS command requires an authenticated access token")
+        ws_url = BASE_URL.replace("http://", "ws://", 1) + "/api/websocket"
+        ws = await self.session.ws_connect(ws_url)
+        try:
+            hello = await ws.receive_json(timeout=30.0)
+            if hello.get("type") != "auth_required":
+                raise RuntimeError(f"Unexpected WS hello: {hello}")
+            await ws.send_json({"type": "auth", "access_token": self.token})
+            auth_res = await ws.receive_json(timeout=30.0)
+            if auth_res.get("type") != "auth_ok":
+                raise RuntimeError(f"WS auth failed: {auth_res}")
+        except BaseException:
+            await ws.close()
+            raise
+        self._ws = ws
+        self._ws_id = 0
+        return ws
+
     async def ws_command(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Send an authenticated WebSocket command over a reused connection."""
         async with self._ws_lock:
-            if self._ws is None or self._ws.closed:
-                if not self.token:
-                    raise RuntimeError("WS command requires an authenticated access token")
-                ws_url = BASE_URL.replace("http://", "ws://") + "/api/websocket"
-                ws = await self.session.ws_connect(ws_url)
-                hello = await ws.receive_json()
-                if hello.get("type") != "auth_required":
-                    await ws.close()
-                    raise RuntimeError(f"Unexpected WS hello: {hello}")
-                await ws.send_json({"type": "auth", "access_token": self.token})
-                auth_res = await ws.receive_json()
-                if auth_res.get("type") != "auth_ok":
-                    await ws.close()
-                    raise RuntimeError(f"WS auth failed: {auth_res}")
-                self._ws = ws
-                self._ws_id = 0
-
+            ws = await self._ensure_ws()
             self._ws_id += 1
             msg_id = self._ws_id
-            await self._ws.send_json({"id": msg_id, **payload})
-            while True:
-                msg: dict[str, Any] = await self._ws.receive_json()
-                if msg.get("id") == msg_id:
-                    if not msg.get("success"):
-                        raise RuntimeError(f"WS command failed: {msg}")
-                    return msg
+            try:
+                await ws.send_json({"id": msg_id, **payload})
+                while True:
+                    msg: dict[str, Any] = await ws.receive_json(timeout=30.0)
+                    if msg.get("id") == msg_id:
+                        break
+            except BaseException:
+                await self.close()
+                raise
+            if not msg.get("success"):
+                raise RuntimeError(f"WS command failed: {msg}")
+            return msg
 
 
 def _build_demo_register_map() -> dict[str, Any]:
@@ -462,14 +497,30 @@ def _prepare_demo_dir(demo_dir: Path) -> None:
     (demo_dir / "automations.yaml").write_text("[]\n", encoding="utf-8")
     cc_dir = demo_dir / "custom_components"
     cc_dir.mkdir(exist_ok=True)
-    (cc_dir / "meltem_ventilation").symlink_to(
-        REPO_ROOT / "custom_components" / "meltem_ventilation"
-    )
+    src_component = REPO_ROOT / "custom_components" / "meltem_ventilation"
+    dst_component = cc_dir / "meltem_ventilation"
+    try:
+        dst_component.symlink_to(src_component, target_is_directory=True)
+    except OSError:
+        shutil.copytree(
+            src_component,
+            dst_component,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
 
 
-async def _wait_for_ha(client: _DemoClient, timeout_s: float = 90.0) -> None:
+async def _wait_for_ha(
+    client: _DemoClient,
+    timeout_s: float = 90.0,
+    *,
+    proc: asyncio.subprocess.Process | None = None,
+) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
+        if proc is not None and proc.returncode is not None:
+            raise RuntimeError(
+                f"Home Assistant demo process exited early with code {proc.returncode}"
+            )
         try:
             await client.http_json("GET", "/api/onboarding", token="")
             return
@@ -515,10 +566,8 @@ async def _complete_onboarding(client: _DemoClient) -> dict[str, Any]:
     )
     # Promote migrated YAML http.server_port from pending -> stable so HA's
     # <dialog-http-pending-config> overlay never blocks Playwright interactions.
-    try:
+    with contextlib.suppress(RuntimeError):
         await client.ws_command({"type": "http/config/promote"})
-    except RuntimeError:
-        pass
     return dict(tokens)
 
 
@@ -538,12 +587,18 @@ async def _create_meltem_entry_via_rest(client: _DemoClient) -> None:
             "network_port": MOCK_GATEWAY_PORT,
         },
     )
+    if not isinstance(step2, dict) or step2.get("type") != "form":
+        raise RuntimeError(f"Expected Meltem profile form step, got: {step2!r}")
     defaults = {
         str(spec["name"]): spec["default"]
         for spec in (step2.get("data_schema") or [])
         if isinstance(spec, dict) and "name" in spec and "default" in spec
     }
-    await client.http_json("POST", f"/api/config/config_entries/flow/{flow['flow_id']}", defaults)
+    final = await client.http_json(
+        "POST", f"/api/config/config_entries/flow/{flow['flow_id']}", defaults
+    )
+    if not isinstance(final, dict) or final.get("type") != "create_entry":
+        raise RuntimeError(f"Expected Meltem config flow to create entry, got: {final!r}")
 
 
 async def _wait_for_populated_entities(
@@ -629,6 +684,17 @@ async def _wait_for_view_ready(
     await _wait_for_paint(page)
 
 
+@contextlib.asynccontextmanager
+async def _open_demo_page(context: BrowserContext) -> AsyncIterator[Page]:
+    """Open a Playwright page pinned to ``DEMO_FIXED_NOW`` and always close it on exit."""
+    page = await context.new_page()
+    try:
+        await page.clock.set_fixed_time(DEMO_FIXED_NOW)
+        yield page
+    finally:
+        await page.close()
+
+
 async def _open_setup_flow_and_capture(
     context: BrowserContext,
     *,
@@ -638,9 +704,7 @@ async def _open_setup_flow_and_capture(
     submit_png: Callable[[bytes, Path], None],
 ) -> None:
     """Open the Meltem Modbus config flow, capture Step 1 & Step 2, and optionally finish setup."""
-    page = await context.new_page()
-    await page.clock.set_fixed_time(DEMO_FIXED_NOW)
-    try:
+    async with _open_demo_page(context) as page:
         await page.set_viewport_size(VIEWPORT_DIALOG)
         await page.goto(f"{BASE_URL}/config/integrations/dashboard", wait_until="domcontentloaded")
         await _wait_for_view_ready(page, scope_tags=("ha-config-integrations-dashboard",))
@@ -704,11 +768,9 @@ async def _open_setup_flow_and_capture(
             )
             await close_btn.first.click()
             await page.wait_for_timeout(150)
-    finally:
-        await page.close()
 
 
-async def _configure_demo_devices_and_dashboard(client: _DemoClient) -> dict[str, Any]:
+async def _configure_demo_devices_and_dashboard(client: _DemoClient) -> _DemoMetadata:
     """Rename units, assign areas, apply balanced airflow, and create demo automations via API."""
     areas_res = await client.ws_command({"type": "config/area_registry/list"})
     areas: list[dict[str, Any]] = areas_res.get("result") or []
@@ -778,6 +840,13 @@ async def _configure_demo_devices_and_dashboard(client: _DemoClient) -> dict[str
         dev_map = by_device.setdefault(str(ent_dev_id), {})
         dev_map[str(ent.get("translation_key") or ent["entity_id"])] = str(ent["entity_id"])
 
+    missing_slaves = [slave for slave in ("2", "3", "4") if slave not in unit_by_slave]
+    if gateway_id is None or missing_slaves:
+        raise RuntimeError(
+            f"Expected Meltem gateway and units 2/3/4, got gateway={gateway_id!r}, "
+            f"units={sorted(unit_by_slave)!r}"
+        )
+
     living_id, bedroom_id, bathroom_id = (
         unit_by_slave["2"],
         unit_by_slave["3"],
@@ -792,11 +861,11 @@ async def _configure_demo_devices_and_dashboard(client: _DemoClient) -> dict[str
         None,
     )
     living_path = living_unit.get("navigation_path") if living_unit else None
-    if not living_path:
+    if not isinstance(living_path, str) or not living_path:
         raise RuntimeError(
             f"Could not resolve livingPath from house_overview units: {house_units!r}"
         )
-    metadata: dict[str, Any] = {
+    metadata: _DemoMetadata = {
         "gatewayId": gateway_id,
         "unitBySlave": unit_by_slave,
         "byDevice": by_device,
@@ -895,13 +964,14 @@ class _RoomCurveSpec:
 
 
 def _demo_outdoor_temp(i: int, steps: int) -> float:
+    if steps <= 1 or i == steps - 1:
+        return 7.4
     frac = i / (steps - 1)
-    val = 5.4 + 2.0 * math.cos((1.0 - frac) * 2.0 * math.pi)
-    return round(7.4 if i == steps - 1 else val, 1)
+    return round(5.4 + 2.0 * math.cos((1.0 - frac) * 2.0 * math.pi), 1)
 
 
 def _demo_indoor_temp(spec: _RoomCurveSpec, i: int, steps: int) -> float:
-    if i == steps - 1:
+    if steps <= 1 or i == steps - 1:
         return round(spec.indoor_final, 1)
     frac = i / (steps - 1)
     bump = 0.0
@@ -915,7 +985,7 @@ def _demo_indoor_temp(spec: _RoomCurveSpec, i: int, steps: int) -> float:
 def _demo_derived_temp(
     spec: _RoomCurveSpec, factor: float, final_val: float, i: int, steps: int
 ) -> float:
-    if i == steps - 1:
+    if steps <= 1 or i == steps - 1:
         return round(final_val, 1)
     indoor = _demo_indoor_temp(spec, i, steps)
     outdoor = _demo_outdoor_temp(i, steps)
@@ -923,7 +993,7 @@ def _demo_derived_temp(
 
 
 def _demo_hrv_efficiency(spec: _RoomCurveSpec, i: int, steps: int) -> float:
-    if i == steps - 1:
+    if steps <= 1 or i == steps - 1:
         return spec.hrv_final
     frac = i / (steps - 1)
     return round(
@@ -932,19 +1002,19 @@ def _demo_hrv_efficiency(spec: _RoomCurveSpec, i: int, steps: int) -> float:
 
 
 def _living_flow(i: int, steps: int) -> int:
-    return 40 if i == steps - 1 else (25 if i < 16 else (45 if 20 <= i <= 26 else 40))
+    return 40 if steps <= 1 or i == steps - 1 else (25 if i < 16 else (45 if 20 <= i <= 26 else 40))
 
 
 def _bedroom_flow(i: int, steps: int) -> int:
-    return 25 if i == steps - 1 else (20 if i < 18 else 25)
+    return 25 if steps <= 1 or i == steps - 1 else (20 if i < 18 else 25)
 
 
 def _bathroom_supply_flow(i: int, steps: int) -> int:
-    return 30 if i == steps - 1 else (25 if i < 38 else 30)
+    return 30 if steps <= 1 or i == steps - 1 else (25 if i < 38 else 30)
 
 
 def _bathroom_extract_flow(i: int, steps: int) -> int:
-    return 35 if i == steps - 1 else (25 if i < 38 else 35)
+    return 35 if steps <= 1 or i == steps - 1 else (25 if i < 38 else 35)
 
 
 _LIVING_SPEC: Final = _RoomCurveSpec(
@@ -958,11 +1028,15 @@ _LIVING_SPEC: Final = _RoomCurveSpec(
     hrv_amp=1.1,
     hrv_phase=0.0,
     hrv_final=84.7,
-    rh_fn=lambda i, s: 48 if i == s - 1 else round(47 + 6 * math.sin((i / (s - 1)) * math.pi)),
+    rh_fn=lambda i, s: (
+        48 if s <= 1 or i == s - 1 else round(47 + 6 * math.sin((i / (s - 1)) * math.pi))
+    ),
     supply_flow_fn=_living_flow,
     extract_flow_fn=_living_flow,
     co2_fn=lambda i, s: (
-        685 if i == s - 1 else round(640 + 210 * max(0.0, math.sin((i / (s - 1)) * 2.0 * math.pi)))
+        685
+        if s <= 1 or i == s - 1
+        else round(640 + 210 * max(0.0, math.sin((i / (s - 1)) * 2.0 * math.pi)))
     ),
     include_balance_zero=True,
 )
@@ -978,7 +1052,7 @@ _BEDROOM_SPEC: Final = _RoomCurveSpec(
     hrv_phase=0.0,
     hrv_final=85.8,
     rh_fn=lambda i, s: (
-        51 if i == s - 1 else round(50 + 5 * math.sin(((i / (s - 1)) + 0.2) * math.pi))
+        51 if s <= 1 or i == s - 1 else round(50 + 5 * math.sin(((i / (s - 1)) + 0.2) * math.pi))
     ),
     supply_flow_fn=_bedroom_flow,
     extract_flow_fn=_bedroom_flow,
@@ -995,7 +1069,9 @@ _BATHROOM_SPEC: Final = _RoomCurveSpec(
     hrv_phase=0.15,
     hrv_final=81.6,
     rh_fn=lambda i, s: (
-        66 if i == s - 1 else round(54 + 18.0 * math.exp(-((((i / (s - 1)) - 0.88) / 0.12) ** 2)))
+        66
+        if s <= 1 or i == s - 1
+        else round(54 + 18.0 * math.exp(-((((i / (s - 1)) - 0.88) / 0.12) ** 2)))
     ),
     supply_flow_fn=_bathroom_supply_flow,
     extract_flow_fn=_bathroom_extract_flow,
@@ -1045,6 +1121,8 @@ def _build_demo_history_curves(
     bathroom_entities: dict[str, str] | None = None,
 ) -> dict[str, Callable[[int], float | int]]:
     """Build deterministic 24h demo telemetry curves keyed by entity_id across all rooms."""
+    if steps < 1:
+        raise ValueError(f"steps must be >= 1, got {steps}")
     curves: dict[str, Callable[[int], float | int]] = {}
     _add_room_curves(curves, living_entities, _LIVING_SPEC, steps)
     if bedroom_entities:
@@ -1080,6 +1158,68 @@ def _build_demo_history_curves(
     return curves
 
 
+def _build_entity_history_rows(
+    fn: Callable[[int], float | int],
+    *,
+    now_ts: float,
+    steps: int,
+    step_s: int,
+    attributes_id: int | None,
+    metadata_id: int,
+) -> list[tuple[str, float, float, float, int | None, int, int]]:
+    """Build deterministic 24h Recorder ``states`` rows for one entity curve."""
+    start_val = str(fn(0))
+    rows: list[tuple[str, float, float, float, int | None, int, int]] = []
+    for minute in range(7):
+        ts = now_ts - 86400.0 + minute * 60.0
+        rows.append((start_val, ts, ts, ts, attributes_id, 0, metadata_id))
+    for i in range(1, steps):
+        ts = now_ts - (steps - 1 - i) * step_s
+        rows.append((str(fn(i)), ts, ts, ts, attributes_id, 0, metadata_id))
+    return rows
+
+
+def _insert_recorder_history(
+    conn: sqlite3.Connection,
+    curves: dict[str, Callable[[int], float | int]],
+    meta_by_entity: dict[str, int],
+    *,
+    now_ts: float,
+    steps: int,
+    step_s: int,
+) -> int:
+    """Insert seeded history rows for all resolved entities in one SQLite transaction."""
+    seeded = 0
+    with conn:
+        for entity_id, fn in curves.items():
+            metadata_id = meta_by_entity.get(entity_id)
+            if metadata_id is None:
+                continue
+            attr_row = conn.execute(
+                "SELECT attributes_id FROM states WHERE metadata_id = ? "
+                "ORDER BY state_id DESC LIMIT 1",
+                (metadata_id,),
+            ).fetchone()
+            attributes_id: int | None = attr_row[0] if attr_row else None
+            rows_to_insert = _build_entity_history_rows(
+                fn,
+                now_ts=now_ts,
+                steps=steps,
+                step_s=step_s,
+                attributes_id=attributes_id,
+                metadata_id=metadata_id,
+            )
+            conn.executemany(
+                "INSERT INTO states "
+                "(state, last_changed_ts, last_reported_ts, last_updated_ts, "
+                "attributes_id, origin_idx, metadata_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                rows_to_insert,
+            )
+            seeded += 1
+    return seeded
+
+
 def _seed_recorder_history(
     db_path: Path,
     living_entities: dict[str, str],
@@ -1087,6 +1227,8 @@ def _seed_recorder_history(
     *,
     bedroom_entities: dict[str, str] | None = None,
     bathroom_entities: dict[str, str] | None = None,
+    timeout_s: float = 12.0,
+    poll_interval_s: float = 0.15,
 ) -> None:
     """Insert 24h of realistic temperature, airflow, and CO2 telemetry into Recorder SQLite."""
     if not db_path.exists():
@@ -1102,74 +1244,38 @@ def _seed_recorder_history(
         bedroom_entities=bedroom_entities,
         bathroom_entities=bathroom_entities,
     )
+    if not curves:
+        return
 
-    deadline = time.monotonic() + 12.0
+    placeholders = ",".join("?" for _ in curves)
+    entity_ids = tuple(curves.keys())
+    connect_timeout = min(15.0, max(0.1, timeout_s))
+    deadline = time.monotonic() + timeout_s
     seeded = 0
     while True:
-        conn = sqlite3.connect(str(db_path), timeout=15)
         try:
-            placeholders = ",".join("?" for _ in curves)
-            existing = {
-                r[0]
-                for r in conn.execute(
-                    f"SELECT entity_id FROM states_meta WHERE entity_id IN ({placeholders})",
-                    tuple(curves.keys()),
-                ).fetchall()
-            }
-            if len(existing) >= len(curves) or time.monotonic() >= deadline:
-                for entity_id, fn in curves.items():
-                    row = conn.execute(
-                        "SELECT metadata_id FROM states_meta WHERE entity_id = ?",
-                        (entity_id,),
-                    ).fetchone()
-                    if row is None:
-                        continue
-                    metadata_id = row[0]
-                    attr_row = conn.execute(
-                        "SELECT attributes_id FROM states WHERE metadata_id = ? "
-                        "ORDER BY state_id DESC LIMIT 1",
-                        (metadata_id,),
-                    ).fetchone()
-                    attributes_id = attr_row[0] if attr_row else None
-
-                    start_val = str(fn(0))
-                    rows_to_insert = [
-                        (
-                            start_val,
-                            now_ts - 86400.0 + m * 60.0,
-                            now_ts - 86400.0 + m * 60.0,
-                            now_ts - 86400.0 + m * 60.0,
-                            attributes_id,
-                            0,
-                            metadata_id,
-                        )
-                        for m in range(7)
-                    ]
-                    rows_to_insert.extend(
-                        (
-                            str(fn(i)),
-                            now_ts - (steps - 1 - i) * step_s,
-                            now_ts - (steps - 1 - i) * step_s,
-                            now_ts - (steps - 1 - i) * step_s,
-                            attributes_id,
-                            0,
-                            metadata_id,
-                        )
-                        for i in range(1, steps)
+            with contextlib.closing(sqlite3.connect(str(db_path), timeout=connect_timeout)) as conn:
+                meta_by_entity: dict[str, int] = dict(
+                    conn.execute(
+                        f"SELECT entity_id, metadata_id FROM states_meta "
+                        f"WHERE entity_id IN ({placeholders})",
+                        entity_ids,
+                    ).fetchall()
+                )
+                if len(meta_by_entity) >= len(curves) or time.monotonic() >= deadline:
+                    seeded = _insert_recorder_history(
+                        conn,
+                        curves,
+                        meta_by_entity,
+                        now_ts=now_ts,
+                        steps=steps,
+                        step_s=step_s,
                     )
-                    conn.executemany(
-                        "INSERT INTO states "
-                        "(state, last_changed_ts, last_reported_ts, last_updated_ts, "
-                        "attributes_id, origin_idx, metadata_id) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        rows_to_insert,
-                    )
-                    seeded += 1
-                conn.commit()
-                break
-        finally:
-            conn.close()
-        time.sleep(0.15)
+                    break
+        except sqlite3.OperationalError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(poll_interval_s)
     print(f"Seeded 24h Recorder history for {seeded}/{len(curves)} entities.")
 
 
@@ -1201,6 +1307,24 @@ async def _measure_selectors_bottom(page: Page, selectors: tuple[str, ...]) -> f
             if box is not None and box["width"] > 0 and box["height"] > 0:
                 max_bottom = max(max_bottom, float(box["y"] + box["height"]))
     return max_bottom
+
+
+def _clamp_capture_height(
+    max_bottom: float,
+    *,
+    padding: int = BOTTOM_PADDING_PX,
+    min_height: int = 400,
+    max_height: int = MEASURE_HEIGHT,
+) -> int:
+    if max_bottom <= 0:
+        return min_height
+    return max(min_height, min(max_height, math.ceil(max_bottom) + padding))
+
+
+async def _blur_and_reset_pointer(page: Page) -> None:
+    await page.evaluate("() => document.activeElement?.blur?.()")
+    await page.mouse.move(0, 0)
+    await _wait_for_paint(page)
 
 
 async def _measure_shadow_content_height(
@@ -1237,10 +1361,11 @@ async def _measure_shadow_content_height(
             gap = cutoff_top - max_bottom
             effective_pad = max(10, min(padding, math.floor(gap) - 2)) if max_bottom > 0 else 0
 
-    target_h = (
-        max(min_height, min(max_height, math.ceil(max_bottom) + effective_pad))
-        if max_bottom > 0
-        else min_height
+    target_h = _clamp_capture_height(
+        max_bottom,
+        padding=effective_pad,
+        min_height=min_height,
+        max_height=max_height,
     )
     return target_h, max_bottom, effective_pad, len(cards)
 
@@ -1250,16 +1375,14 @@ async def _prepare_cross_vent_view(page: Page) -> None:
     suggestion_btn = page.locator("meltem-cross-ventilation-card .mv-cv-suggestion-btn").first
     if await suggestion_btn.count() > 0:
         await suggestion_btn.click()
-        await page.evaluate("() => document.activeElement?.blur?.()")
-        await page.mouse.move(0, 0)
-        await _wait_for_paint(page)
+        await _blur_and_reset_pointer(page)
         return
     rows = page.locator("meltem-cross-ventilation-card .mv-cv-unit-row")
     if await rows.count() >= 3:
         await rows.nth(0).locator(".role-supply").click()
         await rows.nth(1).locator(".role-supply").click()
         await rows.nth(2).locator(".role-extract").click()
-        await _wait_for_paint(page)
+        await _blur_and_reset_pointer(page)
 
 
 async def _prepare_maintenance_view(page: Page, *, logbook_timeout_ms: int = 4000) -> None:
@@ -1273,9 +1396,7 @@ async def _prepare_maintenance_view(page: Page, *, logbook_timeout_ms: int = 400
     unit_toggle = page.locator("meltem-system-health-card .sh-unit-summary").first
     if await unit_toggle.count() > 0:
         await unit_toggle.click()
-        await page.evaluate("() => document.activeElement?.blur?.()")
-        await page.mouse.move(0, 0)
-        await _wait_for_paint(page)
+        await _blur_and_reset_pointer(page)
 
 
 @dataclass(slots=True)
@@ -1291,6 +1412,13 @@ class _ThemeCapture:
 
     def wants(self, shot_name: str) -> bool:
         return shot_name in self.selected
+
+    async def capture_clip(self, width: int, height: int, out_path: Path) -> None:
+        png_bytes = await self.page.screenshot(
+            clip={"x": 0.0, "y": 0.0, "width": float(width), "height": float(height)},
+            animations="disabled",
+        )
+        self.submit_png(png_bytes, out_path)
 
     async def navigate(
         self,
@@ -1330,17 +1458,14 @@ class _ThemeCapture:
             lambda: _measure_selectors_bottom(self.page, selectors),
             lambda value: value,
         )
-        target_h = (
-            max(min_height, min(max_height, math.ceil(max_bottom) + padding))
-            if max_bottom > 0
-            else min_height
+        target_h = _clamp_capture_height(
+            max_bottom,
+            padding=padding,
+            min_height=min_height,
+            max_height=max_height,
         )
         print(f"  {shot_name}-{self.mode}: {width}x{target_h} (content bottom={max_bottom:.0f}px)")
-        png_bytes = await self.page.screenshot(
-            clip={"x": 0.0, "y": 0.0, "width": float(width), "height": float(target_h)},
-            animations="disabled",
-        )
-        self.submit_png(png_bytes, OUTPUT_DIR / f"{shot_name}-{self.mode}.webp")
+        await self.capture_clip(width, target_h, OUTPUT_DIR / f"{shot_name}-{self.mode}.webp")
 
     async def capture_shadow_page(
         self,
@@ -1371,11 +1496,7 @@ class _ThemeCapture:
             f"  {shot_name}-{self.mode}: {width}x{target_h} "
             f"(content bottom={max_bottom:.0f}px, pad={eff_pad}px, items={item_count})"
         )
-        png_bytes = await self.page.screenshot(
-            clip={"x": 0.0, "y": 0.0, "width": float(width), "height": float(target_h)},
-            animations="disabled",
-        )
-        self.submit_png(png_bytes, OUTPUT_DIR / f"{shot_name}-{self.mode}.webp")
+        await self.capture_clip(width, target_h, OUTPUT_DIR / f"{shot_name}-{self.mode}.webp")
 
 
 async def _capture_climate_view(cap: _ThemeCapture) -> None:
@@ -1417,14 +1538,10 @@ async def _capture_climate_view(cap: _ThemeCapture) -> None:
             f"  dashboard-climate-{cap.mode}: {width}x{target_h} "
             f"(row1 bottom={first_row_bottom:.0f}px, pad={pad}px)"
         )
-    png_bytes = await cap.page.screenshot(
-        clip={"x": 0.0, "y": 0.0, "width": float(width), "height": float(target_h)},
-        animations="disabled",
-    )
-    cap.submit_png(png_bytes, OUTPUT_DIR / f"dashboard-climate-{cap.mode}.webp")
+    await cap.capture_clip(width, target_h, OUTPUT_DIR / f"dashboard-climate-{cap.mode}.webp")
 
 
-async def _capture_desktop_views(cap: _ThemeCapture, metadata: dict[str, Any]) -> None:
+async def _capture_desktop_views(cap: _ThemeCapture, metadata: _DemoMetadata) -> None:
     """Capture all selected desktop dashboard, integration, and device views."""
     if cap.wants("dashboard-overview"):
         overview_tags = ("meltem-house-control-card", "meltem-room-card")
@@ -1522,7 +1639,7 @@ async def _capture_desktop_views(cap: _ThemeCapture, metadata: dict[str, Any]) -
 async def _capture_responsive_views(
     cap: _ThemeCapture,
     *,
-    metadata: dict[str, Any],
+    metadata: _DemoMetadata,
     out_dir: Path,
 ) -> None:
     """Capture mobile (360px, 390px) and tablet (768px) views and verify zero horizontal overflow."""
@@ -1567,7 +1684,9 @@ async def _capture_responsive_views(
                 lambda: _measure_selectors_bottom(cap.page, card_selectors),
                 lambda value: value,
             )
-            target_h = min(3200, max(720, math.ceil(bottom) + 24))
+            target_h = _clamp_capture_height(
+                bottom, padding=BOTTOM_PADDING_PX, min_height=720, max_height=3200
+            )
             overflow_result: dict[str, Any] = await cap.page.evaluate(
                 _OVERFLOW_CHECK_JS, list(card_selectors[:-1])
             )
@@ -1587,11 +1706,9 @@ async def _capture_responsive_views(
                     f"{overflows}",
                     file=sys.stderr,
                 )
-            png_bytes = await cap.page.screenshot(
-                clip={"x": 0.0, "y": 0.0, "width": float(width), "height": float(target_h)},
-                animations="disabled",
+            await cap.capture_clip(
+                width, target_h, out_dir / f"{bp_label}-{view_slug}-{cap.mode}.webp"
             )
-            cap.submit_png(png_bytes, out_dir / f"{bp_label}-{view_slug}-{cap.mode}.webp")
 
     print(
         f"Responsive overflow audit ({cap.mode}): checked {total_checked_cards} Meltem card(s) "
@@ -1603,14 +1720,14 @@ type _DarkAudit = tuple[str, int, int, int]
 type _EncodeResult = tuple[int, int, _DarkAudit | None]
 
 
-def _audit_dark_rgb(name: str, rgb: Any) -> _DarkAudit | None:
+def _audit_dark_rgb(name: str, rgb: _RgbImageLike) -> _DarkAudit | None:
     """Measure trailing uniform-color rows at the bottom of a dark-mode image using row bytes."""
     if not name.endswith("-dark.webp"):
         return None
     w, h = rgb.size
     if w <= 0 or h <= 0:
         return None
-    raw: bytes = rgb.tobytes()
+    raw = memoryview(rgb.tobytes())
     stride = w * 3
     bg = raw[(h * stride) - 3 : h * stride]
     step = max(1, w // 40)
@@ -1625,23 +1742,36 @@ def _audit_dark_rgb(name: str, rgb: Any) -> _DarkAudit | None:
     return (name, w, h, empty_bottom)
 
 
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` via a sibling temp file so interrupts never leave partial files."""
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(tmp_fd, "wb") as handle:
+            handle.write(data)
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_path, 0o644)
+        tmp_path.replace(path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+
+
 def _encode_rgb_webp_and_audit(
     img: Any, name: str, *, lossless: bool = True
 ) -> tuple[bytes, _DarkAudit | None]:
     """Encode an open Pillow image to RGB WebP bytes and run the dark framing audit."""
-    rgb = img.convert("RGB")
-    buf = io.BytesIO()
-    if lossless:
+    with img.convert("RGB") as rgb:
+        buf = io.BytesIO()
         rgb.save(
             buf,
             format="WEBP",
-            lossless=True,
-            quality=WEBP_LOSSLESS_QUALITY,
+            lossless=lossless,
+            quality=WEBP_LOSSLESS_QUALITY if lossless else WEBP_LOSSY_QUALITY,
             method=WEBP_LOSSLESS_METHOD,
         )
-    else:
-        rgb.save(buf, format="WEBP", lossless=False, quality=88, method=WEBP_LOSSLESS_METHOD)
-    return buf.getvalue(), _audit_dark_rgb(name, rgb)
+        return buf.getvalue(), _audit_dark_rgb(name, rgb)
 
 
 def _encode_webp_and_audit_worker(
@@ -1653,7 +1783,7 @@ def _encode_webp_and_audit_worker(
     path = Path(path_str)
     with Image.open(io.BytesIO(png_bytes)) as img:
         data, audit = _encode_rgb_webp_and_audit(img, path.name, lossless=lossless)
-    path.write_bytes(data)
+    _write_bytes_atomic(path, data)
     return len(png_bytes), len(data), audit
 
 
@@ -1666,13 +1796,16 @@ def _reoptimize_webp_and_audit_worker(path_str: str, lossless: bool = True) -> _
     with Image.open(path) as img:
         data, audit = _encode_rgb_webp_and_audit(img, path.name, lossless=lossless)
     if len(data) < before:
-        path.write_bytes(data)
-    return before, path.stat().st_size, audit
+        _write_bytes_atomic(path, data)
+        return before, len(data), audit
+    return before, before, audit
 
 
-def _create_image_executor() -> ProcessPoolExecutor:
+def _create_image_executor(max_tasks: int | None = None) -> ProcessPoolExecutor:
     """Use a process pool to encode WebP across CPU cores without GIL contention."""
     max_workers = max(1, min(os.cpu_count() or 4, 8))
+    if max_tasks is not None:
+        max_workers = max(1, min(max_workers, max_tasks))
     return ProcessPoolExecutor(max_workers=max_workers)
 
 
@@ -1682,7 +1815,7 @@ def _report_optimization_and_audit(results: list[_EncodeResult], *, lossless: bo
     total_before = sum(b for b, _, _ in results)
     total_after = sum(a for _, a, _ in results)
     saved_pct = (100.0 * (total_before - total_after) / total_before) if total_before else 0.0
-    mode_label = "lossless RGB" if lossless else "lossy q=88"
+    mode_label = "lossless RGB" if lossless else f"lossy q={WEBP_LOSSY_QUALITY}"
     print(
         f"Encoded {len(results)} WebPs ({mode_label}): "
         f"{total_before / 1024:.0f} KB -> {total_after / 1024:.0f} KB (-{saved_pct:.0f}%)"
@@ -1702,7 +1835,7 @@ def _optimize_screenshots(directory: Path = OUTPUT_DIR, *, lossless: bool = True
     )
     if not targets:
         return
-    with _create_image_executor() as executor:
+    with _create_image_executor(max_tasks=len(targets)) as executor:
         results = list(
             executor.map(
                 _reoptimize_webp_and_audit_worker,
@@ -1715,7 +1848,7 @@ def _optimize_screenshots(directory: Path = OUTPUT_DIR, *, lossless: bool = True
 
 def _print_hass_log_tail(log_path: Path, *, lines: int = 50) -> None:
     """Print the last ``lines`` lines of the demo HA log to stderr when non-empty."""
-    if not log_path.is_file():
+    if lines <= 0 or not log_path.is_file():
         return
     tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
     if tail:
@@ -1726,8 +1859,10 @@ def _print_hass_log_tail(log_path: Path, *, lines: int = 50) -> None:
 def _find_cached_chromium() -> Path | None:
     """Return the newest cached Playwright Chromium binary if the pinned build is absent."""
     roots: list[Path] = []
-    if env_dir := os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+    if (env_dir := os.environ.get("PLAYWRIGHT_BROWSERS_PATH")) and env_dir != "0":
         roots.append(Path(env_dir))
+    if local_app_data := os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(local_app_data) / "ms-playwright")
     roots.extend(
         [
             Path.home() / "Library" / "Caches" / "ms-playwright",
@@ -1737,7 +1872,9 @@ def _find_cached_chromium() -> Path | None:
     patterns = (
         "chromium-*/chrome-mac-*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
         "chromium-*/chrome-linux*/chrome",
+        "chromium-*/chrome-win*/chrome.exe",
         "chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell",
+        "chromium_headless_shell-*/chrome-headless-shell-win*/chrome-headless-shell.exe",
     )
     for root in roots:
         if not root.is_dir():
@@ -1768,7 +1905,11 @@ async def _create_theme_context(
         timezone_id=DEMO_TIMEZONE,
         locale="en-US",
     )
-    await _inject_auth(ctx, tokens, dark=dark)
+    try:
+        await _inject_auth(ctx, tokens, dark=dark)
+    except BaseException:
+        await ctx.close()
+        raise
     return ctx
 
 
@@ -1789,22 +1930,18 @@ async def _capture_theme(
     context: BrowserContext,
     *,
     mode: str,
-    metadata: dict[str, Any],
+    metadata: _DemoMetadata,
     selected: set[str],
     submit_png: Callable[[bytes, Path], None],
     responsive_dir: Path | None,
 ) -> None:
     """Capture all selected desktop and optional responsive views for one theme on a single page."""
-    page = await context.new_page()
-    await page.clock.set_fixed_time(DEMO_FIXED_NOW)
-    cap = _ThemeCapture(page=page, mode=mode, selected=selected, submit_png=submit_png)
-    try:
+    async with _open_demo_page(context) as page:
+        cap = _ThemeCapture(page=page, mode=mode, selected=selected, submit_png=submit_png)
         await _capture_desktop_views(cap, metadata)
         if responsive_dir is not None:
             print(f"Capturing {mode} responsive mobile & tablet screenshots...")
             await _capture_responsive_views(cap, metadata=metadata, out_dir=responsive_dir)
-    finally:
-        await page.close()
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -1864,6 +2001,23 @@ def _resolve_selected_shots(only_filters: list[str]) -> set[str]:
     return matched
 
 
+async def _stop_subprocess(proc: asyncio.subprocess.Process) -> None:
+    """Terminate ``proc`` gracefully, escalating to SIGKILL if it does not exit in time."""
+    if proc.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=15)
+        return
+    except TimeoutError:
+        pass
+    with contextlib.suppress(ProcessLookupError):
+        proc.kill()
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(proc.wait(), timeout=5)
+
+
 async def _run_demo_session(
     *,
     demo_dir: Path,
@@ -1872,8 +2026,12 @@ async def _run_demo_session(
     lossless: bool,
     responsive_dir: Path | None,
     t_total_start: float,
+    async_playwright_fn: Any | None = None,
 ) -> None:
-    from playwright.async_api import async_playwright
+    if async_playwright_fn is None:
+        from playwright.async_api import async_playwright
+
+        async_playwright_fn = async_playwright
 
     await asyncio.to_thread(OUTPUT_DIR.mkdir, parents=True, exist_ok=True)
     gateway = RtuTcpMockGateway(
@@ -1882,44 +2040,41 @@ async def _run_demo_session(
     )
     print(f"Starting mock Meltem gateway on {MOCK_GATEWAY_HOST}:{MOCK_GATEWAY_PORT}...")
     await gateway.start(MOCK_GATEWAY_HOST, MOCK_GATEWAY_PORT)
-
-    env = os.environ.copy()
-    env["PYTHONUNBUFFERED"] = "1"
-    hass_log_path = demo_dir / "capture-hass.log"
-    with hass_log_path.open("w", encoding="utf-8") as hass_log:
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-m",
-            "tools.capture_screenshots",
-            "--run-demo-hass",
-            str(demo_dir),
-            DEMO_FIXED_NOW.isoformat(),
-            stdout=hass_log,
-            stderr=asyncio.subprocess.STDOUT,
-            env=env,
-        )
-        try:
-            await _drive_browser_session(
-                demo_dir=demo_dir,
-                selected=selected,
-                themes=themes,
-                lossless=lossless,
-                responsive_dir=responsive_dir,
-                t_total_start=t_total_start,
-                async_playwright_fn=async_playwright,
+    try:
+        env = os.environ.copy()
+        env["PYTHONUNBUFFERED"] = "1"
+        hass_log_path = demo_dir / "capture-hass.log"
+        with hass_log_path.open("w", encoding="utf-8") as hass_log:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-m",
+                "tools.capture_screenshots",
+                "--run-demo-hass",
+                str(demo_dir),
+                DEMO_FIXED_NOW.isoformat(),
+                stdout=hass_log,
+                stderr=asyncio.subprocess.STDOUT,
+                env=env,
             )
-        except BaseException:
-            hass_log.flush()
-            _print_hass_log_tail(hass_log_path)
-            raise
-        finally:
-            proc.terminate()
             try:
-                await asyncio.wait_for(proc.wait(), timeout=15)
-            except TimeoutError:
-                proc.kill()
-                await asyncio.wait_for(proc.wait(), timeout=5)
-            await gateway.close()
+                await _drive_browser_session(
+                    demo_dir=demo_dir,
+                    selected=selected,
+                    themes=themes,
+                    lossless=lossless,
+                    responsive_dir=responsive_dir,
+                    t_total_start=t_total_start,
+                    async_playwright_fn=async_playwright_fn,
+                    hass_proc=proc,
+                )
+            except BaseException:
+                hass_log.flush()
+                _print_hass_log_tail(hass_log_path)
+                raise
+            finally:
+                await _stop_subprocess(proc)
+    finally:
+        await gateway.close()
 
 
 async def _drive_browser_session(
@@ -1931,6 +2086,7 @@ async def _drive_browser_session(
     responsive_dir: Path | None,
     t_total_start: float,
     async_playwright_fn: Any,
+    hass_proc: asyncio.subprocess.Process | None = None,
 ) -> None:
     timeout = aiohttp.ClientTimeout(total=30)
     connector = aiohttp.TCPConnector(limit=16)
@@ -1939,7 +2095,7 @@ async def _drive_browser_session(
         client = _DemoClient(session=session)
         try:
             print("Starting local Home Assistant demo instance...")
-            await _wait_for_ha(client, timeout_s=90.0)
+            await _wait_for_ha(client, timeout_s=90.0, proc=hass_proc)
             t_ha_ready = time.perf_counter()
 
             print("Completing onboarding...")
@@ -1955,88 +2111,87 @@ async def _drive_browser_session(
                         )
                     )
 
-                async with async_playwright_fn() as pw:
+                async with (
+                    async_playwright_fn() as pw,
+                    contextlib.AsyncExitStack() as browser_stack,
+                ):
                     browser = await _launch_browser(pw)
-                    contexts = {
-                        mode: await _create_theme_context(browser, tokens, dark=dark)
-                        for mode, dark in themes
-                    }
-                    try:
-                        t_setup_start = time.perf_counter()
-                        if selected & {"setup-connection", "setup-profiles"}:
-                            theme_modes = list(contexts.keys())
-                            print(f"Capturing {', '.join(theme_modes)} setup wizard screenshots...")
-                            for idx, (mode, ctx) in enumerate(contexts.items()):
-                                await _open_setup_flow_and_capture(
+                    browser_stack.push_async_callback(browser.close)
+                    contexts: dict[str, BrowserContext] = {}
+                    for mode, dark in themes:
+                        ctx = await _create_theme_context(browser, tokens, dark=dark)
+                        browser_stack.push_async_callback(ctx.close)
+                        contexts[mode] = ctx
+
+                    t_setup_start = time.perf_counter()
+                    if selected & {"setup-connection", "setup-profiles"}:
+                        theme_modes = list(contexts.keys())
+                        print(f"Capturing {', '.join(theme_modes)} setup wizard screenshots...")
+                        for idx, (mode, ctx) in enumerate(contexts.items()):
+                            await _open_setup_flow_and_capture(
+                                ctx,
+                                mode=mode,
+                                selected=selected,
+                                submit_final=(idx == len(contexts) - 1),
+                                submit_png=_submit,
+                            )
+                    else:
+                        print("Creating Meltem Modbus demo entry via REST API...")
+                        await _create_meltem_entry_via_rest(client)
+                    t_setup_done = time.perf_counter()
+
+                    print("Waiting for Meltem entities to populate from mock gateway...")
+                    await _wait_for_populated_entities(
+                        client,
+                        (
+                            ("extract_air_temperature", 3),
+                            ("supply_air_temperature", 3),
+                            ("outdoor_air_temperature", 3),
+                            ("heat_recovery_efficiency", 3),
+                            ("total_supply_air_flow", 1),
+                        ),
+                    )
+                    metadata = await _configure_demo_devices_and_dashboard(client)
+                    await _wait_for_populated_entities(
+                        client,
+                        (
+                            ("days_until_filter_change", 3),
+                            ("humidity_starting_point", 1),
+                            ("co2_starting_point", 1),
+                        ),
+                    )
+                    print("Seeding 24h Recorder history for dashboard charts...")
+                    await asyncio.to_thread(
+                        _seed_recorder_history,
+                        demo_dir / "home-assistant_v2.db",
+                        metadata["byDevice"][metadata["unitBySlave"]["2"]],
+                        metadata["byDevice"].get(metadata["gatewayId"]),
+                        bedroom_entities=metadata["byDevice"].get(metadata["unitBySlave"]["3"]),
+                        bathroom_entities=metadata["byDevice"].get(metadata["unitBySlave"]["4"]),
+                    )
+                    t_seed_done = time.perf_counter()
+
+                    post_setup_shots = selected - {"setup-connection", "setup-profiles"}
+                    t_cap_start = time.perf_counter()
+                    if post_setup_shots or responsive_dir is not None:
+                        print(
+                            f"Capturing {len(post_setup_shots)} configured view(s) in "
+                            f"{', '.join(contexts.keys())} mode..."
+                        )
+                        await asyncio.gather(
+                            *(
+                                _capture_theme(
                                     ctx,
                                     mode=mode,
+                                    metadata=metadata,
                                     selected=selected,
-                                    submit_final=(idx == len(contexts) - 1),
                                     submit_png=_submit,
+                                    responsive_dir=responsive_dir,
                                 )
-                        else:
-                            print("Creating Meltem Modbus demo entry via REST API...")
-                            await _create_meltem_entry_via_rest(client)
-                        t_setup_done = time.perf_counter()
-
-                        print("Waiting for Meltem entities to populate from mock gateway...")
-                        await _wait_for_populated_entities(
-                            client,
-                            (
-                                ("extract_air_temperature", 3),
-                                ("supply_air_temperature", 3),
-                                ("outdoor_air_temperature", 3),
-                                ("heat_recovery_efficiency", 3),
-                                ("total_supply_air_flow", 1),
-                            ),
-                        )
-                        metadata = await _configure_demo_devices_and_dashboard(client)
-                        await _wait_for_populated_entities(
-                            client,
-                            (
-                                ("days_until_filter_change", 3),
-                                ("humidity_starting_point", 1),
-                                ("co2_starting_point", 1),
-                            ),
-                        )
-                        print("Seeding 24h Recorder history for dashboard charts...")
-                        await asyncio.to_thread(
-                            _seed_recorder_history,
-                            demo_dir / "home-assistant_v2.db",
-                            metadata["byDevice"][metadata["unitBySlave"]["2"]],
-                            metadata["byDevice"].get(metadata["gatewayId"]),
-                            bedroom_entities=metadata["byDevice"].get(metadata["unitBySlave"]["3"]),
-                            bathroom_entities=metadata["byDevice"].get(
-                                metadata["unitBySlave"]["4"]
-                            ),
-                        )
-                        t_seed_done = time.perf_counter()
-
-                        post_setup_shots = selected - {"setup-connection", "setup-profiles"}
-                        t_cap_start = time.perf_counter()
-                        if post_setup_shots or responsive_dir is not None:
-                            print(
-                                f"Capturing {len(post_setup_shots)} configured view(s) in "
-                                f"{', '.join(contexts.keys())} mode..."
+                                for mode, ctx in contexts.items()
                             )
-                            await asyncio.gather(
-                                *(
-                                    _capture_theme(
-                                        ctx,
-                                        mode=mode,
-                                        metadata=metadata,
-                                        selected=selected,
-                                        submit_png=_submit,
-                                        responsive_dir=responsive_dir,
-                                    )
-                                    for mode, ctx in contexts.items()
-                                )
-                            )
-                        t_cap_done = time.perf_counter()
-                    finally:
-                        for ctx in contexts.values():
-                            await ctx.close()
-                        await browser.close()
+                        )
+                    t_cap_done = time.perf_counter()
 
                 t_opt_start = time.perf_counter()
                 results = [await asyncio.to_thread(fut.result) for fut in encode_futures]
@@ -2070,7 +2225,14 @@ def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
         )
         return 1
 
-    from homeassistant.__main__ import main as ha_main
+    try:
+        from homeassistant.__main__ import main as ha_main
+    except ImportError:
+        print(
+            f"ERROR: homeassistant is not installed in {sys.executable}",
+            file=sys.stderr,
+        )
+        return 1
 
     repo_str = str(REPO_ROOT)
     sys.path[:] = [p for p in sys.path if p not in ("", repo_str)]
@@ -2080,9 +2242,15 @@ def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
         return int(ha_main() or 0)
 
 
-def main() -> int:
-    raw_args = sys.argv[1:]
-    if len(raw_args) >= 3 and raw_args[0] == "--run-demo-hass":
+def main(argv: list[str] | None = None) -> int:
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if raw_args and raw_args[0] == "--run-demo-hass":
+        if len(raw_args) != 3:
+            print(
+                "ERROR: --run-demo-hass requires <config_dir> <iso_timestamp>",
+                file=sys.stderr,
+            )
+            return 2
         return _run_demo_hass(raw_args[1], raw_args[2])
 
     args = _parse_args(raw_args)
@@ -2090,24 +2258,38 @@ def main() -> int:
     responsive_dir = (
         args.responsive_dir.expanduser().resolve() if args.responsive_dir is not None else None
     )
+    if responsive_dir is not None and responsive_dir.exists() and not responsive_dir.is_dir():
+        print(
+            f"ERROR: --responsive-dir is not a directory: {responsive_dir}",
+            file=sys.stderr,
+        )
+        return 2
+
     if args.optimize_only:
         t0 = time.perf_counter()
         _optimize_screenshots(OUTPUT_DIR, lossless=lossless)
-        if responsive_dir is not None:
+        if responsive_dir is not None and responsive_dir != OUTPUT_DIR.resolve():
             _optimize_screenshots(responsive_dir, lossless=lossless)
         print(f"Optimize-only finished in {time.perf_counter() - t0:.2f}s")
         return 0
 
-    selected = _resolve_selected_shots(args.only)
+    try:
+        selected = _resolve_selected_shots(args.only)
+    except ValueError as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 2
+
     themes: tuple[tuple[str, bool], ...] = (
         (("light", False), ("dark", True))
         if args.theme == "both"
         else ((args.theme, args.theme == "dark"),)
     )
 
-    hass_bin = Path(sys.executable).parent / "hass"
-    if not hass_bin.exists():
-        print(f"ERROR: hass binary not found at {hass_bin}", file=sys.stderr)
+    if importlib.util.find_spec("homeassistant") is None:
+        print(
+            f"ERROR: homeassistant is not installed in {sys.executable}",
+            file=sys.stderr,
+        )
         return 1
 
     t_total_start = time.perf_counter()
