@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -29,7 +29,7 @@ from modbus_connection import (
     ModbusConnectionError,
     ModbusTimeoutError,
 )
-from modbus_connection.mock import MockModbusConnection, WriteEvent
+from modbus_connection.mock import MockModbusConnection, MockModbusUnit, WriteEvent
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation import (
@@ -66,13 +66,18 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_PRESET_MODE,
     Direction,
 )
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.gateway_connection import SerialGatewayConnection
 from custom_components.meltem_ventilation.identifiers import (
+    gateway_entity_unique_id,
+    gateway_identifier,
+    legacy_room_entity_unique_id,
     room_entity_unique_id,
     room_identifiers,
 )
 from custom_components.meltem_ventilation.migration import _migrate_room_identity_fields
+from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
@@ -81,12 +86,25 @@ from custom_components.meltem_ventilation.modbus_helpers import (
 from custom_components.meltem_ventilation.models import (
     MeltemRuntimeData,
     RoomConfig,
+    WriteStatus,
 )
 from custom_components.meltem_ventilation.platforms import PLATFORMS
-from custom_components.meltem_ventilation.units import unit_subentry, unit_subentry_data
+from custom_components.meltem_ventilation.units import (
+    room_config,
+    unit_subentry,
+    unit_subentry_data,
+)
+from custom_components.meltem_ventilation.units import (
+    unit_subentries as _units,
+)
 
-from .common import allow_next_read, skip_startup
-from .common import unit_subentries as _units
+from .common import (
+    TEST_ENTRY_ID,
+    TEST_GATEWAY_MAC,
+    allow_next_read,
+    mock_coordinator,
+    skip_startup,
+)
 
 # ---------------------------------------------------------------------------
 #  Helpers
@@ -94,8 +112,7 @@ from .common import unit_subentries as _units
 
 _INIT = "custom_components.meltem_ventilation"
 _PORT = "/dev/serial/by-id/test-device"
-_TEST_GATEWAY_MAC = "02:00:00:00:00:01"
-_ROOM = {
+_ROOM: dict[str, object] = {
     "key": "unit_1",
     "name": "Unit 1",
     "slave": 2,
@@ -109,9 +126,9 @@ def _entry(
     hass: HomeAssistant,
     *,
     port: str = _PORT,
-    rooms: list[dict[str, Any]] | None = None,
-    options: dict[str, Any] | None = None,
-    entry_id: str = "test-entry-id",
+    rooms: Sequence[Mapping[str, object]] | None = None,
+    options: Mapping[str, object] | None = None,
+    entry_id: str = TEST_ENTRY_ID,
     minor_version: int = 2,
 ) -> MockConfigEntry:
     """Return a current entry whose units are config subentries."""
@@ -119,8 +136,8 @@ def _entry(
         domain=DOMAIN,
         title="Meltem",
         data={CONF_PORT: port},
-        options=options or {},
-        subentries_data=[unit_subentry_data(room) for room in deepcopy(rooms or [_ROOM])],
+        options=dict(options) if options else {},
+        subentries_data=[unit_subentry_data(dict(room)) for room in deepcopy(rooms or [_ROOM])],
         entry_id=entry_id,
         version=2,
         minor_version=minor_version,
@@ -133,8 +150,8 @@ def _entry(
 def _legacy_entry(
     hass: HomeAssistant,
     *,
-    rooms: list[dict[str, Any]] | None = None,
-    options: dict[str, Any] | None = None,
+    rooms: Sequence[Mapping[str, object]] | None = None,
+    options: Mapping[str, object] | None = None,
     minor_version: int = 4,
 ) -> MockConfigEntry:
     """Return an entry of version 1, which stored the units in its data."""
@@ -144,10 +161,10 @@ def _legacy_entry(
         data={
             CONF_PORT: _PORT,
             CONF_MAX_REQUESTS_PER_SECOND: 2.0,
-            CONF_ROOMS: deepcopy(rooms or [_ROOM]),
+            CONF_ROOMS: [dict(room) for room in deepcopy(rooms or [_ROOM])],
         },
-        options=options or {},
-        entry_id="test-entry-id",
+        options=dict(options) if options else {},
+        entry_id=TEST_ENTRY_ID,
         version=1,
         minor_version=minor_version,
         source="user",
@@ -173,7 +190,7 @@ def _register_legacy_entity(
     hass: HomeAssistant, entry: MockConfigEntry, platform: str, key: str
 ) -> er.RegistryEntry:
     return er.async_get(hass).async_get_or_create(
-        platform, DOMAIN, f"{DOMAIN}_unit_1_{key}", config_entry=entry
+        platform, DOMAIN, legacy_room_entity_unique_id("unit_1", key), config_entry=entry
     )
 
 
@@ -186,7 +203,7 @@ class _SetupMocks:
 
 
 @pytest.fixture
-def setup_mocks(hass: HomeAssistant) -> Iterator[_SetupMocks]:
+async def setup_mocks(hass: HomeAssistant) -> AsyncIterator[_SetupMocks]:
     """Run async_setup_entry without a gateway and without platforms."""
     with (
         patch(
@@ -195,10 +212,9 @@ def setup_mocks(hass: HomeAssistant) -> Iterator[_SetupMocks]:
         ) as resolve,
         patch(f"{_INIT}.MeltemModbusClient", autospec=True) as client_cls,
         patch(f"{_INIT}.MeltemDataUpdateCoordinator", autospec=True) as coordinator_cls,
-        patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()) as forward,
+        patch.object(hass.config_entries, "async_forward_entry_setups", autospec=True) as forward,
     ):
         client_cls.return_value.async_read_gateway_mac.return_value = None
-        client_cls.return_value.read_quarantined.return_value = False
         coordinator_cls.return_value.polling_stopped = False
 
         async def _read_gateway_mac() -> str | None:
@@ -206,7 +222,10 @@ def setup_mocks(hass: HomeAssistant) -> Iterator[_SetupMocks]:
             return result
 
         coordinator_cls.return_value.async_read_gateway_mac.side_effect = _read_gateway_mac
-        yield _SetupMocks(resolve, client_cls, coordinator_cls, forward)
+        try:
+            yield _SetupMocks(resolve, client_cls, coordinator_cls, forward)
+        finally:
+            await hass.async_block_till_done(wait_background_tasks=True)
 
 
 # ---------------------------------------------------------------------------
@@ -225,12 +244,9 @@ class TestAsyncSetupEntry:
             CONF_NETWORK_PORT: 5020,
         }
         hass.config_entries.async_update_entry(entry, data=data)
-        with patch.object(
-            entry,
-            "async_create_background_task",
-            side_effect=lambda _hass, coro, _name, **_kwargs: coro.close(),
-        ):
-            assert await async_setup_entry(hass, entry)
+
+        assert await async_setup_entry(hass, entry)
+
         unit_factory = setup_mocks.client_cls.call_args.args[0]
         assert unit_factory.args[2].device == "socket://bridge.local:5020"
         assert unit_factory.args[2].framer == "rtu"
@@ -248,12 +264,9 @@ class TestAsyncSetupEntry:
             CONF_NETWORK_PORT: 1502,
         }
         hass.config_entries.async_update_entry(entry, data=data)
-        with patch.object(
-            entry,
-            "async_create_background_task",
-            side_effect=lambda _hass, coro, _name, **_kwargs: coro.close(),
-        ):
-            assert await async_setup_entry(hass, entry)
+
+        assert await async_setup_entry(hass, entry)
+
         params = setup_mocks.client_cls.call_args.args[0].args[2]
         assert params.host == "bridge.local"
         assert params.port == 1502
@@ -282,7 +295,11 @@ class TestAsyncSetupEntry:
         setup_mocks.forward.assert_awaited_once_with(entry, PLATFORMS)
         # The first refresh runs in the background so setup stays fast.
         create_task.assert_called_once()
+        assert create_task.call_args.args[2] == "meltem_first_refresh"
+        setup_mocks.coordinator_cls.return_value.async_poll.assert_not_awaited()
         assert isinstance(entry.runtime_data, MeltemRuntimeData)
+        assert entry.runtime_data.coordinator is setup_mocks.coordinator_cls.return_value
+        assert len(entry.update_listeners) == 1
         assert hass.services.has_service(DOMAIN, "set_airflow")
         assert hass.services.has_service(DOMAIN, "set_cross_ventilation")
         assert hass.services.has_service(DOMAIN, "export_dashboard_config")
@@ -302,6 +319,7 @@ class TestAsyncSetupEntry:
 
         assert raised.value is error
         assert not hasattr(entry, "runtime_data")
+        assert not entry.update_listeners
         setup_mocks.coordinator_cls.return_value.async_shutdown.assert_awaited_once()
         setup_mocks.client_cls.return_value.shutdown.assert_called_once()
 
@@ -313,24 +331,33 @@ class TestAsyncSetupEntry:
         coordinator.async_shutdown.side_effect = RuntimeError("shutdown failed")
         entry = _entry(hass)
 
-        with pytest.raises(RuntimeError, match="shutdown failed") as raised:
+        with (
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", autospec=True) as sync_sidebar,
+            pytest.raises(RuntimeError, match="shutdown failed") as raised,
+        ):
             await async_setup_entry(hass, entry)
 
         assert isinstance(raised.value.__context__, RuntimeError)
         assert str(raised.value.__context__) == "platform failed"
         assert not hasattr(entry, "runtime_data")
         setup_mocks.client_cls.return_value.shutdown.assert_called_once()
+        sync_sidebar.assert_awaited_once_with(hass)
 
     @pytest.mark.parametrize(
         ("error", "raised"),
         [
             (MeltemConnectionError("no answer"), ConfigEntryNotReady),
+            (MeltemModbusError("invalid gateway response"), ConfigEntryNotReady),
             (
                 HomeAssistantError("already in use with different link settings"),
                 ConfigEntryError,
             ),
         ],
-        ids=("unreachable-gateway", "port-held-with-other-link-settings"),
+        ids=(
+            "unreachable-gateway",
+            "modbus-error",
+            "port-held-with-other-link-settings",
+        ),
     )
     async def test_failed_gateway_validation_shuts_the_client_down(
         self,
@@ -364,7 +391,7 @@ class TestAsyncSetupEntry:
     ) -> None:
         entry = _entry(hass)
 
-        with patch(f"{_INIT}.async_get_unit") as get_unit:
+        with patch(f"{_INIT}.async_get_unit", autospec=True) as get_unit:
             await async_setup_entry(hass, entry)
             unit_factory = setup_mocks.client_cls.call_args.args[0]
             unit_factory(2)
@@ -372,20 +399,6 @@ class TestAsyncSetupEntry:
         get_unit.assert_called_once_with(
             hass, entry, SerialGatewayConnection(_PORT).modbus_params(), 2
         )
-
-    async def test_unanswered_gateway_validation_schedules_setup_retry(
-        self, hass: HomeAssistant, setup_mocks: _SetupMocks
-    ) -> None:
-        client = setup_mocks.client_cls.return_value
-        client.async_validate_gateway.side_effect = MeltemConnectionError("unanswered")
-        client.read_quarantined.return_value = True
-        entry = _entry(hass)
-
-        with pytest.raises(ConfigEntryNotReady) as err:
-            await async_setup_entry(hass, entry)
-        assert err.value.translation_key == "gateway_unavailable"
-        assert err.value.translation_placeholders == {"port": _PORT}
-        client.shutdown.assert_called_once()
 
     @pytest.mark.parametrize("error", [RuntimeError("unexpected"), asyncio.CancelledError()])
     async def test_validation_unexpected_error_or_cancellation_cleans_up(
@@ -399,13 +412,15 @@ class TestAsyncSetupEntry:
         entry = _entry(hass)
 
         with (
-            patch.object(CumulativeDiagnostics, "async_flush", new=AsyncMock()) as flush,
+            patch.object(CumulativeDiagnostics, "close", autospec=True) as close,
+            patch.object(CumulativeDiagnostics, "async_flush", autospec=True) as flush,
             pytest.raises(type(error)) as raised,
         ):
             await async_setup_entry(hass, entry)
 
         assert raised.value is error
         client.shutdown.assert_called_once()
+        close.assert_called_once()
         flush.assert_awaited_once()
         assert not hasattr(entry, "runtime_data")
 
@@ -419,12 +434,14 @@ class TestAsyncSetupEntry:
         entry = _entry(hass)
 
         with (
-            patch.object(CumulativeDiagnostics, "async_flush", new=AsyncMock()) as flush,
+            patch.object(CumulativeDiagnostics, "close", autospec=True) as close,
+            patch.object(CumulativeDiagnostics, "async_flush", autospec=True) as flush,
             pytest.raises(RuntimeError, match="coordinator init failed"),
         ):
             await async_setup_entry(hass, entry)
 
         client.shutdown.assert_called_once()
+        close.assert_called_once()
         flush.assert_awaited_once()
         assert not hasattr(entry, "runtime_data")
 
@@ -437,12 +454,14 @@ class TestAsyncSetupEntry:
         entry = _entry(hass)
 
         with (
-            patch.object(CumulativeDiagnostics, "async_flush", new=AsyncMock()) as flush,
-            patch(f"{_INIT}.async_sync_sidebar_dashboard", new=AsyncMock()) as sync_sidebar,
+            patch.object(CumulativeDiagnostics, "close", autospec=True) as close,
+            patch.object(CumulativeDiagnostics, "async_flush", autospec=True) as flush,
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", autospec=True) as sync_sidebar,
             pytest.raises(RuntimeError, match="client init failed"),
         ):
             await async_setup_entry(hass, entry)
 
+        close.assert_called_once()
         flush.assert_awaited_once()
         sync_sidebar.assert_awaited_once_with(hass)
         assert not hasattr(entry, "runtime_data")
@@ -458,12 +477,17 @@ class TestAsyncSetupEntry:
 
         with (
             patch.object(
-                hass.config_entries, "async_unload_platforms", new=AsyncMock(return_value=True)
+                hass.config_entries,
+                "async_unload_platforms",
+                autospec=True,
+                return_value=True,
             ) as unload_platforms,
             patch(
-                f"{_INIT}.async_sync_sidebar_dashboard", new=AsyncMock(side_effect=error)
+                f"{_INIT}.async_sync_sidebar_dashboard",
+                autospec=True,
+                side_effect=error,
             ) as sync_sidebar,
-            patch(f"{_INIT}.async_notify_frontend_update") as notify_frontend,
+            patch(f"{_INIT}.async_notify_frontend_update", autospec=True) as notify_frontend,
             pytest.raises(type(error)) as raised,
         ):
             await async_setup_entry(hass, entry)
@@ -486,10 +510,13 @@ class TestAsyncSetupEntry:
 
         with (
             patch.object(
-                hass.config_entries, "async_unload_platforms", new=AsyncMock(return_value=True)
+                hass.config_entries,
+                "async_unload_platforms",
+                autospec=True,
+                return_value=True,
             ) as unload_platforms,
-            patch(f"{_INIT}.async_sync_sidebar_dashboard", new=AsyncMock()) as sync_sidebar,
-            patch(f"{_INIT}.async_notify_frontend_update") as notify_frontend,
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", autospec=True) as sync_sidebar,
+            patch(f"{_INIT}.async_notify_frontend_update", autospec=True) as notify_frontend,
             patch.object(
                 entry,
                 "async_create_background_task",
@@ -517,12 +544,14 @@ class TestAsyncSetupEntry:
         ],
     )
     async def test_invalid_stored_connection_raises_config_entry_error(
-        self, hass: HomeAssistant, data: dict[str, Any]
+        self, hass: HomeAssistant, data: dict[str, object]
     ) -> None:
         entry = _entry(hass)
         hass.config_entries.async_update_entry(entry, data=data)
 
-        with pytest.raises(ConfigEntryError):
+        with pytest.raises(
+            ConfigEntryError, match="Invalid Meltem gateway connection configuration"
+        ):
             await async_setup_entry(hass, entry)
 
     async def test_setup_normalizes_port_path(
@@ -537,6 +566,7 @@ class TestAsyncSetupEntry:
 
         setup_mocks.resolve_port.assert_called_once_with("/dev/ttyACM0")
         assert entry.data[CONF_PORT] == entry.unique_id == "/dev/serial/by-id/normalized"
+        assert setup_mocks.client_cls.call_args.kwargs["port"] == "/dev/serial/by-id/normalized"
 
     async def test_setup_normalize_port_preserves_unique_id_on_collision(
         self,
@@ -596,15 +626,16 @@ class TestAsyncSetupEntry:
         setup_mocks: _SetupMocks,
     ) -> None:
         setup_mocks.coordinator_cls.return_value.polling_stopped = True
-        setup_mocks.client_cls.return_value.async_read_gateway_mac.return_value = _TEST_GATEWAY_MAC
+        setup_mocks.client_cls.return_value.async_read_gateway_mac.return_value = TEST_GATEWAY_MAC
         entry = _entry(hass)
 
         assert await async_setup_entry(hass, entry) is True
         await hass.async_block_till_done(wait_background_tasks=True)
 
+        setup_mocks.coordinator_cls.return_value.async_poll.assert_awaited_once()
         setup_mocks.coordinator_cls.return_value.async_read_gateway_mac.assert_not_awaited()
         gateway = dr.async_get(hass).async_get_device_by_identifier(
-            (DOMAIN, entry.entry_id), entry.entry_id
+            gateway_identifier(entry.entry_id), entry.entry_id
         )
         assert gateway is not None
         assert not gateway.connections
@@ -618,7 +649,7 @@ class TestAsyncSetupEntry:
 
         async def _stop_while_reading_mac() -> str:
             coordinator.polling_stopped = True
-            return _TEST_GATEWAY_MAC
+            return TEST_GATEWAY_MAC
 
         coordinator.async_read_gateway_mac.side_effect = _stop_while_reading_mac
         entry = _entry(hass)
@@ -628,7 +659,7 @@ class TestAsyncSetupEntry:
 
         coordinator.async_read_gateway_mac.assert_awaited_once()
         gateway = dr.async_get(hass).async_get_device_by_identifier(
-            (DOMAIN, entry.entry_id), entry.entry_id
+            gateway_identifier(entry.entry_id), entry.entry_id
         )
         assert gateway is not None
         assert not gateway.connections
@@ -709,13 +740,18 @@ class TestAsyncSetupEntry:
         self,
         hass: HomeAssistant,
     ) -> None:
-        """Room keys are only unique per gateway."""
+        """Room keys are only unique per gateway, and non-Meltem unique IDs stay untouched."""
         entry = _entry(hass)
         foreign = _register_entity(hass, _entry(hass, entry_id="other-entry-id"), "fan", "level")
+        unprefixed = er.async_get(hass).async_get_or_create(
+            "sensor", DOMAIN, "external_custom_id", config_entry=entry
+        )
 
         await async_setup_entry(hass, entry)
 
-        assert er.async_get(hass).async_get(foreign.entity_id) is not None
+        registry = er.async_get(hass)
+        assert registry.async_get(foreign.entity_id) is not None
+        assert registry.async_get(unprefixed.entity_id) is not None
 
     async def test_unit_changes_reload_the_entry_once(
         self, hass: HomeAssistant, setup_mocks: _SetupMocks
@@ -724,13 +760,19 @@ class TestAsyncSetupEntry:
         assert await async_setup_entry(hass, entry) is True
         (unit,) = _units(entry)
 
-        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        with (
+            patch.object(hass.config_entries, "async_schedule_reload", autospec=True) as reload,
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", autospec=True) as sync_sidebar,
+            patch(f"{_INIT}.async_notify_frontend_update", autospec=True) as notify_frontend,
+        ):
             # A new request rate applies without a reload.
             hass.config_entries.async_update_entry(
                 entry, options={CONF_MAX_REQUESTS_PER_SECOND: 3.0}
             )
             await hass.async_block_till_done()
             reload.assert_not_called()
+            sync_sidebar.assert_awaited_once_with(hass)
+            notify_frontend.assert_called_once_with(hass, topic="config")
 
             hass.config_entries.async_update_subentry(
                 entry, unit, data={**unit.data, "profile": "ii_f"}
@@ -743,6 +785,8 @@ class TestAsyncSetupEntry:
             await hass.async_block_till_done()
 
         reload.assert_called_once_with(entry.entry_id)
+        sync_sidebar.assert_awaited_once_with(hass)
+        notify_frontend.assert_called_once_with(hass, topic="config")
 
     async def test_a_late_listener_call_after_unload_does_nothing(
         self, hass: HomeAssistant, setup_mocks: _SetupMocks
@@ -752,22 +796,33 @@ class TestAsyncSetupEntry:
         (listener,) = entry.update_listeners
         del entry.runtime_data
 
-        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        with (
+            patch.object(hass.config_entries, "async_schedule_reload", autospec=True) as reload,
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", autospec=True) as sync_sidebar,
+            patch(f"{_INIT}.async_notify_frontend_update", autospec=True) as notify_frontend,
+        ):
             await listener(hass, entry)
 
         reload.assert_not_called()
+        sync_sidebar.assert_not_awaited()
+        notify_frontend.assert_not_called()
 
+    @pytest.mark.parametrize(("configured_rate", "expected_rate"), [(5.0, 5.0), ("3.5", 3.5)])
     async def test_setup_respects_option_max_request_rate(
         self,
         hass: HomeAssistant,
         setup_mocks: _SetupMocks,
+        configured_rate: float | str,
+        expected_rate: float,
     ) -> None:
-        entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: 5.0})
+        entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: configured_rate})
 
         await async_setup_entry(hass, entry)
 
-        assert setup_mocks.coordinator_cls.call_args.kwargs["max_requests_per_second"] == 5.0
-        assert setup_mocks.client_cls.call_args.kwargs["max_requests_per_second"] == 5.0
+        assert (
+            setup_mocks.coordinator_cls.call_args.kwargs["max_requests_per_second"] == expected_rate
+        )
+        assert setup_mocks.client_cls.call_args.kwargs["max_requests_per_second"] == expected_rate
 
     @pytest.mark.parametrize(
         "invalid_rate",
@@ -778,7 +833,7 @@ class TestAsyncSetupEntry:
         hass: HomeAssistant,
         setup_mocks: _SetupMocks,
         caplog: pytest.LogCaptureFixture,
-        invalid_rate: Any,
+        invalid_rate: object,
     ) -> None:
         entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: invalid_rate})
 
@@ -808,37 +863,88 @@ class TestAsyncUnloadEntry:
         unloaded: bool,
     ) -> None:
         entry = _entry(hass)
-        coordinator = MagicMock()
-        coordinator.async_shutdown = AsyncMock()
+        events: list[str] = []
+        coordinator = mock_coordinator()
+        coordinator.client = create_autospec(MeltemModbusClient, instance=True)
+        coordinator.async_shutdown.side_effect = lambda: events.append("coordinator_shutdown")
+        coordinator.client.shutdown.side_effect = lambda: events.append("client_shutdown")
         entry.runtime_data = MeltemRuntimeData(coordinator=coordinator)
 
-        with patch.object(
-            hass.config_entries,
-            "async_unload_platforms",
-            new=AsyncMock(return_value=unloaded),
+        async def _unload_platforms(*_args: object, **_kwargs: object) -> bool:
+            events.append("unload_platforms")
+            return unloaded
+
+        async def _sync_sidebar(*_args: object, **_kwargs: object) -> None:
+            events.append("sync_sidebar")
+
+        def _notify_frontend(*_args: object, **_kwargs: object) -> None:
+            events.append("notify_frontend")
+
+        with (
+            patch.object(
+                hass.config_entries,
+                "async_unload_platforms",
+                autospec=True,
+                side_effect=_unload_platforms,
+            ) as unload_platforms,
+            patch(
+                f"{_INIT}.async_sync_sidebar_dashboard",
+                autospec=True,
+                side_effect=_sync_sidebar,
+            ) as sync_sidebar,
+            patch(
+                f"{_INIT}.async_notify_frontend_update",
+                autospec=True,
+                side_effect=_notify_frontend,
+            ) as notify_frontend,
         ):
             assert await async_unload_entry(hass, entry) is unloaded
 
-        assert coordinator.async_shutdown.await_count == int(unloaded)
-        assert coordinator.client.shutdown.call_count == int(unloaded)
+        unload_platforms.assert_awaited_once_with(entry, PLATFORMS)
+        if unloaded:
+            assert events == [
+                "unload_platforms",
+                "coordinator_shutdown",
+                "client_shutdown",
+                "sync_sidebar",
+                "notify_frontend",
+            ]
+            sync_sidebar.assert_awaited_once_with(hass, unloading_entry_id=entry.entry_id)
+            notify_frontend.assert_called_once_with(hass, topic="config")
+        else:
+            assert events == ["unload_platforms"]
+            coordinator.async_shutdown.assert_not_awaited()
+            coordinator.client.shutdown.assert_not_called()
+            sync_sidebar.assert_not_awaited()
+            notify_frontend.assert_not_called()
 
     @pytest.mark.parametrize("error", [RuntimeError("shutdown failed"), asyncio.CancelledError()])
     async def test_client_is_shutdown_when_coordinator_shutdown_fails(
         self, hass: HomeAssistant, error: BaseException
     ) -> None:
         entry = _entry(hass)
-        coordinator = MagicMock()
-        coordinator.async_shutdown = AsyncMock(side_effect=error)
+        coordinator = mock_coordinator()
+        coordinator.client = create_autospec(MeltemModbusClient, instance=True)
+        coordinator.async_shutdown.side_effect = error
         entry.runtime_data = MeltemRuntimeData(coordinator=coordinator)
 
-        with patch.object(
-            hass.config_entries, "async_unload_platforms", new=AsyncMock(return_value=True)
+        with (
+            patch.object(
+                hass.config_entries,
+                "async_unload_platforms",
+                autospec=True,
+                return_value=True,
+            ),
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", autospec=True) as sync_sidebar,
+            patch(f"{_INIT}.async_notify_frontend_update", autospec=True) as notify_frontend,
+            pytest.raises(type(error)) as raised,
         ):
-            with pytest.raises(type(error)) as raised:
-                await async_unload_entry(hass, entry)
+            await async_unload_entry(hass, entry)
 
         assert raised.value is error
         coordinator.client.shutdown.assert_called_once()
+        sync_sidebar.assert_not_awaited()
+        notify_frontend.assert_not_called()
 
 
 class TestAsyncRemoveEntry:
@@ -848,10 +954,16 @@ class TestAsyncRemoveEntry:
         diagnostics.record_request("success")
         await diagnostics.async_flush()
 
-        await async_remove_entry(hass, entry)
+        with (
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", autospec=True) as sync_sidebar,
+            patch(f"{_INIT}.async_notify_frontend_update", autospec=True) as notify_frontend,
+        ):
+            await async_remove_entry(hass, entry)
 
         restored = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
         assert restored.request_attempts == 0
+        sync_sidebar.assert_awaited_once_with(hass, removing_entry_id=entry.entry_id)
+        notify_frontend.assert_called_once_with(hass, topic="config")
 
     async def test_syncs_sidebar_and_notifies_even_if_diagnostics_remove_fails(
         self, hass: HomeAssistant
@@ -862,10 +974,11 @@ class TestAsyncRemoveEntry:
             patch.object(
                 CumulativeDiagnostics,
                 "async_remove",
-                new=AsyncMock(side_effect=OSError("storage unavailable")),
+                autospec=True,
+                side_effect=OSError("storage unavailable"),
             ),
-            patch(f"{_INIT}.async_sync_sidebar_dashboard", new=AsyncMock()) as sync_sidebar,
-            patch(f"{_INIT}.async_notify_frontend_update") as notify_frontend,
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", autospec=True) as sync_sidebar,
+            patch(f"{_INIT}.async_notify_frontend_update", autospec=True) as notify_frontend,
             pytest.raises(OSError, match="storage unavailable"),
         ):
             await async_remove_entry(hass, entry)
@@ -974,7 +1087,7 @@ class TestAsyncMigrateEntry:
         ],
     )
     def test_identity_migration_keeps_what_it_cannot_parse(
-        self, room: dict[str, Any], expected: dict[str, Any]
+        self, room: dict[str, object], expected: dict[str, object]
     ) -> None:
         assert _migrate_room_identity_fields(room) == expected
 
@@ -1075,20 +1188,31 @@ class TestAsyncMigrateEntry:
             config_entry_id=entry.entry_id, identifiers={(DOMAIN, "unit_1")}, name="Bathroom"
         )
         fan = entities.async_get_or_create(
-            "fan", DOMAIN, f"{DOMAIN}_unit_1_supply_level", config_entry=entry, device_id=device.id
+            "fan",
+            DOMAIN,
+            legacy_room_entity_unique_id("unit_1", "supply_level"),
+            config_entry=entry,
+            device_id=device.id,
         )
         entities.async_update_entity(fan.entity_id, name="Bathroom supply")
         # The longer room key must not catch entities of the shorter one.
         kitchen_fan = entities.async_get_or_create(
-            "fan", DOMAIN, f"{DOMAIN}_unit_1_2_supply_level", config_entry=entry
+            "fan",
+            DOMAIN,
+            legacy_room_entity_unique_id("unit_1_2", "supply_level"),
+            config_entry=entry,
         )
         gateway = entities.async_get_or_create(
-            "sensor", DOMAIN, f"{DOMAIN}_{entry.entry_id}_gateway_uptime", config_entry=entry
+            "sensor",
+            DOMAIN,
+            gateway_entity_unique_id(entry.entry_id, "gateway_uptime"),
+            config_entry=entry,
         )
 
         assert await async_migrate_entry(hass, entry) is True
 
         assert CONF_ROOMS not in entry.data
+        assert (entry.version, entry.minor_version) == (2, 2)
         bathroom, kitchen = _units(entry)
         assert (bathroom.title, bathroom.unique_id) == ("Bathroom", "2")
         assert dict(bathroom.data) == {
@@ -1130,6 +1254,8 @@ class TestAsyncMigrateEntry:
 
         assert await async_migrate_entry(hass, entry) is True
 
+        assert CONF_ROOMS not in entry.data
+        assert (entry.version, entry.minor_version) == (2, 2)
         units = sorted(entry.subentries.values(), key=lambda unit: unit.data["key"])
         assert [unit.unique_id for unit in units] == ["2", None]
 
@@ -1228,6 +1354,7 @@ class TestAsyncMigrateEntry:
         entry.add_to_hass(hass)
 
         assert await async_migrate_entry(hass, entry) is False
+        assert (entry.version, entry.minor_version) == (3, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -1242,7 +1369,7 @@ class TestDeviceRegistrySync:
     ) -> None:
         entry = _entry(hass)
         registry = dr.async_get(hass)
-        setup_mocks.client_cls.return_value.async_read_gateway_mac.return_value = _TEST_GATEWAY_MAC
+        setup_mocks.client_cls.return_value.async_read_gateway_mac.return_value = TEST_GATEWAY_MAC
 
         with patch.object(
             registry, "async_get_or_create_from_info", wraps=registry.async_get_or_create_from_info
@@ -1256,21 +1383,23 @@ class TestDeviceRegistrySync:
         assert isinstance(first_info, dr.DeviceInfo)
         assert first_info.connections is Undefined
         assert isinstance(mac_info, dr.DeviceInfo)
-        assert mac_info.connections == {(dr.CONNECTION_NETWORK_MAC, _TEST_GATEWAY_MAC)}
-        gateway = registry.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        assert mac_info.connections == {(dr.CONNECTION_NETWORK_MAC, TEST_GATEWAY_MAC)}
+        gateway = registry.async_get_device_by_identifier(
+            gateway_identifier(entry.entry_id), entry.entry_id
+        )
         assert gateway is not None
         assert gateway.model == "M-WRG-GW"
-        assert (dr.CONNECTION_NETWORK_MAC, _TEST_GATEWAY_MAC) in gateway.connections
+        assert (dr.CONNECTION_NETWORK_MAC, TEST_GATEWAY_MAC) in gateway.connections
 
     async def test_failed_optional_mac_read_keeps_existing_connection(
         self, hass: HomeAssistant, setup_mocks: _SetupMocks
     ) -> None:
         entry = _entry(hass)
         registry = dr.async_get(hass)
-        mac_connection = (dr.CONNECTION_NETWORK_MAC, _TEST_GATEWAY_MAC)
+        mac_connection = (dr.CONNECTION_NETWORK_MAC, TEST_GATEWAY_MAC)
         registry.async_get_or_create(
             config_entry_id=entry.entry_id,
-            identifiers={(DOMAIN, entry.entry_id)},
+            identifiers={gateway_identifier(entry.entry_id)},
             connections={mac_connection},
         )
         setup_mocks.client_cls.return_value.async_read_gateway_mac.side_effect = MeltemModbusError(
@@ -1280,7 +1409,9 @@ class TestDeviceRegistrySync:
         assert await async_setup_entry(hass, entry) is True
         await hass.async_block_till_done(wait_background_tasks=True)
 
-        gateway = registry.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        gateway = registry.async_get_device_by_identifier(
+            gateway_identifier(entry.entry_id), entry.entry_id
+        )
         assert gateway is not None
         assert mac_connection in gateway.connections
 
@@ -1321,17 +1452,8 @@ class TestDeviceRegistrySync:
 
         # The entity platform registers each unit's device from its device info;
         # a stale code on the other device used to abort every entity of both units.
-        for room, device in zip(rooms, (first, second), strict=True):
-            room_data: dict[str, Any] = room
-            identifiers = room_identifiers(
-                RoomConfig(
-                    key=room_data["key"],
-                    name=room_data["name"],
-                    profile=room_data["profile"],
-                    slave=room_data["slave"],
-                    app_setup_code=room_data["app_setup_code"],
-                )
-            )
+        for subentry, device in zip(_units(entry), (first, second), strict=True):
+            identifiers = room_identifiers(room_config(subentry))
             registered = registry.async_get_or_create(
                 config_entry_id=entry.entry_id, identifiers=identifiers
             )
@@ -1374,10 +1496,13 @@ class TestSharedModbusConnection:
     """Set up through the real modbus integration, on an in-memory link."""
 
     @staticmethod
+    @contextmanager
     def _patch_link(
-        links: list[MockModbusConnection], *, gateway_silent: bool = False, two_rooms: bool = False
-    ) -> Any:
-        def _connection(params: Any, **kwargs: Any) -> MockModbusConnection:
+        *, gateway_silent: bool = False, two_rooms: bool = False
+    ) -> Iterator[list[MockModbusConnection]]:
+        links: list[MockModbusConnection] = []
+
+        def _connection(_params: object, **_kwargs: object) -> MockModbusConnection:
             link = MockModbusConnection()
             gateway = link.for_unit(1)
             gateway.holding.update(
@@ -1391,7 +1516,92 @@ class TestSharedModbusConnection:
             links.append(link)
             return link
 
-        return patch("homeassistant.components.modbus.connection.ModbusConnection", _connection)
+        with patch("homeassistant.components.modbus.connection.ModbusConnection", _connection):
+            yield links
+
+    @staticmethod
+    @asynccontextmanager
+    async def _setup_entry(
+        hass: HomeAssistant,
+        entry: MockConfigEntry,
+        *,
+        wait_background_tasks: bool = True,
+    ) -> AsyncIterator[MeltemDataUpdateCoordinator]:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        try:
+            if wait_background_tasks:
+                await hass.async_block_till_done(wait_background_tasks=True)
+            yield entry.runtime_data.coordinator
+        finally:
+            if entry.state is ConfigEntryState.LOADED:
+                assert await hass.config_entries.async_unload(entry.entry_id)
+
+    @staticmethod
+    def _schedule_job(
+        coordinator: MeltemDataUpdateCoordinator,
+        job_key: str,
+        *,
+        room_key: str | None = None,
+    ) -> None:
+        skip_startup(coordinator)
+        for job in coordinator.poll_jobs:
+            matches_room = room_key is None or job.room_key == room_key
+            job.next_due = 0.0 if matches_room and job.key == job_key else float("inf")
+        allow_next_read(coordinator)
+
+    @classmethod
+    async def _poll_job(
+        cls,
+        hass: HomeAssistant,
+        coordinator: MeltemDataUpdateCoordinator,
+        job_key: str,
+        *,
+        room_key: str | None = None,
+    ) -> None:
+        cls._schedule_job(coordinator, job_key, room_key=room_key)
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    @staticmethod
+    def _room_entity_id(
+        hass: HomeAssistant,
+        entry: MockConfigEntry,
+        platform: Platform,
+        key: str,
+        *,
+        room_key: str = "unit_1",
+    ) -> str:
+        entity_id = er.async_get(hass).async_get_entity_id(
+            platform, DOMAIN, room_entity_unique_id(entry.entry_id, room_key, key)
+        )
+        assert entity_id is not None
+        return entity_id
+
+    @staticmethod
+    def _write_status(
+        coordinator: MeltemDataUpdateCoordinator,
+        write_key: str,
+        *,
+        room_key: str = "unit_1",
+    ) -> WriteStatus:
+        return coordinator.write_confirmations.by_room[room_key][write_key].status
+
+    @staticmethod
+    def _record_mode_status_on_apply(unit: MockModbusUnit) -> list[WriteEvent]:
+        writes: list[WriteEvent] = []
+
+        def _apply_write(event: WriteEvent) -> None:
+            writes.append(event)
+            if event.address == REGISTER_APPLY:
+                values = {write.address: int(write.values[0]) for write in writes}
+                unit.holding[REGISTER_MODE_STATUS] = [
+                    values[REGISTER_MODE],
+                    values[REGISTER_CURRENT_LEVEL],
+                    values[REGISTER_EXTRACT_AIR_TARGET_LEVEL],
+                ]
+
+        unit.on_write(_apply_write)
+        return writes
 
     async def test_rooms_recover_independently_after_link_loss(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
@@ -1410,7 +1620,6 @@ class TestSharedModbusConnection:
         monkeypatch.setattr(
             "custom_components.meltem_ventilation.device.transport.async_sleep", advance
         )
-        links: list[MockModbusConnection] = []
         room_2 = {**_ROOM, "key": "unit_2", "name": "Unit 2", "slave": 3}
         entry = _entry(
             hass,
@@ -1418,34 +1627,22 @@ class TestSharedModbusConnection:
             options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0},
         )
 
-        with self._patch_link(links, two_rooms=True):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            try:
-                await hass.async_block_till_done(wait_background_tasks=True)
-                coordinator = entry.runtime_data.coordinator
+        with self._patch_link(two_rooms=True) as links:
+            async with self._setup_entry(hass, entry) as coordinator:
                 first, second = links[0].for_unit(2), links[0].for_unit(3)
 
                 async def poll(room_key: str) -> None:
                     clock.now += 60
-                    skip_startup(coordinator)
-                    for job in coordinator.poll_jobs:
-                        job.next_due = (
-                            0.0 if job.room_key == room_key and job.key == "flow" else float("inf")
-                        )
-                    allow_next_read(coordinator)
-                    await coordinator.async_refresh()
-                    await hass.async_block_till_done()
+                    await self._poll_job(hass, coordinator, "flow", room_key=room_key)
 
                 await poll("unit_1")
                 await poll("unit_2")
-                registry = er.async_get(hass)
-                first_id = registry.async_get_entity_id(
-                    Platform.FAN, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_supply_level"
+                first_id = self._room_entity_id(
+                    hass, entry, Platform.FAN, "supply_level", room_key="unit_1"
                 )
-                second_id = registry.async_get_entity_id(
-                    Platform.FAN, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_2_supply_level"
+                second_id = self._room_entity_id(
+                    hass, entry, Platform.FAN, "supply_level", room_key="unit_2"
                 )
-                assert first_id is not None and second_id is not None
 
                 def state_for(entity_id: str) -> State:
                     state = hass.states.get(entity_id)
@@ -1489,200 +1686,131 @@ class TestSharedModbusConnection:
                 assert len(second.read_events) > reads[1]
                 assert coordinator.room_available("unit_2")
                 assert state_for(second_id).attributes["percentage"] == 55
-            finally:
-                assert await hass.config_entries.async_unload(entry.entry_id)
 
     @pytest.mark.parametrize("write_fails", [False, True], ids=("confirmed", "rejected"))
     async def test_fan_service_writes_and_reconciles_through_the_shared_link(
         self, hass: HomeAssistant, write_fails: bool
     ) -> None:
-        links: list[MockModbusConnection] = []
         entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done(wait_background_tasks=True)
-            coordinator = entry.runtime_data.coordinator
-            unit = links[0].for_unit(2)
-            writes: list[WriteEvent] = []
+        with self._patch_link() as links:
+            async with self._setup_entry(hass, entry) as coordinator:
+                unit = links[0].for_unit(2)
+                writes = self._record_mode_status_on_apply(unit)
+                if write_fails:
+                    unit.fail_write(REGISTER_CURRENT_LEVEL, IllegalDataValueError())
 
-            def _apply_write(event: WriteEvent) -> None:
-                writes.append(event)
-                if event.address == REGISTER_APPLY:
-                    values = {write.address: int(write.values[0]) for write in writes}
-                    unit.holding[REGISTER_MODE_STATUS] = [
-                        values[REGISTER_MODE],
-                        values[REGISTER_CURRENT_LEVEL],
-                        values[REGISTER_EXTRACT_AIR_TARGET_LEVEL],
-                    ]
+                supply_id = self._room_entity_id(hass, entry, Platform.FAN, "supply_level")
+                extract_id = self._room_entity_id(hass, entry, Platform.FAN, "extract_level")
+                initial = hass.states.get(supply_id)
+                assert initial is not None
+                assert initial.attributes["percentage"] == 30
 
-            unit.on_write(_apply_write)
-            if write_fails:
-                unit.fail_write(REGISTER_CURRENT_LEVEL, IllegalDataValueError())
+                async def _set_supply() -> None:
+                    await hass.services.async_call(
+                        "fan",
+                        "set_percentage",
+                        {"entity_id": supply_id, "percentage": 60},
+                        blocking=True,
+                    )
 
-            registry = er.async_get(hass)
-            supply_id = registry.async_get_entity_id(
-                Platform.FAN, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_supply_level"
-            )
-            extract_id = registry.async_get_entity_id(
-                Platform.FAN, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_extract_level"
-            )
-            assert supply_id is not None
-            assert extract_id is not None
-            initial = hass.states.get(supply_id)
-            assert initial is not None
-            assert initial.attributes["percentage"] == 30
-
-            async def _set_supply() -> None:
-                await hass.services.async_call(
-                    "fan",
-                    "set_percentage",
-                    {"entity_id": supply_id, "percentage": 60},
-                    blocking=True,
-                )
-
-            if write_fails:
-                with pytest.raises(HomeAssistantError):
+                if write_fails:
+                    with pytest.raises(HomeAssistantError):
+                        await _set_supply()
+                else:
                     await _set_supply()
-            else:
-                await _set_supply()
-            await hass.async_block_till_done()
-
-            if write_fails:
-                assert [(event.address, event.values[0]) for event in writes] == [
-                    (REGISTER_MODE, MODE_UNBALANCED)
-                ]
-                assert (
-                    coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
-                    == "failed"
-                )
-                supply = hass.states.get(supply_id)
-                assert supply is not None
-                assert supply.attributes["percentage"] == 30
-            else:
-                assert [(event.address, event.values[0]) for event in writes] == [
-                    (REGISTER_MODE, MODE_UNBALANCED),
-                    (REGISTER_CURRENT_LEVEL, 120),
-                    (REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60),
-                    (REGISTER_APPLY, 0),
-                ]
-                assert all(event.function_code == 0x06 for event in writes)
-                assert (
-                    coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
-                    == "pending"
-                )
-                supply = hass.states.get(supply_id)
-                extract = hass.states.get(extract_id)
-                assert supply is not None and extract is not None
-                assert supply.attributes["percentage"] == 60
-                assert extract.attributes["percentage"] == 30
-                assert supply.attributes["level_source"] == "pending"
-
-                skip_startup(coordinator)
-                for job in coordinator.poll_jobs:
-                    job.next_due = 0.0 if job.key == "flow" else float("inf")
-                allow_next_read(coordinator)
-                await coordinator.async_refresh()
                 await hass.async_block_till_done()
 
-                assert (
-                    coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
-                    == "confirmed"
-                )
-                supply = hass.states.get(supply_id)
-                extract = hass.states.get(extract_id)
-                assert supply is not None and extract is not None
-                assert supply.attributes["percentage"] == 60
-                assert extract.attributes["percentage"] == 30
-                assert supply.attributes["level_source"] == "target"
+                if write_fails:
+                    assert [(event.address, event.values[0]) for event in writes] == [
+                        (REGISTER_MODE, MODE_UNBALANCED)
+                    ]
+                    assert self._write_status(coordinator, "airflow_levels") == "failed"
+                    supply = hass.states.get(supply_id)
+                    assert supply is not None
+                    assert supply.attributes["percentage"] == 30
+                else:
+                    assert [(event.address, event.values[0]) for event in writes] == [
+                        (REGISTER_MODE, MODE_UNBALANCED),
+                        (REGISTER_CURRENT_LEVEL, 120),
+                        (REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60),
+                        (REGISTER_APPLY, 0),
+                    ]
+                    assert all(event.function_code == 0x06 for event in writes)
+                    assert self._write_status(coordinator, "airflow_levels") == "pending"
+                    supply = hass.states.get(supply_id)
+                    extract = hass.states.get(extract_id)
+                    assert supply is not None and extract is not None
+                    assert supply.attributes["percentage"] == 60
+                    assert extract.attributes["percentage"] == 30
+                    assert supply.attributes["level_source"] == "pending"
 
-            assert await hass.config_entries.async_unload(entry.entry_id)
+                    await self._poll_job(hass, coordinator, "flow")
+
+                    assert self._write_status(coordinator, "airflow_levels") == "confirmed"
+                    supply = hass.states.get(supply_id)
+                    extract = hass.states.get(extract_id)
+                    assert supply is not None and extract is not None
+                    assert supply.attributes["percentage"] == 60
+                    assert extract.attributes["percentage"] == 30
+                    assert supply.attributes["level_source"] == "target"
 
     @pytest.mark.parametrize("lost_responses", [1, 2], ids=("retry-acknowledged", "both-lost"))
     async def test_applied_write_with_lost_response_is_reconciled(
         self, hass: HomeAssistant, lost_responses: int
     ) -> None:
-        links: list[MockModbusConnection] = []
         entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done(wait_background_tasks=True)
-            coordinator = entry.runtime_data.coordinator
-            unit = links[0].for_unit(2)
-            writes: list[WriteEvent] = []
-            write_register = unit.write_register
-            apply_attempts = 0
+        with self._patch_link() as links:
+            async with self._setup_entry(hass, entry) as coordinator:
+                unit = links[0].for_unit(2)
+                writes = self._record_mode_status_on_apply(unit)
+                write_register = unit.write_register
+                apply_attempts = 0
 
-            def _apply_write(event: WriteEvent) -> None:
-                writes.append(event)
-                if event.address == REGISTER_APPLY:
-                    values = {write.address: int(write.values[0]) for write in writes}
-                    unit.holding[REGISTER_MODE_STATUS] = [
-                        values[REGISTER_MODE],
-                        values[REGISTER_CURRENT_LEVEL],
-                        values[REGISTER_EXTRACT_AIR_TARGET_LEVEL],
-                    ]
+                async def _lose_apply_response(address: int, value: int) -> None:
+                    nonlocal apply_attempts
+                    await write_register(address, value)
+                    if address == REGISTER_APPLY:
+                        apply_attempts += 1
+                        if apply_attempts <= lost_responses:
+                            raise ModbusTimeoutError("response lost after apply")
 
-            async def _lose_apply_response(address: int, value: int) -> None:
-                nonlocal apply_attempts
-                await write_register(address, value)
-                if address == REGISTER_APPLY:
-                    apply_attempts += 1
-                    if apply_attempts <= lost_responses:
-                        raise ModbusTimeoutError("response lost after apply")
+                supply_id = self._room_entity_id(hass, entry, Platform.FAN, "supply_level")
 
-            unit.on_write(_apply_write)
-            unit.write_register = _lose_apply_response  # type: ignore[method-assign]
-            supply_id = er.async_get(hass).async_get_entity_id(
-                Platform.FAN, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_supply_level"
-            )
-            assert supply_id is not None
+                async def _set_supply() -> None:
+                    await hass.services.async_call(
+                        "fan",
+                        "set_percentage",
+                        {"entity_id": supply_id, "percentage": 60},
+                        blocking=True,
+                    )
 
-            async def _set_supply() -> None:
-                await hass.services.async_call(
-                    "fan",
-                    "set_percentage",
-                    {"entity_id": supply_id, "percentage": 60},
-                    blocking=True,
-                )
-
-            if lost_responses == 2:
-                with pytest.raises(HomeAssistantError):
-                    await _set_supply()
-            else:
-                await _set_supply()
-            await hass.async_block_till_done()
-
-            assert apply_attempts == 2
-            assert [event.address for event in writes] == [
-                REGISTER_MODE,
-                REGISTER_CURRENT_LEVEL,
-                REGISTER_EXTRACT_AIR_TARGET_LEVEL,
-                REGISTER_APPLY,
-                REGISTER_APPLY,
-            ]
-            assert unit.holding[REGISTER_MODE_STATUS] == [MODE_UNBALANCED, 120, 60]
-            if lost_responses == 1:
-                skip_startup(coordinator)
-                for job in coordinator.poll_jobs:
-                    job.next_due = 0.0 if job.key == "flow" else float("inf")
-                allow_next_read(coordinator)
-                await coordinator.async_refresh()
+                with patch.object(unit, "write_register", new=_lose_apply_response):
+                    if lost_responses == 2:
+                        with pytest.raises(HomeAssistantError):
+                            await _set_supply()
+                    else:
+                        await _set_supply()
                 await hass.async_block_till_done()
-                assert (
-                    coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
-                    == "confirmed"
-                )
-            else:
-                assert (
-                    coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
-                    == "failed"
-                )
-            supply = hass.states.get(supply_id)
-            assert supply is not None
-            assert supply.attributes["percentage"] == 60
-            assert await hass.config_entries.async_unload(entry.entry_id)
+
+                assert apply_attempts == 2
+                assert [event.address for event in writes] == [
+                    REGISTER_MODE,
+                    REGISTER_CURRENT_LEVEL,
+                    REGISTER_EXTRACT_AIR_TARGET_LEVEL,
+                    REGISTER_APPLY,
+                    REGISTER_APPLY,
+                ]
+                assert unit.holding[REGISTER_MODE_STATUS] == [MODE_UNBALANCED, 120, 60]
+                if lost_responses == 1:
+                    await self._poll_job(hass, coordinator, "flow")
+                    assert self._write_status(coordinator, "airflow_levels") == "confirmed"
+                else:
+                    assert self._write_status(coordinator, "airflow_levels") == "failed"
+                supply = hass.states.get(supply_id)
+                assert supply is not None
+                assert supply.attributes["percentage"] == 60
 
     @pytest.mark.parametrize("previous_write", [False, True])
     @pytest.mark.parametrize("after_write", [False, True], ids=("before", "after"))
@@ -1696,14 +1824,10 @@ class TestSharedModbusConnection:
         after_write: bool,
         cancel_address: int,
     ) -> None:
-        links: list[MockModbusConnection] = []
         entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            try:
-                await hass.async_block_till_done(wait_background_tasks=True)
-                coordinator = entry.runtime_data.coordinator
+        with self._patch_link() as links:
+            async with self._setup_entry(hass, entry) as coordinator:
                 unit = links[0].for_unit(2)
                 if previous_write:
                     await coordinator.async_set_airflow("unit_1", 60, 60)
@@ -1718,10 +1842,11 @@ class TestSharedModbusConnection:
                     if address == cancel_address:
                         raise asyncio.CancelledError()
 
-                unit.write_register = cancel_at_register  # type: ignore[method-assign]
-                with pytest.raises(asyncio.CancelledError):
+                with (
+                    patch.object(unit, "write_register", new=cancel_at_register),
+                    pytest.raises(asyncio.CancelledError),
+                ):
                     await coordinator.async_set_airflow("unit_1", 80, 80)
-                unit.write_register = write_register  # type: ignore[method-assign]
 
                 assert not coordinator._gateway_lock.locked()
                 assert coordinator.effective_levels("unit_1") == (None, None)
@@ -1733,20 +1858,14 @@ class TestSharedModbusConnection:
                 assert (REGISTER_APPLY in written) is (
                     cancel_address == REGISTER_APPLY and after_write
                 )
-            finally:
-                assert await hass.config_entries.async_unload(entry.entry_id)
 
     async def test_cancelled_applied_write_requires_a_fresh_readback(
         self, hass: HomeAssistant
     ) -> None:
-        links: list[MockModbusConnection] = []
         entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            try:
-                await hass.async_block_till_done(wait_background_tasks=True)
-                coordinator = entry.runtime_data.coordinator
+        with self._patch_link() as links:
+            async with self._setup_entry(hass, entry) as coordinator:
                 unit = links[0].for_unit(2)
                 writes: list[WriteEvent] = []
 
@@ -1771,10 +1890,11 @@ class TestSharedModbusConnection:
                     if address == REGISTER_APPLY:
                         raise asyncio.CancelledError()
 
-                unit.write_register = cancel_after_apply  # type: ignore[method-assign]
-                with pytest.raises(asyncio.CancelledError):
+                with (
+                    patch.object(unit, "write_register", new=cancel_after_apply),
+                    pytest.raises(asyncio.CancelledError),
+                ):
                     await coordinator.async_set_airflow("unit_1", 80, 80)
-                unit.write_register = write_register  # type: ignore[method-assign]
 
                 assert not coordinator._gateway_lock.locked()
                 confirmation = coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"]
@@ -1785,165 +1905,132 @@ class TestSharedModbusConnection:
                 with pytest.raises(HomeAssistantError):
                     await coordinator.async_set_direction_level("unit_1", "extract", 40)
 
-                skip_startup(coordinator)
-                for job in coordinator.poll_jobs:
-                    job.next_due = 0.0 if job.key == "flow" else float("inf")
-                allow_next_read(coordinator)
-                await coordinator.async_refresh()
+                await self._poll_job(hass, coordinator, "flow")
                 assert coordinator.effective_levels("unit_1") == (80, 80)
-                assert (
-                    coordinator.write_confirmations.by_room["unit_1"]["airflow_levels"].status
-                    == "confirmed"
-                )
-            finally:
-                assert await hass.config_entries.async_unload(entry.entry_id)
+                assert self._write_status(coordinator, "airflow_levels") == "confirmed"
 
+    @pytest.mark.usefixtures("skip_settle_delays")
     @pytest.mark.parametrize("kind", ["number", "select", "switch"])
     @pytest.mark.parametrize("write_fails", [False, True], ids=("confirmed", "rejected"))
     async def test_other_services_use_the_shared_link(
         self,
         hass: HomeAssistant,
-        monkeypatch: pytest.MonkeyPatch,
         kind: str,
         write_fails: bool,
     ) -> None:
-        monkeypatch.setattr(
-            "custom_components.meltem_ventilation.coordinator.async_sleep", AsyncMock()
-        )
-        links: list[MockModbusConnection] = []
         room = {**_ROOM, "profile": "ii_f"}
         entry = _entry(hass, rooms=[room], options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done(wait_background_tasks=True)
-            coordinator = entry.runtime_data.coordinator
-            unit = links[0].for_unit(2)
-            unit.holding[REGISTER_HUMIDITY_STARTING_POINT] = [55, 20, 90]
-            skip_startup(coordinator)
-            for job in coordinator.poll_jobs:
-                job.next_due = 0.0 if job.key == "control_settings" else float("inf")
-            allow_next_read(coordinator)
-            await coordinator.async_refresh()
-            await hass.async_block_till_done()
+        with self._patch_link() as links:
+            async with self._setup_entry(hass, entry) as coordinator:
+                unit = links[0].for_unit(2)
+                unit.holding[REGISTER_HUMIDITY_STARTING_POINT] = [55, 20, 90]
+                await self._poll_job(hass, coordinator, "control_settings")
 
-            writes: list[WriteEvent] = []
+                writes: list[WriteEvent] = []
 
-            def _apply_write(event: WriteEvent) -> None:
-                writes.append(event)
-                if event.address == REGISTER_APPLY:
-                    value = (
-                        PRESET_MODE_CODE_HIGH if kind == "select" else PRESET_MODE_CODE_INTENSIVE
+                def _apply_write(event: WriteEvent) -> None:
+                    writes.append(event)
+                    if event.address == REGISTER_APPLY:
+                        value = (
+                            PRESET_MODE_CODE_HIGH
+                            if kind == "select"
+                            else PRESET_MODE_CODE_INTENSIVE
+                        )
+                        unit.holding[REGISTER_MODE_STATUS] = [MODE_MANUAL, value, 0]
+
+                unit.on_write(_apply_write)
+                failed_register = (
+                    REGISTER_HUMIDITY_STARTING_POINT if kind == "number" else REGISTER_PRESET_MODE
+                )
+                if write_fails:
+                    unit.fail_write(failed_register, IllegalDataValueError())
+
+                platform_specs: dict[str, tuple[Platform, str, str, dict[str, object]]] = {
+                    "number": (
+                        Platform.NUMBER,
+                        "humidity_starting_point",
+                        "set_value",
+                        {"value": 65},
+                    ),
+                    "select": (Platform.SELECT, "preset_mode", "select_option", {"option": "high"}),
+                    "switch": (Platform.SWITCH, "intensive", "turn_on", {}),
+                }
+                platform, key, service, service_data = platform_specs[kind]
+                entity_id = self._room_entity_id(hass, entry, platform, key)
+                initial = hass.states.get(entity_id)
+                assert initial is not None
+
+                async def _call_service() -> None:
+                    await hass.services.async_call(
+                        platform.value,
+                        service,
+                        {"entity_id": entity_id, **service_data},
+                        blocking=True,
                     )
-                    unit.holding[REGISTER_MODE_STATUS] = [MODE_MANUAL, value, 0]
 
-            unit.on_write(_apply_write)
-            failed_register = (
-                REGISTER_HUMIDITY_STARTING_POINT if kind == "number" else REGISTER_PRESET_MODE
-            )
-            if write_fails:
-                unit.fail_write(failed_register, IllegalDataValueError())
-
-            platform_specs: dict[str, tuple[Platform, str, str, dict[str, Any]]] = {
-                "number": (Platform.NUMBER, "humidity_starting_point", "set_value", {"value": 65}),
-                "select": (Platform.SELECT, "preset_mode", "select_option", {"option": "high"}),
-                "switch": (Platform.SWITCH, "intensive", "turn_on", {}),
-            }
-            platform, key, service, service_data = platform_specs[kind]
-            entity_id = er.async_get(hass).async_get_entity_id(
-                platform, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_{key}"
-            )
-            assert entity_id is not None
-            initial = hass.states.get(entity_id)
-            assert initial is not None
-
-            async def _call_service() -> None:
-                await hass.services.async_call(
-                    platform.value, service, {"entity_id": entity_id, **service_data}, blocking=True
-                )
-
-            if write_fails:
-                with pytest.raises(HomeAssistantError):
+                if write_fails:
+                    with pytest.raises(HomeAssistantError):
+                        await _call_service()
+                else:
                     await _call_service()
-            else:
-                await _call_service()
-            await hass.async_block_till_done()
+                await hass.async_block_till_done()
 
-            state = hass.states.get(entity_id)
-            assert state is not None
-            if write_fails:
-                assert writes == []
-                assert state.state == initial.state
-            elif kind == "number":
-                assert [(event.address, event.values[0]) for event in writes] == [
-                    (REGISTER_HUMIDITY_STARTING_POINT, 65)
-                ]
-                assert float(state.state) == 65.0
-                assert (
-                    coordinator.write_confirmations.by_room["unit_1"][
-                        "control_setting:humidity_starting_point"
-                    ].status
-                    == "confirmed"
-                )
-            else:
-                assert writes[-1].address == REGISTER_APPLY
-                assert state.state == ("high" if kind == "select" else "on")
-                key = "preset_mode" if kind == "select" else "intensive"
-                assert coordinator.write_confirmations.by_room["unit_1"][key].status == "confirmed"
+                state = hass.states.get(entity_id)
+                assert state is not None
+                if write_fails:
+                    assert writes == []
+                    assert state.state == initial.state
+                elif kind == "number":
+                    assert [(event.address, event.values[0]) for event in writes] == [
+                        (REGISTER_HUMIDITY_STARTING_POINT, 65)
+                    ]
+                    assert float(state.state) == 65.0
+                    assert (
+                        self._write_status(coordinator, "control_setting:humidity_starting_point")
+                        == "confirmed"
+                    )
+                else:
+                    assert writes[-1].address == REGISTER_APPLY
+                    assert state.state == ("high" if kind == "select" else "on")
+                    key = "preset_mode" if kind == "select" else "intensive"
+                    assert self._write_status(coordinator, key) == "confirmed"
 
-            assert await hass.config_entries.async_unload(entry.entry_id)
-
+    @pytest.mark.usefixtures("skip_settle_delays")
     async def test_invalid_control_range_is_rejected_before_writing(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+        self, hass: HomeAssistant
     ) -> None:
-        monkeypatch.setattr(
-            "custom_components.meltem_ventilation.coordinator.async_sleep", AsyncMock()
-        )
-        links: list[MockModbusConnection] = []
         room = {**_ROOM, "profile": "ii_f"}
         entry = _entry(hass, rooms=[room], options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done(wait_background_tasks=True)
-            coordinator = entry.runtime_data.coordinator
-            unit = links[0].for_unit(2)
-            unit.holding[REGISTER_HUMIDITY_STARTING_POINT] = [55, 20, 60]
-            skip_startup(coordinator)
-            for job in coordinator.poll_jobs:
-                job.next_due = 0.0 if job.key == "control_settings" else float("inf")
-            allow_next_read(coordinator)
-            await coordinator.async_refresh()
-            await hass.async_block_till_done()
-            writes: list[WriteEvent] = []
-            unit.on_write(writes.append)
-            entity_id = er.async_get(hass).async_get_entity_id(
-                Platform.NUMBER, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_humidity_min_level"
-            )
-            assert entity_id is not None
+        with self._patch_link() as links:
+            async with self._setup_entry(hass, entry) as coordinator:
+                unit = links[0].for_unit(2)
+                unit.holding[REGISTER_HUMIDITY_STARTING_POINT] = [55, 20, 60]
+                await self._poll_job(hass, coordinator, "control_settings")
+                writes: list[WriteEvent] = []
+                unit.on_write(writes.append)
+                entity_id = self._room_entity_id(hass, entry, Platform.NUMBER, "humidity_min_level")
 
-            with pytest.raises(HomeAssistantError):
-                await hass.services.async_call(
-                    "number", "set_value", {"entity_id": entity_id, "value": 80}, blocking=True
-                )
+                with pytest.raises(HomeAssistantError):
+                    await hass.services.async_call(
+                        "number", "set_value", {"entity_id": entity_id, "value": 80}, blocking=True
+                    )
 
-            assert writes == []
-            assert unit.holding[REGISTER_HUMIDITY_STARTING_POINT] == [55, 20, 60]
-            assert await hass.config_entries.async_unload(entry.entry_id)
+                assert writes == []
+                assert unit.holding[REGISTER_HUMIDITY_STARTING_POINT] == [55, 20, 60]
 
     async def test_unload_releases_the_link(self, hass: HomeAssistant) -> None:
-        links: list[MockModbusConnection] = []
         entry = _entry(hass)
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done(wait_background_tasks=True)
-            (link,) = links
-            assert link.for_unit(2).read_events
-            assert link.for_unit(2).required_timeout == FIXED_TIMEOUT
+        with self._patch_link() as links:
+            async with self._setup_entry(hass, entry):
+                (link,) = links
+                assert link.for_unit(2).read_events
+                assert link.for_unit(2).required_timeout == FIXED_TIMEOUT
 
-            assert await hass.config_entries.async_unload(entry.entry_id)
-            await hass.async_block_till_done()
+                assert await hass.config_entries.async_unload(entry.entry_id)
+                await hass.async_block_till_done()
 
         with pytest.raises(ClientClosedError):
             await link.for_unit(1).read_holding_registers(43901, 1)
@@ -1961,158 +2048,164 @@ class TestSharedModbusConnection:
         monkeypatch.setattr(
             "custom_components.meltem_ventilation.device.transport.async_sleep", _sleep
         )
-        links: list[MockModbusConnection] = []
         entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: 0.05})
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await asyncio.wait_for(waiting.wait(), timeout=5)
-            (link,) = links
-            assert not link.for_unit(2).read_events
+        with self._patch_link() as links:
+            try:
+                async with self._setup_entry(hass, entry, wait_background_tasks=False):
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    (link,) = links
+                    assert not link.for_unit(2).read_events
 
-            assert await hass.config_entries.async_unload(entry.entry_id)
-            resume.set()
-            await hass.async_block_till_done(wait_background_tasks=True)
+                    assert await hass.config_entries.async_unload(entry.entry_id)
+                    resume.set()
+                    await hass.async_block_till_done(wait_background_tasks=True)
 
-            assert not link.for_unit(2).read_events
-            with pytest.raises(ClientClosedError):
-                await link.for_unit(1).read_holding_registers(43901, 1)
+                    assert not link.for_unit(2).read_events
+                    with pytest.raises(ClientClosedError):
+                        await link.for_unit(1).read_holding_registers(43901, 1)
+            finally:
+                resume.set()
 
     @pytest.mark.parametrize("shutdown_fails", [False, True])
     async def test_unload_during_blocked_read_does_not_send_a_queued_write(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, shutdown_fails: bool
     ) -> None:
-        links: list[MockModbusConnection] = []
         entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
         blocked = asyncio.Event()
         resume = asyncio.Event()
         service_started = asyncio.Event()
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done(wait_background_tasks=True)
-            coordinator = entry.runtime_data.coordinator
-            unit = links[0].for_unit(2)
-            original_read = unit.read_holding_registers
-            writes: list[WriteEvent] = []
-            unit.on_write(writes.append)
-
-            async def _blocked_read(address: int, count: int) -> list[int]:
-                blocked.set()
-                await resume.wait()
-                return await original_read(address, count)
-
-            monkeypatch.setattr(unit, "read_holding_registers", _blocked_read)
-            skip_startup(coordinator)
-            for job in coordinator.poll_jobs:
-                job.next_due = 0.0 if job.key == "flow" else float("inf")
-            allow_next_read(coordinator)
-            read_task = asyncio.create_task(coordinator.async_refresh())
-            await asyncio.wait_for(blocked.wait(), timeout=5)
-            assert coordinator._gateway_lock.locked()
-            supply_id = er.async_get(hass).async_get_entity_id(
-                Platform.FAN, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_supply_level"
-            )
-            assert supply_id is not None
-            set_direction = coordinator.async_set_direction_level
-
-            async def _queued_write(room_key: str, direction: Direction, level: int) -> None:
-                service_started.set()
-                await set_direction(room_key, direction, level)
-
-            monkeypatch.setattr(coordinator, "async_set_direction_level", _queued_write)
-
-            async def _set_supply() -> None:
-                await hass.services.async_call(
-                    "fan",
-                    "set_percentage",
-                    {"entity_id": supply_id, "percentage": 60},
-                    blocking=True,
-                )
-
-            write_task = asyncio.create_task(_set_supply())
-            await asyncio.wait_for(service_started.wait(), timeout=5)
-            assert not write_task.done()
-            assert writes == []
+        with self._patch_link() as links:
             try:
+                assert await hass.config_entries.async_setup(entry.entry_id)
+                await hass.async_block_till_done(wait_background_tasks=True)
+                coordinator = entry.runtime_data.coordinator
+                unit = links[0].for_unit(2)
+                original_read = unit.read_holding_registers
+                writes: list[WriteEvent] = []
+                unit.on_write(writes.append)
+
+                async def _blocked_read(address: int, count: int) -> list[int]:
+                    blocked.set()
+                    await resume.wait()
+                    return await original_read(address, count)
+
+                monkeypatch.setattr(unit, "read_holding_registers", _blocked_read)
+                self._schedule_job(coordinator, "flow")
+                read_task = asyncio.create_task(coordinator.async_refresh())
+                write_task: asyncio.Task[None] | None = None
+                try:
+                    try:
+                        await asyncio.wait_for(blocked.wait(), timeout=5)
+                        assert coordinator._gateway_lock.locked()
+                        supply_id = self._room_entity_id(hass, entry, Platform.FAN, "supply_level")
+                        set_direction = coordinator.async_set_direction_level
+
+                        async def _queued_write(
+                            room_key: str, direction: Direction, level: int
+                        ) -> None:
+                            service_started.set()
+                            await set_direction(room_key, direction, level)
+
+                        monkeypatch.setattr(coordinator, "async_set_direction_level", _queued_write)
+
+                        async def _set_supply() -> None:
+                            await hass.services.async_call(
+                                "fan",
+                                "set_percentage",
+                                {"entity_id": supply_id, "percentage": 60},
+                                blocking=True,
+                            )
+
+                        write_task = asyncio.create_task(_set_supply())
+                        await asyncio.wait_for(service_started.wait(), timeout=5)
+                        assert not write_task.done()
+                        assert writes == []
+                        if shutdown_fails:
+                            cumulative = coordinator.cumulative_diagnostics
+                            assert cumulative is not None
+                            with (
+                                patch.object(
+                                    hass.config_entries,
+                                    "async_unload_platforms",
+                                    autospec=True,
+                                    return_value=True,
+                                ),
+                                patch.object(
+                                    cumulative,
+                                    "async_flush",
+                                    autospec=True,
+                                    side_effect=RuntimeError("shutdown failed"),
+                                ),
+                                pytest.raises(RuntimeError, match="shutdown failed"),
+                            ):
+                                await asyncio.wait_for(async_unload_entry(hass, entry), timeout=5)
+                        else:
+                            assert await asyncio.wait_for(
+                                hass.config_entries.async_unload(entry.entry_id), timeout=5
+                            )
+                    finally:
+                        resume.set()
+                    await read_task
+                    with pytest.raises(HomeAssistantError):
+                        await write_task
+                finally:
+                    for task in (read_task, write_task):
+                        if task is not None and not task.done():
+                            task.cancel()
+                            with suppress(BaseException):
+                                await task
+
+                assert writes == []
+                assert not coordinator._gateway_lock.locked()
+
                 if shutdown_fails:
-                    cumulative = coordinator.cumulative_diagnostics
-                    assert cumulative is not None
-                    with (
-                        patch.object(
-                            hass.config_entries,
-                            "async_unload_platforms",
-                            new=AsyncMock(return_value=True),
-                        ),
-                        patch.object(
-                            cumulative,
-                            "async_flush",
-                            new=AsyncMock(side_effect=RuntimeError("shutdown failed")),
-                        ),
-                        pytest.raises(RuntimeError, match="shutdown failed"),
-                    ):
-                        await asyncio.wait_for(async_unload_entry(hass, entry), timeout=5)
-                else:
-                    assert await asyncio.wait_for(
-                        hass.config_entries.async_unload(entry.entry_id), timeout=5
-                    )
+                    assert await hass.config_entries.async_unload(entry.entry_id)
+                async with self._setup_entry(hass, entry):
+                    assert len(links) == 2
+                    assert links[1].for_unit(2).read_events
             finally:
                 resume.set()
-            await read_task
-            with pytest.raises(HomeAssistantError):
-                await write_task
-            assert writes == []
-            assert not coordinator._gateway_lock.locked()
-
-            if shutdown_fails:
-                assert await hass.config_entries.async_unload(entry.entry_id)
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done(wait_background_tasks=True)
-            assert len(links) == 2
-            assert links[1].for_unit(2).read_events
-            assert await hass.config_entries.async_unload(entry.entry_id)
+                if entry.state is ConfigEntryState.LOADED:
+                    await hass.config_entries.async_unload(entry.entry_id)
 
     async def test_diagnostics_survive_unload_reload_and_are_removed_with_entry(
         self, hass: HomeAssistant
     ) -> None:
-        links: list[MockModbusConnection] = []
         entry = _entry(hass, options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
 
-        with self._patch_link(links):
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done(wait_background_tasks=True)
-            coordinator = entry.runtime_data.coordinator
-            unit = links[0].for_unit(2)
-            unit.fail_read(41020, IllegalDataValueError())
-            skip_startup(coordinator)
-            for job in coordinator.poll_jobs:
-                job.next_due = 0.0 if job.key == "flow" else float("inf")
-            allow_next_read(coordinator)
-            await coordinator.async_refresh()
-            cumulative = coordinator.cumulative_diagnostics
-            assert cumulative is not None
-            attempts = cumulative.request_attempts
-            failures = cumulative.request_failures
-            failed_groups = cumulative.failed_read_groups
-            period = cumulative.period_started_at
-            assert attempts > 0 and failures > 0 and failed_groups > 0
+        with self._patch_link() as links:
+            try:
+                async with self._setup_entry(hass, entry) as coordinator:
+                    unit = links[0].for_unit(2)
+                    unit.fail_read(41020, IllegalDataValueError())
+                    await self._poll_job(hass, coordinator, "flow")
+                    cumulative = coordinator.cumulative_diagnostics
+                    assert cumulative is not None
+                    attempts = cumulative.request_attempts
+                    failures = cumulative.request_failures
+                    failed_groups = cumulative.failed_read_groups
+                    period = cumulative.period_started_at
+                    assert attempts > 0 and failures > 0 and failed_groups > 0
 
-            assert await hass.config_entries.async_unload(entry.entry_id)
-            restored = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
-            assert restored.request_attempts == attempts
-            assert restored.request_failures == failures
-            assert restored.failed_read_groups == failed_groups
-            assert restored.period_started_at == period
+                restored = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
+                assert restored.request_attempts == attempts
+                assert restored.request_failures == failures
+                assert restored.failed_read_groups == failed_groups
+                assert restored.period_started_at == period
 
-            assert await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done(wait_background_tasks=True)
-            reloaded = entry.runtime_data.coordinator.cumulative_diagnostics
-            assert reloaded is not None
-            assert reloaded.request_attempts > attempts
-            assert reloaded.request_failures == failures
-            assert reloaded.failed_read_groups == failed_groups
-            assert reloaded.period_started_at == period
-            assert await hass.config_entries.async_remove(entry.entry_id)
+                async with self._setup_entry(hass, entry) as reloaded_coordinator:
+                    reloaded = reloaded_coordinator.cumulative_diagnostics
+                    assert reloaded is not None
+                    assert reloaded.request_attempts > attempts
+                    assert reloaded.request_failures == failures
+                    assert reloaded.failed_read_groups == failed_groups
+                    assert reloaded.period_started_at == period
+                    assert await hass.config_entries.async_remove(entry.entry_id)
+            finally:
+                if entry.state is ConfigEntryState.LOADED:
+                    await hass.config_entries.async_unload(entry.entry_id)
 
         removed = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
         assert removed.request_attempts == 0
@@ -2122,10 +2215,9 @@ class TestSharedModbusConnection:
     async def test_a_silent_gateway_retries_setup_and_releases_the_link(
         self, hass: HomeAssistant
     ) -> None:
-        links: list[MockModbusConnection] = []
         entry = _entry(hass)
 
-        with self._patch_link(links, gateway_silent=True):
+        with self._patch_link(gateway_silent=True) as links:
             await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()
 

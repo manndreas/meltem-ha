@@ -10,8 +10,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import MagicMock, PropertyMock, call, patch
+from typing import cast
+from unittest.mock import MagicMock, PropertyMock, call, create_autospec, patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -28,6 +28,7 @@ from homeassistant.const import (
     UnitOfVolumeFlowRate,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.typing import Undefined
@@ -38,6 +39,8 @@ from custom_components.meltem_ventilation import entity as entity_module
 from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.entity import MeltemEntity
+from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
+from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
     GatewayRfStatistics,
     MeltemRuntimeData,
@@ -48,6 +51,7 @@ from custom_components.meltem_ventilation.sensor import (
     CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
     GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
     GATEWAY_SENSOR_DESCRIPTIONS,
+    PARALLEL_UPDATES,
     ROOM_DIAGNOSTIC_DESCRIPTIONS,
     SENSOR_DESCRIPTIONS,
     MeltemCumulativeGatewayDiagnosticSensor,
@@ -68,7 +72,9 @@ from custom_components.meltem_ventilation.thermal_energy import (
     HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS,
     MeltemGatewayHeatRecoveryEnergySensor,
     MeltemHeatRecoveryEnergySensor,
+    MeltemThermalEnergySensorDescription,
 )
+from custom_components.meltem_ventilation.units import GatewayAggregate
 
 from .common import TEST_ENTRY_ID, mock_coordinator
 
@@ -84,6 +90,22 @@ _ROOM = RoomConfig(
     preview="VOC",
     product_id=116852,
 )
+# 40 m3/h * 0.34 * 15 K = 204 W heat recovery; 40 * 0.34 * 5 K = 68 W heat loss.
+_THERMAL_STATE_1 = RoomState(
+    outdoor_air_temperature=0.0,
+    extract_air_temperature=20.0,
+    supply_air_temperature=15.0,
+    supply_air_flow=40,
+    extract_air_flow=40,
+)
+# 30 m3/h * 0.34 * 10 K = 102 W heat recovery; 30 * 0.34 * 5 K = 51 W heat loss.
+_THERMAL_STATE_2 = RoomState(
+    outdoor_air_temperature=5.0,
+    extract_air_temperature=20.0,
+    supply_air_temperature=15.0,
+    supply_air_flow=30,
+    extract_air_flow=30,
+)
 _SENSORS = {description.key: description for description in SENSOR_DESCRIPTIONS}
 _GATEWAY_SENSORS = {description.key: description for description in GATEWAY_SENSOR_DESCRIPTIONS}
 _GATEWAY_AGGREGATES = {
@@ -91,12 +113,87 @@ _GATEWAY_AGGREGATES = {
 }
 
 
-def _coordinator(state: RoomState | None = None) -> MagicMock:
-    return mock_coordinator(data={} if state is None else {"unit_1": state})
+class _MonotonicClock:
+    """Controllable monotonic clock for thermal energy integration tests."""
+
+    def __init__(self, now: float = 1000.0) -> None:
+        self.now = now
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+def _patch_thermal_monotonic(
+    monkeypatch: pytest.MonkeyPatch, start: float = 1000.0
+) -> _MonotonicClock:
+    clock = _MonotonicClock(start)
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.thermal_energy.time.monotonic",
+        clock.monotonic,
+    )
+    return clock
+
+
+def _coordinator(
+    state: RoomState | None = None,
+    *,
+    read_group_fresh: bool = True,
+) -> MagicMock:
+    return mock_coordinator(
+        data={} if state is None else {"unit_1": state},
+        read_group_fresh=read_group_fresh,
+    )
+
+
+def _mock_client() -> MagicMock:
+    return cast(MagicMock, create_autospec(MeltemModbusClient, instance=True))
 
 
 def _sensor(key: str, state: RoomState | None = None) -> MeltemSensorEntity:
     return MeltemSensorEntity(_coordinator(state), _ROOM, _SENSORS[key])
+
+
+def _run_on_remove(entity: Entity) -> None:
+    while entity._on_remove:
+        entity._on_remove.pop()()
+
+
+def _sync_device_registry_versions(
+    sensor: MeltemSensorEntity,
+    hass: HomeAssistant,
+    *,
+    sw_version: str | None = None,
+    hw_version: str | None = None,
+) -> MagicMock:
+    sensor.hass = hass
+    registry = cast(MagicMock, create_autospec(dr.DeviceRegistry, instance=True))
+    device_entry = SimpleNamespace(id="device-1", sw_version=sw_version, hw_version=hw_version)
+    with (
+        patch.object(
+            MeltemEntity,
+            "device_entry",
+            new_callable=PropertyMock,
+            return_value=device_entry,
+        ),
+        patch("custom_components.meltem_ventilation.entity.dr.async_get", return_value=registry),
+        patch.object(sensor, "async_write_ha_state") as write_state,
+    ):
+        sensor._handle_coordinator_update()
+    write_state.assert_called_once_with()
+    return registry
+
+
+def _thermal_gateway_coordinator() -> tuple[MagicMock, RoomConfig]:
+    room_f = RoomConfig(key="unit_2", name="Bedroom", profile="ii_f", slave=3)
+    room_plain = RoomConfig(key="unit_3", name="Hallway", profile="ii_plain", slave=4)
+    coordinator = _coordinator()
+    coordinator.rooms = [_ROOM, room_f, room_plain]
+    coordinator.data = {
+        "unit_1": _THERMAL_STATE_1,
+        "unit_2": _THERMAL_STATE_2,
+        "unit_3": RoomState(supply_air_flow=50, extract_air_flow=50),
+    }
+    return coordinator, room_plain
 
 
 # ---------------------------------------------------------------------------
@@ -128,8 +225,9 @@ class TestSensorEntityCreation:
 
     @pytest.mark.parametrize("gateway_device_id", [None, "gateway-device"])
     def test_room_device_info_optional_gateway(self, gateway_device_id: str | None) -> None:
-        sensor = _sensor("exhaust_temperature", RoomState(software_version=42))
-        setattr(sensor.coordinator, "gateway_device_id", gateway_device_id)
+        coordinator = _coordinator(RoomState(software_version=42))
+        coordinator.gateway_device_id = gateway_device_id
+        sensor = MeltemSensorEntity(coordinator, _ROOM, _SENSORS["exhaust_temperature"])
 
         info = sensor.device_info
 
@@ -182,54 +280,57 @@ class TestSensorEntityCreation:
         self, hass: HomeAssistant
     ) -> None:
         diagnostics = await CumulativeDiagnostics.async_create(hass, "sensor-entry")
-        diagnostics.record_request("success")
-        diagnostics.record_request("no_answer")
-        coordinator = _coordinator()
-        coordinator.cumulative_diagnostics = diagnostics
-        description = next(
-            item
-            for item in CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS
-            if item.key == "gateway_modbus_failures_total"
-        )
-        entity = MeltemCumulativeGatewayDiagnosticSensor(
-            coordinator,
-            "sensor-entry",
-            description,
-        )
+        try:
+            diagnostics.record_request("success")
+            diagnostics.record_request("no_answer")
+            coordinator = _coordinator()
+            coordinator.cumulative_diagnostics = diagnostics
+            description = next(
+                item
+                for item in CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS
+                if item.key == "gateway_modbus_failures_total"
+            )
+            entity = MeltemCumulativeGatewayDiagnosticSensor(
+                coordinator,
+                "sensor-entry",
+                description,
+            )
 
-        assert entity.unique_id == f"{DOMAIN}_sensor-entry_gateway_modbus_failures_total"
-        assert entity.should_poll is False
-        assert entity.native_value == 1
-        assert entity.state_class is SensorStateClass.TOTAL_INCREASING
-        assert entity.entity_category is EntityCategory.DIAGNOSTIC
-        assert entity.entity_registry_enabled_default is False
-        assert entity.extra_state_attributes == {
-            "period_started_at": diagnostics.period_started_at,
-            "failures_by_category": {
-                "no_answer": 1,
-                "modbus_exception": 0,
-                "other": 0,
-            },
-            "successful_attempts": 1,
-        }
-        assert entity._unrecorded_attributes == frozenset(
-            {
-                "failures_by_category",
-                "successful_attempts",
-                "by_room_and_group",
-                "by_room_category_and_command",
+            assert entity.unique_id == f"{DOMAIN}_sensor-entry_gateway_modbus_failures_total"
+            assert entity.should_poll is False
+            assert entity.native_value == 1
+            assert entity.state_class is SensorStateClass.TOTAL_INCREASING
+            assert entity.entity_category is EntityCategory.DIAGNOSTIC
+            assert entity.entity_registry_enabled_default is False
+            assert entity.extra_state_attributes == {
+                "period_started_at": diagnostics.period_started_at,
+                "failures_by_category": {
+                    "no_answer": 1,
+                    "modbus_exception": 0,
+                    "other": 0,
+                },
+                "successful_attempts": 1,
             }
-        )
+            assert entity._unrecorded_attributes == frozenset(
+                {
+                    "failures_by_category",
+                    "successful_attempts",
+                    "by_room_and_group",
+                    "by_room_category_and_command",
+                }
+            )
+        finally:
+            await diagnostics.async_flush()
+            diagnostics.close()
 
     async def test_cumulative_gateway_counter_skips_unchanged_refreshes_and_updates_on_reset(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
     ) -> None:
-        from unittest.mock import patch
-
+        freezer.move_to("2026-11-02T12:00:00+00:00")
         diagnostics = await CumulativeDiagnostics.async_create(hass, "sensor-entry")
         coordinator = _coordinator()
         coordinator.cumulative_diagnostics = diagnostics
-        callbacks: list[object] = []
+        callbacks: list[Callable[[], None]] = []
 
         def _register(cb: Callable[[], None]) -> Callable[[], None]:
             callbacks.append(cb)
@@ -252,31 +353,33 @@ class TestSensorEntityCreation:
             "sensor-entry",
             description,
         )
-        await entity.async_added_to_hass()
-        assert len(callbacks) == 1
-        refresh_cb = callbacks[0]
-        assert callable(refresh_cb)
+        try:
+            await entity.async_added_to_hass()
+            assert len(callbacks) == 1
+            refresh_cb = callbacks[0]
 
-        with patch.object(entity, "async_write_ha_state") as write_state:
-            # Successful attempts increment, but failure count and period are unchanged.
-            diagnostics.record_request("success")
-            refresh_cb()
-            write_state.assert_not_called()
+            with patch.object(entity, "async_write_ha_state") as write_state:
+                # Successful attempts increment, but failure count and period are unchanged.
+                diagnostics.record_request("success")
+                refresh_cb()
+                write_state.assert_not_called()
 
-            # An actual failure changes native_value and writes state.
-            diagnostics.record_request("no_answer")
-            refresh_cb()
-            assert write_state.call_count == 1
+                # An actual failure changes native_value and writes state.
+                diagnostics.record_request("no_answer")
+                refresh_cb()
+                assert write_state.call_count == 1
 
-            # Resetting counters changes period_started_at and writes immediately,
-            # even when a counter was already zero before the reset.
-            await diagnostics.async_reset()
-            assert write_state.call_count == 2
-            await diagnostics.async_reset()
-            assert write_state.call_count == 3
-
-        for remove in entity._on_remove or []:
-            remove()
+                # Resetting counters changes period_started_at and writes immediately,
+                # even when a counter was already zero before the reset.
+                freezer.tick(timedelta(seconds=1))
+                await diagnostics.async_reset()
+                assert write_state.call_count == 2
+                freezer.tick(timedelta(seconds=1))
+                await diagnostics.async_reset()
+                assert write_state.call_count == 3
+        finally:
+            _run_on_remove(entity)
+            diagnostics.close()
         assert callbacks == []
 
     @pytest.mark.parametrize(
@@ -303,7 +406,7 @@ class TestSensorEntityCreation:
     def test_gateway_diagnostics_remain_visible_without_modbus_requests(self) -> None:
         coordinator = _coordinator()
         coordinator.last_update_success = False
-        client = coordinator.client = MagicMock()
+        client = coordinator.client = _mock_client()
         client.transport_diagnostics.return_value = {"last_answer_timestamp": 1792580112}
 
         entity = MeltemGatewayDiagnosticSensor(
@@ -340,12 +443,10 @@ class TestSensorEntityCreation:
         assert entity.suggested_display_precision == 1
 
     def test_gateway_diagnostic_display_precision(self) -> None:
-        descriptions = {description.key: description for description in GATEWAY_SENSOR_DESCRIPTIONS}
-
-        assert descriptions["gateway_rf_load_current_hour"].suggested_display_precision == 2
-        assert descriptions["gateway_rf_load_previous_hour"].suggested_display_precision == 2
-        assert descriptions["gateway_response_time"].suggested_display_precision == 0
-        assert descriptions["gateway_success_rate"].suggested_display_precision == 0
+        assert _GATEWAY_SENSORS["gateway_rf_load_current_hour"].suggested_display_precision == 2
+        assert _GATEWAY_SENSORS["gateway_rf_load_previous_hour"].suggested_display_precision == 2
+        assert _GATEWAY_SENSORS["gateway_response_time"].suggested_display_precision == 0
+        assert _GATEWAY_SENSORS["gateway_success_rate"].suggested_display_precision == 0
 
     def test_modbus_slave_sensor_metadata_and_value(self) -> None:
         coordinator = _coordinator()
@@ -382,16 +483,15 @@ class TestSensorEntityCreation:
         assert sensor.has_entity_name is True
 
     def test_device_info(self) -> None:
-        sensor = _sensor("exhaust_temperature", RoomState(software_version=42))
-        setattr(sensor.coordinator, "gateway_device_id", "gateway-device")
+        coordinator = _coordinator(RoomState(software_version=42))
+        coordinator.gateway_device_id = "gateway-device"
+        sensor = MeltemSensorEntity(coordinator, _ROOM, _SENSORS["exhaust_temperature"])
 
         info = sensor.device_info
 
         assert info.identifiers == {(DOMAIN, "unit_1")}
         assert info.manufacturer == "Meltem"
-        name = info.name
-        assert isinstance(name, str)
-        assert "Living Room" in name
+        assert info.name == "Meltem Modbus Living Room"
         assert info.sw_version == "42"
         assert info.hw_version == "116852"
         assert info.model_id == "VMD-22RPS44"
@@ -478,26 +578,7 @@ class TestSensorEntityCreation:
         self, hass: HomeAssistant
     ) -> None:
         sensor = _sensor("exhaust_temperature", RoomState(software_version=42))
-        sensor.hass = hass
-        registry = MagicMock()
-
-        with (
-            patch.object(
-                MeltemEntity,
-                "device_entry",
-                new_callable=PropertyMock,
-                return_value=SimpleNamespace(id="device-1"),
-            ),
-            patch(
-                "custom_components.meltem_ventilation.entity.dr.async_get",
-                return_value=registry,
-            ),
-            patch(
-                "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
-                "._handle_coordinator_update"
-            ),
-        ):
-            sensor._handle_coordinator_update()
+        registry = _sync_device_registry_versions(sensor, hass)
 
         registry.async_update_device.assert_called_once_with(
             "device-1", sw_version="42", hw_version="116852"
@@ -507,26 +588,9 @@ class TestSensorEntityCreation:
         self, hass: HomeAssistant
     ) -> None:
         sensor = _sensor("exhaust_temperature", RoomState(software_version=42))
-        sensor.hass = hass
-        registry = MagicMock()
-
-        with (
-            patch.object(
-                MeltemEntity,
-                "device_entry",
-                new_callable=PropertyMock,
-                return_value=SimpleNamespace(id="device-1", sw_version="42", hw_version="116852"),
-            ),
-            patch(
-                "custom_components.meltem_ventilation.entity.dr.async_get",
-                return_value=registry,
-            ),
-            patch(
-                "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
-                "._handle_coordinator_update"
-            ),
-        ):
-            sensor._handle_coordinator_update()
+        registry = _sync_device_registry_versions(
+            sensor, hass, sw_version="42", hw_version="116852"
+        )
 
         registry.async_update_device.assert_not_called()
 
@@ -534,26 +598,9 @@ class TestSensorEntityCreation:
         self, hass: HomeAssistant
     ) -> None:
         sensor = _sensor("exhaust_temperature", RoomState(software_version=None))
-        sensor.hass = hass
-        registry = MagicMock()
-
-        with (
-            patch.object(
-                MeltemEntity,
-                "device_entry",
-                new_callable=PropertyMock,
-                return_value=SimpleNamespace(id="device-1", sw_version="42", hw_version="116852"),
-            ),
-            patch(
-                "custom_components.meltem_ventilation.entity.dr.async_get",
-                return_value=registry,
-            ),
-            patch(
-                "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
-                "._handle_coordinator_update"
-            ),
-        ):
-            sensor._handle_coordinator_update()
+        registry = _sync_device_registry_versions(
+            sensor, hass, sw_version="42", hw_version="116852"
+        )
 
         registry.async_update_device.assert_not_called()
 
@@ -561,58 +608,22 @@ class TestSensorEntityCreation:
         self, hass: HomeAssistant
     ) -> None:
         sensor_hw_only = _sensor("exhaust_temperature", RoomState(software_version=None))
-        sensor_hw_only.hass = hass
-        registry = MagicMock()
-
-        with (
-            patch.object(
-                MeltemEntity,
-                "device_entry",
-                new_callable=PropertyMock,
-                return_value=SimpleNamespace(id="device-1", sw_version="42", hw_version=None),
-            ),
-            patch(
-                "custom_components.meltem_ventilation.entity.dr.async_get",
-                return_value=registry,
-            ),
-            patch(
-                "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
-                "._handle_coordinator_update"
-            ),
-        ):
-            sensor_hw_only._handle_coordinator_update()
-
+        registry = _sync_device_registry_versions(
+            sensor_hw_only, hass, sw_version="42", hw_version=None
+        )
         registry.async_update_device.assert_called_once_with(
             "device-1", sw_version=Undefined, hw_version="116852"
         )
 
-        registry.reset_mock()
         room_no_product = replace(_ROOM, product_id=None)
         sensor_sw_only = MeltemSensorEntity(
             _coordinator(RoomState(software_version=42)),
             room_no_product,
             _SENSORS["exhaust_temperature"],
         )
-        sensor_sw_only.hass = hass
-
-        with (
-            patch.object(
-                MeltemEntity,
-                "device_entry",
-                new_callable=PropertyMock,
-                return_value=SimpleNamespace(id="device-1", sw_version=None, hw_version="116852"),
-            ),
-            patch(
-                "custom_components.meltem_ventilation.entity.dr.async_get",
-                return_value=registry,
-            ),
-            patch(
-                "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
-                "._handle_coordinator_update"
-            ),
-        ):
-            sensor_sw_only._handle_coordinator_update()
-
+        registry = _sync_device_registry_versions(
+            sensor_sw_only, hass, sw_version=None, hw_version="116852"
+        )
         registry.async_update_device.assert_called_once_with(
             "device-1", sw_version="42", hw_version=Undefined
         )
@@ -624,10 +635,7 @@ class TestSensorEntityCreation:
         sensor = MeltemSensorEntity(coordinator, _ROOM, _SENSORS["exhaust_temperature"])
         sensor.hass = hass
 
-        with patch(
-            "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
-            "._handle_coordinator_update"
-        ) as write_state:
+        with patch.object(sensor, "async_write_ha_state") as write_state:
             sensor._handle_coordinator_update()
 
         coordinator.room_updated.assert_called_once_with("unit_1")
@@ -635,7 +643,7 @@ class TestSensorEntityCreation:
 
 
 # ---------------------------------------------------------------------------
-#  Native value from room state
+#  Gateway diagnostics and aggregates
 # ---------------------------------------------------------------------------
 
 
@@ -655,25 +663,19 @@ class TestGatewayDiagnostics:
             RoomConfig(key="unit_2", name="Other", profile="ii_plain", slave=3),
         ]
         coordinator.data = {
-            "unit_1": RoomState(
-                error_status=True, filter_change_due=False, supply_air_flow=0, extract_air_flow=15
-            ),
-            "unit_2": RoomState(
-                error_status=False, filter_change_due=False, supply_air_flow=60, extract_air_flow=30
-            ),
+            "unit_1": RoomState(supply_air_flow=0, extract_air_flow=15),
+            "unit_2": RoomState(supply_air_flow=60, extract_air_flow=30),
         }
         entity = MeltemGatewayAggregateSensor(coordinator, "entry", _GATEWAY_AGGREGATES[key])
         assert entity.native_value == expected
-        attributes = entity.extra_state_attributes
-        assert attributes is not None
-        assert attributes["complete"] is True
+        assert entity.extra_state_attributes == {"complete": True, "unknown_units": {}}
 
         coordinator.read_group_available.side_effect = lambda room, group: room != "unit_2"
         assert entity.native_value is None
-        attributes = entity.extra_state_attributes
-        assert attributes is not None
-        assert attributes["complete"] is False
-        assert attributes["unknown_units"] == {"unit_2": "Other"}
+        assert entity.extra_state_attributes == {
+            "complete": False,
+            "unknown_units": {"unit_2": "Other"},
+        }
 
     def test_totals_are_independent_per_direction(self) -> None:
         coordinator = _coordinator(RoomState(supply_air_flow=0, extract_air_flow=None))
@@ -700,6 +702,7 @@ class TestGatewayDiagnostics:
         coordinator.rooms = []
         entity = MeltemGatewayAggregateSensor(coordinator, "entry", _GATEWAY_AGGREGATES[key])
         assert entity.native_value is None
+        assert entity.extra_state_attributes == {"complete": False, "unknown_units": {}}
 
     def test_airflow_delta_unions_unknown_units_from_both_directions(self) -> None:
         coordinator = _coordinator()
@@ -738,7 +741,7 @@ class TestGatewayDiagnostics:
     )
     def test_transport_values(self, key: str, transport_key: str, value: float | None) -> None:
         coordinator = _coordinator()
-        coordinator.client = MagicMock()
+        coordinator.client = _mock_client()
         coordinator.client.transport_diagnostics.return_value = {transport_key: value}
         entity = MeltemGatewayDiagnosticSensor(coordinator, "entry", _GATEWAY_SENSORS[key])
 
@@ -757,15 +760,7 @@ class TestGatewayDiagnostics:
         ],
     )
     def test_aggregates_report_unknown_when_coordinator_update_failed(self, key: str) -> None:
-        coordinator = _coordinator(
-            RoomState(
-                outdoor_air_temperature=0.0,
-                extract_air_temperature=20.0,
-                supply_air_temperature=15.0,
-                supply_air_flow=40,
-                extract_air_flow=40,
-            )
-        )
+        coordinator = _coordinator(_THERMAL_STATE_1)
         coordinator.rooms = [_ROOM]
         coordinator.last_update_success = False
         entity = MeltemGatewayAggregateSensor(coordinator, "entry", _GATEWAY_AGGREGATES[key])
@@ -807,7 +802,7 @@ class TestGatewayDiagnostics:
         self, key: str, metric_key: str, metric_value: float
     ) -> None:
         coordinator = _coordinator()
-        coordinator.client = MagicMock()
+        coordinator.client = _mock_client()
         coordinator.client.transport_diagnostics.side_effect = [
             {
                 metric_key: metric_value,
@@ -881,7 +876,7 @@ class TestGatewayDiagnostics:
 
     def test_transport_diagnostics_missing_keys_default_to_none(self) -> None:
         coordinator = _coordinator()
-        coordinator.client = MagicMock()
+        coordinator.client = _mock_client()
         coordinator.client.transport_diagnostics.return_value = {}
         entity = MeltemGatewayDiagnosticSensor(
             coordinator, "entry", _GATEWAY_SENSORS["gateway_response_time"]
@@ -889,6 +884,113 @@ class TestGatewayDiagnostics:
 
         assert entity.native_value is None
         assert entity.extra_state_attributes == {"sample_count": None, "window_seconds": None}
+
+    def test_gateway_utc_clock_and_connected_devices_handle_valid_and_invalid_values(self) -> None:
+        coordinator = _coordinator()
+        clock_entity = MeltemGatewayDiagnosticSensor(
+            coordinator, "entry", _GATEWAY_SENSORS["gateway_utc_clock"]
+        )
+        moment = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
+        coordinator.optional_gateway_value.return_value = moment
+        assert clock_entity.available is True
+        assert clock_entity.native_value == moment
+
+        for invalid_clock in (None, 1792580112, "2026-11-02T12:00:00Z"):
+            coordinator.optional_gateway_value.return_value = invalid_clock
+            assert clock_entity.available is False
+            assert clock_entity.native_value is None
+
+        devices_entity = MeltemGatewayDiagnosticSensor(
+            coordinator, "entry", _GATEWAY_SENSORS["gateway_connected_devices"]
+        )
+        coordinator.optional_gateway_value.return_value = 6
+        assert devices_entity.available is True
+        assert devices_entity.native_value == 6
+
+        for invalid_count in (None, True, "6"):
+            coordinator.optional_gateway_value.return_value = invalid_count
+            assert devices_entity.available is False
+            assert devices_entity.native_value is None
+
+    async def test_optional_gateway_diagnostic_toggles_read_on_add_and_remove(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator()
+        optional_entity = MeltemGatewayDiagnosticSensor(
+            coordinator, "entry", _GATEWAY_SENSORS["gateway_uptime"]
+        )
+        optional_entity.hass = hass
+        try:
+            await optional_entity.async_added_to_hass()
+            coordinator.set_optional_gateway_read_enabled.assert_called_once_with(
+                "uptime", "gateway_uptime", True
+            )
+        finally:
+            _run_on_remove(optional_entity)
+        assert coordinator.set_optional_gateway_read_enabled.call_args_list == [
+            call("uptime", "gateway_uptime", True),
+            call("uptime", "gateway_uptime", False),
+        ]
+
+        coordinator.set_optional_gateway_read_enabled.reset_mock()
+        local_entity = MeltemGatewayDiagnosticSensor(
+            coordinator, "entry", _GATEWAY_SENSORS["gateway_response_time"]
+        )
+        local_entity.hass = hass
+        try:
+            await local_entity.async_added_to_hass()
+        finally:
+            _run_on_remove(local_entity)
+        coordinator.set_optional_gateway_read_enabled.assert_not_called()
+
+    def test_gateway_aggregate_writes_use_single_consistent_snapshot(self) -> None:
+        coordinator = _coordinator()
+        coordinator.rooms = [_ROOM]
+        entity = MeltemGatewayAggregateSensor(
+            coordinator, "entry", _GATEWAY_AGGREGATES["gateway_supply_air_flow"]
+        )
+        snapshots = [
+            GatewayAggregate(45, {"complete": True, "unknown_units": {}}),
+            GatewayAggregate(None, {"complete": False, "unknown_units": {"unit_1": "Living Room"}}),
+        ]
+        observed: list[tuple[object, object]] = []
+
+        def _capture_state(self: MeltemGatewayAggregateSensor) -> None:
+            observed.append((self.native_value, self.extra_state_attributes))
+
+        with (
+            patch(
+                "custom_components.meltem_ventilation.sensor.gateway_aggregate",
+                side_effect=snapshots,
+            ) as aggregate_mock,
+            patch.object(
+                Entity, "_async_write_ha_state", autospec=True, side_effect=_capture_state
+            ),
+        ):
+            entity._async_write_ha_state()
+            assert aggregate_mock.call_count == 1
+            assert observed == [(45, {"complete": True, "unknown_units": {}})]
+            # Cache is cleared after the write so subsequent reads recompute fresh data.
+            assert entity.native_value is None
+            assert aggregate_mock.call_count == 2
+
+        with (
+            patch(
+                "custom_components.meltem_ventilation.sensor.gateway_aggregate",
+                side_effect=snapshots,
+            ) as aggregate_mock,
+            patch.object(
+                Entity,
+                "_async_write_ha_state",
+                autospec=True,
+                side_effect=RuntimeError("write failed"),
+            ),
+        ):
+            with pytest.raises(RuntimeError, match="write failed"):
+                entity._async_write_ha_state()
+            # Cache is cleared even if writing state raises.
+            assert entity.native_value is None
+            assert aggregate_mock.call_count == 2
 
     def test_gateway_aggregate_skips_irrelevant_room_updates(self) -> None:
         room_f = RoomConfig(key="unit_1", name="Living Room", profile="ii_f", slave=2)
@@ -917,6 +1019,11 @@ class TestGatewayDiagnostics:
             assert write_state.call_count == 2
 
 
+# ---------------------------------------------------------------------------
+#  Room diagnostics and native values
+# ---------------------------------------------------------------------------
+
+
 class TestRoomDiagnostics:
     def test_timestamp_stays_visible_without_live_data(self) -> None:
         coordinator = _coordinator()
@@ -935,10 +1042,10 @@ class TestRoomDiagnostics:
 class TestSensorNativeValue:
     @pytest.mark.parametrize(
         ("supply", "extract", "expected"),
-        [(30, 40, -10), (0, 0, 0), (40, 30, 10), (None, 30, None)],
+        [(30, 40, -10), (0, 0, 0), (40, 30, 10), (None, 30, None), (30, None, None)],
     )
     def test_balance_requires_both_directions(
-        self, supply: int | None, extract: int, expected: int | None
+        self, supply: int | None, extract: int | None, expected: int | None
     ) -> None:
         coordinator = _coordinator(RoomState(supply_air_flow=supply, extract_air_flow=extract))
         sensor = MeltemSensorEntity(coordinator, _ROOM, _SENSORS["airflow_balance"])
@@ -982,9 +1089,10 @@ class TestSensorNativeValue:
         assert sensor.native_value == 10
 
         sensor.coordinator.data = {"unit_1": RoomState(extract_air_flow=80)}
-        with patch.object(sensor, "async_write_ha_state"):
+        with patch.object(sensor, "async_write_ha_state") as write_state:
             sensor._handle_coordinator_update()
 
+        write_state.assert_called_once_with()
         assert sensor.native_value == 80
 
 
@@ -1011,7 +1119,12 @@ class TestSensorAvailability:
     def test_sensor_follows_the_freshness_of_its_own_read_group(
         self, key: str, stale_group: str, available: bool
     ) -> None:
-        state = RoomState(supply_air_flow=30, exhaust_temperature=22.5)
+        state = RoomState(
+            supply_air_flow=30,
+            exhaust_temperature=22.5,
+            humidity_extract_air=55,
+            absolute_humidity_extract_air=8.6,
+        )
         sensor = _sensor(key, state)
         with patch.object(
             sensor.coordinator,
@@ -1019,8 +1132,9 @@ class TestSensorAvailability:
             side_effect=lambda _room_key, group: group != stale_group,
         ):
             assert sensor.available is available
-        # A stale value stays readable; only its availability changes.
-        assert sensor.native_value == getattr(state, key)
+            # A stale value stays readable; only its availability changes.
+            assert sensor.native_value is not None
+            assert sensor.native_value == getattr(state, key)
 
     @pytest.mark.parametrize(
         ("key", "group"),
@@ -1098,20 +1212,11 @@ class TestHeatRecoverySensors:
         self,
         hass: HomeAssistant,
         freezer: FrozenDateTimeFactory,
-        description: Any,
+        description: MeltemThermalEnergySensorDescription,
         expected_delta: float,
     ) -> None:
         freezer.move_to("2026-11-02T12:00:00+00:00")
-        state = RoomState(
-            outdoor_air_temperature=0.0,
-            extract_air_temperature=20.0,
-            supply_air_temperature=15.0,
-            supply_air_flow=40,
-            extract_air_flow=40,
-        )
-        coordinator = _coordinator(state)
-        coordinator.room_updated.return_value = True
-        coordinator.read_group_fresh.return_value = True
+        coordinator = _coordinator(_THERMAL_STATE_1)
         sensor = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM, description)
         sensor.hass = hass
         assert sensor.entity_registry_enabled_default is False
@@ -1132,33 +1237,50 @@ class TestHeatRecoverySensors:
 
             freezer.tick(timedelta(seconds=60))
             sensor._handle_coordinator_update()
-            assert sensor.native_value == pytest.approx(1.25 + expected_delta, abs=1e-4)
+            after_first = 1.25 + expected_delta
+            assert sensor.native_value == pytest.approx(after_first, abs=1e-4)
 
             # Outage gap (> 180 s) does not integrate stale power across the gap.
             freezer.tick(timedelta(minutes=10))
             sensor._handle_coordinator_update()
-            assert sensor.native_value == pytest.approx(1.25 + expected_delta, abs=1e-4)
+            assert sensor.native_value == pytest.approx(after_first, abs=1e-4)
 
             # Updates for another unit are ignored.
             coordinator.room_updated.return_value = False
             freezer.tick(timedelta(seconds=60))
             sensor._handle_coordinator_update()
-            assert sensor.native_value == pytest.approx(1.25 + expected_delta, abs=1e-4)
+            assert sensor.native_value == pytest.approx(after_first, abs=1e-4)
 
-            # Missing power or stale read groups reset the integration baseline cleanly.
+            # Missing power and stale read groups reset the integration baseline cleanly.
             coordinator.room_updated.return_value = True
             coordinator.data = {"unit_1": RoomState()}
+            freezer.tick(timedelta(seconds=60))
             sensor._handle_coordinator_update()
+            assert sensor.native_value == pytest.approx(after_first, abs=1e-4)
+
+            coordinator.data = {"unit_1": _THERMAL_STATE_1}
             coordinator.read_group_fresh.return_value = False
+            freezer.tick(timedelta(seconds=60))
             sensor._handle_coordinator_update()
+            assert sensor.native_value == pytest.approx(after_first, abs=1e-4)
+
+            # Returning fresh data only re-seeds the baseline; the following interval integrates.
+            coordinator.read_group_fresh.return_value = True
+            freezer.tick(timedelta(seconds=60))
+            sensor._handle_coordinator_update()
+            assert sensor.native_value == pytest.approx(after_first, abs=1e-4)
+
+            freezer.tick(timedelta(seconds=60))
+            sensor._handle_coordinator_update()
+            assert sensor.native_value == pytest.approx(after_first + expected_delta, abs=1e-4)
+
             coordinator.read_group_available.side_effect = lambda _rk, grp: grp != "flow"
             assert sensor.available is False
 
     async def test_heat_recovery_energy_ignores_invalid_restored_values(
         self, hass: HomeAssistant
     ) -> None:
-        coordinator = _coordinator()
-        coordinator.read_group_fresh.return_value = False
+        coordinator = _coordinator(read_group_fresh=False)
         for invalid in (
             (-0.5, UnitOfEnergy.KILO_WATT_HOUR),
             (True, UnitOfEnergy.KILO_WATT_HOUR),
@@ -1202,8 +1324,7 @@ class TestHeatRecoverySensors:
         unit: str | None,
         expected_kwh: float,
     ) -> None:
-        coordinator = _coordinator()
-        coordinator.read_group_fresh.return_value = False
+        coordinator = _coordinator(read_group_fresh=False)
         sensor = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM)
         sensor.hass = hass
         restored = SensorExtraStoredData(native_value=native_value, native_unit_of_measurement=unit)
@@ -1214,22 +1335,14 @@ class TestHeatRecoverySensors:
     async def test_thermal_energy_restores_before_subscribing_to_updates(
         self, hass: HomeAssistant
     ) -> None:
-        state = RoomState(
-            outdoor_air_temperature=0.0,
-            extract_air_temperature=20.0,
-            supply_air_temperature=15.0,
-            supply_air_flow=40,
-            extract_air_flow=40,
-        )
-        coordinator = _coordinator(state)
+        coordinator = _coordinator(_THERMAL_STATE_1)
         coordinator.rooms = [_ROOM]
-        coordinator.read_group_fresh.return_value = True
 
         room_sensor = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM)
         room_sensor.hass = hass
         observed_room_value: list[float] = []
 
-        def _record_room(*_args: Any, **_kwargs: Any) -> Callable[[], None]:
+        def _record_room(*_args: object, **_kwargs: object) -> Callable[[], None]:
             observed_room_value.append(room_sensor.native_value)
             return lambda: None
 
@@ -1248,7 +1361,7 @@ class TestHeatRecoverySensors:
         gateway_sensor.hass = hass
         observed_gateway_values: list[float] = []
 
-        def _record_gateway(*_args: Any, **_kwargs: Any) -> Callable[[], None]:
+        def _record_gateway(*_args: object, **_kwargs: object) -> Callable[[], None]:
             observed_gateway_values.append(gateway_sensor.native_value)
             return lambda: None
 
@@ -1265,25 +1378,19 @@ class TestHeatRecoverySensors:
         assert observed_gateway_values == [99.25, 99.25]
 
     async def test_thermal_energy_uses_monotonic_clock_and_rejects_invalid_power(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monotonic_now = [1000.0]
+        clock = _patch_thermal_monotonic(monkeypatch, start=1000.0)
         power_value: list[float | None] = [204.0]
         description = replace(
             HEAT_RECOVERY_ENERGY_DESCRIPTION,
             power_fn=lambda _state: power_value[0],
         )
         coordinator = _coordinator(RoomState(supply_air_flow=40))
-        coordinator.room_updated.return_value = True
-        coordinator.read_group_fresh.return_value = True
         sensor = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM, description)
         sensor.hass = hass
 
         with (
-            patch(
-                "custom_components.meltem_ventilation.thermal_energy.time.monotonic",
-                side_effect=lambda: monotonic_now[0],
-            ),
             patch.object(
                 sensor,
                 "async_get_last_sensor_data",
@@ -1297,38 +1404,47 @@ class TestHeatRecoverySensors:
             assert sensor.native_value == 1.0
 
             # Monotonic time advances by 60 s -> +0.0034 kWh.
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             sensor._handle_coordinator_update()
             assert sensor.native_value == pytest.approx(1.0034, abs=1e-4)
 
             # Negative, NaN, inf, and bool power samples reset the integrator without decreasing.
             for bad_power in (-50.0, math.nan, math.inf, True):
                 power_value[0] = bad_power
-                monotonic_now[0] += 30.0
+                clock.now += 30.0
                 sensor._handle_coordinator_update()
                 assert sensor.native_value == pytest.approx(1.0034, abs=1e-4)
 
             # First valid reading after reset only seeds a fresh baseline (no gap spike).
             power_value[0] = 204.0
-            monotonic_now[0] += 30.0
+            clock.now += 30.0
             sensor._handle_coordinator_update()
             assert sensor.native_value == pytest.approx(1.0034, abs=1e-4)
 
             # Coordinator outage or unavailable room resets baseline and skips integration.
             coordinator.room_available.return_value = False
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             sensor._handle_coordinator_update()
             assert sensor.native_value == pytest.approx(1.0034, abs=1e-4)
 
             coordinator.room_available.return_value = True
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             sensor._handle_coordinator_update()
             assert sensor.native_value == pytest.approx(1.0034, abs=1e-4)
 
             coordinator.last_update_success = False
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             sensor._handle_coordinator_update()
             assert sensor.native_value == pytest.approx(1.0034, abs=1e-4)
+
+            coordinator.last_update_success = True
+            clock.now += 60.0
+            sensor._handle_coordinator_update()
+            assert sensor.native_value == pytest.approx(1.0034, abs=1e-4)
+
+            clock.now += 60.0
+            sensor._handle_coordinator_update()
+            assert sensor.native_value == pytest.approx(1.0068, abs=1e-4)
 
     @pytest.mark.parametrize(
         ("key", "expected_total"),
@@ -1344,27 +1460,7 @@ class TestHeatRecoverySensors:
         key: str,
         expected_total: float,
     ) -> None:
-        room_f = RoomConfig(key="unit_2", name="Bedroom", profile="ii_f", slave=3)
-        room_plain = RoomConfig(key="unit_3", name="Hallway", profile="ii_plain", slave=4)
-        coordinator = _coordinator()
-        coordinator.rooms = [_ROOM, room_f, room_plain]
-        coordinator.data = {
-            "unit_1": RoomState(
-                outdoor_air_temperature=0.0,
-                extract_air_temperature=20.0,
-                supply_air_temperature=15.0,
-                supply_air_flow=40,
-                extract_air_flow=40,
-            ),
-            "unit_2": RoomState(
-                outdoor_air_temperature=5.0,
-                extract_air_temperature=20.0,
-                supply_air_temperature=15.0,
-                supply_air_flow=30,
-                extract_air_flow=30,
-            ),
-            "unit_3": RoomState(supply_air_flow=50, extract_air_flow=50),
-        }
+        coordinator, room_plain = _thermal_gateway_coordinator()
         entity = MeltemGatewayAggregateSensor(coordinator, "entry", _GATEWAY_AGGREGATES[key])
         assert entity.entity_registry_enabled_default is False
 
@@ -1399,33 +1495,12 @@ class TestHeatRecoverySensors:
         self,
         hass: HomeAssistant,
         freezer: FrozenDateTimeFactory,
-        description: Any,
+        description: MeltemThermalEnergySensorDescription,
         first_delta: float,
         both_delta: float,
     ) -> None:
         freezer.move_to("2026-11-02T12:00:00+00:00")
-        room_f = RoomConfig(key="unit_2", name="Bedroom", profile="ii_f", slave=3)
-        room_plain = RoomConfig(key="unit_3", name="Hallway", profile="ii_plain", slave=4)
-        coordinator = _coordinator()
-        coordinator.rooms = [_ROOM, room_f, room_plain]
-        coordinator.data = {
-            "unit_1": RoomState(
-                outdoor_air_temperature=0.0,
-                extract_air_temperature=20.0,
-                supply_air_temperature=15.0,
-                supply_air_flow=40,
-                extract_air_flow=40,
-            ),
-            "unit_2": RoomState(
-                outdoor_air_temperature=5.0,
-                extract_air_temperature=20.0,
-                supply_air_temperature=15.0,
-                supply_air_flow=30,
-                extract_air_flow=30,
-            ),
-            "unit_3": RoomState(supply_air_flow=50, extract_air_flow=50),
-        }
-        coordinator.read_group_fresh.return_value = True
+        coordinator, _ = _thermal_gateway_coordinator()
         sensor = MeltemGatewayHeatRecoveryEnergySensor(coordinator, "gateway-entry", description)
         sensor.hass = hass
         assert sensor.entity_registry_enabled_default is False
@@ -1468,6 +1543,7 @@ class TestHeatRecoverySensors:
             # Missing room data resets that unit's integrator cleanly.
             coordinator.data = {"unit_2": RoomState()}
             sensor._handle_coordinator_update()
+            assert sensor.native_value == pytest.approx(2.0 + both_delta, abs=1e-4)
 
             # When all capable units become unavailable or coordinator fails, available is False.
             coordinator.read_group_available.side_effect = None
@@ -1489,40 +1565,27 @@ class TestHeatRecoverySensors:
             coordinator.read_group_fresh.side_effect = None
             coordinator.read_group_fresh.return_value = True
             coordinator.room_available.return_value = False
-            coordinator.data = {
-                "unit_1": RoomState(
-                    outdoor_air_temperature=0.0,
-                    extract_air_temperature=20.0,
-                    supply_air_temperature=15.0,
-                    supply_air_flow=40,
-                    extract_air_flow=40,
-                )
-            }
+            coordinator.data = {"unit_1": _THERMAL_STATE_1}
+            assert sensor.available is False
             coordinator.room_updated.side_effect = lambda rk: rk == "unit_1"
             freezer.tick(timedelta(seconds=60))
             sensor._handle_coordinator_update()
             assert sensor.native_value == pytest.approx(2.0 + both_delta, abs=1e-4)
 
     async def test_thermal_energy_trapezoidal_rule_gap_boundaries_and_overflow_guards(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monotonic_now = [1000.0]
+        clock = _patch_thermal_monotonic(monkeypatch, start=1000.0)
         power_value: list[float | None] = [100.0]
         description = replace(
             HEAT_RECOVERY_ENERGY_DESCRIPTION,
             power_fn=lambda _state: power_value[0],
         )
         coordinator = _coordinator(RoomState(supply_air_flow=40))
-        coordinator.room_updated.return_value = True
-        coordinator.read_group_fresh.return_value = True
         sensor = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM, description)
         sensor.hass = hass
 
         with (
-            patch(
-                "custom_components.meltem_ventilation.thermal_energy.time.monotonic",
-                side_effect=lambda: monotonic_now[0],
-            ),
             patch.object(
                 sensor,
                 "async_get_last_sensor_data",
@@ -1538,26 +1601,26 @@ class TestHeatRecoverySensors:
 
             # Varying power uses the trapezoidal average: (100 + 300) / 2 = 200 W over 60 s.
             power_value[0] = 300.0
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             sensor._handle_coordinator_update()
             expected = 200.0 * 60.0 / 3_600_000.0
             assert sensor.native_value == round(expected, 4)
 
             # Exact max-gap boundary still integrates: (300 + 100) / 2 = 200 W over 180 s.
             power_value[0] = 100.0
-            monotonic_now[0] += HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS
+            clock.now += HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS
             sensor._handle_coordinator_update()
             expected += 200.0 * HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS / 3_600_000.0
             assert sensor.native_value == round(expected, 4)
 
             # Exceeding max-gap skips integration across the gap and re-seeds the baseline.
             power_value[0] = 360.0
-            monotonic_now[0] += HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS + 0.001
+            clock.now += HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS + 0.001
             sensor._handle_coordinator_update()
             assert sensor.native_value == round(expected, 4)
 
             # Next fresh sample after the gap integrates from the re-seeded baseline.
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             sensor._handle_coordinator_update()
             expected += 360.0 * 60.0 / 3_600_000.0
             assert sensor.native_value == round(expected, 4)
@@ -1565,7 +1628,7 @@ class TestHeatRecoverySensors:
             # Zero and backward clock steps skip integration without losing accumulated energy.
             power_value[0] = 180.0
             sensor._handle_coordinator_update()
-            monotonic_now[0] -= 5.0
+            clock.now -= 5.0
             sensor._handle_coordinator_update()
             assert sensor.native_value == round(expected, 4)
 
@@ -1575,16 +1638,16 @@ class TestHeatRecoverySensors:
             power_value[0] = 18.0
             sensor._handle_coordinator_update()
             for _ in range(4):
-                monotonic_now[0] += 10.0
+                clock.now += 10.0
                 sensor._handle_coordinator_update()
             expected += 18.0 * 40.0 / 3_600_000.0
             assert sensor.native_value == round(expected, 4)
             assert sensor.native_value > before_small
 
             # Non-finite monotonic timestamp resets the integrator safely.
-            monotonic_now[0] = math.nan
+            clock.now = math.nan
             sensor._handle_coordinator_update()
-            monotonic_now[0] = 5000.0
+            clock.now = 5000.0
             power_value[0] = 360.0
             sensor._handle_coordinator_update()
             assert sensor.native_value == round(expected, 4)
@@ -1602,13 +1665,9 @@ class TestHeatRecoverySensors:
         extreme = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM, description)
         extreme.hass = hass
         coordinator.read_group_available.return_value = True
-        monotonic_now[0] = 100.0
+        clock.now = 100.0
         power_value[0] = 1e308
         with (
-            patch(
-                "custom_components.meltem_ventilation.thermal_energy.time.monotonic",
-                side_effect=lambda: monotonic_now[0],
-            ),
             patch.object(
                 extreme,
                 "async_get_last_sensor_data",
@@ -1620,25 +1679,21 @@ class TestHeatRecoverySensors:
             patch.object(extreme, "async_write_ha_state"),
         ):
             await extreme.async_added_to_hass()
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             extreme._handle_coordinator_update()
             assert math.isfinite(extreme.native_value)
             assert extreme.native_value == sys.float_info.max
 
         finite_large = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM, description)
         finite_large.hass = hass
-        monotonic_now[0] = 100.0
+        clock.now = 100.0
         power_value[0] = 1e308
         with (
-            patch(
-                "custom_components.meltem_ventilation.thermal_energy.time.monotonic",
-                side_effect=lambda: monotonic_now[0],
-            ),
             patch.object(finite_large, "async_get_last_sensor_data", return_value=None),
             patch.object(finite_large, "async_write_ha_state"),
         ):
             await finite_large.async_added_to_hass()
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             finite_large._handle_coordinator_update()
             assert math.isfinite(finite_large.native_value)
             assert finite_large.native_value == pytest.approx(
@@ -1646,7 +1701,7 @@ class TestHeatRecoverySensors:
             )
 
     async def test_gateway_thermal_energy_uses_energy_entity_capability_key(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Room supports heat_recovery_energy/heat_loss_energy without the power keys;
         # gateway energy capability must align with GATEWAY_REQUIRED_ROOM_ENTITY.
@@ -1657,20 +1712,11 @@ class TestHeatRecoverySensors:
             slave=5,
             supported_entity_keys=frozenset({"heat_recovery_energy", "heat_loss_energy"}),
         )
-        state = RoomState(
-            outdoor_air_temperature=0.0,
-            extract_air_temperature=20.0,
-            supply_air_temperature=15.0,
-            supply_air_flow=40,
-            extract_air_flow=40,
-        )
         coordinator = _coordinator()
         coordinator.rooms = [energy_only_room]
-        coordinator.data = {"unit_energy": state}
-        coordinator.room_updated.return_value = True
-        coordinator.read_group_fresh.return_value = True
+        coordinator.data = {"unit_energy": _THERMAL_STATE_1}
 
-        monotonic_now = [100.0]
+        clock = _patch_thermal_monotonic(monkeypatch, start=100.0)
         for description, expected_delta in (
             (GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION, 0.0034),
             (GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION, 0.0011),
@@ -1680,42 +1726,25 @@ class TestHeatRecoverySensors:
             )
             sensor.hass = hass
             with (
-                patch(
-                    "custom_components.meltem_ventilation.thermal_energy.time.monotonic",
-                    side_effect=lambda: monotonic_now[0],
-                ),
                 patch.object(sensor, "async_get_last_sensor_data", return_value=None),
                 patch.object(sensor, "async_write_ha_state"),
             ):
                 await sensor.async_added_to_hass()
                 assert sensor.available is True
-                monotonic_now[0] += 60.0
+                clock.now += 60.0
                 sensor._handle_coordinator_update()
                 assert sensor.native_value == pytest.approx(expected_delta, abs=1e-4)
 
     async def test_heat_loss_energy_handles_one_sided_airflow_without_dropping_total(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        balanced = RoomState(
-            outdoor_air_temperature=0.0,
-            extract_air_temperature=20.0,
-            supply_air_temperature=15.0,
-            supply_air_flow=40,
-            extract_air_flow=40,
-        )
-        one_sided = replace(balanced, extract_air_flow=0)
-        coordinator = _coordinator(balanced)
-        coordinator.room_updated.return_value = True
-        coordinator.read_group_fresh.return_value = True
+        one_sided = replace(_THERMAL_STATE_1, extract_air_flow=0)
+        coordinator = _coordinator(_THERMAL_STATE_1)
         sensor = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM, HEAT_LOSS_ENERGY_DESCRIPTION)
         sensor.hass = hass
-        monotonic_now = [100.0]
+        clock = _patch_thermal_monotonic(monkeypatch, start=100.0)
 
         with (
-            patch(
-                "custom_components.meltem_ventilation.thermal_energy.time.monotonic",
-                side_effect=lambda: monotonic_now[0],
-            ),
             patch.object(
                 sensor,
                 "async_get_last_sensor_data",
@@ -1726,23 +1755,28 @@ class TestHeatRecoverySensors:
             patch.object(sensor, "async_write_ha_state"),
         ):
             await sensor.async_added_to_hass()
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             sensor._handle_coordinator_update()
             after_balanced = sensor.native_value
             assert after_balanced == pytest.approx(3.0011, abs=1e-4)
 
             # One-sided airflow yields heat_loss_power == None: total and availability stay intact.
             coordinator.data = {"unit_1": one_sided}
-            monotonic_now[0] += 60.0
+            clock.now += 60.0
             sensor._handle_coordinator_update()
             assert sensor.available is True
             assert sensor.native_value == after_balanced
 
             # Returning to balanced airflow seeds a new baseline without integrating across the gap.
-            coordinator.data = {"unit_1": balanced}
-            monotonic_now[0] += 60.0
+            coordinator.data = {"unit_1": _THERMAL_STATE_1}
+            clock.now += 60.0
             sensor._handle_coordinator_update()
             assert sensor.native_value == after_balanced
+
+            # Integration resumes cleanly on the next balanced sample.
+            clock.now += 60.0
+            sensor._handle_coordinator_update()
+            assert sensor.native_value == pytest.approx(after_balanced + 0.0011, abs=1e-4)
 
     def test_heat_recovery_efficiency_extra_state_attributes(self) -> None:
         ok_state = RoomState(
@@ -1783,10 +1817,14 @@ class TestSensorEdgeFallbacks:
         code_sensor = MeltemRoomAppSetupCodeSensor(coordinator, _ROOM)
         code_sensor.hass = hass
         coordinator.async_read_room_app_setup_code.return_value = None
-        await code_sensor.async_added_to_hass()
-        await hass.async_block_till_done()
+        try:
+            await code_sensor.async_added_to_hass()
+            await hass.async_block_till_done()
+        finally:
+            _run_on_remove(code_sensor)
 
         coordinator.async_add_listener.assert_not_called()
+        coordinator.async_read_room_app_setup_code.assert_awaited_once_with("unit_1")
 
     async def test_app_setup_code_sensor_updates_only_on_change_and_handles_removal(
         self, hass: HomeAssistant
@@ -1801,7 +1839,7 @@ class TestSensorEdgeFallbacks:
         )
         sensor = MeltemRoomAppSetupCodeSensor(coordinator, room)
         with patch.object(sensor, "async_write_ha_state") as write_state:
-            # None or unchanged setup code skips redundant state writes.
+            # None, unchanged setup code, or Modbus failure skips redundant state writes.
             coordinator.async_read_room_app_setup_code.return_value = None
             await sensor._async_read_setup_code()
             assert sensor.native_value == "R000042"
@@ -1811,7 +1849,13 @@ class TestSensorEdgeFallbacks:
             await sensor._async_read_setup_code()
             write_state.assert_not_called()
 
+            coordinator.async_read_room_app_setup_code.side_effect = MeltemModbusError("timeout")
+            await sensor._async_read_setup_code()
+            assert sensor.native_value == "R000042"
+            write_state.assert_not_called()
+
             # A newly observed code updates the entity and writes state once.
+            coordinator.async_read_room_app_setup_code.side_effect = None
             coordinator.async_read_room_app_setup_code.return_value = "R000099"
             await sensor._async_read_setup_code()
             assert sensor.native_value == "R000099"
@@ -1829,12 +1873,13 @@ class TestSensorEdgeFallbacks:
 
             coordinator.async_read_room_app_setup_code.side_effect = _slow_read
             sensor.hass = hass
-            await sensor.async_added_to_hass()
-            await read_started.wait()
-            for remove_cb in sensor._on_remove or []:
-                remove_cb()
-            release_read.set()
-            await hass.async_block_till_done()
+            try:
+                await sensor.async_added_to_hass()
+                await read_started.wait()
+            finally:
+                _run_on_remove(sensor)
+                release_read.set()
+                await hass.async_block_till_done()
             assert sensor.native_value == "R000099"
             write_state.assert_not_called()
 
@@ -1853,6 +1898,7 @@ class TestSensorEdgeFallbacks:
     async def test_async_setup_entry_respects_room_supported_entity_keys(
         self, hass: HomeAssistant
     ) -> None:
+        assert PARALLEL_UPDATES == 0
         coordinator = mock_coordinator()
         coordinator.rooms = [
             RoomConfig(
@@ -1862,7 +1908,22 @@ class TestSensorEdgeFallbacks:
                 slave=2,
                 supported_entity_keys=frozenset({"exhaust_temperature"}),
                 subentry_id="sub-1",
-            )
+            ),
+            RoomConfig(
+                key="unit_2",
+                name="Unit 2",
+                profile="ii_f",
+                slave=3,
+                supported_entity_keys=frozenset(
+                    {
+                        "modbus_slave_id",
+                        "app_setup_code",
+                        "heat_recovery_energy",
+                        "last_successful_update",
+                    }
+                ),
+                subentry_id="sub-2",
+            ),
         ]
         entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: "/dev/ttyACM0"})
         entry.runtime_data = MeltemRuntimeData(coordinator=coordinator)
@@ -1874,12 +1935,37 @@ class TestSensorEdgeFallbacks:
             *,
             config_subentry_id: str | None = None,
         ) -> None:
+            assert update_before_add is False
             added.append((list(new_entities), config_subentry_id))
 
         await async_setup_entry(hass, entry, _add_entities)
 
-        room_batches = [batch for batch, subentry_id in added if subentry_id == "sub-1"]
-        assert len(room_batches) == 1
-        assert [entity.entity_description.key for entity in room_batches[0]] == [
+        gateway_batches = [batch for batch, subentry_id in added if subentry_id is None]
+        assert len(gateway_batches) == 1
+        gateway_keys = {entity.entity_description.key for entity in gateway_batches[0]}
+        assert {
+            "modbus_device_path",
+            "gateway_uptime",
+            "gateway_supply_air_flow",
+            "gateway_heat_recovery_energy",
+            "gateway_modbus_attempts_total",
+        } <= gateway_keys
+        assert "gateway_heat_recovery_power" not in gateway_keys
+        assert "gateway_heat_loss_energy" not in gateway_keys
+
+        room_batches_by_subentry = {
+            subentry_id: batch for batch, subentry_id in added if subentry_id is not None
+        }
+        assert set(room_batches_by_subentry) == {"sub-1", "sub-2"}
+        assert [entity.entity_description.key for entity in room_batches_by_subentry["sub-1"]] == [
             "exhaust_temperature"
+        ]
+        assert [
+            (entity.entity_description.key, type(entity))
+            for entity in room_batches_by_subentry["sub-2"]
+        ] == [
+            ("modbus_slave_id", MeltemModbusSlaveSensor),
+            ("app_setup_code", MeltemRoomAppSetupCodeSensor),
+            ("heat_recovery_energy", MeltemHeatRecoveryEnergySensor),
+            ("last_successful_update", MeltemRoomDiagnosticSensor),
         ]

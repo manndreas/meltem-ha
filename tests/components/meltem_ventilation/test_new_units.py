@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import types
-from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
-from homeassistant.components.repairs import issue_handler, repairs_flow_manager
+from homeassistant.components.repairs import (
+    RepairsFlowManager,
+    issue_handler,
+    repairs_flow_manager,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -28,20 +31,19 @@ from custom_components.meltem_ventilation.new_units import (
     NewUnitIssue,
     new_units_issue_id,
 )
-from custom_components.meltem_ventilation.units import unit_subentry, unit_subentry_data
+from custom_components.meltem_ventilation.units import unit_subentry
 
+from ._flow_helpers import new_units_issue
 from .common import mock_coordinator
 
 
-@pytest.fixture(name="entry")
-def entry_fixture(hass: HomeAssistant) -> MockConfigEntry:
-    entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user")
-    entry.add_to_hass(hass)
-    return entry
+@pytest.fixture(name="repairs")
+def repairs_fixture(hass: HomeAssistant) -> RepairsFlowManager:
+    """Initialize the repairs flow manager for the Meltem domain."""
 
-
-def _issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
-    return ir.async_get(hass).async_get_issue(DOMAIN, new_units_issue_id(entry.entry_id))
+    hass.config.components.add(DOMAIN)
+    issue_handler.async_setup(hass)
+    return repairs_flow_manager(hass)
 
 
 def _reported_units(tracker: NewUnitIssue) -> tuple[int, ...]:
@@ -67,15 +69,6 @@ def _deactivate_issue(hass: HomeAssistant, issue_id: str) -> None:
     )
 
 
-def _setup_repairs(hass: HomeAssistant) -> Any:
-    hass.config.components.add(DOMAIN)
-    hass.data["repairs"] = {}
-    issue_handler.async_setup(hass)
-    manager = repairs_flow_manager(hass)
-    assert manager is not None
-    return manager
-
-
 def _attach_loaded_coordinator(
     hass: HomeAssistant,
     entry: MockConfigEntry,
@@ -84,21 +77,20 @@ def _attach_loaded_coordinator(
     discover_error: Exception | None = None,
     probes: dict[int, UnitProbeResult] | None = None,
     new_unit_issue: NewUnitIssue | None = None,
-) -> NewUnitIssue:
+) -> MagicMock:
     coordinator = mock_coordinator()
-    issue_tracker = new_unit_issue or NewUnitIssue(hass, entry.entry_id)
-    coordinator.new_unit_issue = issue_tracker
+    coordinator.new_unit_issue = new_unit_issue or NewUnitIssue(hass, entry.entry_id)
     if discover_error is not None:
-        coordinator.async_discover_gateway_units = AsyncMock(side_effect=discover_error)
+        coordinator.async_discover_gateway_units.side_effect = discover_error
     else:
-        coordinator.async_discover_gateway_units = AsyncMock(return_value=slaves or [])
+        coordinator.async_discover_gateway_units.return_value = list(slaves or ())
     probe_map = probes or {}
-    coordinator.async_probe_slave_details = AsyncMock(
-        side_effect=lambda slave: probe_map.get(slave, UnitProbeResult("plain", "basic"))
+    coordinator.async_probe_slave_details.side_effect = lambda slave: probe_map.get(
+        slave, UnitProbeResult("plain", "basic")
     )
     entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
     entry.mock_state(hass, ConfigEntryState.LOADED)
-    return issue_tracker
+    return coordinator
 
 
 async def test_units_that_are_not_set_up_raise_one_issue(
@@ -108,7 +100,7 @@ async def test_units_that_are_not_set_up_raise_one_issue(
 
     assert issue.update([5, 2, 3], configured=[2]) == (3, 5)
 
-    raised = _issue(hass, entry)
+    raised = new_units_issue(hass, entry)
     assert raised is not None
     assert raised.translation_key == "new_units_found"
     assert raised.translation_placeholders == {"count": "2", "addresses": "3, 5"}
@@ -127,7 +119,7 @@ async def test_update_filters_invalid_and_gateway_slave_addresses(
 
     assert issue.update([-1, 0, 1, 2, 3, 16, 17, 99, 3], configured=[2]) == (3, 16)
 
-    raised = _issue(hass, entry)
+    raised = new_units_issue(hass, entry)
     assert raised is not None
     assert raised.translation_placeholders == {"count": "2", "addresses": "3, 16"}
     assert issue.new_units == (3, 16)
@@ -139,8 +131,8 @@ async def test_noop_updates_do_not_rewrite_or_delete_registry_entries(
     issue = NewUnitIssue(hass, entry.entry_id)
 
     with (
-        patch("homeassistant.helpers.issue_registry.async_create_issue") as create_issue,
-        patch("homeassistant.helpers.issue_registry.async_delete_issue") as delete_issue,
+        patch.object(ir, "async_create_issue", autospec=True) as create_issue,
+        patch.object(ir, "async_delete_issue", autospec=True) as delete_issue,
     ):
         assert issue.update([2], configured=[2]) == ()
         create_issue.assert_not_called()
@@ -148,11 +140,13 @@ async def test_noop_updates_do_not_rewrite_or_delete_registry_entries(
 
     assert issue.update([2, 3], configured=[2]) == (3,)
     with (
-        patch("homeassistant.helpers.issue_registry.async_create_issue") as create_issue,
-        patch("homeassistant.helpers.issue_registry.async_delete_issue") as delete_issue,
+        patch.object(ir, "async_create_issue", autospec=True) as create_issue,
+        patch.object(ir, "async_delete_issue", autospec=True) as delete_issue,
     ):
         assert issue.update([2, 3], configured=[2]) == (3,)
-        NewUnitIssue(hass, entry.entry_id).restore([2])
+        restored = NewUnitIssue(hass, entry.entry_id)
+        restored.restore([2])
+        assert restored.new_units == (3,)
         create_issue.assert_not_called()
         delete_issue.assert_not_called()
 
@@ -161,18 +155,23 @@ async def test_the_issue_follows_the_latest_unit_list(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     issue = NewUnitIssue(hass, entry.entry_id)
-    assert issue.new_units == ()
-    issue.update([2, 3], configured=[2])
-    issue.update([2, 3], configured=[2])
+    assert _reported_units(issue) == ()
 
-    issue.update([2, 3, 4], configured=[2, 3])
-    raised = _issue(hass, entry)
+    assert issue.update([2, 3], configured=[2]) == (3,)
+    raised = new_units_issue(hass, entry)
+    assert raised is not None
+    assert raised.translation_placeholders == {"count": "1", "addresses": "3"}
+    assert _reported_units(issue) == (3,)
+
+    assert issue.update([2, 3, 4], configured=[2, 3]) == (4,)
+    raised = new_units_issue(hass, entry)
     assert raised is not None
     assert raised.translation_placeholders == {"count": "1", "addresses": "4"}
+    assert _reported_units(issue) == (4,)
 
-    issue.update([2, 3, 4], configured=[2, 3, 4])
-    assert _issue(hass, entry) is None
-    assert issue.new_units == ()
+    assert issue.update([2, 3, 4], configured=[2, 3, 4]) == ()
+    assert new_units_issue(hass, entry) is None
+    assert _reported_units(issue) == ()
 
 
 async def test_the_first_check_removes_an_issue_of_an_earlier_run(
@@ -181,9 +180,9 @@ async def test_the_first_check_removes_an_issue_of_an_earlier_run(
     NewUnitIssue(hass, entry.entry_id).update([3], configured=[])
 
     # After a reload, for example once the unit was added.
-    NewUnitIssue(hass, entry.entry_id).update([3], configured=[3])
+    assert NewUnitIssue(hass, entry.entry_id).update([3], configured=[3]) == ()
 
-    assert _issue(hass, entry) is None
+    assert new_units_issue(hass, entry) is None
 
 
 async def test_an_ignored_issue_stays_ignored_after_a_reload(
@@ -192,11 +191,13 @@ async def test_an_ignored_issue_stays_ignored_after_a_reload(
     NewUnitIssue(hass, entry.entry_id).update([3], configured=[])
     ir.async_ignore_issue(hass, DOMAIN, new_units_issue_id(entry.entry_id), True)
 
-    NewUnitIssue(hass, entry.entry_id).update([3], configured=[])
+    reloaded = NewUnitIssue(hass, entry.entry_id)
+    assert reloaded.update([3], configured=[]) == (3,)
 
-    raised = _issue(hass, entry)
+    raised = new_units_issue(hass, entry)
     assert raised is not None
     assert raised.dismissed_version is not None
+    assert reloaded.new_units == (3,)
 
 
 async def test_inactive_issue_after_restart_keeps_ignore_and_reactivates_or_clears(
@@ -213,14 +214,14 @@ async def test_inactive_issue_after_restart_keeps_ignore_and_reactivates_or_clea
     assert _reported_units(tracker) == ()
     fresh = NewUnitIssue(hass, entry.entry_id)
     fresh.restore([2])
-    still_inactive = _issue(hass, entry)
+    still_inactive = new_units_issue(hass, entry)
     assert still_inactive is not None
     assert not still_inactive.active
     assert still_inactive.dismissed_version is not None
 
     # Even the same tracker instance with matching cached addresses must reactivate it.
     tracker.update([2, 3], configured=[2])
-    reactivated = _issue(hass, entry)
+    reactivated = new_units_issue(hass, entry)
     assert reactivated is not None
     assert reactivated.active
     assert reactivated.is_fixable
@@ -231,28 +232,28 @@ async def test_inactive_issue_after_restart_keeps_ignore_and_reactivates_or_clea
     # When no unconfigured units remain after restart, the inactive issue is removed.
     _deactivate_issue(hass, issue_id)
     fresh.update([2], configured=[2])
-    assert _issue(hass, entry) is None
+    assert new_units_issue(hass, entry) is None
 
 
 async def test_restore_drops_units_that_were_configured_before_reload(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     NewUnitIssue(hass, entry.entry_id).restore([2])
-    assert _issue(hass, entry) is None
+    assert new_units_issue(hass, entry) is None
 
     NewUnitIssue(hass, entry.entry_id).update([3, 5], configured=[2])
     ir.async_ignore_issue(hass, DOMAIN, new_units_issue_id(entry.entry_id), True)
 
     restored = NewUnitIssue(hass, entry.entry_id)
     restored.restore([2, 3])
-    raised = _issue(hass, entry)
+    raised = new_units_issue(hass, entry)
     assert raised is not None
     assert raised.translation_placeholders == {"count": "1", "addresses": "5"}
     assert raised.dismissed_version is not None
     assert restored.new_units == (5,)
 
     NewUnitIssue(hass, entry.entry_id).restore([2, 3, 5])
-    assert _issue(hass, entry) is None
+    assert new_units_issue(hass, entry) is None
 
 
 async def test_restore_upgrades_legacy_or_mismatched_issue_and_keeps_ignored(
@@ -275,7 +276,7 @@ async def test_restore_upgrades_legacy_or_mismatched_issue_and_keeps_ignored(
     restored = NewUnitIssue(hass, entry.entry_id)
     restored.restore([2])
 
-    upgraded = _issue(hass, entry)
+    upgraded = new_units_issue(hass, entry)
     assert upgraded is not None
     assert upgraded.is_fixable
     assert not upgraded.is_persistent
@@ -315,7 +316,7 @@ async def test_restore_deletes_active_issue_with_empty_or_malformed_addresses(
     restored = NewUnitIssue(hass, entry.entry_id)
     restored.restore([2])
 
-    assert _issue(hass, entry) is None
+    assert new_units_issue(hass, entry) is None
     assert restored.new_units == ()
 
 
@@ -330,31 +331,18 @@ async def test_removing_the_entry_or_issue_clears_reported_units(
     ir.async_delete_issue(hass, DOMAIN, new_units_issue_id(entry.entry_id))
     assert _reported_units(issue) == ()
     issue.update([3], configured=[])
-    assert _issue(hass, entry) is not None
+    assert new_units_issue(hass, entry) is not None
     assert _reported_units(issue) == (3,)
 
     await hass.config_entries.async_remove(entry.entry_id)
 
-    assert _issue(hass, entry) is None
+    assert new_units_issue(hass, entry) is None
     assert _reported_units(issue) == ()
 
 
 async def test_new_units_repair_flow_adds_multiple_units_in_one_step(
-    hass: HomeAssistant,
+    hass: HomeAssistant, entry: MockConfigEntry, repairs: RepairsFlowManager
 ) -> None:
-    manager = _setup_repairs(hass)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Meltem",
-        source="user",
-        entry_id="fix_new_units",
-        subentries_data=[
-            unit_subentry_data(
-                {"key": "slave_2", "name": "Existing", "slave": 2, "profile": "ii_plain"}
-            )
-        ],
-    )
-    entry.add_to_hass(hass)
     _attach_loaded_coordinator(
         hass,
         entry,
@@ -377,15 +365,14 @@ async def test_new_units_repair_flow_adds_multiple_units_in_one_step(
     NewUnitIssue(hass, entry.entry_id).update([4, 2, 3], configured=[2])
     issue_id = new_units_issue_id(entry.entry_id)
 
-    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
+    result = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
     assert result.get("type") is FlowResultType.FORM
     assert result.get("step_id") == "profiles"
     schema = result.get("data_schema")
     assert schema is not None
     assert list(schema({})) == ["slave_3", "slave_4"]
     assert schema({}) == {"slave_3": "ii_fc", "slave_4": "s_f"}
-    placeholders = result.get("description_placeholders")
-    assert placeholders == {
+    assert result.get("description_placeholders") == {
         "device_count": "2",
         "slave_3_details": ": M-WRG-II (R000003)",
         "slave_3_sensors": "rH, CO2",
@@ -393,52 +380,72 @@ async def test_new_units_repair_flow_adds_multiple_units_in_one_step(
         "slave_4_sensors": "rH",
     }
 
-    flow_id = result.get("flow_id")
-    assert isinstance(flow_id, str)
-    finished = await manager.async_configure(flow_id, {"slave_3": "ii_fc", "slave_4": "s_f"})
+    with patch.object(
+        hass.config_entries, "async_schedule_reload", autospec=True
+    ) as schedule_reload:
+        finished = await repairs.async_configure(
+            result["flow_id"], {"slave_3": "ii_fc", "slave_4": "s_f"}
+        )
     assert finished.get("type") is FlowResultType.CREATE_ENTRY
-    assert _issue(hass, entry) is None
+    schedule_reload.assert_called_once_with(entry.entry_id)
+    assert new_units_issue(hass, entry) is None
     by_slave = {sub.data["slave"]: sub for sub in entry.subentries.values()}
     assert set(by_slave) == {2, 3, 4}
+    assert by_slave[2].data[CONF_PROFILE] == "ii_plain"
     assert by_slave[3].data[CONF_PROFILE] == "ii_fc"
+    assert by_slave[3].data["product_id"] == PRODUCT_ID_M_WRG_II
+    assert by_slave[3].data["app_setup_code"] == "R000003"
     assert by_slave[4].data[CONF_PROFILE] == "s_f"
+    assert by_slave[4].data["product_id"] == PRODUCT_ID_M_WRG
+    assert by_slave[4].data["app_setup_code"] == "R000004"
 
 
 @pytest.mark.parametrize("action", ["correct", "confirm"])
 async def test_new_units_repair_flow_handles_profile_mismatch(
-    hass: HomeAssistant, action: str
+    hass: HomeAssistant, entry: MockConfigEntry, repairs: RepairsFlowManager, action: str
 ) -> None:
-    manager = _setup_repairs(hass)
-    entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user", entry_id="mismatch_new")
-    entry.add_to_hass(hass)
     entry.add_update_listener(lambda _hass, _entry: asyncio.sleep(0))
     _attach_loaded_coordinator(
         hass,
         entry,
-        slaves=[3],
+        slaves=[2, 3],
         probes={3: UnitProbeResult("f", "humidity", product_id=PRODUCT_ID_M_WRG_II)},
     )
-    NewUnitIssue(hass, entry.entry_id).update([3], configured=[])
+    NewUnitIssue(hass, entry.entry_id).update([2, 3], configured=[2])
     issue_id = new_units_issue_id(entry.entry_id)
 
-    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
-    flow_id = result.get("flow_id")
-    assert isinstance(flow_id, str)
-    mismatch = await manager.async_configure(flow_id, {"slave_3": "s_f"})
+    result = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
+    flow_id = result["flow_id"]
+    mismatch = await repairs.async_configure(flow_id, {"slave_3": "s_f"})
+    assert mismatch.get("type") is FlowResultType.FORM
     assert mismatch.get("step_id") == "confirm_profile_mismatch"
+    assert mismatch.get("description_placeholders") == {
+        "mismatches": "- **3**: M-WRG-II → M-WRG-S (-F)"
+    }
 
-    next_step = await manager.async_configure(flow_id, {"action": action})
-    if action == "correct":
-        assert next_step.get("step_id") == "profiles"
-        next_step = await manager.async_configure(flow_id, {"slave_3": "ii_f"})
+    with patch.object(
+        hass.config_entries, "async_schedule_reload", autospec=True
+    ) as schedule_reload:
+        next_step = await repairs.async_configure(flow_id, {"action": action})
+        if action == "correct":
+            assert next_step.get("type") is FlowResultType.FORM
+            assert next_step.get("step_id") == "profiles"
+            retry_schema = next_step.get("data_schema")
+            assert retry_schema is not None
+            assert retry_schema({}) == {"slave_3": "s_f"}
+            next_step = await repairs.async_configure(flow_id, {"slave_3": "ii_f"})
     assert next_step.get("type") is FlowResultType.CREATE_ENTRY
-    (subentry,) = entry.subentries.values()
-    assert subentry.data[CONF_PROFILE] == ("ii_f" if action == "correct" else "s_f")
+    schedule_reload.assert_not_called()
+    assert new_units_issue(hass, entry) is None
+    by_slave = {sub.data["slave"]: sub for sub in entry.subentries.values()}
+    assert set(by_slave) == {2, 3}
+    assert by_slave[2].data[CONF_PROFILE] == "ii_plain"
+    assert by_slave[3].data[CONF_PROFILE] == ("ii_f" if action == "correct" else "s_f")
 
 
-async def test_new_units_repair_flow_abort_paths(hass: HomeAssistant) -> None:
-    manager = _setup_repairs(hass)
-
+async def test_new_units_repair_flow_abort_paths(
+    hass: HomeAssistant, entry: MockConfigEntry, repairs: RepairsFlowManager
+) -> None:
     # 1. Missing config entry deletes the issue and aborts.
     orphan_id = "new_units_missing_entry"
     ir.async_create_issue(
@@ -449,95 +456,95 @@ async def test_new_units_repair_flow_abort_paths(hass: HomeAssistant) -> None:
         severity=ir.IssueSeverity.WARNING,
         translation_key="new_units_found",
     )
-    aborted = await manager.async_init(DOMAIN, context={"issue_id": orphan_id})
+    aborted = await repairs.async_init(DOMAIN, context={"issue_id": orphan_id})
     assert aborted.get("type") is FlowResultType.ABORT
     assert aborted.get("reason") == "entry_not_loaded"
     assert ir.async_get(hass).async_get_issue(DOMAIN, orphan_id) is None
 
     # 2. Entry not loaded aborts without deleting issue.
-    entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user", entry_id="unloaded_entry")
-    entry.add_to_hass(hass)
-    NewUnitIssue(hass, entry.entry_id).update([3], configured=[])
+    NewUnitIssue(hass, entry.entry_id).update([2, 3], configured=[2])
     issue_id = new_units_issue_id(entry.entry_id)
-    aborted = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
+    aborted = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
     assert aborted.get("type") is FlowResultType.ABORT
     assert aborted.get("reason") == "entry_not_loaded"
-    assert _issue(hass, entry) is not None
+    assert new_units_issue(hass, entry) is not None
 
-    # 3. Gateway connection failure aborts.
-    _attach_loaded_coordinator(hass, entry, discover_error=MeltemConnectionError("offline"))
-    aborted = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
+    # 3. Gateway connection failure aborts without deleting the issue or probing.
+    coordinator = _attach_loaded_coordinator(
+        hass, entry, discover_error=MeltemConnectionError("offline")
+    )
+    aborted = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
     assert aborted.get("type") is FlowResultType.ABORT
     assert aborted.get("reason") == "cannot_connect"
+    assert new_units_issue(hass, entry) is not None
+    coordinator.async_probe_slave_details.assert_not_awaited()
 
     # 4. No unconfigured units left deletes issue, syncs _reported, and allows future re-raise.
     tracker = NewUnitIssue(hass, entry.entry_id)
-    tracker.update([3], configured=[])
-    _attach_loaded_coordinator(hass, entry, slaves=[], new_unit_issue=tracker)
-    aborted = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
+    tracker.update([2, 3], configured=[2])
+    coordinator = _attach_loaded_coordinator(hass, entry, slaves=[2], new_unit_issue=tracker)
+    aborted = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
     assert aborted.get("type") is FlowResultType.ABORT
     assert aborted.get("reason") == "no_new_units"
-    assert _issue(hass, entry) is None
+    assert new_units_issue(hass, entry) is None
     assert _reported_units(tracker) == ()
+    coordinator.async_probe_slave_details.assert_not_awaited()
 
     # Same address appearing later re-raises cleanly.
-    tracker.update([3], configured=[])
-    assert _issue(hass, entry) is not None
+    tracker.update([2, 3], configured=[2])
+    assert new_units_issue(hass, entry) is not None
     assert _reported_units(tracker) == (3,)
 
 
 async def test_new_units_repair_flow_handles_entry_or_unit_changed_mid_flow(
-    hass: HomeAssistant,
+    hass: HomeAssistant, entry: MockConfigEntry, repairs: RepairsFlowManager
 ) -> None:
-    manager = _setup_repairs(hass)
-    entry = MockConfigEntry(domain=DOMAIN, title="Meltem", source="user", entry_id="mid_flow")
-    entry.add_to_hass(hass)
-    _attach_loaded_coordinator(hass, entry, slaves=[3])
-    NewUnitIssue(hass, entry.entry_id).update([3], configured=[])
+    _attach_loaded_coordinator(hass, entry, slaves=[2, 3])
+    NewUnitIssue(hass, entry.entry_id).update([2, 3], configured=[2])
     issue_id = new_units_issue_id(entry.entry_id)
 
-    # Unit added concurrently before finishing the flow is skipped cleanly.
-    result = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
-    flow_id = result.get("flow_id")
-    assert isinstance(flow_id, str)
+    # Unit added concurrently before finishing the flow is skipped without overwriting or reloading.
+    result = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
     hass.config_entries.async_add_subentry(
         entry,
         unit_subentry({"key": "slave_3", "name": "Existing", "slave": 3, "profile": "ii_plain"}),
     )
-    finished = await manager.async_configure(flow_id, {"slave_3": "ii_plain"})
+    with patch.object(
+        hass.config_entries, "async_schedule_reload", autospec=True
+    ) as schedule_reload:
+        finished = await repairs.async_configure(result["flow_id"], {"slave_3": "ii_f"})
     assert finished.get("type") is FlowResultType.CREATE_ENTRY
+    schedule_reload.assert_not_called()
+    assert new_units_issue(hass, entry) is None
+    by_slave = {sub.data["slave"]: sub for sub in entry.subentries.values()}
+    assert set(by_slave) == {2, 3}
+    assert by_slave[3].data[CONF_PROFILE] == "ii_plain"
 
-    # Entry removed mid-flow aborts cleanly.
-    NewUnitIssue(hass, entry.entry_id).update([4], configured=[3])
-    _attach_loaded_coordinator(hass, entry, slaves=[3, 4])
-    result2 = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
-    flow_id2 = result2.get("flow_id")
-    assert isinstance(flow_id2, str)
+    # Entry removed mid-flow aborts cleanly and leaves no stale issue behind.
+    NewUnitIssue(hass, entry.entry_id).update([2, 3, 4], configured=[2, 3])
+    _attach_loaded_coordinator(hass, entry, slaves=[2, 3, 4])
+    result2 = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
     await hass.config_entries.async_remove(entry.entry_id)
-    aborted = await manager.async_configure(flow_id2, {"slave_4": "ii_plain"})
+    aborted = await repairs.async_configure(result2["flow_id"], {"slave_4": "ii_plain"})
     assert aborted.get("type") is FlowResultType.ABORT
     assert aborted.get("reason") == "entry_not_loaded"
+    assert new_units_issue(hass, entry) is None
 
 
 async def test_new_units_repair_flow_validates_entry_and_domain_matching(
-    hass: HomeAssistant,
+    hass: HomeAssistant, entry: MockConfigEntry, repairs: RepairsFlowManager
 ) -> None:
-    manager = _setup_repairs(hass)
-    meltem_entry = MockConfigEntry(
-        domain=DOMAIN, title="Meltem", source="user", entry_id="meltem_entry"
-    )
     other_domain = MockConfigEntry(
         domain="other_integration",
         title="Other",
         source="user",
         entry_id="foreign_entry",
     )
-    meltem_entry.add_to_hass(hass)
     other_domain.add_to_hass(hass)
-    _attach_loaded_coordinator(hass, meltem_entry, slaves=[3])
+    coordinator = _attach_loaded_coordinator(hass, entry, slaves=[2, 3])
 
     # 1. Legacy issue without data or config_entry_id resolves via the issue ID suffix.
-    legacy_issue_id = new_units_issue_id(meltem_entry.entry_id)
+    legacy_issue_id = new_units_issue_id(entry.entry_id)
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -546,14 +553,15 @@ async def test_new_units_repair_flow_validates_entry_and_domain_matching(
         severity=ir.IssueSeverity.WARNING,
         translation_key="new_units_found",
     )
-    form = await manager.async_init(DOMAIN, context={"issue_id": legacy_issue_id})
+    form = await repairs.async_init(DOMAIN, context={"issue_id": legacy_issue_id})
     assert form.get("type") is FlowResultType.FORM
     assert form.get("step_id") == "profiles"
+    coordinator.async_discover_gateway_units.reset_mock()
 
     # 2. Empty suffix, mismatched data["entry_id"], and foreign-domain entry all abort cleanly.
     for bad_issue_id, bad_data in (
         ("new_units_", None),
-        ("new_units_other_id", {"entry_id": meltem_entry.entry_id}),
+        (f"new_units_other_{entry.entry_id}", {"entry_id": entry.entry_id}),
         (
             new_units_issue_id(other_domain.entry_id),
             {"entry_id": other_domain.entry_id},
@@ -568,44 +576,38 @@ async def test_new_units_repair_flow_validates_entry_and_domain_matching(
             severity=ir.IssueSeverity.WARNING,
             translation_key="new_units_found",
         )
-        aborted = await manager.async_init(DOMAIN, context={"issue_id": bad_issue_id})
+        aborted = await repairs.async_init(DOMAIN, context={"issue_id": bad_issue_id})
         assert aborted.get("type") is FlowResultType.ABORT
         assert aborted.get("reason") == "entry_not_loaded"
         assert ir.async_get(hass).async_get_issue(DOMAIN, bad_issue_id) is None
 
+    coordinator.async_discover_gateway_units.assert_not_awaited()
+    assert len(entry.subentries) == 1
+
 
 @pytest.mark.parametrize("remove_entry", [True, False])
 async def test_new_units_repair_flow_aborts_if_entry_disappears_during_discovery(
-    hass: HomeAssistant, remove_entry: bool
+    hass: HomeAssistant, entry: MockConfigEntry, repairs: RepairsFlowManager, remove_entry: bool
 ) -> None:
-    manager = _setup_repairs(hass)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Meltem",
-        source="user",
-        entry_id=f"during_discover_{remove_entry}",
-    )
-    entry.add_to_hass(hass)
-    _attach_loaded_coordinator(hass, entry, slaves=[3])
-    coordinator = entry.runtime_data.coordinator
+    coordinator = _attach_loaded_coordinator(hass, entry, slaves=[2, 3])
 
     async def _discover_and_mutate() -> list[int]:
         if remove_entry:
             await hass.config_entries.async_remove(entry.entry_id)
         else:
             entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
-        return [3]
+        return [2, 3]
 
-    coordinator.async_discover_gateway_units = AsyncMock(side_effect=_discover_and_mutate)
-    NewUnitIssue(hass, entry.entry_id).update([3], configured=[])
+    coordinator.async_discover_gateway_units.side_effect = _discover_and_mutate
+    NewUnitIssue(hass, entry.entry_id).update([2, 3], configured=[2])
     issue_id = new_units_issue_id(entry.entry_id)
 
-    aborted = await manager.async_init(DOMAIN, context={"issue_id": issue_id})
+    aborted = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
     assert aborted.get("type") is FlowResultType.ABORT
     assert aborted.get("reason") == "entry_not_loaded"
     coordinator.async_probe_slave_details.assert_not_awaited()
     if remove_entry:
         # Must not recreate a zombie issue after the entry was removed.
-        assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+        assert new_units_issue(hass, entry) is None
     else:
-        assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+        assert new_units_issue(hass, entry) is not None

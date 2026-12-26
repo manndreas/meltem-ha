@@ -1,30 +1,34 @@
-"""Test doubles shared by the platform tests."""
+"""Shared test doubles, setup helpers, and coordinator step drivers."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock, create_autospec
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Final, cast
+from unittest.mock import AsyncMock, MagicMock, NonCallableMock, create_autospec
 
 import pytest
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from modbus_connection.mock import MockModbusUnit
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.meltem_ventilation.const import CONF_PORT, CONF_ROOMS, DOMAIN
+from custom_components.meltem_ventilation.const import CONF_PORT, CONF_ROOMS, CONF_SLAVE, DOMAIN
 from custom_components.meltem_ventilation.coordinator import (
     MeltemDataUpdateCoordinator,
     _JobRunResult,
 )
+from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
+    MeltemConnectionError,
     MeltemModbusError,
     normalize_control_setting,
     normalize_external_input_setting,
 )
 from custom_components.meltem_ventilation.models import (
+    EMPTY_ROOM_STATE,
+    CoordinatorClient,
     GatewayRfStatistics,
     ReadHealth,
     ReadJobOutcome,
@@ -35,21 +39,30 @@ from custom_components.meltem_ventilation.models import (
     UnitProbeResult,
 )
 from custom_components.meltem_ventilation.overlay import OptimisticOverlay
-from custom_components.meltem_ventilation.polling import PollJob
-from custom_components.meltem_ventilation.units import unit_subentry_data
+from custom_components.meltem_ventilation.polling import AIRFLOW_REFRESH_PLAN, PollJob
+from custom_components.meltem_ventilation.units import (
+    unit_subentries as unit_subentries,
+)
+from custom_components.meltem_ventilation.units import (
+    unit_subentry_data,
+)
 
-TEST_ENTRY_ID = "test-entry-id"
-TEST_GATEWAY_MAC = "02:00:00:00:00:01"
-TEST_PORT = "/dev/ttyACM0"
-TEST_STABLE_PORT = "/dev/serial/by-id/test"
-TEST_UNIT_1 = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
-TEST_ROOM_2 = RoomConfig(key="unit_2", name="Unit 2", profile="ii_fc", slave=3)
+TEST_ENTRY_ID: Final = "test-entry-id"
+TEST_GATEWAY_MAC: Final = "02:00:00:00:00:01"
+TEST_PORT: Final = "/dev/ttyACM0"
+TEST_STABLE_PORT: Final = "/dev/serial/by-id/test"
+TEST_UNIT_1: Final = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
+TEST_ROOM_2: Final = RoomConfig(key="unit_2", name="Unit 2", profile="ii_fc", slave=3)
+
+_DEFAULT_GATEWAY_UPTIME: Final = 123
+_DEFAULT_GATEWAY_UTC_CLOCK: Final = 1792580112
+_DEFAULT_GATEWAY_NODE_COUNT: Final = 6
+_DEFAULT_GATEWAY_RF_STATISTICS: Final = GatewayRfStatistics(75, 147, 0.260866672, 0.035489265)
+_DEFAULT_EXTERNAL_INPUT_SETTING: Final = 60
 
 
-def unit_subentries(entry: ConfigEntry) -> list[ConfigSubentry]:
-    """Return an entry's unit subentries ordered by Modbus slave ID."""
-
-    return sorted(entry.subentries.values(), key=lambda subentry: subentry.data["slave"])
+def _noop() -> None:
+    """No-op callback for mocked listener unsubscribes and cancelled overlay timers."""
 
 
 def read_events(unit: MockModbusUnit, *, register_type: str | None = None) -> list[tuple[int, int]]:
@@ -62,17 +75,19 @@ def read_events(unit: MockModbusUnit, *, register_type: str | None = None) -> li
     ]
 
 
-_DEFAULT_CLIENT_PATCHES: dict[str, Any] = {
-    "async_validate_gateway": None,
-    "async_read_gateway_uptime": 123,
-    "async_read_gateway_mac": TEST_GATEWAY_MAC,
-    "async_read_gateway_utc_clock": 1792580112,
-    "async_read_gateway_node_count": 6,
-    "async_read_gateway_rf_statistics": GatewayRfStatistics(75, 147, 0.260866672, 0.035489265),
-    "async_read_room_app_setup_code": "R000001",
-    "async_read_external_input_setting": 60,
-    "read_room": RoomRead(RoomState(), ReadJobOutcome()),
-}
+_DEFAULT_CLIENT_PATCHES: Final[Mapping[str, object]] = MappingProxyType(
+    {
+        "async_validate_gateway": None,
+        "async_read_gateway_uptime": _DEFAULT_GATEWAY_UPTIME,
+        "async_read_gateway_mac": TEST_GATEWAY_MAC,
+        "async_read_gateway_utc_clock": _DEFAULT_GATEWAY_UTC_CLOCK,
+        "async_read_gateway_node_count": _DEFAULT_GATEWAY_NODE_COUNT,
+        "async_read_gateway_rf_statistics": _DEFAULT_GATEWAY_RF_STATISTICS,
+        "async_read_room_app_setup_code": "R000001",
+        "async_read_external_input_setting": _DEFAULT_EXTERNAL_INPUT_SETTING,
+        "read_room": RoomRead(EMPTY_ROOM_STATE, ReadJobOutcome()),
+    }
+)
 
 
 def patch_meltem_client(
@@ -85,13 +100,9 @@ def patch_meltem_client(
 
     values = {**_DEFAULT_CLIENT_PATCHES, **overrides}
     for name, value in values.items():
-        mock = value if isinstance(value, AsyncMock) else AsyncMock(return_value=value)
-        monkeypatch.setattr(f"custom_components.meltem_ventilation.MeltemModbusClient.{name}", mock)
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.coordinator."
-        "MeltemDataUpdateCoordinator.async_refresh",
-        AsyncMock(),
-    )
+        mock = value if isinstance(value, NonCallableMock) else AsyncMock(return_value=value)
+        monkeypatch.setattr(MeltemModbusClient, name, mock)
+    monkeypatch.setattr(MeltemDataUpdateCoordinator, "async_refresh", AsyncMock())
     if resolve_port:
         monkeypatch.setattr(
             "custom_components.meltem_ventilation.flow_helpers.resolve_preferred_port_path",
@@ -101,7 +112,7 @@ def patch_meltem_client(
 
 async def setup_meltem_entry(
     hass: HomeAssistant,
-    rooms: Iterable[dict[str, Any]],
+    rooms: Iterable[Mapping[str, Any]],
     *,
     port: str = TEST_PORT,
     title: str = "Meltem",
@@ -112,7 +123,7 @@ async def setup_meltem_entry(
 ) -> MockConfigEntry:
     """Add and set up a ``MockConfigEntry`` with the given unit definitions."""
 
-    room_list = list(rooms)
+    room_list = [dict(room) for room in rooms]
     kwargs: dict[str, Any] = {"domain": DOMAIN, "title": title, "source": "user"}
     if entry_id is not None:
         kwargs["entry_id"] = entry_id
@@ -124,8 +135,8 @@ async def setup_meltem_entry(
         subentries = []
         for room in room_list:
             subentry: dict[str, Any] = dict(unit_subentry_data(room))
-            if subentry_ids and room["slave"] in subentry_ids:
-                subentry["subentry_id"] = subentry_ids[room["slave"]]
+            if subentry_ids and room[CONF_SLAVE] in subentry_ids:
+                subentry["subentry_id"] = subentry_ids[room[CONF_SLAVE]]
             subentries.append(subentry)
         entry = MockConfigEntry(
             data={CONF_PORT: port},
@@ -172,6 +183,8 @@ def with_fresh_read_groups(
 ) -> RoomState:
     """Stamp ``group_keys`` on ``state`` as freshly read at ``utcnow()``."""
 
+    if not group_keys:
+        return state
     read_at = dt_util.utcnow()
     health = ReadHealth(
         last_attempt=read_at,
@@ -218,7 +231,7 @@ class FakeCoordinatorClient:
         self.utc_clock_calls = 0
         self.utc_clock_error: MeltemModbusError | None = None
         self.node_count_calls = 0
-        self.node_count = 6
+        self.node_count = _DEFAULT_GATEWAY_NODE_COUNT
         self.node_count_error: MeltemModbusError | None = None
         self.rf_statistics_calls = 0
         self.rf_statistics_error: MeltemModbusError | None = None
@@ -226,82 +239,83 @@ class FakeCoordinatorClient:
         self.external_input_error: MeltemModbusError | None = None
         self.external_input_values: dict[tuple[str, str], int] = {}
         self.write_external_input_calls: list[tuple[str, str, int]] = []
+        self.transport_diagnostics_data: dict[str, float | int | None] = {}
+
+    def _require_writes(
+        self, message: str = "Writes are not expected in coordinator polling tests"
+    ) -> None:
+        if not self._allow_writes:
+            raise AssertionError(message)
+
+    def _require_optional_reads(self, message: str) -> None:
+        if not self._allow_optional_reads:
+            raise AssertionError(message)
 
     async def async_disconnect_gateway(self) -> None:
-        if not self._allow_writes:
-            raise AssertionError("Gateway disconnection is not expected in polling tests")
+        self._require_writes("Gateway disconnection is not expected in polling tests")
         self.disconnect_calls += 1
 
     async def discover_gateway_units(
         self, start: int, end: int, *, strict: bool = False
     ) -> list[int]:
-        if not self._allow_writes:
-            raise AssertionError("Gateway discovery is not expected in coordinator polling tests")
+        self._require_writes("Gateway discovery is not expected in coordinator polling tests")
         self.discover_calls.append((start, end))
         return [2, 3, 4]
 
     async def async_read_gateway_uptime(self) -> int:
-        if not self._allow_optional_reads:
-            raise AssertionError("Optional gateway uptime is disabled in these tests")
+        self._require_optional_reads("Optional gateway uptime is disabled in these tests")
         self.uptime_calls += 1
         if self.uptime_error is not None:
             raise self.uptime_error
-        return 123
+        return _DEFAULT_GATEWAY_UPTIME
 
     async def async_read_gateway_mac(self) -> str:
-        if not self._allow_optional_reads:
-            raise AssertionError("Gateway MAC reads are not expected in these tests")
+        self._require_optional_reads("Gateway MAC reads are not expected in these tests")
         self.gateway_mac_calls += 1
         return TEST_GATEWAY_MAC
 
     async def async_read_gateway_utc_clock(self) -> int:
-        if not self._allow_optional_reads:
-            raise AssertionError("Optional gateway UTC clock is disabled in these tests")
+        self._require_optional_reads("Optional gateway UTC clock is disabled in these tests")
         self.utc_clock_calls += 1
         if self.utc_clock_error is not None:
             raise self.utc_clock_error
-        return 1792580112
+        return _DEFAULT_GATEWAY_UTC_CLOCK
 
     async def async_read_gateway_node_count(self) -> int:
-        if not self._allow_optional_reads:
-            raise AssertionError("Optional gateway node count is disabled in these tests")
+        self._require_optional_reads("Optional gateway node count is disabled in these tests")
         self.node_count_calls += 1
         if self.node_count_error is not None:
             raise self.node_count_error
         return self.node_count
 
     async def async_read_gateway_rf_statistics(self) -> GatewayRfStatistics:
-        if not self._allow_optional_reads:
-            raise AssertionError("Optional gateway RF statistics are disabled in these tests")
+        self._require_optional_reads("Optional gateway RF statistics are disabled in these tests")
         self.rf_statistics_calls += 1
         if self.rf_statistics_error is not None:
             raise self.rf_statistics_error
-        return GatewayRfStatistics(75, 147, 0.260866672, 0.035489265)
+        return _DEFAULT_GATEWAY_RF_STATISTICS
 
     async def async_read_room_app_setup_code(self, room: RoomConfig) -> str | None:
         raise AssertionError("Optional app setup code reads are disabled in these tests")
 
     async def async_read_external_input_setting(self, room: RoomConfig, key: str) -> int:
-        if not self._allow_optional_reads:
-            raise AssertionError("External input diagnostics are disabled in these tests")
+        self._require_optional_reads("External input diagnostics are disabled in these tests")
         self.external_input_calls.append((room.key, key))
         if self.external_input_error is not None:
             raise self.external_input_error
-        return self.external_input_values.get((room.key, key), 60)
+        return self.external_input_values.get((room.key, key), _DEFAULT_EXTERNAL_INPUT_SETTING)
 
     async def async_write_external_input_setting(
         self, room: RoomConfig, key: str, value: int
     ) -> int:
-        if not self._allow_writes:
-            raise AssertionError("Writes are not expected in coordinator polling tests")
+        self._require_writes()
         self.write_external_input_calls.append((room.key, key, value))
         stepped = normalize_external_input_setting(key, value)
         self.external_input_values[(room.key, key)] = stepped
         return stepped
 
     async def probe_slave_details(self, slave: int) -> UnitProbeResult:
-        if not self._allow_writes:
-            raise AssertionError("Gateway probing is not expected in coordinator polling tests")
+        self._require_writes("Gateway probing is not expected in coordinator polling tests")
         self.probe_calls.append(slave)
         return UnitProbeResult("plain", f"ID {slave}", product_id=slave)
 
@@ -316,14 +330,15 @@ class FakeCoordinatorClient:
             raise MeltemModbusError("boom")
         if room.key in self.fail_rooms:
             raise MeltemModbusError(f"boom: {room.key}")
+        plan_groups = refresh_plan.read_groups()
         groups = (
-            refresh_plan.read_groups()
+            plan_groups
             if self.fresh_read_groups is None
-            else tuple(g for g in self.fresh_read_groups if g in refresh_plan.read_groups())
+            else tuple(g for g in self.fresh_read_groups if g in plan_groups)
         )
         return make_read_result(
             with_fresh_read_groups(self.next_read_state, *groups),
-            refresh_plan.read_groups(),
+            plan_groups,
         )
 
     async def read_balanced_target_readback(self, room: RoomConfig) -> int | None:
@@ -339,15 +354,13 @@ class FakeCoordinatorClient:
         return False
 
     async def write_level(self, room: RoomConfig, level: int) -> None:
-        if not self._allow_writes:
-            raise AssertionError("Writes are not expected in coordinator polling tests")
+        self._require_writes()
         self.write_level_calls.append((room.key, level))
 
     async def write_unbalanced_levels(
         self, room: RoomConfig, supply_level: int, extract_level: int
     ) -> None:
-        if not self._allow_writes:
-            raise AssertionError("Writes are not expected in coordinator polling tests")
+        self._require_writes()
         self.write_unbalanced_calls.append((room.key, supply_level, extract_level))
 
     async def write_operating_mode(
@@ -357,23 +370,19 @@ class FakeCoordinatorClient:
         balanced_level: int,
         extract_level: int,
     ) -> None:
-        if not self._allow_writes:
-            raise AssertionError("Writes are not expected in coordinator polling tests")
+        self._require_writes()
         self.write_operating_mode_calls.append((room.key, operation_mode))
 
     async def write_preset_mode(self, room: RoomConfig, preset_mode: str) -> None:
-        if not self._allow_writes:
-            raise AssertionError("Writes are not expected in coordinator polling tests")
+        self._require_writes()
         self.write_preset_mode_calls.append((room.key, preset_mode))
 
     async def clear_intensive(self, room: RoomConfig) -> None:
-        if not self._allow_writes:
-            raise AssertionError("Writes are not expected in coordinator polling tests")
+        self._require_writes()
         self.clear_intensive_calls.append(room.key)
 
     async def write_control_setting(self, room: RoomConfig, setting_key: str, value: int) -> int:
-        if not self._allow_writes:
-            raise AssertionError("Writes are not expected in coordinator polling tests")
+        self._require_writes()
         self.write_control_setting_calls.append((room.key, setting_key, value))
         return normalize_control_setting(setting_key, value)
 
@@ -381,19 +390,21 @@ class FakeCoordinatorClient:
         self.max_requests_per_second = max_requests_per_second
 
     def transport_diagnostics(self) -> dict[str, float | int | None]:
-        if not self._allow_writes:
-            raise AssertionError(
-                "Transport diagnostics are not expected in coordinator polling tests"
-            )
-        return {}
+        self._require_writes("Transport diagnostics are not expected in coordinator polling tests")
+        return dict(self.transport_diagnostics_data)
 
     def shutdown(self) -> None:
         pass
 
 
+if TYPE_CHECKING:
+    # Ensure FakeCoordinatorClient stays structurally compatible with CoordinatorClient.
+    _COORDINATOR_CLIENT_PROTOCOL_CHECK: type[CoordinatorClient] = FakeCoordinatorClient
+
+
 def mock_coordinator(
     *,
-    data: dict[str, RoomState] | None = None,
+    data: Mapping[str, RoomState] | None = None,
     available: bool = True,
     read_group_available: bool = True,
     read_group_fresh: bool = True,
@@ -408,6 +419,8 @@ def mock_coordinator(
 
     coordinator = create_autospec(MeltemDataUpdateCoordinator, instance=True)
     coordinator.entry_id = TEST_ENTRY_ID
+    coordinator.gateway_device_id = None
+    coordinator.polling_stopped = False
     coordinator.hass = None
     coordinator.config_entry = None
     coordinator.data = {} if data is None else dict(data)
@@ -417,6 +430,7 @@ def mock_coordinator(
     )
     coordinator.last_update_success = True
     coordinator.room_available.return_value = available
+    coordinator.room_updated.return_value = True
     coordinator.read_group_for_entity.side_effect = (
         MeltemDataUpdateCoordinator.read_group_for_entity
     )
@@ -424,7 +438,11 @@ def mock_coordinator(
     coordinator.read_group_fresh.return_value = read_group_fresh
     coordinator.optimistic_intensive.return_value = None
     coordinator.optimistic_preset_mode.return_value = None
-    coordinator.async_add_listener = MagicMock(return_value=lambda: None)
+    coordinator.flow_write_uncertain.return_value = False
+    coordinator.level_write_fallback.return_value = None
+    coordinator.async_add_listener.return_value = _noop
+    coordinator.async_add_diagnostic_listener.return_value = _noop
+    coordinator.async_add_cumulative_diagnostic_listener.return_value = _noop
     coordinator.airflow_linked.return_value = False
     coordinator.unit_display_name.side_effect = lambda room: room.name
     return cast(MagicMock, coordinator)
@@ -503,7 +521,9 @@ def _set_optimistic_overlay[T](
 ) -> None:
     overlay.set(room_key, value)
     if expired:
-        overlay._entries[room_key] = replace(overlay._entries[room_key], expires_at=0.0)
+        entry = overlay._entries[room_key]
+        entry.cancel_expiry()
+        overlay._entries[room_key] = replace(entry, expires_at=float("-inf"), cancel_expiry=_noop)
 
 
 def set_optimistic_levels(
@@ -559,10 +579,17 @@ def set_optimistic_intensive(
 async def refresh_room_after_write(
     coordinator: MeltemDataUpdateCoordinator,
     room: RoomConfig,
-) -> None:
-    """Trigger a post-write room refresh."""
+    *,
+    refresh_plan: RefreshPlan = AIRFLOW_REFRESH_PLAN,
+    connection_error: MeltemConnectionError | None = None,
+) -> bool:
+    """Trigger a post-write room refresh and return whether a read was attempted."""
 
-    await coordinator._async_refresh_room_after_write(room)
+    return await coordinator._async_refresh_room_after_write(
+        room,
+        refresh_plan=refresh_plan,
+        connection_error=connection_error,
+    )
 
 
 def has_startup_jobs(coordinator: MeltemDataUpdateCoordinator) -> bool:

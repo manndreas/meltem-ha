@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
+import json
 import math
 import re
 import types
 import typing
-from collections.abc import Mapping
-from dataclasses import replace
-from typing import Any, Literal, NotRequired, ReadOnly, Required, TypedDict
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
+from typing import Any, Final, Literal, NotRequired, ReadOnly, Required, TypedDict
 
 import pytest
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
@@ -24,6 +28,7 @@ from custom_components.meltem_ventilation.const import (
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
     CONNECTION_SERIAL,
+    DOMAIN,
     LEVEL_SOURCE_MEASURED,
     LEVEL_SOURCE_PENDING,
     LEVEL_SOURCE_TARGET,
@@ -33,6 +38,10 @@ from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoo
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.environment import HeatRecoveryEfficiencyStatus
 from custom_components.meltem_ventilation.frontend import (
+    _widget_common as ws_widget_common,
+)
+from custom_components.meltem_ventilation.frontend import (
+    async_notify_frontend_update,
     build_climate_history_meta_response,
     build_climate_matrix_response,
     build_cross_ventilation_response,
@@ -43,16 +52,30 @@ from custom_components.meltem_ventilation.frontend import (
     build_unit_settings_response,
 )
 from custom_components.meltem_ventilation.frontend import schemas as ws_schemas
+from custom_components.meltem_ventilation.frontend import subscriptions as ws_subscriptions
 from custom_components.meltem_ventilation.frontend import (
     widgets_maintenance as ws_widgets_maintenance,
 )
+from custom_components.meltem_ventilation.frontend import (
+    widgets_overview as ws_widgets_overview,
+)
+from custom_components.meltem_ventilation.frontend import ws_api as ws_api_mod
 from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
+    WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+    WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
+    WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+    WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
+    WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+    WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
     WS_TYPE_SYSTEM_HEALTH,
     WS_TYPE_UNIT_SETTINGS,
 )
@@ -66,6 +89,8 @@ from custom_components.meltem_ventilation.frontend.schemas import (
     SystemHealthPayload,
     UnitSettingsPayload,
 )
+from custom_components.meltem_ventilation.frontend.widgets import resolve_entry_entity_index
+from custom_components.meltem_ventilation.frontend.ws_api import WIDGET_COMMAND_SPECS
 from custom_components.meltem_ventilation.gateway_connection import ConnectionType
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
@@ -75,38 +100,54 @@ from custom_components.meltem_ventilation.models import (
     RoomReadError,
     RoomState,
     WriteStatus,
+    WriteValue,
 )
 from tools import generate_ws_types
 
 from ._frontend_helpers import (
+    FakeWsConnection,
     attach_loaded_entry,
     register_gateway_entities,
     register_unit_entities,
     ws_call,
+    ws_subscribe,
 )
 from .common import clear_optimistic_levels, set_optimistic_levels, with_fresh_read_groups
 
+_SERIAL_PORT: Final = "/dev/serial/by-id/usb-meltem"
+_SETUP_CODES: Final[tuple[str, ...]] = ("R00A001", "R00A002", "R00A005")
+_SERIAL_SECRETS: Final[tuple[str, ...]] = (_SERIAL_PORT, *_SETUP_CODES)
+_RESERVED_LITERAL_VALUES: Final[Mapping[typing.TypeAliasType, frozenset[str]]] = MappingProxyType(
+    {ws_schemas.AlertSeverity: frozenset({"info"})}
+)
 
-def _unwrap_annotation(annotation: Any) -> Any:
-    """Strip ``TypeAliasType``, ``NotRequired``, ``Required``, ``ReadOnly``, and ``Annotated``."""
+
+@dataclass(slots=True)
+class _ContractCoverage:
+    """Tracks validated TypedDicts, non-None fields, and matched Literal alias values."""
+
+    typeddicts: set[type[Any]] = field(default_factory=set)
+    non_none_fields: dict[type[Any], set[str]] = field(default_factory=dict)
+    literal_values: dict[typing.TypeAliasType, set[object]] = field(default_factory=dict)
+
+    def merge(self, other: _ContractCoverage) -> None:
+        self.typeddicts.update(other.typeddicts)
+        for schema_cls, fields in other.non_none_fields.items():
+            self.non_none_fields.setdefault(schema_cls, set()).update(fields)
+        for alias, values in other.literal_values.items():
+            self.literal_values.setdefault(alias, set()).update(values)
+
+
+def _inspect_annotation(
+    annotation: Any,
+) -> tuple[Any, tuple[typing.TypeAliasType, ...], bool | None]:
+    """Unwrap wrappers/aliases, returning ``(inner_type, aliases, required_override)``."""
     tp = annotation
-    while True:
-        if isinstance(tp, typing.TypeAliasType):
-            tp = tp.__value__
-            continue
-        origin = typing.get_origin(tp)
-        if origin in (NotRequired, Required, ReadOnly, typing.Annotated):
-            tp = typing.get_args(tp)[0]
-            continue
-        return tp
-
-
-def _key_required_override(annotation: Any) -> bool | None:
-    """Return explicit True/False if wrapped in ``Required``/``NotRequired``, else None."""
-    tp = annotation
+    aliases: list[typing.TypeAliasType] = []
     override: bool | None = None
     while True:
         if isinstance(tp, typing.TypeAliasType):
+            aliases.append(tp)
             tp = tp.__value__
             continue
         origin = typing.get_origin(tp)
@@ -121,38 +162,51 @@ def _key_required_override(annotation: Any) -> bool | None:
         if origin in (ReadOnly, typing.Annotated):
             tp = typing.get_args(tp)[0]
             continue
-        return override
+        return tp, tuple(aliases), override
+
+
+def _assert_json_wire_safe(payload: object, *, path: str) -> str:
+    """Verify ``payload`` serializes cleanly as strict RFC-8259 JSON without NaN/Infinity."""
+    try:
+        return json.dumps(payload, allow_nan=False)
+    except (TypeError, ValueError) as err:
+        raise AssertionError(f"{path}: payload is not strict JSON wire-safe: {err}") from err
+
+
+def _without_volatile_clock(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``payload`` without wall-clock fields for deterministic one-shot/push comparison."""
+    return {k: v for k, v in payload.items() if k not in ws_subscriptions._VOLATILE_CLOCK_KEYS}
 
 
 def _validate_union(
-    value: Any,
+    value: object,
     args: tuple[Any, ...],
     tp: Any,
     *,
     path: str,
-    visited: set[type[Any]],
+    coverage: _ContractCoverage,
 ) -> None:
-    """Validate ``value`` against any branch of a Union, recording only matched TypedDicts."""
+    """Validate ``value`` against any branch of a Union, merging coverage only on match."""
     errors: list[str] = []
     ordered = sorted(args, key=lambda a: (a is types.NoneType) if value is not None else False)
     for branch in ordered:
-        branch_visited: set[type[Any]] = set()
+        branch_coverage = _ContractCoverage()
         try:
-            _validate_value(value, branch, path=path, visited=branch_visited)
+            _validate_value(value, branch, path=path, coverage=branch_coverage)
         except AssertionError as err:
             errors.append(str(err))
         else:
-            visited.update(branch_visited)
+            coverage.merge(branch_coverage)
             return
     raise AssertionError(f"{path}: value {value!r} matched no branch of {tp!r}: {errors}")
 
 
 def _validate_tuple(
-    value: Any,
+    value: object,
     args: tuple[Any, ...],
     *,
     path: str,
-    visited: set[type[Any]],
+    coverage: _ContractCoverage,
 ) -> None:
     """Validate fixed-length or variadic tuple annotations (accepting JSON list serialization)."""
     assert isinstance(value, (tuple, list)), (
@@ -160,16 +214,16 @@ def _validate_tuple(
     )
     if len(args) == 2 and args[1] is Ellipsis:
         for idx, item in enumerate(value):
-            _validate_value(item, args[0], path=f"{path}[{idx}]", visited=visited)
+            _validate_value(item, args[0], path=f"{path}[{idx}]", coverage=coverage)
         return
     assert len(value) == len(args), (
         f"{path}: expected tuple of length {len(args)}, got {len(value)}"
     )
     for idx, (item, item_tp) in enumerate(zip(value, args, strict=True)):
-        _validate_value(item, item_tp, path=f"{path}[{idx}]", visited=visited)
+        _validate_value(item, item_tp, path=f"{path}[{idx}]", coverage=coverage)
 
 
-def _validate_primitive(value: Any, tp: Any, *, path: str) -> None:
+def _validate_primitive(value: object, tp: Any, *, path: str) -> None:
     """Validate scalar primitive types with strict bool vs int/float separation."""
     if tp is bool:
         assert isinstance(value, bool), (
@@ -195,15 +249,35 @@ def _validate_primitive(value: Any, tp: Any, *, path: str) -> None:
     assert isinstance(value, tp), f"{path}: expected {tp!r}, got {value!r} ({type(value).__name__})"
 
 
+def _validate_mapping(
+    value: object,
+    origin: Any,
+    args: tuple[Any, ...],
+    *,
+    path: str,
+    coverage: _ContractCoverage,
+) -> None:
+    """Validate ``dict`` (strict concrete dict for JSON wire safety) or ``Mapping`` annotations."""
+    if origin is dict:
+        assert isinstance(value, dict), f"{path}: expected dict, got {type(value).__name__}"
+    else:
+        assert isinstance(value, Mapping), f"{path}: expected Mapping, got {type(value).__name__}"
+    key_tp = args[0] if len(args) >= 1 else Any
+    val_tp = args[1] if len(args) >= 2 else Any
+    for k, v in value.items():
+        _validate_value(k, key_tp, path=f"{path}.key({k!r})", coverage=coverage)
+        _validate_value(v, val_tp, path=f"{path}[{k!r}]", coverage=coverage)
+
+
 def _validate_value(
-    value: Any,
+    value: object,
     annotation: Any,
     *,
     path: str,
-    visited: set[type[Any]],
+    coverage: _ContractCoverage,
 ) -> None:
     """Recursively validate ``value`` against a runtime Python type annotation."""
-    tp = _unwrap_annotation(annotation)
+    tp, aliases, _ = _inspect_annotation(annotation)
 
     if tp is Any or tp is object:
         return
@@ -211,7 +285,7 @@ def _validate_value(
         assert value is None, f"{path}: expected None, got {value!r} ({type(value).__name__})"
         return
     if typing.is_typeddict(tp):
-        assert_matches_typeddict(value, tp, path=path, visited=visited)
+        _validate_typeddict(value, tp, path=path, coverage=coverage)
         return
 
     origin = typing.get_origin(tp)
@@ -221,47 +295,44 @@ def _validate_value(
         assert any(type(value) is type(lit) and value == lit for lit in args), (
             f"{path}: value {value!r} not in Literal{args!r}"
         )
+        for alias in aliases:
+            coverage.literal_values.setdefault(alias, set()).add(value)
         return
     if origin in (typing.Union, types.UnionType):
-        _validate_union(value, args, tp, path=path, visited=visited)
+        _validate_union(value, args, tp, path=path, coverage=coverage)
         return
     if origin is list:
         assert isinstance(value, list), f"{path}: expected list, got {type(value).__name__}"
         item_tp = args[0] if args else Any
         for idx, item in enumerate(value):
-            _validate_value(item, item_tp, path=f"{path}[{idx}]", visited=visited)
+            _validate_value(item, item_tp, path=f"{path}[{idx}]", coverage=coverage)
         return
     if origin is tuple:
-        _validate_tuple(value, args, path=path, visited=visited)
+        _validate_tuple(value, args, path=path, coverage=coverage)
         return
     if origin in (dict, Mapping):
-        assert isinstance(value, Mapping), f"{path}: expected dict, got {type(value).__name__}"
-        key_tp = args[0] if len(args) >= 1 else Any
-        val_tp = args[1] if len(args) >= 2 else Any
-        for k, v in value.items():
-            _validate_value(k, key_tp, path=f"{path}.key({k!r})", visited=visited)
-            _validate_value(v, val_tp, path=f"{path}[{k!r}]", visited=visited)
+        _validate_mapping(value, origin, args, path=path, coverage=coverage)
         return
     _validate_primitive(value, tp, path=path)
 
 
-def assert_matches_typeddict(
+def _validate_typeddict(
     payload: object,
     schema_cls: type[Any],
     *,
     path: str,
-    visited: set[type[Any]] | None = None,
+    coverage: _ContractCoverage,
 ) -> None:
-    """Recursively assert that ``payload`` conforms to ``schema_cls`` and all nested types."""
-    assert isinstance(payload, Mapping), (
-        f"{path}: expected Mapping for {schema_cls.__name__}, got {type(payload).__name__}"
+    """Recursively validate ``payload`` against ``schema_cls`` and update ``coverage``."""
+    assert isinstance(payload, dict), (
+        f"{path}: expected dict for {schema_cls.__name__}, got {type(payload).__name__}"
     )
     hints = typing.get_type_hints(schema_cls, include_extras=True)
     base_optional = set(getattr(schema_cls, "__optional_keys__", ()))
     required: set[str] = set()
     optional: set[str] = set()
     for key, hint in hints.items():
-        override = _key_required_override(hint)
+        _, _, override = _inspect_annotation(hint)
         if override is False or (override is None and key in base_optional):
             optional.add(key)
         else:
@@ -274,18 +345,60 @@ def assert_matches_typeddict(
     assert not missing, f"{path}: missing required keys {sorted(missing)}"
     assert not extra, f"{path}: unexpected extra keys {sorted(extra)}"
 
-    local_visited = visited if visited is not None else set()
-    local_visited.add(schema_cls)
+    coverage.typeddicts.add(schema_cls)
+    non_none = coverage.non_none_fields.setdefault(schema_cls, set())
     for key, val in payload.items():
-        _validate_value(val, hints[key], path=f"{path}.{key}", visited=local_visited)
+        _validate_value(val, hints[key], path=f"{path}.{key}", coverage=coverage)
+        if val is not None:
+            non_none.add(key)
+
+
+def assert_matches_typeddict(
+    payload: object,
+    schema_cls: type[Any],
+    *,
+    path: str,
+    coverage: _ContractCoverage | None = None,
+    forbid_secrets: Iterable[str] = (),
+) -> str:
+    """Assert ``payload`` conforms to ``schema_cls``, strict JSON wire-safety, and redaction."""
+    local_coverage = coverage if coverage is not None else _ContractCoverage()
+    _validate_typeddict(payload, schema_cls, path=path, coverage=local_coverage)
+    wire_json = _assert_json_wire_safe(payload, path=path)
+    for secret in forbid_secrets:
+        assert secret not in wire_json, f"{path}: leaked secret {secret!r} in WS payload"
+    return wire_json
 
 
 def _all_schema_typeddicts() -> set[type[Any]]:
-    """Return every ``TypedDict`` class exported by ``frontend.schemas``."""
-    return {obj for _, obj in inspect.getmembers(ws_schemas) if typing.is_typeddict(obj)}
+    """Return every ``TypedDict`` class declared by ``frontend.schemas``."""
+    return {
+        obj
+        for name, obj in inspect.getmembers(ws_schemas)
+        if not name.startswith("_")
+        and typing.is_typeddict(obj)
+        and getattr(obj, "__module__", None) == ws_schemas.__name__
+    }
+
+
+def _all_schema_literal_aliases() -> set[typing.TypeAliasType]:
+    """Return every ``Literal`` type alias declared by ``frontend.schemas``."""
+    return {
+        obj
+        for name, obj in inspect.getmembers(ws_schemas)
+        if not name.startswith("_")
+        and isinstance(obj, typing.TypeAliasType)
+        and typing.get_origin(obj.__value__) is Literal
+    }
+
+
+def _literal_values(alias: typing.TypeAliasType) -> frozenset[Any]:
+    """Extract the literal member values from a PEP 695 ``type X = Literal[...]`` alias."""
+    return frozenset(typing.get_args(alias.__value__))
 
 
 type _SampleTag = Literal["alpha", "beta"]
+type _SampleNumOrBool = Literal[1, True]
 
 
 class _SampleNested(TypedDict):
@@ -296,10 +409,158 @@ class _SampleNested(TypedDict):
     opt: NotRequired[str | None]
 
 
+class _SamplePartial(TypedDict, total=False):
+    must: Required[str]
+    maybe: int
+
+
+class _SampleUnionA(TypedDict):
+    kind: Literal["a"]
+    score: int
+
+
+class _SampleUnionB(TypedDict):
+    kind: Literal["b"]
+    label: str
+
+
+class _SampleAnyBox(TypedDict):
+    raw: dict[str, Any]
+
+
 class _SampleOuter(TypedDict):
     items: list[_SampleNested]
     pair: tuple[float, float]
     extra: ReadOnly[dict[str, int]]
+
+
+class _DashboardSectionContract(TypedDict):
+    type: Literal["grid"]
+    cards: list[dict[str, Any]]
+    column_span: NotRequired[int]
+
+
+class _DashboardViewContract(TypedDict):
+    title: str
+    path: str
+    icon: str
+    type: Literal["sections"]
+    max_columns: int
+    sections: list[_DashboardSectionContract]
+    subview: NotRequired[bool]
+    show_icon_and_title: NotRequired[bool]
+
+
+class _DashboardConfigContract(TypedDict):
+    title: str
+    views: list[_DashboardViewContract]
+
+
+class _WidgetWsParams(TypedDict, total=False):
+    language: str
+    unit: str
+    scope: str
+    entry_id: str
+
+
+class _DashboardWsParams(TypedDict, total=False):
+    language: str
+    view: str
+    section: str
+    unit: str
+    entry_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class _WidgetContractCase:
+    """Declarative WS contract test case pairing one-shot, subscribe, and schema."""
+
+    ws_type: str
+    subscribe_type: str
+    schema: type[Any]
+    params: _WidgetWsParams
+    label: str
+
+
+_WIDGET_CONTRACT_CASES: Final[tuple[_WidgetContractCase, ...]] = (
+    _WidgetContractCase(
+        WS_TYPE_HOUSE_OVERVIEW,
+        WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
+        HouseOverviewPayload,
+        {"language": "en"},
+        "house_overview",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_ROOM_OVERVIEW,
+        WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+        RoomOverviewPayload,
+        {"unit": "slave_2", "language": "en"},
+        "room_overview.slave_2",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_ROOM_OVERVIEW,
+        WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+        RoomOverviewPayload,
+        {"unit": "slave_4", "language": "en"},
+        "room_overview.slave_4",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_CROSS_VENTILATION,
+        WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+        CrossVentilationPayload,
+        {"language": "en"},
+        "cross_ventilation",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_CLIMATE_HISTORY_META,
+        WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+        ClimateHistoryMetaPayload,
+        {"scope": "house", "language": "en"},
+        "climate_history_meta.house",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_CLIMATE_HISTORY_META,
+        WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+        ClimateHistoryMetaPayload,
+        {"scope": "room", "unit": "slave_2", "language": "en"},
+        "climate_history_meta.room",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_CLIMATE_MATRIX,
+        WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
+        ClimateMatrixPayload,
+        {"language": "en"},
+        "climate_matrix",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_UNIT_SETTINGS,
+        WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+        UnitSettingsPayload,
+        {"unit": "slave_2", "language": "en"},
+        "unit_settings.slave_2",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_UNIT_SETTINGS,
+        WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+        UnitSettingsPayload,
+        {"unit": "slave_3", "language": "en"},
+        "unit_settings.slave_3",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_FILTER_MAINTENANCE,
+        WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
+        FilterMaintenancePayload,
+        {"language": "en"},
+        "filter_maintenance",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_SYSTEM_HEALTH,
+        WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+        SystemHealthPayload,
+        {"language": "en"},
+        "system_health",
+    ),
+)
 
 
 def _build_rich_rooms_and_states() -> tuple[list[RoomConfig], dict[str, RoomState]]:
@@ -309,7 +570,7 @@ def _build_rich_rooms_and_states() -> tuple[list[RoomConfig], dict[str, RoomStat
         last_attempt=ts,
         last_successful_read=None,
         consecutive_failures=3,
-        last_error="Timeout on /dev/serial/by-id/usb-meltem R00A002",
+        last_error=f"Timeout on {_SERIAL_PORT} R00A002",
         last_error_timed_out=True,
     )
     offline_flow = ReadHealth(
@@ -331,6 +592,7 @@ def _build_rich_rooms_and_states() -> tuple[list[RoomConfig], dict[str, RoomStat
             supply_air_flow=50,
             extract_air_flow=0,
             target_level=50,
+            extract_target_level=0,
             operation_mode="unbalanced",
             preset_mode="high",
             intensive_active=False,
@@ -533,7 +795,7 @@ def _register_rich_entities(hass: HomeAssistant, entry: MockConfigEntry) -> None
 async def _setup_rich_meltem_entry(
     hass: HomeAssistant,
 ) -> tuple[MockConfigEntry, MeltemDataUpdateCoordinator, dict[str, float | int | None]]:
-    """Attach a richly populated Meltem entry with faults, write outcomes, and diagnostics."""
+    """Attach a richly populated Meltem entry with faults, all write outcomes, and diagnostics."""
     ts = dt_util.utcnow()
     fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
     rooms, states = _build_rich_rooms_and_states()
@@ -556,43 +818,46 @@ async def _setup_rich_meltem_entry(
 
     coord.room_runtime("slave_5").read_failures = 4
     coord.room_runtime("slave_5").last_read_error = RoomReadError(
-        "Timeout on /dev/serial/by-id/usb-meltem R00A005", ts
+        f"Timeout on {_SERIAL_PORT} R00A005", ts
     )
-    coord._last_job_error = MeltemModbusError("Lost /dev/serial/by-id/usb-meltem R00A001")
+    coord._last_job_error = MeltemModbusError(f"Lost {_SERIAL_PORT} R00A001")
     coord._scheduler.backoff_seconds = 10.0
 
-    # Seed diverse write confirmation states across room controls and settings.
-    coord.write_confirmations.record_pending("slave_2", "airflow_levels", (50, 0), baseline=fresh)
-    coord.write_confirmations.set_status(
-        "slave_2", "airflow_levels", "mismatch", actual_value=(40, 40)
-    )
-    coord.write_confirmations.record_pending(
-        "slave_2", "control_setting:humidity_starting_point", 55, baseline=fresh
-    )
-    coord.write_confirmations.set_status(
-        "slave_2", "control_setting:humidity_starting_point", "confirmed", actual_value=55
-    )
-    coord.write_confirmations.record_pending(
-        "slave_2", "control_setting:co2_starting_point", 800, baseline=fresh
-    )
-    coord.write_confirmations.set_status(
-        "slave_2",
-        "control_setting:co2_starting_point",
-        "failed",
-        error="Bus busy on /dev/serial/by-id/usb-meltem",
-    )
+    # Seed every WriteStatusKind across room controls and settings.
     coord.set_external_input_enabled("slave_3", "external_input_level", True)
     coord._optional_reads.store_external_input_value("slave_3", "external_input_level", 65)
-    coord.write_confirmations.record_pending(
-        "slave_3", "external_input:external_input_level", 65, baseline=fresh
+    write_seeds: tuple[
+        tuple[str, str, WriteValue, WriteStatus, WriteValue | None, str | None], ...
+    ] = (
+        ("slave_2", "airflow_levels", (50, 0), "mismatch", (40, 40), None),
+        ("slave_2", "control_setting:humidity_starting_point", 55, "confirmed", 55, None),
+        ("slave_2", "control_setting:humidity_min_level", 20, "unconfirmed", None, None),
+        (
+            "slave_2",
+            "control_setting:co2_starting_point",
+            800,
+            "failed",
+            None,
+            f"Bus busy on {_SERIAL_PORT}",
+        ),
+        ("slave_3", "external_input:external_input_level", 65, "pending", None, None),
+        ("slave_4", "preset_mode", "medium", "confirmed", "medium", None),
+        ("slave_4", "operation_mode", "humidity_control", "unverifiable", None, None),
+        ("slave_4", "airflow_levels", (35, 35), "superseded", None, None),
+        (
+            "slave_5",
+            "operation_mode",
+            "manual",
+            "failed",
+            None,
+            f"Bus error on {_SERIAL_PORT} R00A005",
+        ),
     )
-    coord.write_confirmations.set_status(
-        "slave_3", "external_input:external_input_level", "pending"
-    )
-    coord.write_confirmations.record_pending("slave_4", "preset_mode", "medium", baseline=fresh)
-    coord.write_confirmations.set_status(
-        "slave_4", "preset_mode", "confirmed", actual_value="medium"
-    )
+    for room_key, write_key, expected, status, actual, error in write_seeds:
+        coord.write_confirmations.record_pending(room_key, write_key, expected, baseline=fresh)
+        coord.write_confirmations.set_status(
+            room_key, write_key, status, actual_value=actual, error=error
+        )
 
     # Seed optional gateway telemetry and cumulative counters.
     coord.optional_gateway_reads["connected_devices"].store_value(4)
@@ -607,22 +872,119 @@ async def _setup_rich_meltem_entry(
     return entry, coord, transport_diag
 
 
+def _bring_guest_online(coord: MeltemDataUpdateCoordinator) -> None:
+    """Bring ``slave_5`` online with fresh airflow and filter readings so house totals complete."""
+    coord.room_runtime("slave_5").read_failures = 0
+    coord.room_runtime("slave_5").last_read_error = None
+    coord.data["slave_5"] = with_fresh_read_groups(
+        RoomState(
+            supply_air_flow=25,
+            extract_air_flow=25,
+            operation_mode="manual",
+            days_until_filter_change=90,
+            filter_change_due=False,
+        ),
+        "flow",
+        "flow_control",
+        "filter",
+    )
+
+
+def _validate_dashboard_ws_contracts(
+    hass: HomeAssistant,
+    *,
+    prefix: str,
+    loaded: bool,
+) -> None:
+    """Validate ``WS_TYPE_DASHBOARD_CONFIG`` across full dashboard, view, and section modes."""
+    full_payload = ws_call(hass, WS_TYPE_DASHBOARD_CONFIG, language="en")
+    assert_matches_typeddict(full_payload, _DashboardConfigContract, path=f"{prefix}.full")
+    assert full_payload["views"]
+
+    views = (
+        ("overview", "climate", "maintenance", "cross-ventilation", "room")
+        if loaded
+        else ("overview",)
+    )
+    for view in views:
+        view_params: _DashboardWsParams = {"view": view, "language": "en"}
+        if view == "room":
+            view_params["unit"] = "slave_2"
+        view_payload = ws_call(hass, WS_TYPE_DASHBOARD_CONFIG, **view_params)
+        assert_matches_typeddict(view_payload, _DashboardViewContract, path=f"{prefix}.view.{view}")
+
+    sections = ("house", "room", "system_health") if loaded else ("house",)
+    for section in sections:
+        section_params: _DashboardWsParams = {"section": section, "language": "en"}
+        if section == "room":
+            section_params["unit"] = "slave_2"
+        section_payload = ws_call(hass, WS_TYPE_DASHBOARD_CONFIG, **section_params)
+        assert_matches_typeddict(
+            section_payload, _DashboardSectionContract, path=f"{prefix}.section.{section}"
+        )
+
+    if loaded:
+        unknown_payload = ws_call(
+            hass, WS_TYPE_DASHBOARD_CONFIG, entry_id="unknown-entry", language="en"
+        )
+        assert_matches_typeddict(
+            unknown_payload, _DashboardConfigContract, path=f"{prefix}.unknown_entry"
+        )
+
+
+def _assert_full_schema_coverage(coverage: _ContractCoverage) -> None:
+    """Assert 100% of schema TypedDicts, non-None fields, and reachable Literal values ran."""
+    all_schemas = _all_schema_typeddicts()
+    assert all_schemas, "Expected TypedDict schemas in frontend.schemas"
+    unvisited = sorted(td.__name__ for td in (all_schemas - coverage.typeddicts))
+    assert not unvisited, (
+        f"{len(unvisited)}/{len(all_schemas)} schema TypedDicts were not validated: {unvisited}"
+    )
+
+    missing_non_none: dict[str, list[str]] = {}
+    for schema_cls in sorted(all_schemas, key=lambda cls: cls.__name__):
+        hints = typing.get_type_hints(schema_cls, include_extras=True)
+        seen = coverage.non_none_fields.get(schema_cls, set())
+        missing = sorted(set(hints) - seen)
+        if missing:
+            missing_non_none[schema_cls.__name__] = missing
+    assert not missing_non_none, (
+        f"Schema TypedDict fields were never validated with a non-None value: {missing_non_none}"
+    )
+
+    missing_literals: dict[str, list[Any]] = {}
+    for alias in sorted(_all_schema_literal_aliases(), key=lambda a: a.__name__):
+        expected = _literal_values(alias) - _RESERVED_LITERAL_VALUES.get(alias, frozenset())
+        seen_vals = coverage.literal_values.get(alias, set())
+        missing = sorted(expected - seen_vals, key=repr)
+        if missing:
+            missing_literals[alias.__name__] = missing
+    assert not missing_literals, (
+        f"Reachable schema Literal values were never emitted and validated: {missing_literals}"
+    )
+
+
 def test_recursive_typeddict_validator_enforces_strict_contracts() -> None:
-    """Verify the recursive validator enforces key exactness, strict bool/int/float, and Literals."""
-    visited: set[type[Any]] = set()
-    assert_matches_typeddict(
-        {
-            "items": [{"flag": True, "count": 2, "ratio": 1, "tag": "alpha", "opt": None}],
-            "pair": [1.0, 2.5],
-            "extra": {"k": 3},
-        },
+    """Verify the recursive validator enforces exact keys, strict types, wire safety, and coverage."""
+
+    def _outer(**item_overrides: object) -> dict[str, Any]:
+        item: dict[str, object] = {"flag": True, "count": 2, "ratio": 1.0, "tag": "alpha"}
+        item.update(item_overrides)
+        return {"items": [item], "pair": [1.0, 2.5], "extra": {"k": 3}}
+
+    coverage = _ContractCoverage()
+    wire = assert_matches_typeddict(
+        _outer(ratio=1, opt=None),
         _SampleOuter,
         path="valid",
-        visited=visited,
+        coverage=coverage,
     )
-    assert visited == {_SampleOuter, _SampleNested}
+    assert '"alpha"' in wire
+    assert coverage.typeddicts == {_SampleOuter, _SampleNested}
+    assert coverage.non_none_fields[_SampleNested] == {"flag", "count", "ratio", "tag"}
+    assert coverage.literal_values[_SampleTag] == {"alpha"}
 
-    # NotRequired key may be omitted cleanly.
+    # NotRequired keys may be omitted cleanly; total=False enforces Required overrides.
     assert_matches_typeddict(
         {
             "items": [{"flag": False, "count": 0, "ratio": 0.5, "tag": "beta"}],
@@ -632,10 +994,11 @@ def test_recursive_typeddict_validator_enforces_strict_contracts() -> None:
         _SampleOuter,
         path="omitted_not_required",
     )
-
+    assert_matches_typeddict({"must": "ok"}, _SamplePartial, path="partial_required_only")
+    with pytest.raises(AssertionError, match="missing required keys"):
+        assert_matches_typeddict({"maybe": 1}, _SamplePartial, path="partial_missing_required")
     with pytest.raises(AssertionError, match="missing required keys"):
         assert_matches_typeddict({"items": [], "pair": [1, 2]}, _SampleOuter, path="missing")
-
     with pytest.raises(AssertionError, match="unexpected extra keys"):
         assert_matches_typeddict(
             {"items": [], "pair": [1, 2], "extra": {}, "rogue": 1},
@@ -643,87 +1006,95 @@ def test_recursive_typeddict_validator_enforces_strict_contracts() -> None:
             path="extra",
         )
 
-    with pytest.raises(AssertionError, match="expected bool"):
+    # MappingProxyType must be rejected for both TypedDict payloads and concrete dict fields.
+    with pytest.raises(AssertionError, match="expected dict"):
         assert_matches_typeddict(
-            {
-                "items": [{"flag": 1, "count": 2, "ratio": 1.0, "tag": "alpha"}],
-                "pair": [1, 2],
-                "extra": {},
-            },
+            MappingProxyType({"items": [], "pair": [1, 2], "extra": {}}),
             _SampleOuter,
-            path="int_as_bool",
+            path="mapping_proxy_root",
+        )
+    with pytest.raises(AssertionError, match="expected dict"):
+        assert_matches_typeddict(
+            {"items": [], "pair": [1, 2], "extra": MappingProxyType({"k": 1})},
+            _SampleOuter,
+            path="mapping_proxy_field",
         )
 
-    with pytest.raises(AssertionError, match="expected int"):
-        assert_matches_typeddict(
-            {
-                "items": [{"flag": True, "count": True, "ratio": 1.0, "tag": "alpha"}],
-                "pair": [1, 2],
-                "extra": {},
-            },
-            _SampleOuter,
-            path="bool_as_int",
-        )
+    # Strict bool vs int/float separation, finite floats, and Literal validation.
+    for overrides, pattern in (
+        ({"flag": 1}, "expected bool"),
+        ({"count": True}, "expected int"),
+        ({"ratio": False}, "expected float"),
+        ({"ratio": math.nan}, "expected finite float"),
+        ({"ratio": math.inf}, "expected finite float"),
+        ({"ratio": -math.inf}, "expected finite float"),
+        ({"tag": "gamma"}, "Literal"),
+    ):
+        with pytest.raises(AssertionError, match=pattern):
+            assert_matches_typeddict(_outer(**overrides), _SampleOuter, path=f"bad_{pattern}")
 
-    with pytest.raises(AssertionError, match="expected float"):
-        assert_matches_typeddict(
-            {
-                "items": [{"flag": True, "count": 1, "ratio": False, "tag": "alpha"}],
-                "pair": [1, 2],
-                "extra": {},
-            },
-            _SampleOuter,
-            path="bool_as_float",
-        )
+    # Strict JSON wire-safety catches NaN/unserializable values even inside dict[str, Any].
+    for bad_raw in ({"x": math.nan}, {"x": object()}):
+        with pytest.raises(AssertionError, match="strict JSON wire-safe"):
+            assert_matches_typeddict({"raw": bad_raw}, _SampleAnyBox, path="bad_json_any")
 
-    for bad_float in (math.nan, math.inf, -math.inf):
-        with pytest.raises(AssertionError, match="expected finite float"):
-            assert_matches_typeddict(
-                {
-                    "items": [{"flag": True, "count": 1, "ratio": bad_float, "tag": "alpha"}],
-                    "pair": [1, 2],
-                    "extra": {},
-                },
-                _SampleOuter,
-                path="non_finite_float",
-            )
-
+    # Literal matching checks exact Python type (False != 0, 1 != True).
+    lit_cov = _ContractCoverage()
+    _validate_value(1, _SampleNumOrBool, path="lit_int", coverage=lit_cov)
     with pytest.raises(AssertionError, match="Literal"):
-        assert_matches_typeddict(
-            {
-                "items": [{"flag": True, "count": 1, "ratio": 1.5, "tag": "gamma"}],
-                "pair": [1, 2],
-                "extra": {},
-            },
-            _SampleOuter,
-            path="bad_literal",
-        )
+        _validate_value(False, Literal[0], path="lit_bool_as_int", coverage=lit_cov)
 
+    # Failed union branches must never pollute coverage.
+    union_cov = _ContractCoverage()
+    _validate_value(
+        {"kind": "b", "label": "ok"},
+        _SampleUnionA | _SampleUnionB,
+        path="union_backtrack",
+        coverage=union_cov,
+    )
+    assert union_cov.typeddicts == {_SampleUnionB}
+    assert _SampleUnionA not in union_cov.non_none_fields
 
-def _literal_values(alias: typing.TypeAliasType) -> frozenset[Any]:
-    """Extract the literal member values from a PEP 695 ``type X = Literal[...]`` alias."""
-    return frozenset(typing.get_args(alias.__value__))
+    # Variadic tuples and fixed tuple length checks.
+    _validate_value([1, 2, 3], tuple[int, ...], path="variadic_tuple", coverage=union_cov)
+    with pytest.raises(AssertionError, match="expected tuple of length 2"):
+        _validate_value([1.0], tuple[float, float], path="short_tuple", coverage=union_cov)
 
 
 def test_schema_literal_aliases_match_canonical_backend_types() -> None:
-    """Ensure local AST-only Literal aliases in ``schemas.py`` never drift from backend types."""
-    assert _literal_values(ws_schemas.ConnectionKind) == _literal_values(ConnectionType)
-    assert _literal_values(ws_schemas.ConnectionKind) == frozenset(
-        {CONNECTION_SERIAL, CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP}
-    )
-    assert _literal_values(ws_schemas.HeatRecoveryStatusKind) == _literal_values(
-        HeatRecoveryEfficiencyStatus
-    )
-    assert _literal_values(ws_schemas.LevelSourceKind) == _literal_values(LevelSource)
-    assert _literal_values(ws_schemas.LevelSourceKind) == frozenset(
-        {LEVEL_SOURCE_PENDING, LEVEL_SOURCE_TARGET, LEVEL_SOURCE_MEASURED}
-    )
-    assert _literal_values(ws_schemas.WriteStatusKind) == _literal_values(WriteStatus)
-    assert _literal_values(ws_schemas.SettingUnitKind) == frozenset(
-        ws_widgets_maintenance._SETTING_UNIT_BY_KEY.values()
-    )
-    assert _literal_values(ws_schemas.ClimateChartScope) == frozenset({"room", "house"})
-    assert _literal_values(ws_schemas.AlertSeverity) == frozenset({"error", "warning", "info"})
+    """Ensure every local AST-only Literal alias in ``schemas.py`` matches canonical backend sets."""
+    canonical_sets: dict[typing.TypeAliasType, tuple[frozenset[Any], ...]] = {
+        ws_schemas.AlertSeverity: (
+            frozenset({"error", "warning", "info"}),
+            frozenset(ws_widgets_overview._ALERT_SEVERITY_RANK),
+        ),
+        ws_schemas.ClimateChartScope: (
+            frozenset({"room", "house"}),
+            frozenset(ws_api_mod._CLIMATE_CHART_SCOPES),
+        ),
+        ws_schemas.ConnectionKind: (
+            _literal_values(ConnectionType),
+            frozenset({CONNECTION_SERIAL, CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP}),
+        ),
+        ws_schemas.HeatRecoveryStatusKind: (_literal_values(HeatRecoveryEfficiencyStatus),),
+        ws_schemas.LevelSourceKind: (
+            _literal_values(LevelSource),
+            frozenset({LEVEL_SOURCE_PENDING, LEVEL_SOURCE_TARGET, LEVEL_SOURCE_MEASURED}),
+        ),
+        ws_schemas.SettingUnitKind: (
+            frozenset(ws_widgets_maintenance._SETTING_UNIT_BY_KEY.values()),
+        ),
+        ws_schemas.WriteStatusKind: (
+            _literal_values(WriteStatus),
+            frozenset(ws_widget_common._WRITE_STATUS_PRIORITY),
+            frozenset(ws_widgets_maintenance._WRITE_SEVERITY_ORDER),
+        ),
+    }
+    assert set(canonical_sets) == _all_schema_literal_aliases()
+    for alias, expected_groups in canonical_sets.items():
+        actual = _literal_values(alias)
+        for expected in expected_groups:
+            assert actual == expected, f"Drift in {alias.__name__}: {actual!r} != {expected!r}"
 
 
 def test_schema_exports_match_all_and_generated_ts() -> None:
@@ -750,10 +1121,28 @@ async def test_overview_and_cross_vent_ws_contracts(hass: HomeAssistant) -> None
     assert house_admin["found"] is True
     assert house_admin["active_cross_ventilation"]["active"] is True
     assert house_admin["alerts"]
-    assert_matches_typeddict(house_admin, HouseOverviewPayload, path="house_overview.admin")
+    assert house_admin["totals_complete"] is False
+    guest_admin = next(u for u in house_admin["units"] if u["key"] == "slave_5")
+    assert guest_admin["write_status"] == "failed"
+    assert guest_admin["write_status_detail"] is not None
+    assert REDACTED in guest_admin["write_status_detail"]
+    assert_matches_typeddict(
+        house_admin,
+        HouseOverviewPayload,
+        path="house_overview.admin",
+        forbid_secrets=_SERIAL_SECRETS,
+    )
 
     house_user = build_house_overview_response(hass, language="de", is_admin=False)
-    assert_matches_typeddict(house_user, HouseOverviewPayload, path="house_overview.non_admin")
+    guest_user = next(u for u in house_user["units"] if u["key"] == "slave_5")
+    assert guest_user["write_status"] == "failed"
+    assert guest_user["write_status_detail"] is None
+    assert_matches_typeddict(
+        house_user,
+        HouseOverviewPayload,
+        path="house_overview.non_admin",
+        forbid_secrets=_SERIAL_SECRETS,
+    )
 
     # Gateway offline alert branch.
     transport_diag["seconds_since_any_answer"] = 120.0
@@ -764,11 +1153,14 @@ async def test_overview_and_cross_vent_ws_contracts(hass: HomeAssistant) -> None
 
     # Room overview across rich VOC/fault unit, balanced HRV/intensive unit, offline unit, and missing.
     hrv_statuses: dict[str, str | None] = {}
+    level_sources: dict[str, str | None] = {}
     for unit_key, is_admin in (
         ("slave_2", True),
         ("slave_2", False),
+        ("slave_3", True),
         ("slave_4", True),
         ("slave_5", True),
+        ("slave_5", False),
         ("missing_unit", True),
     ):
         room_payload = build_room_overview_response(
@@ -776,14 +1168,21 @@ async def test_overview_and_cross_vent_ws_contracts(hass: HomeAssistant) -> None
         )
         if is_admin:
             hrv_statuses[unit_key] = room_payload["heat_recovery_status"]
+            level_sources[unit_key] = room_payload["level_source"]
         assert_matches_typeddict(
             room_payload,
             RoomOverviewPayload,
             path=f"room_overview.{unit_key}.admin_{is_admin}",
+            forbid_secrets=_SERIAL_SECRETS,
         )
+        if unit_key == "slave_5" and not is_admin:
+            assert room_payload["write_status_detail"] is None
     assert hrv_statuses["slave_2"] == "fans_stopped"
     assert hrv_statuses["slave_4"] == "ok"
     assert hrv_statuses["slave_5"] is None
+    assert level_sources["slave_2"] == "target"
+    assert level_sources["slave_3"] == "measured"
+    assert level_sources["slave_4"] == "measured"
 
     # Exercise remaining HeatRecoveryStatusKind branches (small ΔT and missing readings).
     original_bedroom = coord.data["slave_4"]
@@ -808,11 +1207,34 @@ async def test_overview_and_cross_vent_ws_contracts(hass: HomeAssistant) -> None
 
     cv_admin = build_cross_ventilation_response(hass, language="en", is_admin=True)
     assert cv_admin["active_cross_ventilation"]["active"] is True
-    assert_matches_typeddict(cv_admin, CrossVentilationPayload, path="cross_ventilation.admin")
+    assert_matches_typeddict(
+        cv_admin,
+        CrossVentilationPayload,
+        path="cross_ventilation.admin",
+        forbid_secrets=_SERIAL_SECRETS,
+    )
 
     cv_user = build_cross_ventilation_response(hass, language="de", is_admin=False)
-    assert_matches_typeddict(cv_user, CrossVentilationPayload, path="cross_ventilation.non_admin")
+    cv_guest = next(u for u in cv_user["units"] if u["key"] == "slave_5")
+    assert cv_guest["write_status_detail"] is None
+    assert_matches_typeddict(
+        cv_user,
+        CrossVentilationPayload,
+        path="cross_ventilation.non_admin",
+        forbid_secrets=_SERIAL_SECRETS,
+    )
     clear_optimistic_levels(coord, "slave_2")
+
+    # All units online exercises totals_complete=True and non-None aggregate airflow ints.
+    _bring_guest_online(coord)
+    house_complete = build_house_overview_response(hass, language="en")
+    assert house_complete["totals_complete"] is True
+    assert house_complete["total_supply_air_flow"] == 110
+    assert house_complete["total_extract_air_flow"] == 110
+    assert house_complete["total_airflow_balance"] == 0
+    assert_matches_typeddict(
+        house_complete, HouseOverviewPayload, path="house_overview.totals_complete"
+    )
 
 
 async def test_climate_and_settings_ws_contracts(hass: HomeAssistant) -> None:
@@ -858,12 +1280,40 @@ async def test_climate_and_settings_ws_contracts(hass: HomeAssistant) -> None:
             settings,
             UnitSettingsPayload,
             path=f"unit_settings.{unit_key}.admin_{is_admin}",
+            forbid_secrets=_SERIAL_SECRETS,
         )
+        if unit_key == "slave_2":
+            co2_start = next(
+                f for f in settings["co2_settings"] if f["key"] == "co2_starting_point"
+            )
+            hum_min = next(
+                f for f in settings["humidity_settings"] if f["key"] == "humidity_min_level"
+            )
+            assert hum_min["write_status"] == "unconfirmed"
+            assert hum_min["write_status_detail"] is not None
+            assert co2_start["write_status"] == "failed"
+            if is_admin:
+                assert settings["device_url"] is not None
+                assert co2_start["write_status_detail"] is not None
+                assert REDACTED in co2_start["write_status_detail"]
+            else:
+                assert settings["device_url"] is None
+                assert co2_start["write_status_detail"] is None
+
+    # Complete house totals populate non-None float flow values in house climate history meta.
+    _bring_guest_online(coord)
+    complete_meta = build_climate_history_meta_response(hass, scope="house", language="en")
+    assert complete_meta["live"]["supply_air_flow"] == 110.0
+    assert complete_meta["live"]["extract_air_flow"] == 110.0
+    assert complete_meta["live"]["airflow_balance"] == 0.0
+    assert_matches_typeddict(
+        complete_meta, ClimateHistoryMetaPayload, path="climate_meta.house_complete"
+    )
 
 
 async def test_filter_maintenance_and_system_health_ws_contracts(hass: HomeAssistant) -> None:
     """Validate filter maintenance and system health payloads across admin and transport modes."""
-    entry, _coord, _diag = await _setup_rich_meltem_entry(hass)
+    entry, coord, _diag = await _setup_rich_meltem_entry(hass)
 
     filters = build_filter_maintenance_response(hass, language="en")
     assert filters["found"] is True
@@ -874,13 +1324,38 @@ async def test_filter_maintenance_and_system_health_ws_contracts(hass: HomeAssis
     health_admin = build_system_health_response(hass, language="en", is_admin=True)
     assert health_admin["found"] is True
     assert health_admin["gateway"] is not None
+    assert health_admin["gateway"]["connection_type"] == "serial"
+    assert health_admin["gateway"]["last_job_error"] is not None
+    assert REDACTED in health_admin["gateway"]["last_job_error"]
     assert health_admin["cumulative"]["any_enabled"] is True
     assert any(u["read_groups"] and u["recent_writes"] for u in health_admin["units"])
-    assert_matches_typeddict(health_admin, SystemHealthPayload, path="system_health.serial_admin")
+    assert_matches_typeddict(
+        health_admin,
+        SystemHealthPayload,
+        path="system_health.serial_admin",
+        forbid_secrets=_SERIAL_SECRETS,
+    )
 
     health_user = build_system_health_response(hass, language="de", is_admin=False)
-    assert_matches_typeddict(health_user, SystemHealthPayload, path="system_health.non_admin")
+    assert health_user["integration_url"] is None
+    assert health_user["repairs_url"] is None
+    assert health_user["gateway"] is not None
+    assert health_user["gateway"]["device_url"] is None
+    assert health_user["gateway"]["last_job_error"] is None
+    assert all(
+        u["device_url"] is None and u["last_room_error"] is None for u in health_user["units"]
+    )
+    assert all(rg["last_error"] is None for u in health_user["units"] for rg in u["read_groups"])
+    assert health_user["cumulative"]["reset_button_entity_id"] is None
+    assert_matches_typeddict(
+        health_user,
+        SystemHealthPayload,
+        path="system_health.non_admin",
+        forbid_secrets=_SERIAL_SECRETS,
+    )
 
+    tcp_host = "192.0.2.10"
+    coord._last_job_error = MeltemModbusError(f"Connection refused to {tcp_host} R00A001")
     for conn_type, port, label in (
         (CONNECTION_RTU_OVER_TCP, 5020, "rtu_over_tcp"),
         (CONNECTION_MODBUS_TCP, 502, "modbus_tcp"),
@@ -889,119 +1364,243 @@ async def test_filter_maintenance_and_system_health_ws_contracts(hass: HomeAssis
             entry,
             data={
                 CONF_CONNECTION_TYPE: conn_type,
-                CONF_HOST: "192.0.2.10",
+                CONF_HOST: tcp_host,
                 CONF_NETWORK_PORT: port,
             },
         )
         payload = build_system_health_response(hass, language="en")
         assert payload["gateway"] is not None
         assert payload["gateway"]["connection_type"] == label
-        assert_matches_typeddict(payload, SystemHealthPayload, path=f"system_health.{label}")
-
-    hass.config_entries.async_update_entry(entry, data={CONF_PORT: "/dev/serial/by-id/usb-meltem"})
-
-
-async def test_unloaded_and_full_schema_typeddict_coverage(hass: HomeAssistant) -> None:
-    """All 8 builders (unloaded + live WS dispatch) must cover 100% of ``schemas.py`` TypedDicts."""
-    visited: set[type[Any]] = set()
-
-    # 1. Unloaded integration returns valid calm empty payloads for all 8 builders.
-    unloaded_checks: tuple[tuple[object, type[Any], str], ...] = (
-        (
-            build_house_overview_response(hass, language="en"),
-            HouseOverviewPayload,
-            "unloaded.house",
-        ),
-        (
-            build_room_overview_response(hass, unit="slave_2", language="en"),
-            RoomOverviewPayload,
-            "unloaded.room",
-        ),
-        (
-            build_cross_ventilation_response(hass, language="en"),
-            CrossVentilationPayload,
-            "unloaded.cross_vent",
-        ),
-        (
-            build_climate_history_meta_response(hass, scope="house", language="en"),
-            ClimateHistoryMetaPayload,
-            "unloaded.climate_meta",
-        ),
-        (
-            build_climate_matrix_response(hass, language="en"),
-            ClimateMatrixPayload,
-            "unloaded.climate_matrix",
-        ),
-        (
-            build_unit_settings_response(hass, unit="slave_2", language="en"),
-            UnitSettingsPayload,
-            "unloaded.unit_settings",
-        ),
-        (
-            build_filter_maintenance_response(hass, language="en"),
-            FilterMaintenancePayload,
-            "unloaded.filter_maintenance",
-        ),
-        (
-            build_system_health_response(hass, language="en"),
+        assert payload["gateway"]["last_job_error"] is not None
+        assert REDACTED in payload["gateway"]["last_job_error"]
+        assert_matches_typeddict(
+            payload,
             SystemHealthPayload,
-            "unloaded.system_health",
-        ),
-    )
-    for payload, schema_cls, path in unloaded_checks:
-        assert_matches_typeddict(payload, schema_cls, path=path, visited=visited)
+            path=f"system_health.{label}",
+            forbid_secrets=(tcp_host, *_SETUP_CODES),
+        )
 
-    # 2. Live rich state dispatched through all 8 registered WS handlers.
-    await _setup_rich_meltem_entry(hass)
-    live_ws_checks: tuple[tuple[str, dict[str, Any], type[Any], str], ...] = (
-        (WS_TYPE_HOUSE_OVERVIEW, {"language": "en"}, HouseOverviewPayload, "ws.house_overview"),
-        (
-            WS_TYPE_ROOM_OVERVIEW,
-            {"unit": "slave_2", "language": "en"},
+
+async def test_ws_payloads_sanitize_non_finite_numbers(hass: HomeAssistant) -> None:
+    """Every WS widget builder must sanitize NaN/Infinity inputs into strict finite JSON."""
+    entry, coord, transport_diag = await _setup_rich_meltem_entry(hass)
+    entity_index = resolve_entry_entity_index(hass, entry.entry_id, ("slave_2", "slave_4"))
+
+    # Poison room telemetry, HA thermal sensor states, transport stats, backoff, and RF stats.
+    coord.data["slave_2"] = replace(
+        coord.data["slave_2"],
+        extract_air_temperature=math.nan,
+        supply_air_temperature=math.inf,
+        outdoor_air_temperature=-math.inf,
+        exhaust_temperature=math.nan,
+        absolute_humidity_extract_air=math.inf,
+        absolute_humidity_supply_air=-math.inf,
+    )
+    coord.data["slave_4"] = replace(coord.data["slave_4"], outdoor_air_temperature=math.nan)
+
+    for gw_key, bad_state in (
+        ("gateway_heat_recovery_power", "nan"),
+        ("gateway_heat_recovery_energy", "inf"),
+        ("gateway_heat_loss_power", "-inf"),
+        ("gateway_heat_loss_energy", "NaN"),
+    ):
+        hass.states.async_set(entity_index.gateway[gw_key], bad_state)
+    for unit_key, bad_state in (
+        ("heat_recovery_power", "nan"),
+        ("heat_recovery_energy", "inf"),
+        ("heat_loss_power", "-inf"),
+        ("heat_loss_energy", "NaN"),
+    ):
+        hass.states.async_set(entity_index.units["slave_2"][unit_key], bad_state)
+
+    transport_diag["mean_response_time_ms"] = math.nan
+    transport_diag["request_success_rate"] = math.inf
+    transport_diag["last_answer_timestamp"] = -math.inf
+    transport_diag["seconds_since_any_answer"] = math.nan
+    coord._scheduler.backoff_seconds = math.inf
+    coord.optional_gateway_reads["rf_statistics"].store_value(
+        GatewayRfStatistics(28, 21, math.nan, math.inf)
+    )
+
+    payloads: dict[str, dict[str, Any]] = {}
+    for case in _WIDGET_CONTRACT_CASES:
+        payload = ws_call(hass, case.ws_type, **case.params)
+        assert_matches_typeddict(payload, case.schema, path=f"non_finite.{case.label}")
+        payloads[case.label] = payload
+
+    house = payloads["house_overview"]
+    assert house["outdoor_air_temperature"] is None
+    assert house["heat_recovery_energy_kwh"] is None
+    assert house["heat_loss_energy_kwh"] is None
+    assert house["gateway_connected"] is None
+
+    living = payloads["room_overview.slave_2"]
+    assert living["extract_air_temperature"] is None
+    assert living["supply_air_temperature"] is None
+    assert living["outdoor_air_temperature"] is None
+    assert living["exhaust_temperature"] is None
+    assert living["dehumidification_possible"] is None
+    assert living["heat_recovery_efficiency"] is None
+
+    gw = payloads["system_health"]["gateway"]
+    assert gw is not None
+    assert gw["connected"] is None
+    assert gw["mean_response_time_ms"] is None
+    assert gw["request_success_rate"] is None
+    assert gw["last_answer_iso"] is None
+    assert gw["backoff_seconds"] is None
+    assert gw["rf_load_current_hour"] is None
+
+
+async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """All 17 WS commands (unloaded, live, push, fallback) must cover 100% of ``schemas.py``."""
+    monkeypatch.setattr(ws_subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
+    coverage = _ContractCoverage()
+    covered_commands: set[str] = set()
+
+    # 1. Unloaded integration: every WS command returns calm, schema-valid empty payloads.
+    _validate_dashboard_ws_contracts(hass, prefix="unloaded.dashboard", loaded=False)
+    covered_commands.add(WS_TYPE_DASHBOARD_CONFIG)
+
+    for idx, case in enumerate(_WIDGET_CONTRACT_CASES, start=1):
+        unloaded_oneshot = ws_call(hass, case.ws_type, **case.params)
+        assert unloaded_oneshot["found"] is False
+        assert_matches_typeddict(
+            unloaded_oneshot, case.schema, path=f"unloaded.ws.{case.label}", coverage=coverage
+        )
+        covered_commands.add(case.ws_type)
+
+        sub_conn, unsub = ws_subscribe(hass, case.subscribe_type, msg_id=idx, **case.params)
+        initial = sub_conn.events[-1][1]
+        assert_matches_typeddict(
+            initial, case.schema, path=f"unloaded.sub.{case.label}", coverage=coverage
+        )
+        assert _without_volatile_clock(initial) == _without_volatile_clock(unloaded_oneshot)
+        unsub()
+        covered_commands.add(case.subscribe_type)
+
+    unloaded_health_user = ws_call(hass, WS_TYPE_SYSTEM_HEALTH, is_admin=False, language="en")
+    assert unloaded_health_user["found"] is False
+    assert unloaded_health_user["integration_url"] is None
+    assert unloaded_health_user["repairs_url"] is None
+    assert_matches_typeddict(
+        unloaded_health_user,
+        SystemHealthPayload,
+        path="unloaded.ws.system_health.non_admin",
+        coverage=coverage,
+    )
+
+    # 2. Live rich state: dispatch all 17 WS commands (one-shot, subscribe initial, fallback).
+    entry, coord, _diag = await _setup_rich_meltem_entry(hass)
+    _validate_dashboard_ws_contracts(hass, prefix="live.dashboard", loaded=True)
+
+    active_subs: list[tuple[_WidgetContractCase, FakeWsConnection, Callable[[], None]]] = []
+    for idx, case in enumerate(_WIDGET_CONTRACT_CASES, start=100):
+        oneshot = ws_call(hass, case.ws_type, **case.params)
+        assert_matches_typeddict(
+            oneshot,
+            case.schema,
+            path=f"live.ws.{case.label}",
+            coverage=coverage,
+            forbid_secrets=_SERIAL_SECRETS,
+        )
+
+        sub_conn, unsub = ws_subscribe(hass, case.subscribe_type, msg_id=idx, **case.params)
+        initial = sub_conn.events[-1][1]
+        assert_matches_typeddict(
+            initial,
+            case.schema,
+            path=f"live.sub_initial.{case.label}",
+            coverage=coverage,
+            forbid_secrets=_SERIAL_SECRETS,
+        )
+        assert _without_volatile_clock(initial) == _without_volatile_clock(oneshot)
+        active_subs.append((case, sub_conn, unsub))
+
+        unknown_entry = ws_call(hass, case.ws_type, entry_id="unknown-entry", **case.params)
+        assert unknown_entry["found"] is False
+        assert_matches_typeddict(
+            unknown_entry, case.schema, path=f"live.unknown_entry.{case.label}", coverage=coverage
+        )
+
+    # 3. Live coalesced push: mutate coordinator state and validate every pushed WS event.
+    _bring_guest_online(coord)
+    coord.data["slave_2"] = replace(
+        coord.data["slave_2"],
+        supply_air_flow=55,
+        target_level=55,
+        humidity_starting_point=58,
+    )
+    coord.data["slave_4"] = replace(coord.data["slave_4"], extract_air_temperature=21.2)
+    coord._optional_reads.store_external_input_value("slave_3", "external_input_level", 70)
+    async_notify_frontend_update(hass, entry_id=entry.entry_id)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    try:
+        for case, sub_conn, _unsub in active_subs:
+            assert len(sub_conn.events) == 2, (
+                f"Expected live push update for {case.subscribe_type} ({case.label})"
+            )
+            assert_matches_typeddict(
+                sub_conn.events[-1][1],
+                case.schema,
+                path=f"live.sub_push.{case.label}",
+                coverage=coverage,
+                forbid_secrets=_SERIAL_SECRETS,
+            )
+    finally:
+        for _case, _sub_conn, unsub in active_subs:
+            unsub()
+
+    # 4. Exercise remaining Literal branches (pending level_source, HRV edge statuses, TCP links).
+    set_optimistic_levels(coord, "slave_2", (60, 0))
+    assert_matches_typeddict(
+        ws_call(hass, WS_TYPE_ROOM_OVERVIEW, unit="slave_2", language="en"),
+        RoomOverviewPayload,
+        path="live.ws.room_overview.pending",
+        coverage=coverage,
+    )
+    clear_optimistic_levels(coord, "slave_2")
+
+    original_bedroom = coord.data["slave_4"]
+    for outdoor_temp, suffix in ((20.0, "small_dt"), (None, "missing_readings")):
+        coord.data["slave_4"] = replace(original_bedroom, outdoor_air_temperature=outdoor_temp)
+        assert_matches_typeddict(
+            ws_call(hass, WS_TYPE_ROOM_OVERVIEW, unit="slave_4", language="en"),
             RoomOverviewPayload,
-            "ws.room_overview",
-        ),
-        (
-            WS_TYPE_CROSS_VENTILATION,
-            {"language": "en"},
-            CrossVentilationPayload,
-            "ws.cross_ventilation",
-        ),
-        (
-            WS_TYPE_CLIMATE_HISTORY_META,
-            {"scope": "house", "language": "en"},
-            ClimateHistoryMetaPayload,
-            "ws.climate_history_meta.house",
-        ),
-        (
-            WS_TYPE_CLIMATE_HISTORY_META,
-            {"scope": "room", "unit": "slave_2", "language": "en"},
-            ClimateHistoryMetaPayload,
-            "ws.climate_history_meta.room",
-        ),
-        (WS_TYPE_CLIMATE_MATRIX, {"language": "en"}, ClimateMatrixPayload, "ws.climate_matrix"),
-        (
-            WS_TYPE_UNIT_SETTINGS,
-            {"unit": "slave_2", "language": "en"},
-            UnitSettingsPayload,
-            "ws.unit_settings",
-        ),
-        (
-            WS_TYPE_FILTER_MAINTENANCE,
-            {"language": "en"},
-            FilterMaintenancePayload,
-            "ws.filter_maintenance",
-        ),
-        (WS_TYPE_SYSTEM_HEALTH, {"language": "en"}, SystemHealthPayload, "ws.system_health"),
-    )
-    for cmd_type, params, schema_cls, path in live_ws_checks:
-        ws_payload = ws_call(hass, cmd_type, **params)
-        assert_matches_typeddict(ws_payload, schema_cls, path=path, visited=visited)
+            path=f"live.ws.room_overview.{suffix}",
+            coverage=coverage,
+        )
+    coord.data["slave_4"] = original_bedroom
 
-    # 3. Meta-assertion: 100% of TypedDicts exported by frontend.schemas must be validated!
-    all_schemas = _all_schema_typeddicts()
-    assert all_schemas, "Expected TypedDict schemas in frontend.schemas"
-    unvisited = sorted(td.__name__ for td in (all_schemas - visited))
-    assert not unvisited, (
-        f"{len(unvisited)}/{len(all_schemas)} schema TypedDicts were not validated: {unvisited}"
-    )
+    for conn_type, port in ((CONNECTION_RTU_OVER_TCP, 5020), (CONNECTION_MODBUS_TCP, 502)):
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                CONF_CONNECTION_TYPE: conn_type,
+                CONF_HOST: "192.0.2.10",
+                CONF_NETWORK_PORT: port,
+            },
+        )
+        assert_matches_typeddict(
+            ws_call(hass, WS_TYPE_SYSTEM_HEALTH, language="en"),
+            SystemHealthPayload,
+            path=f"live.ws.system_health.{conn_type}",
+            coverage=coverage,
+        )
+    hass.config_entries.async_update_entry(entry, data={CONF_PORT: _SERIAL_PORT})
+
+    # 5. Meta-assertions: 100% of registered Meltem WS commands and 100% of schemas.py contracts.
+    registered_meltem_commands = {
+        cmd for cmd in hass.data["websocket_api"] if cmd.startswith(f"{DOMAIN}/")
+    }
+    expected_commands = {WS_TYPE_DASHBOARD_CONFIG} | {
+        cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)
+    }
+    assert registered_meltem_commands == expected_commands
+    assert covered_commands == registered_meltem_commands
+    _assert_full_schema_coverage(coverage)

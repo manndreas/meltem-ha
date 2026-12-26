@@ -7,9 +7,11 @@ import os
 import sys
 import time
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import Final, Literal
 
 import pytest
 from homeassistant.components.modbus.connection import async_get_connection_info
@@ -17,7 +19,13 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from modbus_connection import IllegalDataAddressError, ModbusConnection, ModbusTimeoutError
+from modbus_connection import (
+    IllegalDataAddressError,
+    ModbusConnection,
+    ModbusDesyncError,
+    ModbusProtocolError,
+    ModbusTimeoutError,
+)
 from modbus_connection.tmodbus import TmodbusConnection
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -38,17 +46,90 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE_STATUS,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
+from custom_components.meltem_ventilation.device.transport import RequestOutcome
 from custom_components.meltem_ventilation.gateway_connection import SerialGatewayConnection
 from custom_components.meltem_ventilation.identifiers import room_entity_unique_id
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
-from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
+from custom_components.meltem_ventilation.modbus_helpers import (
+    MeltemConnectionError,
+    MeltemModbusError,
+    MeltemReadQuarantinedError,
+)
 from custom_components.meltem_ventilation.models import RefreshPlan, RoomConfig, RoomState
 from custom_components.meltem_ventilation.units import unit_subentry_data
+from tools.mock_gateway import request_echo as _request_echo
 from tools.mock_gateway import rtu_frame as _frame
 
-from .common import allow_next_read, skip_startup
+from .common import TEST_UNIT_1, allow_next_read, skip_startup
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Pseudo-terminals require POSIX")
+
+type _RtuRequest = tuple[int, int, int, int]
+type _GatewayAction = Literal[
+    "normal",
+    "timeout",
+    "exception",
+    "gateway_path",
+    "gateway_target",
+    "lost_write_response",
+    "bad_crc",
+    "short",
+    "wrong_unit",
+    "wrong_function",
+    "wrong_length",
+    "wrong_write_address",
+    "wrong_write_value",
+    "fragmented",
+    "delayed",
+    "late",
+]
+
+_UNIT_2: Final = RoomConfig(key="unit_2", name="Unit 2", profile="ii_plain", slave=3)
+_EXCEPTION_ACTIONS: Final[dict[_GatewayAction, int]] = {
+    "exception": 0x02,
+    "gateway_path": 0x0A,
+    "gateway_target": 0x0B,
+}
+
+
+def _read_reply(unit_id: int, *values: int) -> bytes:
+    """Build a CRC-framed FC03 response for one or more 16-bit registers."""
+
+    payload = b"".join(value.to_bytes(2, "big") for value in values)
+    return _frame(bytes((unit_id, 3, len(payload))) + payload)
+
+
+def _exception_reply(unit_id: int, function: int, code: int) -> bytes:
+    """Build a CRC-framed Modbus exception response."""
+
+    return _frame(bytes((unit_id, function | 0x80, code)))
+
+
+def _corrupt_frame(
+    response: bytes,
+    *,
+    unit: int,
+    address: int,
+    value: int,
+    action: _GatewayAction,
+) -> bytes | None:
+    """Apply a wire-level corruption fault to ``response``, or return ``None`` if not a frame fault."""
+
+    if action == "bad_crc":
+        return response[:-1] + bytes((response[-1] ^ 0xFF,))
+    if action == "short":
+        return response[:-2]
+    if action == "wrong_unit":
+        return _frame(bytes(((unit % 247) + 1,)) + response[1:-2])
+    if action == "wrong_function":
+        return _frame(response[:1] + bytes((4,)) + response[2:-2])
+    if action == "wrong_length":
+        return _frame(response[:2] + bytes((response[2] + 2,)) + response[3:-2] + b"\x00\x01")
+    if action == "wrong_write_address":
+        return _frame(response[:2] + _request_echo((address + 1) & 0xFFFF, value))
+    if action == "wrong_write_value":
+        return _frame(response[:2] + _request_echo(address, (value + 1) & 0xFFFF))
+    return None
 
 
 def _connection(device: str) -> ModbusConnection:
@@ -59,25 +140,42 @@ def _connection(device: str) -> ModbusConnection:
 
 
 def _open_pty() -> tuple[int, int, str]:
+    """Open a POSIX PTY pair with a non-blocking master and return ``(master, slave, device)``."""
+
     if sys.platform == "win32":
         raise RuntimeError("Pseudo-terminals require POSIX")
     master, slave = os.openpty()
-    return master, slave, os.ttyname(slave)
+    try:
+        os.set_blocking(master, False)
+        device = os.ttyname(slave)
+    except BaseException:
+        try:
+            os.close(master)
+        finally:
+            os.close(slave)
+        raise
+    return master, slave, device
 
 
 class _RtuGateway:
+    """In-process Modbus RTU responder attached to a POSIX pseudo-terminal."""
+
     def __init__(self) -> None:
         self.master, self.slave, self.device = _open_pty()
-        os.set_blocking(self.master, False)
-        self.loop = asyncio.get_running_loop()
-        self.loop.add_reader(self.master, self._read)
+        self._closed = False
+        try:
+            self.loop = asyncio.get_running_loop()
+            self.loop.add_reader(self.master, self._read)
+        except BaseException:
+            self._close_fds()
+            raise
         self.buffer = bytearray()
-        self.requests: list[tuple[int, int, int, int]] = []
-        self.actions: deque[str] = deque()
-        self.write_actions: deque[str] = deque()
+        self.requests: list[_RtuRequest] = []
+        self.actions: deque[_GatewayAction] = deque()
+        self.write_actions: deque[_GatewayAction] = deque()
         self.late_response: bytes | None = None
         self.errors: list[str] = []
-        self.pending: list[asyncio.TimerHandle] = []
+        self.pending: set[asyncio.TimerHandle] = set()
         self.registers: dict[int, dict[int, int]] = {
             1: {REGISTER_GATEWAY_NUMBER_OF_NODES: 1, REGISTER_GATEWAY_NODE_ADDRESS_1: 2},
             2: {
@@ -94,6 +192,41 @@ class _RtuGateway:
             },
         }
 
+    def _close_fds(self) -> None:
+        self._closed = True
+        try:
+            os.close(self.master)
+        finally:
+            os.close(self.slave)
+
+    def _write(self, data: bytes) -> None:
+        if self._closed:
+            return
+        view = memoryview(data)
+        while view:
+            written = os.write(self.master, view)
+            if written <= 0:
+                self.errors.append("Short write to PTY master")
+                return
+            view = view[written:]
+
+    def _schedule_write(self, delay: float, data: bytes) -> None:
+        def _send() -> None:
+            self.pending.discard(handle)
+            self._write(data)
+
+        handle = self.loop.call_later(delay, _send)
+        self.pending.add(handle)
+
+    async def flush_late_response(self, *, repeat: int = 1) -> None:
+        """Write a held late response onto the PTY and yield to the event loop."""
+
+        assert self.late_response is not None
+        payload = self.late_response * repeat
+        self.late_response = None
+        self._write(payload)
+        await asyncio.sleep(0)
+
     def _build_response(
         self,
         request: bytes,
@@ -102,21 +235,19 @@ class _RtuGateway:
         function: int,
         address: int,
         value: int,
-        action: str,
+        action: _GatewayAction,
     ) -> bytes | None:
         registers = self.registers.get(unit, {})
-        if action == "exception":
-            return _frame(bytes((unit, function | 0x80, 2)))
+        if (exception_code := _EXCEPTION_ACTIONS.get(action)) is not None:
+            return _exception_reply(unit, function, exception_code)
         if function == 3:
             addresses = range(address, address + value)
             if not all(register in registers for register in addresses):
-                return _frame(bytes((unit, function | 0x80, 2)))
-            values = b"".join(registers[register].to_bytes(2, "big") for register in addresses)
-            return _frame(bytes((unit, function, len(values))) + values)
+                return _exception_reply(unit, function, 0x02)
+            return _read_reply(unit, *(registers[register] for register in addresses))
         if function == 6:
             if address not in registers:
-                os.write(self.master, _frame(bytes((unit, function | 0x80, 2))))
-                return None
+                return _exception_reply(unit, function, 0x02)
             registers[address] = value
             if action == "lost_write_response":
                 return None
@@ -125,41 +256,46 @@ class _RtuGateway:
         return None
 
     def _dispatch_action(
-        self, response: bytes, *, unit: int, address: int, value: int, action: str
+        self,
+        response: bytes,
+        *,
+        unit: int,
+        address: int,
+        value: int,
+        action: _GatewayAction,
     ) -> None:
-        if action == "bad_crc":
-            response = response[:-1] + bytes((response[-1] ^ 0xFF,))
-        elif action == "short":
-            response = response[:-2]
-        elif action == "wrong_unit":
-            response = _frame(bytes((unit + 1,)) + response[1:-2])
-        elif action == "wrong_function":
-            response = _frame(response[:1] + bytes((4,)) + response[2:-2])
-        elif action == "wrong_length":
-            response = _frame(response[:2] + bytes((4,)) + response[3:-2] + b"\x00\x01")
-        elif action == "wrong_write_address":
-            response = _frame(response[:2] + (address + 1).to_bytes(2, "big") + response[4:-2])
-        elif action == "wrong_write_value":
-            response = _frame(response[:4] + (value + 1).to_bytes(2, "big"))
-        elif action == "fragmented":
-            os.write(self.master, response[:3])
-            self.pending.append(self.loop.call_later(0.02, os.write, self.master, response[3:]))
+        if (
+            corrupted := _corrupt_frame(
+                response, unit=unit, address=address, value=value, action=action
+            )
+        ) is not None:
+            self._write(corrupted)
             return
-        elif action == "delayed":
-            self.pending.append(self.loop.call_later(0.05, os.write, self.master, response))
+        if action == "fragmented":
+            self._write(response[:3])
+            self._schedule_write(0.02, response[3:])
             return
-        elif action == "late":
+        if action == "delayed":
+            self._schedule_write(0.05, response)
+            return
+        if action == "late":
+            if self.late_response is not None:
+                self.errors.append("Overwrote an unconsumed late response")
             self.late_response = response
             return
-        elif action not in ("normal", "exception", "lost_write_response"):
-            self.errors.append(f"Unexpected action: {action}")
+        if action == "normal" or action in _EXCEPTION_ACTIONS:
+            self._write(response)
             return
-        os.write(self.master, response)
+        self.errors.append(f"Unexpected action: {action}")
 
     def _read(self) -> None:
+        if self._closed:
+            return
         try:
             data = os.read(self.master, 4096)
         except BlockingIOError:
+            return
+        if not data:
             return
         self.buffer.extend(data)
         while len(self.buffer) >= 8:
@@ -173,7 +309,7 @@ class _RtuGateway:
             value = int.from_bytes(request[4:6], "big")
             self.requests.append((unit, function, address, value))
             if function == 6 and self.write_actions:
-                action = self.write_actions.popleft()
+                action: _GatewayAction = self.write_actions.popleft()
             else:
                 action = self.actions.popleft() if self.actions else "normal"
             if action == "timeout":
@@ -192,11 +328,15 @@ class _RtuGateway:
                 )
 
     def close(self) -> None:
-        self.loop.remove_reader(self.master)
-        for handle in self.pending:
+        if self._closed:
+            return
+        self._closed = True
+        for handle in tuple(self.pending):
             handle.cancel()
-        os.close(self.master)
-        os.close(self.slave)
+        self.pending.clear()
+        with suppress(RuntimeError):
+            self.loop.remove_reader(self.master)
+        self._close_fds()
 
 
 @pytest.fixture
@@ -206,26 +346,65 @@ async def serial_gateway() -> AsyncIterator[_RtuGateway]:
         yield gateway
     finally:
         gateway.close()
-        assert gateway.errors == []
-        assert gateway.buffer == b""
+    assert not gateway.errors
+    assert not gateway.buffer
+    assert gateway.late_response is None
+
+
+@asynccontextmanager
+async def _serial_client(
+    gateway: _RtuGateway,
+    *,
+    on_request: Callable[[RequestOutcome], None] | None = None,
+) -> AsyncIterator[tuple[MeltemModbusClient, ModbusConnection]]:
+    """Open a real ``tmodbus`` RTU client against ``gateway`` and close it on exit."""
+
+    connection = _connection(gateway.device)
+    client = MeltemModbusClient(
+        connection.for_unit,
+        port=gateway.device,
+        on_request=on_request,
+    )
+    try:
+        yield client, connection
+    finally:
+        try:
+            client.shutdown()
+        finally:
+            await connection.close()
+
+
+def _supply_fan_entity_id(hass: HomeAssistant, entry: MockConfigEntry) -> str:
+    entity_id = er.async_get(hass).async_get_entity_id(
+        Platform.FAN,
+        DOMAIN,
+        room_entity_unique_id(entry.entry_id, TEST_UNIT_1.key, "supply_level"),
+    )
+    assert entity_id is not None
+    return entity_id
+
+
+def _assert_contiguous_writes(
+    requests: list[_RtuRequest], expected_writes: list[_RtuRequest]
+) -> None:
+    writes = [request for request in requests if request[1] == 6]
+    assert writes == expected_writes
+    first_write = requests.index(writes[0])
+    assert requests[first_write : first_write + len(writes)] == writes
 
 
 async def test_real_serial_client_reads_writes_and_reconnects(serial_gateway: _RtuGateway) -> None:
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    unit = connection.for_unit(2)
-    room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
     serial_gateway.actions.append("delayed")
-
-    try:
+    async with _serial_client(serial_gateway) as (client, connection):
+        unit = connection.for_unit(2)
         await client.async_validate_gateway()
-        await client.write_level(room, 50)
+        assert unit.connected
+        await client.write_level(TEST_UNIT_1, 50)
         assert await unit.read_holding_registers(REGISTER_CURRENT_LEVEL, 1) == [100]
         await connection.disconnect()
+        assert not unit.connected
         await client.async_validate_gateway()
-    finally:
-        client.shutdown()
-        await connection.close()
+        assert unit.connected
 
     assert serial_gateway.requests == [
         (1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1),
@@ -237,79 +416,70 @@ async def test_real_serial_client_reads_writes_and_reconnects(serial_gateway: _R
     ]
 
 
-@pytest.mark.parametrize("first_response", ["timeout", "bad_crc", "short"])
-async def test_real_serial_client_quarantines_a_missing_or_malformed_response(
-    serial_gateway: _RtuGateway, first_response: str
-) -> None:
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    serial_gateway.actions.extend((first_response, "normal"))
-    try:
-        with pytest.raises(MeltemModbusError):
-            await client.async_validate_gateway()
-    finally:
-        client.shutdown()
-        await connection.close()
-    assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)]
-
-
-async def test_real_serial_client_does_not_retry_after_timeout(
+@pytest.mark.parametrize(
+    ("fault", "expected_cause"),
+    [
+        ("timeout", ModbusTimeoutError),
+        ("bad_crc", ModbusProtocolError),
+        ("short", ModbusTimeoutError),
+        ("wrong_unit", ModbusTimeoutError),
+        ("wrong_function", ModbusDesyncError),
+        ("wrong_length", ModbusProtocolError),
+    ],
+)
+async def test_real_serial_client_quarantines_malformed_or_unanswered_read_without_retry(
     serial_gateway: _RtuGateway,
+    fault: _GatewayAction,
+    expected_cause: type[Exception],
 ) -> None:
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    serial_gateway.actions.extend(("timeout", "timeout"))
-    try:
+    serial_gateway.actions.extend((fault, "normal"))
+    async with _serial_client(serial_gateway) as (client, _connection):
         with pytest.raises(MeltemModbusError) as err:
             await client.async_validate_gateway()
-        assert isinstance(err.value.__cause__, ModbusTimeoutError)
-        with pytest.raises(MeltemModbusError, match="quarantined"):
+        assert not isinstance(err.value, MeltemConnectionError)
+        assert isinstance(err.value.__cause__, expected_cause)
+        assert client.read_quarantined(1)
+        assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)]
+
+        with pytest.raises(MeltemReadQuarantinedError):
             await client.async_validate_gateway()
-    finally:
-        client.shutdown()
-        await connection.close()
-    assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)]
+        assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)]
+
+        # Quarantining unit 1 does not block reads for another unit on the same serial link.
+        assert await client.read_balanced_target_readback(TEST_UNIT_1) == 0
+
+    assert serial_gateway.requests == [
+        (1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1),
+        (2, 3, REGISTER_CURRENT_LEVEL, 1),
+    ]
 
 
 async def test_real_serial_client_does_not_retry_a_delayed_read(
     serial_gateway: _RtuGateway,
 ) -> None:
-    connection = _connection(serial_gateway.device)
-    outcomes: list[str] = []
-    client = MeltemModbusClient(
-        connection.for_unit, port=serial_gateway.device, on_request=outcomes.append
-    )
+    outcomes: list[RequestOutcome] = []
     serial_gateway.actions.append("late")
-    try:
-        with pytest.raises(MeltemModbusError):
+    async with _serial_client(serial_gateway, on_request=outcomes.append) as (client, _connection):
+        with pytest.raises(MeltemModbusError) as err:
             await client.async_validate_gateway()
-        assert serial_gateway.late_response is not None
-        os.write(serial_gateway.master, serial_gateway.late_response)
-        serial_gateway.late_response = None
-        await asyncio.sleep(0)
-        with pytest.raises(MeltemModbusError, match="quarantined"):
+        assert not isinstance(err.value, MeltemConnectionError)
+        assert isinstance(err.value.__cause__, ModbusTimeoutError)
+        assert client.read_quarantined(1)
+        await serial_gateway.flush_late_response()
+        with pytest.raises(MeltemReadQuarantinedError):
             await client.async_validate_gateway()
-    finally:
-        client.shutdown()
-        await connection.close()
 
     assert outcomes == ["no_answer"]
     assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)]
-    assert serial_gateway.late_response is None
 
 
 async def test_real_serial_client_retries_a_write_applied_before_its_reply_was_lost(
     serial_gateway: _RtuGateway,
 ) -> None:
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
     serial_gateway.actions.extend(("normal", "normal", "lost_write_response", "normal"))
-    try:
-        await client.write_level(room, 50)
-    finally:
-        client.shutdown()
-        await connection.close()
+    async with _serial_client(serial_gateway) as (client, _connection):
+        await client.write_level(TEST_UNIT_1, 50)
+        assert not client.read_quarantined(2)
 
     assert serial_gateway.requests == [
         (2, 6, REGISTER_MODE, MODE_MANUAL),
@@ -317,6 +487,7 @@ async def test_real_serial_client_retries_a_write_applied_before_its_reply_was_l
         (2, 6, REGISTER_APPLY, 0),
         (2, 6, REGISTER_APPLY, 0),
     ]
+    assert serial_gateway.registers[2][REGISTER_MODE] == MODE_MANUAL
     assert serial_gateway.registers[2][REGISTER_CURRENT_LEVEL] == 100
     assert serial_gateway.registers[2][REGISTER_APPLY] == 0
 
@@ -324,47 +495,50 @@ async def test_real_serial_client_retries_a_write_applied_before_its_reply_was_l
 @pytest.mark.parametrize("response", ["wrong_write_address", "wrong_write_value"])
 @pytest.mark.parametrize("bad_replies", [1, 2])
 async def test_real_serial_client_rejects_write_echo_mismatches(
-    serial_gateway: _RtuGateway, response: str, bad_replies: int
+    serial_gateway: _RtuGateway, response: _GatewayAction, bad_replies: int
 ) -> None:
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
     serial_gateway.actions.extend(("normal", response, response if bad_replies == 2 else "normal"))
-    try:
+    async with _serial_client(serial_gateway) as (client, _connection):
         if bad_replies == 1:
-            await client.write_level(room, 50)
+            await client.write_level(TEST_UNIT_1, 50)
         else:
-            with pytest.raises(MeltemModbusError):
-                await client.write_level(room, 50)
+            with pytest.raises(MeltemModbusError) as err:
+                await client.write_level(TEST_UNIT_1, 50)
+            assert not isinstance(err.value, MeltemConnectionError)
+            assert isinstance(err.value.__cause__, ModbusProtocolError)
         assert serial_gateway.requests == [
             (2, 6, REGISTER_MODE, MODE_MANUAL),
             (2, 6, REGISTER_CURRENT_LEVEL, 100),
             (2, 6, REGISTER_CURRENT_LEVEL, 100),
             *([(2, 6, REGISTER_APPLY, 0)] if bad_replies == 1 else []),
         ]
-        await client.write_level(room, 40)
+        await client.write_level(TEST_UNIT_1, 40)
         assert serial_gateway.requests[-3:] == [
             (2, 6, REGISTER_MODE, MODE_MANUAL),
             (2, 6, REGISTER_CURRENT_LEVEL, 80),
             (2, 6, REGISTER_APPLY, 0),
         ]
-    finally:
-        client.shutdown()
-        await connection.close()
+
+    assert serial_gateway.registers[2][REGISTER_CURRENT_LEVEL] == 80
 
 
-async def test_real_serial_client_surfaces_modbus_exception(serial_gateway: _RtuGateway) -> None:
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    serial_gateway.actions.append("exception")
-    try:
+@pytest.mark.parametrize("gateway_exception", ["gateway_path", "gateway_target"])
+async def test_real_serial_client_exception_handling_and_gateway_target_retry(
+    serial_gateway: _RtuGateway, gateway_exception: _GatewayAction
+) -> None:
+    serial_gateway.actions.extend(("exception", gateway_exception, "normal"))
+    async with _serial_client(serial_gateway) as (client, _connection):
         with pytest.raises(MeltemModbusError) as err:
             await client.async_validate_gateway()
+        assert not isinstance(err.value, MeltemConnectionError)
         assert isinstance(err.value.__cause__, IllegalDataAddressError)
-    finally:
-        client.shutdown()
-        await connection.close()
-    assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)]
+        assert not client.read_quarantined(1)
+        assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)]
+
+        # Gateway path/target exceptions are retried once on the same serial link.
+        assert await client.async_read_gateway_node_count() == 1
+
+    assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)] * 3
 
 
 async def test_real_serial_client_reads_isolated_units_and_rejects_unknown_registers(
@@ -372,21 +546,14 @@ async def test_real_serial_client_reads_isolated_units_and_rejects_unknown_regis
 ) -> None:
     serial_gateway.registers[2][REGISTER_CURRENT_LEVEL] = 60
     serial_gateway.registers[3][REGISTER_CURRENT_LEVEL] = 90
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    first = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
-    second = RoomConfig(key="unit_2", name="Unit 2", profile="ii_plain", slave=3)
-    try:
-        assert await client.read_balanced_target_readback(first) == 30
-        assert await client.read_balanced_target_readback(second) == 45
-        await client.write_level(first, 50)
-        assert await client.read_balanced_target_readback(first) == 50
-        assert await client.read_balanced_target_readback(second) == 45
+    async with _serial_client(serial_gateway) as (client, connection):
+        assert await client.read_balanced_target_readback(TEST_UNIT_1) == 30
+        assert await client.read_balanced_target_readback(_UNIT_2) == 45
+        await client.write_level(TEST_UNIT_1, 50)
+        assert await client.read_balanced_target_readback(TEST_UNIT_1) == 50
+        assert await client.read_balanced_target_readback(_UNIT_2) == 45
         with pytest.raises(IllegalDataAddressError):
             await connection.for_unit(2).read_holding_registers(49999, 1)
-    finally:
-        client.shutdown()
-        await connection.close()
 
     assert serial_gateway.requests == [
         (2, 3, REGISTER_CURRENT_LEVEL, 1),
@@ -400,34 +567,12 @@ async def test_real_serial_client_reads_isolated_units_and_rejects_unknown_regis
     ]
 
 
-@pytest.mark.parametrize("response", ["wrong_unit", "wrong_function", "wrong_length"])
-async def test_real_serial_client_quarantines_a_reply_with_the_wrong_header_or_length(
-    serial_gateway: _RtuGateway, response: str
-) -> None:
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    serial_gateway.actions.extend((response, "normal"))
-    try:
-        with pytest.raises(MeltemModbusError):
-            await client.async_validate_gateway()
-    finally:
-        client.shutdown()
-        await connection.close()
-
-    assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)]
-
-
 async def test_real_serial_client_accepts_a_fragmented_response(
     serial_gateway: _RtuGateway,
 ) -> None:
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
     serial_gateway.actions.append("fragmented")
-    try:
+    async with _serial_client(serial_gateway) as (client, _connection):
         assert await client.async_read_gateway_node_count() == 1
-    finally:
-        client.shutdown()
-        await connection.close()
 
     assert serial_gateway.requests == [(1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1)]
 
@@ -437,92 +582,47 @@ async def test_late_reply_from_another_unit_cannot_be_used_as_the_next_units_val
 ) -> None:
     serial_gateway.registers[2][REGISTER_CURRENT_LEVEL] = 60
     serial_gateway.registers[3][REGISTER_CURRENT_LEVEL] = 90
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    first = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
-    second = RoomConfig(key="unit_2", name="Unit 2", profile="ii_plain", slave=3)
     serial_gateway.actions.extend(("late", "normal"))
-    try:
+    async with _serial_client(serial_gateway) as (client, _connection):
         with pytest.raises(MeltemModbusError):
-            await client.read_balanced_target_readback(first)
-        assert serial_gateway.late_response is not None
-        os.write(serial_gateway.master, serial_gateway.late_response)
-        serial_gateway.late_response = None
-        await asyncio.sleep(0)
-        assert await client.read_balanced_target_readback(second) == 45
-    finally:
-        client.shutdown()
-        await connection.close()
+            await client.read_balanced_target_readback(TEST_UNIT_1)
+        assert client.read_quarantined(2)
+        await serial_gateway.flush_late_response()
+        assert await client.read_balanced_target_readback(_UNIT_2) == 45
+        assert not client.read_quarantined(3)
 
-    assert serial_gateway.late_response is None
     assert serial_gateway.requests == [
         (2, 3, REGISTER_CURRENT_LEVEL, 1),
         (3, 3, REGISTER_CURRENT_LEVEL, 1),
     ]
 
 
-async def test_late_reply_cannot_be_used_for_a_quarantined_unit(
-    serial_gateway: _RtuGateway,
+@pytest.mark.parametrize("reply_count", [1, 2])
+async def test_late_replies_cannot_be_used_for_a_quarantined_unit(
+    serial_gateway: _RtuGateway, reply_count: int
 ) -> None:
     serial_gateway.registers[2][REGISTER_CURRENT_LEVEL] = 60
     serial_gateway.registers[2][REGISTER_DAYS_UNTIL_FILTER_CHANGE] = 90
     serial_gateway.registers[3][REGISTER_CURRENT_LEVEL] = 100
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
     serial_gateway.actions.append("late")
-    try:
+    async with _serial_client(serial_gateway) as (client, _connection):
         with pytest.raises(MeltemModbusError):
-            await client.read_balanced_target_readback(room)
-        assert serial_gateway.late_response is not None
-        os.write(serial_gateway.master, serial_gateway.late_response)
-        serial_gateway.late_response = None
-        await asyncio.sleep(0)
+            await client.read_balanced_target_readback(TEST_UNIT_1)
+        await serial_gateway.flush_late_response(repeat=reply_count)
         reads_before = list(serial_gateway.requests)
         state, outcome = await client.read_room(
-            room,
+            TEST_UNIT_1,
             RoomState(days_until_filter_change=25),
             RefreshPlan.only(refresh_filter=True),
         )
-        other = RoomConfig(key="unit_2", name="Unit 2", profile="ii_plain", slave=3)
-        assert await client.read_balanced_target_readback(other) == 50
+        assert serial_gateway.requests == reads_before
+        assert await client.read_balanced_target_readback(_UNIT_2) == 50
         assert serial_gateway.requests == [*reads_before, (3, 3, REGISTER_CURRENT_LEVEL, 1)]
-    finally:
-        client.shutdown()
-        await connection.close()
 
     assert state.days_until_filter_change == 25
     assert not outcome.attempted_groups
     assert not outcome.recorded_groups
     assert state.read_health_for("filter").last_successful_read is None
-
-
-async def test_two_late_replies_cannot_be_accepted_as_a_filter_value(
-    serial_gateway: _RtuGateway,
-) -> None:
-    serial_gateway.registers[2][REGISTER_CURRENT_LEVEL] = 60
-    serial_gateway.registers[2][REGISTER_DAYS_UNTIL_FILTER_CHANGE] = 90
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
-    serial_gateway.actions.append("late")
-    try:
-        with pytest.raises(MeltemModbusError):
-            await client.read_balanced_target_readback(room)
-        assert serial_gateway.late_response is not None
-        os.write(serial_gateway.master, serial_gateway.late_response * 2)
-        serial_gateway.late_response = None
-        await asyncio.sleep(0)
-        state = await client.read_room_state(
-            room,
-            RoomState(days_until_filter_change=25),
-            RefreshPlan.only(refresh_filter=True),
-        )
-        assert state.days_until_filter_change == 25
-        assert serial_gateway.requests == [(2, 3, REGISTER_CURRENT_LEVEL, 1)]
-    finally:
-        client.shutdown()
-        await connection.close()
 
 
 @pytest.mark.parametrize("reply_count", [1, 2])
@@ -536,20 +636,13 @@ async def test_late_replies_arriving_in_the_recovery_pause_are_discarded_afterwa
     )
     serial_gateway.registers[2][REGISTER_CURRENT_LEVEL] = 60
     serial_gateway.registers[2][REGISTER_DAYS_UNTIL_FILTER_CHANGE] = 90
-    connection = _connection(serial_gateway.device)
-    client = MeltemModbusClient(connection.for_unit, port=serial_gateway.device)
-    room = RoomConfig(
-        key="unit_1",
-        name="Unit 1",
-        profile="ii_plain",
-        slave=2,
-        supported_entity_keys=frozenset({"days_until_filter_change"}),
-    )
+    room = replace(TEST_UNIT_1, supported_entity_keys=frozenset({"days_until_filter_change"}))
     serial_gateway.actions.append("late")
     filter_days = RefreshPlan.only(refresh_filter=True)
-    try:
+    async with _serial_client(serial_gateway) as (client, _connection):
         with pytest.raises(MeltemModbusError):
             await client.read_balanced_target_readback(room)
+        assert client.read_quarantined(2)
         # Inside the pause the unit is not asked again, so no request is open
         # that the late replies could be taken for.
         paused = await client.read_room_state(
@@ -558,10 +651,7 @@ async def test_late_replies_arriving_in_the_recovery_pause_are_discarded_afterwa
         assert paused.days_until_filter_change == 25
         assert serial_gateway.requests == [(2, 3, REGISTER_CURRENT_LEVEL, 1)]
 
-        assert serial_gateway.late_response is not None
-        os.write(serial_gateway.master, serial_gateway.late_response * reply_count)
-        serial_gateway.late_response = None
-        await asyncio.sleep(0)
+        await serial_gateway.flush_late_response(repeat=reply_count)
         clock.now += TRANSPORT_READ_RECOVERY_SECONDS
         # The replies that arrived meanwhile are dropped before the next request.
         state = await client.read_room_state(
@@ -574,9 +664,6 @@ async def test_late_replies_arriving_in_the_recovery_pause_are_discarded_afterwa
             (2, 3, REGISTER_CURRENT_LEVEL, 1),
             (2, 3, REGISTER_DAYS_UNTIL_FILTER_CHANGE, 1),
         ]
-    finally:
-        client.shutdown()
-        await connection.close()
 
 
 @pytest.fixture
@@ -604,6 +691,7 @@ async def serial_hass_entry(
             )
         ],
         version=2,
+        minor_version=2,
         source="user",
     )
     entry.add_to_hass(hass)
@@ -619,12 +707,7 @@ async def serial_hass_entry(
 async def test_home_assistant_fan_service_reaches_the_real_serial_client(
     hass: HomeAssistant, serial_gateway: _RtuGateway, serial_hass_entry: MockConfigEntry
 ) -> None:
-    supply_id = er.async_get(hass).async_get_entity_id(
-        Platform.FAN,
-        DOMAIN,
-        room_entity_unique_id(serial_hass_entry.entry_id, "unit_1", "supply_level"),
-    )
-    assert supply_id is not None
+    supply_id = _supply_fan_entity_id(hass, serial_hass_entry)
     initial = hass.states.get(supply_id)
     assert initial is not None
     assert initial.attributes["percentage"] == 30
@@ -640,16 +723,15 @@ async def test_home_assistant_fan_service_reaches_the_real_serial_client(
     assert state is not None
     assert state.attributes["percentage"] == 60
     assert state.attributes["level_source"] == "pending"
-    requests = serial_gateway.requests[before_write:]
-    writes = [request for request in requests if request[1] == 6]
-    assert writes == [
-        (2, 6, REGISTER_MODE, MODE_UNBALANCED),
-        (2, 6, REGISTER_CURRENT_LEVEL, 120),
-        (2, 6, REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60),
-        (2, 6, REGISTER_APPLY, 0),
-    ]
-    first_write = requests.index(writes[0])
-    assert requests[first_write : first_write + len(writes)] == writes
+    _assert_contiguous_writes(
+        serial_gateway.requests[before_write:],
+        [
+            (2, 6, REGISTER_MODE, MODE_UNBALANCED),
+            (2, 6, REGISTER_CURRENT_LEVEL, 120),
+            (2, 6, REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60),
+            (2, 6, REGISTER_APPLY, 0),
+        ],
+    )
 
     registers = serial_gateway.registers[2]
     registers.update(
@@ -677,12 +759,7 @@ async def test_home_assistant_fan_service_reaches_the_real_serial_client(
 async def test_home_assistant_fan_service_reports_and_recovers_from_rtu_write_rejection(
     hass: HomeAssistant, serial_gateway: _RtuGateway, serial_hass_entry: MockConfigEntry
 ) -> None:
-    supply_id = er.async_get(hass).async_get_entity_id(
-        Platform.FAN,
-        DOMAIN,
-        room_entity_unique_id(serial_hass_entry.entry_id, "unit_1", "supply_level"),
-    )
-    assert supply_id is not None
+    supply_id = _supply_fan_entity_id(hass, serial_hass_entry)
     serial_gateway.write_actions.extend(("normal", "exception"))
     before_write = len(serial_gateway.requests)
     with pytest.raises(HomeAssistantError):
@@ -692,11 +769,13 @@ async def test_home_assistant_fan_service_reports_and_recovers_from_rtu_write_re
             {"entity_id": supply_id, "percentage": 60},
             blocking=True,
         )
-    writes = [request for request in serial_gateway.requests[before_write:] if request[1] == 6]
-    assert writes == [
-        (2, 6, REGISTER_MODE, MODE_UNBALANCED),
-        (2, 6, REGISTER_CURRENT_LEVEL, 120),
-    ]
+    _assert_contiguous_writes(
+        serial_gateway.requests[before_write:],
+        [
+            (2, 6, REGISTER_MODE, MODE_UNBALANCED),
+            (2, 6, REGISTER_CURRENT_LEVEL, 120),
+        ],
+    )
     state = hass.states.get(supply_id)
     assert state is not None
     assert state.attributes["percentage"] == 30
@@ -708,18 +787,20 @@ async def test_home_assistant_fan_service_reports_and_recovers_from_rtu_write_re
         {"entity_id": supply_id, "percentage": 60},
         blocking=True,
     )
-    retry_writes = [
-        request for request in serial_gateway.requests[before_retry:] if request[1] == 6
-    ]
-    assert retry_writes == [
-        (2, 6, REGISTER_MODE, MODE_UNBALANCED),
-        (2, 6, REGISTER_CURRENT_LEVEL, 120),
-        (2, 6, REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60),
-        (2, 6, REGISTER_APPLY, 0),
-    ]
-    requests = serial_gateway.requests[before_retry:]
-    first_write = requests.index(retry_writes[0])
-    assert requests[first_write : first_write + len(retry_writes)] == retry_writes
+    _assert_contiguous_writes(
+        serial_gateway.requests[before_retry:],
+        [
+            (2, 6, REGISTER_MODE, MODE_UNBALANCED),
+            (2, 6, REGISTER_CURRENT_LEVEL, 120),
+            (2, 6, REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60),
+            (2, 6, REGISTER_APPLY, 0),
+        ],
+    )
     state = hass.states.get(supply_id)
     assert state is not None
     assert state.attributes["percentage"] == 60
+    assert state.attributes["level_source"] == "pending"
+    assert serial_gateway.registers[2][REGISTER_MODE] == MODE_UNBALANCED
+    assert serial_gateway.registers[2][REGISTER_CURRENT_LEVEL] == 120
+    assert serial_gateway.registers[2][REGISTER_EXTRACT_AIR_TARGET_LEVEL] == 60
+    assert serial_gateway.registers[2][REGISTER_APPLY] == 0

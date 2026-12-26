@@ -3,40 +3,99 @@
 from __future__ import annotations
 
 import json
+import struct
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
 
 from custom_components.meltem_ventilation.const import (
+    MODE_AUTOMATIC_VALUE,
+    MODE_CO2_CONTROL_VALUE,
+    MODE_HUMIDITY_CONTROL_VALUE,
+    MODE_MANUAL,
+    MODE_OFF,
+    MODE_SENSOR_CONTROL,
+    MODE_UNBALANCED,
+    PRESET_MODE_CODE_HIGH,
+    PRESET_MODE_CODE_INTENSIVE,
+    PRESET_MODE_CODE_LOW,
+    PRESET_MODE_CODE_MEDIUM,
+    PRODUCT_ID_M_WRG,
+    PRODUCT_ID_M_WRG_II,
+    PROFILE_METADATA,
+    REGISTER_APP_SETUP_CODE,
     REGISTER_APPLY,
+    REGISTER_CO2_EXTRACT_AIR,
+    REGISTER_CO2_SUPPLY_AIR,
     REGISTER_CURRENT_LEVEL,
+    REGISTER_DAYS_UNTIL_FILTER_CHANGE,
+    REGISTER_ERROR_STATUS,
+    REGISTER_EXHAUST_AIR_TEMPERATURE,
+    REGISTER_EXTERNAL_INPUT_LEVEL,
+    REGISTER_EXTERNAL_INPUT_ON_DELAY,
+    REGISTER_EXTERNAL_INPUT_RUN_ON,
     REGISTER_EXTRACT_AIR_FLOW,
     REGISTER_EXTRACT_AIR_TARGET_LEVEL,
+    REGISTER_EXTRACT_AIR_TEMPERATURE,
+    REGISTER_FAN_MOTOR_HOURS,
     REGISTER_FILTER_CHANGE_DUE,
+    REGISTER_FROST_PROTECTION_ACTIVE,
+    REGISTER_GATEWAY_MAC_START,
     REGISTER_GATEWAY_NUMBER_OF_NODES,
+    REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR,
+    REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR,
+    REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR,
+    REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR,
     REGISTER_GATEWAY_UPTIME,
     REGISTER_GATEWAY_UTC_CLOCK,
     REGISTER_HUMIDITY_EXTRACT_AIR,
+    REGISTER_HUMIDITY_STARTING_POINT,
+    REGISTER_HUMIDITY_SUPPLY_AIR,
     REGISTER_MODE,
     REGISTER_MODE_STATUS,
+    REGISTER_OPERATING_HOURS,
+    REGISTER_OUTDOOR_AIR_TEMPERATURE,
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
+    REGISTER_PRODUCT_ID,
+    REGISTER_RF_SIGNAL_STRENGTH,
+    REGISTER_SOFTWARE_VERSION,
+    REGISTER_SUPPLY_AIR_TEMPERATURE,
+    REGISTER_VOC_EXTRACT_AIR,
+    REGISTER_VOC_SUPPLY_AIR,
     profile_max_airflow,
 )
 from tools._mock_model import (
     ACKNOWLEDGE,
+    GATEWAY_ADDRESS,
     ILLEGAL_DATA_ADDRESS,
     ILLEGAL_DATA_VALUE,
     INITIAL_UPTIME_SECONDS,
+    MAX_REGISTER_COUNT,
+    NO_HUMIDITY_VALUE,
+    NO_SENSOR_VALUE,
     MockGatewayModel,
     RegisterMapError,
     load_register_map,
     parse_register_range,
+    word_swapped_float,
     word_swapped_u32,
 )
 
 _WALL_CLOCK = 1_800_000_000.0
 _MAX = profile_max_airflow("ii_fc_voc")
+_S_MAX = profile_max_airflow("s_plain")
+
+_PROFILE_EXPECTATIONS: tuple[tuple[str, int, bool, bool, bool], ...] = (
+    ("s_plain", PRODUCT_ID_M_WRG, False, False, False),
+    ("s_f", PRODUCT_ID_M_WRG, True, False, False),
+    ("s_fc", PRODUCT_ID_M_WRG, True, True, False),
+    ("ii_plain", PRODUCT_ID_M_WRG_II, False, False, False),
+    ("ii_f", PRODUCT_ID_M_WRG_II, True, False, False),
+    ("ii_fc", PRODUCT_ID_M_WRG_II, True, True, False),
+    ("ii_fc_voc", PRODUCT_ID_M_WRG_II, True, True, True),
+)
 
 
 class _Clock:
@@ -48,11 +107,18 @@ class _Clock:
 
 
 def _model(
-    units: dict[int, str] | None = None, *, warmup_seconds: float = 0, settle_seconds: float = 0
+    units: dict[int, str] | None = None,
+    *,
+    no_units: bool = False,
+    silent_units: Iterable[int] = (),
+    warmup_seconds: float = 0,
+    settle_seconds: float = 0,
 ) -> tuple[MockGatewayModel, _Clock]:
     clock = _Clock()
     model = MockGatewayModel(
-        units or {2: "ii_fc_voc"},
+        {2: "ii_fc_voc"} if units is None else units,
+        no_units=no_units,
+        silent_units=silent_units,
         warmup_seconds=warmup_seconds,
         settle_seconds=settle_seconds,
         clock=clock,
@@ -61,64 +127,221 @@ def _model(
     return model, clock
 
 
-def _write_all(model: MockGatewayModel, writes: tuple[tuple[int, int], ...]) -> None:
+def _read_words(model: MockGatewayModel, address: int, register: int, count: int) -> list[int]:
+    result = model.read(address, register, count)
+    assert isinstance(result, list)
+    assert len(result) == count
+    return result
+
+
+def _decode_word_swapped_u32(words: list[int]) -> int:
+    low_word, high_word = words
+    return low_word | (high_word << 16)
+
+
+def _decode_word_swapped_float(words: list[int]) -> float:
+    low_word, high_word = words
+    return float(struct.unpack(">f", struct.pack(">HH", high_word, low_word))[0])
+
+
+def _write_all(
+    model: MockGatewayModel, writes: tuple[tuple[int, int], ...], *, address: int = 2
+) -> None:
     for register, value in (*writes, (REGISTER_APPLY, 0)):
-        assert model.write(2, register, value) is None
+        assert model.write(address, register, value) is None
 
 
-def _status_and_airflow(model: MockGatewayModel) -> tuple[list[int], list[int]]:
-    status = model.read(2, REGISTER_MODE_STATUS, 3)
-    airflow = model.read(2, REGISTER_EXTRACT_AIR_FLOW, 2)
-    assert isinstance(status, list)
-    assert isinstance(airflow, list)
-    return status, airflow
+def _status_and_airflow(
+    model: MockGatewayModel, *, address: int = 2
+) -> tuple[list[int], list[int]]:
+    return (
+        _read_words(model, address, REGISTER_MODE_STATUS, 3),
+        _read_words(model, address, REGISTER_EXTRACT_AIR_FLOW, 2),
+    )
+
+
+def test_word_swapped_encodings_place_low_word_first() -> None:
+    # 116852 == 0x0001_C874; 1_800_000_000 == 0x6B49_D200.
+    assert word_swapped_u32(41000, PRODUCT_ID_M_WRG_II) == {41000: 0xC874, 41001: 0x0001}
+    assert word_swapped_u32(41019, int(_WALL_CLOCK)) == {41019: 0xD200, 41020: 0x6B49}
+
+    # IEEE 754 big-endian: 21.5 == 0x41AC_0000, -4.25 == 0xC088_0000, 21.3 == 0x41AA_6666.
+    assert word_swapped_float(41002, 21.5) == {41002: 0x0000, 41003: 0x41AC}
+    assert word_swapped_float(41002, -4.25) == {41002: 0x0000, 41003: 0xC088}
+    encoded_21_3 = word_swapped_float(41002, 21.3)
+    assert encoded_21_3 == {41002: 0x6666, 41003: 0x41AA}
+    assert _decode_word_swapped_float([encoded_21_3[41002], encoded_21_3[41003]]) == pytest.approx(
+        21.3
+    )
+
+
+@pytest.mark.parametrize(
+    ("profile", "product_id", "has_humidity", "has_co2", "has_voc"),
+    _PROFILE_EXPECTATIONS,
+    ids=[row[0] for row in _PROFILE_EXPECTATIONS],
+)
+def test_unit_profile_registers_match_capabilities_and_series(
+    profile: str,
+    product_id: int,
+    has_humidity: bool,
+    has_co2: bool,
+    has_voc: bool,
+) -> None:
+    model, _ = _model({2: profile})
+
+    assert _decode_word_swapped_u32(_read_words(model, 2, REGISTER_PRODUCT_ID, 2)) == product_id
+    assert _read_words(model, 2, REGISTER_APP_SETUP_CODE, 2) == [0xA002, 0]
+    assert _read_words(model, 2, REGISTER_SOFTWARE_VERSION, 1) == [2326]
+    # Signed 16-bit two's complement for -43 dBm.
+    assert _read_words(model, 2, REGISTER_RF_SIGNAL_STRENGTH, 1) == [0x10000 - 43]
+    assert _read_words(model, 2, REGISTER_HUMIDITY_EXTRACT_AIR, 1) == [
+        48 if has_humidity else NO_HUMIDITY_VALUE
+    ]
+    assert _read_words(model, 2, REGISTER_HUMIDITY_SUPPLY_AIR, 1) == [
+        44 if has_humidity else NO_HUMIDITY_VALUE
+    ]
+    assert _read_words(model, 2, REGISTER_CO2_EXTRACT_AIR, 1) == [
+        720 if has_co2 else NO_SENSOR_VALUE
+    ]
+    assert _read_words(model, 2, REGISTER_VOC_SUPPLY_AIR, 1) == [
+        360 if has_voc else NO_SENSOR_VALUE
+    ]
+    assert _read_words(model, 2, REGISTER_VOC_EXTRACT_AIR, 1) == [
+        340 if has_voc else NO_SENSOR_VALUE
+    ]
+    assert _read_words(model, 2, REGISTER_CO2_SUPPLY_AIR, 1) == [
+        650 if has_voc else NO_SENSOR_VALUE
+    ]
+    for register, expected in (
+        (REGISTER_EXTRACT_AIR_TEMPERATURE, 21.5),
+        (REGISTER_OUTDOOR_AIR_TEMPERATURE, 8.0),
+        (REGISTER_EXHAUST_AIR_TEMPERATURE, 19.0),
+        (REGISTER_SUPPLY_AIR_TEMPERATURE, 17.5),
+    ):
+        assert _decode_word_swapped_float(_read_words(model, 2, register, 2)) == pytest.approx(
+            expected
+        )
+    assert _decode_word_swapped_u32(_read_words(model, 2, REGISTER_OPERATING_HOURS, 2)) == 12345
+    assert _decode_word_swapped_u32(_read_words(model, 2, REGISTER_FAN_MOTOR_HOURS, 2)) == 6789
+    assert _read_words(model, 2, REGISTER_DAYS_UNTIL_FILTER_CHANGE, 1) == [120]
+    assert _read_words(model, 2, REGISTER_EXTERNAL_INPUT_LEVEL, 1) == [60]
+    assert _read_words(model, 2, REGISTER_EXTERNAL_INPUT_ON_DELAY, 1) == [1]
+    assert _read_words(model, 2, REGISTER_EXTERNAL_INPUT_RUN_ON, 1) == [15]
+
+
+def test_gateway_initial_registers_and_profile_matrix_coverage() -> None:
+    assert {row[0] for row in _PROFILE_EXPECTATIONS} == set(PROFILE_METADATA)
+
+    model, _ = _model()
+
+    assert model.answers(GATEWAY_ADDRESS)
+    assert not model.answers(9)
+    assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_MAC_START, 3) == [0x0200, 0, 1]
+    assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR, 1) == [75]
+    assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR, 1) == [
+        147
+    ]
+    assert _decode_word_swapped_float(
+        _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR, 2)
+    ) == pytest.approx(18.5)
+    assert _decode_word_swapped_float(
+        _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR, 2)
+    ) == pytest.approx(12.25)
 
 
 def test_reads_outside_the_readable_islands_fail_as_a_whole() -> None:
     model, _ = _model()
 
-    assert isinstance(model.read(2, 41000, 14), list)
+    _read_words(model, 2, 41000, 35)
+    assert model.read(2, 41000, 36) == ILLEGAL_DATA_ADDRESS
     assert model.read(2, 41035, 1) == ILLEGAL_DATA_ADDRESS
     # 40023 lies between two islands, so the whole block fails.
     assert model.read(2, 40020, 5) == ILLEGAL_DATA_ADDRESS
-    assert model.read(2, 41000, 126) == ILLEGAL_DATA_VALUE
-    assert model.read(1, 41998, 4) == ILLEGAL_DATA_ADDRESS
-    assert model.read(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 2) == [1, 2]
-    assert model.write(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 3) == ILLEGAL_DATA_ADDRESS
+    # Crossing from a set register into an unreadable register returns Illegal Data Address.
+    assert model.read(2, REGISTER_PRESET_VALUE, 2) == ILLEGAL_DATA_ADDRESS
+    # Count and u16 address-range bounds fail with Illegal Data Value.
+    assert model.read(2, 41000, 0) == ILLEGAL_DATA_VALUE
+    assert model.read(2, 41000, -1) == ILLEGAL_DATA_VALUE
+    assert model.read(2, 41000, MAX_REGISTER_COUNT + 1) == ILLEGAL_DATA_VALUE
+    assert model.read(2, 0xFFFF, 2) == ILLEGAL_DATA_VALUE
+    assert model.read(2, 0x10000, 1) == ILLEGAL_DATA_VALUE
+    assert model.read(2, 0xFFFF, 1) == ILLEGAL_DATA_ADDRESS
+
+    assert model.read(GATEWAY_ADDRESS, 41998, 4) == ILLEGAL_DATA_ADDRESS
+    assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_NUMBER_OF_NODES, 2) == [1, 2]
+    assert model.write(GATEWAY_ADDRESS, REGISTER_GATEWAY_NUMBER_OF_NODES, 3) == (
+        ILLEGAL_DATA_ADDRESS
+    )
+    assert model.writes == 0
+    with pytest.raises(ValueError):
+        model.read(9, 41000, 1)
 
 
 def test_set_registers_acknowledge_until_written() -> None:
     model, _ = _model()
     assert model.read(2, REGISTER_CURRENT_LEVEL, 1) == ACKNOWLEDGE
+    # Peek bypasses set-register read locks and exposes the initial mirrored value.
+    assert model.peek(2, REGISTER_CURRENT_LEVEL) == [80]
 
-    _write_all(model, ((REGISTER_MODE, 3), (REGISTER_CURRENT_LEVEL, 100)))
+    _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 100)))
 
-    assert model.read(2, REGISTER_CURRENT_LEVEL, 1) == [100]
-    assert model.read(2, REGISTER_MODE, 2) == [3, 100]
+    assert model.writes == 3
+    assert _read_words(model, 2, REGISTER_CURRENT_LEVEL, 1) == [100]
+    assert _read_words(model, 2, REGISTER_MODE, 2) == [MODE_MANUAL, 100]
     # The extract target and the intensive registers were not written.
     assert model.read(2, REGISTER_MODE, 5) == ACKNOWLEDGE
     assert model.read(2, REGISTER_APPLY, 1) == ILLEGAL_DATA_ADDRESS
     assert model.readable_set_registers(2) == {REGISTER_MODE, REGISTER_CURRENT_LEVEL}
 
+    # Non-zero apply writes do not commit pending set-register changes.
+    assert model.write(2, REGISTER_CURRENT_LEVEL, 40) is None
+    assert model.write(2, REGISTER_APPLY, 1) is None
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 100, 100], [_MAX // 2, _MAX // 2])
+
+    # Non-set registers update immediately without requiring apply or unlocking set readback.
+    assert model.write(2, REGISTER_HUMIDITY_STARTING_POINT, 65) is None
+    assert _read_words(model, 2, REGISTER_HUMIDITY_STARTING_POINT, 1) == [65]
+    assert model.readable_set_registers(2) == {REGISTER_MODE, REGISTER_CURRENT_LEVEL}
+
     model.reboot()
     assert model.read(2, REGISTER_CURRENT_LEVEL, 1) == ACKNOWLEDGE
+    assert model.readable_set_registers(2) == frozenset()
 
 
 def test_warmup_acknowledges_the_sensor_blocks_until_it_ends() -> None:
     model, clock = _model(warmup_seconds=60)
 
+    # All three warm-up ranges return Acknowledge, including partial overlaps.
     assert model.read(2, 41000, 6) == ACKNOWLEDGE
+    assert model.read(2, 41006, 3) == ACKNOWLEDGE
+    assert model.read(2, 41009, 3) == ACKNOWLEDGE
+    assert model.read(2, 41016, 6) == ACKNOWLEDGE
     assert model.read(2, REGISTER_EXTRACT_AIR_FLOW, 2) == ACKNOWLEDGE
-    # Other blocks answered during the warm-up on hardware.
-    assert isinstance(model.read(2, 41007, 2), list)
-    assert isinstance(model.read(2, 40100, 5), list)
+    # Other unit blocks and gateway registers still answer during warm-up.
+    _read_words(model, 2, 41007, 2)
+    _read_words(model, 2, 40100, 5)
+    assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_NUMBER_OF_NODES, 2) == [1, 2]
     assert model.warmup_remaining == 60
 
-    clock.now += 60
-    assert isinstance(model.read(2, 41000, 6), list)
+    clock.now += 75
+    assert model.warmup_remaining == 0.0
+    _read_words(model, 2, 41000, 6)
 
     model.start_warmup(10)
+    assert model.warmup_remaining == 10
     assert model.read(2, 41000, 6) == ACKNOWLEDGE
+    model.start_warmup(0)
+    assert model.warmup_remaining == 0.0
+    _read_words(model, 2, 41000, 6)
+
+    # Reboot restarts the configured warm-up, and an explicit value updates it.
+    model.reboot()
+    assert model.warmup_remaining == 60
+    assert model.read(2, 41000, 6) == ACKNOWLEDGE
+    model.reboot(15)
+    assert model.warmup_seconds == 15
+    assert model.warmup_remaining == 15
+
     with pytest.raises(ValueError):
         model.start_warmup(-1)
 
@@ -127,48 +350,90 @@ def test_warmup_acknowledges_the_sensor_blocks_until_it_ends() -> None:
     ("writes", "status", "airflow"),
     [
         pytest.param(
-            ((REGISTER_MODE, 3), (REGISTER_CURRENT_LEVEL, 100)),
-            [3, 100, 100],
+            ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 100)),
+            [MODE_MANUAL, 100, 100],
             [_MAX // 2, _MAX // 2],
             id="balanced",
         ),
         pytest.param(
             (
-                (REGISTER_MODE, 4),
+                (REGISTER_MODE, MODE_UNBALANCED),
                 (REGISTER_CURRENT_LEVEL, 60),
                 (REGISTER_EXTRACT_AIR_TARGET_LEVEL, 120),
             ),
-            [4, 60, 120],
+            [MODE_UNBALANCED, 60, 120],
             [round(120 * _MAX / 200), round(60 * _MAX / 200)],
             id="unbalanced",
         ),
         pytest.param(
             (
-                (REGISTER_MODE, 4),
+                (REGISTER_MODE, MODE_UNBALANCED),
                 (REGISTER_CURRENT_LEVEL, 0),
                 (REGISTER_EXTRACT_AIR_TARGET_LEVEL, 204),
             ),
-            [4, 0, 204],
+            [MODE_UNBALANCED, 0, 204],
             [40, 0],
             id="app-extract-preset",
         ),
         pytest.param(
-            ((REGISTER_MODE, 2), (REGISTER_CURRENT_LEVEL, 144)),
-            [2, 176, 176],
+            ((REGISTER_MODE, MODE_SENSOR_CONTROL), (REGISTER_CURRENT_LEVEL, MODE_AUTOMATIC_VALUE)),
+            [MODE_SENSOR_CONTROL, 48, 48],
+            [40, 40],
+            id="automatic",
+        ),
+        pytest.param(
+            (
+                (REGISTER_MODE, MODE_SENSOR_CONTROL),
+                (REGISTER_CURRENT_LEVEL, MODE_HUMIDITY_CONTROL_VALUE),
+            ),
+            [MODE_SENSOR_CONTROL, 112, 112],
+            [40, 40],
+            id="humidity-control",
+        ),
+        pytest.param(
+            (
+                (REGISTER_MODE, MODE_SENSOR_CONTROL),
+                (REGISTER_CURRENT_LEVEL, MODE_CO2_CONTROL_VALUE),
+            ),
+            [MODE_SENSOR_CONTROL, 176, 176],
             [40, 40],
             id="co2-control",
         ),
         pytest.param(
-            ((REGISTER_MODE, 3), (REGISTER_CURRENT_LEVEL, 229)),
-            [3, 229, 229],
+            ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_LOW)),
+            [MODE_MANUAL, PRESET_MODE_CODE_LOW, PRESET_MODE_CODE_LOW],
+            [20, 20],
+            id="quick-low",
+        ),
+        pytest.param(
+            ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_MEDIUM)),
+            [MODE_MANUAL, PRESET_MODE_CODE_MEDIUM, PRESET_MODE_CODE_MEDIUM],
             [30, 30],
             id="quick-medium",
         ),
         pytest.param(
-            ((REGISTER_MODE, 1), (REGISTER_CURRENT_LEVEL, 0)),
-            [1, 0, 0],
+            ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_HIGH)),
+            [MODE_MANUAL, PRESET_MODE_CODE_HIGH, PRESET_MODE_CODE_HIGH],
+            [60, 60],
+            id="quick-high",
+        ),
+        pytest.param(
+            ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_INTENSIVE)),
+            [MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, PRESET_MODE_CODE_INTENSIVE],
+            [80, 80],
+            id="quick-intensive",
+        ),
+        pytest.param(
+            ((REGISTER_MODE, MODE_OFF), (REGISTER_CURRENT_LEVEL, 0)),
+            [MODE_OFF, 0, 0],
             [0, 0],
             id="off",
+        ),
+        pytest.param(
+            ((REGISTER_MODE, MODE_OFF), (REGISTER_CURRENT_LEVEL, 80)),
+            [MODE_OFF, 80, 80],
+            [0, 0],
+            id="off-nonzero-level",
         ),
     ],
 )
@@ -182,48 +447,124 @@ def test_commits_update_status_and_airflow(
     assert _status_and_airflow(model) == (status, airflow)
 
 
+def test_sensor_control_preserves_prior_airflow_and_s_profile_clamps_airflow() -> None:
+    model, _ = _model({2: "s_fc"})
+    assert _S_MAX == 97
+
+    # Scaled airflow on an M-WRG-S unit uses max 97 m3/h and caps app presets at 97.
+    _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 100)))
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 100, 100], [48, 48])
+
+    # Switching to sensor control preserves the previously running airflow.
+    _write_all(
+        model,
+        ((REGISTER_MODE, MODE_SENSOR_CONTROL), (REGISTER_CURRENT_LEVEL, MODE_CO2_CONTROL_VALUE)),
+    )
+    assert _status_and_airflow(model) == ([MODE_SENSOR_CONTROL, 176, 176], [48, 48])
+
+    # App unbalanced preset 210 (100 m3/h) clamps to the profile maximum of 97 m3/h.
+    _write_all(
+        model,
+        (
+            (REGISTER_MODE, MODE_UNBALANCED),
+            (REGISTER_CURRENT_LEVEL, 200),
+            (REGISTER_EXTRACT_AIR_TARGET_LEVEL, 210),
+        ),
+    )
+    assert _status_and_airflow(model) == ([MODE_UNBALANCED, 200, 210], [_S_MAX, _S_MAX])
+
+
 def test_intensive_runs_on_until_the_shadow_registers_are_cleared() -> None:
     model, _ = _model()
 
-    _write_all(model, ((REGISTER_PRESET_MODE, 3), (REGISTER_PRESET_VALUE, 227)))
-    assert _status_and_airflow(model) == ([3, 227, 227], [80, 80])
+    _write_all(
+        model,
+        ((REGISTER_PRESET_MODE, MODE_MANUAL), (REGISTER_PRESET_VALUE, PRESET_MODE_CODE_INTENSIVE)),
+    )
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, PRESET_MODE_CODE_INTENSIVE],
+        [80, 80],
+    )
 
-    _write_all(model, ((REGISTER_MODE, 1), (REGISTER_CURRENT_LEVEL, 0)))
-    assert _status_and_airflow(model) == ([3, 227, 227], [80, 80])
+    _write_all(model, ((REGISTER_MODE, MODE_OFF), (REGISTER_CURRENT_LEVEL, 0)))
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, PRESET_MODE_CODE_INTENSIVE],
+        [80, 80],
+    )
 
     _write_all(model, ((REGISTER_PRESET_MODE, 0), (REGISTER_PRESET_VALUE, 0)))
-    assert _status_and_airflow(model) == ([1, 0, 0], [0, 0])
+    assert _status_and_airflow(model) == ([MODE_OFF, 0, 0], [0, 0])
 
 
 def test_settle_delays_status_and_airflow_but_not_the_set_registers() -> None:
     model, clock = _model(settle_seconds=2)
 
-    _write_all(model, ((REGISTER_MODE, 3), (REGISTER_CURRENT_LEVEL, 100)))
+    _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 100)))
 
-    assert _status_and_airflow(model) == ([3, 80, 80], [40, 40])
-    assert model.read(2, REGISTER_CURRENT_LEVEL, 1) == [100]
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 80, 80], [40, 40])
+    assert _read_words(model, 2, REGISTER_CURRENT_LEVEL, 1) == [100]
     assert "settling for 2.0 s" in model.describe()
-    clock.now += 2
-    assert _status_and_airflow(model) == ([3, 100, 100], [_MAX // 2, _MAX // 2])
+
+    clock.now += 1.5
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 80, 80], [40, 40])
+    assert "settling for 0.5 s" in model.describe()
+
+    # A second commit before settlement supersedes the first and restarts the settle window.
+    _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 140)))
+    clock.now += 1.0
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 80, 80], [40, 40])
+
+    clock.now += 1.0
+    # Reading raw registers also settles expired commits.
+    raw = model.registers
+    assert raw[2][REGISTER_MODE_STATUS] == MODE_MANUAL
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 140, 140], [70, 70])
 
 
-def test_a_reboot_completes_a_pending_commit() -> None:
-    model, _ = _model(settle_seconds=60)
-    _write_all(model, ((REGISTER_MODE, 1), (REGISTER_CURRENT_LEVEL, 0)))
+def test_a_reboot_completes_a_pending_commit_and_app_change_cancels_it() -> None:
+    model, clock = _model(settle_seconds=60)
+    _write_all(model, ((REGISTER_MODE, MODE_OFF), (REGISTER_CURRENT_LEVEL, 0)))
 
     model.reboot()
+    assert _status_and_airflow(model) == ([MODE_OFF, 0, 0], [0, 0])
 
-    assert _status_and_airflow(model) == ([1, 0, 0], [0, 0])
+    # An app change overrides immediately and cancels any in-flight Modbus settle.
+    _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 160)))
+    model.app_change(2, "low")
+    clock.now += 60
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_LOW, PRESET_MODE_CODE_LOW],
+        [20, 20],
+    )
 
 
 @pytest.mark.parametrize(
     ("change", "status", "airflow"),
     [
-        pytest.param(("medium",), [3, 229, 229], [30, 30], id="medium"),
+        pytest.param(
+            ("low",),
+            [MODE_MANUAL, PRESET_MODE_CODE_LOW, PRESET_MODE_CODE_LOW],
+            [20, 20],
+            id="low",
+        ),
+        pytest.param(
+            ("medium",),
+            [MODE_MANUAL, PRESET_MODE_CODE_MEDIUM, PRESET_MODE_CODE_MEDIUM],
+            [30, 30],
+            id="medium",
+        ),
+        pytest.param(
+            ("high",),
+            [MODE_MANUAL, PRESET_MODE_CODE_HIGH, PRESET_MODE_CODE_HIGH],
+            [60, 60],
+            id="high",
+        ),
         pytest.param(("intensive",), [0, 0, 0], [80, 80], id="intensive"),
-        pytest.param(("off",), [1, 0, 0], [0, 0], id="off"),
-        pytest.param(("60",), [3, 120, 120], [60, 60], id="balanced"),
-        pytest.param(("40", "60"), [4, 80, 120], [60, 40], id="unbalanced"),
+        pytest.param(("off",), [MODE_OFF, 0, 0], [0, 0], id="off"),
+        pytest.param(("0",), [MODE_MANUAL, 0, 0], [0, 0], id="zero"),
+        pytest.param(("60",), [MODE_MANUAL, 120, 120], [60, 60], id="balanced"),
+        pytest.param(("50", "50"), [MODE_MANUAL, 100, 100], [50, 50], id="balanced-explicit"),
+        pytest.param(("40", "60"), [MODE_UNBALANCED, 80, 120], [60, 40], id="unbalanced"),
     ],
 )
 def test_app_changes_bypass_the_set_registers(
@@ -246,16 +587,41 @@ def test_app_changes_reject_invalid_airflow(change: tuple[str, ...]) -> None:
         model.app_change(2, *change)
 
 
+def test_app_changes_enforce_profile_max_and_unit_address() -> None:
+    model, _ = _model({2: "s_plain"})
+
+    model.app_change(2, "97")
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 200, 200], [97, 97])
+
+    with pytest.raises(ValueError):
+        model.app_change(2, "98")
+    with pytest.raises(ValueError):
+        model.app_change(GATEWAY_ADDRESS, "off")
+
+
 def test_pairing_updates_the_gateway_unit_list() -> None:
     model, _ = _model({2: "ii_plain"})
 
+    model.check_address(GATEWAY_ADDRESS)
+    model.check_address(2)
+
     model.pair(4, "ii_f")
-    assert model.read(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 3) == [2, 2, 4]
+    assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_NUMBER_OF_NODES, 3) == [2, 2, 4]
     assert model.answers(4)
 
+    # Re-pairing an already paired unit with the same profile keeps its registers and list order.
+    model.set_register(4, 41006, 77)
+    model.pair(4, "ii_f")
+    assert model.paired == [2, 4]
+    assert model.peek(4, 41006) == [77]
+
     model.unpair(2)
-    assert model.read(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 3) == [1, 4, 0]
+    assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_NUMBER_OF_NODES, 3) == [1, 4, 0]
     assert not model.answers(2)
+    # Unpairing an already-unpaired unit is a no-op.
+    model.unpair(2)
+    assert model.paired == [4]
+
     model.pair(2, "ii_plain")
     # A unit paired again is listed last, as the real list follows pairing order.
     assert model.paired == [4, 2]
@@ -271,11 +637,32 @@ def test_pairing_updates_the_gateway_unit_list() -> None:
     with pytest.raises(ValueError):
         model.unpair(9)
     with pytest.raises(ValueError):
-        model.set_silent(1, True)
+        model.unpair(GATEWAY_ADDRESS)
+    with pytest.raises(ValueError):
+        model.set_silent(GATEWAY_ADDRESS, True)
+
+
+def test_initial_no_units_and_silent_units_flags() -> None:
+    unlisted, _ = _model({2: "ii_plain"}, no_units=True)
+    assert unlisted.units == {2: "ii_plain"}
+    assert unlisted.paired == []
+    assert not unlisted.answers(2)
+    assert _read_words(unlisted, GATEWAY_ADDRESS, REGISTER_GATEWAY_NUMBER_OF_NODES, 2) == [0, 0]
+    unlisted.set_register(2, 41006, 99)
+    unlisted.pair(2, "ii_plain")
+    assert unlisted.paired == [2]
+    assert unlisted.answers(2)
+    assert unlisted.peek(2, 41006) == [99]
+
+    silent, _ = _model({2: "ii_plain", 3: "ii_f"}, silent_units=[3])
+    assert silent.paired == [2, 3]
+    assert silent.answers(2)
+    assert not silent.answers(3)
 
 
 def test_pairing_with_another_profile_rebuilds_the_unit() -> None:
     model, _ = _model({2: "ii_plain"})
+    model.set_register(2, 41006, 99)
 
     model.pair(2, "ii_f")
 
@@ -286,40 +673,67 @@ def test_pairing_with_another_profile_rebuilds_the_unit() -> None:
 def test_uptime_and_utc_clock_follow_the_clocks() -> None:
     model, clock = _model()
 
-    assert model.read(1, REGISTER_GATEWAY_UPTIME, 2) == list(
-        word_swapped_u32(REGISTER_GATEWAY_UPTIME, INITIAL_UPTIME_SECONDS).values()
+    assert (
+        _decode_word_swapped_u32(_read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_UPTIME, 2))
+        == INITIAL_UPTIME_SECONDS
     )
     clock.now += 10
-    assert model.peek(1, REGISTER_GATEWAY_UPTIME, 2) == list(
-        word_swapped_u32(REGISTER_GATEWAY_UPTIME, INITIAL_UPTIME_SECONDS + 10).values()
+    assert (
+        _decode_word_swapped_u32(model.peek(GATEWAY_ADDRESS, REGISTER_GATEWAY_UPTIME, 2))
+        == INITIAL_UPTIME_SECONDS + 10
     )
+
     model.clock_offset = -30
-    assert model.read(1, REGISTER_GATEWAY_UTC_CLOCK, 2) == list(
-        word_swapped_u32(REGISTER_GATEWAY_UTC_CLOCK, int(_WALL_CLOCK) - 30).values()
+    utc_words = _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_UTC_CLOCK, 2)
+    # 1_799_999_970 == 0x6B49_D1E2 -> low word 0xD1E2 first, high word 0x6B49 second.
+    assert utc_words == [0xD1E2, 0x6B49]
+    assert _decode_word_swapped_u32(utc_words) == int(_WALL_CLOCK) - 30
+
+    # Raw register inspection refreshes the gateway clock too.
+    clock.now += 25
+    raw_gateway = model.registers[GATEWAY_ADDRESS]
+    assert (
+        _decode_word_swapped_u32(
+            [raw_gateway[REGISTER_GATEWAY_UPTIME], raw_gateway[REGISTER_GATEWAY_UPTIME + 1]]
+        )
+        == INITIAL_UPTIME_SECONDS + 35
     )
 
     model.reboot()
     clock.now += 5
-    assert model.read(1, REGISTER_GATEWAY_UPTIME, 2) == [5, 0]
+    assert _read_words(model, GATEWAY_ADDRESS, REGISTER_GATEWAY_UPTIME, 2) == [5, 0]
 
 
 def test_flags_and_refused_registers() -> None:
     model, _ = _model()
 
-    model.set_flag(2, "filter", True)
-    assert model.read(2, REGISTER_FILTER_CHANGE_DUE, 1) == [1]
+    for flag, register in (
+        ("error", REGISTER_ERROR_STATUS),
+        ("filter", REGISTER_FILTER_CHANGE_DUE),
+        ("frost", REGISTER_FROST_PROTECTION_ACTIVE),
+    ):
+        model.set_flag(2, flag, True)
+        assert _read_words(model, 2, register, 1) == [1]
+        model.set_flag(2, flag, False)
+        assert _read_words(model, 2, register, 1) == [0]
+
     with pytest.raises(ValueError):
         model.set_flag(2, "smoke", True)
+    with pytest.raises(ValueError):
+        model.set_flag(GATEWAY_ADDRESS, "filter", True)
 
+    before_value = model.peek(2, 41007)
     model.refuse(2, (41007, 41007))
     assert model.read(2, 41006, 6) == ILLEGAL_DATA_ADDRESS
     assert model.write(2, 41007, 1) == ILLEGAL_DATA_ADDRESS
+    assert model.writes == 0
+    assert model.peek(2, 41007) == before_value
     assert model.refused(2) == {41007}
     model.refuse(2, (41007, 41007), refused=False)
-    assert isinstance(model.read(2, 41006, 6), list)
+    _read_words(model, 2, 41006, 6)
 
-    model.refuse(1, (REGISTER_GATEWAY_UPTIME, REGISTER_GATEWAY_UPTIME + 1))
-    assert model.read(1, REGISTER_GATEWAY_UPTIME, 2) == ILLEGAL_DATA_ADDRESS
+    model.refuse(GATEWAY_ADDRESS, (REGISTER_GATEWAY_UPTIME, REGISTER_GATEWAY_UPTIME + 1))
+    assert model.read(GATEWAY_ADDRESS, REGISTER_GATEWAY_UPTIME, 2) == ILLEGAL_DATA_ADDRESS
     assert "gateway refuses 41019-41020" in model.describe()
 
 
@@ -327,10 +741,16 @@ def test_set_register_makes_other_addresses_readable() -> None:
     model, _ = _model()
 
     model.set_register(2, 51100, 4354)
+    model.set_register(2, 0xFFFF, 42)
+    model.set_register(GATEWAY_ADDRESS, 52000, 7)
 
-    assert model.read(2, 51100, 1) == [4354]
-    with pytest.raises(ValueError):
-        model.set_register(2, 41006, 70000)
+    assert _read_words(model, 2, 51100, 1) == [4354]
+    assert _read_words(model, 2, 0xFFFF, 1) == [42]
+    assert _read_words(model, GATEWAY_ADDRESS, 52000, 1) == [7]
+
+    for register, value in ((-1, 0), (70000, 0), (41006, -1), (41006, 70000)):
+        with pytest.raises(ValueError):
+            model.set_register(2, register, value)
 
 
 def test_describe_summarises_units_and_overrides() -> None:
@@ -338,7 +758,9 @@ def test_describe_summarises_units_and_overrides() -> None:
     model.unpair(3)
     model.set_silent(2, True)
     model.refuse(2, (41007, 41008))
-    _write_all(model, ((REGISTER_MODE, 3), (REGISTER_CURRENT_LEVEL, 100)))
+    model.refuse(2, (41010, 41010))
+    model.refuse(2, (41012, 41013))
+    _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 100)))
 
     summary = model.describe()
 
@@ -346,12 +768,13 @@ def test_describe_summarises_units_and_overrides() -> None:
     assert "units listed [2]" in summary
     assert "unit 2: ii_fc_voc (paired, silent), status 3/100/100" in summary
     assert "readable set registers 41120-41121" in summary
-    assert "refuses 41007-41008" in summary
+    assert "refuses 41007-41008, 41010, 41012-41013" in summary
     assert "unit 3: ii_plain (not paired)" in summary
 
 
 def test_captures_override_registers_and_readability() -> None:
     model, _ = _model()
+    model.refuse(2, (41006, 41006))
 
     model.apply_register_map(
         {
@@ -360,9 +783,10 @@ def test_captures_override_registers_and_readability() -> None:
         }
     )
 
-    assert model.read(2, 41006, 1) == [50]
+    # A concrete value clears any prior refusal on that register.
+    assert _read_words(model, 2, 41006, 1) == [50]
     assert model.read(2, 41007, 1) == ILLEGAL_DATA_ADDRESS
-    assert model.read(2, 51100, 1) == [4354]
+    assert _read_words(model, 2, 51100, 1) == [4354]
     # Unreadable set registers in a capture only mean "not written yet".
     assert model.read(2, REGISTER_MODE, 1) == ACKNOWLEDGE
     assert model.refused(2) == {41007}
@@ -374,16 +798,29 @@ def test_register_maps_round_trip() -> None:
     source.unpair(3)
     source.set_register(2, 41006, 55)
     source.refuse(2, (41012, 41012))
+    source.refuse(GATEWAY_ADDRESS, (REGISTER_GATEWAY_UPTIME, REGISTER_GATEWAY_UPTIME + 1))
     data = json.loads(json.dumps(source.to_register_map()))
+    # Stale node count in the gateway map must be overwritten by the paired unit list.
+    data["gateway"]["registers"][str(REGISTER_GATEWAY_NUMBER_OF_NODES)] = 9
 
     target, _ = _model({2: "ii_plain"})
     target.apply_register_map(data)
 
     assert data["format"] == 1
     assert target.units == source.units
-    assert sorted(target.paired) == sorted(source.paired)
+    assert target.paired == [2, 4]
+    assert _read_words(target, GATEWAY_ADDRESS, REGISTER_GATEWAY_NUMBER_OF_NODES, 3) == [2, 2, 4]
     assert target.peek(2, 41006) == [55]
     assert target.refused(2) == {41012}
+    assert target.refused(GATEWAY_ADDRESS) == {
+        REGISTER_GATEWAY_UPTIME,
+        REGISTER_GATEWAY_UPTIME + 1,
+    }
+
+    # Omitting "profile" for an already-configured unit keeps its existing profile.
+    target.apply_register_map({"format": 1, "units": {"2": {"registers": {"41006": 61}}}})
+    assert target.units[2] == "ii_fc_voc"
+    assert target.peek(2, 41006) == [61]
 
 
 @pytest.mark.parametrize(
@@ -392,17 +829,25 @@ def test_register_maps_round_trip() -> None:
         pytest.param({"format": 99}, id="format"),
         pytest.param({"format": 1, "units": []}, id="units-type"),
         pytest.param({"format": 1, "gateway": []}, id="gateway-type"),
+        pytest.param({"format": 1, "gateway": {"registers": []}}, id="gateway-registers-type"),
         pytest.param({"format": 1, "units": {"4": {}}}, id="missing-profile"),
+        pytest.param({"format": 1, "units": {"abc": {"profile": "ii_f"}}}, id="unit-key"),
         pytest.param({"format": 1, "units": {"20": {"profile": "ii_f"}}}, id="address"),
         pytest.param({"format": 1, "units": {"4": {"profile": "nope"}}}, id="profile"),
         pytest.param({"format": 1, "units": {"2": []}}, id="unit-type"),
         pytest.param({"format": 1, "units": {"2": {"registers": []}}}, id="registers-type"),
         pytest.param({"format": 1, "units": {"2": {"registers": {"x": 1}}}}, id="register"),
+        pytest.param({"format": 1, "units": {"2": {"registers": {"-1": 1}}}}, id="register-neg"),
         pytest.param({"format": 1, "units": {"2": {"registers": {"70000": 1}}}}, id="range"),
+        pytest.param({"format": 1, "units": {"2": {"registers": {"41006": -1}}}}, id="value-neg"),
+        pytest.param(
+            {"format": 1, "units": {"2": {"registers": {"41006": 65536}}}}, id="value-high"
+        ),
         pytest.param({"format": 1, "units": {"2": {"registers": {"41006": 1.5}}}}, id="value"),
         pytest.param({"format": 1, "units": {"2": {"registers": {"41006": True}}}}, id="bool"),
         pytest.param({"metadata": {"slave": 5}, "values": {}}, id="capture-unit"),
         pytest.param({"metadata": [], "values": {}}, id="capture-metadata"),
+        pytest.param({"metadata": {"slave": 2}, "values": []}, id="capture-values"),
     ],
 )
 def test_invalid_register_maps_are_rejected(data: dict[str, object]) -> None:
@@ -416,6 +861,9 @@ def test_load_register_map_reports_unreadable_files(tmp_path: Path) -> None:
     path = tmp_path / "map.json"
     with pytest.raises(RegisterMapError, match="cannot read"):
         load_register_map(path)
+    path.write_text("{", encoding="utf-8")
+    with pytest.raises(RegisterMapError, match="cannot read"):
+        load_register_map(path)
     path.write_text("[]", encoding="utf-8")
     with pytest.raises(RegisterMapError, match="JSON object"):
         load_register_map(path)
@@ -425,13 +873,19 @@ def test_load_register_map_reports_unreadable_files(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("text", "expected"),
-    [("41007", (41007, 41007)), ("41007-41008", (41007, 41008))],
+    [
+        ("0", (0, 0)),
+        ("65535", (65535, 65535)),
+        ("0-65535", (0, 65535)),
+        ("41007", (41007, 41007)),
+        ("41007-41008", (41007, 41008)),
+    ],
 )
 def test_parse_register_range(text: str, expected: tuple[int, int]) -> None:
     assert parse_register_range(text) == expected
 
 
-@pytest.mark.parametrize("text", ["x", "41008-41007", "70000", "-1"])
+@pytest.mark.parametrize("text", ["", "x", "41008-41007", "1-2-3", "70000", "0-65536", "-1"])
 def test_parse_register_range_rejects_invalid_ranges(text: str) -> None:
     with pytest.raises(ValueError):
         parse_register_range(text)
@@ -441,9 +895,18 @@ def test_invalid_model_arguments_are_rejected() -> None:
     with pytest.raises(ValueError):
         MockGatewayModel({2: "ii_plain"}, warmup_seconds=-1)
     with pytest.raises(ValueError):
+        MockGatewayModel({2: "ii_plain"}, settle_seconds=-1)
+    with pytest.raises(ValueError):
         MockGatewayModel({2: "ii_plain"}, silent_units=[3])
     with pytest.raises(ValueError):
-        MockGatewayModel({1: "ii_plain"})
+        MockGatewayModel({2: "ii_plain"}, silent_units=[GATEWAY_ADDRESS])
+    with pytest.raises(ValueError):
+        MockGatewayModel({GATEWAY_ADDRESS: "ii_plain"})
+    with pytest.raises(ValueError):
+        MockGatewayModel({17: "ii_plain"})
+    with pytest.raises(ValueError):
+        MockGatewayModel({2: "nope"})
+
     model, _ = _model()
     with pytest.raises(ValueError):
         model.reboot(-1)

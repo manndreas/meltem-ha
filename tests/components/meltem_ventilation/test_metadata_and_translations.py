@@ -8,8 +8,10 @@ import re
 import struct
 import sys
 import tomllib
+from collections.abc import Iterable, Mapping
+from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import homeassistant.generated as ha_generated
 import probatio as vol
@@ -19,11 +21,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 from homeassistant.helpers import service as ha_service
+from homeassistant.helpers.entity import EntityDescription
 from homeassistant.setup import async_setup_component
 
 from custom_components.meltem_ventilation import flow_helpers
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
+    DATA_HEALTH_DESCRIPTION,
     GATEWAY_CONNECTIVITY_DESCRIPTION,
     ROOM_CONNECTIVITY_DESCRIPTION,
 )
@@ -32,10 +36,14 @@ from custom_components.meltem_ventilation.const import (
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
     DOMAIN,
+    INTEGRATION_NAME,
     OPERATION_MODE_INACTIVE,
+    PLATFORM_DOMAINS,
     PRESET_MODE_OPTIONS,
     SENSOR_OPERATION_MODES,
 )
+from custom_components.meltem_ventilation.frontend import const as frontend_const
+from custom_components.meltem_ventilation.frontend.ws_api import WIDGET_COMMAND_SPECS
 from custom_components.meltem_ventilation.modbus_client import PROFILE_SENSORS
 from custom_components.meltem_ventilation.number import (
     CONTROL_SETTING_DESCRIPTIONS,
@@ -58,27 +66,72 @@ from custom_components.meltem_ventilation.thermal_energy import (
 )
 from tests.components.meltem_ventilation._windows_shims import install_windows_posix_shims
 
-_COMPONENT_DIR = Path(__file__).resolve().parents[3] / "custom_components" / "meltem_ventilation"
-_STRINGS = _COMPONENT_DIR / "strings.json"
-_ICONS = _COMPONENT_DIR / "icons.json"
-_LANGUAGES = ["en", "de"]
+_REPO_ROOT: Final = Path(__file__).resolve().parents[3]
+_COMPONENT_DIR: Final = _REPO_ROOT / "custom_components" / "meltem_ventilation"
+_FRONTEND_SRC_DIR: Final = _REPO_ROOT / "frontend" / "src"
+_STRINGS: Final = _COMPONENT_DIR / "strings.json"
+_ICONS: Final = _COMPONENT_DIR / "icons.json"
+_LANGUAGES: Final[tuple[str, ...]] = ("en", "de")
+
+_PLACEHOLDER_RE: Final = re.compile(r"\{([^}]+)\}")
+_MDI_ICON_RE: Final = re.compile(r"^mdi:[a-z0-9-]+$")
+_UPPER_CONST_RE: Final = re.compile(r"^[A-Z][A-Z0-9_]*$")
+_LEGACY_DEVICE_SELECTOR_KEYS: Final = frozenset({"integration", "manufacturer", "model"})
+_FRONTEND_SOURCE_SUFFIXES: Final = frozenset({".ts", ".tsx", ".mts", ".js", ".mjs"})
+
+_ALL_SENSOR_DESCRIPTIONS: Final = (
+    *SENSOR_DESCRIPTIONS,
+    *THERMAL_ENERGY_DESCRIPTIONS,
+    *GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
+    *GATEWAY_SENSOR_DESCRIPTIONS,
+    *GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
+    *CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
+    *ROOM_DIAGNOSTIC_DESCRIPTIONS,
+    MODBUS_DEVICE_PATH_DESCRIPTION,
+    MODBUS_SLAVE_ID_DESCRIPTION,
+    APP_SETUP_CODE_DESCRIPTION,
+)
+_ALL_BINARY_SENSOR_DESCRIPTIONS: Final = (
+    *BINARY_SENSOR_DESCRIPTIONS,
+    GATEWAY_CONNECTIVITY_DESCRIPTION,
+    ROOM_CONNECTIVITY_DESCRIPTION,
+    DATA_HEALTH_DESCRIPTION,
+)
+_ALL_NUMBER_DESCRIPTIONS: Final = (
+    *CONTROL_SETTING_DESCRIPTIONS,
+    *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
+)
 
 
-def _literal_dict_keys(node: ast.expr | None) -> set[str]:
-    """Return string keys of an AST dict literal, or an empty set when absent."""
-    if not isinstance(node, ast.Dict):
+@cache
+def _component_py_asts() -> tuple[tuple[Path, ast.Module], ...]:
+    """Parse every Python module under the integration once per test session."""
+    return tuple(
+        (py_path, ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path)))
+        for py_path in sorted(_COMPONENT_DIR.rglob("*.py"))
+    )
+
+
+def _literal_dict_keys(node: ast.expr | None, *, context: str) -> set[str]:
+    """Return string keys of an AST dict literal, failing on dynamic or unpacked keys."""
+    if node is None:
         return set()
-    return {
-        key_node.value
-        for key_node in node.keys
-        if isinstance(key_node, ast.Constant) and isinstance(key_node.value, str)
-    }
+    assert isinstance(node, ast.Dict), f"Expected literal dict for {context}"
+    keys: set[str] = set()
+    for key_node in node.keys:
+        assert isinstance(key_node, ast.Constant) and isinstance(key_node.value, str), (
+            f"Expected literal string key in {context}"
+        )
+        keys.add(key_node.value)
+    return keys
 
 
-def _selector_option_values(raw_options: Any) -> set[str]:
+def _selector_option_values(raw_options: object) -> set[str]:
     """Extract string option values from a SelectSelector config's options list."""
+    if not isinstance(raw_options, list | tuple):
+        return set()
     values: set[str] = set()
-    for option in raw_options or ():
+    for option in raw_options:
         if isinstance(option, str):
             values.add(option)
         elif isinstance(option, dict) and isinstance(val := option.get("value"), str):
@@ -86,13 +139,73 @@ def _selector_option_values(raw_options: Any) -> set[str]:
     return values
 
 
-def _keys(descriptions: Any) -> set[str]:
+def _keys(descriptions: Iterable[EntityDescription]) -> set[str]:
     return {description.key for description in descriptions}
 
 
+def _rel_label(path: Path) -> str:
+    """Return a repo-relative POSIX label when possible, else the filename."""
+    return path.relative_to(_REPO_ROOT).as_posix() if path.is_relative_to(_REPO_ROOT) else path.name
+
+
 def _load_json(path: Path) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    """Load a JSON object while rejecting duplicate keys at every nesting level."""
+    label = _rel_label(path)
+
+    def _reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        mapping: dict[str, Any] = {}
+        for key, value in pairs:
+            assert key not in mapping, f"Duplicate JSON key {key!r} in {label}"
+            mapping[key] = value
+        return mapping
+
+    data: object = json.loads(
+        path.read_text(encoding="utf-8"),
+        object_pairs_hook=_reject_duplicates,
+    )
+    assert isinstance(data, dict), f"Expected JSON object in {label}"
     return data
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    """Load a YAML mapping file."""
+    label = _rel_label(path)
+    data: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict), f"Expected YAML mapping in {label}"
+    return data
+
+
+def _assert_yaml_mapping_keys_unique(path: Path) -> None:
+    """Assert every YAML document and mapping in ``path`` parses cleanly with unique keys."""
+    text = path.read_text(encoding="utf-8")
+    loader = yaml.SafeLoader(text)
+    visited: set[int] = set()
+    rel_path = _rel_label(path)
+
+    def _walk(node: object) -> None:
+        if id(node) in visited:
+            return
+        visited.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            seen: set[object] = set()
+            for key_node, value_node in node.value:
+                key = loader.construct_object(key_node, deep=True)
+                assert key not in seen, (
+                    f"Duplicate YAML key {key!r} in {rel_path} "
+                    f"at line {key_node.start_mark.line + 1}"
+                )
+                seen.add(key)
+                _walk(value_node)
+        elif isinstance(node, yaml.SequenceNode):
+            for item_node in node.value:
+                _walk(item_node)
+
+    try:
+        while loader.check_node():
+            _walk(loader.get_node())
+    finally:
+        loader.dispose()
+    list(yaml.safe_load_all(text))
 
 
 def _flatten_keys(payload: object, prefix: str = "") -> set[str]:
@@ -105,11 +218,52 @@ def _flatten_keys(payload: object, prefix: str = "") -> set[str]:
     return keys
 
 
-def _imported_ha_components(component_dir: Path) -> set[str]:
+def _leaf_strings(payload: object, *, label: str, prefix: str = "") -> dict[str, str]:
+    """Flatten a translation mapping and verify every leaf is a non-empty string."""
+    leaves: dict[str, str] = {}
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            leaves.update(_leaf_strings(value, label=label, prefix=path))
+    else:
+        assert isinstance(payload, str), f"Non-string leaf at {label}:{prefix}: {payload!r}"
+        assert payload.strip(), f"Empty translation at {label}:{prefix}"
+        leaves[prefix] = payload
+    return leaves
+
+
+def _assert_translation_tree_parity(base_path: Path, target_path: Path) -> None:
+    """Verify two translation JSON trees have identical keys, non-empty strings, and placeholders."""
+    base_data = _load_json(base_path)
+    target_data = _load_json(target_path)
+    base_label = _rel_label(base_path)
+    target_label = _rel_label(target_path)
+
+    assert _flatten_keys(target_data) == _flatten_keys(base_data)
+
+    expected_leaves = _leaf_strings(base_data, label=base_label)
+    actual_leaves = _leaf_strings(target_data, label=target_label)
+    assert set(actual_leaves) == set(expected_leaves)
+    for path, source_text in expected_leaves.items():
+        assert sorted(_PLACEHOLDER_RE.findall(actual_leaves[path])) == sorted(
+            _PLACEHOLDER_RE.findall(source_text)
+        ), f"{target_label}:{path}"
+
+
+def _profile_step_maps(translations: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
+    """Return every flow step table that renders per-slave profile selectors."""
+    return (
+        translations["config"]["step"]["profiles"],
+        translations["options"]["step"]["profiles"],
+        translations["config_subentries"]["unit"]["step"]["user"],
+        translations["issues"]["new_units_found"]["fix_flow"]["step"]["profiles"],
+    )
+
+
+def _imported_ha_components() -> set[str]:
     """Return all ``homeassistant.components.<domain>`` domains imported by the integration."""
     imported: set[str] = set()
-    for py_path in sorted(component_dir.rglob("*.py")):
-        tree = ast.parse(py_path.read_text(encoding="utf-8"))
+    for _py_path, tree in _component_py_asts():
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 if node.module == "homeassistant.components":
@@ -123,26 +277,92 @@ def _imported_ha_components(component_dir: Path) -> set[str]:
     return imported
 
 
-_LEGACY_DEVICE_SELECTOR_KEYS = frozenset({"integration", "manufacturer", "model"})
+def _defined_public_constants(tree: ast.Module) -> set[str]:
+    """Return top-level public ``UPPER_CASE`` constant names defined in ``tree``."""
+    defined: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and _UPPER_CONST_RE.fullmatch(target.id):
+                    defined.add(target.id)
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and _UPPER_CONST_RE.fullmatch(node.target.id)
+        ):
+            defined.add(node.target.id)
+    return defined
+
+
+def _system_health_info_keys() -> set[str]:
+    """Extract literal dictionary keys returned by ``system_health.system_health_info``."""
+    sh_path = _COMPONENT_DIR / "system_health.py"
+    sh_tree = dict(_component_py_asts())[sh_path]
+    sh_keys: set[str] = set()
+    for node in ast.walk(sh_tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and (
+            node.name == "system_health_info"
+        ):
+            for child in ast.walk(node):
+                if isinstance(child, ast.Return):
+                    sh_keys |= _literal_dict_keys(
+                        child.value, context=f"system_health_info return at line {child.lineno}"
+                    )
+    return sh_keys
+
+
+def _assert_domain_exception_translations(strings_exceptions: Mapping[str, Any]) -> None:
+    """Verify every ``DOMAIN``-scoped exception call matches ``strings.json`` keys & placeholders."""
+    code_exception_keys: set[str] = set()
+    for path, tree in _component_py_asts():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            kwargs = {kw.arg: kw.value for kw in node.keywords if kw.arg is not None}
+            domain_node = kwargs.get("translation_domain")
+            is_own_domain = (isinstance(domain_node, ast.Name) and domain_node.id == "DOMAIN") or (
+                isinstance(domain_node, ast.Constant) and domain_node.value == DOMAIN
+            )
+            if not is_own_domain:
+                continue
+            key_node = kwargs.get("translation_key")
+            assert isinstance(key_node, ast.Constant) and isinstance(key_node.value, str), (
+                f"Expected literal translation_key in {path.name}:{node.lineno}"
+            )
+            exc_key = key_node.value
+            code_exception_keys.add(exc_key)
+            assert exc_key in strings_exceptions, f"{path.name}: {exc_key}"
+            expected_ph = set(_PLACEHOLDER_RE.findall(strings_exceptions[exc_key]["message"]))
+            actual_ph = _literal_dict_keys(
+                kwargs.get("translation_placeholders"),
+                context=f"{path.name}:{node.lineno} ({exc_key})",
+            )
+            assert actual_ph == expected_ph, f"{path.name}: {exc_key}"
+    assert set(strings_exceptions) == code_exception_keys
 
 
 def _assert_service_field_parity(
     *,
     service_name: str,
     field_name: str,
-    field_spec: dict[str, Any],
-    schema_key: Any,
-    validator: Any,
-    strings_selectors: dict[str, Any],
+    field_spec: Mapping[str, Any],
+    schema_key: object,
+    validator: object,
+    strings_selectors: Mapping[str, Any],
 ) -> None:
     field_label = f"{service_name}.{field_name}"
     assert bool(field_spec.get("required", False)) is isinstance(schema_key, vol.Required), (
         f"Required flag mismatch for {field_label}"
     )
-    if isinstance(schema_key, vol.Optional) and callable(default_fn := schema_key.default):
-        assert field_spec.get("default") == default_fn(), (
-            f"Default value mismatch for {field_label}"
-        )
+    if isinstance(schema_key, vol.Optional):
+        if callable(default_fn := schema_key.default):
+            assert field_spec.get("default") == default_fn(), (
+                f"Default value mismatch for {field_label}"
+            )
+        else:
+            assert "default" not in field_spec, (
+                f"Unexpected services.yaml default for optional field {field_label}"
+            )
 
     selector_cfg = field_spec.get("selector") or {}
     if isinstance(device_cfg := selector_cfg.get("device"), dict):
@@ -167,39 +387,33 @@ def _assert_service_field_parity(
 
 class TestTranslations:
     def test_only_en_and_de_translations_exist(self) -> None:
-        actual = sorted(p.stem for p in (_COMPONENT_DIR / "translations").glob("*.json"))
-        assert actual == sorted(_LANGUAGES)
+        actual_translations = sorted(
+            p.stem for p in (_COMPONENT_DIR / "translations").glob("*.json")
+        )
+        actual_locales = sorted(p.stem for p in (_COMPONENT_DIR / "locale").glob("*.json"))
+        assert actual_translations == sorted(_LANGUAGES)
+        assert actual_locales == sorted(_LANGUAGES)
 
     def test_en_json_matches_strings_json_verbatim(self) -> None:
         # HA core does not compile strings.json for custom integrations, so en.json must match.
-        assert _load_json(_COMPONENT_DIR / "translations" / "en.json") == _load_json(_STRINGS)
+        en_path = _COMPONENT_DIR / "translations" / "en.json"
+        assert en_path.read_text(encoding="utf-8") == _STRINGS.read_text(encoding="utf-8")
+        assert _load_json(en_path) == _load_json(_STRINGS)
 
     @pytest.mark.parametrize("language", _LANGUAGES)
     def test_translation_files_match_strings_json_keys_and_placeholders(
         self, language: str
     ) -> None:
-        strings = _load_json(_STRINGS)
-        translations = _load_json(_COMPONENT_DIR / "translations" / f"{language}.json")
+        _assert_translation_tree_parity(
+            _STRINGS, _COMPONENT_DIR / "translations" / f"{language}.json"
+        )
 
-        assert _flatten_keys(translations) == _flatten_keys(strings)
-
-        def leaf_strings(payload: object, prefix: str = "") -> dict[str, str]:
-            leaves: dict[str, str] = {}
-            if isinstance(payload, dict):
-                for key, value in payload.items():
-                    path = f"{prefix}.{key}" if prefix else key
-                    leaves.update(leaf_strings(value, path))
-            elif isinstance(payload, str):
-                leaves[prefix] = payload
-            return leaves
-
-        placeholders = re.compile(r"\{([^}]+)\}")
-        expected_leaves = leaf_strings(strings)
-        actual_leaves = leaf_strings(translations)
-        for path, source_text in expected_leaves.items():
-            assert sorted(placeholders.findall(actual_leaves[path])) == sorted(
-                placeholders.findall(source_text)
-            ), f"{language}:{path}"
+    @pytest.mark.parametrize("language", _LANGUAGES)
+    def test_locale_files_match_en_keys_placeholders_and_non_empty(self, language: str) -> None:
+        _assert_translation_tree_parity(
+            _COMPONENT_DIR / "locale" / "en.json",
+            _COMPONENT_DIR / "locale" / f"{language}.json",
+        )
 
     @pytest.mark.parametrize("language", _LANGUAGES)
     def test_ui_cross_references_match_localized_labels(self, language: str) -> None:
@@ -212,28 +426,13 @@ class TestTranslations:
         assert init_bolds == [subentry_actions["reconfigure"]], language
 
     def test_yaml_files_have_no_duplicate_keys(self) -> None:
-        class UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
-            def construct_mapping(
-                self, node: yaml.MappingNode, deep: bool = False
-            ) -> dict[Any, Any]:
-                seen: set[object] = set()
-                for key_node, _ in node.value:
-                    key = self.construct_object(key_node, deep=deep)
-                    assert key not in seen, (
-                        f"Duplicate YAML key {key!r} at line {key_node.start_mark.line + 1}"
-                    )
-                    seen.add(key)
-                mapping: dict[Any, Any] = super().construct_mapping(node, deep=deep)
-                return mapping
-
-        repo_root = _COMPONENT_DIR.parents[1]
         yaml_files = [
-            *sorted((repo_root / ".github").rglob("*.y*ml")),
+            *sorted((_REPO_ROOT / ".github").rglob("*.y*ml")),
             *sorted(_COMPONENT_DIR.glob("*.y*ml")),
         ]
         assert yaml_files
         for path in yaml_files:
-            yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+            _assert_yaml_mapping_keys_unique(path)
 
     def test_issues_define_either_description_or_fix_flow(self) -> None:
         strings = _load_json(_STRINGS)
@@ -251,33 +450,16 @@ class TestTranslations:
     @pytest.mark.parametrize("language", _LANGUAGES)
     def test_add_unit_profile_fields_are_translated(self, language: str) -> None:
         translations = _load_json(_COMPONENT_DIR / "translations" / f"{language}.json")
-        label_sets = (
-            translations["config"]["step"]["profiles"]["data"],
-            translations["options"]["step"]["profiles"]["data"],
-            translations["config_subentries"]["unit"]["step"]["user"]["data"],
-            translations["issues"]["new_units_found"]["fix_flow"]["step"]["profiles"]["data"],
-        )
-        desc_sets = (
-            translations["config"]["step"]["profiles"]["data_description"],
-            translations["options"]["step"]["profiles"]["data_description"],
-            translations["config_subentries"]["unit"]["step"]["user"]["data_description"],
-            translations["issues"]["new_units_found"]["fix_flow"]["step"]["profiles"][
-                "data_description"
-            ],
-        )
+        profile_steps = _profile_step_maps(translations)
         for slave in range(DEFAULT_SCAN_SLAVE_START, DEFAULT_SCAN_SLAVE_END + 1):
-            for labels in label_sets:
-                assert f"{{slave_{slave}_details}}" in labels[f"slave_{slave}"]
-            for descriptions in desc_sets:
-                assert f"{{slave_{slave}_sensors}}" in descriptions[f"slave_{slave}"]
+            for step in profile_steps:
+                assert f"{{slave_{slave}_details}}" in step["data"][f"slave_{slave}"]
+                assert f"{{slave_{slave}_sensors}}" in step["data_description"][f"slave_{slave}"]
 
     def test_german_setup_shows_the_compact_unit_label(self) -> None:
         translations = _load_json(_COMPONENT_DIR / "translations" / "de.json")
-        for labels in (
-            translations["config"]["step"]["profiles"]["data"],
-            translations["options"]["step"]["profiles"]["data"],
-            translations["config_subentries"]["unit"]["step"]["user"]["data"],
-        ):
+        for step in _profile_step_maps(translations):
+            labels = step["data"]
             assert labels["slave_2"].format(slave_2_details=": M-WRG-II (R000001)") == (
                 "Gerät 2: M-WRG-II (R000001)"
             )
@@ -300,42 +482,33 @@ class TestTranslations:
         )
         for flow_type, steps in step_groups:
             for step_id, step in steps.items():
+                assert step.get("title", "").strip(), f"Missing title on {flow_type}.{step_id}"
+                assert step.get("description", "").strip(), (
+                    f"Missing description on {flow_type}.{step_id}"
+                )
                 fields = set(step.get("data", {}))
                 descriptions = set(step.get("data_description", {}))
                 assert descriptions == fields, f"{flow_type}.{step_id}"
+                menu_options = set(step.get("menu_options", {}))
+                assert menu_options <= set(steps), (
+                    f"Unknown menu_options {sorted(menu_options - set(steps))} "
+                    f"on {flow_type}.{step_id}"
+                )
 
     def test_translations_cover_all_entity_keys(self) -> None:
         strings = _load_json(_STRINGS)["entity"]
 
-        assert set(strings["sensor"]) == {
-            *_keys(SENSOR_DESCRIPTIONS),
-            *_keys(THERMAL_ENERGY_DESCRIPTIONS),
-            *_keys(GATEWAY_THERMAL_ENERGY_DESCRIPTIONS),
-            *_keys(GATEWAY_SENSOR_DESCRIPTIONS),
-            *_keys(GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS),
-            *_keys(CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS),
-            *_keys(ROOM_DIAGNOSTIC_DESCRIPTIONS),
-            MODBUS_DEVICE_PATH_DESCRIPTION.key,
-            MODBUS_SLAVE_ID_DESCRIPTION.key,
-            APP_SETUP_CODE_DESCRIPTION.key,
-        }
-        assert set(strings["binary_sensor"]) == {
-            *_keys(BINARY_SENSOR_DESCRIPTIONS),
-            GATEWAY_CONNECTIVITY_DESCRIPTION.key,
-            ROOM_CONNECTIVITY_DESCRIPTION.key,
-            "data_health",
-        }
+        assert set(strings) == set(PLATFORM_DOMAINS)
+        assert set(strings["sensor"]) == _keys(_ALL_SENSOR_DESCRIPTIONS)
+        assert set(strings["binary_sensor"]) == _keys(_ALL_BINARY_SENSOR_DESCRIPTIONS)
         assert set(strings["button"]) == {GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION.key}
-        assert set(strings["number"]) == {
-            *_keys(CONTROL_SETTING_DESCRIPTIONS),
-            *_keys(EXTERNAL_INPUT_NUMBER_DESCRIPTIONS),
-        }
+        assert set(strings["number"]) == _keys(_ALL_NUMBER_DESCRIPTIONS)
         assert set(strings["fan"]) == {"supply_level", "extract_level"}
         assert set(strings["select"]) == {"operation_mode", "preset_mode"}
         assert set(strings["switch"]) == {"intensive", "link_airflow"}
 
     def test_service_translations_match_services_yaml(self) -> None:
-        services = yaml.safe_load((_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8"))
+        services = _load_yaml(_COMPONENT_DIR / "services.yaml")
         strings = _load_json(_STRINGS)["services"]
 
         # Validate the entire services.yaml structure and every selector via HA's schema.
@@ -358,9 +531,7 @@ class TestTranslations:
         """Verify every service's YAML fields, strings.json fields, and live schema match."""
         assert await async_setup_component(hass, DOMAIN, {})
         async_register_services(hass)
-        services_yaml: dict[str, Any] = yaml.safe_load(
-            (_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8")
-        )
+        services_yaml = _load_yaml(_COMPONENT_DIR / "services.yaml")
         strings = _load_json(_STRINGS)
         strings_services: dict[str, Any] = strings["services"]
         strings_selectors: dict[str, Any] = strings.get("selector", {})
@@ -403,9 +574,7 @@ class TestTranslations:
 
     @pytest.mark.parametrize("section", ["triggers", "conditions"])
     def test_automation_translations_match_yaml(self, section: str) -> None:
-        definitions = yaml.safe_load(
-            (_COMPONENT_DIR / f"{section}.yaml").read_text(encoding="utf-8")
-        )
+        definitions = _load_yaml(_COMPONENT_DIR / f"{section}.yaml")
         strings = _load_json(_STRINGS)[section]
 
         assert set(strings) == set(definitions)
@@ -415,23 +584,8 @@ class TestTranslations:
     def test_system_health_issue_and_exception_translations_match_code(self) -> None:
         strings = _load_json(_STRINGS)
 
-        # System health keys must match the dictionary keys returned by system_health_info.
-        sh_tree = ast.parse((_COMPONENT_DIR / "system_health.py").read_text(encoding="utf-8"))
-        sh_keys: set[str] = set()
-        for node in ast.walk(sh_tree):
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and (
-                node.name == "system_health_info"
-            ):
-                for child in ast.walk(node):
-                    if isinstance(child, ast.Return) and isinstance(child.value, ast.Dict):
-                        for key_node in child.value.keys:
-                            if isinstance(key_node, ast.Constant) and isinstance(
-                                key_node.value, str
-                            ):
-                                sh_keys.add(key_node.value)
-        assert set(strings["system_health"]["info"]) == sh_keys
+        assert set(strings["system_health"]["info"]) == _system_health_info_keys()
 
-        # Issue keys must match missing-sensor issues plus new_units_found.
         expected_issues = {
             "new_units_found",
             "missing_multiple_sensors",
@@ -439,55 +593,38 @@ class TestTranslations:
         }
         assert set(strings["issues"]) == expected_issues
 
-        # Exception keys and placeholder sets must match every DOMAIN-scoped exception in code.
-        placeholder_re = re.compile(r"\{([^}]+)\}")
-        code_exception_keys: set[str] = set()
-        for path in sorted(_COMPONENT_DIR.rglob("*.py")):
-            if path.name in {"new_units.py", "missing_sensors.py"}:
-                continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                kwargs = {kw.arg: kw.value for kw in node.keywords if kw.arg is not None}
-                domain_node = kwargs.get("translation_domain")
-                key_node = kwargs.get("translation_key")
-                if (
-                    isinstance(domain_node, ast.Name)
-                    and domain_node.id == "DOMAIN"
-                    and isinstance(key_node, ast.Constant)
-                    and isinstance(key_node.value, str)
-                ):
-                    exc_key = key_node.value
-                    code_exception_keys.add(exc_key)
-                    assert exc_key in strings["exceptions"], f"{path.name}: {exc_key}"
-                    expected_ph = set(
-                        placeholder_re.findall(strings["exceptions"][exc_key]["message"])
-                    )
-                    actual_ph = _literal_dict_keys(kwargs.get("translation_placeholders"))
-                    assert actual_ph == expected_ph, f"{path.name}: {exc_key}"
-        assert set(strings["exceptions"]) == code_exception_keys
+        _assert_domain_exception_translations(strings["exceptions"])
 
     def test_selector_translations_match_flows_and_services(self) -> None:
         strings_selectors: dict[str, Any] = _load_json(_STRINGS)["selector"]
         expected: dict[str, set[str]] = {}
 
+        def _record_selector(translation_key: str, options: set[str]) -> None:
+            if translation_key in expected:
+                assert expected[translation_key] == options, (
+                    f"Conflicting options for shared selector translation_key {translation_key!r}"
+                )
+            else:
+                expected[translation_key] = options
+
         for obj in vars(flow_helpers).values():
             if isinstance(obj, selector.SelectSelector) and isinstance(
                 translation_key := obj.config.get("translation_key"), str
             ):
-                expected[translation_key] = _selector_option_values(obj.config.get("options"))
+                _record_selector(
+                    translation_key, _selector_option_values(obj.config.get("options"))
+                )
 
-        services_yaml: dict[str, Any] = yaml.safe_load(
-            (_COMPONENT_DIR / "services.yaml").read_text(encoding="utf-8")
-        )
+        services_yaml = _load_yaml(_COMPONENT_DIR / "services.yaml")
         for service_cfg in services_yaml.values():
             for field_cfg in ((service_cfg or {}).get("fields") or {}).values():
                 select_cfg = ((field_cfg or {}).get("selector") or {}).get("select")
                 if isinstance(select_cfg, dict) and isinstance(
                     translation_key := select_cfg.get("translation_key"), str
                 ):
-                    expected[translation_key] = _selector_option_values(select_cfg.get("options"))
+                    _record_selector(
+                        translation_key, _selector_option_values(select_cfg.get("options"))
+                    )
 
         assert set(strings_selectors) == set(expected)
         for translation_key, option_values in expected.items():
@@ -507,7 +644,6 @@ class TestTranslations:
     def test_icon_translations_structure_and_invariants(self) -> None:
         icons = _load_json(_ICONS)
         strings = _load_json(_STRINGS)
-        mdi_pattern = re.compile(r"^mdi:[a-z0-9-]+$")
 
         assert set(icons) == {"conditions", "entity", "services", "triggers"}
 
@@ -519,7 +655,7 @@ class TestTranslations:
                 for key, value in payload.items():
                     check_sorted_mdi(value, f"{path}.{key}" if path else key)
             elif isinstance(payload, str):
-                assert mdi_pattern.match(payload), f"Invalid MDI icon at {path}: {payload!r}"
+                assert _MDI_ICON_RE.match(payload), f"Invalid MDI icon at {path}: {payload!r}"
             else:
                 pytest.fail(f"Unexpected non-string value at {path}: {payload!r}")
 
@@ -546,9 +682,7 @@ class TestTranslations:
             ("triggers", "trigger"),
             ("conditions", "condition"),
         ):
-            definitions = yaml.safe_load(
-                (_COMPONENT_DIR / f"{section}.yaml").read_text(encoding="utf-8")
-            )
+            definitions = _load_yaml(_COMPONENT_DIR / f"{section}.yaml")
             assert set(icons[section]) == set(definitions), section
             for key, entry in icons[section].items():
                 assert set(entry) == {icon_field}, f"{section}.{key}"
@@ -557,26 +691,11 @@ class TestTranslations:
         entity_icons = _load_json(_ICONS)["entity"]
 
         # Every entity without a device_class must define a custom icon.
-        all_sensors = (
-            *SENSOR_DESCRIPTIONS,
-            *THERMAL_ENERGY_DESCRIPTIONS,
-            *GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
-            *GATEWAY_SENSOR_DESCRIPTIONS,
-            *GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
-            *CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
-            *ROOM_DIAGNOSTIC_DESCRIPTIONS,
-            MODBUS_DEVICE_PATH_DESCRIPTION,
-            MODBUS_SLAVE_ID_DESCRIPTION,
-            APP_SETUP_CODE_DESCRIPTION,
-        )
-        for desc in all_sensors:
+        for desc in _ALL_SENSOR_DESCRIPTIONS:
             if desc.device_class is None:
                 assert desc.key in entity_icons["sensor"], f"Missing icon for sensor.{desc.key}"
 
-        for num_desc in (
-            *CONTROL_SETTING_DESCRIPTIONS,
-            *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
-        ):
+        for num_desc in _ALL_NUMBER_DESCRIPTIONS:
             if num_desc.device_class is None:
                 assert num_desc.key in entity_icons["number"], (
                     f"Missing icon for number.{num_desc.key}"
@@ -614,11 +733,7 @@ class TestTranslations:
                     assert all(icon != entry["default"] for icon in states.values()), (
                         f"{platform}.{key}"
                     )
-        for bs_desc in (
-            *BINARY_SENSOR_DESCRIPTIONS,
-            GATEWAY_CONNECTIVITY_DESCRIPTION,
-            ROOM_CONNECTIVITY_DESCRIPTION,
-        ):
+        for bs_desc in _ALL_BINARY_SENSOR_DESCRIPTIONS:
             if bs_desc.device_class is None:
                 assert bs_desc.key in bs_icons, f"Missing icon for binary_sensor.{bs_desc.key}"
 
@@ -633,11 +748,11 @@ class TestTranslations:
 
 class TestReleaseAndTestHarnessMetadata:
     def test_release_versions_match_across_manifest_pyproject_and_changelog(self) -> None:
-        repo_root = _COMPONENT_DIR.parents[1]
-        manifest_version = _load_json(_COMPONENT_DIR / "manifest.json")["version"]
-        pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))
-        package_json = _load_json(repo_root / "package.json")
-        changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
+        manifest_path = _COMPONENT_DIR / "manifest.json"
+        manifest_version = _load_json(manifest_path)["version"]
+        pyproject = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        package_json = _load_json(_REPO_ROOT / "package.json")
+        changelog = (_REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         heading_match = re.search(
             r"^## \[?(\S+?)\]?\s+-\s+\d{4}-\d{2}-\d{2}$", changelog, re.MULTILINE
         )
@@ -646,21 +761,26 @@ class TestReleaseAndTestHarnessMetadata:
         assert re.fullmatch(r"\d+\.\d+\.\d+", manifest_version)
         assert "version" not in pyproject["project"]
         assert "version" in pyproject["project"]["dynamic"]
+        hatch_version = pyproject["tool"]["hatch"]["version"]
+        assert hatch_version["path"] == "custom_components/meltem_ventilation/manifest.json"
+        hatch_match = re.search(hatch_version["pattern"], manifest_path.read_text(encoding="utf-8"))
+        assert hatch_match is not None and hatch_match.group("version") == manifest_version
         assert "version" not in package_json
         assert heading_match is not None
         assert heading_match.group(1) == manifest_version
 
     def test_manifest_and_hacs_metadata_follow_hassfest_and_hacs_rules(self) -> None:
-        repo_root = _COMPONENT_DIR.parents[1]
         manifest = _load_json(_COMPONENT_DIR / "manifest.json")
-        hacs = _load_json(repo_root / "hacs.json")
-        pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))
+        hacs = _load_json(_REPO_ROOT / "hacs.json")
+        pyproject = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         dev_deps: list[str] = pyproject["dependency-groups"]["dev"]
 
         keys = list(manifest)
         assert keys[:2] == ["domain", "name"]
         assert keys[2:] == sorted(keys[2:])
-        assert manifest["domain"] == _COMPONENT_DIR.name
+        assert manifest["domain"] == DOMAIN == _COMPONENT_DIR.name
+        assert manifest["name"] == hacs["name"] == _load_json(_STRINGS)["title"] == INTEGRATION_NAME
+        assert manifest["config_flow"] is True
         assert manifest["single_config_entry"] is True
         assert manifest["integration_type"] == "hub"
         assert manifest["iot_class"] == "local_polling"
@@ -701,20 +821,13 @@ class TestReleaseAndTestHarnessMetadata:
         assert manifest["requirements"] == sorted(manifest["requirements"])
 
         platform_and_hook_components = {
-            "binary_sensor",
-            "button",
+            *PLATFORM_DOMAINS,
             "diagnostics",
-            "fan",
-            "number",
             "repairs",
-            "select",
-            "sensor",
-            "switch",
             "system_health",
         }
         assert (
-            set(deps) | set(after_deps)
-            == _imported_ha_components(_COMPONENT_DIR) - platform_and_hook_components
+            set(deps) | set(after_deps) == _imported_ha_components() - platform_and_hook_components
         )
 
         for matcher in manifest["usb"]:
@@ -740,8 +853,13 @@ class TestReleaseAndTestHarnessMetadata:
         install_windows_posix_shims(platform="win32")
         fcntl_shim = fake_modules["fcntl"]
         resource_shim = fake_modules["resource"]
+        assert getattr(fcntl_shim, "__spec__").name == "fcntl"
+        assert getattr(fcntl_shim, "LOCK_SH") == 1
         assert getattr(fcntl_shim, "LOCK_EX") == 2
+        assert getattr(fcntl_shim, "LOCK_NB") == 4
+        assert getattr(fcntl_shim, "LOCK_UN") == 8
         assert getattr(fcntl_shim, "flock")(0, 2) is None
+        assert getattr(resource_shim, "__spec__").name == "resource"
         assert getattr(resource_shim, "RLIMIT_NOFILE") == 7
         assert getattr(resource_shim, "getrlimit")(7) == (8192, 8192)
         assert getattr(resource_shim, "setrlimit")(7, (1024, 1024)) is None
@@ -754,27 +872,17 @@ class TestReleaseAndTestHarnessMetadata:
         assert fake_modules["fcntl"] is sentinel
         assert fake_modules["resource"] is sentinel
 
-    def test_every_public_const_is_referenced_in_component(self) -> None:
-        """Guard against dead public UPPER_CASE constants lingering in const.py."""
-        const_path = _COMPONENT_DIR / "const.py"
-        const_tree = ast.parse(const_path.read_text(encoding="utf-8"))
-        upper_re = re.compile(r"^[A-Z][A-Z0-9_]*$")
-        defined: set[str] = set()
-        for node in const_tree.body:
-            if isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name) and upper_re.fullmatch(target.id):
-                        defined.add(target.id)
-            elif (
-                isinstance(node, ast.AnnAssign)
-                and isinstance(node.target, ast.Name)
-                and upper_re.fullmatch(node.target.id)
-            ):
-                defined.add(node.target.id)
+    @pytest.mark.parametrize("const_relpath", ["const.py", "frontend/const.py"])
+    def test_every_public_const_is_referenced_in_component(self, const_relpath: str) -> None:
+        """Guard against dead public UPPER_CASE constants lingering in const modules."""
+        const_path = _COMPONENT_DIR / const_relpath
+        asts_by_path = dict(_component_py_asts())
+        const_tree = asts_by_path[const_path]
+        defined = _defined_public_constants(const_tree)
+        assert defined, f"Expected public constants in {const_relpath}"
 
         referenced: set[str] = set()
-        for py_path in _COMPONENT_DIR.rglob("*.py"):
-            tree = const_tree if py_path == const_path else ast.parse(py_path.read_text("utf-8"))
+        for py_path, tree in asts_by_path.items():
             for ast_node in ast.walk(tree):
                 if isinstance(ast_node, ast.Name) and isinstance(ast_node.ctx, ast.Load):
                     referenced.add(ast_node.id)
@@ -786,7 +894,57 @@ class TestReleaseAndTestHarnessMetadata:
                             referenced.add(alias.name)
 
         unused = sorted(defined - referenced)
-        assert not unused, f"Unused public constants in const.py: {unused}"
+        assert not unused, f"Unused public constants in {const_relpath}: {unused}"
+
+    def test_frontend_ws_types_match_backend_const_and_ws_api(self) -> None:
+        """Verify 1:1 WS command parity across frontend/const.py, ws_api.py, and frontend/src/."""
+        ws_constants: dict[str, str] = {}
+        for name, value in vars(frontend_const).items():
+            if name.startswith("WS_TYPE_"):
+                assert isinstance(value, str), f"Expected str for frontend.const.{name}"
+                assert value.startswith(f"{DOMAIN}/"), (
+                    f"frontend.const.{name} must start with '{DOMAIN}/', got {value!r}"
+                )
+                ws_constants[name] = value
+
+        backend_ws_types = set(ws_constants.values())
+        assert len(ws_constants) >= 17, (
+            f"Expected at least 17 WS_TYPE_* constants, found {len(ws_constants)}"
+        )
+        assert len(backend_ws_types) == len(ws_constants), (
+            "Duplicate WS_TYPE_* values in frontend/const.py"
+        )
+
+        registered_ws_types = {
+            frontend_const.WS_TYPE_DASHBOARD_CONFIG,
+            *(cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)),
+        }
+        assert registered_ws_types == backend_ws_types
+
+        generated_dir = _FRONTEND_SRC_DIR / "generated"
+        ws_literal_re = re.compile(rf"""(["'])({re.escape(DOMAIN)}/[^"'\s]+)\1""")
+        frontend_ws_types: set[str] = set()
+        scanned_files = 0
+        for src_path in sorted(_FRONTEND_SRC_DIR.rglob("*")):
+            if (
+                not src_path.is_file()
+                or src_path.suffix not in _FRONTEND_SOURCE_SUFFIXES
+                or src_path.is_relative_to(generated_dir)
+            ):
+                continue
+            scanned_files += 1
+            text = src_path.read_text(encoding="utf-8")
+            for match in ws_literal_re.finditer(text):
+                frontend_ws_types.add(match.group(2))
+
+        assert scanned_files > 0
+        assert frontend_ws_types == backend_ws_types, (
+            f"WS command mismatch between frontend/const.py and frontend/src/: "
+            f"only_backend={sorted(backend_ws_types - frontend_ws_types)}, "
+            f"only_frontend={sorted(frontend_ws_types - backend_ws_types)}"
+        )
+        assert _MDI_ICON_RE.fullmatch(frontend_const.DASHBOARD_ICON)
+        assert frontend_const.FRONTEND_STATIC_URL.endswith("/meltem-ventilation-strategy.js")
 
     def test_frontend_bundle_size_budget_and_code_split_chunks(self) -> None:
         """Verify the uncached strategy entrypoint stays lean and cards are code-split."""
@@ -800,13 +958,24 @@ class TestReleaseAndTestHarnessMetadata:
         assert len(chunks) >= 5, f"Expected >= 5 code-split JS chunks, found {len(chunks)}"
 
     def test_brand_png_headers_and_dimensions(self) -> None:
-        """Verify local 256x256 PNG brand assets have valid PNG signatures and dimensions."""
-        for asset_name in ("icon.png", "logo.png"):
-            asset = _COMPONENT_DIR / "brand" / asset_name
+        """Verify local 1x and 2x PNG brand assets have valid PNG headers and dimensions."""
+        brand_dir = _COMPONENT_DIR / "brand"
+        expected_assets: dict[str, tuple[int, int]] = {
+            "icon.png": (256, 256),
+            "icon@2x.png": (512, 512),
+            "logo.png": (256, 256),
+            "logo@2x.png": (512, 512),
+        }
+        assert sorted(p.name for p in brand_dir.glob("*.png")) == sorted(expected_assets)
+        for asset_name, expected_size in expected_assets.items():
+            asset = brand_dir / asset_name
             assert asset.is_file(), f"Missing brand asset: {asset}"
             raw = asset.read_bytes()
+            assert len(raw) >= 24, f"Truncated PNG header: {asset_name}"
             assert raw.startswith(b"\x89PNG\r\n\x1a\n"), f"Invalid PNG header: {asset_name}"
+            assert raw[12:16] == b"IHDR", f"Missing IHDR chunk: {asset_name}"
             width, height = struct.unpack(">II", raw[16:24])
-            assert (width, height) == (256, 256), (
-                f"Expected 256x256 PNG for {asset_name}, got {width}x{height}"
+            assert (width, height) == expected_size, (
+                f"Expected {expected_size[0]}x{expected_size[1]} PNG for {asset_name}, "
+                f"got {width}x{height}"
             )

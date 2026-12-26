@@ -9,35 +9,64 @@ from __future__ import annotations
 
 import sys
 import types
+from collections.abc import Callable
+from importlib.machinery import ModuleSpec
 
 
-class _FcntlModule(types.ModuleType):
-    LOCK_SH: int = 1
-    LOCK_EX: int = 2
-    LOCK_NB: int = 4
-    LOCK_UN: int = 8
+class _ShimModule(types.ModuleType):
+    """In-memory shim module with valid import spec and package metadata."""
 
-    @staticmethod
-    def flock(_fd: object, _operation: int) -> None:
-        return None
-
-
-class _ResourceModule(types.ModuleType):
-    RLIMIT_NOFILE: int = 7
-
-    @staticmethod
-    def getrlimit(_resource: int) -> tuple[int, int]:
-        return (8192, 8192)
-
-    @staticmethod
-    def setrlimit(_resource: int, _limits: tuple[int, int]) -> None:
-        return None
+    def __init__(self, name: str, doc: str | None = None) -> None:
+        super().__init__(name, doc)
+        spec = ModuleSpec(name, loader=None)
+        self.__spec__ = spec
+        self.__package__ = spec.parent
 
 
-def install_windows_posix_shims(*, platform: str = sys.platform) -> None:
+class _FcntlModule(_ShimModule):
+    LOCK_SH: int
+    LOCK_EX: int
+    LOCK_NB: int
+    LOCK_UN: int
+    flock: Callable[[object, int], None]
+
+    def __init__(self, name: str = "fcntl", doc: str | None = None) -> None:
+        super().__init__(name, doc)
+        self.LOCK_SH = 1
+        self.LOCK_EX = 2
+        self.LOCK_NB = 4
+        self.LOCK_UN = 8
+
+        def flock(fd: object, operation: int, /) -> None:
+            return None
+
+        self.flock = flock
+
+
+class _ResourceModule(_ShimModule):
+    RLIMIT_NOFILE: int
+    getrlimit: Callable[[int], tuple[int, int]]
+    setrlimit: Callable[[int, tuple[int, int]], None]
+
+    def __init__(self, name: str = "resource", doc: str | None = None) -> None:
+        super().__init__(name, doc)
+        self.RLIMIT_NOFILE = 7
+
+        def getrlimit(resource: int, /) -> tuple[int, int]:
+            return (8192, 8192)
+
+        def setrlimit(resource: int, limits: tuple[int, int], /) -> None:
+            return None
+
+        self.getrlimit = getrlimit
+        self.setrlimit = setrlimit
+
+
+def install_windows_posix_shims(*, platform: str | None = None) -> None:
     """Register fallback ``fcntl`` and ``resource`` modules on Windows if absent."""
 
-    if platform != "win32":
+    active_platform = sys.platform if platform is None else platform
+    if active_platform != "win32":
         return
     if "fcntl" not in sys.modules:
         sys.modules["fcntl"] = _FcntlModule("fcntl")
