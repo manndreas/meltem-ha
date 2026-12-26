@@ -23,7 +23,6 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-room-header-main .mv-card-title {
     flex-wrap: nowrap;
-    min-width: 0;
   }
 
   .mv-room-name {
@@ -34,6 +33,8 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-room-title-btn {
     appearance: none;
+    box-sizing: border-box;
+    min-height: 28px;
     padding: 2px 6px;
     margin-inline: -6px;
     border-radius: var(--mv-radius-s);
@@ -45,9 +46,9 @@ export const ROOM_CARD_STYLES = css`
     transition: background-color 0.15s ease, color 0.15s ease;
   }
 
-  .mv-room-title-btn:hover {
+  .mv-room-title-btn:hover:not(:disabled) {
     background: var(--mv-hover-bg);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
   }
 
   .mv-room-profile {
@@ -67,7 +68,6 @@ export const ROOM_CARD_STYLES = css`
   .mv-nav-btn {
     width: 34px;
     height: 34px;
-    border-radius: var(--mv-radius-m, 10px);
   }
 
   :host(:dir(rtl)) .mv-nav-btn ha-icon {
@@ -84,11 +84,15 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-hero-readout {
+    box-sizing: border-box;
     display: flex;
     align-items: baseline;
     gap: 6px;
     min-width: 0;
     flex-wrap: nowrap;
+    /* Preserve 4px breathing room inside overflow clip so :focus-visible rings on balance chips never clip. */
+    padding: 4px;
+    margin: -4px;
     overflow: hidden;
   }
 
@@ -113,27 +117,27 @@ export const ROOM_CARD_STYLES = css`
     font-weight: 700;
     line-height: 1.15;
     letter-spacing: -0.02em;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
   }
 
   .mv-hero-value.is-muted {
     font-size: var(--mv-font-l);
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
   }
 
   .mv-hero-unit {
     font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.15;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
   }
 
   .mv-hero-actual {
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.2;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
@@ -159,7 +163,8 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-balance-chip.is-dragging {
-    opacity: 0.6;
+    color: var(--mv-subtle-muted);
+    border-style: dashed;
   }
 
   .mv-split-readout {
@@ -181,7 +186,7 @@ export const ROOM_CARD_STYLES = css`
     font-weight: 700;
     line-height: 1.15;
     letter-spacing: -0.02em;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
   }
 
   .mv-supply-arrow,
@@ -201,7 +206,7 @@ export const ROOM_CARD_STYLES = css`
   .mv-hero-sep {
     font-size: 1.15rem;
     line-height: 1.15;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     font-weight: 500;
   }
 
@@ -217,7 +222,7 @@ export const ROOM_CARD_STYLES = css`
   .mv-power-btn.is-on {
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
   }
 
   .mv-link-toggle.is-linked ha-icon,
@@ -278,7 +283,7 @@ export const ROOM_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.2;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     white-space: nowrap;
     --mdc-icon-size: 14px;
   }
@@ -313,7 +318,7 @@ export const ROOM_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.2;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -361,7 +366,7 @@ export const ROOM_CARD_STYLES = css`
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px 10px;
+    gap: 8px 10px;
     flex-wrap: wrap;
   }
 
@@ -378,13 +383,13 @@ export const ROOM_CARD_STYLES = css`
   .mv-sensor-segmented .mv-seg-btn.is-active {
     border-color: color-mix(in srgb, var(--info-color, #0288d1) 55%, transparent);
     background: color-mix(in srgb, var(--info-color, #0288d1) 14%, transparent);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     box-shadow: none;
   }
 
   .mv-sensor-toggle.is-active ha-icon,
   .mv-sensor-segmented .mv-seg-btn.is-active ha-icon {
-    color: var(--mv-supply-color);
+    color: var(--mv-supply-accent);
   }
 
   .mv-sensor-segmented .mv-seg-btn {
@@ -397,7 +402,7 @@ export const ROOM_CARD_STYLES = css`
     gap: 8px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
   }
 
   .mv-intensive-btn {
@@ -406,13 +411,17 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-intensive-btn.is-active {
-    border-color: color-mix(in srgb, var(--mv-intensive-color) 65%, transparent);
-    background: color-mix(in srgb, var(--mv-intensive-color) 18%, transparent);
-    color: var(--primary-text-color);
+    border-color: color-mix(in srgb, var(--mv-intensive-color, #ef6c00) 65%, transparent);
+    background: color-mix(in srgb, var(--mv-intensive-color, #ef6c00) 18%, transparent);
+    color: var(--primary-text-color, #212121);
   }
 
   .mv-intensive-btn.is-active ha-icon {
-    color: var(--mv-intensive-color);
+    color: color-mix(
+      in srgb,
+      var(--mv-intensive-color, #ef6c00) 76%,
+      var(--primary-text-color, #212121)
+    );
   }
 
   .mv-kpi-row {
@@ -452,7 +461,7 @@ export const ROOM_CARD_STYLES = css`
     border-radius: var(--mv-radius-s);
     border: 1px solid transparent;
     background: transparent;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-xs);
     line-height: 1.2;
@@ -464,12 +473,18 @@ export const ROOM_CARD_STYLES = css`
     cursor: pointer;
   }
 
-  button.mv-metric-item:hover:not(:disabled) {
+  button.mv-metric-item:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  /* Declared before .is-warn/.is-error at equal specificity so toned metric pills keep their status colors on hover. */
+  .mv-metric-item:hover:where(button:not(:disabled)) {
     background: var(--mv-hover-bg);
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 35%, transparent);
   }
 
-  button.mv-metric-item:active:not(:disabled) {
+  .mv-metric-item:active:where(button:not(:disabled)) {
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
   }
 
@@ -480,7 +495,7 @@ export const ROOM_CARD_STYLES = css`
     width: 14px;
     height: 14px;
     line-height: 1;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     flex-shrink: 0;
   }
 
@@ -492,8 +507,8 @@ export const ROOM_CARD_STYLES = css`
     padding: 4px 8px 2px;
     margin-inline: 4px;
     border-radius: var(--mv-radius-pill);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, transparent);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 13%, transparent);
+    border-color: color-mix(in srgb, var(--warning-color, #ffa600) 42%, transparent);
   }
 
   .mv-metric-item.is-warn ha-icon {
@@ -528,12 +543,12 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-kpi-chip-label {
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     font-weight: 500;
   }
 
   .mv-kpi-chip-val {
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
@@ -554,14 +569,7 @@ export const ROOM_CARD_STYLES = css`
     margin-bottom: -3px;
     border-top: 1px solid var(--mv-divider);
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
-  }
-
-  .mv-alert-btn {
-    width: 100%;
-    text-align: start;
-    font-family: inherit;
-    cursor: pointer;
+    color: var(--secondary-text-color, #727272);
   }
 
   .mv-room-card.is-compact .mv-room-profile {
@@ -572,10 +580,6 @@ export const ROOM_CARD_STYLES = css`
   .mv-room-card.is-compact .mv-supply-val,
   .mv-room-card.is-compact .mv-extract-val {
     font-size: 1.35rem;
-  }
-
-  .mv-room-card.is-compact .mv-split-readout {
-    gap: 5px;
   }
 
   .mv-room-card.is-compact {
@@ -619,7 +623,7 @@ export const ROOM_CARD_STYLES = css`
     transition: background-color 0.15s ease;
   }
 
-  .mv-tile-main-btn:hover {
+  .mv-tile-main-btn:hover:not(:disabled) {
     background: var(--mv-hover-bg);
   }
 
@@ -640,18 +644,18 @@ export const ROOM_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 19px;
-    height: 19px;
+    width: var(--mdc-icon-size, 19px);
+    height: var(--mdc-icon-size, 19px);
     line-height: 1;
   }
 
   .mv-room-card.is-tile.tone-blue .mv-tile-icon {
     background: color-mix(in srgb, var(--info-color, #0288d1) 15%, transparent);
-    color: var(--mv-supply-color);
+    color: var(--mv-supply-accent);
   }
 
   .mv-room-card.is-tile.tone-amber .mv-tile-icon {
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 16%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 16%, transparent);
     color: var(--mv-warn-accent);
   }
 
@@ -662,7 +666,7 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-room-card.is-tile.tone-grey .mv-tile-icon {
     background: var(--mv-surface-subtle);
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
   }
 
   .mv-tile-info {
@@ -677,7 +681,7 @@ export const ROOM_CARD_STYLES = css`
     font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.25;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -699,7 +703,7 @@ export const ROOM_CARD_STYLES = css`
     font-size: var(--mv-font-s);
     font-weight: 700;
     line-height: 1.2;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     flex-shrink: 0;
@@ -707,11 +711,7 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-tile-flow.is-muted {
     font-weight: 600;
-    color: var(--secondary-text-color);
-  }
-
-  .mv-tile-flow.is-split {
-    gap: 3px;
+    color: var(--mv-subtle-muted);
   }
 
   .mv-tile-split-num {
@@ -721,14 +721,14 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-tile-split-sep {
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     font-weight: 500;
   }
 
   .mv-tile-unit {
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
   }
 
   .mv-tile-mode-chip {
@@ -752,7 +752,7 @@ export const ROOM_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.2;
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
@@ -770,6 +770,8 @@ export const ROOM_CARD_STYLES = css`
   .mv-tile-alert {
     appearance: none;
     box-sizing: border-box;
+    --mv-tile-alert-color: var(--info-color, #0288d1);
+    --mv-tile-alert-icon: var(--mv-supply-accent);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -781,7 +783,7 @@ export const ROOM_CARD_STYLES = css`
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-family: inherit;
     line-height: 1;
     --mdc-icon-size: 15px;
@@ -793,8 +795,9 @@ export const ROOM_CARD_STYLES = css`
     cursor: pointer;
   }
 
-  button.mv-tile-alert:hover {
-    border-color: var(--primary-color, #03a9f4);
+  button.mv-tile-alert:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .mv-tile-alert ha-icon {
@@ -804,41 +807,41 @@ export const ROOM_CARD_STYLES = css`
     width: 15px;
     height: 15px;
     line-height: 1;
+    color: var(--mv-tile-alert-icon);
     flex-shrink: 0;
   }
 
   .mv-tile-alert.is-error {
-    background: color-mix(in srgb, var(--error-color, #e53935) 14%, transparent);
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 45%, transparent);
-  }
-
-  .mv-tile-alert.is-error ha-icon {
-    color: var(--error-color, #e53935);
+    --mv-tile-alert-color: var(--error-color, #e53935);
+    --mv-tile-alert-icon: var(--error-color, #e53935);
+    background: color-mix(in srgb, var(--mv-tile-alert-color) 14%, transparent);
+    border-color: color-mix(in srgb, var(--mv-tile-alert-color) 45%, transparent);
   }
 
   .mv-tile-alert.is-warn {
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 15%, transparent);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 45%, transparent);
-  }
-
-  .mv-tile-alert.is-warn ha-icon {
-    color: var(--mv-warn-accent);
+    --mv-tile-alert-color: var(--warning-color, #ffa600);
+    --mv-tile-alert-icon: var(--mv-warn-accent);
+    background: color-mix(in srgb, var(--mv-tile-alert-color) 15%, transparent);
+    border-color: color-mix(in srgb, var(--mv-tile-alert-color) 45%, transparent);
   }
 
   .mv-tile-alert.is-info {
-    background: color-mix(in srgb, var(--info-color, #0288d1) 14%, transparent);
-    border-color: color-mix(in srgb, var(--info-color, #0288d1) 44%, transparent);
+    --mv-tile-alert-color: var(--info-color, #0288d1);
+    --mv-tile-alert-icon: var(--mv-supply-accent);
+    background: color-mix(in srgb, var(--mv-tile-alert-color) 14%, transparent);
+    border-color: color-mix(in srgb, var(--mv-tile-alert-color) 44%, transparent);
   }
 
-  .mv-tile-alert.is-info ha-icon {
-    color: var(--mv-supply-color);
+  button.mv-tile-alert:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--mv-tile-alert-color) 21%, transparent);
+    border-color: color-mix(in srgb, var(--mv-tile-alert-color) 68%, transparent);
   }
 
   .mv-tile-alert-count {
     font-size: var(--mv-font-xs);
     font-weight: 700;
     line-height: 1;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
   }
 
@@ -965,12 +968,6 @@ export const ROOM_CARD_STYLES = css`
     }
   }
 
-  @container (max-width: 350px) {
-    .mv-hero-readout.is-split .mv-hero-actual {
-      display: none;
-    }
-  }
-
   @container (max-width: 380px) {
     .mv-room-profile {
       display: none;
@@ -986,6 +983,12 @@ export const ROOM_CARD_STYLES = css`
     .mv-sensor-segmented .mv-seg-btn {
       padding-inline: 7px;
       gap: 4px;
+    }
+  }
+
+  @container (max-width: 350px) {
+    .mv-hero-readout.is-split .mv-hero-actual {
+      display: none;
     }
   }
 

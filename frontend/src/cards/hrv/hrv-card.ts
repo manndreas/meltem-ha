@@ -10,7 +10,7 @@
  * thermal power/energy KPIs.
  */
 
-import { html, LitElement, nothing, svg, type TemplateResult } from "lit";
+import { html, LitElement, nothing, type SVGTemplateResult, svg, type TemplateResult } from "lit";
 
 import "../../components/tooltip.ts";
 import { CardWidthController } from "../../controllers/card_width.ts";
@@ -45,6 +45,7 @@ import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   buildEntityWatchKey,
   CLIMATE_CHART_SELECT_UNIT_EVENT,
+  canNavigateRoom,
   dispatchMoreInfo,
   formatDehumTooltip,
   navigateToLovelacePath,
@@ -54,6 +55,7 @@ import {
 } from "../shared.ts";
 import {
   buildSchematicAriaLabel,
+  type CommonLabels,
   computeDehumidifyDelta,
   computeHrvCardTone,
   computeHrvFlowMode,
@@ -63,6 +65,8 @@ import {
   formatDehumidifyDeltaLabel,
   formatSignedTemp,
   type HrvCardConfig,
+  type HrvFlowModeBadge,
+  type HrvLabels,
   hrvCoreSubLabel,
   hrvExplanationText,
   hrvFlowModeBadge,
@@ -71,7 +75,38 @@ import {
 import { HRV_CARD_STYLES } from "./hrv-styles.ts";
 
 const _META = cardMeta("meltem-heat-recovery-card");
+const _NARROW_BREAKPOINT_PX = 420;
+const _WATCH_ENTITY_KEYS = [
+  "connectivity",
+  "data_health",
+  "outdoor_air_temperature",
+  "supply_air_temperature",
+  "extract_air_temperature",
+  "exhaust_temperature",
+  "supply_air_flow",
+  "extract_air_flow",
+  "supply_level",
+  "extract_level",
+  "humidity_supply_air",
+  "humidity_extract_air",
+  "absolute_humidity_supply_air",
+  "absolute_humidity_extract_air",
+  "dehumidification_possible",
+  "frost_protection_active",
+  "heat_recovery_efficiency",
+  "heat_recovery_power",
+  "heat_recovery_energy",
+  "heat_loss_power",
+  "heat_loss_energy",
+] as const;
+
 let _hrvSvgSeq = 0;
+
+function _cleanEntityId(id: string | null | undefined): string | undefined {
+  if (typeof id !== "string") return undefined;
+  const trimmed = id.trim();
+  return trimmed || undefined;
+}
 
 interface SvgLine {
   readonly x1: number;
@@ -182,6 +217,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
   private readonly _svgUid: number;
   private readonly _widget: WidgetDataController<RoomOverviewPayload>;
   private _intersectionObserver: IntersectionObserver | null = null;
+  private _hasConfig = false;
 
   constructor() {
     super();
@@ -196,20 +232,22 @@ export class MeltemHeatRecoveryCard extends LitElement {
       getWatchKey: () => this._watchKey(),
     });
     new CardWidthController(this, (width) => {
-      this._isNarrow = width <= 420;
+      this._isNarrow = width <= _NARROW_BREAKPOINT_PX;
     });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
-    if (typeof IntersectionObserver !== "undefined" && !this._intersectionObserver) {
-      this._intersectionObserver = new IntersectionObserver((entries) => {
+    if (typeof IntersectionObserver === "function" && !this._intersectionObserver) {
+      const observer = new IntersectionObserver((entries) => {
+        if (this._intersectionObserver !== observer) return;
         const entry = entries[entries.length - 1];
         if (entry) {
           this._isOffscreen = !entry.isIntersecting;
         }
       });
-      this._intersectionObserver.observe(this);
+      this._intersectionObserver = observer;
+      observer.observe(this);
     }
   }
 
@@ -229,11 +267,15 @@ export class MeltemHeatRecoveryCard extends LitElement {
   }
 
   setConfig(config: HrvCardConfig | null | undefined): void {
-    const raw = config && typeof config === "object" ? (config as Record<string, unknown>) : {};
+    const raw =
+      config && typeof config === "object" && !Array.isArray(config)
+        ? (config as Record<string, unknown>)
+        : {};
     const prevUnit = this._config.unit ?? "";
     const prevEntity = this._config.entity ?? "";
+    const prevLang = this._config.language ?? "";
     const normalized: HrvCardConfig = {
-      type: typeof raw.type === "string" ? raw.type : undefined,
+      type: typeof raw.type === "string" ? raw.type.trim() || undefined : undefined,
       unit: normalizeTargetRef(raw.unit),
       entity: normalizeTargetRef(raw.entity),
       language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
@@ -247,7 +289,11 @@ export class MeltemHeatRecoveryCard extends LitElement {
     this._config = normalized;
     const targetChanged =
       (this._config.unit ?? "") !== prevUnit || (this._config.entity ?? "") !== prevEntity;
-    this._widget.resetForConfig(targetChanged);
+    const langChanged = (this._config.language ?? "") !== prevLang;
+    if (!this._hasConfig || targetChanged || langChanged) {
+      this._hasConfig = true;
+      this._widget.resetForConfig(targetChanged);
+    }
   }
 
   set hass(hass: HomeAssistant | undefined) {
@@ -281,42 +327,110 @@ export class MeltemHeatRecoveryCard extends LitElement {
 
   private _watchKey(): string {
     const data = this._widget.data;
-    if (!data?.found) return "";
-    return buildEntityWatchKey(this._widget.hass?.states, [
-      data.entities.connectivity,
-      data.entities.outdoor_air_temperature,
-      data.entities.supply_air_temperature,
-      data.entities.extract_air_temperature,
-      data.entities.exhaust_temperature,
-      data.entities.supply_air_flow,
-      data.entities.extract_air_flow,
-      data.entities.supply_level,
-      data.entities.extract_level,
-      data.entities.humidity_supply_air,
-      data.entities.humidity_extract_air,
-      data.entities.absolute_humidity_supply_air,
-      data.entities.absolute_humidity_extract_air,
-      data.entities.dehumidification_possible,
-      data.entities.frost_protection_active,
-      data.entities.heat_recovery_efficiency,
-      data.entities.heat_recovery_power,
-      data.entities.heat_recovery_energy,
-      data.entities.heat_loss_power,
-      data.entities.heat_loss_energy,
-    ]);
+    if (!data?.found || !data.entities) return "";
+    return buildEntityWatchKey(
+      this._widget.hass?.states,
+      _WATCH_ENTITY_KEYS.map((key) => data.entities[key]),
+    );
   }
 
   private _lang(): string {
     return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
+  private _resolveTempUnit(entities: Readonly<Record<string, string>>): string {
+    const states = this._widget.hass?.states;
+    const candidates = [
+      _cleanEntityId(entities.extract_air_temperature),
+      _cleanEntityId(entities.supply_air_temperature),
+      _cleanEntityId(entities.outdoor_air_temperature),
+      _cleanEntityId(entities.exhaust_temperature),
+    ];
+    const unitEntity =
+      candidates.find((id): id is string =>
+        Boolean(id && states?.[id]?.attributes?.unit_of_measurement),
+      ) ?? candidates.find((id): id is string => Boolean(id));
+    return resolveTemperatureUnit(this._widget.hass, unitEntity);
+  }
+
   private _focusClimateChart(unitKey: string): void {
-    if (typeof window === "undefined") return;
-    window.dispatchEvent(
+    const targetWin =
+      this.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+    targetWin?.dispatchEvent(
       new CustomEvent(CLIMATE_CHART_SELECT_UNIT_EVENT, {
         detail: { unitKey, scroll: true },
       }),
     );
+  }
+
+  private _renderHeader(opts: {
+    data: Readonly<RoomOverviewPayload>;
+    showUnitBadge: boolean;
+    flowBadge: HrvFlowModeBadge;
+    common: CommonLabels;
+    labels: HrvLabels;
+  }): TemplateResult {
+    const { data, showUnitBadge, flowBadge, common, labels } = opts;
+    const unitName = (data.name ?? "").trim();
+    const unitKey = (data.unit_key ?? "").trim();
+    const navPath = canNavigateRoom(data.navigation_path, this._config.room_navigation_enabled)
+      ? data.navigation_path
+      : null;
+    const showChartSync = this._config.chart_sync_enabled === true && Boolean(unitKey);
+
+    const unitBadge =
+      showUnitBadge && unitName
+        ? renderEntityChip(this, {
+            compact: true,
+            extraClass: "mv-hrv-unit-pill",
+            label: html`<span class="mv-chip-truncate">${unitName}</span>`,
+            ariaLabel: navPath ? common.open_room.replaceAll("{unit}", unitName) : undefined,
+            onClick: navPath ? () => navigateToLovelacePath(navPath, { host: this }) : undefined,
+            trailing: navPath
+              ? html`
+                  <ha-icon
+                    class="mv-drill-icon"
+                    icon="mdi:chevron-right"
+                    aria-hidden="true"
+                  ></ha-icon>
+                `
+              : nothing,
+          })
+        : nothing;
+
+    const chartLabel = showChartSync
+      ? labels.show_in_chart.replaceAll("{unit}", unitName || unitKey)
+      : "";
+
+    return renderCardHeader({
+      icon: "mdi:swap-horizontal-circle-outline",
+      title: common.heat_recovery,
+      titleSuffix: unitBadge,
+      trailing: html`
+        <span class="mv-hrv-header-actions">
+          ${
+            showChartSync
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-icon-btn mv-hrv-chart-btn"
+                    aria-label=${chartLabel}
+                    title=${chartLabel}
+                    @click=${() => this._focusClimateChart(unitKey)}
+                  >
+                    <ha-icon icon="mdi:chart-areaspline" aria-hidden="true"></ha-icon>
+                  </button>
+                `
+              : nothing
+          }
+          ${renderEntityChip(this, {
+            icon: flowBadge.icon,
+            label: flowBadge.label,
+            tone: flowBadge.tone,
+          })}
+        </span>
+      `,
+    });
   }
 
   private _renderStreamNode(opts: {
@@ -333,13 +447,19 @@ export class MeltemHeatRecoveryCard extends LitElement {
     m3hUnit: string;
     tempUnit: string;
   }): TemplateResult {
+    const entityId = _cleanEntityId(opts.entityId);
     const tempText = formatTemperature(opts.temp, 1, opts.lang, opts.tempUnit);
     const subParts: string[] = [];
     if (typeof opts.humidity === "number" && Number.isFinite(opts.humidity)) {
       subParts.push(formatPercent(opts.humidity, 0, opts.lang));
     }
-    if (opts.showFlow && typeof opts.flow === "number" && Number.isFinite(opts.flow)) {
-      subParts.push(`${opts.flow}\u00a0${opts.m3hUnit}`);
+    if (
+      opts.showFlow &&
+      typeof opts.flow === "number" &&
+      Number.isFinite(opts.flow) &&
+      opts.flow >= 0
+    ) {
+      subParts.push(`${Math.round(opts.flow) || 0}\u00a0${opts.m3hUnit}`);
     }
     const content = html`
       <span class="mv-hrv-node-head">
@@ -348,7 +468,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
           <span>${opts.label}</span>
         </span>
         ${
-          opts.entityId
+          entityId
             ? html`<ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`
             : nothing
         }
@@ -370,16 +490,60 @@ export class MeltemHeatRecoveryCard extends LitElement {
       }
     `;
 
-    const cls = `mv-hrv-node ${opts.areaClass} ${opts.idle ? "is-idle" : ""}`;
-    if (opts.entityId) {
-      const targetId = opts.entityId;
+    const cls = opts.idle
+      ? `mv-hrv-node ${opts.areaClass} is-idle`
+      : `mv-hrv-node ${opts.areaClass}`;
+    if (entityId) {
       return html`
-        <button type="button" class=${cls} @click=${() => dispatchMoreInfo(this, targetId)}>
+        <button type="button" class=${cls} @click=${() => dispatchMoreInfo(this, entityId)}>
           ${content}
         </button>
       `;
     }
     return html`<div class=${cls}>${content}</div>`;
+  }
+
+  private _renderCoreBadge(opts: {
+    hrvEntity?: string;
+    isGoodHrv: boolean;
+    hrvTip: string;
+    hrvVal: string;
+    coreSub: string;
+    hrvLabel: string;
+  }): TemplateResult {
+    const hrvEntity = _cleanEntityId(opts.hrvEntity);
+    const badgeContent = html`
+      <span class="mv-hrv-core-label">${opts.hrvLabel}</span>
+      <span class="mv-hrv-core-val">${opts.hrvVal}</span>
+      ${opts.coreSub ? html`<span class="mv-hrv-core-sub">${opts.coreSub}</span>` : nothing}
+    `;
+
+    return html`
+      <div class="mv-hrv-core-badge-wrap">
+        <div
+          class="mv-hrv-core-badge${opts.isGoodHrv ? " is-good" : ""}${opts.hrvTip ? " has-tip" : ""}"
+        >
+          ${
+            hrvEntity
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-hrv-core-btn"
+                    @click=${() => dispatchMoreInfo(this, hrvEntity)}
+                  >
+                    ${badgeContent}
+                  </button>
+                `
+              : html`<div class="mv-hrv-core-btn">${badgeContent}</div>`
+          }
+          ${
+            opts.hrvTip
+              ? html`<mv-tooltip .text=${opts.hrvTip} .label=${opts.hrvLabel}></mv-tooltip>`
+              : nothing
+          }
+        </div>
+      </div>
+    `;
   }
 
   private _renderKpiTile(opts: {
@@ -388,15 +552,15 @@ export class MeltemHeatRecoveryCard extends LitElement {
     ariaLabel?: string;
     content: TemplateResult;
   }): TemplateResult {
+    const entityId = _cleanEntityId(opts.entityId);
     const cls = opts.extraClass ? `mv-kpi-tile ${opts.extraClass}` : "mv-kpi-tile";
-    if (opts.entityId) {
-      const targetId = opts.entityId;
+    if (entityId) {
       return html`
         <button
           type="button"
           class=${cls}
           aria-label=${opts.ariaLabel || nothing}
-          @click=${() => dispatchMoreInfo(this, targetId)}
+          @click=${() => dispatchMoreInfo(this, entityId)}
         >
           ${opts.content}
         </button>
@@ -427,10 +591,10 @@ export class MeltemHeatRecoveryCard extends LitElement {
       return nothing;
     }
 
+    const powerEntity = _cleanEntityId(opts.powerEntity);
+    const energyEntity = _cleanEntityId(opts.energyEntity);
     const targetEntity =
-      powerVal !== null
-        ? (opts.powerEntity ?? opts.energyEntity)
-        : (opts.energyEntity ?? opts.powerEntity);
+      powerVal !== null ? (powerEntity ?? energyEntity) : (energyEntity ?? powerEntity);
 
     return this._renderKpiTile({
       entityId: targetEntity,
@@ -460,23 +624,23 @@ export class MeltemHeatRecoveryCard extends LitElement {
     });
   }
 
-  private _renderKpis(data: RoomOverviewPayload, tempUnit: string): TemplateResult {
-    const lang = this._lang();
-    const common = resolveCardLabels(COMMON_UI_I18N, lang);
-    const labels = resolveCardLabels(HRV_CARD_I18N, lang);
+  private _renderKpis(
+    data: Readonly<RoomOverviewPayload>,
+    entities: Readonly<Record<string, string>>,
+    tempUnit: string,
+    lang: string,
+    common: CommonLabels,
+    labels: HrvLabels,
+  ): TemplateResult {
     const tempGain = computeTempGain(data);
     const supplyRoomDelta = computeSupplyRoomDelta(data);
     const isCooling = tempGain !== null && tempGain < 0;
     const tempGainLabel = isCooling ? common.temp_cooling : common.temp_gain;
     const tempGainText = tempGain !== null ? formatSignedTemp(tempGain, lang, tempUnit) : "—";
     const dehumDelta = computeDehumidifyDelta(data);
-    const dehumStatus = data.dehumidification_possible;
+    const dehumStatus = data.available ? data.dehumidification_possible : null;
     const dehumTooltip =
-      dehumStatus !== null &&
-      typeof data.absolute_humidity_supply_air === "number" &&
-      Number.isFinite(data.absolute_humidity_supply_air) &&
-      typeof data.absolute_humidity_extract_air === "number" &&
-      Number.isFinite(data.absolute_humidity_extract_air)
+      dehumStatus !== null && dehumDelta !== null
         ? formatDehumTooltip(
             dehumStatus,
             data.absolute_humidity_supply_air,
@@ -493,18 +657,17 @@ export class MeltemHeatRecoveryCard extends LitElement {
     const dehumDeltaLabel =
       dehumDelta !== null ? formatDehumidifyDeltaLabel(dehumDelta, labels, lang) : "";
 
-    const tempEntity =
-      data.entities.supply_air_temperature ?? data.entities.outdoor_air_temperature;
-    const tempEntityName = data.entities.supply_air_temperature
-      ? common.supply
-      : common.outdoor_air;
+    const supplyTempEntity = _cleanEntityId(entities.supply_air_temperature);
+    const outdoorTempEntity = _cleanEntityId(entities.outdoor_air_temperature);
+    const tempEntity = supplyTempEntity ?? outdoorTempEntity;
+    const tempEntityName = supplyTempEntity ? common.supply : common.outdoor_air;
     const tempAriaLabel = tempEntity
       ? labels.aria_temp_gain_open
           .replaceAll("{label}", tempGainLabel)
           .replaceAll("{value}", tempGainText)
           .replaceAll("{entity}", tempEntityName)
       : undefined;
-    const dehumEntity = data.entities.dehumidification_possible;
+    const dehumEntity = _cleanEntityId(entities.dehumidification_possible);
     const dehumTileClasses = [
       dehumStatus === true ? "is-dehum-yes" : "",
       dehumTooltip ? "has-tip" : "",
@@ -560,6 +723,11 @@ export class MeltemHeatRecoveryCard extends LitElement {
                   <ha-icon icon="mdi:water-minus-outline" aria-hidden="true"></ha-icon>
                   <span>${labels.kpi_dehumidify}</span>
                 </span>
+                ${
+                  dehumEntity && !dehumTooltip
+                    ? html`<ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`
+                    : nothing
+                }
               </span>
               <span class="mv-hrv-kpi-row">
                 <span class="mv-kpi-val">${dehumStatusText}</span>
@@ -589,8 +757,8 @@ export class MeltemHeatRecoveryCard extends LitElement {
           label: common.recovered_heat,
           powerW: data.heat_recovery_power_w,
           energyKwh: data.heat_recovery_energy_kwh,
-          powerEntity: data.entities.heat_recovery_power,
-          energyEntity: data.entities.heat_recovery_energy,
+          powerEntity: entities.heat_recovery_power,
+          energyEntity: entities.heat_recovery_energy,
           lang,
         })}
 
@@ -599,11 +767,42 @@ export class MeltemHeatRecoveryCard extends LitElement {
           label: common.heat_loss,
           powerW: data.heat_loss_power_w,
           energyKwh: data.heat_loss_energy_kwh,
-          powerEntity: data.entities.heat_loss_power,
-          energyEntity: data.entities.heat_loss_energy,
+          powerEntity: entities.heat_loss_power,
+          energyEntity: entities.heat_loss_energy,
           lang,
         })}
       </div>
+    `;
+  }
+
+  private _renderSvgStream(opts: {
+    kind: "extract" | "supply";
+    path: string;
+    entryArrow: string;
+    exitArrow: string;
+    gradId: string;
+    dur: number | null;
+  }): SVGTemplateResult {
+    const idleCls = opts.dur === null ? " is-idle" : "";
+    const kindCls = opts.kind === "extract" ? "is-extract" : "is-supply";
+    const strokeUrl = `url(#${opts.gradId})`;
+
+    return svg`
+      <path class="mv-hrv-track${idleCls}" d=${opts.path} stroke=${strokeUrl} />
+      <path class="mv-hrv-arrow ${kindCls} is-entry${idleCls}" d=${opts.entryArrow} />
+      <path class="mv-hrv-arrow ${kindCls}${idleCls}" d=${opts.exitArrow} />
+      ${
+        opts.dur !== null
+          ? svg`
+              <path
+                class="mv-hrv-stream-flow ${kindCls}"
+                d=${opts.path}
+                stroke=${strokeUrl}
+                style=${`--mv-flow-dur: ${opts.dur}s`}
+              />
+            `
+          : nothing
+      }
     `;
   }
 
@@ -617,14 +816,12 @@ export class MeltemHeatRecoveryCard extends LitElement {
     extractDur: number | null;
   }): TemplateResult {
     const geom = opts.narrow ? _SVG_GEOMETRY.narrow : _SVG_GEOMETRY.wide;
-    const supplyIdle = opts.supplyDur === null;
-    const extractIdle = opts.extractDur === null;
-    const svgCls = `mv-hrv-svg ${opts.narrow ? "is-narrow" : ""} ${opts.paused ? "is-paused" : ""}`;
 
     return html`
       <svg
-        class=${svgCls}
+        class="mv-hrv-svg${opts.narrow ? " is-narrow" : ""}${opts.paused ? " is-paused" : ""}"
         viewBox=${geom.viewBox}
+        direction="ltr"
         role="img"
         aria-label=${opts.ariaSchematic}
       >
@@ -636,8 +833,8 @@ export class MeltemHeatRecoveryCard extends LitElement {
             x2=${geom.supplyGrad.x2}
             y2=${geom.supplyGrad.y2}
           >
-            <stop offset="0%" stop-color="var(--mv-outdoor-color, #26a69a)" />
-            <stop offset="100%" stop-color="var(--mv-supply-color, #0288d1)" />
+            <stop offset="0%" stop-color="var(--mv-outdoor-accent, #26a69a)" />
+            <stop offset="100%" stop-color="var(--mv-supply-accent, #0288d1)" />
           </linearGradient>
           <linearGradient
             id=${opts.gradExtractId}
@@ -646,70 +843,37 @@ export class MeltemHeatRecoveryCard extends LitElement {
             x2=${geom.extractGrad.x2}
             y2=${geom.extractGrad.y2}
           >
-            <stop offset="0%" stop-color="var(--mv-extract-color, #f57c00)" />
-            <stop offset="100%" stop-color="var(--mv-exhaust-color, #78909c)" />
+            <stop offset="0%" stop-color="var(--mv-extract-accent, #f57c00)" />
+            <stop offset="100%" stop-color="var(--mv-exhaust-accent, #78909c)" />
           </linearGradient>
         </defs>
 
-        <path class="mv-hrv-box" d=${geom.boxPath} />
-        ${geom.fins.map(
-          (l) => svg`<line class="mv-hrv-fin" x1=${l.x1} y1=${l.y1} x2=${l.x2} y2=${l.y2} />`,
-        )}
-        ${geom.ports.map(
-          (l) => svg`<line class="mv-hrv-port" x1=${l.x1} y1=${l.y1} x2=${l.x2} y2=${l.y2} />`,
-        )}
+        <g aria-hidden="true">
+          <path class="mv-hrv-box" d=${geom.boxPath} />
+          ${geom.fins.map(
+            (l) => svg`<line class="mv-hrv-fin" x1=${l.x1} y1=${l.y1} x2=${l.x2} y2=${l.y2} />`,
+          )}
+          ${geom.ports.map(
+            (l) => svg`<line class="mv-hrv-port" x1=${l.x1} y1=${l.y1} x2=${l.x2} y2=${l.y2} />`,
+          )}
 
-        <path
-          class="mv-hrv-track ${extractIdle ? "is-idle" : ""}"
-          d=${geom.extractPath}
-          stroke=${`url(#${opts.gradExtractId})`}
-        />
-        <path
-          class="mv-hrv-arrow is-extract is-entry ${extractIdle ? "is-idle" : ""}"
-          d=${geom.extractEntryArrow}
-        />
-        <path
-          class="mv-hrv-arrow is-extract ${extractIdle ? "is-idle" : ""}"
-          d=${geom.extractArrow}
-        />
-        ${
-          opts.extractDur !== null
-            ? svg`
-                <path
-                  class="mv-hrv-stream-flow is-extract"
-                  d=${geom.extractPath}
-                  stroke=${`url(#${opts.gradExtractId})`}
-                  style=${`--mv-flow-dur: ${opts.extractDur}s`}
-                />
-              `
-            : nothing
-        }
-
-        <path
-          class="mv-hrv-track ${supplyIdle ? "is-idle" : ""}"
-          d=${geom.supplyPath}
-          stroke=${`url(#${opts.gradSupplyId})`}
-        />
-        <path
-          class="mv-hrv-arrow is-supply is-entry ${supplyIdle ? "is-idle" : ""}"
-          d=${geom.supplyEntryArrow}
-        />
-        <path
-          class="mv-hrv-arrow is-supply ${supplyIdle ? "is-idle" : ""}"
-          d=${geom.supplyArrow}
-        />
-        ${
-          opts.supplyDur !== null
-            ? svg`
-                <path
-                  class="mv-hrv-stream-flow is-supply"
-                  d=${geom.supplyPath}
-                  stroke=${`url(#${opts.gradSupplyId})`}
-                  style=${`--mv-flow-dur: ${opts.supplyDur}s`}
-                />
-              `
-            : nothing
-        }
+          ${this._renderSvgStream({
+            kind: "extract",
+            path: geom.extractPath,
+            entryArrow: geom.extractEntryArrow,
+            exitArrow: geom.extractArrow,
+            gradId: opts.gradExtractId,
+            dur: opts.extractDur,
+          })}
+          ${this._renderSvgStream({
+            kind: "supply",
+            path: geom.supplyPath,
+            entryArrow: geom.supplyEntryArrow,
+            exitArrow: geom.supplyArrow,
+            gradId: opts.gradSupplyId,
+            dur: opts.supplyDur,
+          })}
+        </g>
       </svg>
     `;
   }
@@ -741,6 +905,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
     });
     if (chrome) return chrome;
     const data = rawData as RoomOverviewPayload;
+    const entities = data.entities ?? {};
 
     const showHeader = this._config.show_header !== false;
     const showUnitBadge = this._config.show_unit_badge !== false;
@@ -758,6 +923,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
     const gradSupplyId = `mv-hrv-sup-${this._svgUid}`;
     const gradExtractId = `mv-hrv-ext-${this._svgUid}`;
     const eff =
+      data.available &&
       typeof data.heat_recovery_efficiency === "number" &&
       Number.isFinite(data.heat_recovery_efficiency)
         ? data.heat_recovery_efficiency
@@ -767,78 +933,23 @@ export class MeltemHeatRecoveryCard extends LitElement {
       eff === null ? hrvCoreSubLabel(data.heat_recovery_status, labels, data.available) : "";
     const isGoodHrv = eff !== null && Math.round(eff) >= 70;
     const hrvTip = hrvExplanationText(data.heat_recovery_status, labels, common, data.available);
-    const hrvEntity = data.entities.heat_recovery_efficiency;
-    const tempUnit = resolveTemperatureUnit(
-      this._widget.hass,
-      data.entities.extract_air_temperature ??
-        data.entities.supply_air_temperature ??
-        data.entities.outdoor_air_temperature,
-    );
+    const tempUnit = this._resolveTempUnit(entities);
     const ariaSchematic = buildSchematicAriaLabel(data, labels, lang, tempUnit);
 
     const showOfflineAlert = !data.available && !showHeader;
-    const showFrostAlert = data.frost_protection_active === true;
+    const showFrostAlert = data.available && data.frost_protection_active === true;
     const hasAlerts = showOfflineAlert || showFrostAlert;
-    const canNavigateRoom =
-      this._config.room_navigation_enabled === true && Boolean(data.navigation_path);
-    const showChartSync = this._config.chart_sync_enabled === true && Boolean(data.unit_key);
-
-    const unitBadge =
-      showUnitBadge && data.name
-        ? renderEntityChip(this, {
-            compact: true,
-            extraClass: "mv-hrv-unit-pill",
-            label: html`<span class="mv-chip-truncate">${data.name}</span>`,
-            ariaLabel: canNavigateRoom
-              ? common.open_room.replaceAll("{unit}", data.name)
-              : undefined,
-            onClick: canNavigateRoom
-              ? () => navigateToLovelacePath(data.navigation_path)
-              : undefined,
-            trailing: canNavigateRoom
-              ? html`
-                  <ha-icon
-                    class="mv-drill-icon"
-                    icon="mdi:chevron-right"
-                    aria-hidden="true"
-                  ></ha-icon>
-                `
-              : nothing,
-          })
-        : nothing;
 
     return html`
       <ha-card class="tone-${tone}">
         ${
           showHeader
-            ? renderCardHeader({
-                icon: "mdi:swap-horizontal-circle-outline",
-                title: common.heat_recovery,
-                titleSuffix: unitBadge,
-                trailing: html`
-                  <span class="mv-hrv-header-actions">
-                    ${
-                      showChartSync && data.unit_key
-                        ? html`
-                            <button
-                              type="button"
-                              class="mv-icon-btn mv-hrv-chart-btn"
-                              aria-label=${labels.show_in_chart.replaceAll("{unit}", data.name)}
-                              title=${labels.show_in_chart.replaceAll("{unit}", data.name)}
-                              @click=${() => this._focusClimateChart(data.unit_key!)}
-                            >
-                              <ha-icon icon="mdi:chart-areaspline" aria-hidden="true"></ha-icon>
-                            </button>
-                          `
-                        : nothing
-                    }
-                    ${renderEntityChip(this, {
-                      icon: flowBadge.icon,
-                      label: flowBadge.label,
-                      tone: flowBadge.tone,
-                    })}
-                  </span>
-                `,
+            ? this._renderHeader({
+                data,
+                showUnitBadge,
+                flowBadge,
+                common,
+                labels,
               })
             : nothing
         }
@@ -847,7 +958,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
 
           <div
-            class="mv-alert-stack ${hasAlerts ? "" : "is-empty"}"
+            class="mv-alert-stack${hasAlerts ? "" : " is-empty"}"
             role="status"
             aria-live="polite"
           >
@@ -875,11 +986,11 @@ export class MeltemHeatRecoveryCard extends LitElement {
           <div class="mv-hrv-body">
             <div class="mv-hrv-schematic" role="group" aria-label=${common.heat_recovery}>
               <span class="mv-hrv-side-label mv-hrv-side-outside" aria-hidden="true">
-                <ha-icon icon="mdi:tree-outline"></ha-icon>
+                <ha-icon icon="mdi:tree-outline" aria-hidden="true"></ha-icon>
                 <span>${labels.side_outside}</span>
               </span>
               <span class="mv-hrv-side-label mv-hrv-side-room" aria-hidden="true">
-                <ha-icon icon="mdi:home-outline"></ha-icon>
+                <ha-icon icon="mdi:home-outline" aria-hidden="true"></ha-icon>
                 <span>${common.room}</span>
               </span>
 
@@ -891,7 +1002,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 flow: supply,
                 showFlow: showNodeFlow,
                 idle: supplyIdle,
-                entityId: data.entities.outdoor_air_temperature,
+                entityId: entities.outdoor_air_temperature,
                 lang,
                 m3hUnit: common.m3h_unit,
                 tempUnit,
@@ -906,7 +1017,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 flow: extract,
                 showFlow: showNodeFlow,
                 idle: extractIdle,
-                entityId: data.entities.extract_air_temperature,
+                entityId: entities.extract_air_temperature,
                 lang,
                 m3hUnit: common.m3h_unit,
                 tempUnit,
@@ -923,29 +1034,14 @@ export class MeltemHeatRecoveryCard extends LitElement {
                   extractDur,
                 })}
 
-                <div class="mv-hrv-core-badge-wrap">
-                  <div
-                    class="mv-hrv-core-badge ${isGoodHrv ? "is-good" : ""} ${hrvTip ? "has-tip" : ""}"
-                  >
-                    <button
-                      type="button"
-                      class="mv-hrv-core-btn"
-                      ?disabled=${!hrvEntity}
-                      @click=${() => {
-                        if (hrvEntity) dispatchMoreInfo(this, hrvEntity);
-                      }}
-                    >
-                      <span class="mv-hrv-core-label">${common.hrv}</span>
-                      <span class="mv-hrv-core-val">${hrvVal}</span>
-                      ${coreSub ? html`<span class="mv-hrv-core-sub">${coreSub}</span>` : nothing}
-                    </button>
-                    ${
-                      hrvTip
-                        ? html`<mv-tooltip .text=${hrvTip} .label=${common.hrv}></mv-tooltip>`
-                        : nothing
-                    }
-                  </div>
-                </div>
+                ${this._renderCoreBadge({
+                  hrvEntity: entities.heat_recovery_efficiency,
+                  isGoodHrv,
+                  hrvTip,
+                  hrvVal,
+                  coreSub,
+                  hrvLabel: common.hrv,
+                })}
               </div>
 
               ${this._renderStreamNode({
@@ -956,7 +1052,7 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 flow: extract,
                 showFlow: showNodeFlow,
                 idle: extractIdle,
-                entityId: data.entities.exhaust_temperature,
+                entityId: entities.exhaust_temperature,
                 lang,
                 m3hUnit: common.m3h_unit,
                 tempUnit,
@@ -971,14 +1067,14 @@ export class MeltemHeatRecoveryCard extends LitElement {
                 flow: supply,
                 showFlow: showNodeFlow,
                 idle: supplyIdle,
-                entityId: data.entities.supply_air_temperature,
+                entityId: entities.supply_air_temperature,
                 lang,
                 m3hUnit: common.m3h_unit,
                 tempUnit,
               })}
             </div>
 
-            ${this._renderKpis(data, tempUnit)}
+            ${this._renderKpis(data, entities, tempUnit, lang, common, labels)}
           </div>
         </div>
       </ha-card>

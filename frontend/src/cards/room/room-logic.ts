@@ -8,7 +8,12 @@
 
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { RoomCardI18nKey } from "../../generated/i18n/room.ts";
-import type { RoomOverviewPayload, WriteStatusKind } from "../../generated/ws_types.ts";
+import type {
+  AlertItemPayload,
+  HeatRecoveryStatusKind,
+  RoomOverviewPayload,
+  WriteStatusKind,
+} from "../../generated/ws_types.ts";
 import { formatAirflow, formatPercent, formatTemperature } from "../../shared/format.ts";
 import {
   type CardTone,
@@ -18,69 +23,65 @@ import {
   formatDehumTooltip,
   isSensorControlledOperationMode as isSensorControlledMode,
   isTerminalWriteIssue,
+  type WriteStatusBadge,
 } from "../shared.ts";
 
 export interface ModeBadgeInfo {
-  label: string;
-  tone: ChipTone;
-  icon: string;
+  readonly label: string;
+  readonly tone: ChipTone;
+  readonly icon: string;
 }
 
 export interface RoomHeadline {
-  mode: "unavailable" | "unknown" | "balanced" | "pending_balanced" | "split";
-  primary: string;
-  secondary: string | null;
-  supplyText: string | null;
-  extractText: string | null;
-  supplyValue: number | null;
-  extractValue: number | null;
-  balanceDelta: string | null;
+  readonly mode: "unavailable" | "unknown" | "balanced" | "pending_balanced" | "split";
+  readonly primary: string;
+  readonly secondary: string | null;
+  readonly supplyText: string | null;
+  readonly extractText: string | null;
+  readonly supplyValue: number | null;
+  readonly extractValue: number | null;
+  readonly balanceDelta: string | null;
 }
 
 export interface EffectiveTargetPair {
-  supply: number | null;
-  extract: number | null;
-  known: boolean;
+  readonly supply: number | null;
+  readonly extract: number | null;
+  readonly known: boolean;
 }
 
-export interface RoomWriteBadge {
-  label: string;
-  tone: ChipTone;
-  icon: string;
-  detail: string | null;
-}
+export type RoomWriteBadge = WriteStatusBadge;
 
 export type RoomCardLayout = "full" | "compact" | "tile";
 export type RoomKpiMode = "all" | "overview" | "air_quality" | "none";
 
-interface TileAlertInfo {
-  severity: "error" | "warn" | "info";
-  icon: string;
-  label: string;
-  count: number;
-  entityId: string | null;
+export interface TileAlertInfo {
+  readonly severity: "error" | "warn" | "info";
+  readonly icon: string;
+  readonly label: string;
+  readonly count: number;
+  readonly entityId: string | null;
 }
 
-interface TileKpiItem {
-  key: "room_temp" | "humidity" | "co2" | "voc";
-  icon: string;
-  label: string;
-  value: string;
-  entityId: string | undefined;
-  tone: ChipTone;
+export interface TileKpiItem {
+  readonly key: "room_temp" | "humidity" | "co2" | "voc";
+  readonly icon: string;
+  readonly label: string;
+  readonly value: string;
+  readonly entityId: string | undefined;
+  readonly tone: ChipTone;
 }
 
 export interface RoomCardConfig {
-  type?: string;
-  unit?: string;
-  entity?: string;
-  layout?: RoomCardLayout;
-  show_header?: boolean;
-  show_profile_badge?: boolean;
-  show_kpis?: boolean;
-  kpi_mode?: RoomKpiMode;
-  navigation_path?: string;
-  language?: string;
+  readonly type?: string;
+  readonly unit?: string;
+  readonly entity?: string;
+  readonly layout?: RoomCardLayout;
+  readonly show_header?: boolean;
+  readonly show_profile_badge?: boolean;
+  readonly show_kpis?: boolean;
+  readonly kpi_mode?: RoomKpiMode;
+  readonly navigation_path?: string;
+  readonly language?: string;
 }
 
 export type RoomLabels = Readonly<Record<RoomCardI18nKey, string>>;
@@ -88,9 +89,26 @@ export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 export const DEFAULT_RESTORE_AIRFLOW = 40;
 const _LAST_AIRFLOW_STORAGE_PREFIX = "meltem_room_last_airflow:";
+const _MEASURED_MISMATCH_MIN_DELTA = 2;
+const _FILTER_WARN_DAYS = 30;
+
+function _finiteNumber(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function _finiteRoundedNonNegative(value: number | null | undefined): number | null {
+  const finite = _finiteNumber(value);
+  return finite !== null ? Math.max(0, Math.round(finite)) : null;
+}
+
+function _normalizeMaxAirflow(maxAirflow: number): number {
+  if (!Number.isFinite(maxAirflow)) return 100;
+  const rounded = Math.round(maxAirflow);
+  return rounded > 0 ? rounded : 100;
+}
 
 /** Normalize the configured card layout (`full` default, `compact`, or `tile`). */
-export function resolveRoomLayout(config: RoomCardConfig): RoomCardLayout {
+export function resolveRoomLayout(config: Readonly<RoomCardConfig>): RoomCardLayout {
   if (config.layout === "tile" || config.layout === "compact") {
     return config.layout;
   }
@@ -98,7 +116,7 @@ export function resolveRoomLayout(config: RoomCardConfig): RoomCardLayout {
 }
 
 /** Resolve effective KPI visibility mode, honoring legacy `show_kpis: false`. */
-export function resolveRoomKpiMode(config: RoomCardConfig): RoomKpiMode {
+export function resolveRoomKpiMode(config: Readonly<RoomCardConfig>): RoomKpiMode {
   if (
     config.kpi_mode === "all" ||
     config.kpi_mode === "overview" ||
@@ -115,19 +133,18 @@ export function loadRememberedAirflow(
   unitKey: string | null | undefined,
   maxAirflow: number,
 ): number {
-  if (!unitKey || typeof localStorage === "undefined") {
-    return clampAirflow(DEFAULT_RESTORE_AIRFLOW, maxAirflow);
+  const fallback = clampAirflow(DEFAULT_RESTORE_AIRFLOW, maxAirflow);
+  const key = unitKey?.trim();
+  if (!key || typeof localStorage === "undefined") {
+    return fallback;
   }
   try {
-    const raw = localStorage.getItem(`${_LAST_AIRFLOW_STORAGE_PREFIX}${unitKey}`);
-    if (raw === null) return clampAirflow(DEFAULT_RESTORE_AIRFLOW, maxAirflow);
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return clampAirflow(DEFAULT_RESTORE_AIRFLOW, maxAirflow);
-    }
-    return clampAirflow(parsed, maxAirflow);
+    const raw = localStorage.getItem(`${_LAST_AIRFLOW_STORAGE_PREFIX}${key}`);
+    if (raw === null) return fallback;
+    const clamped = clampAirflow(Number(raw), maxAirflow);
+    return clamped > 0 ? clamped : fallback;
   } catch {
-    return clampAirflow(DEFAULT_RESTORE_AIRFLOW, maxAirflow);
+    return fallback;
   }
 }
 
@@ -137,11 +154,12 @@ export function saveRememberedAirflow(
   airflow: number,
   maxAirflow: number,
 ): void {
-  if (!unitKey || typeof localStorage === "undefined") return;
+  const key = unitKey?.trim();
+  if (!key || typeof localStorage === "undefined") return;
   const clamped = clampAirflow(airflow, maxAirflow);
   if (clamped <= 0) return;
   try {
-    localStorage.setItem(`${_LAST_AIRFLOW_STORAGE_PREFIX}${unitKey}`, String(clamped));
+    localStorage.setItem(`${_LAST_AIRFLOW_STORAGE_PREFIX}${key}`, String(clamped));
   } catch {
     // Ignore storage quota or private-mode access errors.
   }
@@ -149,7 +167,7 @@ export function saveRememberedAirflow(
 
 /** Clamp an airflow value into `0..maxAirflow`. */
 export function clampAirflow(value: number, maxAirflow: number): number {
-  const hi = Number.isFinite(maxAirflow) && maxAirflow > 0 ? Math.round(maxAirflow) : 100;
+  const hi = _normalizeMaxAirflow(maxAirflow);
   if (!Number.isFinite(value)) return 0;
   return Math.min(hi, Math.max(0, Math.round(value)));
 }
@@ -160,7 +178,7 @@ export function clampAirflow(value: number, maxAirflow: number): number {
  * `math.ceil(percentage_to_ranged_value(...))` round-trips cleanly on 97 and 100 m³/h.
  */
 export function airflowToFanPercentage(airflow: number, maxAirflow: number): number {
-  const hi = Number.isFinite(maxAirflow) && maxAirflow > 0 ? Math.round(maxAirflow) : 100;
+  const hi = _normalizeMaxAirflow(maxAirflow);
   const clamped = clampAirflow(airflow, hi);
   if (clamped <= 0) return 0;
   if (clamped >= hi) return 100;
@@ -178,14 +196,8 @@ export function resolveSplitMode(
   if (data.airflow_linked) {
     return false;
   }
-  if (
-    data.supply_level !== null &&
-    data.extract_level !== null &&
-    data.supply_level !== data.extract_level
-  ) {
-    return true;
-  }
-  return false;
+  const { supply, extract, known } = effectiveTargetPair(data);
+  return known && supply !== extract;
 }
 
 /**
@@ -193,8 +205,8 @@ export function resolveSplitMode(
  * when the coordinator has not yet received fresh airflow readings (`null`).
  */
 export function effectiveTargetPair(data: RoomOverviewPayload): EffectiveTargetPair {
-  const rawSupply = data.supply_level ?? data.supply_measured;
-  const rawExtract = data.extract_level ?? data.extract_measured;
+  const rawSupply = _finiteNumber(data.supply_level) ?? _finiteNumber(data.supply_measured);
+  const rawExtract = _finiteNumber(data.extract_level) ?? _finiteNumber(data.extract_measured);
   const supply = rawSupply !== null ? clampAirflow(rawSupply, data.max_airflow) : null;
   const extract = rawExtract !== null ? clampAirflow(rawExtract, data.max_airflow) : null;
   return { supply, extract, known: supply !== null && extract !== null };
@@ -202,41 +214,59 @@ export function effectiveTargetPair(data: RoomOverviewPayload): EffectiveTargetP
 
 /** Compute the single average measured airflow across supply/extract when available. */
 export function averageMeasuredAirflow(data: RoomOverviewPayload): number | null {
-  if (data.supply_measured !== null && data.extract_measured !== null) {
-    return Math.round((data.supply_measured + data.extract_measured) / 2);
+  const supply = _finiteNumber(data.supply_measured);
+  const extract = _finiteNumber(data.extract_measured);
+  if (supply !== null && extract !== null) {
+    return Math.max(0, Math.round((supply + extract) / 2));
   }
-  return data.supply_measured ?? data.extract_measured;
+  const single = supply ?? extract;
+  return single !== null ? Math.max(0, Math.round(single)) : null;
 }
 
 /** Compute the slider position for the coupled slider even during one-sided operation (e.g. 0/50 -> 25). */
 export function coupledSliderValue(target: EffectiveTargetPair): number {
-  if (target.supply !== null && target.extract !== null) {
-    return Math.round((target.supply + target.extract) / 2);
+  const supply = _finiteNumber(target.supply);
+  const extract = _finiteNumber(target.extract);
+  if (supply !== null && extract !== null) {
+    return Math.max(0, Math.round((supply + extract) / 2));
   }
-  return target.supply ?? target.extract ?? 0;
+  const single = supply ?? extract;
+  return single !== null ? Math.max(0, Math.round(single)) : 0;
 }
 
 /**
  * Return true when the unit is explicitly off or idling at 0/0 in manual mode.
- * Sensor-controlled modes idling at 0 m³/h and unknown (`null`) airflow are NOT stopped.
+ * Intensive overrides, sensor-controlled modes idling at 0 m³/h, and unknown (`null`) airflow are NOT stopped.
  */
 export function isRoomStopped(data: RoomOverviewPayload): boolean {
-  if (data.operation_mode === "off") return true;
-  if (isSensorControlledMode(data.operation_mode) || data.intensive_active) return false;
+  if (data.intensive_active || isSensorControlledMode(data.operation_mode)) {
+    return false;
+  }
+  if (data.operation_mode?.trim() === "off") {
+    return true;
+  }
   const { supply, extract, known } = effectiveTargetPair(data);
-  if (!known) return false;
-  return supply === 0 && extract === 0;
+  return known && supply === 0 && extract === 0;
 }
 
 /** Compute the outer `<ha-card>` semantic status stripe tone. */
 export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
-  if (!data.available || data.alerts.some((a) => a.severity === "error")) {
+  if (
+    !data.available ||
+    data.write_status === "failed" ||
+    data.alerts.some((a) => a.severity === "error")
+  ) {
     return "red";
   }
   if (data.frost_protection_active) {
     return "blue";
   }
-  if (data.intensive_active || data.alerts.some((a) => a.severity === "warning")) {
+  if (
+    data.intensive_active ||
+    isTerminalWriteIssue(data.write_status) ||
+    data.filter_change_due === true ||
+    data.alerts.some((a) => a.severity === "warning")
+  ) {
     return "amber";
   }
   if (isRoomStopped(data)) {
@@ -247,7 +277,11 @@ export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
 
 /** Pick the dynamic MDI icon for the room card header. */
 export function computeRoomHeaderIcon(data: RoomOverviewPayload): string {
-  if (!data.available || data.alerts.some((a) => a.severity === "error")) {
+  if (
+    !data.available ||
+    data.write_status === "failed" ||
+    data.alerts.some((a) => a.severity === "error")
+  ) {
     return "mdi:fan-alert";
   }
   if (data.frost_protection_active) {
@@ -266,18 +300,14 @@ export function computeRoomHeaderIcon(data: RoomOverviewPayload): string {
 }
 
 /** Derive the compact mode pill shown in the room card header. */
-export function computeModeBadge(
-  data: RoomOverviewPayload,
-  _room: RoomLabels,
-  common: CommonLabels,
-): ModeBadgeInfo {
+export function computeModeBadge(data: RoomOverviewPayload, common: CommonLabels): ModeBadgeInfo {
   if (!data.available) {
     return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
   if (data.intensive_active) {
     return { label: common.intensive, tone: "warn", icon: "mdi:fan-plus" };
   }
-  switch (data.operation_mode) {
+  switch (data.operation_mode?.trim()) {
     case "humidity_control":
       return { label: common.humidity, tone: "info", icon: "mdi:water-percent" };
     case "co2_control":
@@ -305,7 +335,7 @@ export function computeModeBadge(
 }
 
 /** Return true for short-lived write statuses rendered inline in the hero (0 px layout shift). */
-export function isTransientWriteStatus(status: WriteStatusKind | null): boolean {
+export function isTransientWriteStatus(status: WriteStatusKind | null | undefined): boolean {
   return status === "pending" || status === "confirmed";
 }
 
@@ -328,30 +358,44 @@ export function computeActualMismatchText(
   ) {
     return null;
   }
-  const isSplit = splitMode || target.supply !== target.extract;
+  const measuredSupply = _finiteRoundedNonNegative(data.supply_measured);
+  const measuredExtract = _finiteRoundedNonNegative(data.extract_measured);
+  const targetSupply = _finiteNumber(target.supply);
+  const targetExtract = _finiteNumber(target.extract);
+
+  const asymmetricMeasured =
+    measuredSupply !== null &&
+    measuredExtract !== null &&
+    Math.abs(measuredSupply - measuredExtract) >= _MEASURED_MISMATCH_MIN_DELTA;
+  const isSplit = splitMode || targetSupply !== targetExtract || asymmetricMeasured;
   if (!isSplit) {
-    const measuredAvg = averageMeasuredAirflow(data);
-    if (measuredAvg === null || target.supply === null) return null;
-    return Math.abs(measuredAvg - target.supply) >= 2 ? String(measuredAvg) : null;
+    const measuredAvg =
+      measuredSupply !== null && measuredExtract !== null
+        ? Math.round((measuredSupply + measuredExtract) / 2)
+        : (measuredSupply ?? measuredExtract);
+    if (measuredAvg === null || targetSupply === null) return null;
+    return Math.abs(measuredAvg - targetSupply) >= _MEASURED_MISMATCH_MIN_DELTA
+      ? String(measuredAvg)
+      : null;
   }
   const supplyDiff =
-    data.supply_measured !== null &&
-    target.supply !== null &&
-    Math.abs(data.supply_measured - target.supply) >= 2;
+    measuredSupply !== null &&
+    targetSupply !== null &&
+    Math.abs(measuredSupply - targetSupply) >= _MEASURED_MISMATCH_MIN_DELTA;
   const extractDiff =
-    data.extract_measured !== null &&
-    target.extract !== null &&
-    Math.abs(data.extract_measured - target.extract) >= 2;
+    measuredExtract !== null &&
+    targetExtract !== null &&
+    Math.abs(measuredExtract - targetExtract) >= _MEASURED_MISMATCH_MIN_DELTA;
   if (!supplyDiff && !extractDiff) return null;
-  const s = data.supply_measured !== null ? String(Math.round(data.supply_measured)) : "—";
-  const e = data.extract_measured !== null ? String(Math.round(data.extract_measured)) : "—";
+  const s = measuredSupply !== null ? String(measuredSupply) : "—";
+  const e = measuredExtract !== null ? String(measuredExtract) : "—";
   return `${s}/${e}`;
 }
 
 /** Compute the hero airflow display in native `m³/h`. */
 export function computeAirflowHeadline(
   data: RoomOverviewPayload,
-  preview: { supply: number | null; extract: number | null },
+  preview: Readonly<{ supply: number | null; extract: number | null }>,
   splitMode: boolean,
   common: CommonLabels,
 ): RoomHeadline {
@@ -368,8 +412,14 @@ export function computeAirflowHeadline(
     };
   }
   const target = effectiveTargetPair(data);
-  const activeSupply = preview.supply ?? target.supply;
-  const activeExtract = preview.extract ?? target.extract;
+  const rawPreviewSupply = _finiteNumber(preview.supply);
+  const rawPreviewExtract = _finiteNumber(preview.extract);
+  const previewSupply =
+    rawPreviewSupply !== null ? clampAirflow(rawPreviewSupply, data.max_airflow) : null;
+  const previewExtract =
+    rawPreviewExtract !== null ? clampAirflow(rawPreviewExtract, data.max_airflow) : null;
+  const activeSupply = previewSupply ?? target.supply;
+  const activeExtract = previewExtract ?? target.extract;
 
   if (activeSupply === null && activeExtract === null) {
     return {
@@ -411,7 +461,8 @@ export function computeAirflowHeadline(
 
   const measuredAvg = averageMeasuredAirflow(data);
   if (
-    preview.supply === null &&
+    previewSupply === null &&
+    previewExtract === null &&
     data.level_source === "pending" &&
     measuredAvg !== null &&
     measuredAvg !== activeSupply
@@ -447,22 +498,33 @@ export function computeWriteBadge(
   showConfirmed: boolean,
   common: CommonLabels,
 ): RoomWriteBadge | null {
-  const badge = computeWriteStatusBadge(status, detail, common, { showConfirmed });
-  return badge
-    ? { label: badge.label, tone: badge.tone, icon: badge.icon, detail: badge.detail }
-    : null;
+  return computeWriteStatusBadge(status, detail, common, { showConfirmed });
 }
 
-/** Filter remaining-days tone. */
+type FilterStatus =
+  | { readonly kind: "error" }
+  | { readonly kind: "warn"; readonly days: number }
+  | { readonly kind: "neutral" };
+
+function _classifyFilterStatus(days: number | null, due: boolean | null): FilterStatus {
+  if (due) return { kind: "error" };
+  const finite = _finiteNumber(days);
+  if (finite !== null) {
+    const rounded = Math.round(finite);
+    if (rounded <= 0) return { kind: "error" };
+    if (rounded <= _FILTER_WARN_DAYS) return { kind: "warn", days: rounded };
+  }
+  return { kind: "neutral" };
+}
+
+/** Filter remaining-days tone (`due` or `<= 0 d` -> `error`, `1..30 d` -> `warn`, else `neutral`). */
 export function filterChipTone(days: number | null, due: boolean | null): ChipTone {
-  if (due) return "error";
-  if (days !== null && days <= 30) return "warn";
-  return "neutral";
+  return _classifyFilterStatus(days, due).kind;
 }
 
 /** Localized explanation when HRV efficiency is unavailable. */
 export function hrvStatusTooltip(
-  status: string | null,
+  status: HeatRecoveryStatusKind | null,
   room: RoomLabels,
   common: CommonLabels,
 ): string | null {
@@ -551,7 +613,9 @@ export function formatDehumidifyTooltip(
 
 /** Remove redundant single-room `{unit}: ` prefix from alert titles shown inside that room's card. */
 export function stripUnitAlertPrefix(title: string, unitName: string): string {
-  const prefix = `${unitName}: `;
+  const cleanName = unitName.trim();
+  if (!cleanName) return title;
+  const prefix = `${cleanName}: `;
   return title.startsWith(prefix) ? title.slice(prefix.length) : title;
 }
 
@@ -559,6 +623,13 @@ function _tileAlertSeverityRank(severity: TileAlertInfo["severity"]): number {
   if (severity === "error") return 0;
   if (severity === "warn") return 1;
   return 2;
+}
+
+function _alertIcon(alert: AlertItemPayload): string {
+  if (alert.severity === "error") return "mdi:alert-circle-outline";
+  if (alert.code === "unit_frost") return "mdi:snowflake-alert";
+  if (alert.code === "unit_filter") return "mdi:air-filter";
+  return alert.severity === "warning" ? "mdi:alert-outline" : "mdi:information-outline";
 }
 
 /** Summarize active room alerts, write failures, and soon-due filters into one compact tile badge. */
@@ -569,35 +640,25 @@ export function computeTileAlert(
   writeBadge: RoomWriteBadge | null,
 ): TileAlertInfo | null {
   const issues: Array<{
-    severity: TileAlertInfo["severity"];
-    icon: string;
-    text: string;
-    entityId: string | null;
+    readonly severity: TileAlertInfo["severity"];
+    readonly icon: string;
+    readonly text: string;
+    readonly entityId: string | null;
   }> = [];
 
   for (const alert of data.alerts) {
     const severity: TileAlertInfo["severity"] =
       alert.severity === "error" ? "error" : alert.severity === "warning" ? "warn" : "info";
-    const icon =
-      alert.severity === "error"
-        ? "mdi:alert-circle-outline"
-        : alert.code === "unit_frost"
-          ? "mdi:snowflake-alert"
-          : alert.code === "unit_filter"
-            ? "mdi:air-filter"
-            : alert.severity === "warning"
-              ? "mdi:alert-outline"
-              : "mdi:information-outline";
     issues.push({
       severity,
-      icon,
+      icon: _alertIcon(alert),
       text: stripUnitAlertPrefix(alert.title, data.name),
       entityId: alert.entity_id,
     });
   }
 
-  if (writeBadge && isTerminalWriteIssue(data.write_status)) {
-    const severity: TileAlertInfo["severity"] = data.write_status === "failed" ? "error" : "warn";
+  if (writeBadge && isTerminalWriteIssue(writeBadge.status)) {
+    const severity: TileAlertInfo["severity"] = writeBadge.status === "failed" ? "error" : "warn";
     const text = writeBadge.detail ? `${writeBadge.label}: ${writeBadge.detail}` : writeBadge.label;
     const entityId = data.entities.supply_level ?? data.entities.extract_level ?? null;
     issues.push({ severity, icon: writeBadge.icon, text, entityId });
@@ -605,17 +666,20 @@ export function computeTileAlert(
 
   const hasFilterAlert = data.alerts.some((a) => a.code === "unit_filter");
   if (!hasFilterAlert) {
-    const filterTone = filterChipTone(data.days_until_filter_change, data.filter_change_due);
-    if (filterTone !== "neutral") {
-      const text = data.filter_change_due
-        ? room.filter_due
-        : common.filter_days.replaceAll("{days}", String(data.days_until_filter_change ?? 0));
+    const filterStatus = _classifyFilterStatus(
+      data.days_until_filter_change,
+      data.filter_change_due,
+    );
+    if (filterStatus.kind !== "neutral") {
       const entityId =
         data.entities.days_until_filter_change ?? data.entities.filter_change_due ?? null;
       issues.push({
-        severity: filterTone === "error" ? "error" : "warn",
+        severity: filterStatus.kind,
         icon: "mdi:air-filter",
-        text,
+        text:
+          filterStatus.kind === "error"
+            ? room.filter_due
+            : common.filter_days.replaceAll("{days}", String(filterStatus.days)),
         entityId,
       });
     }
@@ -623,13 +687,9 @@ export function computeTileAlert(
 
   if (issues.length === 0) return null;
 
-  let primary = issues[0];
-  for (let i = 1; i < issues.length; i++) {
-    if (_tileAlertSeverityRank(issues[i].severity) < _tileAlertSeverityRank(primary.severity)) {
-      primary = issues[i];
-    }
-  }
-  const entityId = primary.entityId ?? issues.find((i) => i.entityId !== null)?.entityId ?? null;
+  issues.sort((a, b) => _tileAlertSeverityRank(a.severity) - _tileAlertSeverityRank(b.severity));
+  const primary = issues[0];
+  const entityId = issues.find((i) => i.entityId !== null)?.entityId ?? null;
   return {
     severity: primary.severity,
     icon: primary.icon,
@@ -645,49 +705,52 @@ export function buildTileKpis(
   common: CommonLabels,
   kpiMode: RoomKpiMode,
   lang: string,
-  tempUnit = "°C",
+  tempUnit: string | null | undefined = "°C",
 ): TileKpiItem[] {
   if (kpiMode === "none") return [];
 
   const items: TileKpiItem[] = [];
   const includeClimate = kpiMode === "all" || kpiMode === "overview";
 
-  if (includeClimate && data.extract_air_temperature !== null) {
+  const roomTemp = _finiteNumber(data.extract_air_temperature);
+  if (includeClimate && roomTemp !== null) {
     items.push({
       key: "room_temp",
       icon: "mdi:home-thermometer-outline",
       label: common.room,
-      value: formatTemperature(data.extract_air_temperature, 1, lang, tempUnit),
+      value: formatTemperature(roomTemp, 1, lang, tempUnit),
       entityId: data.entities.extract_air_temperature,
       tone: "neutral",
     });
   }
 
-  if (includeClimate && data.supports_humidity && data.humidity_extract_air !== null) {
+  const humidity = _finiteNumber(data.humidity_extract_air);
+  if (includeClimate && data.supports_humidity && humidity !== null) {
     items.push({
       key: "humidity",
       icon: "mdi:water-percent",
       label: common.humidity,
-      value: formatPercent(data.humidity_extract_air, 0, lang),
+      value: formatPercent(humidity, 0, lang),
       entityId: data.entities.humidity_extract_air,
       tone: "neutral",
     });
   }
 
-  if (data.supports_co2 && data.co2_extract_air !== null) {
+  const co2Val = _finiteRoundedNonNegative(data.co2_extract_air);
+  if (data.supports_co2 && co2Val !== null) {
     items.push({
       key: "co2",
       icon: "mdi:molecule-co2",
       label: common.co2,
-      value: `${data.co2_extract_air}\u00a0ppm`,
+      value: `${co2Val}\u00a0ppm`,
       entityId: data.entities.co2_extract_air,
-      tone: co2ChipTone(data.co2_extract_air),
+      tone: co2ChipTone(co2Val),
     });
   }
 
-  const useSupplyVoc = data.voc_supply_air !== null;
-  const vocVal = useSupplyVoc ? data.voc_supply_air : data.voc_extract_air;
-  const vocEnt = useSupplyVoc ? data.entities.voc_supply_air : data.entities.voc_extract_air;
+  const supplyVoc = _finiteRoundedNonNegative(data.voc_supply_air);
+  const vocVal = supplyVoc ?? _finiteRoundedNonNegative(data.voc_extract_air);
+  const vocEnt = supplyVoc !== null ? data.entities.voc_supply_air : data.entities.voc_extract_air;
   if (items.length < 3 && data.supports_voc && vocVal !== null) {
     items.push({
       key: "voc",
@@ -699,5 +762,5 @@ export function buildTileKpis(
     });
   }
 
-  return items.slice(0, 3);
+  return items;
 }

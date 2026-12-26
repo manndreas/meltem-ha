@@ -3,72 +3,164 @@
  * helpers for `custom:meltem-unit-settings-card`.
  */
 
-import type { SettingFieldPayload, UnitSettingsPayload } from "../../types.ts";
+import type {
+  SettingFieldPayload,
+  SettingUnitKind,
+  UnitSettingsPayload,
+} from "../../generated/ws_types.ts";
 
 export type CurveKind = "humidity" | "co2";
 
 export interface UnitSettingsCardConfig {
-  type?: string;
-  unit?: string;
-  entity?: string;
-  show_header?: boolean;
-  show_unit_badge?: boolean;
-  show_profile_badge?: boolean;
-  default_expand_curves?: boolean;
-  language?: string;
+  readonly type?: string;
+  readonly unit?: string;
+  readonly entity?: string;
+  readonly show_header?: boolean;
+  readonly show_unit_badge?: boolean;
+  readonly show_profile_badge?: boolean;
+  readonly default_expand_curves?: boolean;
+  readonly language?: string;
 }
 
-export interface SettingValidationIssue {
-  kind: "min_exceeds_max" | "out_of_range";
-  curve?: "humidity" | "co2";
-  fieldKey?: string;
-  min: number;
-  max: number;
-  unit: string;
-}
+export type SettingValidationIssue =
+  | {
+      readonly kind: "min_exceeds_max";
+      readonly curve: CurveKind;
+      readonly min: number;
+      readonly max: number;
+      readonly unit: "%";
+    }
+  | {
+      readonly kind: "out_of_range";
+      readonly fieldKey: string;
+      readonly min: number;
+      readonly max: number;
+      readonly unit: SettingUnitKind;
+    };
 
-interface OrderedSettingWrite {
-  key: string;
-  entity_id: string;
-  value: number;
+export interface OrderedSettingWrite {
+  readonly key: string;
+  readonly entity_id: string;
+  readonly value: number;
 }
 
 export interface CurveSvgGeometry {
-  width: number;
-  height: number;
-  padLeft: number;
-  padRight: number;
-  padTop: number;
-  padBottom: number;
-  xDomainMin: number;
-  xDomainMax: number;
-  rampEndVal: number;
-  loPct: number;
-  hiPct: number;
-  xStart: number;
-  xRampEnd: number;
-  yMin: number;
-  yMax: number;
-  linePath: string;
-  areaPath: string;
-  liveX: number | null;
-  liveY: number | null;
-  liveActive: boolean;
+  readonly width: number;
+  readonly height: number;
+  readonly padLeft: number;
+  readonly padRight: number;
+  readonly padTop: number;
+  readonly padBottom: number;
+  readonly xDomainMin: number;
+  readonly xDomainMax: number;
+  readonly rampEndVal: number;
+  readonly loPct: number;
+  readonly hiPct: number;
+  readonly xStart: number;
+  readonly xRampEnd: number;
+  readonly yMin: number;
+  readonly yMax: number;
+  readonly linePath: string;
+  readonly areaPath: string;
+  readonly liveX: number | null;
+  readonly liveY: number | null;
+  readonly liveActive: boolean;
 }
 
-const CURVE_W = 300;
-const CURVE_H = 128;
+type EditableSettingField = Readonly<SettingFieldPayload> & { readonly entity_id: string };
 
-const _LEVEL_PAIRS: ReadonlyArray<{
-  curve: "humidity" | "co2";
-  minKey: string;
-  maxKey: string;
-}> = [
+interface CurveDomainSpec {
+  readonly xDomainMin: number;
+  readonly xDomainMax: number;
+  readonly defaultStart: number;
+  readonly rampWidth: number;
+  readonly rampMargin: number;
+}
+
+const _CURVE_W = 300;
+const _CURVE_H = 128;
+const _CURVE_PAD_LEFT = 44;
+const _CURVE_PAD_RIGHT = 46;
+const _CURVE_PAD_TOP = 14;
+const _CURVE_PAD_BOTTOM = 24;
+const _MIN_RAMP_PX = 10;
+
+const _CURVE_SPECS: Readonly<Record<CurveKind, CurveDomainSpec>> = {
+  humidity: {
+    xDomainMin: 35,
+    xDomainMax: 95,
+    defaultStart: 60,
+    rampWidth: 18,
+    rampMargin: 3,
+  },
+  co2: {
+    xDomainMin: 400,
+    xDomainMax: 1600,
+    defaultStart: 800,
+    rampWidth: 300,
+    rampMargin: 60,
+  },
+};
+
+const _LEVEL_PAIRS: readonly {
+  readonly curve: CurveKind;
+  readonly minKey: string;
+  readonly maxKey: string;
+}[] = [
   { curve: "humidity", minKey: "humidity_min_level", maxKey: "humidity_max_level" },
   { curve: "co2", minKey: "co2_min_level", maxKey: "co2_max_level" },
 ];
 
-export function allSettingFields(payload: UnitSettingsPayload): SettingFieldPayload[] {
+function _normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
+function _finiteOrNull(value: number | null | undefined): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return _normalizeZero(value);
+}
+
+function _clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function _effectiveStep(step: number): number {
+  return Number.isFinite(step) && step >= 1 ? Math.round(step) : 1;
+}
+
+function _isEditableField(field: Readonly<SettingFieldPayload>): field is EditableSettingField {
+  return field.enabled && typeof field.entity_id === "string" && field.entity_id.trim().length > 0;
+}
+
+function _baselineSettingValue(
+  field: Readonly<SettingFieldPayload>,
+  applied: Readonly<Record<string, number>>,
+): number | null {
+  if (Object.hasOwn(applied, field.key)) {
+    const appliedVal = _finiteOrNull(applied[field.key]);
+    if (appliedVal !== null) return appliedVal;
+  }
+  return _finiteOrNull(field.value);
+}
+
+function _collectDirtyFields(
+  payload: Readonly<UnitSettingsPayload>,
+  drafts: Readonly<Record<string, number>>,
+  applied: Readonly<Record<string, number>>,
+): Map<string, EditableSettingField> {
+  const dirty = new Map<string, EditableSettingField>();
+  for (const field of allSettingFields(payload)) {
+    if (!_isEditableField(field) || !Object.hasOwn(drafts, field.key)) continue;
+    if (drafts[field.key] !== _baselineSettingValue(field, applied)) {
+      dirty.set(field.key, field);
+    }
+  }
+  return dirty;
+}
+
+export function allSettingFields(
+  payload: Readonly<UnitSettingsPayload>,
+): readonly SettingFieldPayload[] {
   return [
     ...payload.humidity_settings,
     ...payload.co2_settings,
@@ -77,10 +169,14 @@ export function allSettingFields(payload: UnitSettingsPayload): SettingFieldPayl
 }
 
 export function findField(
-  payload: UnitSettingsPayload,
+  payload: Readonly<UnitSettingsPayload>,
   key: string,
 ): SettingFieldPayload | undefined {
-  return allSettingFields(payload).find((f) => f.key === key);
+  return (
+    payload.humidity_settings.find((f) => f.key === key) ??
+    payload.co2_settings.find((f) => f.key === key) ??
+    payload.external_input_settings.find((f) => f.key === key)
+  );
 }
 
 /** Return true when the unit's live operating mode actively evaluates the given curve. */
@@ -88,10 +184,9 @@ export function isCurveModeActive(
   kind: CurveKind,
   operationMode: string | null | undefined,
 ): boolean {
-  if (operationMode === "automatic") return true;
-  return kind === "humidity"
-    ? operationMode === "humidity_control"
-    : operationMode === "co2_control";
+  const mode = operationMode?.trim();
+  if (mode === "automatic") return true;
+  return kind === "humidity" ? mode === "humidity_control" : mode === "co2_control";
 }
 
 /**
@@ -102,17 +197,16 @@ export function isCurveModeActive(
  * (`null`) so `min <= max` invariants cannot be bypassed.
  */
 export function isSettingFieldWritable(
-  payload: UnitSettingsPayload,
-  field: SettingFieldPayload,
+  payload: Readonly<UnitSettingsPayload>,
+  field: Readonly<SettingFieldPayload>,
   drafts: Readonly<Record<string, number>> = {},
   applied: Readonly<Record<string, number>> = {},
 ): boolean {
-  if (!payload.found || !payload.available || !field.enabled || !field.entity_id) {
+  if (!payload.found || !payload.available || !_isEditableField(field)) {
     return false;
   }
-  const isExternal = payload.external_input_settings.some((f) => f.key === field.key);
-  if (isExternal) {
-    return payload.external_input_enabled && (field.value !== null || field.key in applied);
+  if (payload.external_input_settings.some((f) => f.key === field.key)) {
+    return payload.external_input_enabled && _baselineSettingValue(field, applied) !== null;
   }
   if (!payload.control_settings_available) {
     return false;
@@ -121,9 +215,7 @@ export function isSettingFieldWritable(
     if (field.key === pair.minKey || field.key === pair.maxKey) {
       const partnerKey = field.key === pair.minKey ? pair.maxKey : pair.minKey;
       const partner = findField(payload, partnerKey);
-      if (partner && effectiveSettingValue(partner, drafts, applied) === null) {
-        return false;
-      }
+      return partner !== undefined && effectiveSettingValue(partner, drafts, applied) !== null;
     }
   }
   return true;
@@ -131,58 +223,52 @@ export function isSettingFieldWritable(
 
 /** Return the effective displayed integer value for `field`, preferring local unsaved drafts then session applied values. */
 export function effectiveSettingValue(
-  field: SettingFieldPayload,
+  field: Readonly<SettingFieldPayload>,
   drafts: Readonly<Record<string, number>>,
   applied: Readonly<Record<string, number>> = {},
 ): number | null {
-  if (field.key in drafts) {
-    return drafts[field.key];
+  if (_isEditableField(field) && Object.hasOwn(drafts, field.key)) {
+    return _finiteOrNull(drafts[field.key]);
   }
-  if (field.key in applied) {
-    return applied[field.key];
-  }
-  return field.value;
+  return _baselineSettingValue(field, applied);
 }
 
 /** Compute next stepped value clamped within `[field.min_value, field.max_value]`. */
 export function stepSettingValue(
-  field: SettingFieldPayload,
+  field: Readonly<SettingFieldPayload>,
   current: number | null,
   direction: -1 | 1,
 ): number {
-  const base = current ?? field.min_value;
-  const snapped =
-    field.step > 1
-      ? Math.round((base - field.min_value) / field.step) * field.step + field.min_value
-      : Math.round(base);
-  const next = snapped + direction * field.step;
-  return Math.max(field.min_value, Math.min(field.max_value, next));
+  const step = _effectiveStep(field.step);
+  const lo = field.min_value;
+  const hi = Math.max(lo, field.max_value);
+  const base = _finiteOrNull(current) ?? lo;
+  const offset = (base - lo) / step;
+  const nextIndex = direction > 0 ? Math.floor(offset) + 1 : Math.ceil(offset) - 1;
+  return _normalizeZero(_clamp(lo + nextIndex * step, lo, hi));
 }
 
 /** Snap an arbitrary finite value to the field's step grid relative to `field.min_value`. */
-export function normalizeSettingInput(field: SettingFieldPayload, rawValue: number): number {
-  const rounded = Math.round(rawValue);
-  if (field.step <= 1) return rounded;
-  return Math.round((rounded - field.min_value) / field.step) * field.step + field.min_value;
+export function normalizeSettingInput(
+  field: Readonly<SettingFieldPayload>,
+  rawValue: number,
+): number {
+  if (!Number.isFinite(rawValue)) return rawValue;
+  const step = _effectiveStep(field.step);
+  const snapped =
+    step > 1
+      ? Math.round((rawValue - field.min_value) / step) * step + field.min_value
+      : Math.round(rawValue);
+  return _normalizeZero(snapped);
 }
 
 /** Return keys that have an unsaved draft differing from the effective baseline value. */
 export function computeDirtyKeys(
-  payload: UnitSettingsPayload,
+  payload: Readonly<UnitSettingsPayload>,
   drafts: Readonly<Record<string, number>>,
   applied: Readonly<Record<string, number>> = {},
-): string[] {
-  const dirty: string[] = [];
-  for (const field of allSettingFields(payload)) {
-    if (!field.enabled || !field.entity_id) continue;
-    if (!(field.key in drafts)) continue;
-    const draftVal = drafts[field.key];
-    const baseline = field.key in applied ? applied[field.key] : field.value;
-    if (draftVal !== baseline) {
-      dirty.push(field.key);
-    }
-  }
-  return dirty;
+): readonly string[] {
+  return Array.from(_collectDirtyFields(payload, drafts, applied).keys());
 }
 
 /**
@@ -190,14 +276,14 @@ export function computeDirtyKeys(
  * matching backend `CONTROL_SETTING_LIMITS` and `CONTROL_LEVEL_RANGES`.
  */
 export function validateSettingDrafts(
-  payload: UnitSettingsPayload,
+  payload: Readonly<UnitSettingsPayload>,
   drafts: Readonly<Record<string, number>>,
   applied: Readonly<Record<string, number>> = {},
-): SettingValidationIssue[] {
+): readonly SettingValidationIssue[] {
   const issues: SettingValidationIssue[] = [];
 
   for (const field of allSettingFields(payload)) {
-    if (!field.enabled || !(field.key in drafts)) continue;
+    if (!_isEditableField(field) || !Object.hasOwn(drafts, field.key)) continue;
     const val = drafts[field.key];
     if (!Number.isFinite(val) || val < field.min_value || val > field.max_value) {
       issues.push({
@@ -234,37 +320,46 @@ export function validateSettingDrafts(
  * Build a sequentially safe write order so raising both `min` and `max` writes `max`
  * before `min` (avoiding transient `min > max` rejection by the coordinator), while
  * lowering both writes `min` before `max`.
+ *
+ * Returns an empty list if any draft fails validation (`validateSettingDrafts`).
  */
 export function buildOrderedSettingWrites(
-  payload: UnitSettingsPayload,
+  payload: Readonly<UnitSettingsPayload>,
   drafts: Readonly<Record<string, number>>,
   applied: Readonly<Record<string, number>> = {},
-): OrderedSettingWrite[] {
-  const dirtySet = new Set(computeDirtyKeys(payload, drafts, applied));
-  if (dirtySet.size === 0) return [];
+): readonly OrderedSettingWrite[] {
+  if (!payload.found || !payload.available) return [];
+  const dirtyFields = _collectDirtyFields(payload, drafts, applied);
+  if (dirtyFields.size === 0) return [];
+  if (validateSettingDrafts(payload, drafts, applied).length > 0) return [];
 
   const writes: OrderedSettingWrite[] = [];
   const emitted = new Set<string>();
 
   const pushKey = (key: string): void => {
-    if (!dirtySet.has(key) || emitted.has(key)) return;
-    const field = findField(payload, key);
-    if (!field?.entity_id || !isSettingFieldWritable(payload, field, drafts, applied)) return;
-    const value = drafts[key];
-    if (!Number.isFinite(value)) return;
-    writes.push({ key, entity_id: field.entity_id, value });
+    const field = dirtyFields.get(key);
+    if (!field || emitted.has(key)) return;
+    if (!isSettingFieldWritable(payload, field, drafts, applied)) return;
+    writes.push({
+      key,
+      entity_id: field.entity_id,
+      value: _normalizeZero(drafts[key]),
+    });
     emitted.add(key);
   };
 
   for (const pair of _LEVEL_PAIRS) {
-    const minDirty = dirtySet.has(pair.minKey);
-    const maxDirty = dirtySet.has(pair.maxKey);
-    if (minDirty && maxDirty) {
-      const maxField = findField(payload, pair.maxKey);
-      const liveMax = (pair.maxKey in applied ? applied[pair.maxKey] : maxField?.value) ?? 0;
+    const minField = dirtyFields.get(pair.minKey);
+    const maxField = dirtyFields.get(pair.maxKey);
+    if (minField && maxField) {
+      const liveMin = _baselineSettingValue(minField, applied);
+      const liveMax = _baselineSettingValue(maxField, applied);
       const nextMin = drafts[pair.minKey];
       const nextMax = drafts[pair.maxKey];
-      if (nextMax > liveMax || nextMin > liveMax) {
+      const writeMaxFirst =
+        liveMax !== null &&
+        (nextMin > liveMax || (nextMax > liveMax && (liveMin === null || nextMax >= liveMin)));
+      if (writeMaxFirst) {
         pushKey(pair.maxKey);
         pushKey(pair.minKey);
       } else {
@@ -277,8 +372,8 @@ export function buildOrderedSettingWrites(
     }
   }
 
-  for (const field of allSettingFields(payload)) {
-    pushKey(field.key);
+  for (const key of dirtyFields.keys()) {
+    pushKey(key);
   }
 
   return writes;
@@ -286,51 +381,52 @@ export function buildOrderedSettingWrites(
 
 /** Convert a 0–100 % level step into approximate airflow in m³/h for a unit's max airflow. */
 export function percentToApproxAirflow(pct: number | null, maxAirflow: number): number | null {
-  if (pct === null || !Number.isFinite(pct) || !Number.isFinite(maxAirflow) || maxAirflow <= 0) {
+  const finitePct = _finiteOrNull(pct);
+  if (finitePct === null || !Number.isFinite(maxAirflow) || maxAirflow <= 0) {
     return null;
   }
-  return Math.round((Math.max(0, Math.min(100, pct)) / 100) * maxAirflow);
+  return _normalizeZero(Math.round((_clamp(finitePct, 0, 100) / 100) * maxAirflow));
 }
 
 /** Build SVG coordinates for the piecewise humidity or CO₂ sensor control ramp. */
 export function buildControlCurveGeometry(
-  kind: "humidity" | "co2",
+  kind: CurveKind,
   startPoint: number | null,
   minPct: number | null,
   maxPct: number | null,
   liveValue: number | null,
 ): CurveSvgGeometry {
-  const padLeft = 44;
-  const padRight = 46;
-  const padTop = 14;
-  const padBottom = 24;
-  const plotW = CURVE_W - padLeft - padRight;
-  const plotH = CURVE_H - padTop - padBottom;
+  const spec = _CURVE_SPECS[kind];
+  const plotW = _CURVE_W - _CURVE_PAD_LEFT - _CURVE_PAD_RIGHT;
+  const plotH = _CURVE_H - _CURVE_PAD_TOP - _CURVE_PAD_BOTTOM;
+  const domainSpan = spec.xDomainMax - spec.xDomainMin;
 
-  const xDomainMin = kind === "humidity" ? 35 : 400;
-  const xDomainMax = kind === "humidity" ? 95 : 1600;
-  const rampWidth = kind === "humidity" ? 18 : 300;
-  const start = startPoint ?? (kind === "humidity" ? 60 : 800);
-  const lo = Math.max(0, Math.min(100, minPct ?? 20));
-  const hi = Math.max(lo, Math.min(100, maxPct ?? 80));
+  const start = _finiteOrNull(startPoint) ?? spec.defaultStart;
+  const lo = _clamp(_finiteOrNull(minPct) ?? 20, 0, 100);
+  const hi = _clamp(_finiteOrNull(maxPct) ?? 80, lo, 100);
 
-  const xOf = (v: number): number => {
-    const clamped = Math.max(xDomainMin, Math.min(xDomainMax, v));
-    return padLeft + ((clamped - xDomainMin) / (xDomainMax - xDomainMin)) * plotW;
-  };
-  const yOf = (pct: number): number => {
-    const clamped = Math.max(0, Math.min(100, pct));
-    return padTop + (1 - clamped / 100) * plotH;
-  };
+  const xOf = (v: number): number =>
+    _CURVE_PAD_LEFT +
+    ((_clamp(v, spec.xDomainMin, spec.xDomainMax) - spec.xDomainMin) / domainSpan) * plotW;
+  const yOf = (pct: number): number => _CURVE_PAD_TOP + (1 - _clamp(pct, 0, 100) / 100) * plotH;
 
-  const rampEndVal = Math.min(xDomainMax - (kind === "humidity" ? 3 : 60), start + rampWidth);
-  const x0 = padLeft;
+  const clampedRampEndVal = Math.max(
+    start,
+    Math.min(spec.xDomainMax - spec.rampMargin, start + spec.rampWidth),
+  );
+  const x0 = _CURVE_PAD_LEFT;
   const x1 = xOf(start);
-  const x3 = CURVE_W - padRight;
-  const x2 = Math.min(x3, Math.max(x1 + 10, xOf(rampEndVal)));
+  const x3 = _CURVE_W - _CURVE_PAD_RIGHT;
+  const xRampIdeal = xOf(clampedRampEndVal);
+  const x2 = Math.min(x3, Math.max(x1 + _MIN_RAMP_PX, xRampIdeal));
+  const rampEndVal =
+    x2 === xRampIdeal
+      ? clampedRampEndVal
+      : Math.max(start, spec.xDomainMin + ((x2 - _CURVE_PAD_LEFT) / plotW) * domainSpan);
+
   const yMin = yOf(lo);
   const yMax = yOf(hi);
-  const yBase = padTop + plotH;
+  const yBase = _CURVE_PAD_TOP + plotH;
 
   const linePath = `M${x0.toFixed(1)},${yMin.toFixed(1)} L${x1.toFixed(1)},${yMin.toFixed(1)} L${x2.toFixed(1)},${yMax.toFixed(1)} L${x3.toFixed(1)},${yMax.toFixed(1)}`;
   const areaPath = `${linePath} L${x3.toFixed(1)},${yBase.toFixed(1)} L${x0.toFixed(1)},${yBase.toFixed(1)} Z`;
@@ -338,32 +434,31 @@ export function buildControlCurveGeometry(
   let liveX: number | null = null;
   let liveY: number | null = null;
   let liveActive = false;
-  if (liveValue !== null && Number.isFinite(liveValue)) {
-    liveX = xOf(liveValue);
+  const finiteLive = _finiteOrNull(liveValue);
+  if (finiteLive !== null) {
+    liveX = xOf(finiteLive);
     let livePct = lo;
-    if (liveValue <= start) {
-      livePct = lo;
-      liveActive = false;
-    } else if (liveValue >= rampEndVal) {
-      livePct = hi;
+    if (finiteLive > start) {
       liveActive = true;
-    } else {
-      const t = (liveValue - start) / Math.max(1, rampEndVal - start);
-      livePct = lo + t * (hi - lo);
-      liveActive = true;
+      if (liveX >= x2) {
+        livePct = hi;
+      } else if (liveX > x1) {
+        const t = (liveX - x1) / (x2 - x1);
+        livePct = lo + t * (hi - lo);
+      }
     }
     liveY = yOf(livePct);
   }
 
   return {
-    width: CURVE_W,
-    height: CURVE_H,
-    padLeft,
-    padRight,
-    padTop,
-    padBottom,
-    xDomainMin,
-    xDomainMax,
+    width: _CURVE_W,
+    height: _CURVE_H,
+    padLeft: _CURVE_PAD_LEFT,
+    padRight: _CURVE_PAD_RIGHT,
+    padTop: _CURVE_PAD_TOP,
+    padBottom: _CURVE_PAD_BOTTOM,
+    xDomainMin: spec.xDomainMin,
+    xDomainMax: spec.xDomainMax,
     rampEndVal,
     loPct: lo,
     hiPct: hi,

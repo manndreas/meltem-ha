@@ -14,8 +14,9 @@ import {
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { ClimateMatrixPayload, ClimateMatrixUnitPayload } from "../../generated/ws_types.ts";
 import {
+  formatAirflow,
   formatDashSep,
-  formatDecimal,
+  formatInteger,
   formatPercent,
   formatTemperature,
   resolveTemperatureUnit,
@@ -34,7 +35,7 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { type CardConfigForm, cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
 import {
   buildEntityWatchKey,
   type ChipTone,
@@ -51,10 +52,13 @@ import {
 import {
   buildMatrixGridTemplate,
   type ClimateMatrixCardConfig,
+  type ClimateMatrixLabels,
+  type CommonLabels,
   countMatrixColumns,
   detectMatrixColumns,
   formatMatrixAirflow,
   type MatrixColumns,
+  type MatrixModeBadge,
   matrixHumidityTone,
   matrixModeBadge,
   matrixVocTone,
@@ -65,6 +69,48 @@ import { CLIMATE_MATRIX_CARD_STYLES } from "./climate-matrix-styles.ts";
 const _META = cardMeta("meltem-climate-matrix-card");
 const _WS_TYPE = "meltem_ventilation/climate_matrix";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_climate_matrix";
+
+const _ONLINE_FALLBACK_ENTITY_KEYS = [
+  "extract_air_temperature",
+  "supply_air_flow",
+  "extract_air_flow",
+  "connectivity",
+  "data_health",
+] as const;
+
+const _OFFLINE_FALLBACK_ENTITY_KEYS = [
+  "connectivity",
+  "data_health",
+  "extract_air_temperature",
+  "supply_air_flow",
+  "extract_air_flow",
+] as const;
+
+function _finiteNumber(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function _cleanEntityId(id: string | null | undefined): string | undefined {
+  if (typeof id !== "string") return undefined;
+  const trimmed = id.trim();
+  return trimmed || undefined;
+}
+
+function _isAlertPillTone(tone: ChipTone): boolean {
+  return tone === "warn" || tone === "error";
+}
+
+function _resolveRoomFallbackEntity(
+  entities: Readonly<Record<string, string>>,
+  isOnline: boolean,
+): string | undefined {
+  const keys = isOnline ? _ONLINE_FALLBACK_ENTITY_KEYS : _OFFLINE_FALLBACK_ENTITY_KEYS;
+  for (const key of keys) {
+    const entityId = _cleanEntityId(entities[key]);
+    if (entityId) return entityId;
+  }
+  return undefined;
+}
 
 export class MeltemClimateMatrixCard extends LitElement {
   static override styles = [
@@ -100,23 +146,35 @@ export class MeltemClimateMatrixCard extends LitElement {
     return _META.stubConfig();
   }
 
-  static getConfigForm(): Record<string, unknown> {
-    return _META.configForm ? _META.configForm() : { schema: [] };
+  static getConfigForm(): CardConfigForm {
+    return _META.configForm!();
   }
 
   public setConfig(config: ClimateMatrixCardConfig | null | undefined): void {
-    const raw = (config && typeof config === "object" ? config : {}) as Record<string, unknown>;
-    this._config = {
-      ...(raw as ClimateMatrixCardConfig),
+    const raw =
+      config && typeof config === "object" && !Array.isArray(config)
+        ? (config as Record<string, unknown>)
+        : {};
+    const prevLang = resolveCardLang(this._widget.hass, this._config.language);
+    const nextConfig: ClimateMatrixCardConfig = {
+      type: typeof raw.type === "string" ? raw.type.trim() || undefined : undefined,
+      show_header: typeof raw.show_header === "boolean" ? raw.show_header : undefined,
       room_navigation_enabled:
         typeof raw.room_navigation_enabled === "boolean" ? raw.room_navigation_enabled : undefined,
       language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
     };
-    this._widget.resetForConfig(false);
+    this._config = nextConfig;
+    if (resolveCardLang(this._widget.hass, nextConfig.language) !== prevLang) {
+      this._widget.resetForConfig(false);
+    }
   }
 
-  public set hass(hass: HomeAssistant | undefined) {
+  public set hass(hass: HomeAssistant | null | undefined) {
+    const prevUnitSig = this._tempUnitSignature(this._widget.hass);
     this._widget.setHass(hass);
+    if (hass && this._tempUnitSignature(hass) !== prevUnitSig) {
+      this.requestUpdate();
+    }
   }
 
   public get hass(): HomeAssistant | undefined {
@@ -140,6 +198,20 @@ export class MeltemClimateMatrixCard extends LitElement {
     ]);
   }
 
+  private _tempUnitSignature(hass: HomeAssistant | null | undefined): string {
+    const data = this._widget.data;
+    if (!data?.found) return "";
+    const parts: string[] = [
+      resolveTemperatureUnit(hass, _cleanEntityId(data.outdoor_temperature_entity_id)),
+    ];
+    for (const unit of data.units) {
+      parts.push(
+        resolveTemperatureUnit(hass, _cleanEntityId(unit.entities?.extract_air_temperature)),
+      );
+    }
+    return parts.join("|");
+  }
+
   private _lang(): string {
     return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
@@ -155,11 +227,13 @@ export class MeltemClimateMatrixCard extends LitElement {
   private _renderHeader(
     data: ClimateMatrixPayload,
     offlineCount: number,
+    lang: string,
+    labels: ClimateMatrixLabels,
+    common: CommonLabels,
   ): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
-    const lang = this._lang();
-    const outdoor = data.outdoor_air_temperature;
-    const outdoorEid = data.outdoor_temperature_entity_id;
+    const outdoor = _finiteNumber(data.outdoor_air_temperature);
+    const outdoorEid = _cleanEntityId(data.outdoor_temperature_entity_id);
     const tempUnit = resolveTemperatureUnit(this._widget.hass, outdoorEid);
     const outdoorText =
       outdoor !== null
@@ -170,7 +244,7 @@ export class MeltemClimateMatrixCard extends LitElement {
 
     return renderCardHeader({
       icon: "mdi:thermometer-lines",
-      title: this._t("title"),
+      title: labels.title,
       heading: true,
       trailing: html`
         <div class="cm-header-meta">
@@ -188,15 +262,17 @@ export class MeltemClimateMatrixCard extends LitElement {
             offlineCount > 0
               ? renderEntityChip(this, {
                   icon: "mdi:lan-disconnect",
-                  label: this._t("rooms_offline", { count: offlineCount }),
+                  label: this._t("rooms_offline", { count: formatInteger(offlineCount, lang) }),
                   tone: "error",
                   compact: true,
                 })
               : renderEntityChip(this, {
                   label:
                     data.units.length === 1
-                      ? this._common("rooms_count_one")
-                      : this._common("rooms_count", { count: data.units.length }),
+                      ? common.rooms_count_one
+                      : this._common("rooms_count", {
+                          count: formatInteger(data.units.length, lang),
+                        }),
                   compact: true,
                   muted: true,
                 })
@@ -211,6 +287,7 @@ export class MeltemClimateMatrixCard extends LitElement {
     metricLabel: string,
     valueText: string,
     entityId: string | undefined,
+    lang: string,
     opts?: {
       tone?: ChipTone;
       pill?: boolean;
@@ -223,13 +300,15 @@ export class MeltemClimateMatrixCard extends LitElement {
   ): TemplateResult {
     const tone = opts?.tone ?? "neutral";
     const isMuted = valueText === "—";
+    const subText = opts?.subText ?? null;
     const toneCls = isMuted ? " is-muted" : chipToneClass(tone);
     const pillCls = opts?.pill && !isMuted ? " is-pill" : "";
-    const isInteractive = Boolean(entityId && !isMuted);
+    const targetEntityId = !isMuted || subText ? _cleanEntityId(entityId) : undefined;
     const fullMetricLabel = opts?.srMetricLabel ?? metricLabel;
-    const openDetailsSr = this._t("open_details", { unit: unitName, metric: fullMetricLabel });
+    const openDetailsSr = targetEntityId
+      ? this._t("open_details", { unit: unitName, metric: fullMetricLabel })
+      : null;
     const mobileLabelCls = opts?.showMobileLabel ? "cm-cell-lbl" : "cm-cell-lbl mv-sr-only";
-    const dashSep = formatDashSep(this._lang());
     const inner = html`
       <span class="cm-val-inner">
         <span class=${mobileLabelCls}>${opts?.showMobileLabel ? metricLabel : fullMetricLabel} </span>
@@ -241,20 +320,20 @@ export class MeltemClimateMatrixCard extends LitElement {
               `
             : html`<span class="cm-val-main${toneCls}${pillCls}">${valueText}</span>`
         }
-        ${opts?.subText ? html` <span class="cm-val-sub">${opts.subText}</span>` : nothing}
-        ${isInteractive ? html`<span class="mv-sr-only">${dashSep}${openDetailsSr}</span>` : nothing}
+        ${subText ? html` <span class="cm-val-sub">${subText}</span>` : nothing}
+        ${openDetailsSr ? html`<span class="mv-sr-only">${formatDashSep(lang)}${openDetailsSr}</span>` : nothing}
       </span>
     `;
 
     return html`
       <div class="cm-cell${opts?.extraCls ? ` ${opts.extraCls}` : ""}" role="cell">
         ${
-          isInteractive && entityId
+          targetEntityId
             ? html`
                 <button
                   type="button"
                   class="cm-val-btn"
-                  @click=${() => dispatchMoreInfo(this, entityId)}
+                  @click=${() => dispatchMoreInfo(this, targetEntityId)}
                 >
                   ${inner}
                 </button>
@@ -265,12 +344,15 @@ export class MeltemClimateMatrixCard extends LitElement {
     `;
   }
 
-  private _renderDehumCell(unit: ClimateMatrixUnitPayload): TemplateResult {
-    const lang = this._lang();
-    const labels = resolveCardLabels(CLIMATE_MATRIX_CARD_I18N, lang);
-    const val = unit.dehumidification_possible;
-
-    if (val === null) {
+  private _renderDehumCell(
+    unit: ClimateMatrixUnitPayload,
+    unitName: string,
+    dehumPossible: boolean | null,
+    lang: string,
+    labels: ClimateMatrixLabels,
+    common: CommonLabels,
+  ): TemplateResult {
+    if (dehumPossible === null) {
       return html`
         <div class="cm-cell cm-cell-dehum" role="cell">
           <span class="cm-val-static">
@@ -284,161 +366,200 @@ export class MeltemClimateMatrixCard extends LitElement {
     }
 
     const tipText = formatDehumTooltip(
-      unit.dehumidification_possible,
+      dehumPossible,
       unit.absolute_humidity_supply_air,
       unit.absolute_humidity_extract_air,
       lang,
     );
-    const statusLabel = val ? this._common("dehumidify_possible") : labels.dehum_not_possible;
-    const icon = val ? "mdi:water-minus-outline" : "mdi:water-off-outline";
+    const statusLabel = dehumPossible ? common.dehumidify_possible : labels.dehum_not_possible;
+    const icon = dehumPossible ? "mdi:water-minus-outline" : "mdi:water-off-outline";
 
     return html`
       <div class="cm-cell cm-cell-dehum" role="cell">
         <span class="cm-dehum-wrap">
           <ha-icon
-            class="cm-dehum-icon ${val ? "is-ok" : "is-muted"}"
+            class="cm-dehum-icon ${dehumPossible ? "is-ok" : "is-muted"}"
             icon=${icon}
             aria-hidden="true"
           ></ha-icon>
           <span class="mv-sr-only">${statusLabel}</span>
           <mv-tooltip
-            text=${tipText}
-            label=${this._t("dehum_tooltip_aria", { unit: unit.name })}
+            .text=${tipText}
+            .label=${this._t("dehum_tooltip_aria", { unit: unitName })}
           ></mv-tooltip>
         </span>
       </div>
     `;
   }
 
-  private _renderRow(unit: ClimateMatrixUnitPayload, cols: MatrixColumns): TemplateResult {
-    const lang = this._lang();
-    const labels = resolveCardLabels(CLIMATE_MATRIX_CARD_I18N, lang);
-    const common = resolveCardLabels(COMMON_UI_I18N, lang);
-    const mode = matrixModeBadge(unit, labels, common);
-    const airflow = formatMatrixAirflow(unit.supply_air_flow, unit.extract_air_flow);
-    const canNav = canNavigateRoom(unit.navigation_path, this._config.room_navigation_enabled);
-    const fallbackEntity =
-      unit.entities.extract_air_temperature ??
-      unit.entities.supply_air_flow ??
-      unit.entities.connectivity;
-
-    const vocValue = unit.voc_supply_air ?? unit.voc_extract_air;
-    const vocEntity = unit.entities.voc_supply_air ?? unit.entities.voc_extract_air;
-
-    const tempUnit = resolveTemperatureUnit(
-      this._widget.hass,
-      unit.entities.extract_air_temperature,
-    );
-    const tempText =
-      unit.extract_air_temperature !== null
-        ? formatTemperature(unit.extract_air_temperature, 1, lang, tempUnit)
-        : "—";
-    const rhText =
-      unit.humidity_extract_air !== null ? formatPercent(unit.humidity_extract_air, 0, lang) : "—";
-    const co2Text = unit.co2_extract_air !== null ? `${unit.co2_extract_air}\u00a0ppm` : "—";
-    const vocText = vocValue !== null ? `${vocValue}\u00a0ppm` : "—";
-    const hrvText =
-      unit.heat_recovery_efficiency !== null
-        ? formatPercent(unit.heat_recovery_efficiency, 0, lang)
-        : "—";
-    const hrvPowerSub =
-      unit.heat_recovery_power_w !== null
-        ? this._t("hrv_power_hint", {
-            power: formatDecimal(unit.heat_recovery_power_w, 0, lang),
-          })
-        : null;
-
-    const airflowSr =
-      airflow.split && unit.supply_air_flow !== null && unit.extract_air_flow !== null
-        ? this._t("airflow_aria", {
-            supply: `${unit.supply_air_flow}\u00a0m³/h`,
-            extract: `${unit.extract_air_flow}\u00a0m³/h`,
-          })
-        : undefined;
-
+  private _renderRoomCell(
+    unit: ClimateMatrixUnitPayload,
+    unitName: string,
+    mode: MatrixModeBadge,
+    canNav: boolean,
+    fallbackEntity: string | undefined,
+    common: CommonLabels,
+  ): TemplateResult {
     return html`
-      <div class="cm-row ${unit.available ? "" : "is-offline"}" role="row">
-        <div class="cm-room-cell" role="rowheader">
-          <div class="cm-room-head">
-            ${
-              canNav
+      <div class="cm-room-cell" role="rowheader">
+        <div class="cm-room-head">
+          ${
+            canNav
+              ? html`
+                  <a
+                    class="cm-room-link"
+                    href=${resolveRoomHref(unit.navigation_path, this)}
+                    aria-label=${this._common("open_room", { unit: unitName })}
+                    @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, unit.navigation_path)}
+                  >
+                    <span class="cm-room-name">${unitName}</span>
+                    <ha-icon
+                      class="mv-drill-icon"
+                      icon="mdi:chevron-right"
+                      aria-hidden="true"
+                    ></ha-icon>
+                  </a>
+                `
+              : fallbackEntity
                 ? html`
-                    <a
+                    <button
+                      type="button"
                       class="cm-room-link"
-                      href=${resolveRoomHref(unit.navigation_path)}
-                      aria-label=${this._common("open_room", { unit: unit.name })}
-                      @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, unit.navigation_path)}
+                      @click=${() => dispatchMoreInfo(this, fallbackEntity)}
                     >
-                      <span class="cm-room-name">${unit.name}</span>
+                      <span class="cm-room-name">${unitName}</span>
+                      <span class="mv-sr-only"> (${common.open_details})</span>
                       <ha-icon
                         class="mv-drill-icon"
-                        icon="mdi:chevron-right"
+                        icon="mdi:information-outline"
                         aria-hidden="true"
                       ></ha-icon>
-                    </a>
+                    </button>
                   `
-                : fallbackEntity
-                  ? html`
-                      <button
-                        type="button"
-                        class="cm-room-link"
-                        @click=${() => dispatchMoreInfo(this, fallbackEntity)}
-                      >
-                        <span class="cm-room-name">${unit.name}</span>
-                        <span class="mv-sr-only"> (${common.open_details})</span>
-                        <ha-icon
-                          class="mv-drill-icon"
-                          icon="mdi:information-outline"
-                          aria-hidden="true"
-                        ></ha-icon>
-                      </button>
-                    `
-                  : html`<span class="cm-room-static">${unit.name}</span>`
-            }
-            ${renderEntityChip(this, {
-              icon: mode.icon,
-              label: mode.label,
-              tone: mode.tone,
-              compact: true,
-              extraClass: "cm-mode-chip",
-            })}
-          </div>
+                : html`<span class="cm-room-static">${unitName}</span>`
+          }
+          ${renderEntityChip(this, {
+            icon: mode.icon,
+            label: mode.label,
+            tone: mode.tone,
+            compact: true,
+            extraClass: "cm-mode-chip",
+          })}
         </div>
+      </div>
+    `;
+  }
 
-        ${this._renderMetricCell(
-          unit.name,
-          common.airflow,
-          airflow.text,
-          unit.entities.supply_air_flow ?? unit.entities.extract_air_flow,
-          {
-            srValueText: airflowSr,
-            extraCls: "cm-cell-airflow",
-          },
-        )}
+  private _renderRow(
+    unit: ClimateMatrixUnitPayload,
+    cols: MatrixColumns,
+    lang: string,
+    labels: ClimateMatrixLabels,
+    common: CommonLabels,
+  ): TemplateResult {
+    const isOnline = unit.available === true;
+    const entities = unit.entities ?? {};
+    const unitName = unit.name.trim() || unit.key;
+    const mode = matrixModeBadge(unit, labels, common);
+
+    const supplyFlow = isOnline ? _finiteNumber(unit.supply_air_flow) : null;
+    const extractFlow = isOnline ? _finiteNumber(unit.extract_air_flow) : null;
+    const airflow = formatMatrixAirflow(supplyFlow, extractFlow);
+    const airflowEntity =
+      supplyFlow === null && extractFlow !== null
+        ? (_cleanEntityId(entities.extract_air_flow) ?? _cleanEntityId(entities.supply_air_flow))
+        : (_cleanEntityId(entities.supply_air_flow) ?? _cleanEntityId(entities.extract_air_flow));
+    const airflowSr = airflow.split
+      ? this._t("airflow_aria", {
+          supply: supplyFlow !== null ? formatAirflow(supplyFlow) : common.unknown,
+          extract: extractFlow !== null ? formatAirflow(extractFlow) : common.unknown,
+        })
+      : undefined;
+
+    const canNav = canNavigateRoom(unit.navigation_path, this._config.room_navigation_enabled);
+    const fallbackEntity = canNav ? undefined : _resolveRoomFallbackEntity(entities, isOnline);
+
+    const roomTemp = isOnline ? _finiteNumber(unit.extract_air_temperature) : null;
+    const tempEntity = _cleanEntityId(entities.extract_air_temperature);
+    const tempText =
+      roomTemp !== null
+        ? formatTemperature(
+            roomTemp,
+            1,
+            lang,
+            resolveTemperatureUnit(this._widget.hass, tempEntity),
+          )
+        : "—";
+
+    const humidity = isOnline ? _finiteNumber(unit.humidity_extract_air) : null;
+    const humidityTone = matrixHumidityTone(humidity);
+    const rhText = humidity !== null ? formatPercent(humidity, 0, lang) : "—";
+
+    const co2 = isOnline ? _finiteNumber(unit.co2_extract_air) : null;
+    const co2Tone = co2ChipTone(co2);
+    const co2Text = co2 !== null ? `${formatInteger(co2, lang)}\u00a0ppm` : "—";
+
+    const supplyVoc = isOnline ? _finiteNumber(unit.voc_supply_air) : null;
+    const extractVoc = isOnline ? _finiteNumber(unit.voc_extract_air) : null;
+    const vocValue = supplyVoc ?? extractVoc;
+    const vocEntity =
+      supplyVoc !== null
+        ? _cleanEntityId(entities.voc_supply_air)
+        : extractVoc !== null
+          ? _cleanEntityId(entities.voc_extract_air)
+          : undefined;
+    const vocTone = matrixVocTone(vocValue);
+    const vocText = vocValue !== null ? `${formatInteger(vocValue, lang)}\u00a0ppm` : "—";
+
+    const hrvEff = isOnline ? _finiteNumber(unit.heat_recovery_efficiency) : null;
+    const hrvPower = isOnline ? _finiteNumber(unit.heat_recovery_power_w) : null;
+    const hrvEntity =
+      hrvEff !== null
+        ? (_cleanEntityId(entities.heat_recovery_efficiency) ??
+          _cleanEntityId(entities.heat_recovery_power))
+        : hrvPower !== null
+          ? _cleanEntityId(entities.heat_recovery_power)
+          : undefined;
+    const hrvText = hrvEff !== null ? formatPercent(hrvEff, 0, lang) : "—";
+    const hrvPowerSub =
+      hrvPower !== null
+        ? this._t("hrv_power_hint", { power: formatInteger(hrvPower, lang) })
+        : null;
+
+    const dehumPossible =
+      isOnline && typeof unit.dehumidification_possible === "boolean"
+        ? unit.dehumidification_possible
+        : null;
+
+    return html`
+      <div class="cm-row ${isOnline ? "" : "is-offline"}" role="row">
+        ${this._renderRoomCell(unit, unitName, mode, canNav, fallbackEntity, common)}
+
+        ${this._renderMetricCell(unitName, common.airflow, airflow.text, airflowEntity, lang, {
+          srValueText: airflowSr,
+          extraCls: "cm-cell-airflow",
+        })}
 
         ${
           cols.hasTemp
-            ? this._renderMetricCell(
-                unit.name,
-                labels.col_temp,
-                tempText,
-                unit.entities.extract_air_temperature,
-                { srMetricLabel: common.temperature },
-              )
+            ? this._renderMetricCell(unitName, labels.col_temp, tempText, tempEntity, lang, {
+                srMetricLabel: common.temperature,
+              })
             : nothing
         }
 
         ${
           cols.hasHumidity
             ? this._renderMetricCell(
-                unit.name,
+                unitName,
                 labels.col_humidity,
                 rhText,
-                unit.entities.humidity_extract_air,
+                entities.humidity_extract_air,
+                lang,
                 {
                   srMetricLabel: common.humidity,
-                  tone: matrixHumidityTone(unit.humidity_extract_air),
-                  pill: matrixHumidityTone(unit.humidity_extract_air) === "warn",
+                  tone: humidityTone,
+                  pill: _isAlertPillTone(humidityTone),
                 },
               )
             : nothing
@@ -447,13 +568,14 @@ export class MeltemClimateMatrixCard extends LitElement {
         ${
           cols.hasCo2
             ? this._renderMetricCell(
-                unit.name,
+                unitName,
                 common.co2,
                 co2Text,
-                unit.entities.co2_extract_air,
+                entities.co2_extract_air,
+                lang,
                 {
-                  tone: co2ChipTone(unit.co2_extract_air),
-                  pill: unit.co2_extract_air !== null && unit.co2_extract_air >= 800,
+                  tone: co2Tone,
+                  pill: _isAlertPillTone(co2Tone),
                   showMobileLabel: true,
                 },
               )
@@ -462,9 +584,9 @@ export class MeltemClimateMatrixCard extends LitElement {
 
         ${
           cols.hasVoc
-            ? this._renderMetricCell(unit.name, common.voc, vocText, vocEntity, {
-                tone: matrixVocTone(vocValue),
-                pill: vocValue !== null && vocValue >= 500,
+            ? this._renderMetricCell(unitName, common.voc, vocText, vocEntity, lang, {
+                tone: vocTone,
+                pill: _isAlertPillTone(vocTone),
                 showMobileLabel: true,
               })
             : nothing
@@ -472,20 +594,18 @@ export class MeltemClimateMatrixCard extends LitElement {
 
         ${
           cols.hasHrv
-            ? this._renderMetricCell(
-                unit.name,
-                common.hrv,
-                hrvText,
-                unit.entities.heat_recovery_efficiency,
-                {
-                  subText: hrvPowerSub,
-                  showMobileLabel: true,
-                },
-              )
+            ? this._renderMetricCell(unitName, common.hrv, hrvText, hrvEntity, lang, {
+                subText: hrvPowerSub,
+                showMobileLabel: true,
+              })
             : nothing
         }
 
-        ${cols.hasDehum ? this._renderDehumCell(unit) : nothing}
+        ${
+          cols.hasDehum
+            ? this._renderDehumCell(unit, unitName, dehumPossible, lang, labels, common)
+            : nothing
+        }
       </div>
     `;
   }
@@ -499,76 +619,73 @@ export class MeltemClimateMatrixCard extends LitElement {
       error,
       lang,
       skeletonHeights: [24, 42, 42, 42],
-      onRetry: () => this._widget.retry(),
+      onRetry: this._widget.retry,
       emptyIcon: "mdi:thermometer-lines",
     });
     if (chrome) return chrome;
     const resolvedData = data as ClimateMatrixPayload;
 
+    const labels = resolveCardLabels(CLIMATE_MATRIX_CARD_I18N, lang);
+    const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const cols = detectMatrixColumns(resolvedData.units);
     const colCount = countMatrixColumns(cols);
     const summary = summarizeMatrix(resolvedData.units);
     const gridTemplate = buildMatrixGridTemplate(cols);
+    const postLoadError = renderPostLoadErrorBanner(error, common.retry, this._widget.retry);
 
     return html`
       <ha-card class="tone-${summary.tone}">
-        ${this._renderHeader(resolvedData, summary.offline)}
+        ${this._renderHeader(resolvedData, summary.offline, lang, labels, common)}
         ${
-          error
-            ? html`
-                <div class="cm-post-error">
-                  ${renderPostLoadErrorBanner(error, tCard(COMMON_UI_I18N, lang, "retry"), () =>
-                    this._widget.retry(),
-                  )}
-                </div>
-              `
+          postLoadError !== nothing
+            ? html`<div class="cm-post-error">${postLoadError}</div>`
             : nothing
         }
         <div
           class="cm-table"
           role="table"
           data-cols=${colCount}
-          aria-label=${this._t("title")}
+          aria-label=${labels.title}
           style="--cm-cols:${gridTemplate}"
         >
           <div class="cm-head-group" role="rowgroup">
             <div class="cm-head" role="row">
-              <span class="cm-col-head is-room" role="columnheader">${this._common("room")}</span>
-              <span class="cm-col-head" role="columnheader">${this._common("airflow")}</span>
+              <span class="cm-col-head is-room" role="columnheader">${common.room}</span>
+              <span class="cm-col-head" role="columnheader">${common.airflow}</span>
               ${
                 cols.hasTemp
-                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_temp")}</span>`
+                  ? html`<span class="cm-col-head" role="columnheader" title=${common.temperature}>${labels.col_temp}</span>`
                   : nothing
               }
               ${
                 cols.hasHumidity
-                  ? html`<span class="cm-col-head" role="columnheader">${this._t("col_humidity")}</span>`
+                  ? html`<span class="cm-col-head" role="columnheader" title=${common.humidity}>${labels.col_humidity}</span>`
                   : nothing
               }
               ${
                 cols.hasCo2
-                  ? html`<span class="cm-col-head" role="columnheader">${this._common("co2")}</span>`
+                  ? html`<span class="cm-col-head" role="columnheader">${common.co2}</span>`
                   : nothing
               }
               ${
                 cols.hasVoc
-                  ? html`<span class="cm-col-head" role="columnheader">${this._common("voc")}</span>`
+                  ? html`<span class="cm-col-head" role="columnheader">${common.voc}</span>`
                   : nothing
               }
               ${
                 cols.hasHrv
-                  ? html`<span class="cm-col-head" role="columnheader">${this._common("hrv")}</span>`
+                  ? html`<span class="cm-col-head" role="columnheader" title=${common.heat_recovery}>${common.hrv}</span>`
                   : nothing
               }
               ${
                 cols.hasDehum
-                  ? html`<span class="cm-col-head is-center" role="columnheader" title=${this._t("col_dehum_aria")}>${this._t("col_dehum")}</span>`
+                  ? html`<span class="cm-col-head is-center" role="columnheader" title=${labels.col_dehum_aria}>${labels.col_dehum}</span>`
                   : nothing
               }
             </div>
           </div>
           <div class="cm-body" role="rowgroup">
-            ${resolvedData.units.map((unit) => this._renderRow(unit, cols))}
+            ${resolvedData.units.map((unit) => this._renderRow(unit, cols, lang, labels, common))}
           </div>
         </div>
       </ha-card>

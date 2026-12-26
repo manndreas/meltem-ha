@@ -1,3 +1,7 @@
+/**
+ * Scoped styles for `custom:meltem-climate-matrix-card`.
+ */
+
 import { type CSSResult, css, unsafeCSS } from "lit";
 
 function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
@@ -17,6 +21,11 @@ function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
         padding: 9px 10px;
       }
 
+      ${p}.cm-row:first-child {
+        border-start-start-radius: calc(var(--mv-radius-m) - 1px);
+        border-start-end-radius: calc(var(--mv-radius-m) - 1px);
+      }
+
       ${p}.cm-room-cell {
         flex: 1 1 160px;
         min-width: 0;
@@ -27,13 +36,13 @@ function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
         flex-shrink: 0;
       }
 
-      ${p}.cm-cell:not(.cm-cell-airflow),
-      ${p}.cm-cell-dehum {
+      ${p}.cm-cell:not(.cm-cell-airflow) {
         justify-content: flex-start;
       }
 
       ${p}.cm-val-btn,
       ${p}.cm-val-static {
+        justify-content: flex-start;
         margin-block: 0;
         text-align: start;
         font-size: var(--mv-font-xs);
@@ -58,11 +67,12 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+    min-width: 0;
     max-width: 100%;
   }
 
   .cm-post-error {
-    margin-bottom: 10px;
+    margin-block-end: 10px;
   }
 
   .cm-table {
@@ -73,23 +83,22 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     overflow: visible;
   }
 
-  .cm-head-group {
-    display: block;
-  }
-
   .cm-head {
     display: grid;
-    grid-template-columns: var(--cm-cols);
+    grid-template-columns: var(--cm-cols, minmax(124px, 1.5fr) minmax(68px, 0.85fr));
     align-items: center;
     gap: 5px;
     padding: 7px 10px;
     background: var(--mv-surface-subtle);
-    border-bottom: 1px solid var(--mv-divider);
+    border-block-end: 1px solid var(--mv-divider);
     border-start-start-radius: calc(var(--mv-radius-m) - 1px);
     border-start-end-radius: calc(var(--mv-radius-m) - 1px);
   }
 
   .cm-col-head {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--mv-subtle-muted);
@@ -113,16 +122,18 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
 
   .cm-row {
     display: grid;
-    grid-template-columns: var(--cm-cols);
+    grid-template-columns: var(--cm-cols, minmax(124px, 1.5fr) minmax(68px, 0.85fr));
     align-items: center;
     gap: 5px;
     padding: 8px 10px;
-    border-bottom: 1px solid var(--mv-divider);
+    border-block-end: 1px solid var(--mv-divider);
     transition: background-color 120ms ease;
   }
 
   .cm-row:last-child {
-    border-bottom: none;
+    border-block-end: none;
+    border-end-start-radius: calc(var(--mv-radius-m) - 1px);
+    border-end-end-radius: calc(var(--mv-radius-m) - 1px);
   }
 
   .cm-row.is-offline {
@@ -142,6 +153,8 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   .cm-room-link {
+    appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -150,11 +163,11 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     min-height: 28px;
     padding: 2px 4px;
     margin-block: -2px;
-    margin-inline-start: -4px;
+    margin-inline: -4px 0;
     border: none;
     border-radius: 4px;
     background: transparent;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font: inherit;
     font-size: var(--mv-font-s);
     font-weight: 600;
@@ -165,24 +178,37 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     transition: color 120ms ease;
   }
 
-  .cm-room-link:hover {
+  /* Keep rest drill-icon >= 3.0:1 (WCAG 1.4.11) on Light offline-tinted rows. */
+  .cm-room-link .mv-drill-icon {
+    color: var(--mv-subtle-muted);
+  }
+
+  .cm-room-link:hover:where(:not(:disabled)) {
     color: var(--mv-primary-ink);
   }
 
-  .cm-room-link:hover .mv-drill-icon {
+  .cm-room-link:hover:where(:not(:disabled)) .mv-drill-icon {
     opacity: 1;
     color: var(--mv-primary-accent);
   }
 
+  .cm-room-link:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
   .cm-room-static {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     min-height: 28px;
     min-width: 0;
+    max-width: 100%;
     font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
+    overflow-wrap: anywhere;
   }
 
   .cm-room-name {
@@ -208,6 +234,8 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
 
   .cm-val-btn,
   .cm-val-static {
+    appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: flex-end;
@@ -217,7 +245,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     border: none;
     border-radius: var(--mv-radius-s);
     background: transparent;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font: inherit;
     font-size: var(--mv-font-s);
     font-variant-numeric: tabular-nums;
@@ -234,12 +262,23 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   .cm-val-btn {
+    min-width: 28px;
     cursor: pointer;
     transition: background-color 120ms ease;
   }
 
-  .cm-val-btn:hover {
+  .cm-val-btn:hover:where(:not(:disabled)) {
     background: var(--mv-hover-bg);
+  }
+
+  /* Keep warning/error pill buttons free of blue hover wash; the pill itself deepens on hover. */
+  .cm-val-btn:has(.is-pill.is-warn, .is-pill.is-error):hover:where(:not(:disabled)) {
+    background: transparent;
+  }
+
+  .cm-val-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .cm-cell-lbl {
@@ -251,11 +290,11 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
 
   .cm-val-main {
     font-weight: 600;
-    color: var(--primary-text-color);
-    transition: color 120ms ease;
+    color: var(--primary-text-color, #212121);
+    transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
   }
 
-  .cm-val-btn:hover .cm-val-main:not(.is-pill) {
+  .cm-val-btn:hover:where(:not(:disabled)) .cm-val-main:not(.is-pill) {
     color: var(--mv-primary-ink);
   }
 
@@ -265,8 +304,10 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   .cm-val-main.is-pill {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    min-height: 22px;
     /* +1px top / -1px bottom optical offset matching .mv-chip.is-compact. */
     padding: 3px 7px 1px;
     border-radius: var(--mv-radius-pill);
@@ -274,16 +315,25 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     border: 1px solid var(--mv-divider);
   }
 
+  /* Pill borders carry warning/error state without an icon: enforce WCAG 1.4.11 >= 3.0:1. */
   .cm-val-main.is-pill.is-warn {
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
-    color: var(--primary-text-color);
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent);
+    border-color: color-mix(in srgb, var(--mv-warn-accent) 90%, transparent);
+  }
+
+  .cm-val-btn:hover:where(:not(:disabled)) .cm-val-main.is-pill.is-warn {
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 22%, transparent);
+    border-color: var(--mv-warn-accent);
   }
 
   .cm-val-main.is-pill.is-error {
     background: color-mix(in srgb, var(--error-color, #e53935) 14%, transparent);
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 44%, transparent);
-    color: var(--primary-text-color);
+    border-color: color-mix(in srgb, var(--error-color, #e53935) 90%, transparent);
+  }
+
+  .cm-val-btn:hover:where(:not(:disabled)) .cm-val-main.is-pill.is-error {
+    background: color-mix(in srgb, var(--error-color, #e53935) 22%, transparent);
+    border-color: var(--error-color, #e53935);
   }
 
   .cm-val-sub {
@@ -317,7 +367,6 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
 
   .cm-dehum-icon.is-muted {
     color: var(--mv-subtle-muted);
-    opacity: 0.72;
   }
 
   /* Compact stacked 2-line room layout matched to actual column-count track minima */

@@ -4,7 +4,7 @@
 
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { HrvCardI18nKey } from "../../generated/i18n/hrv.ts";
-import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
+import type { HeatRecoveryStatusKind, RoomOverviewPayload } from "../../generated/ws_types.ts";
 import {
   formatDecimal,
   formatPercent,
@@ -14,61 +14,82 @@ import {
 import type { CardTone, ChipTone } from "../shared.ts";
 
 export interface HrvCardConfig {
-  type?: string;
-  unit?: string;
-  entity?: string;
-  show_header?: boolean;
-  show_unit_badge?: boolean;
-  room_navigation_enabled?: boolean;
-  chart_sync_enabled?: boolean;
-  language?: string;
+  readonly type?: string;
+  readonly unit?: string;
+  readonly entity?: string;
+  readonly show_header?: boolean;
+  readonly show_unit_badge?: boolean;
+  readonly room_navigation_enabled?: boolean;
+  readonly chart_sync_enabled?: boolean;
+  readonly language?: string;
 }
 
-type HrvFlowMode =
+export type HrvFlowMode =
   "balanced" | "unbalanced" | "supply_only" | "extract_only" | "stopped" | "unavailable";
 
-type HrvLabels = Readonly<Record<HrvCardI18nKey, string>>;
+export interface SchematicAirflows {
+  readonly supply: number | null;
+  readonly extract: number | null;
+}
+
+export interface HrvFlowModeBadge {
+  readonly label: string;
+  readonly tone: ChipTone;
+  readonly icon: string;
+}
+
+export type HrvLabels = Readonly<Record<HrvCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 const _FLOW_DURATION_BUCKETS_S = [2.8, 2.3, 1.8, 1.3, 0.8] as const;
+const _DEFAULT_MAX_AIRFLOW = 100;
+
+function _finiteNumber(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function _finiteNonNegative(value: number | null | undefined): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return value === 0 ? 0 : value;
+}
+
+function _roundTenth(diff: number): number | null {
+  const rounded = (Math.sign(diff) * Math.round(Math.abs(diff) * 10)) / 10;
+  if (!Number.isFinite(rounded)) return null;
+  return rounded === 0 ? 0 : rounded;
+}
 
 /**
  * Effective live supply/extract airflows used by the schematic.
  *
  * Uses target levels only while a Modbus write is `pending` (matching backend
- * `_unit_live_flows`); otherwise relies strictly on fresh measured readings so
+ * `unit_live_flows`); otherwise relies strictly on fresh measured readings so
  * stale/missing `flow` telemetry renders honestly as unavailable/idle.
  */
-export function schematicAirflows(data: RoomOverviewPayload): {
-  supply: number | null;
-  extract: number | null;
-} {
+export function schematicAirflows(data: Readonly<RoomOverviewPayload>): SchematicAirflows {
   if (!data.available) {
     return { supply: null, extract: null };
   }
   if (data.level_source === "pending") {
     return {
-      supply: data.supply_level ?? data.supply_measured,
-      extract: data.extract_level ?? data.extract_measured,
+      supply: _finiteNonNegative(data.supply_level) ?? _finiteNonNegative(data.supply_measured),
+      extract: _finiteNonNegative(data.extract_level) ?? _finiteNonNegative(data.extract_measured),
     };
   }
   return {
-    supply: data.supply_measured,
-    extract: data.extract_measured,
+    supply: _finiteNonNegative(data.supply_measured),
+    extract: _finiteNonNegative(data.extract_measured),
   };
 }
 
-/** Classify current heat-exchanger airflow state honestly. */
-export function computeHrvFlowMode(data: RoomOverviewPayload): HrvFlowMode {
-  if (!data.available) return "unavailable";
+/** Classify current heat-exchanger airflow state honestly without fabricating `0` from `null`. */
+export function computeHrvFlowMode(data: Readonly<RoomOverviewPayload>): HrvFlowMode {
   const { supply, extract } = schematicAirflows(data);
-  if (supply === null && extract === null) return "unavailable";
-  const s = supply ?? 0;
-  const e = extract ?? 0;
-  if (s <= 0 && e <= 0) return "stopped";
-  if (s > 0 && e <= 0) return "supply_only";
-  if (e > 0 && s <= 0) return "extract_only";
-  if (s === e) return "balanced";
+  if (supply === null || extract === null) return "unavailable";
+  if (supply === 0 && extract === 0) return "stopped";
+  if (extract === 0) return "supply_only";
+  if (supply === 0) return "extract_only";
+  if (supply === extract) return "balanced";
   return "unbalanced";
 }
 
@@ -79,13 +100,13 @@ export function hrvFlowModeBadge(
   common: CommonLabels,
   balancedFlow: number | null = null,
   m3hUnit = "",
-): { label: string; tone: ChipTone; icon: string } {
+): HrvFlowModeBadge {
   switch (mode) {
     case "balanced": {
-      const flowSuffix =
-        balancedFlow !== null && Number.isFinite(balancedFlow) && balancedFlow > 0 && m3hUnit
-          ? ` · ${balancedFlow}\u00a0${m3hUnit}`
-          : "";
+      const roundedFlow =
+        balancedFlow !== null && Number.isFinite(balancedFlow) ? Math.round(balancedFlow) : 0;
+      const cleanUnit = m3hUnit.trim();
+      const flowSuffix = roundedFlow > 0 && cleanUnit ? ` · ${roundedFlow}\u00a0${cleanUnit}` : "";
       return {
         label: `${common.balanced}${flowSuffix}`,
         tone: "ok",
@@ -121,61 +142,45 @@ export function hrvFlowModeBadge(
  * unknown or zero (stopped duct stays static).
  */
 export function flowAnimationDurationSeconds(
-  flow: number | null,
+  flow: number | null | undefined,
   maxAirflow: number,
 ): number | null {
-  if (flow === null || !Number.isFinite(flow) || flow <= 0) return null;
-  const cap = Number.isFinite(maxAirflow) && maxAirflow > 0 ? maxAirflow : 100;
-  const ratio = Math.min(1, Math.max(0, flow / cap));
-  const bucket = Math.min(
-    _FLOW_DURATION_BUCKETS_S.length - 1,
-    Math.max(0, Math.floor(ratio * (_FLOW_DURATION_BUCKETS_S.length - 1) + 0.5)),
-  );
+  if (typeof flow !== "number" || !Number.isFinite(flow) || flow <= 0) return null;
+  const cap = Number.isFinite(maxAirflow) && maxAirflow > 0 ? maxAirflow : _DEFAULT_MAX_AIRFLOW;
+  const ratio = Math.min(1, flow / cap);
+  const bucket = Math.round(ratio * (_FLOW_DURATION_BUCKETS_S.length - 1));
   return _FLOW_DURATION_BUCKETS_S[bucket];
 }
 
 function _computeActiveSupplyTempDelta(
-  data: RoomOverviewPayload,
+  data: Readonly<RoomOverviewPayload>,
   referenceTemp: number | null,
 ): number | null {
-  if (!data.available) return null;
   const { supply } = schematicAirflows(data);
-  if (supply === null || !Number.isFinite(supply) || supply <= 0) return null;
-  if (
-    typeof data.supply_air_temperature !== "number" ||
-    !Number.isFinite(data.supply_air_temperature) ||
-    typeof referenceTemp !== "number" ||
-    !Number.isFinite(referenceTemp)
-  ) {
-    return null;
-  }
-  return Math.round((data.supply_air_temperature - referenceTemp) * 10) / 10;
+  if (supply === null || supply <= 0) return null;
+  const supplyTemp = _finiteNumber(data.supply_air_temperature);
+  const refTemp = _finiteNumber(referenceTemp);
+  if (supplyTemp === null || refTemp === null) return null;
+  return _roundTenth(supplyTemp - refTemp);
 }
 
 /** Sensible temperature delta `ΔT = T_supply − T_outdoor` while supply fan moves air. */
-export function computeTempGain(data: RoomOverviewPayload): number | null {
+export function computeTempGain(data: Readonly<RoomOverviewPayload>): number | null {
   return _computeActiveSupplyTempDelta(data, data.outdoor_air_temperature);
 }
 
 /** Comfort delta `T_supply − T_extract` showing how close incoming air is to room temperature. */
-export function computeSupplyRoomDelta(data: RoomOverviewPayload): number | null {
+export function computeSupplyRoomDelta(data: Readonly<RoomOverviewPayload>): number | null {
   return _computeActiveSupplyTempDelta(data, data.extract_air_temperature);
 }
 
 /** Moisture delta `supply − extract` in `g/m³` (negative = ventilating dries the room). */
-export function computeDehumidifyDelta(data: RoomOverviewPayload): number | null {
-  if (
-    !data.available ||
-    typeof data.absolute_humidity_supply_air !== "number" ||
-    !Number.isFinite(data.absolute_humidity_supply_air) ||
-    typeof data.absolute_humidity_extract_air !== "number" ||
-    !Number.isFinite(data.absolute_humidity_extract_air)
-  ) {
-    return null;
-  }
-  return (
-    Math.round((data.absolute_humidity_supply_air - data.absolute_humidity_extract_air) * 10) / 10
-  );
+export function computeDehumidifyDelta(data: Readonly<RoomOverviewPayload>): number | null {
+  if (!data.available) return null;
+  const supplyAbs = _finiteNonNegative(data.absolute_humidity_supply_air);
+  const extractAbs = _finiteNonNegative(data.absolute_humidity_extract_air);
+  if (supplyAbs === null || extractAbs === null) return null;
+  return _roundTenth(supplyAbs - extractAbs);
 }
 
 /**
@@ -186,7 +191,7 @@ export function computeDehumidifyDelta(data: RoomOverviewPayload): number | null
  * `< 2 °C` spread), reserve `blue` for frost protection or one-sided flow,
  * `grey` for stopped/missing flow, and `red` for offline units.
  */
-export function computeHrvCardTone(data: RoomOverviewPayload): CardTone {
+export function computeHrvCardTone(data: Readonly<RoomOverviewPayload>): CardTone {
   if (!data.available) return "red";
   if (data.frost_protection_active === true) return "blue";
   const mode = computeHrvFlowMode(data);
@@ -197,7 +202,7 @@ export function computeHrvCardTone(data: RoomOverviewPayload): CardTone {
 
 /** Map backend `heat_recovery_status` + unit availability to a clear user-facing tooltip explanation. */
 export function hrvExplanationText(
-  status: string | null,
+  status: HeatRecoveryStatusKind | null | undefined,
   labels: HrvLabels,
   common: CommonLabels,
   available = true,
@@ -217,7 +222,7 @@ export function hrvExplanationText(
 
 /** Short inline sub-label under `HRV —` so mild-weather or standby states explain themselves immediately. */
 export function hrvCoreSubLabel(
-  status: string | null,
+  status: HeatRecoveryStatusKind | null | undefined,
   labels: HrvLabels,
   available = true,
 ): string {
@@ -228,17 +233,25 @@ export function hrvCoreSubLabel(
 }
 
 /** Format a signed temperature delta (`+15.1\u00a0°C`, `−2.4\u00a0°C`, `0.0\u00a0°C`), or `—` when non-finite. */
-export function formatSignedTemp(delta: number, lang: string, unit = "°C"): string {
+export function formatSignedTemp(
+  delta: number | null | undefined,
+  lang: string,
+  unit: string | null | undefined = "°C",
+): string {
   return formatSignedTemperatureDelta(delta, 1, lang, unit);
 }
 
 /** Format moisture delta as human-friendly directional copy (`2.1 g/m³ drier`, `0.8 g/m³ moister`). */
-export function formatDehumidifyDeltaLabel(delta: number, labels: HrvLabels, lang: string): string {
-  if (!Number.isFinite(delta)) return "";
-  if (delta < -0.05) {
+export function formatDehumidifyDeltaLabel(
+  delta: number | null | undefined,
+  labels: HrvLabels,
+  lang: string,
+): string {
+  if (typeof delta !== "number" || !Number.isFinite(delta)) return "";
+  if (delta <= -0.05) {
     return labels.dehumidify_drier.replaceAll("{delta}", formatDecimal(Math.abs(delta), 1, lang));
   }
-  if (delta > 0.05) {
+  if (delta >= 0.05) {
     return labels.dehumidify_moister.replaceAll("{delta}", formatDecimal(Math.abs(delta), 1, lang));
   }
   return labels.dehumidify_equal;
@@ -246,17 +259,13 @@ export function formatDehumidifyDeltaLabel(delta: number, labels: HrvLabels, lan
 
 /** Build a clear screen-reader summary of the 4-airstream exchanger schematic. */
 export function buildSchematicAriaLabel(
-  data: RoomOverviewPayload,
+  data: Readonly<RoomOverviewPayload>,
   labels: HrvLabels,
   lang: string,
-  tempUnit = "°C",
+  tempUnit: string | null | undefined = "°C",
 ): string {
   const fmtTemp = (val: number | null): string => formatTemperature(val, 1, lang, tempUnit);
-  const hrv =
-    typeof data.heat_recovery_efficiency === "number" &&
-    Number.isFinite(data.heat_recovery_efficiency)
-      ? formatPercent(data.heat_recovery_efficiency, 0, lang)
-      : "—";
+  const hrv = formatPercent(data.heat_recovery_efficiency, 0, lang);
   return labels.aria_schematic
     .replaceAll("{outdoor}", fmtTemp(data.outdoor_air_temperature))
     .replaceAll("{supply}", fmtTemp(data.supply_air_temperature))

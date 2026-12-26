@@ -1,5 +1,5 @@
 /**
- * Styles for `custom:meltem-climate-chart-card`.
+ * Styles for `custom:meltem-climate-chart-card` and the shared `.mv-select` primitive.
  */
 
 import { css } from "lit";
@@ -14,13 +14,14 @@ export const MV_SELECT_STYLES = css`
     padding-block: 0;
     padding-inline: 12px 36px;
     border-radius: var(--mv-radius-m, 10px);
-    border: 1px solid var(--mv-border-strong, rgba(127, 127, 127, 0.36));
+    /* WCAG 2.1 SC 1.4.11 >= 3.0:1 control boundary against Light & Dark card/subtle surfaces. */
+    border: 1px solid color-mix(in srgb, var(--primary-text-color, #212121) 54%, var(--mv-surface-card, #fff));
     background-color: var(--mv-surface-subtle, rgba(127, 127, 127, 0.08));
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2378828e' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 11px center;
     background-size: 16px 16px;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-m, 0.875rem);
     font-weight: 500;
@@ -29,13 +30,18 @@ export const MV_SELECT_STYLES = css`
     transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
+  .mv-select option {
+    background-color: var(--mv-surface-card, #fff);
+    color: var(--primary-text-color, #212121);
+  }
+
   .mv-select:dir(rtl),
   :host(:dir(rtl)) .mv-select {
     background-position: left 11px center;
   }
 
   .mv-select:hover:not(:disabled) {
-    border-color: var(--primary-color, #03a9f4);
+    border-color: var(--mv-primary-accent, #0277bd);
   }
 
   .mv-select:disabled {
@@ -61,6 +67,12 @@ export const CLIMATE_CHART_STYLES = css`
     --mc-color-co2: var(--mv-co2-accent);
     --mc-color-voc: var(--mv-voc-accent);
     --mc-color-threshold: var(--mv-warn-accent);
+    /* WCAG 2.1 SC 1.4.11 >= 3.0:1 boundary border for interactive controls & scrub overlays. */
+    --mc-control-border: color-mix(
+      in srgb,
+      var(--primary-text-color, #212121) 54%,
+      var(--mv-surface-card, #fff)
+    );
     /* WCAG AA multi-room comparison palette (>= 3.5:1 in Light & Dark, distinct hues) */
     --mc-room-0: var(--mc-color-supply);
     --mc-room-1: var(--mc-color-extract);
@@ -68,7 +80,7 @@ export const CLIMATE_CHART_STYLES = css`
     --mc-room-3: var(--mc-color-co2);
     --mc-room-4: var(--mc-color-voc);
     --mc-room-5: var(--mc-color-outdoor);
-    --mc-room-6: color-mix(in srgb, #dc2626 80%, var(--primary-text-color, #1f2933));
+    --mc-room-6: color-mix(in srgb, #dc2626 80%, var(--primary-text-color, #212121));
     --mc-room-7: var(--mc-color-exhaust);
     --mc-plot-height: 168px;
   }
@@ -88,15 +100,16 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+    min-width: 0;
     max-width: 100%;
   }
 
   .mc-unit-select {
     min-height: 34px;
     height: 34px;
-    padding-inline: 10px 30px;
+    padding-inline: 10px 32px;
     font-size: var(--mv-font-xs);
-    max-width: 210px;
+    max-width: min(210px, 100%);
   }
 
   .mc-unit-pills .mv-seg-btn {
@@ -106,6 +119,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-unit-pill-text {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -139,7 +153,7 @@ export const CLIMATE_CHART_STYLES = css`
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-family: inherit;
     line-height: 1.25;
     cursor: pointer;
@@ -147,14 +161,25 @@ export const CLIMATE_CHART_STYLES = css`
     transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
   }
 
-  .mc-tab:hover {
+  /* Declared before .is-active at equal specificity so hovering active tabs keeps their semantic accent. */
+  .mc-tab:hover:where(:not(:disabled)) {
+    border-color: var(--mc-control-border);
     background: var(--mv-hover-bg);
   }
 
+  .mc-tab:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
   .mc-tab.is-active {
-    border-color: color-mix(in srgb, var(--mc-accent, var(--primary-color, #03a9f4)) 72%, transparent);
-    background: color-mix(in srgb, var(--mc-accent, var(--primary-color, #03a9f4)) 11%, transparent);
-    box-shadow: inset 0 -2px 0 var(--mc-accent, var(--primary-color, #03a9f4));
+    border-color: var(--mc-accent, var(--mv-primary-accent, #0277bd));
+    background: color-mix(
+      in srgb,
+      var(--mc-accent, var(--mv-primary-accent, #0277bd)) 11%,
+      transparent
+    );
+    box-shadow: inset 0 -2px 0 var(--mc-accent, var(--mv-primary-accent, #0277bd));
   }
 
   .mc-tab-label {
@@ -169,7 +194,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-tab.is-active .mc-tab-label {
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
   }
 
   .mc-tab-label ha-icon {
@@ -185,7 +210,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-tab.is-active .mc-tab-label ha-icon {
-    color: var(--mc-accent, var(--primary-color, #03a9f4));
+    color: var(--mc-accent, var(--mv-primary-accent, #0277bd));
   }
 
   .mc-tab-name {
@@ -198,7 +223,7 @@ export const CLIMATE_CHART_STYLES = css`
     font-size: var(--mv-font-s);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     line-height: 1.25;
     max-width: 100%;
     overflow: hidden;
@@ -238,14 +263,20 @@ export const CLIMATE_CHART_STYLES = css`
     gap: 6px;
     font-size: var(--mv-font-m);
     font-weight: 700;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
     line-height: 1.25;
     --mdc-icon-size: 16px;
   }
 
   .mc-single-live ha-icon {
-    color: var(--mc-accent, var(--primary-color, #03a9f4));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    line-height: 1;
+    color: var(--mc-accent, var(--mv-primary-accent, #0277bd));
     flex-shrink: 0;
   }
 
@@ -265,7 +296,7 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-span-text {
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     font-variant-numeric: tabular-nums;
     line-height: 1.3;
     white-space: nowrap;
@@ -276,7 +307,7 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-span-strong {
     font-weight: 600;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     flex-shrink: 0;
   }
 
@@ -286,7 +317,7 @@ export const CLIMATE_CHART_STYLES = css`
     gap: 5px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
     line-height: 1.3;
   }
@@ -297,6 +328,8 @@ export const CLIMATE_CHART_STYLES = css`
     flex-wrap: wrap;
     gap: 6px;
     margin-inline-start: auto;
+    min-width: 0;
+    max-width: 100%;
     flex-shrink: 0;
   }
 
@@ -308,8 +341,9 @@ export const CLIMATE_CHART_STYLES = css`
 
   /* ── Docked Scrub Readout (Narrow / Mobile — zero-CLS overlay above plot) ─ */
   .mc-scrub-dock {
+    box-sizing: border-box;
     position: absolute;
-    bottom: calc(100% + 4px);
+    inset-block-end: calc(100% + 4px);
     inset-inline: 0;
     z-index: 12;
     display: flex;
@@ -317,12 +351,12 @@ export const CLIMATE_CHART_STYLES = css`
     gap: 4px;
     padding: 7px 10px;
     border-radius: var(--mv-radius-s);
-    border: 1px solid var(--mv-border-strong);
-    background: var(--mv-surface-card);
+    border: 1px solid var(--mc-control-border);
+    background: var(--mv-surface-card, #fff);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
     font-size: var(--mv-font-xs);
     line-height: 1.35;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     pointer-events: none;
   }
 
@@ -343,7 +377,7 @@ export const CLIMATE_CHART_STYLES = css`
     flex-wrap: wrap;
     gap: 6px;
     font-weight: 600;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
   }
 
@@ -355,23 +389,41 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-scrub-dismiss {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 26px;
-    height: 26px;
+    width: 28px;
+    height: 28px;
+    margin: 0;
     padding: 0;
     border-radius: var(--mv-radius-s);
-    border: 1px solid var(--mv-divider);
-    background: var(--mv-surface-card);
-    color: var(--primary-text-color);
+    border: 1px solid var(--mc-control-border);
+    background: var(--mv-surface-card, #fff);
+    color: var(--primary-text-color, #212121);
     --mdc-icon-size: 15px;
     cursor: pointer;
     flex-shrink: 0;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
-  .mc-scrub-dismiss:hover {
-    border-color: var(--primary-color, #03a9f4);
+  .mc-scrub-dismiss ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    line-height: 1;
+  }
+
+  .mc-scrub-dismiss:hover:not(:disabled) {
+    border-color: var(--mv-primary-accent, #0277bd);
+    background: var(--mv-hover-bg);
+  }
+
+  .mc-scrub-dismiss:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .mc-scrub-dock-items {
@@ -386,7 +438,15 @@ export const CLIMATE_CHART_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
+    max-width: 100%;
     white-space: nowrap;
+  }
+
+  .mc-scrub-dock-item > span:not(.mc-tt-dot):not(.mc-tt-val) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* ── SVG Plot Stage (Zero-CLS) ──────────────────────────────────────────── */
@@ -402,7 +462,7 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-chart-shell {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    grid-template-columns: max-content minmax(0, 1fr);
     grid-template-rows: 16px var(--mc-plot-height) 24px;
     column-gap: 8px;
     row-gap: 3px;
@@ -419,7 +479,7 @@ export const CLIMATE_CHART_STYLES = css`
     text-align: end;
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     line-height: 1;
     user-select: none;
   }
@@ -448,7 +508,7 @@ export const CLIMATE_CHART_STYLES = css`
     inset-inline-end: 0;
     transform: translateY(-50%);
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     font-variant-numeric: tabular-nums;
     line-height: 1;
     white-space: nowrap;
@@ -478,7 +538,11 @@ export const CLIMATE_CHART_STYLES = css`
     width: 100%;
     height: 100%;
     border-radius: var(--mv-radius-s);
-    background: color-mix(in srgb, var(--mv-surface-subtle) 72%, transparent);
+    background: color-mix(
+      in srgb,
+      var(--mv-surface-subtle, rgba(127, 127, 127, 0.08)) 72%,
+      transparent
+    );
     border: 1px solid var(--mv-divider);
     box-sizing: border-box;
   }
@@ -489,7 +553,7 @@ export const CLIMATE_CHART_STYLES = css`
     transform: translateX(-50%);
     padding: 1px 5px;
     border-radius: 4px;
-    background: color-mix(in srgb, var(--mv-surface-card) 86%, transparent);
+    background: color-mix(in srgb, var(--mv-surface-card, #fff) 86%, transparent);
     border: 1px solid var(--mv-divider);
     font-size: var(--mv-font-xs);
     font-weight: 500;
@@ -507,12 +571,12 @@ export const CLIMATE_CHART_STYLES = css`
     transform: translateY(-50%);
     padding: 1px 5px;
     border-radius: 4px;
-    background: color-mix(in srgb, var(--mv-surface-card) 90%, transparent);
-    border: 1px solid color-mix(in srgb, var(--mc-color-threshold) 55%, transparent);
+    background: color-mix(in srgb, var(--mv-surface-card, #fff) 90%, transparent);
+    border: 1px solid var(--mc-color-threshold);
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.15;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     pointer-events: none;
@@ -521,7 +585,7 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-threshold-badge.is-inactive {
     border-style: dashed;
-    border-color: var(--mv-border-strong);
+    border-color: var(--mc-control-border);
     color: var(--mv-subtle-muted);
   }
 
@@ -554,10 +618,10 @@ export const CLIMATE_CHART_STYLES = css`
     position: relative;
     width: 100%;
     height: 16px;
-    margin-top: 3px;
+    margin-block-start: 3px;
     font-size: var(--mv-font-xs);
     line-height: 1.25;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     font-variant-numeric: tabular-nums;
   }
 
@@ -585,8 +649,8 @@ export const CLIMATE_CHART_STYLES = css`
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    border: 1.5px solid var(--mv-surface-card);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+    border: 1.5px solid var(--mv-surface-card, #fff);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-text-color, #212121) 20%, transparent);
     transform: translate(-50%, -50%);
     pointer-events: none;
     z-index: 2;
@@ -598,8 +662,8 @@ export const CLIMATE_CHART_STYLES = css`
     width: 11px;
     height: 11px;
     border-radius: 50%;
-    border: 2px solid var(--mv-surface-card);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+    border: 2px solid var(--mv-surface-card, #fff);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-text-color, #212121) 25%, transparent);
     transform: translate(-50%, -50%);
     pointer-events: none;
     z-index: 3;
@@ -613,22 +677,17 @@ export const CLIMATE_CHART_STYLES = css`
     flex-direction: column;
     gap: 3px;
     box-sizing: border-box;
-    pointer-events: none;
     min-width: min(156px, calc(100% - 16px));
     max-width: min(236px, calc(100% - 16px));
     padding: 8px 10px;
     border-radius: var(--mv-radius-s);
-    background: var(--mv-surface-card);
-    border: 1px solid var(--mv-border-strong);
+    background: var(--mv-surface-card, #fff);
+    border: 1px solid var(--mc-control-border);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
     font-size: var(--mv-font-xs);
     line-height: 1.35;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     pointer-events: none;
-  }
-
-  .mc-scrub-dock.is-pinned {
-    pointer-events: auto;
   }
 
   .mc-tt-time {
@@ -636,11 +695,11 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    padding-bottom: 3px;
-    border-bottom: 1px solid var(--mv-divider);
+    padding-block-end: 3px;
+    border-block-end: 1px solid var(--mv-divider);
   }
 
   .mc-tt-avg {
@@ -662,7 +721,7 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: center;
     gap: 5px;
     min-width: 0;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
   }
 
   .mc-tt-name {
@@ -680,15 +739,16 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-tt-val {
     font-weight: 700;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .mc-tt-meta {
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     font-variant-numeric: tabular-nums;
-    padding-top: 2px;
-    border-top: 1px solid var(--mv-divider);
+    padding-block-start: 2px;
+    border-block-start: 1px solid var(--mv-divider);
   }
 
   /* ── Interactive Legend ─────────────────────────────────────────────────── */
@@ -699,11 +759,11 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: center;
     gap: 4px 10px;
     min-height: 37px;
-    padding-top: 10px;
-    margin-bottom: -2px;
-    border-top: 1px solid var(--mv-divider);
+    padding-block-start: 10px;
+    margin-block-end: -2px;
+    border-block-start: 1px solid var(--mv-divider);
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     line-height: 1.35;
   }
 
@@ -712,6 +772,7 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: center;
     gap: 5px;
     min-height: 26px;
+    max-width: 100%;
     font-weight: 500;
   }
 
@@ -721,13 +782,15 @@ export const CLIMATE_CHART_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    min-width: 0;
+    max-width: 100%;
     min-height: 26px;
     margin: 0;
     padding: 3px 6px 2px;
     border-radius: var(--mv-radius-s);
     border: 1px solid transparent;
     background: transparent;
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 500;
@@ -736,34 +799,49 @@ export const CLIMATE_CHART_STYLES = css`
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   }
 
+  button.mc-leg-btn > span:not(.mc-leg-val) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   button.mc-leg-btn:hover:not(:disabled) {
     background: var(--mv-hover-bg);
-    border-color: var(--mv-divider);
-    color: var(--primary-text-color);
+    border-color: var(--mv-border-strong);
+    color: var(--primary-text-color, #212121);
   }
 
   button.mc-leg-btn:disabled {
     cursor: default;
   }
 
+  /* Quieter than active items (--mv-subtle-muted) while preserving >= 4.5:1 WCAG AA on card surface. */
   button.mc-leg-btn.is-hidden {
-    color: var(--mv-subtle-muted);
+    color: var(--secondary-text-color, #727272);
     text-decoration: line-through;
   }
 
   button.mc-leg-btn.is-hidden .mc-swatch-line {
-    opacity: 0.35;
+    opacity: 0.4;
   }
 
   .mc-leg-val {
     font-weight: 600;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   button.mc-leg-btn.is-hidden .mc-leg-val {
-    color: var(--mv-subtle-muted);
+    color: var(--secondary-text-color, #727272);
+  }
+
+  /* Keep >= 4.5:1 text contrast when hovering hidden chips over --mv-hover-bg. */
+  button.mc-leg-btn.is-hidden:hover:not(:disabled),
+  button.mc-leg-btn.is-hidden:hover:not(:disabled) .mc-leg-val {
+    color: var(--primary-text-color, #212121);
   }
 
   .mc-swatch-line {
@@ -775,25 +853,31 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-swatch-area {
+    box-sizing: border-box;
     width: 12px;
     height: 10px;
     border-radius: 3px;
     background: color-mix(in srgb, var(--mv-recovery-color, #10b981) 22%, transparent);
-    border: 1px solid color-mix(in srgb, var(--mc-color-recovery) 68%, transparent);
+    border: 1px solid var(--mc-color-recovery);
     flex-shrink: 0;
   }
 
   .mc-swatch-area.is-cooling {
     background: color-mix(in srgb, var(--mv-supply-color, #0288d1) 22%, transparent);
-    border-color: color-mix(in srgb, var(--mc-color-supply) 68%, transparent);
+    border-color: var(--mc-color-supply);
   }
 
   .mc-swatch-minmax {
+    box-sizing: border-box;
     width: 12px;
     height: 10px;
     border-radius: 3px;
-    background: color-mix(in srgb, var(--mc-minmax-color, var(--mc-accent, var(--mv-supply-color, #0288d1))) 22%, transparent);
-    border: 1px solid color-mix(in srgb, var(--mc-minmax-color, var(--mc-accent, var(--mv-supply-color, #0288d1))) 58%, transparent);
+    background: color-mix(
+      in srgb,
+      var(--mc-minmax-color, var(--mc-accent, var(--mc-color-supply))) 22%,
+      transparent
+    );
+    border: 1px solid var(--mc-minmax-color, var(--mc-accent, var(--mc-color-supply)));
     flex-shrink: 0;
   }
 
@@ -804,13 +888,29 @@ export const CLIMATE_CHART_STYLES = css`
     justify-content: center;
     padding: 16px;
     border-radius: var(--mv-radius-s);
-    border: 1px dashed var(--mv-divider);
-    background: color-mix(in srgb, var(--mv-surface-subtle) 55%, transparent);
+    border: 1px dashed var(--mv-border-strong);
+    background: color-mix(
+      in srgb,
+      var(--mv-surface-subtle, rgba(127, 127, 127, 0.08)) 55%,
+      transparent
+    );
     color: var(--mv-subtle-muted);
     font-size: var(--mv-font-s);
+    line-height: var(--mv-lh-normal, 1.45);
     text-align: center;
     box-sizing: border-box;
     gap: 8px;
+  }
+
+  .mc-empty-plot ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    --mdc-icon-size: 18px;
+    line-height: 1;
+    flex-shrink: 0;
   }
 
   .mc-skel-tabs {
@@ -840,6 +940,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   @container (min-width: 680px) {
+    .mv-skeleton,
     .mc-chart-stage,
     .mc-empty-plot,
     .mc-skel-stage {
@@ -847,7 +948,33 @@ export const CLIMATE_CHART_STYLES = css`
     }
   }
 
-  /* Balanced 2-row tab grids on narrow cards (zero empty orphan holes for 5/6 tabs). */
+  /* Balanced multi-row tab grids across every intermediate width (zero orphan holes for 4–7 tabs). */
+  @container (max-width: 679px) {
+    .mc-tabs[data-count="7"] {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
+    .mc-tabs[data-count="7"] > .mc-tab:nth-child(-n + 4) {
+      grid-column: span 3;
+    }
+    .mc-tabs[data-count="7"] > .mc-tab:nth-child(n + 5) {
+      grid-column: span 4;
+    }
+  }
+
+  @container (max-width: 580px) {
+    .mc-tabs[data-count="6"] {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .mc-controls {
+      width: 100%;
+      justify-content: flex-end;
+      margin-inline-start: 0;
+    }
+    .mc-unit-select {
+      max-width: 100%;
+    }
+  }
+
   @container (max-width: 520px) {
     .mc-tabs[data-count="5"],
     .mc-tabs[data-count="7"] {
@@ -860,9 +987,6 @@ export const CLIMATE_CHART_STYLES = css`
     .mc-tabs[data-count="5"] > .mc-tab:nth-child(n + 4),
     .mc-tabs[data-count="7"] > .mc-tab:nth-child(n + 4) {
       grid-column: span 3;
-    }
-    .mc-tabs[data-count="6"] {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .mc-tabs[data-count="4"] {
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -883,17 +1007,6 @@ export const CLIMATE_CHART_STYLES = css`
     }
   }
 
-  @container (max-width: 580px) {
-    .mc-controls {
-      width: 100%;
-      justify-content: flex-end;
-      margin-inline-start: 0;
-    }
-    .mc-unit-select {
-      max-width: 100%;
-    }
-  }
-
   @container (max-width: 340px) {
     .mc-x-lbl.is-quarter {
       display: none;
@@ -903,10 +1016,8 @@ export const CLIMATE_CHART_STYLES = css`
     .mc-tabs[data-count="7"] {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .mc-tabs[data-count="5"] > .mc-tab:nth-child(-n + 3),
-    .mc-tabs[data-count="5"] > .mc-tab:nth-child(n + 4),
-    .mc-tabs[data-count="7"] > .mc-tab:nth-child(-n + 3),
-    .mc-tabs[data-count="7"] > .mc-tab:nth-child(n + 4) {
+    .mc-tabs[data-count="5"] > .mc-tab:nth-child(n),
+    .mc-tabs[data-count="7"] > .mc-tab:nth-child(n) {
       grid-column: auto;
     }
     .mc-tabs[data-count="5"] > .mc-tab:last-child,
@@ -917,6 +1028,7 @@ export const CLIMATE_CHART_STYLES = css`
 
   @media (prefers-reduced-motion: reduce) {
     .mc-tab,
+    .mc-scrub-dismiss,
     .mc-chart-shell,
     button.mc-leg-btn {
       transition: none;
