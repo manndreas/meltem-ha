@@ -2,12 +2,14 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { compareDirectories, minifyLitTemplates, runBuild } from "../build.mjs";
 import { CARD_METAS } from "../src/cards/meta.ts";
 
 const BUILD_SCRIPT = path.resolve(import.meta.dirname, "../build.mjs");
+const CLI_USAGE = "Usage: node frontend/build.mjs [--check] [--help]";
+const BUNDLE_BANNER = "// Meltem Modbus Frontend Bundle";
 const STATIC_REL_IMPORT_RE = /\b(?:from|import)\s*["'](\.[^"']+\.js)["']/g;
 const DYNAMIC_REL_IMPORT_RE = /\bimport\(\s*["'](\.[^"']+\.js)["']\s*\)/g;
 const LIT_RUNTIME_MARKERS = [
@@ -20,12 +22,32 @@ const LIT_RUNTIME_MARKERS = [
   "adoptedStyleSheets",
 ] as const;
 
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeTreeFile(rootDir: string, relPath: string, content: string | Uint8Array): void {
+  const fullPath = path.join(rootDir, relPath);
+  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+  fs.writeFileSync(fullPath, content);
+}
+
 function collectStaticClosure(entryFile: string): Set<string> {
   const visited = new Set<string>();
   const queue = [path.resolve(entryFile)];
   while (queue.length > 0) {
-    const file = queue.pop()!;
-    if (visited.has(file)) continue;
+    const file = queue.pop();
+    if (!file || visited.has(file)) continue;
     visited.add(file);
     const source = fs.readFileSync(file, "utf8");
     for (const match of source.matchAll(STATIC_REL_IMPORT_RE)) {
@@ -38,30 +60,47 @@ function collectStaticClosure(entryFile: string): Set<string> {
   return visited;
 }
 
+function runCli(args: readonly string[], scriptPath: string = BUILD_SCRIPT) {
+  const result = spawnSync(process.execPath, [scriptPath, ...args], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  expect(result.error, `spawn failed for ${scriptPath} ${args.join(" ")}`).toBeUndefined();
+  return result;
+}
+
 describe("minifyLitTemplates", () => {
-  it("minifies CSS comments and whitespace while preserving strings, url(), calc(), and descendant pseudo-selectors", () => {
+  it("minifies CSS comments and whitespace while preserving strings, url(), calc(), expressions, and descendant pseudo-selectors", () => {
     const input = `
       const S = css\`
         /* comment with "quotes" and url(x) */
         .foo :hover {
+          color: \${color};
           width: calc(100% - 12px);
-          background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>");
-          content: "  keep   spaces  ";
+          background: URL("data:image/svg+xml,<svg attr='a ) b'/>");
+          content: "  keep \\"escaped\\"   spaces  ";
+          --fn: my-url(a   b);
         }
       \`;
+      const unclosed = css\`.a { color: red; /* unclosed  comment\`;
     `;
     const out = minifyLitTemplates(input);
     expect(out).not.toContain("/* comment");
-    expect(out).toContain(".foo :hover{");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+    expect(out).toContain(".foo :hover{color: ${color};");
     expect(out).toContain("calc(100% - 12px)");
-    expect(out).toContain(`url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>")`);
-    expect(out).toContain('"  keep   spaces  "');
+    expect(out).toContain(`URL("data:image/svg+xml,<svg attr='a ) b'/>")`);
+    expect(out).toContain('"  keep \\"escaped\\"   spaces  "');
+    expect(out).toContain("--fn: my-url(a b)}");
     expect(out).not.toContain(";}");
+    expect(out).toContain("const unclosed = css`.a{color: red;/* unclosed comment`;");
   });
 
-  it("minifies HTML/SVG templates while preserving <pre>, <textarea>, <text>, <tspan>, expressions, JS comments, and regexes", () => {
+  it("minifies HTML/SVG templates while preserving <pre>, <textarea>, <text>, <tspan>, expressions, JS comments, strings, and regexes", () => {
     const input = `
       // css\`comment must stay untouched\`
+      const s1 = "css\`body { color: red; }\`";
+      const s2 = 'it\\'s html\`<div>\\n  <span>str</span>\\n</div>\`';
       const re = /css\`foo\`/g;
       const tpl = html\`
         <!-- strip me -->
@@ -76,21 +115,27 @@ describe("minifyLitTemplates", () => {
       \`;
       const icon = svg\`
         <svg>
-          <text x="1">  spaced  <tspan dx="2">  nested  </tspan></text>
+          <text x="1">  spaced  <tspan dx="2">  nested  </tspan>
+            still   preserved  </text>
         </svg>
       \`;
     `;
     const out = minifyLitTemplates(input);
     expect(out).toContain("// css`comment must stay untouched`");
+    expect(out).toContain('const s1 = "css`body { color: red; }`";');
+    expect(out).toContain("const s2 = 'it\\'s html`<div>\\n  <span>str</span>\\n</div>`';");
     expect(out).toContain("/css`foo`/g");
     expect(out).not.toContain("<!-- strip me -->");
-    expect(out).toContain(`<div class="a"><span>${"$"}{value}</span><pre>`);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+    expect(out).toContain('<div class="a"><span>${value}</span><pre>');
     expect(out).toContain("keep   indent");
     expect(out).toContain("<textarea>keep\n  textarea   indent</textarea>");
-    expect(out).toContain('<text x="1">  spaced  <tspan dx="2">  nested  </tspan></text>');
+    expect(out).toContain(
+      '<svg><text x="1">  spaced  <tspan dx="2">  nested  </tspan>\n            still   preserved  </text></svg>',
+    );
   });
 
-  it("recursively minifies nested html templates inside expressions alongside inner backticks, comments, and regexes", () => {
+  it("recursively minifies nested html templates inside expressions alongside braces, inner backticks, comments, and regexes", () => {
     const input = `
 const view = html\`
   <div class="outer">
@@ -102,7 +147,14 @@ const view = html\`
               \${val.replace(/[}'"\`]/g, "")}
             </span>
           \`
-        : nothing
+        : (() => {
+            const cfg = { a: 1 };
+            return html\`
+              <em>
+                \${cfg.a}
+              </em>
+            \`;
+          })()
     }
   </div>
 \`;
@@ -114,16 +166,24 @@ const view = html\`
     expect(out).toContain('val.replace(/[}\'"`]/g, "")');
     expect(out).toContain("</span>");
     expect(out).not.toContain("            <span");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+    expect(out).toContain("return html` <em> ${cfg.a} </em> `;");
   });
 
-  it("minifies untagged multi-line plain SVG templates while leaving non-markup plain templates intact", () => {
+  it("minifies untagged multi-line plain SVG templates while leaving single-line, custom-element, and non-markup plain templates intact", () => {
     const input = `
 const plainSvg = \`
   <svg viewBox="0 0 100 50">
     <!-- static diagram comment -->
-    <rect x="0" y="0" width="100" height="50" />
+    <rect x="0" y="0" width="\${w}" height="50" />
     <text x="50" y="25">  60×  zoom  </text>
   </svg>
+\`;
+const singleLineSvg = \`  <svg>  <rect />  </svg>  \`;
+const customElement = \`
+  <svg-icon>
+    <span>keep</span>
+  </svg-icon>
 \`;
 const plainText = \`
   plain multi-line
@@ -133,9 +193,15 @@ const plainText = \`
     const out = minifyLitTemplates(input);
     expect(out).not.toContain("static diagram comment");
     expect(out).toContain(
-      '`<svg viewBox="0 0 100 50"><rect x="0" y="0" width="100" height="50" /><text x="50" y="25">  60×  zoom  </text></svg>`',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+      '`<svg viewBox="0 0 100 50"><rect x="0" y="0" width="${w}" height="50" /><text x="50" y="25">  60×  zoom  </text></svg>`',
     );
+    expect(out).toContain("const singleLineSvg = `  <svg>  <rect />  </svg>  `;");
+    expect(out).toContain("<svg-icon>\n    <span>keep</span>\n  </svg-icon>");
     expect(out).toContain("  plain multi-line\n  text without tags");
+
+    const unterminatedPlain = "const s = `<svg>\n  <rect";
+    expect(minifyLitTemplates(unterminatedPlain)).toBe(unterminatedPlain);
   });
 
   it("preserves CSS custom-property space toggles and escaped unquoted url() values", () => {
@@ -158,23 +224,26 @@ const plainText = \`
     expect(out).toContain("mask-image: url      (a  b.svg)}");
   });
 
-  it("preserves whitespace in <pre>/<textarea>/<text>/<tspan> with dynamic attributes, comments, and quoted attrs", () => {
+  it("preserves whitespace in <pre>/<textarea>/<text>/<tspan> with dynamic attributes, comments, case-insensitive tags, and quoted attrs", () => {
     const input = `
       const tpl = html\`
         <!-- render inside <pre> block -->
         <div title="use <pre> and <!-- keep --> and a /> b" data-lines="line 1
+\${mid}
 line 2">
           <pre class=\${cls} title="a /> b">
             keep   indent
           </pre>
-          <pre>second</pre>
+          <PRE><!-- keep inside pre -->  second  </PRE>
+          <pre><tspan>  mismatched  </pre>
+          <span>after mismatch</span>
           <textarea .value=\${val}>literal <pre> inside textarea</textarea>
           <text-field>
             <span>custom element</span>
           </text-field>
           <text x=\${x} y=\${y} />
           <text x=\${x}>  keep   \${label}  </text>
-          <!-- dynamic comment \${debug} <pre> -->
+          <!-- dynamic comment \${debug} mid \${extra} <pre> -->
           <span>after</span>
         </div>
       \`;
@@ -182,27 +251,35 @@ line 2">
     const out = minifyLitTemplates(input);
     expect(out).not.toContain("render inside <pre> block");
     expect(out).toContain('title="use <pre> and <!-- keep --> and a /> b"');
-    expect(out).toContain('data-lines="line 1\nline 2"');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+    expect(out).toContain('data-lines="line 1\n${mid}\nline 2"');
     expect(out).toContain(
       // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
-      '<pre class=${cls} title="a /> b">\n            keep   indent\n          </pre><pre>second</pre>',
+      '<pre class=${cls} title="a /> b">\n            keep   indent\n          </pre><PRE><!-- keep inside pre -->  second  </PRE>',
     );
+    expect(out).toContain("<pre><tspan>  mismatched  </pre><span>after mismatch</span>");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
     expect(out).toContain("<textarea .value=${val}>literal <pre> inside textarea</textarea>");
     expect(out).toContain("<text-field><span>custom element</span></text-field>");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
     expect(out).toContain("<text x=${x} y=${y} /><text x=${x}>  keep   ${label}  </text>");
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
-    expect(out).toContain("<!-- dynamic comment ${debug} <pre> --><span>after</span>");
+    expect(out).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+      "<!-- dynamic comment ${debug} mid ${extra} <pre> --><span>after</span>",
+    );
   });
 
-  it("handles regexes after comments/blocks/default, division after ++/properties/non-null, non-Lit tags, and unclosed templates", () => {
+  it("handles regexes after comments/blocks/operators, division after ++/properties/non-null, non-Lit/private tags, and unclosed templates", () => {
     const input = `
       export default /css\`a\`/g;
       const reAfterBlockComment = /* note */ /html\`<div>\`/g;
       const reAfterLineComment =
         // note
         /svg\`<svg>\`/g;
+      const reWithSlashClass = /[/]css\`x\`/g;
+      const reWithEscapedSlash = /a\\/html\`<div>\`/g;
+      const reAfterNeq = x !== /css\`d\`/.source && y != /svg\`<svg>\`/.source;
+      const reAfterSpread = [.../css\`e\`/.source];
       if (ok) {
         run();
       }
@@ -218,6 +295,11 @@ line 2">
       const memberTag = obj.html\`
         <div>
           <span>keep member tag</span>
+        </div>
+      \`;
+      const privateTag = this.#html\`
+        <div>
+          <span>keep private tag</span>
         </div>
       \`;
       const rawTag = String.raw\`
@@ -239,11 +321,16 @@ line 2">
     expect(out).toContain("export default /css`a`/g;");
     expect(out).toContain("/* note */ /html`<div>`/g;");
     expect(out).toContain("// note\n        /svg`<svg>`/g;");
+    expect(out).toContain("const reWithSlashClass = /[/]css`x`/g;");
+    expect(out).toContain("const reWithEscapedSlash = /a\\/html`<div>`/g;");
+    expect(out).toContain("x !== /css`d`/.source && y != /svg`<svg>`/.source;");
+    expect(out).toContain("const reAfterSpread = [.../css`e`/.source];");
     expect(out).toContain("/css`b`/g.test(x);");
     expect(out).toContain("if (!/css`c`/.test(x))");
     expect(out).toContain("<div><span>ok</span></div>");
     // Non-Lit tagged templates keep their own static markup intact
     expect(out).toContain("obj.html`\n        <div>\n          <span>keep member tag</span>");
+    expect(out).toContain("this.#html`\n        <div>\n          <span>keep private tag</span>");
     expect(out).toContain("String.raw`\n        <svg>\n          <rect />");
     // Nested Lit template inside non-Lit tagged template expression is still minified
     expect(out).toContain("myTag`\n        <div>");
@@ -255,126 +342,252 @@ line 2">
   });
 });
 
-describe("build pipeline", () => {
-  it("compareDirectories and runBuild support atomic writes, concurrent checks, and --check drift detection", async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mv-build-test-"));
-    const targetDir = path.join(tmpRoot, "bundle");
-    try {
-      const built = await runBuild({ check: false, targetOutdir: targetDir });
-      expect(built).toBe(true);
-      const entryFile = path.join(targetDir, "meltem-ventilation-strategy.js");
-      expect(fs.existsSync(entryFile)).toBe(true);
+describe("compareDirectories", () => {
+  it("reports equal for empty and identical nested trees including binary content", () => {
+    const tmpRoot = makeTempDir("mv-compare-eq-");
+    const dirA = path.join(tmpRoot, "a");
+    const dirB = path.join(tmpRoot, "b");
+    fs.mkdirSync(dirA);
+    fs.mkdirSync(dirB);
 
-      // Eager entry bundle + static chunk closure must stay strictly Lit-free and code-split all cards.
-      const eagerFiles = collectStaticClosure(entryFile);
-      const entrySource = fs.readFileSync(entryFile, "utf8");
-      const dynamicChunks = [
-        ...new Set(
-          [...entrySource.matchAll(DYNAMIC_REL_IMPORT_RE)].map((m) =>
-            path.resolve(path.dirname(entryFile), m[1]),
-          ),
-        ),
-      ];
-      expect(dynamicChunks).toHaveLength(CARD_METAS.length);
-      for (const chunkPath of dynamicChunks) {
-        expect(fs.existsSync(chunkPath), `missing lazy chunk ${chunkPath}`).toBe(true);
-        expect(eagerFiles.has(chunkPath), `card chunk statically imported: ${chunkPath}`).toBe(
-          false,
-        );
-      }
-      for (const eagerPath of eagerFiles) {
-        const contents = fs.readFileSync(eagerPath, "utf8");
-        for (const marker of LIT_RUNTIME_MARKERS) {
-          expect(
-            contents,
-            `eager file ${path.basename(eagerPath)} pulled in ${marker}`,
-          ).not.toContain(marker);
-        }
-      }
-      // Sanity check: Lit markers genuinely exist in at least one lazy chunk so the check cannot pass vacuously.
-      const lazyChunkDir = path.join(targetDir, "chunks");
-      const lazyHasLit = fs
-        .readdirSync(lazyChunkDir)
-        .map((name) => path.join(lazyChunkDir, name))
-        .filter((p) => !eagerFiles.has(p))
-        .some((p) => {
-          const text = fs.readFileSync(p, "utf8");
-          return text.includes("lit-html") && text.includes("_$litType$");
-        });
-      expect(lazyHasLit).toBe(true);
+    expect(compareDirectories(dirA, dirB)).toEqual({
+      equal: true,
+      expectedCount: 0,
+      missing: [],
+      extra: [],
+      changed: [],
+    });
 
-      // Concurrent --check runs do not collide on staged temp directories
-      const [checkA, checkB] = await Promise.all([
-        runBuild({ check: true, targetOutdir: targetDir }),
-        runBuild({ check: true, targetOutdir: targetDir }),
-      ]);
-      expect(checkA).toBe(true);
-      expect(checkB).toBe(true);
+    const binary = Buffer.from([0x00, 0x7f, 0xff]);
+    writeTreeFile(dirA, "entry.js", "export const a = 1;\n");
+    writeTreeFile(dirB, "entry.js", "export const a = 1;\n");
+    writeTreeFile(dirA, "chunks/nested/chunk.bin", binary);
+    writeTreeFile(dirB, "chunks/nested/chunk.bin", binary);
 
-      // Mutating a file or adding an extra file causes --check to fail without modifying targetDir
-      const extraFile = path.join(targetDir, "chunks", "stale-extra.js");
-      fs.writeFileSync(extraFile, "// stale\n", "utf8");
-      const origEntry = fs.readFileSync(entryFile);
-      fs.writeFileSync(entryFile, `${origEntry.toString("utf8")}\n// mutated\n`, "utf8");
-
-      expect(await runBuild({ check: true, targetOutdir: targetDir })).toBe(false);
-      expect(fs.existsSync(extraFile)).toBe(true);
-
-      // compareDirectories reports missing/extra/changed accurately (including symlinks & non-dirs)
-      const dirA = path.join(tmpRoot, "a");
-      const dirB = path.join(tmpRoot, "b");
-      fs.mkdirSync(dirA, { recursive: true });
-      fs.mkdirSync(dirB, { recursive: true });
-      fs.writeFileSync(path.join(dirA, "same.js"), "1");
-      fs.writeFileSync(path.join(dirB, "same.js"), "1");
-      fs.writeFileSync(path.join(dirA, "only-a.js"), "a");
-      fs.writeFileSync(path.join(dirB, "only-b.js"), "b");
-      fs.writeFileSync(path.join(dirA, "diff.js"), "x");
-      fs.writeFileSync(path.join(dirB, "diff.js"), "y");
-      fs.writeFileSync(path.join(dirA, "as-link.js"), "real");
-      fs.symlinkSync("nonexistent-target", path.join(dirB, "as-link.js"));
-      fs.symlinkSync("nonexistent-target", path.join(dirB, "stray-link.js"));
-      const diff = compareDirectories(dirA, dirB);
-      expect(diff.equal).toBe(false);
-      expect(diff.missing).toEqual(["only-a.js"]);
-      expect(diff.extra).toEqual(["only-b.js", "stray-link.js"]);
-      expect(diff.changed).toEqual(["as-link.js", "diff.js"]);
-
-      // Non-directory actual path reports expected files as missing instead of throwing ENOTDIR
-      const plainFile = path.join(tmpRoot, "not-a-dir");
-      fs.writeFileSync(plainFile, "x", "utf8");
-      const fileDiff = compareDirectories(dirA, plainFile);
-      expect(fileDiff.equal).toBe(false);
-      expect(fileDiff.missing).toEqual(["as-link.js", "diff.js", "only-a.js", "same.js"]);
-
-      // Subsequent atomic build wipes stale extra files and restores clean check
-      expect(await runBuild({ check: false, targetOutdir: targetDir })).toBe(true);
-      expect(fs.existsSync(extraFile)).toBe(false);
-      expect(await runBuild({ check: true, targetOutdir: targetDir })).toBe(true);
-    } finally {
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
-    }
+    expect(compareDirectories(dirA, dirB)).toEqual({
+      equal: true,
+      expectedCount: 2,
+      missing: [],
+      extra: [],
+      changed: [],
+    });
   });
 
-  it("CLI supports --help, symlinked paths, and rejects unknown flags without mutating output", () => {
-    const helpRes = spawnSync(process.execPath, [BUILD_SCRIPT, "--help"], { encoding: "utf8" });
-    expect(helpRes.status).toBe(0);
-    expect(helpRes.stdout).toContain("Usage: node frontend/build.mjs");
+  it("reports missing, extra, changed files, binary byte diffs, and symlinks with sorted POSIX paths", () => {
+    const tmpRoot = makeTempDir("mv-compare-diff-");
+    const dirA = path.join(tmpRoot, "a");
+    const dirB = path.join(tmpRoot, "b");
+    fs.mkdirSync(dirA);
+    fs.mkdirSync(dirB);
 
-    // Invoking build.mjs through a symlink must still trigger direct CLI execution
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mv-build-cli-"));
-    try {
-      const linkPath = path.join(tmpDir, "build-link.mjs");
-      fs.symlinkSync(BUILD_SCRIPT, linkPath);
-      const linkRes = spawnSync(process.execPath, [linkPath, "-h"], { encoding: "utf8" });
-      expect(linkRes.status).toBe(0);
-      expect(linkRes.stdout).toContain("Usage: node frontend/build.mjs");
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+    writeTreeFile(dirA, "same.js", "1");
+    writeTreeFile(dirB, "same.js", "1");
+    writeTreeFile(dirA, "chunks/only-a.js", "a");
+    writeTreeFile(dirB, "chunks/only-b.js", "b");
+    writeTreeFile(dirA, "diff.bin", Buffer.from([0x01, 0x02, 0x03]));
+    writeTreeFile(dirB, "diff.bin", Buffer.from([0x01, 0x02, 0x04]));
+    writeTreeFile(dirA, "as-link.js", "real");
+    fs.symlinkSync("nonexistent-target", path.join(dirB, "as-link.js"));
+    fs.symlinkSync("same-target", path.join(dirA, "both-links.js"));
+    fs.symlinkSync("same-target", path.join(dirB, "both-links.js"));
+    fs.symlinkSync("nonexistent-target", path.join(dirB, "stray-link.js"));
+
+    expect(compareDirectories(dirA, dirB)).toEqual({
+      equal: false,
+      expectedCount: 5,
+      missing: ["chunks/only-a.js"],
+      extra: ["chunks/only-b.js", "stray-link.js"],
+      changed: ["as-link.js", "both-links.js", "diff.bin"],
+    });
+  });
+
+  it("treats missing or non-directory paths as empty without throwing", () => {
+    const tmpRoot = makeTempDir("mv-compare-non-dir-");
+    const dirA = path.join(tmpRoot, "a");
+    writeTreeFile(dirA, "a.js", "1");
+    writeTreeFile(dirA, "chunks/b.js", "2");
+
+    const missingPath = path.join(tmpRoot, "does-not-exist");
+    expect(compareDirectories(dirA, missingPath)).toEqual({
+      equal: false,
+      expectedCount: 2,
+      missing: ["a.js", "chunks/b.js"],
+      extra: [],
+      changed: [],
+    });
+
+    const plainFile = path.join(tmpRoot, "not-a-dir");
+    fs.writeFileSync(plainFile, "x", "utf8");
+    expect(compareDirectories(dirA, plainFile)).toEqual({
+      equal: false,
+      expectedCount: 2,
+      missing: ["a.js", "chunks/b.js"],
+      extra: [],
+      changed: [],
+    });
+
+    expect(compareDirectories(missingPath, dirA)).toEqual({
+      equal: false,
+      expectedCount: 0,
+      missing: [],
+      extra: ["a.js", "chunks/b.js"],
+      changed: [],
+    });
+  });
+});
+
+describe("runBuild", () => {
+  it("builds a Lit-free eager entry with one lazy chunk per card and leaves no staged temp dirs", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const tmpRoot = makeTempDir("mv-build-bundle-");
+    const targetDir = path.join(tmpRoot, "bundle");
+
+    const built = await runBuild({ check: false, targetOutdir: targetDir });
+    expect(built).toBe(true);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(logSpy).toHaveBeenCalledWith(expect.stringMatching(/^Built \d+ ESM files in /));
+    expect(fs.readdirSync(tmpRoot)).toEqual(["bundle"]);
+
+    const entryFile = path.join(targetDir, "meltem-ventilation-strategy.js");
+    expect(fs.existsSync(entryFile)).toBe(true);
+
+    // Eager entry bundle + static chunk closure must stay strictly Lit-free and code-split all cards.
+    const eagerFiles = collectStaticClosure(entryFile);
+    const entrySource = fs.readFileSync(entryFile, "utf8");
+    expect(entrySource.startsWith(BUNDLE_BANNER)).toBe(true);
+
+    const dynamicChunks = [
+      ...new Set(
+        [...entrySource.matchAll(DYNAMIC_REL_IMPORT_RE)].map((m) =>
+          path.resolve(path.dirname(entryFile), m[1]),
+        ),
+      ),
+    ];
+    expect(dynamicChunks).toHaveLength(CARD_METAS.length);
+    for (const chunkPath of dynamicChunks) {
+      expect(fs.existsSync(chunkPath), `missing lazy chunk ${chunkPath}`).toBe(true);
+      expect(eagerFiles.has(chunkPath), `card chunk statically imported: ${chunkPath}`).toBe(false);
+    }
+    for (const eagerPath of eagerFiles) {
+      const contents = fs.readFileSync(eagerPath, "utf8");
+      for (const marker of LIT_RUNTIME_MARKERS) {
+        expect(
+          contents,
+          `eager file ${path.basename(eagerPath)} pulled in ${marker}`,
+        ).not.toContain(marker);
+      }
     }
 
-    const badRes = spawnSync(process.execPath, [BUILD_SCRIPT, "--chek"], { encoding: "utf8" });
+    // Sanity check: Lit markers genuinely exist in at least one lazy chunk so the check cannot pass vacuously.
+    const lazyChunkDir = path.join(targetDir, "chunks");
+    const lazyHasLit = fs
+      .readdirSync(lazyChunkDir)
+      .map((name) => path.join(lazyChunkDir, name))
+      .filter((p) => !eagerFiles.has(p))
+      .some((p) => {
+        const text = fs.readFileSync(p, "utf8");
+        return text.includes("lit-html") && text.includes("_$litType$");
+      });
+    expect(lazyHasLit).toBe(true);
+  });
+
+  it("supports concurrent --check, detects missing/extra/changed drift without mutating output, and recovers atomically", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const tmpRoot = makeTempDir("mv-build-check-");
+    const targetDir = path.join(tmpRoot, "bundle");
+    const entryFile = path.join(targetDir, "meltem-ventilation-strategy.js");
+
+    // Checking a non-existent output directory fails cleanly without creating it or leaking temp dirs
+    expect(await runBuild({ check: true, targetOutdir: targetDir })).toBe(false);
+    expect(fs.existsSync(targetDir)).toBe(false);
+    expect(fs.readdirSync(tmpRoot)).toEqual([]);
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("missing ("));
+
+    expect(await runBuild({ check: false, targetOutdir: targetDir })).toBe(true);
+
+    // Concurrent --check runs do not collide on staged temp directories
+    logSpy.mockClear();
+    errorSpy.mockClear();
+    const [checkA, checkB] = await Promise.all([
+      runBuild({ check: true, targetOutdir: targetDir }),
+      runBuild({ check: true, targetOutdir: targetDir }),
+    ]);
+    expect(checkA).toBe(true);
+    expect(checkB).toBe(true);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(logSpy).toHaveBeenCalledTimes(2);
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("is up to date"));
+    expect(fs.readdirSync(tmpRoot)).toEqual(["bundle"]);
+
+    // Induce missing, extra, and changed drift simultaneously
+    const chunksDir = path.join(targetDir, "chunks");
+    const chunkNames = fs.readdirSync(chunksDir).sort();
+    expect(chunkNames.length).toBeGreaterThan(0);
+    const removedChunkName = chunkNames[0];
+    const removedChunkPath = path.join(chunksDir, removedChunkName);
+    fs.rmSync(removedChunkPath);
+
+    const extraFile = path.join(chunksDir, "stale-extra.js");
+    fs.writeFileSync(extraFile, "// stale\n", "utf8");
+
+    const mutatedEntry = `${fs.readFileSync(entryFile, "utf8")}\n// mutated\n`;
+    fs.writeFileSync(entryFile, mutatedEntry, "utf8");
+
+    errorSpy.mockClear();
+    expect(await runBuild({ check: true, targetOutdir: targetDir })).toBe(false);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    const driftMessage = String(errorSpy.mock.calls[0]?.[0] ?? "");
+    expect(driftMessage).toContain(`missing (1): chunks/${removedChunkName}`);
+    expect(driftMessage).toContain("extra (1): chunks/stale-extra.js");
+    expect(driftMessage).toContain("changed (1): meltem-ventilation-strategy.js");
+
+    // --check must leave targetDir untouched and leak no staged temp dirs
+    expect(fs.existsSync(removedChunkPath)).toBe(false);
+    expect(fs.existsSync(extraFile)).toBe(true);
+    expect(fs.readFileSync(entryFile, "utf8")).toBe(mutatedEntry);
+    expect(fs.readdirSync(tmpRoot)).toEqual(["bundle"]);
+
+    // Subsequent atomic build restores missing chunks, reverts mutations, wipes extra files, and cleans up backup dir
+    expect(await runBuild({ check: false, targetOutdir: targetDir })).toBe(true);
+    expect(fs.existsSync(removedChunkPath)).toBe(true);
+    expect(fs.existsSync(extraFile)).toBe(false);
+    expect(fs.readFileSync(entryFile, "utf8")).not.toContain("// mutated");
+    expect(fs.readdirSync(tmpRoot)).toEqual(["bundle"]);
+    expect(await runBuild({ check: true, targetOutdir: targetDir })).toBe(true);
+  });
+});
+
+describe("build.mjs CLI", () => {
+  it("prints usage for --help, -h via symlink, and --help combined with other flags", () => {
+    const helpRes = runCli(["--help"]);
+    expect(helpRes.status).toBe(0);
+    expect(helpRes.stdout.trim()).toBe(CLI_USAGE);
+    expect(helpRes.stderr).toBe("");
+
+    // Invoking build.mjs through a symlink must still trigger direct CLI execution
+    const tmpDir = makeTempDir("mv-build-cli-");
+    const linkPath = path.join(tmpDir, "build-link.mjs");
+    fs.symlinkSync(BUILD_SCRIPT, linkPath);
+    const linkRes = runCli(["-h"], linkPath);
+    expect(linkRes.status).toBe(0);
+    expect(linkRes.stdout.trim()).toBe(CLI_USAGE);
+    expect(linkRes.stderr).toBe("");
+
+    const helpPrecedenceRes = runCli(["--help", "--unknown"]);
+    expect(helpPrecedenceRes.status).toBe(0);
+    expect(helpPrecedenceRes.stdout.trim()).toBe(CLI_USAGE);
+    expect(helpPrecedenceRes.stderr).toBe("");
+  });
+
+  it("exits non-zero with usage on unknown flags", () => {
+    const badRes = runCli(["--chek", "--bogus"]);
     expect(badRes.status).toBe(1);
-    expect(badRes.stderr).toContain("Unknown argument(s): --chek");
+    expect(badRes.stdout).toBe("");
+    expect(badRes.stderr).toContain("Unknown argument(s): --chek, --bogus");
+    expect(badRes.stderr).toContain(CLI_USAGE);
   });
 });

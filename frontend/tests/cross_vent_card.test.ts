@@ -38,27 +38,179 @@ import {
   summarizeCrossVentWriteState,
   swapRoles,
 } from "../src/cards/cross_vent/cross-vent-logic.ts";
+import type { MeltemAirflowSlider } from "../src/components/airflow_slider.ts";
+import type { MeltemTooltip } from "../src/components/tooltip.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { CROSS_VENT_CARD_I18N } from "../src/generated/i18n/cross_vent.ts";
 import type { CrossVentilationPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import {
+  makeActiveCrossVentilation,
   makeCrossVentPayload as makePayload,
   makeCrossVentUnit as makeUnit,
 } from "./helpers/fixtures.ts";
 import {
   captureEvents,
+  createDeferred,
+  type MockHomeAssistant,
+  type MountedCardWithHass,
   makeMockHass,
   makeSubHass,
+  mockCallService,
   mockCallWS,
   mountCard,
+  type SubHassHandle,
+  type SubHassOptions,
   settle,
 } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-cross-vent-card", MeltemCrossVentilationCard);
 
+type MountedCrossVentCard = MountedCardWithHass<MeltemCrossVentilationCard>;
+
+function queryRequired<T extends Element = HTMLElement>(
+  host: { shadowRoot: ShadowRoot | null },
+  selector: string,
+): T {
+  const el = host.shadowRoot?.querySelector<T>(selector);
+  if (!el) {
+    throw new Error(`Expected element matching "${selector}" in shadowRoot`);
+  }
+  return el;
+}
+
+function clickButton(host: { shadowRoot: ShadowRoot | null }, selector: string): HTMLButtonElement {
+  const btn = queryRequired<HTMLButtonElement>(host, selector);
+  btn.click();
+  return btn;
+}
+
+async function setUnitRole(
+  card: MeltemCrossVentilationCard,
+  unitKey: string,
+  role: CrossVentRole,
+): Promise<void> {
+  clickButton(card, `[data-unit-key="${unitKey}"] .role-${role}`);
+  await card.updateComplete;
+}
+
+function sliderEl(card: MeltemCrossVentilationCard): MeltemAirflowSlider {
+  return queryRequired<MeltemAirflowSlider>(card, "mv-airflow-slider");
+}
+
+async function dispatchSliderEvent(
+  card: MeltemCrossVentilationCard,
+  type: "airflow-preview" | "airflow-commit" | "airflow-cancel",
+  value?: number,
+): Promise<void> {
+  const slider = sliderEl(card);
+  const event =
+    value === undefined ? new CustomEvent(type) : new CustomEvent(type, { detail: { value } });
+  slider.dispatchEvent(event);
+  await card.updateComplete;
+}
+
+async function typeSaveName(
+  card: MeltemCrossVentilationCard,
+  value: string,
+): Promise<HTMLInputElement> {
+  const input = queryRequired<HTMLInputElement>(card, ".mv-cv-save-input");
+  input.value = value;
+  input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  await card.updateComplete;
+  return input;
+}
+
+async function saveFavoriteViaUi(card: MeltemCrossVentilationCard, name: string): Promise<void> {
+  clickButton(card, ".mv-cv-save-trigger");
+  await card.updateComplete;
+  await typeSaveName(card, name);
+  clickButton(card, ".mv-cv-save-confirm");
+  await card.updateComplete;
+}
+
+async function mountSubCrossVentCard(
+  payload: CrossVentilationPayload,
+  config: CrossVentCardConfig = { show_header: true },
+  options: SubHassOptions = {},
+  waitSelector = ".mv-cv-unit-row",
+): Promise<SubHassHandle<CrossVentilationPayload> & { card: MountedCrossVentCard }> {
+  const sub = makeSubHass(payload, options);
+  const card = mountCard<MeltemCrossVentilationCard>("mv-test-cross-vent-card", config, sub.hass);
+  await vi.waitFor(() => {
+    expect(card.shadowRoot?.querySelector(waitSelector)).not.toBeNull();
+  });
+  await card.updateComplete;
+  return { card, ...sub };
+}
+
+function makeMixedActiveCrossVent(): CrossVentilationPayload {
+  return makePayload({
+    active_cross_ventilation: makeActiveCrossVentilation({
+      active: true,
+      supply_units: ["Living Room", "Bedroom"],
+      extract_units: ["Bath"],
+      supply_flow: 60,
+      extract_flow: 60,
+    }),
+    units: [
+      makeUnit({
+        key: "slave_2",
+        name: "Living Room",
+        profile: "ii_fc",
+        supply_air_flow: 30,
+        extract_air_flow: 0,
+        operation_mode: "unbalanced",
+      }),
+      makeUnit({
+        key: "slave_3",
+        name: "Bedroom",
+        profile: "s_f",
+        supply_air_flow: 30,
+        extract_air_flow: 0,
+        operation_mode: "unbalanced",
+      }),
+      makeUnit({
+        key: "slave_4",
+        name: "Bath",
+        profile: "s_plain",
+        supply_air_flow: 0,
+        extract_air_flow: 60,
+        operation_mode: "unbalanced",
+      }),
+    ],
+  });
+}
+
+function makeSeedFavorites(count: number, prefix = "Fav"): CrossVentLocalFavorite[] {
+  return Array.from({ length: count }, (_, idx) => ({
+    id: `fav_${idx + 1}`,
+    name: `${prefix} ${idx + 1}`,
+    supply_units: ["slave_2"],
+    extract_units: ["slave_3"],
+    airflow: 35,
+    balance_airflow: true,
+  }));
+}
+
+function withLocalStorageDescriptor(
+  target: typeof globalThis | Window,
+  descriptor: PropertyDescriptor,
+  fn: () => void,
+): void {
+  const origDesc = Object.getOwnPropertyDescriptor(target, "localStorage");
+  try {
+    Object.defineProperty(target, "localStorage", { configurable: true, ...descriptor });
+    fn();
+  } finally {
+    if (origDesc) {
+      Object.defineProperty(target, "localStorage", origDesc);
+    }
+  }
+}
+
 describe("cross-vent-logic parity with Python services._distribute_airflow", () => {
-  it("matches Python _distribute_airflow across symmetric, asymmetric, and tie-breaking cases", () => {
+  it("matches Python _distribute_airflow across symmetric, asymmetric, tie-breaking, and non-finite inputs", () => {
     expect(distributeAirflow(60, [])).toEqual([]);
     expect(distributeAirflow(60, [100])).toEqual([60]);
     expect(distributeAirflow(60, [100, 100])).toEqual([30, 30]);
@@ -69,9 +221,14 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     expect(distributeAirflow(100, [97, 97, 97])).toEqual([34, 33, 33]);
     expect(distributeAirflow(195, [97, 100])).toEqual([97, 98]);
     expect(distributeAirflow(101, [97, 100, 100])).toEqual([33, 34, 34]);
+    // Non-finite and negative inputs stay safe.
+    expect(distributeAirflow(Number.NaN, [97, 100])).toEqual([0, 0]);
+    expect(distributeAirflow(Number.POSITIVE_INFINITY, [97, 100])).toEqual([0, 0]);
+    expect(distributeAirflow(-20, [97, 100])).toEqual([0, 0]);
+    expect(distributeAirflow(5, [Number.NaN, 100])).toEqual([2, 3]);
   });
 
-  it("computes exact max feasible airflow for balanced and unbalanced groups", () => {
+  it("computes exact max feasible airflow for balanced, unbalanced, and non-finite inputs", () => {
     expect(computeMaxFeasibleAirflow([], [100], true)).toBe(0);
     expect(computeMaxFeasibleAirflow([97, 100], [97], false)).toBe(97);
     // 2 supply (97, 97) vs 1 extract (100): max 50 -> total 100 -> [50, 50] & [100]
@@ -82,9 +239,14 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     expect(computeMaxFeasibleAirflow([97, 100, 97], [97, 100], true)).toBe(65);
     // Impossible ratio: 0 capacity -> 0
     expect(computeMaxFeasibleAirflow([0], [100], true)).toBe(0);
+    // Non-finite, fractional, and negative capacities stay safe.
+    expect(computeMaxFeasibleAirflow([Number.POSITIVE_INFINITY], [100], true)).toBe(0);
+    expect(computeMaxFeasibleAirflow([Number.NaN, 100], [100], false)).toBe(0);
+    expect(computeMaxFeasibleAirflow([97.9], [100], false)).toBe(97);
+    expect(computeMaxFeasibleAirflow([-5], [100], true)).toBe(0);
   });
 
-  it("normalizes YAML configs and guards malformed presets and references safely", () => {
+  it("normalizes YAML configs, deduplicates refs, and guards malformed presets and references", () => {
     expect(() => normalizeCrossVentConfig(null)).toThrow("Invalid configuration");
     expect(() => normalizeCrossVentConfig("bad")).toThrow("Invalid configuration");
     expect(() => normalizeCrossVentConfig([])).toThrow("Invalid configuration");
@@ -111,6 +273,10 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
           supply_units: "   ",
           extract_units: 123,
         },
+        {
+          name: "Extract only",
+          extract_units: ["slave_4", " slave_4 "],
+        },
       ],
     });
     expect(normalized).toEqual({
@@ -130,6 +296,10 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
         {
           name: "Minimal",
           supply_units: [],
+        },
+        {
+          name: "Extract only",
+          extract_units: ["slave_4"],
         },
       ],
     });
@@ -153,12 +323,28 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
         extract_units: [null, 99, "dev_slave_4"] as unknown as string[],
       }),
     ).toEqual({ slave_2: "supply", slave_3: "neutral", slave_4: "extract" });
+    expect(rolesFromPreset(payload.units, { name: "Empty" })).toEqual({
+      slave_2: "neutral",
+      slave_3: "neutral",
+      slave_4: "neutral",
+    });
+
+    expect(
+      countMissingUnitRefs(payload.units, {
+        supply_units: ["slave_2", "slave_deleted"],
+        extract_units: ["slave_99"],
+      }),
+    ).toBe(2);
+    expect(
+      countMissingUnitRefs(payload.units, {
+        supply_units: ["ghost_a", "ghost_a"],
+        extract_units: ["ghost_a"],
+      }),
+    ).toBe(1);
+    expect(countMissingUnitRefs(payload.units, {})).toBe(0);
   });
 
-  it("derives active drafts, plans balanced/unbalanced splits, and enforces pre-validation guards", () => {
-    const payload = makePayload();
-    const [living, bedroom] = payload.units;
-
+  it("derives active drafts and single-sided fallbacks while ignoring non-finite or null flows", () => {
     const activeUnits = [
       makeUnit({ key: "slave_2", name: "Living", supply_air_flow: 30, extract_air_flow: 0 }),
       makeUnit({ key: "slave_3", name: "Bedroom", supply_air_flow: 30, extract_air_flow: 0 }),
@@ -169,6 +355,17 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       slave_3: "supply",
       slave_4: "extract",
     });
+    expect(
+      rolesFromActiveCrossVent([
+        makeUnit({ key: "a", name: "A", supply_air_flow: null, extract_air_flow: 30 }),
+        makeUnit({
+          key: "b",
+          name: "B",
+          supply_air_flow: Number.POSITIVE_INFINITY,
+          extract_air_flow: 0,
+        }),
+      ]),
+    ).toEqual({ a: "neutral", b: "neutral" });
     expect(swapRoles({ slave_2: "supply", slave_3: "neutral", slave_4: "extract" })).toEqual({
       slave_2: "extract",
       slave_3: "neutral",
@@ -177,13 +374,16 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
 
     // Balanced 2:1 active draft preserves airflow = 30, balance = true
     expect(
-      draftFromActiveCrossVent(activeUnits, {
-        active: true,
-        supply_units: ["Living", "Bedroom"],
-        extract_units: ["Bath"],
-        supply_flow: 60,
-        extract_flow: 60,
-      }),
+      draftFromActiveCrossVent(
+        activeUnits,
+        makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living", "Bedroom"],
+          extract_units: ["Bath"],
+          supply_flow: 60,
+          extract_flow: 60,
+        }),
+      ),
     ).toEqual({
       roles: { slave_2: "supply", slave_3: "supply", slave_4: "extract" },
       airflow: 30,
@@ -197,33 +397,68 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       makeUnit({ key: "slave_4", name: "Bath", supply_air_flow: 0, extract_air_flow: 30 }),
     ];
     expect(
-      draftFromActiveCrossVent(unbalUnits, {
-        active: true,
-        supply_units: ["Living", "Bedroom"],
-        extract_units: ["Bath"],
-        supply_flow: 0,
-        extract_flow: 0,
-      }),
+      draftFromActiveCrossVent(
+        unbalUnits,
+        makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living", "Bedroom"],
+          extract_units: ["Bath"],
+        }),
+      ),
     ).toEqual({
       roles: { slave_2: "supply", slave_3: "supply", slave_4: "extract" },
       airflow: 30,
       balanceAirflow: false,
     });
 
-    // Single-sided fallback in draftFromActiveCrossVent
+    // Single-sided supply and extract fallbacks + zero-active-unit fallback
     expect(
       draftFromActiveCrossVent(
         [makeUnit({ key: "slave_2", name: "Living", supply_air_flow: 45, extract_air_flow: 0 })],
-        {
+        makeActiveCrossVentilation({
           active: true,
           supply_units: ["Living"],
-          extract_units: [],
           supply_flow: 45,
-          extract_flow: 0,
-        },
+        }),
       ).airflow,
     ).toBe(45);
 
+    expect(
+      draftFromActiveCrossVent(
+        [makeUnit({ key: "slave_4", name: "Bath", supply_air_flow: 0, extract_air_flow: 52 })],
+        makeActiveCrossVentilation({
+          active: true,
+          extract_units: ["Bath"],
+          supply_flow: Number.NaN,
+          extract_flow: Number.POSITIVE_INFINITY,
+        }),
+      ),
+    ).toEqual({ roles: { slave_4: "extract" }, airflow: 52, balanceAirflow: true });
+
+    expect(
+      draftFromActiveCrossVent(
+        [
+          makeUnit({
+            key: "slave_2",
+            name: "Living",
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+        ],
+        makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living"],
+          extract_units: ["Bath"],
+          supply_flow: 60,
+          extract_flow: 60,
+        }),
+      ),
+    ).toEqual({ roles: { slave_2: "neutral" }, airflow: 30, balanceAirflow: true });
+  });
+
+  it("plans balanced/unbalanced splits, capacity overflow, non-finite inputs, and pre-validation guards", () => {
+    const payload = makePayload();
+    const [living, bedroom] = payload.units;
     const presetRoles = rolesFromPreset(payload.units, {
       name: "Night",
       supply_units: ["Living Room", "slave_3"],
@@ -273,9 +508,33 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     );
     expect(offlineOnlyPlan.canStart).toBe(true);
     expect(computeCrossVentCardTone(payload, offlineOnlyPlan)).toBe("amber");
+
+    // Non-finite airflow, NaN max_airflow, 0-unit list, and whitespace device_id stay safe.
+    expect(computeCrossVentPlan([], {}, Number.NaN, true)).toMatchObject({
+      totalSupply: 0,
+      totalExtract: 0,
+      balanced: false,
+      maxFeasibleAirflow: 0,
+      canStart: false,
+    });
+    const badUnitsPlan = computeCrossVentPlan(
+      [
+        makeUnit({ key: "slave_2", name: "Living", max_airflow: Number.NaN, device_id: "   " }),
+        makeUnit({ key: "slave_3", name: "Bath", max_airflow: 97 }),
+      ],
+      { slave_2: "supply", slave_3: "extract" },
+      Number.NaN,
+      true,
+    );
+    expect(badUnitsPlan.canStart).toBe(false);
+    expect(badUnitsPlan.supplyAssignments[0]?.exceedsMax).toBe(true);
+    expect(badUnitsPlan.issues.map((i) => i.kind)).toEqual(["device_missing", "capacity"]);
+    expect(badUnitsPlan.issues.find((i) => i.kind === "capacity")?.units).toEqual([
+      "Living (1/0\u00a0m³/h)",
+    ]);
   });
 
-  it("computes card tones, status pills, per-unit write badges, and write-state summaries", () => {
+  it("computes card tones and status pills across ready, idle, active, blocked, offline, and write-issue states", () => {
     const payload = makePayload();
     const [living, bedroom, bath] = payload.units;
     const common = COMMON_UI_I18N.en;
@@ -296,10 +555,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     expect(computeCrossVentCardTone(payload, okPlan)).toBe("green");
     expect(
       computeCrossVentStatusPill(payload, okPlan, CROSS_VENT_CARD_I18N.en, common),
-    ).toMatchObject({
-      label: "Ready",
-      tone: "ok",
-    });
+    ).toMatchObject({ label: "Ready", tone: "ok" });
     expect(computeCrossVentCardTone(payload, capPlan)).toBe("amber");
     expect(computeCrossVentStatusPill(payload, capPlan, CROSS_VENT_CARD_I18N.en, common).tone).toBe(
       "warn",
@@ -310,31 +566,25 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     ).toBe("warn");
 
     // Idle empty plan -> green card tone (no resting grey stripe) & neutral "Select rooms" pill
-    const emptyPlan = computeCrossVentPlan(
-      payload.units,
-      {} as Record<string, CrossVentRole>,
-      30,
-      true,
-    );
+    const emptyPlan = computeCrossVentPlan(payload.units, {}, 30, true);
     expect(emptyPlan.canStart).toBe(false);
     expect(computeCrossVentCardTone(payload, emptyPlan)).toBe("green");
     expect(
       computeCrossVentStatusPill(payload, emptyPlan, CROSS_VENT_CARD_I18N.en, common),
-    ).toMatchObject({
-      label: "Select rooms",
-      tone: "neutral",
+    ).toMatchObject({ label: "Select rooms", tone: "neutral" });
+
+    const activeCv = makeActiveCrossVentilation({
+      active: true,
+      supply_units: ["Living Room"],
+      extract_units: ["Bath"],
+      supply_flow: 40,
+      extract_flow: 40,
     });
 
     // Gateway offline takes priority over Ready AND Active in both tone and status pill
     const offlineActivePayload = makePayload({
       gateway_connected: false,
-      active_cross_ventilation: {
-        active: true,
-        supply_units: ["Living Room"],
-        extract_units: ["Bath"],
-        supply_flow: 40,
-        extract_flow: 40,
-      },
+      active_cross_ventilation: activeCv,
     });
     expect(computeCrossVentCardTone(offlineActivePayload, okPlan)).toBe("red");
     expect(
@@ -346,31 +596,47 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     });
 
     // Active online payload -> blue tone & info pill
-    const activePayload = makePayload({
-      active_cross_ventilation: {
-        active: true,
-        supply_units: ["Living Room"],
-        extract_units: ["Bath"],
-        supply_flow: 40,
-        extract_flow: 40,
-      },
-    });
+    const activePayload = makePayload({ active_cross_ventilation: activeCv });
     expect(computeCrossVentCardTone(activePayload, emptyPlan)).toBe("blue");
     expect(
       computeCrossVentStatusPill(activePayload, emptyPlan, CROSS_VENT_CARD_I18N.en, common).tone,
     ).toBe("info");
 
-    // Per-unit write badges & summary
+    // Write failures/mismatches also elevate card tone
+    expect(
+      computeCrossVentCardTone(
+        makePayload({
+          units: [makeUnit({ key: "slave_2", name: "Living", write_status: "failed" }), bath],
+        }),
+        emptyPlan,
+      ),
+    ).toBe("red");
+    expect(
+      computeCrossVentCardTone(
+        makePayload({
+          units: [makeUnit({ key: "slave_2", name: "Living", write_status: "mismatch" }), bath],
+        }),
+        emptyPlan,
+      ),
+    ).toBe("amber");
+  });
+
+  it("computes per-unit write badges and active write-state summaries", () => {
+    const common = COMMON_UI_I18N.en;
+    const activeCv = makeActiveCrossVentilation({
+      active: true,
+      supply_units: ["Living Room"],
+      extract_units: ["Bath"],
+      supply_flow: 40,
+      extract_flow: 40,
+    });
+
     expect(
       computeUnitWriteBadge(
         makeUnit({ key: "a", name: "A", write_status: "failed", write_status_detail: "Timeout" }),
         common,
       ),
-    ).toMatchObject({
-      kind: "failed",
-      tone: "error",
-      detail: "Timeout",
-    });
+    ).toMatchObject({ kind: "failed", tone: "error", detail: "Timeout" });
     expect(
       computeUnitWriteBadge(
         makeUnit({
@@ -381,44 +647,30 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
         }),
         common,
       ),
-    ).toMatchObject({
-      kind: "mismatch",
-      tone: "warn",
-    });
+    ).toMatchObject({ kind: "mismatch", tone: "warn" });
     expect(
       computeUnitWriteBadge(makeUnit({ key: "a", name: "A", write_status: "unconfirmed" }), common),
-    ).toMatchObject({
-      kind: "unconfirmed",
-      tone: "warn",
-    });
+    ).toMatchObject({ kind: "unconfirmed", tone: "warn" });
     expect(
       computeUnitWriteBadge(
         makeUnit({ key: "a", name: "A", write_status: "unverifiable" }),
         common,
       ),
-    ).toMatchObject({
-      kind: "unverifiable",
-      tone: "info",
-    });
+    ).toMatchObject({ kind: "unverifiable", tone: "info" });
     expect(
       computeUnitWriteBadge(makeUnit({ key: "a", name: "A", write_status: "pending" }), common),
-    ).toMatchObject({
-      kind: "pending",
-      tone: "info",
-    });
+    ).toMatchObject({ kind: "pending", tone: "info" });
     expect(
       computeUnitWriteBadge(
         makeUnit({ key: "a", name: "A", write_status: null, level_source: "pending" }),
         common,
       ),
-    ).toMatchObject({
-      kind: "pending",
-      tone: "info",
-    });
+    ).toMatchObject({ kind: "pending", tone: "info" });
     expect(
       computeUnitWriteBadge(makeUnit({ key: "a", name: "A", write_status: "confirmed" }), common),
     ).toBeNull();
 
+    // Write-state summary & activePending attribution
     const writeSummary = summarizeCrossVentWriteState(
       [
         makeUnit({
@@ -441,7 +693,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
           write_status_detail: "Bus error",
         }),
       ],
-      activePayload.active_cross_ventilation,
+      activeCv,
     );
     expect(writeSummary.hasPending).toBe(true);
     expect(writeSummary.activePending).toBe(true);
@@ -449,52 +701,67 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     expect(writeSummary.warningUnits.map((u) => u.key)).toEqual(["slave_3"]);
     expect(writeSummary.issueUnits.map((u) => u.key)).toEqual(["slave_4", "slave_3"]);
 
-    // Write failures/mismatches also elevate card tone
-    expect(
-      computeCrossVentCardTone(
-        makePayload({
-          units: [makeUnit({ key: "slave_2", name: "Living", write_status: "failed" }), bath],
-        }),
-        emptyPlan,
-      ),
-    ).toBe("red");
-    expect(
-      computeCrossVentCardTone(
-        makePayload({
-          units: [makeUnit({ key: "slave_2", name: "Living", write_status: "mismatch" }), bath],
-        }),
-        emptyPlan,
-      ),
-    ).toBe("amber");
-  });
-
-  it("computes summer cooling and air-quality suggestions with deduplication and plain fallbacks", () => {
-    // < 2 eligible units (frost-locked or offline) -> no suggestions
-    const blockedPayload = makePayload({
-      outdoor_air_temperature: 16.0,
-      units: [
+    // Neutral pending unit does not mark activePending, while unnamed unit with live one-sided flow does.
+    const activeNoMatch = summarizeCrossVentWriteState(
+      [
         makeUnit({
           key: "slave_2",
-          name: "Living",
-          extract_air_temperature: 25.5,
-          co2_extract_air: 1200,
-          frost_protection_active: true,
-        }),
-        makeUnit({
-          key: "slave_3",
-          name: "Bedroom",
-          extract_air_temperature: 22.0,
-          co2_extract_air: 600,
-        }),
-        makeUnit({
-          key: "slave_4",
-          name: "Office",
-          extract_air_temperature: 25.0,
-          available: false,
+          name: "Hall",
+          write_status: "pending",
+          supply_air_flow: 30,
+          extract_air_flow: 30,
         }),
       ],
-    });
-    expect(computeSmartCrossVentSuggestions(blockedPayload)).toEqual([]);
+      activeCv,
+    );
+    expect(activeNoMatch.hasPending).toBe(true);
+    expect(activeNoMatch.activePending).toBe(false);
+
+    const activeFlowFallback = summarizeCrossVentWriteState(
+      [
+        makeUnit({
+          key: "slave_2",
+          name: "Hall",
+          write_status: "pending",
+          supply_air_flow: 0,
+          extract_air_flow: 40,
+        }),
+      ],
+      activeCv,
+    );
+    expect(activeFlowFallback.activePending).toBe(true);
+  });
+
+  it("computes summer cooling suggestions, winter suppression, and duplicate-split deduplication", () => {
+    // < 2 eligible units (frost-locked or offline) -> no suggestions
+    expect(
+      computeSmartCrossVentSuggestions(
+        makePayload({
+          outdoor_air_temperature: 16.0,
+          units: [
+            makeUnit({
+              key: "slave_2",
+              name: "Living",
+              extract_air_temperature: 25.5,
+              co2_extract_air: 1200,
+              frost_protection_active: true,
+            }),
+            makeUnit({
+              key: "slave_3",
+              name: "Bedroom",
+              extract_air_temperature: 22.0,
+              co2_extract_air: 600,
+            }),
+            makeUnit({
+              key: "slave_4",
+              name: "Office",
+              extract_air_temperature: 25.0,
+              available: false,
+            }),
+          ],
+        }),
+      ),
+    ).toEqual([]);
 
     // Winter conditions (outdoor 5.5 °C) never trigger summer cooling
     expect(
@@ -575,58 +842,55 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     });
 
     // Deduplication when both triggers recommend the exact same supply/extract split
-    const sameSplitPayload = makePayload({
-      outdoor_air_temperature: 17.0,
-      units: [
-        makeUnit({
-          key: "slave_2",
-          name: "Living",
-          extract_air_temperature: 25.0,
-          co2_extract_air: 1150,
-          humidity_extract_air: 50,
-        }),
-        makeUnit({
-          key: "slave_3",
-          name: "Bedroom",
-          extract_air_temperature: 22.2,
-          co2_extract_air: 580,
-          humidity_extract_air: 48,
-        }),
-      ],
-    });
-    const deduped = computeSmartCrossVentSuggestions(sameSplitPayload);
-    expect(deduped).toHaveLength(1);
-    expect(deduped[0].kind).toBe("summer_cooling");
-
-    // Air quality prefers sensor-verified clean room over plain unit, and falls back to plain unit in 2-unit house
-    const mixedAq = computeSmartCrossVentSuggestions(
+    const deduped = computeSmartCrossVentSuggestions(
       makePayload({
-        outdoor_air_temperature: 6.0,
+        outdoor_air_temperature: 17.0,
         units: [
           makeUnit({
             key: "slave_2",
             name: "Living",
-            co2_extract_air: 1050,
+            extract_air_temperature: 25.0,
+            co2_extract_air: 1150,
             humidity_extract_air: 50,
           }),
           makeUnit({
             key: "slave_3",
             name: "Bedroom",
-            co2_extract_air: null,
-            humidity_extract_air: 45,
-          }),
-          makeUnit({
-            key: "slave_4",
-            name: "Bath",
-            profile: "s_plain",
-            extract_air_temperature: null,
-            humidity_extract_air: null,
-            co2_extract_air: null,
+            extract_air_temperature: 22.2,
+            co2_extract_air: 580,
+            humidity_extract_air: 48,
           }),
         ],
       }),
     );
-    expect(mixedAq).toEqual([
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].kind).toBe("summer_cooling");
+  });
+
+  it("computes air-quality purge suggestions with multi-room peaks, sensor preference, and plain fallbacks", () => {
+    // Air quality prefers sensor-verified clean room over plain unit, and falls back to plain unit in 2-unit house
+    expect(
+      computeSmartCrossVentSuggestions(
+        makePayload({
+          outdoor_air_temperature: 6.0,
+          units: [
+            makeUnit({
+              key: "slave_2",
+              name: "Living",
+              co2_extract_air: 1050,
+              humidity_extract_air: 50,
+            }),
+            makeUnit({
+              key: "slave_3",
+              name: "Bedroom",
+              profile: "s_f",
+              humidity_extract_air: 45,
+            }),
+            makeUnit({ key: "slave_4", name: "Bath", profile: "s_plain" }),
+          ],
+        }),
+      ),
+    ).toEqual([
       {
         kind: "air_quality",
         supplyKeys: ["slave_3"],
@@ -636,34 +900,66 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       },
     ]);
 
-    const twoUnitPlainFallback = computeSmartCrossVentSuggestions(
-      makePayload({
-        outdoor_air_temperature: 6.0,
-        units: [
-          makeUnit({
-            key: "slave_2",
-            name: "Bath",
-            co2_extract_air: null,
-            humidity_extract_air: 72,
-          }),
-          makeUnit({
-            key: "slave_3",
-            name: "Hall",
-            profile: "s_plain",
-            extract_air_temperature: null,
-            humidity_extract_air: null,
-            co2_extract_air: null,
-          }),
-        ],
-      }),
-    );
-    expect(twoUnitPlainFallback).toEqual([
+    expect(
+      computeSmartCrossVentSuggestions(
+        makePayload({
+          outdoor_air_temperature: 6.0,
+          units: [
+            makeUnit({ key: "slave_2", name: "Bath", profile: "s_f", humidity_extract_air: 72 }),
+            makeUnit({ key: "slave_3", name: "Hall", profile: "s_plain" }),
+          ],
+        }),
+      ),
+    ).toEqual([
       {
         kind: "air_quality",
         supplyKeys: ["slave_3"],
         extractKeys: ["slave_2"],
         peakCo2: undefined,
         peakHumidity: 72,
+      },
+    ]);
+
+    // Multi-burdened rooms report exact peak CO₂ and humidity across all burdened rooms
+    expect(
+      computeSmartCrossVentSuggestions(
+        makePayload({
+          outdoor_air_temperature: 6.0,
+          units: [
+            makeUnit({
+              key: "slave_2",
+              name: "Living",
+              co2_extract_air: 1100,
+              humidity_extract_air: 68,
+            }),
+            makeUnit({
+              key: "slave_3",
+              name: "Bedroom",
+              co2_extract_air: 1450,
+              humidity_extract_air: 74,
+            }),
+            makeUnit({
+              key: "slave_4",
+              name: "Office",
+              co2_extract_air: 1020,
+              humidity_extract_air: 66,
+            }),
+            makeUnit({
+              key: "slave_5",
+              name: "Hall",
+              co2_extract_air: 520,
+              humidity_extract_air: 45,
+            }),
+          ],
+        }),
+      ),
+    ).toEqual([
+      {
+        kind: "air_quality",
+        supplyKeys: ["slave_5"],
+        extractKeys: ["slave_2", "slave_3", "slave_4"],
+        peakCo2: 1450,
+        peakHumidity: 74,
       },
     ]);
 
@@ -681,7 +977,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     ).toEqual([]);
   });
 
-  it("enforces summer cooling thermal physics, offline gateway guards, and non-finite safety", () => {
+  it("enforces summer cooling thermal physics, IEEE 754 boundaries, offline gateway guards, and non-finite safety", () => {
     // Refuses to warm a cooler supply room (21.5 °C bedroom with 25 °C outdoor & 27 °C living).
     expect(
       computeSmartCrossVentSuggestions(
@@ -753,306 +1049,8 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       ),
     ).toBe(true);
 
-    // gateway_connected === false and NaN/Infinity telemetry return no invalid suggestions.
-    expect(
-      computeSmartCrossVentSuggestions(
-        makePayload({
-          gateway_connected: false,
-          outdoor_air_temperature: 17.0,
-          units: [
-            makeUnit({ key: "slave_2", name: "Living", extract_air_temperature: 26.0 }),
-            makeUnit({ key: "slave_3", name: "Bedroom", extract_air_temperature: 22.0 }),
-          ],
-        }),
-      ),
-    ).toEqual([]);
-    expect(
-      computeSmartCrossVentSuggestions(
-        makePayload({
-          outdoor_air_temperature: Number.NaN,
-          units: [
-            makeUnit({
-              key: "slave_2",
-              name: "Living",
-              extract_air_temperature: Number.POSITIVE_INFINITY,
-              co2_extract_air: Number.NaN,
-              humidity_extract_air: Number.POSITIVE_INFINITY,
-            }),
-            makeUnit({
-              key: "slave_3",
-              name: "Bedroom",
-              extract_air_temperature: 22.0,
-              co2_extract_air: 500,
-              humidity_extract_air: 45,
-            }),
-          ],
-        }),
-      ),
-    ).toEqual([]);
-  });
-
-  it("sanitizes, disambiguates, and persists per-entry local favorites", () => {
-    expect(localFavoritesStorageKey("entry_a")).toBe("meltem_cross_vent_favorites_v1:entry_a");
-    expect(localFavoritesStorageKey("  ")).toBe("meltem_cross_vent_favorites_v1:default");
-
-    const map = new Map<string, string>();
-    const memStorage: CrossVentStorageLike = {
-      getItem: (k) => map.get(k) ?? null,
-      setItem: (k, v) => {
-        map.set(k, v);
-      },
-    };
-    const throwingStorage: CrossVentStorageLike = {
-      getItem: () => {
-        throw new Error("denied");
-      },
-      setItem: () => {
-        throw new Error("quota");
-      },
-    };
-
-    expect(loadLocalFavorites("entry_a", null)).toEqual([]);
-    expect(saveLocalFavorites("entry_a", [], null)).toBe(false);
-    expect(loadLocalFavorites("entry_a", throwingStorage)).toEqual([]);
-    expect(saveLocalFavorites("entry_a", [], throwingStorage)).toBe(false);
-
-    // Corrupt JSON & malformed records
-    map.set(localFavoritesStorageKey("entry_a"), "{not-json");
-    expect(loadLocalFavorites("entry_a", memStorage)).toEqual([]);
-    expect(sanitizeLocalFavorites("not-array")).toEqual([]);
-    expect(
-      sanitizeLocalFavorites([
-        null,
-        { id: "", name: "No ID", supply_units: ["a"], extract_units: ["b"] },
-        { id: "1", name: "  ", supply_units: ["a"], extract_units: ["b"] },
-        { id: "1", name: "Empty side", supply_units: [], extract_units: ["b"] },
-        {
-          id: "ok1",
-          name: "  Night  ",
-          supply_units: ["slave_2"],
-          extract_units: ["slave_3"],
-          airflow: 150,
-          balance_airflow: false,
-        },
-        {
-          id: "ok1",
-          name: "Duplicate ID",
-          supply_units: ["slave_2"],
-          extract_units: ["slave_3"],
-        },
-      ]),
-    ).toEqual([
-      {
-        id: "ok1",
-        name: "Night",
-        supply_units: ["slave_2"],
-        extract_units: ["slave_3"],
-        airflow: 100,
-        balance_airflow: false,
-      },
-    ]);
-
-    const units = makePayload().units;
-    expect(buildDefaultFavoriteName(units, { slave_2: "supply" })).toBe("");
-    expect(
-      buildDefaultFavoriteName(units, {
-        slave_2: "supply",
-        slave_3: "supply",
-        slave_4: "extract",
-      }),
-    ).toBe("Living Room +1 → Bath");
-    expect(
-      buildDefaultFavoriteName(
-        [
-          makeUnit({ key: "a", name: "Very Long Living Room Name North Wing" }),
-          makeUnit({ key: "b", name: "Very Long Bathroom Name South Wing" }),
-        ],
-        { a: "supply", b: "extract" },
-      ).length,
-    ).toBeLessThanOrEqual(MAX_FAVORITE_NAME_LENGTH);
-
-    // Duplicate favorite names are disambiguated case-insensitively and missing unit refs are counted.
-    const firstFav = createLocalFavorite(
-      "Summer Night",
-      units,
-      { slave_2: "supply", slave_4: "extract" },
-      40,
-      true,
-      [],
-    );
-    expect(firstFav?.favorite.name).toBe("Summer Night");
-    const dupFav = createLocalFavorite(
-      "summer night",
-      units,
-      { slave_2: "supply", slave_4: "extract" },
-      40,
-      true,
-      firstFav?.next ?? [],
-    );
-    expect(dupFav?.favorite.name).toBe("summer night (2)");
-    expect(
-      buildDefaultFavoriteName(units, { slave_2: "supply", slave_4: "extract" }, [
-        {
-          id: "f_default",
-          name: "Living Room → Bath",
-          supply_units: ["slave_2"],
-          extract_units: ["slave_4"],
-          airflow: 35,
-          balance_airflow: true,
-        },
-      ]),
-    ).toBe("Living Room → Bath (2)");
-    expect(
-      countMissingUnitRefs(units, {
-        supply_units: ["slave_2", "slave_deleted"],
-        extract_units: ["slave_99"],
-      }),
-    ).toBe(2);
-
-    // createLocalFavorite validation, max cap, removeLocalFavorite, and entry_id isolation
-    expect(
-      createLocalFavorite("   ", units, { slave_2: "supply", slave_3: "extract" }, 35, true, []),
-    ).toBeNull();
-    expect(createLocalFavorite("Bad", units, { slave_2: "supply" }, 35, true, [])).toBeNull();
-
-    let list: CrossVentLocalFavorite[] = [];
-    for (let i = 1; i <= MAX_LOCAL_FAVORITES; i += 1) {
-      const created = createLocalFavorite(
-        `Fav ${i}`,
-        units,
-        { slave_2: "supply", slave_4: "extract" },
-        25 + i * 5,
-        i % 2 === 0,
-        list,
-      );
-      expect(created).not.toBeNull();
-      list = created?.next ?? list;
-    }
-    expect(list).toHaveLength(MAX_LOCAL_FAVORITES);
-    expect(
-      createLocalFavorite(
-        "Overflow",
-        units,
-        { slave_2: "supply", slave_4: "extract" },
-        35,
-        true,
-        list,
-      ),
-    ).toBeNull();
-
-    expect(saveLocalFavorites("entry_a", list, memStorage)).toBe(true);
-    expect(loadLocalFavorites("entry_a", memStorage)).toEqual(list);
-    expect(loadLocalFavorites("entry_b", memStorage)).toEqual([]);
-    expect(removeLocalFavorite(list, list[0].id)).toHaveLength(MAX_LOCAL_FAVORITES - 1);
-  });
-
-  it("guards non-finite/negative solver inputs, active draft fallbacks, suggestion boundaries, and corrupt favorites", () => {
-    // Non-finite / negative / fractional inputs in solver functions never return NaN or hang.
-    expect(distributeAirflow(Number.NaN, [97, 100])).toEqual([0, 0]);
-    expect(distributeAirflow(Number.POSITIVE_INFINITY, [97, 100])).toEqual([0, 0]);
-    expect(distributeAirflow(-20, [97, 100])).toEqual([0, 0]);
-    expect(distributeAirflow(5, [Number.NaN, 100])).toEqual([2, 3]);
-
-    expect(computeMaxFeasibleAirflow([Number.POSITIVE_INFINITY], [100], true)).toBe(0);
-    expect(computeMaxFeasibleAirflow([Number.NaN, 100], [100], false)).toBe(0);
-    expect(computeMaxFeasibleAirflow([97.9], [100], false)).toBe(97);
-    expect(computeMaxFeasibleAirflow([-5], [100], true)).toBe(0);
-
-    // Non-finite airflow, NaN/negative max_airflow, 0-unit list, and whitespace device_id in computeCrossVentPlan.
-    const zeroPlan = computeCrossVentPlan([], {}, Number.NaN, true);
-    expect(zeroPlan).toMatchObject({
-      totalSupply: 0,
-      totalExtract: 0,
-      balanced: false,
-      maxFeasibleAirflow: 0,
-      canStart: false,
-    });
-    const badUnitsPlan = computeCrossVentPlan(
-      [
-        makeUnit({ key: "slave_2", name: "Living", max_airflow: Number.NaN, device_id: "   " }),
-        makeUnit({ key: "slave_3", name: "Bath", max_airflow: 97 }),
-      ],
-      { slave_2: "supply", slave_3: "extract" },
-      Number.NaN,
-      true,
-    );
-    expect(badUnitsPlan.canStart).toBe(false);
-    expect(badUnitsPlan.supplyAssignments[0]?.exceedsMax).toBe(true);
-    expect(badUnitsPlan.issues.map((i) => i.kind)).toEqual(["device_missing", "capacity"]);
-    expect(badUnitsPlan.issues.find((i) => i.kind === "capacity")?.units).toEqual([
-      "Living (1/0\u00a0m³/h)",
-    ]);
-
-    // rolesFromActiveCrossVent ignores null/non-finite flows; draftFromActiveCrossVent handles extract-only,
-    // zero active units (ignoring stale activeCv totals), and non-finite activeCv totals.
-    expect(
-      rolesFromActiveCrossVent([
-        makeUnit({ key: "a", name: "A", supply_air_flow: null, extract_air_flow: 30 }),
-        makeUnit({
-          key: "b",
-          name: "B",
-          supply_air_flow: Number.POSITIVE_INFINITY,
-          extract_air_flow: 0,
-        }),
-      ]),
-    ).toEqual({ a: "neutral", b: "neutral" });
-
-    expect(
-      draftFromActiveCrossVent(
-        [makeUnit({ key: "slave_4", name: "Bath", supply_air_flow: 0, extract_air_flow: 52 })],
-        {
-          active: true,
-          supply_units: [],
-          extract_units: ["Bath"],
-          supply_flow: Number.NaN,
-          extract_flow: Number.POSITIVE_INFINITY,
-        },
-      ),
-    ).toEqual({ roles: { slave_4: "extract" }, airflow: 52, balanceAirflow: true });
-
-    expect(
-      draftFromActiveCrossVent(
-        [
-          makeUnit({
-            key: "slave_2",
-            name: "Living",
-            supply_air_flow: null,
-            extract_air_flow: null,
-          }),
-        ],
-        {
-          active: true,
-          supply_units: ["Living"],
-          extract_units: ["Bath"],
-          supply_flow: 60,
-          extract_flow: 60,
-        },
-      ),
-    ).toEqual({ roles: { slave_2: "neutral" }, airflow: 30, balanceAirflow: true });
-
-    // Config & preset reference deduplication and omitted sides.
-    const partialPresetConfig = normalizeCrossVentConfig({
-      presets: [{ name: "Extract only", extract_units: ["slave_4", " slave_4 "] }],
-    });
-    expect(partialPresetConfig.presets).toEqual([
-      { name: "Extract only", extract_units: ["slave_4"] },
-    ]);
-    const payload = makePayload();
-    expect(rolesFromPreset(payload.units, { name: "Empty" })).toEqual({
-      slave_2: "neutral",
-      slave_3: "neutral",
-      slave_4: "neutral",
-    });
-    expect(
-      countMissingUnitRefs(payload.units, {
-        supply_units: ["ghost_a", "ghost_a"],
-        extract_units: ["ghost_a"],
-      }),
-    ).toBe(1);
-    expect(countMissingUnitRefs(payload.units, {})).toBe(0);
-
-    // Summer cooling IEEE 754 exact boundary (32.3 - 30.8 = 1.4999999999999964, 32.3 - 31.8 = 0.49999999999999645)
-    // still qualifies, while insufficient room spread (< 0.5 °C) and 0-capacity/whitespace-device units are excluded.
+    // IEEE 754 exact boundary (32.3 - 30.8 = 1.4999999999999964, 32.3 - 31.8 = 0.49999999999999645)
+    // still qualifies, while 0-capacity and whitespace-device units are excluded.
     const boundarySuggestions = computeSmartCrossVentSuggestions(
       makePayload({
         outdoor_air_temperature: 30.8,
@@ -1095,10 +1093,10 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
         outdoorTemp: 30.8,
       },
     ]);
-    // rolesMatchSuggestion defaults missing role keys to "neutral".
+    // rolesMatchSuggestion defaults omitted role keys to "neutral".
     expect(
       rolesMatchSuggestion(
-        payload.units,
+        makePayload().units,
         { slave_2: "extract", slave_3: "supply" },
         boundarySuggestions[0],
       ),
@@ -1129,49 +1127,78 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       ),
     ).toEqual([]);
 
-    // Air-quality peak CO₂ & humidity pick exact maximum across multiple burdened rooms.
-    const multiBurdened = computeSmartCrossVentSuggestions(
-      makePayload({
-        outdoor_air_temperature: 6.0,
-        units: [
-          makeUnit({
-            key: "slave_2",
-            name: "Living",
-            co2_extract_air: 1100,
-            humidity_extract_air: 68,
-          }),
-          makeUnit({
-            key: "slave_3",
-            name: "Bedroom",
-            co2_extract_air: 1450,
-            humidity_extract_air: 74,
-          }),
-          makeUnit({
-            key: "slave_4",
-            name: "Office",
-            co2_extract_air: 1020,
-            humidity_extract_air: 66,
-          }),
-          makeUnit({
-            key: "slave_5",
-            name: "Hall",
-            co2_extract_air: 520,
-            humidity_extract_air: 45,
-          }),
-        ],
-      }),
-    );
-    expect(multiBurdened).toEqual([
+    // gateway_connected === false and NaN/Infinity telemetry return no invalid suggestions.
+    expect(
+      computeSmartCrossVentSuggestions(
+        makePayload({
+          gateway_connected: false,
+          outdoor_air_temperature: 17.0,
+          units: [
+            makeUnit({ key: "slave_2", name: "Living", extract_air_temperature: 26.0 }),
+            makeUnit({ key: "slave_3", name: "Bedroom", extract_air_temperature: 22.0 }),
+          ],
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      computeSmartCrossVentSuggestions(
+        makePayload({
+          outdoor_air_temperature: Number.NaN,
+          units: [
+            makeUnit({
+              key: "slave_2",
+              name: "Living",
+              extract_air_temperature: Number.POSITIVE_INFINITY,
+              co2_extract_air: Number.NaN,
+              humidity_extract_air: Number.POSITIVE_INFINITY,
+            }),
+            makeUnit({
+              key: "slave_3",
+              name: "Bedroom",
+              extract_air_temperature: 22.0,
+              co2_extract_air: 500,
+              humidity_extract_air: 45,
+            }),
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("sanitizes corrupt local favorite records and enforces entry caps and non-overlapping sides", () => {
+    expect(sanitizeLocalFavorites("not-array")).toEqual([]);
+    expect(
+      sanitizeLocalFavorites([
+        null,
+        { id: "", name: "No ID", supply_units: ["a"], extract_units: ["b"] },
+        { id: "1", name: "  ", supply_units: ["a"], extract_units: ["b"] },
+        { id: "1", name: "Empty side", supply_units: [], extract_units: ["b"] },
+        {
+          id: "ok1",
+          name: "  Night  ",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_3"],
+          airflow: 150,
+          balance_airflow: false,
+        },
+        {
+          id: "ok1",
+          name: "Duplicate ID",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_3"],
+        },
+      ]),
+    ).toEqual([
       {
-        kind: "air_quality",
-        supplyKeys: ["slave_5"],
-        extractKeys: ["slave_2", "slave_3", "slave_4"],
-        peakCo2: 1450,
-        peakHumidity: 74,
+        id: "ok1",
+        name: "Night",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_3"],
+        airflow: 100,
+        balance_airflow: false,
       },
     ]);
 
-    // Corrupt favorites sanitization: non-string fields, overlapping supply/extract, defaults, cap at MAX_LOCAL_FAVORITES.
     const sanitized = sanitizeLocalFavorites([
       { id: 123, name: "Numeric id", supply_units: ["a"], extract_units: ["b"] },
       { id: "bad_name", name: 456, supply_units: ["a"], extract_units: ["b"] },
@@ -1205,29 +1232,95 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       airflow: 30,
       balance_airflow: true,
     });
+  });
 
-    // Disambiguation skips multiple existing numbered suffixes and createLocalFavorite guards non-finite airflow.
+  it("disambiguates favorite names, enforces max cap, and isolates per-entry storage safely", () => {
+    expect(localFavoritesStorageKey("entry_a")).toBe("meltem_cross_vent_favorites_v1:entry_a");
+    expect(localFavoritesStorageKey("  ")).toBe("meltem_cross_vent_favorites_v1:default");
+
+    const map = new Map<string, string>();
+    const memStorage: CrossVentStorageLike = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => {
+        map.set(k, v);
+      },
+    };
+    const throwingStorage: CrossVentStorageLike = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("quota");
+      },
+    };
+
+    expect(loadLocalFavorites("entry_a", null)).toEqual([]);
+    expect(saveLocalFavorites("entry_a", [], null)).toBe(false);
+    expect(loadLocalFavorites("entry_a", throwingStorage)).toEqual([]);
+    expect(saveLocalFavorites("entry_a", [], throwingStorage)).toBe(false);
+
+    // Corrupt JSON returns [] cleanly.
+    map.set(localFavoritesStorageKey("entry_a"), "{not-json");
+    expect(loadLocalFavorites("entry_a", memStorage)).toEqual([]);
+
+    const units = makePayload().units;
+    expect(buildDefaultFavoriteName(units, { slave_2: "supply" })).toBe("");
+    expect(
+      buildDefaultFavoriteName(units, {
+        slave_2: "supply",
+        slave_3: "supply",
+        slave_4: "extract",
+      }),
+    ).toBe("Living Room +1 → Bath");
+    expect(
+      buildDefaultFavoriteName(
+        [
+          makeUnit({ key: "a", name: "Very Long Living Room Name North Wing" }),
+          makeUnit({ key: "b", name: "Very Long Bathroom Name South Wing" }),
+        ],
+        { a: "supply", b: "extract" },
+      ).length,
+    ).toBeLessThanOrEqual(MAX_FAVORITE_NAME_LENGTH);
+
+    // Case-insensitive disambiguation and multi-suffix skipping + non-finite airflow fallback
+    const firstFav = createLocalFavorite(
+      "Summer Night",
+      units,
+      { slave_2: "supply", slave_4: "extract" },
+      40,
+      true,
+      [],
+    );
+    expect(firstFav?.favorite.name).toBe("Summer Night");
+    const dupFav = createLocalFavorite(
+      "summer night",
+      units,
+      { slave_2: "supply", slave_4: "extract" },
+      40,
+      true,
+      firstFav?.next ?? [],
+    );
+    expect(dupFav?.favorite.name).toBe("summer night (2)");
+    expect(
+      buildDefaultFavoriteName(units, { slave_2: "supply", slave_4: "extract" }, [
+        {
+          id: "f_default",
+          name: "Living Room → Bath",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_4"],
+          airflow: 35,
+          balance_airflow: true,
+        },
+      ]),
+    ).toBe("Living Room → Bath (2)");
+
     const existingNumbered: CrossVentLocalFavorite[] = [
-      {
-        id: "1",
-        name: "Night",
-        supply_units: ["slave_2"],
-        extract_units: ["slave_3"],
-        airflow: 30,
-        balance_airflow: true,
-      },
-      {
-        id: "2",
-        name: "Night (2)",
-        supply_units: ["slave_2"],
-        extract_units: ["slave_3"],
-        airflow: 30,
-        balance_airflow: true,
-      },
+      { ...makeSeedFavorites(1, "Night")[0], id: "1", name: "Night", airflow: 30 },
+      { ...makeSeedFavorites(1, "Night")[0], id: "2", name: "Night (2)", airflow: 30 },
     ];
     const thirdFav = createLocalFavorite(
       "Night",
-      payload.units,
+      units,
       { slave_2: "supply", slave_3: "extract" },
       Number.NaN,
       false,
@@ -1236,106 +1329,83 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     expect(thirdFav?.favorite.name).toBe("Night (3)");
     expect(thirdFav?.favorite.airflow).toBe(30);
 
-    // _safeBrowserStorage tolerates throwing or broken localStorage globals.
-    const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-    try {
-      Object.defineProperty(globalThis, "localStorage", {
-        configurable: true,
+    // Validation, max cap, removeLocalFavorite, and entry_id isolation
+    expect(
+      createLocalFavorite("   ", units, { slave_2: "supply", slave_3: "extract" }, 35, true, []),
+    ).toBeNull();
+    expect(createLocalFavorite("Bad", units, { slave_2: "supply" }, 35, true, [])).toBeNull();
+
+    let list: CrossVentLocalFavorite[] = [];
+    for (let i = 1; i <= MAX_LOCAL_FAVORITES; i += 1) {
+      const created = createLocalFavorite(
+        `Fav ${i}`,
+        units,
+        { slave_2: "supply", slave_4: "extract" },
+        25 + i * 5,
+        i % 2 === 0,
+        list,
+      );
+      expect(created).not.toBeNull();
+      list = created?.next ?? list;
+    }
+    expect(list).toHaveLength(MAX_LOCAL_FAVORITES);
+    expect(
+      createLocalFavorite(
+        "Overflow",
+        units,
+        { slave_2: "supply", slave_4: "extract" },
+        35,
+        true,
+        list,
+      ),
+    ).toBeNull();
+
+    expect(saveLocalFavorites("entry_a", list, memStorage)).toBe(true);
+    expect(loadLocalFavorites("entry_a", memStorage)).toEqual(list);
+    expect(loadLocalFavorites("entry_b", memStorage)).toEqual([]);
+    expect(removeLocalFavorite(list, list[0].id)).toHaveLength(MAX_LOCAL_FAVORITES - 1);
+
+    // Default browser storage lookup tolerates throwing getter or broken stub globals.
+    withLocalStorageDescriptor(
+      globalThis,
+      {
         get() {
           throw new Error("SecurityError");
         },
-      });
-      expect(loadLocalFavorites("entry_sec")).toEqual([]);
-      expect(saveLocalFavorites("entry_sec", [])).toBe(false);
-
-      Object.defineProperty(globalThis, "localStorage", {
-        configurable: true,
-        value: {},
-      });
+      },
+      () => {
+        expect(loadLocalFavorites("entry_sec")).toEqual([]);
+        expect(saveLocalFavorites("entry_sec", [])).toBe(false);
+      },
+    );
+    withLocalStorageDescriptor(globalThis, { value: {} }, () => {
       expect(loadLocalFavorites("entry_stub")).toEqual([]);
       expect(saveLocalFavorites("entry_stub", [])).toBe(false);
-    } finally {
-      if (origStorageDesc) {
-        Object.defineProperty(globalThis, "localStorage", origStorageDesc);
-      }
-    }
-
-    // summarizeCrossVentWriteState: neutral pending unit does not mark activePending,
-    // while unnamed unit with live one-sided flow does.
-    const activeNoMatch = summarizeCrossVentWriteState(
-      [
-        makeUnit({
-          key: "slave_2",
-          name: "Hall",
-          write_status: "pending",
-          supply_air_flow: 30,
-          extract_air_flow: 30,
-        }),
-      ],
-      {
-        active: true,
-        supply_units: ["Living Room"],
-        extract_units: ["Bath"],
-        supply_flow: 40,
-        extract_flow: 40,
-      },
-    );
-    expect(activeNoMatch.hasPending).toBe(true);
-    expect(activeNoMatch.activePending).toBe(false);
-
-    const activeFlowFallback = summarizeCrossVentWriteState(
-      [
-        makeUnit({
-          key: "slave_2",
-          name: "Hall",
-          write_status: "pending",
-          supply_air_flow: 0,
-          extract_air_flow: 40,
-        }),
-      ],
-      {
-        active: true,
-        supply_units: ["Living Room"],
-        extract_units: ["Bath"],
-        supply_flow: 40,
-        extract_flow: 40,
-      },
-    );
-    expect(activeFlowFallback.activePending).toBe(true);
+    });
   });
 });
 
 describe("MeltemCrossVentilationCard DOM & service interactions", () => {
   it("renders loading skeleton, error/retry, post-load banner, found:false, and < 2 units states", async () => {
-    const card = document.createElement("mv-test-cross-vent-card") as MeltemCrossVentilationCard;
+    const card = mountCard<MeltemCrossVentilationCard>("mv-test-cross-vent-card");
     expect(() => card.setConfig(null as unknown as CrossVentCardConfig)).toThrow(
       "Invalid configuration",
     );
-
     card.setConfig({ show_header: true });
-    document.body.appendChild(card);
 
-    // Loading skeleton while initial callWS promise is pending
-    let rejectFirst!: (err: Error) => void;
+    const firstFetch = createDeferred<CrossVentilationPayload>();
     let mode: "pending" | "not_found" | "one_unit" | "ok" | "post_error" = "pending";
-    const callWS = mockCallWS(
-      () =>
-        new Promise<CrossVentilationPayload>((resolve, reject) => {
-          if (mode === "pending") {
-            rejectFirst = reject;
-          } else if (mode === "not_found") {
-            resolve(makePayload({ found: false, units: [] }));
-          } else if (mode === "one_unit") {
-            resolve(makePayload({ units: [makeUnit({ key: "slave_2", name: "Only" })] }));
-          } else if (mode === "ok") {
-            resolve(makePayload());
-          } else {
-            reject(new Error("post-load refresh failed"));
-          }
-        }),
-    );
+    const callWS = mockCallWS(() => {
+      if (mode === "pending") return firstFetch.promise;
+      if (mode === "not_found") return makePayload({ found: false, units: [] });
+      if (mode === "one_unit") {
+        return makePayload({ units: [makeUnit({ key: "slave_2", name: "Only" })] });
+      }
+      if (mode === "ok") return makePayload();
+      return Promise.reject(new Error("post-load refresh failed"));
+    });
 
-    card.hass = makeMockHass({
+    const hass: MockHomeAssistant = makeMockHass({
       states: {
         "binary_sensor.meltem_gateway_conn": {
           state: "on",
@@ -1345,21 +1415,21 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       },
       callWS,
     });
+    card.hass = hass;
     await card.updateComplete;
 
-    const skel = card.shadowRoot?.querySelector(".mv-skeleton");
-    expect(skel).not.toBeNull();
-    expect(skel?.getAttribute("aria-busy")).toBe("true");
+    const skel = queryRequired(card, ".mv-skeleton");
+    expect(skel.getAttribute("aria-busy")).toBe("true");
 
     // Reject initial fetch -> full error chrome with retry
-    rejectFirst(new Error("ws offline"));
+    firstFetch.reject(new Error("ws offline"));
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
     });
 
     // Retry -> found: false empty state
     mode = "not_found";
-    (card.shadowRoot?.querySelector(".mv-retry-btn") as HTMLButtonElement | null)?.click();
+    clickButton(card, ".mv-retry-btn");
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-empty-state")?.textContent).toContain(
         "No Meltem units configured",
@@ -1384,7 +1454,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
 
     mode = "post_error";
     card.hass = {
-      ...card.hass,
+      ...hass,
       states: {
         "binary_sensor.meltem_gateway_conn": {
           state: "off",
@@ -1400,32 +1470,27 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     });
   });
 
-  it("supports 3-way assignment, presets, capacity recovery, direction swap, and start", async () => {
-    const { hass, callService } = makeSubHass(makePayload());
-    const card = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
-      {
-        show_header: true,
-        default_airflow: 30,
-        default_balance_airflow: true,
-        presets: [
-          {
-            name: "Night cool",
-            supply_units: ["slave_2", "slave_3"],
-            extract_units: ["slave_4"],
-            airflow: 60,
-            balance_airflow: true,
-          },
-        ],
-      },
-      hass,
-    );
-    expect(card.hass).toBe(hass);
-
-    await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelectorAll(".mv-cv-unit-row").length).toBe(3);
+  it("supports 3-way assignment, YAML presets (including partial presets), capacity recovery, direction swap, and start", async () => {
+    const { card, hass, callService } = await mountSubCrossVentCard(makePayload(), {
+      show_header: true,
+      default_airflow: 30,
+      default_balance_airflow: true,
+      presets: [
+        {
+          name: "Night cool",
+          supply_units: ["slave_2", "slave_3"],
+          extract_units: ["slave_4"],
+          airflow: 60,
+          balance_airflow: true,
+        },
+        {
+          name: "Roles only",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_3"],
+        },
+      ],
     });
-    await card.updateComplete;
+    expect(card.hass).toBe(hass);
 
     // Persistent status live regions exist even when idle/empty
     expect(
@@ -1434,78 +1499,78 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     expect(
       card.shadowRoot?.querySelector(".mv-alert-stack.is-empty[role='status']"),
     ).not.toBeNull();
-    expect(card.shadowRoot?.querySelector("ha-card")?.className).toContain("tone-green");
+    expect(queryRequired(card, "ha-card").className).toContain("tone-green");
 
     // Presets group and aria-pressed semantics
-    const presetsRow = card.shadowRoot?.querySelector(".mv-cv-presets-row");
-    expect(presetsRow?.getAttribute("role")).toBe("group");
-    const presetBtn = card.shadowRoot?.querySelector(".mv-cv-preset-btn") as HTMLButtonElement;
-    expect(presetBtn.getAttribute("aria-pressed")).toBe("false");
+    const presetsRow = queryRequired(card, ".mv-cv-presets-row");
+    expect(presetsRow.getAttribute("role")).toBe("group");
+    const presetButtons = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-cv-preset-btn");
+    expect(presetButtons).toHaveLength(2);
+    const overloadPresetBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-preset-btn");
+    expect(overloadPresetBtn.getAttribute("aria-pressed")).toBe("false");
 
     // Tooltip label is distinct from switch label
-    const balanceTooltip = card.shadowRoot?.querySelector(
-      ".mv-cv-balance-wrap mv-tooltip",
-    ) as HTMLElement & {
-      label: string;
-    };
+    const balanceTooltip = queryRequired<MeltemTooltip>(card, ".mv-cv-balance-wrap mv-tooltip");
     expect(balanceTooltip.label).not.toBe(CROSS_VENT_CARD_I18N.en.balance_toggle);
 
     // Apply preset that overloads Bath (2 * 60 = 120 > 97) -> capacity warning, aria-invalid on slider & quick-fix button
-    presetBtn.click();
+    overloadPresetBtn.click();
     await card.updateComplete;
-    expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
-    const startBtn = card.shadowRoot?.querySelector(".mv-cv-start-btn") as HTMLButtonElement;
+    expect(overloadPresetBtn.getAttribute("aria-pressed")).toBe("true");
+    const startBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn");
     expect(startBtn.disabled).toBe(true);
     expect(card.shadowRoot?.textContent).toContain("48 m³/h");
 
-    const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement & {
-      invalid: boolean;
-      description: string;
-    };
+    const slider = sliderEl(card);
     expect(slider.invalid).toBe(true);
     expect(slider.description).toContain("48");
 
     // Screen-reader text on overloaded preview pill & live flow
-    expect(
-      card.shadowRoot?.querySelector(".mv-cv-flow-pill.is-overloaded .mv-sr-only")?.textContent,
-    ).toContain("exceeds max 97");
-    expect(card.shadowRoot?.querySelector(".mv-cv-ctx-item .mv-sr-only")?.textContent).toContain(
+    expect(queryRequired(card, ".mv-cv-flow-pill.is-overloaded .mv-sr-only").textContent).toContain(
+      "exceeds max 97",
+    );
+    expect(queryRequired(card, ".mv-cv-ctx-item .mv-sr-only").textContent).toContain(
       "Supply 35 m³/h, Extract 35 m³/h",
     );
 
     // Click "Use 48 m³/h" to fix capacity overflow and re-enable Start
-    (card.shadowRoot?.querySelector(".mv-cv-issue-action") as HTMLButtonElement | null)?.click();
+    clickButton(card, ".mv-cv-issue-action");
     await card.updateComplete;
     expect(startBtn.disabled).toBe(false);
     expect(slider.invalid).toBe(false);
 
-    // Direct role clicks on supply & extract buttons
-    const livingRow = card.shadowRoot?.querySelector('[data-unit-key="slave_2"]');
-    const bathRow = card.shadowRoot?.querySelector('[data-unit-key="slave_4"]');
-    (livingRow?.querySelector(".role-extract") as HTMLButtonElement | null)?.click();
-    (bathRow?.querySelector(".role-supply") as HTMLButtonElement | null)?.click();
-    await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-cv-flow-group")?.textContent).toContain("Bath");
-
-    // Swap direction and toggle auto-balance off/on
-    (card.shadowRoot?.querySelector(".mv-cv-swap-btn") as HTMLButtonElement | null)?.click();
-    await card.updateComplete;
-    const flowGroups = card.shadowRoot?.querySelectorAll(".mv-cv-flow-group");
-    expect(flowGroups?.[1]?.textContent).toContain("Bath");
-
-    const balanceBtn = card.shadowRoot?.querySelector(".mv-cv-balance-btn") as HTMLButtonElement;
+    // Toggle auto-balance off, then apply a partial YAML preset omitting airflow & balance_airflow -> both preserved
+    const balanceBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-balance-btn");
     expect(balanceBtn.getAttribute("role")).toBe("switch");
     balanceBtn.click();
     await card.updateComplete;
     expect(balanceBtn.getAttribute("aria-checked")).toBe("false");
+
+    presetButtons?.[1]?.click();
+    await card.updateComplete;
+    expect(presetButtons?.[1]?.getAttribute("aria-pressed")).toBe("true");
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("48\u00a0m³/h");
+    expect(balanceBtn.getAttribute("aria-checked")).toBe("false");
+
+    // Direct role clicks on supply & extract buttons
+    await setUnitRole(card, "slave_2", "extract");
+    await setUnitRole(card, "slave_3", "supply");
+    await setUnitRole(card, "slave_4", "supply");
+    expect(queryRequired(card, ".mv-cv-flow-group").textContent).toContain("Bath");
+
+    // Swap direction and toggle auto-balance back on
+    clickButton(card, ".mv-cv-swap-btn");
+    await card.updateComplete;
+    const flowGroups = card.shadowRoot?.querySelectorAll(".mv-cv-flow-group");
+    expect(flowGroups?.[1]?.textContent).toContain("Bath");
+
     balanceBtn.click();
     await card.updateComplete;
     expect(balanceBtn.getAttribute("aria-checked")).toBe("true");
 
     // Slider preview & commit update airflow live
-    slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 35 } }));
-    slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 35 } }));
-    await card.updateComplete;
+    await dispatchSliderEvent(card, "airflow-preview", 35);
+    await dispatchSliderEvent(card, "airflow-commit", 35);
 
     // Start cross-ventilation -> exact service call
     startBtn.click();
@@ -1520,16 +1585,17 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     await settle(card);
   });
 
-  it("handles active banner, balanced return, frost locks, write badges, neutral-unbalanced note, and service errors", async () => {
-    const { hass, push, callService } = makeSubHass(
+  it("handles active banner, balanced return clamping, frost locks, write-issue severities, neutral note, and service errors", async () => {
+    const { card, push, callService } = await mountSubCrossVentCard(
       makePayload({
-        active_cross_ventilation: {
+        max_common_airflow: 25,
+        active_cross_ventilation: makeActiveCrossVentilation({
           active: true,
           supply_units: ["Living Room", "Bedroom"],
           extract_units: ["Bath"],
           supply_flow: 70,
           extract_flow: 70,
-        },
+        }),
         units: [
           makeUnit({
             key: "slave_2",
@@ -1548,45 +1614,56 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
           makeUnit({ key: "slave_4", name: "Bath", supply_air_flow: 0, extract_air_flow: 70 }),
         ],
       }),
-    );
-    const card = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
       { show_header: true, default_airflow: 35 },
-      hass,
+      {},
+      ".mv-cross-banner",
     );
 
-    await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
-    });
-    await card.updateComplete;
-
-    const startBtn = card.shadowRoot?.querySelector(".mv-cv-start-btn") as HTMLButtonElement;
-    const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
+    const startBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn");
     expect(card.shadowRoot?.querySelector(".mv-cv-banner-pending")).not.toBeNull();
     expect(card.shadowRoot?.querySelector('[data-write-kind="pending"]')).not.toBeNull();
     expect(startBtn.textContent).toContain("Update cross-ventilation");
+    expect(queryRequired(card, ".mv-cv-resume-btn").textContent).toContain("25 m³/h");
 
-    (card.shadowRoot?.querySelector(".mv-cv-resume-btn") as HTMLButtonElement | null)?.click();
+    // Balanced return clamps to max_common_airflow (25 < 35)
+    clickButton(card, ".mv-cv-resume-btn");
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith(
         "meltem_ventilation",
         "set_airflow",
-        { supply_airflow: 35, extract_airflow: 35 },
+        { supply_airflow: 25, extract_airflow: 25 },
         { device_id: "dev_gateway" },
       );
     });
     await settle(card);
 
-    // Frost protection disables unit's supply/extract buttons & blocks start;
-    // write mismatch/failed surface unit badges + tooltip + system alert.
+    // Warning-only write issue (mismatch without detail) renders warning severity without empty "()"
     push(
       makePayload({
         units: [
+          makeUnit({ key: "slave_2", name: "Living Room" }),
           makeUnit({
-            key: "slave_2",
-            name: "Living Room",
-            frost_protection_active: true,
+            key: "slave_3",
+            name: "Bedroom",
+            write_status: "mismatch",
+            write_status_detail: null,
           }),
+          makeUnit({ key: "slave_4", name: "Bath" }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    const warnAlert = queryRequired(card, ".mv-cv-write-alert");
+    expect(warnAlert.className).toContain("sev-warning");
+    expect(warnAlert.textContent).toContain("Bedroom");
+    expect(warnAlert.textContent).not.toContain("()");
+
+    // Frost protection disables unit's supply/extract buttons & blocks start;
+    // write mismatch/failed surface unit badges + tooltip + error-severity system alert.
+    push(
+      makePayload({
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", frost_protection_active: true }),
           makeUnit({
             key: "slave_3",
             name: "Bedroom",
@@ -1606,31 +1683,21 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       }),
     );
     await card.updateComplete;
-    const livingSupplyBtn = card.shadowRoot?.querySelector(
-      '[data-unit-key="slave_2"] .role-supply',
-    ) as HTMLButtonElement;
-    expect(livingSupplyBtn.disabled).toBe(true);
+    expect(
+      queryRequired<HTMLButtonElement>(card, '[data-unit-key="slave_2"] .role-supply').disabled,
+    ).toBe(true);
     expect(startBtn.disabled).toBe(true);
     expect(
       card.shadowRoot?.querySelector('[data-write-kind="mismatch"] mv-tooltip'),
     ).not.toBeNull();
     expect(card.shadowRoot?.querySelector('[data-write-kind="failed"]')).not.toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-cv-write-alert")?.textContent).toContain(
-      "Modbus timeout",
-    );
+    const failAlert = queryRequired(card, ".mv-cv-write-alert");
+    expect(failAlert.className).toContain("sev-error");
+    expect(failAlert.textContent).toContain("Modbus timeout");
 
-    // Clearing frost unit back to Neutral and assigning Bath as supply + Living/Bedroom -> re-enables Start
-    (
-      card.shadowRoot?.querySelector(
-        '[data-unit-key="slave_2"] .role-neutral',
-      ) as HTMLButtonElement | null
-    )?.click();
-    (
-      card.shadowRoot?.querySelector(
-        '[data-unit-key="slave_4"] .role-supply',
-      ) as HTMLButtonElement | null
-    )?.click();
-    // Make slave_2 extract on next push so Start is valid
+    // Clearing frost unit back to Neutral and assigning Bath supply + Living extract -> re-enables Start
+    await setUnitRole(card, "slave_2", "neutral");
+    await setUnitRole(card, "slave_4", "supply");
     push(
       makePayload({
         units: [
@@ -1646,19 +1713,10 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       }),
     );
     await card.updateComplete;
-    (
-      card.shadowRoot?.querySelector(
-        '[data-unit-key="slave_2"] .role-extract',
-      ) as HTMLButtonElement | null
-    )?.click();
-    (
-      card.shadowRoot?.querySelector(
-        '[data-unit-key="slave_3"] .role-neutral',
-      ) as HTMLButtonElement | null
-    )?.click();
-    await card.updateComplete;
+    await setUnitRole(card, "slave_2", "extract");
+    await setUnitRole(card, "slave_3", "neutral");
     expect(startBtn.disabled).toBe(false);
-    expect(card.shadowRoot?.querySelector(".mv-cv-neutral-note")?.textContent).toContain("Bedroom");
+    expect(queryRequired(card, ".mv-cv-neutral-note").textContent).toContain("Bedroom");
 
     // Service error renders dismissible error box, and slider adjustment clears stale error
     callService.mockRejectedValueOnce(new Error("Frost lock rejected"));
@@ -1668,34 +1726,30 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         "Frost lock rejected",
       );
     });
-    slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 30 } }));
-    await card.updateComplete;
+    await dispatchSliderEvent(card, "airflow-commit", 30);
     expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
 
     // Resume error path & close button
     callService.mockRejectedValueOnce(new Error("Gateway busy"));
-    (card.shadowRoot?.querySelector(".mv-cv-resume-btn") as HTMLButtonElement | null)?.click();
+    clickButton(card, ".mv-cv-resume-btn");
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
         "Gateway busy",
       );
     });
-    (
-      card.shadowRoot?.querySelector(".mv-error-box .mv-retry-btn") as HTMLButtonElement | null
-    )?.click();
+    clickButton(card, ".mv-error-box .mv-retry-btn");
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
   });
 
   it("handles gateway offline, busy locking, aria-busy, callWS refresh after actions, and unmount safety", async () => {
-    let resolveService!: () => void;
-    const callService = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveService = resolve;
-        }),
-    );
+    const resumeCall = createDeferred<void>();
+    const startCall = createDeferred<void>();
+    const callService = mockCallService()
+      .mockReturnValueOnce(resumeCall.promise)
+      .mockReturnValueOnce(startCall.promise);
     const callWS = mockCallWS(async () => makePayload({ gateway_connected: false }));
+    const hass = makeMockHass({ callWS, callService });
     const card = mountCard<MeltemCrossVentilationCard>(
       "mv-test-cross-vent-card",
       {
@@ -1710,22 +1764,22 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
           },
         ],
       },
-      makeMockHass({ callWS, callService }),
+      hass,
     );
 
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-cv-gateway-offline")).not.toBeNull();
     });
-    const startBtn = card.shadowRoot?.querySelector(".mv-cv-start-btn") as HTMLButtonElement;
-    const resumeBtn = card.shadowRoot?.querySelector(".mv-cv-resume-btn") as HTMLButtonElement;
+    const startBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn");
+    const resumeBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-resume-btn");
     expect(startBtn.disabled).toBe(true);
     expect(resumeBtn.disabled).toBe(true);
-    expect(card.shadowRoot?.querySelector("ha-card")?.className).toContain("tone-red");
+    expect(queryRequired(card, "ha-card").className).toContain("tone-red");
 
     // Bring gateway back online via hass.states watchKey change (callWS fallback)
     callWS.mockResolvedValue(makePayload({ gateway_connected: true }));
     card.hass = {
-      ...card.hass,
+      ...hass,
       states: {
         "binary_sensor.meltem_gateway_conn": {
           state: "on",
@@ -1739,9 +1793,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     });
 
     // Trigger overload preset -> quick-fix button visible; start resume while busy -> disables quick-fix & sets aria-busy
-    (card.shadowRoot?.querySelector(".mv-cv-preset-btn") as HTMLButtonElement | null)?.click();
+    clickButton(card, ".mv-cv-preset-btn");
     await card.updateComplete;
-    const quickFix = card.shadowRoot?.querySelector(".mv-cv-issue-action") as HTMLButtonElement;
+    const quickFix = queryRequired<HTMLButtonElement>(card, ".mv-cv-issue-action");
     expect(quickFix.disabled).toBe(false);
 
     const callsBeforeResume = callWS.mock.calls.length;
@@ -1755,37 +1809,36 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     resumeBtn.click();
     expect(callService).toHaveBeenCalledTimes(1);
 
-    resolveService();
+    resumeCall.resolve();
     await vi.waitFor(() => {
       expect(resumeBtn.getAttribute("aria-busy")).toBe("false");
     });
     // Non-subscribed mode triggers callWS refresh after resume
     expect(callWS.mock.calls.length).toBeGreaterThan(callsBeforeResume);
 
-    // Fix capacity and verify Start busy + callWS refresh + unmount safety
+    // Fix capacity and verify Start busy + unmount mid-flight safety
     quickFix.click();
     await card.updateComplete;
     startBtn.click();
     await card.updateComplete;
     expect(startBtn.getAttribute("aria-busy")).toBe("true");
-    // Unmount mid-flight safely cancels pending UI update
     card.remove();
-    resolveService();
+    startCall.resolve();
     await settle(card);
     expect(callService).toHaveBeenCalledTimes(2);
   });
 
   it("hydrates active roles, airflow, and balance mode cleanly without clobbering user edits", async () => {
-    const { hass, push } = makeSubHass(
+    const { card, push } = await mountSubCrossVentCard(
       makePayload({
         language: "de",
-        active_cross_ventilation: {
+        active_cross_ventilation: makeActiveCrossVentilation({
           active: true,
           supply_units: ["Wohnzimmer"],
           extract_units: ["Bad"],
           supply_flow: 50,
           extract_flow: 50,
-        },
+        }),
         units: [
           makeUnit({
             key: "slave_2",
@@ -1793,48 +1846,34 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
             supply_air_flow: 50,
             extract_air_flow: 0,
           }),
-          makeUnit({
-            key: "slave_4",
-            name: "Bad",
-            supply_air_flow: 0,
-            extract_air_flow: 50,
-          }),
+          makeUnit({ key: "slave_4", name: "Bad", supply_air_flow: 0, extract_air_flow: 50 }),
         ],
       }),
-    );
-    const card = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
       { show_header: false },
-      hass,
+      {},
+      ".mv-cross-banner",
     );
 
-    await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
-    });
-    await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-      "50\u00a0m³/h",
-    );
-    const livingSupply = card.shadowRoot?.querySelector(
-      '[data-unit-key="slave_2"] .role-supply',
-    ) as HTMLButtonElement;
-    expect(livingSupply.getAttribute("aria-pressed")).toBe("true");
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("50\u00a0m³/h");
+    expect(
+      queryRequired<HTMLButtonElement>(card, '[data-unit-key="slave_2"] .role-supply').getAttribute(
+        "aria-pressed",
+      ),
+    ).toBe("true");
 
     // User edits slider -> subsequent WS push must NOT clobber user's edited draft
-    const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
-    slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 65 } }));
-    await card.updateComplete;
+    await dispatchSliderEvent(card, "airflow-commit", 65);
     push(
       makePayload({
         language: "de",
-        active_cross_ventilation: {
+        active_cross_ventilation: makeActiveCrossVentilation({
           active: true,
           supply_units: ["Wohnzimmer"],
           extract_units: ["Bad"],
           supply_flow: 40,
           extract_flow: 40,
-        },
+        }),
         units: [
           makeUnit({
             key: "slave_2",
@@ -1847,24 +1886,19 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       }),
     );
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-      "65\u00a0m³/h",
-    );
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("65\u00a0m³/h");
   });
 
-  it("syncs M-WRG-S 97 m³/h clamp, handles preset > 97, resets cleared defaults, and handles impossible capacity & missing gateway/device", async () => {
-    const { hass, push } = makeSubHass(
+  it("syncs M-WRG-S 97 m³/h clamp, handles preset > 97, resets cleared defaults, and guards impossible capacity & missing gateway/device", async () => {
+    const { card, push } = await mountSubCrossVentCard(
       makePayload({
         gateway_device_id: null,
         max_common_airflow: 97,
         units: [
-          makeUnit({ key: "slave_2", name: "Living", max_airflow: 97 }),
-          makeUnit({ key: "slave_3", name: "Bath", max_airflow: 97 }),
+          makeUnit({ key: "slave_2", name: "Living", profile: "s_f" }),
+          makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
         ],
       }),
-    );
-    const card = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
       {
         default_airflow: 100,
         default_balance_airflow: false,
@@ -1878,51 +1912,32 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
           },
         ],
       },
-      hass,
+      {},
+      "mv-airflow-slider",
     );
-
-    await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector("mv-airflow-slider")).not.toBeNull();
-    });
-    await card.updateComplete;
 
     // Initial default_airflow: 100 clamps cleanly to 97 on all-M-WRG-S house
-    const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement & {
-      max: number;
-      value: number;
-      softMax: number | null;
-      invalid: boolean;
-    };
+    const slider = sliderEl(card);
     expect(slider.max).toBe(97);
     expect(slider.value).toBe(97);
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-      "97\u00a0m³/h",
-    );
-    expect(
-      (card.shadowRoot?.querySelector(".mv-cv-resume-btn") as HTMLButtonElement | null)?.disabled,
-    ).toBe(true);
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("97\u00a0m³/h");
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-resume-btn").disabled).toBe(true);
 
     // Preset with airflow 100 keeps slider, readout, and softMax=97 completely in sync
-    (card.shadowRoot?.querySelector(".mv-cv-preset-btn") as HTMLButtonElement | null)?.click();
+    clickButton(card, ".mv-cv-preset-btn");
     await card.updateComplete;
     expect(slider.max).toBe(100);
     expect(slider.value).toBe(100);
     expect(slider.softMax).toBe(97);
     expect(slider.invalid).toBe(true);
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-      "100\u00a0m³/h",
-    );
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("100\u00a0m³/h");
 
     // Re-calling setConfig with cleared defaults resets airflow=30, balance=true, and activePreset=null
     card.setConfig({});
     await card.updateComplete;
     expect(slider.max).toBe(97);
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-      "30\u00a0m³/h",
-    );
-    expect(card.shadowRoot?.querySelector(".mv-cv-balance-btn")?.getAttribute("aria-checked")).toBe(
-      "true",
-    );
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("30\u00a0m³/h");
+    expect(queryRequired(card, ".mv-cv-balance-btn").getAttribute("aria-checked")).toBe("true");
     expect(card.shadowRoot?.querySelector(".mv-cv-presets")).toBeNull();
 
     // Missing device_id disables supply/extract; impossible 0-capacity does NOT render "0 m³/h" or quick-fix
@@ -1930,72 +1945,24 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       makePayload({
         units: [
           makeUnit({ key: "slave_2", name: "Living", max_airflow: 0 }),
-          makeUnit({ key: "slave_3", name: "Bath", max_airflow: 97, device_id: null }),
+          makeUnit({ key: "slave_3", name: "Bath", profile: "s_f", device_id: null }),
         ],
       }),
     );
     await card.updateComplete;
     expect(
-      (
-        card.shadowRoot?.querySelector(
-          '[data-unit-key="slave_3"] .role-supply',
-        ) as HTMLButtonElement | null
-      )?.disabled,
+      queryRequired<HTMLButtonElement>(card, '[data-unit-key="slave_3"] .role-supply').disabled,
     ).toBe(true);
     const alertText = card.shadowRoot?.querySelector(".mv-alert-stack")?.textContent ?? "";
     expect(alertText).not.toContain("0 m³/h");
     expect(card.shadowRoot?.querySelector(".mv-cv-issue-action")).toBeNull();
 
     // Outdoor temp context chip, Unchanged role label, and filled primary Start CTA when idle
-    expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).toContain(
-      "6.2\u00a0°C",
-    );
-    expect(card.shadowRoot?.querySelector(".role-neutral")?.textContent?.trim()).toBe("Unchanged");
-    expect(card.shadowRoot?.querySelector(".mv-cv-start-btn")?.className).toContain(
-      "mv-btn-primary",
-    );
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-head")?.textContent).toContain(
-      "auto-balanced",
-    );
+    expect(queryRequired(card, ".mv-cv-header-right").textContent).toContain("6.2\u00a0°C");
+    expect(queryRequired(card, ".role-neutral").textContent?.trim()).toBe("Unchanged");
+    expect(queryRequired(card, ".mv-cv-start-btn").className).toContain("mv-btn-primary");
+    expect(queryRequired(card, ".mv-cv-slider-head").textContent).toContain("auto-balanced");
   });
-
-  const makeMixedActiveCrossVent = () =>
-    makePayload({
-      active_cross_ventilation: {
-        active: true,
-        supply_units: ["Living Room", "Bedroom"],
-        extract_units: ["Bath"],
-        supply_flow: 60,
-        extract_flow: 60,
-      },
-      units: [
-        makeUnit({
-          key: "slave_2",
-          name: "Living Room",
-          profile: "ii_fc",
-          supply_air_flow: 30,
-          extract_air_flow: 0,
-          operation_mode: "unbalanced",
-        }),
-        makeUnit({
-          key: "slave_3",
-          name: "Bedroom",
-          profile: "s_f",
-          supply_air_flow: 30,
-          extract_air_flow: 0,
-          operation_mode: "unbalanced",
-        }),
-        makeUnit({
-          key: "slave_4",
-          name: "Bath",
-          profile: "s_plain",
-          max_airflow: 97,
-          supply_air_flow: 0,
-          extract_air_flow: 60,
-          operation_mode: "unbalanced",
-        }),
-      ],
-    });
 
   it("adapts Sensor auto footer prominence across plain-only, mixed, and pure-sensor setups", async () => {
     const plainPayload = makePayload({
@@ -2004,30 +1971,21 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
       ],
     });
-    const mixedActivePayload = makeMixedActiveCrossVent();
-
-    const callService = vi.fn(async () => {});
-    const { hass, push } = makeSubHass(plainPayload, { callService });
-    const card: MeltemCrossVentilationCard = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
+    const { card, push, callService } = await mountSubCrossVentCard(
+      plainPayload,
       { show_header: true },
-      hass,
+      {},
+      ".mv-cv-resume-btn",
     );
 
-    await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-cv-resume-btn")).not.toBeNull();
-    });
     // Plain-only hides Sensor auto button.
     expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).toBeNull();
 
     // Mixed active setup shows Balanced (primary) + Sensor auto (tonal) and executes sensor + plain balanced sequentially.
-    push(mixedActivePayload);
+    push(makeMixedActiveCrossVent());
     await card.updateComplete;
-    const getSensorBtn = () =>
-      card.shadowRoot?.querySelector(".mv-cv-sensor-btn") as HTMLButtonElement;
-    const getResumeBtn = () =>
-      card.shadowRoot?.querySelector(".mv-cv-resume-btn") as HTMLButtonElement;
-    expect(getSensorBtn()).not.toBeNull();
+    const getSensorBtn = () => queryRequired<HTMLButtonElement>(card, ".mv-cv-sensor-btn");
+    const getResumeBtn = () => queryRequired<HTMLButtonElement>(card, ".mv-cv-resume-btn");
     expect(getSensorBtn().classList.contains("mv-btn-tonal")).toBe(true);
     expect(getResumeBtn().classList.contains("mv-btn-primary")).toBe(true);
 
@@ -2056,34 +2014,35 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     await settle(card);
 
     // Pure sensor active setup promotes Sensor auto to primary and Balanced to secondary.
-    const pureSensorActive = makePayload({
-      active_cross_ventilation: {
-        active: true,
-        supply_units: ["Living Room"],
-        extract_units: ["Bedroom"],
-        supply_flow: 40,
-        extract_flow: 40,
-      },
-      units: [
-        makeUnit({
-          key: "slave_2",
-          name: "Living Room",
-          profile: "ii_fc",
-          supply_air_flow: 40,
-          extract_air_flow: 0,
-          operation_mode: "unbalanced",
+    push(
+      makePayload({
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living Room"],
+          extract_units: ["Bedroom"],
+          supply_flow: 40,
+          extract_flow: 40,
         }),
-        makeUnit({
-          key: "slave_3",
-          name: "Bedroom",
-          profile: "s_f",
-          supply_air_flow: 0,
-          extract_air_flow: 40,
-          operation_mode: "unbalanced",
-        }),
-      ],
-    });
-    push(pureSensorActive);
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            profile: "ii_fc",
+            supply_air_flow: 40,
+            extract_air_flow: 0,
+            operation_mode: "unbalanced",
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            profile: "s_f",
+            supply_air_flow: 0,
+            extract_air_flow: 40,
+            operation_mode: "unbalanced",
+          }),
+        ],
+      }),
+    );
     await card.updateComplete;
     expect(getSensorBtn().classList.contains("mv-btn-primary")).toBe(true);
     expect(getResumeBtn().classList.contains("mv-btn-secondary")).toBe(true);
@@ -2108,10 +2067,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     await settle(card);
   });
 
-  it("handles already-active Sensor auto no-op, unbalanced plain restore, partial failures, and offline disabling", async () => {
-    const mixedActivePayload = makeMixedActiveCrossVent();
-    const callService = vi.fn(async () => {});
-    const { hass, push } = makeSubHass(
+  it("handles already-active Sensor auto no-op toast, unbalanced plain restore, partial failures, and offline disabling", async () => {
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const { card, push, callService } = await mountSubCrossVentCard(
       makePayload({
         units: [
           makeUnit({
@@ -2135,34 +2093,30 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
           }),
         ],
       }),
-      { callService },
-    );
-    const card: MeltemCrossVentilationCard = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
       { show_header: true },
-      hass,
+      {},
+      ".mv-cv-sensor-btn",
     );
-    await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).not.toBeNull();
-    });
-    const getSensorBtn = () =>
-      card.shadowRoot?.querySelector(".mv-cv-sensor-btn") as HTMLButtonElement;
+    const getSensorBtn = () => queryRequired<HTMLButtonElement>(card, ".mv-cv-sensor-btn");
 
     // When all sensor units are already in target sensor mode and plain units are balanced, 0 service calls are sent.
     getSensorBtn().click();
     await card.updateComplete;
     expect(callService).not.toHaveBeenCalled();
+    expect(toasts.events.map((e) => e.message)).toContain(
+      COMMON_UI_I18N.en.toast_sensor_already_active,
+    );
 
     // When sensor units are already in Auto while plain Bath is unbalanced, restores Bath cleanly.
     push(
       makePayload({
-        active_cross_ventilation: {
+        active_cross_ventilation: makeActiveCrossVentilation({
           active: true,
           supply_units: ["Living Room"],
           extract_units: ["Bath"],
           supply_flow: 40,
           extract_flow: 40,
-        },
+        }),
         units: [
           makeUnit({
             key: "slave_2",
@@ -2195,15 +2149,16 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     await settle(card);
 
     // Partial failure on 2nd sensor unit stops and reports already-updated 1st unit.
-    push(mixedActivePayload);
+    push(makeMixedActiveCrossVent());
     await card.updateComplete;
     callService.mockReset();
     callService.mockResolvedValueOnce(undefined);
     callService.mockRejectedValueOnce(new Error("timeout"));
     getSensorBtn().click();
     await vi.waitFor(() => {
-      const errText = card.shadowRoot?.querySelector(".mv-error-box")?.textContent ?? "";
-      expect(errText).toContain("Bedroom failed (timeout). Already updated: Living Room.");
+      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
+        "Bedroom failed (timeout). Already updated: Living Room.",
+      );
     });
 
     // Partial failure on plain unit restores error reporting with previously updated sensor units.
@@ -2213,8 +2168,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     callService.mockRejectedValueOnce(new Error("bath bus error"));
     getSensorBtn().click();
     await vi.waitFor(() => {
-      const errText = card.shadowRoot?.querySelector(".mv-error-box")?.textContent ?? "";
-      expect(errText).toContain(
+      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
         "Bath failed (bath bus error). Already updated: Living Room, Bedroom.",
       );
     });
@@ -2224,7 +2178,7 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       makePayload({
         units: [
           makeUnit({ key: "slave_2", name: "Living Room", profile: "ii_fc", available: false }),
-          makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain", available: true }),
+          makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
         ],
       }),
     );
@@ -2232,9 +2186,9 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     expect(getSensorBtn().disabled).toBe(true);
   });
 
-  it("renders suggestions (draft-only) and supports saving, applying, persisting, and deleting local favorites alongside YAML presets", async () => {
+  it("renders draft-only smart suggestions without issuing service calls and clamps overloaded airflow", async () => {
     const summerAqPayload = makePayload({
-      entry_id: "house_alpha",
+      entry_id: "house_suggest",
       outdoor_air_temperature: 17.2,
       units: [
         makeUnit({
@@ -2271,104 +2225,92 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         }),
       ],
     });
-
-    const callService = vi.fn(async () => {});
-    const { hass, push } = makeSubHass(summerAqPayload, { callService });
-    const card = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
-      {
-        show_header: true,
-        default_airflow: 70,
-        presets: [
-          {
-            name: "YAML Night",
-            supply_units: ["slave_2"],
-            extract_units: ["slave_4"],
-            airflow: 35,
-            balance_airflow: true,
-          },
-        ],
-      },
-      hass,
+    const { card, callService } = await mountSubCrossVentCard(
+      summerAqPayload,
+      { show_header: true, default_airflow: 70 },
+      {},
+      ".mv-cv-suggestion-btn",
     );
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-suggestion-btn")).toHaveLength(2);
 
-    await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelectorAll(".mv-cv-suggestion-btn").length).toBe(2);
-    });
-    await card.updateComplete;
-
-    // Clicking summer cooling suggestion fills draft roles, clamps overloaded 70 -> 48 m³/h, leaves frost unit neutral, sends 0 commands!
-    const coolingBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+    // Clicking summer cooling fills draft roles, clamps 70 -> 50 m³/h, leaves frost unit neutral, sends 0 commands.
+    const coolingBtn = queryRequired<HTMLButtonElement>(
+      card,
       '[data-suggestion-kind="summer_cooling"]',
     );
-    expect(coolingBtn?.textContent).toContain("Cool warmest rooms");
-    expect(coolingBtn?.textContent).toContain("25.4\u00a0°C (outdoor 17.2\u00a0°C)");
-    coolingBtn?.click();
+    expect(coolingBtn.textContent).toContain("Cool warmest rooms");
+    expect(coolingBtn.textContent).toContain("25.4\u00a0°C (outdoor 17.2\u00a0°C)");
+    coolingBtn.click();
     await card.updateComplete;
 
     expect(callService).not.toHaveBeenCalled();
-    expect(coolingBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(coolingBtn.getAttribute("aria-pressed")).toBe("true");
     expect(
-      card.shadowRoot
-        ?.querySelector('[data-unit-key="slave_2"] .role-extract')
-        ?.getAttribute("aria-pressed"),
+      queryRequired(card, '[data-unit-key="slave_2"] .role-extract').getAttribute("aria-pressed"),
     ).toBe("true");
     expect(
-      card.shadowRoot
-        ?.querySelector('[data-unit-key="slave_3"] .role-supply')
-        ?.getAttribute("aria-pressed"),
+      queryRequired(card, '[data-unit-key="slave_3"] .role-supply').getAttribute("aria-pressed"),
     ).toBe("true");
     expect(
-      card.shadowRoot
-        ?.querySelector('[data-unit-key="slave_5"] .role-neutral')
-        ?.getAttribute("aria-pressed"),
+      queryRequired(card, '[data-unit-key="slave_5"] .role-neutral').getAttribute("aria-pressed"),
     ).toBe("true");
-    // 2 supply (97, 97) vs 1 extract (100) -> maxFeasibleAirflow is 50; initial 70 clamped cleanly to 50
-    expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-      "50\u00a0m³/h",
-    );
+    // 2 supply (97, 97) vs 1 extract (100) -> maxFeasibleAirflow is 50; initial 70 clamps to 50.
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("50\u00a0m³/h");
 
-    // Air quality suggestion also works and sends 0 commands
-    const aqBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
-      '[data-suggestion-kind="air_quality"]',
-    );
-    expect(aqBtn?.textContent).toContain("1140 ppm");
-    expect(aqBtn?.textContent).toContain("71%");
-    aqBtn?.click();
+    // Air quality suggestion also fills draft only and sends 0 commands.
+    const aqBtn = queryRequired<HTMLButtonElement>(card, '[data-suggestion-kind="air_quality"]');
+    expect(aqBtn.textContent).toContain("1140 ppm");
+    expect(aqBtn.textContent).toContain("71%");
+    aqBtn.click();
     await card.updateComplete;
     expect(callService).not.toHaveBeenCalled();
-    expect(aqBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(aqBtn.getAttribute("aria-pressed")).toBe("true");
+  });
 
-    // Open Save favorite inline bar, test Escape cancel, reopen, save with Enter
-    const saveTrigger = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger");
-    expect(saveTrigger).not.toBeNull();
-    saveTrigger?.click();
+  it("supports saving, applying, persisting, entry-isolating, deleting, capping, and storage-error toasting for local favorites", async () => {
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const alphaPayload = makePayload({ entry_id: "house_alpha" });
+    const { card, push, callService } = await mountSubCrossVentCard(alphaPayload, {
+      show_header: true,
+      default_airflow: 50,
+      presets: [
+        {
+          name: "YAML Night",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_4"],
+          airflow: 35,
+          balance_airflow: true,
+        },
+      ],
+    });
+
+    await setUnitRole(card, "slave_2", "supply");
+    await setUnitRole(card, "slave_3", "extract");
+    await setUnitRole(card, "slave_4", "extract");
+
+    // Open Save favorite inline bar, verify default name, Escape cancel, reopen, save with Enter.
+    const saveTrigger = clickButton(card, ".mv-cv-save-trigger");
     await card.updateComplete;
-    const saveBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-cv-save-bar");
-    expect(saveBar).not.toBeNull();
-    const saveInput = card.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
-    expect(saveInput?.value).toBe("Living Room → Bedroom +1");
+    const saveBar = queryRequired(card, ".mv-cv-save-bar");
+    expect(queryRequired<HTMLInputElement>(card, ".mv-cv-save-input").value).toBe(
+      "Living Room → Bedroom +1",
+    );
 
-    saveBar?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    saveBar.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
 
-    saveTrigger?.click();
+    saveTrigger.click();
     await card.updateComplete;
-    const inputAgain = card.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
-    if (inputAgain) {
-      inputAgain.value = "Evening purge";
-      inputAgain.dispatchEvent(new InputEvent("input", { bubbles: true }));
-      await card.updateComplete;
-      inputAgain.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    }
+    const saveInput = await typeSaveName(card, "Evening purge");
+    saveInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await card.updateComplete;
 
     expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-cv-presets .mv-cv-section-label")?.textContent).toBe(
+    expect(queryRequired(card, ".mv-cv-presets .mv-cv-section-label").textContent).toBe(
       "Presets & favorites",
     );
-    // YAML preset stays read-only first; local favorite pill appears right after with sibling apply + delete buttons
+    // YAML preset stays read-only first; local favorite pill appears right after with sibling apply + delete buttons.
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-preset-btn")).toHaveLength(1);
     const favPills = card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill");
     expect(favPills).toHaveLength(1);
@@ -2379,102 +2321,88 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       "true",
     );
 
-    // Mount a second card with same entry_id (and NO YAML presets) -> loads persisted favorite from localStorage
-    const sub2 = makeSubHass(summerAqPayload);
-    const card2 = mountCard<MeltemCrossVentilationCard>("mv-test-cross-vent-card", {}, sub2.hass);
-    await vi.waitFor(() => {
-      expect(card2.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
-    });
-    expect(
-      card2.shadowRoot?.querySelector(".mv-cv-presets .mv-cv-section-label")?.textContent,
-    ).toBe("Saved favorites");
-
-    // Apply persisted favorite on card2 -> sets exact roles & airflow
-    card2.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-apply")?.click();
-    await card2.updateComplete;
-    expect(
-      card2.shadowRoot
-        ?.querySelector('[data-unit-key="slave_2"] .role-supply')
-        ?.getAttribute("aria-pressed"),
-    ).toBe("true");
-    expect(card2.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-      "50\u00a0m³/h",
+    // Mount a second card with same entry_id (and NO YAML presets) -> loads persisted favorite from localStorage.
+    const { card: card2 } = await mountSubCrossVentCard(alphaPayload, {}, {}, ".mv-cv-fav-pill");
+    expect(card2.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
+    expect(queryRequired(card2, ".mv-cv-presets .mv-cv-section-label").textContent).toBe(
+      "Saved favorites",
     );
 
-    // Different entry_id sees isolated (empty) favorites
-    push({ ...summerAqPayload, entry_id: "house_beta" });
+    // Apply persisted favorite on card2 -> sets exact roles & airflow.
+    clickButton(card2, ".mv-cv-fav-apply");
+    await card2.updateComplete;
+    expect(
+      queryRequired(card2, '[data-unit-key="slave_2"] .role-supply').getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(queryRequired(card2, ".mv-cv-slider-val").textContent).toContain("50\u00a0m³/h");
+
+    // Different entry_id sees isolated (empty) favorites AND clears any visible action error.
+    callService.mockRejectedValueOnce(new Error("Entry A failure"));
+    clickButton(card, ".mv-cv-start-btn");
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
+        "Entry A failure",
+      );
+    });
+    push({ ...alphaPayload, entry_id: "house_beta" });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(0);
-    push(summerAqPayload);
+    expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+    push(alphaPayload);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
 
-    // Delete favorite removes it cleanly from DOM & localStorage while keeping YAML preset untouched
-    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
+    // Delete favorite removes it cleanly from DOM & localStorage while keeping YAML preset untouched.
+    clickButton(card, ".mv-cv-fav-delete");
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(0);
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-preset-btn")).toHaveLength(1);
     expect(loadLocalFavorites("house_alpha")).toEqual([]);
 
-    // Fill up to MAX_LOCAL_FAVORITES (5) -> displays max limit label instead of save button
+    // Fill up to MAX_LOCAL_FAVORITES (5) -> displays max limit label instead of save button.
     for (let i = 1; i <= MAX_LOCAL_FAVORITES; i += 1) {
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
-      await card.updateComplete;
-      const inp = card.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
-      if (inp) {
-        inp.value = `Scene ${i}`;
-        inp.dispatchEvent(new InputEvent("input", { bubbles: true }));
-      }
-      await card.updateComplete;
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
-      await card.updateComplete;
+      await saveFavoriteViaUi(card, `Scene ${i}`);
     }
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(MAX_LOCAL_FAVORITES);
     expect(card.shadowRoot?.querySelector(".mv-cv-save-trigger")).toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-cv-save-limit")?.textContent).toContain("Max 5");
+    expect(queryRequired(card, ".mv-cv-save-limit").textContent).toContain("Max 5");
 
-    // Storage write error on delete shows honest error toast and preserves existing list
-    const setItemSpy = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+    // Storage write error on delete shows honest error toast and preserves existing list.
+    toasts.clear();
+    vi.spyOn(window.localStorage, "setItem").mockImplementationOnce(() => {
       throw new Error("QuotaExceededError");
     });
-    try {
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(
-        MAX_LOCAL_FAVORITES,
-      );
-    } finally {
-      setItemSpy.mockRestore();
-    }
+    clickButton(card, ".mv-cv-fav-delete");
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(MAX_LOCAL_FAVORITES);
+    expect(toasts.events.map((e) => e.message)).toContain(
+      CROSS_VENT_CARD_I18N.en.toast_favorite_storage_error,
+    );
 
-    // Delete one, then simulate storage write error on save
-    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
+    // Delete one, then simulate storage write error on save -> shows error toast and keeps count unchanged.
+    clickButton(card, ".mv-cv-fav-delete");
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(
       MAX_LOCAL_FAVORITES - 1,
     );
-    const saveErrSpy = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+    toasts.clear();
+    vi.spyOn(window.localStorage, "setItem").mockImplementationOnce(() => {
       throw new Error("QuotaExceededError");
     });
-    try {
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
-      await card.updateComplete;
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(
-        MAX_LOCAL_FAVORITES - 1,
-      );
-    } finally {
-      saveErrSpy.mockRestore();
-    }
-
-    card.remove();
-    card2.remove();
+    clickButton(card, ".mv-cv-save-trigger");
+    await card.updateComplete;
+    clickButton(card, ".mv-cv-save-confirm");
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(
+      MAX_LOCAL_FAVORITES - 1,
+    );
+    expect(toasts.events.map((e) => e.message)).toContain(
+      CROSS_VENT_CARD_I18N.en.toast_favorite_storage_error,
+    );
   });
 
   it("handles live suggestion highlight, cross-tab storage sync, missing-unit warning, and disconnect cleanup", async () => {
     const toasts = captureEvents<{ message: string }>(window, "hass-notification");
-
     const payload = makePayload({
       entry_id: "sync_house",
       outdoor_air_temperature: 17.0,
@@ -2502,236 +2430,189 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
         }),
       ],
     });
-    const { hass, push } = makeSubHass(payload);
-    const card = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
+    const { card, push } = await mountSubCrossVentCard(
+      payload,
       { show_header: true, default_airflow: 40 },
-      hass,
+      {},
+      '[data-suggestion-kind="summer_cooling"]',
     );
 
-    try {
-      await vi.waitFor(() => {
-        expect(
-          card.shadowRoot?.querySelector('[data-suggestion-kind="summer_cooling"]'),
-        ).not.toBeNull();
-      });
+    // Click summer cooling suggestion -> highlighted; telemetry shift flips rooms -> highlight clears automatically!
+    const coolingBtn = clickButton(card, '[data-suggestion-kind="summer_cooling"]');
+    await card.updateComplete;
+    expect(coolingBtn.getAttribute("aria-pressed")).toBe("true");
 
-      // Click summer cooling suggestion -> highlighted; telemetry shift flips rooms -> highlight clears automatically!
-      const coolingBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
-        '[data-suggestion-kind="summer_cooling"]',
-      );
-      coolingBtn?.click();
-      await card.updateComplete;
-      expect(coolingBtn?.getAttribute("aria-pressed")).toBe("true");
-
-      push({
-        ...payload,
-        units: [
-          makeUnit({
-            key: "slave_2",
-            name: "Living",
-            extract_air_temperature: 22.0,
-            co2_extract_air: 550,
-            humidity_extract_air: 45,
-          }),
-          makeUnit({
-            key: "slave_3",
-            name: "Bedroom",
-            extract_air_temperature: 26.5,
-            co2_extract_air: 550,
-            humidity_extract_air: 45,
-          }),
-          makeUnit({
-            key: "slave_4",
-            name: "Bath",
-            extract_air_temperature: 23.0,
-            co2_extract_air: 550,
-            humidity_extract_air: 45,
-          }),
-        ],
-      });
-      await card.updateComplete;
-      expect(
-        card.shadowRoot
-          ?.querySelector('[data-suggestion-kind="summer_cooling"]')
-          ?.getAttribute("aria-pressed"),
-      ).toBe("false");
-
-      // Re-click suggestion, then setConfig changing default_airflow clears active suggestion highlight.
-      card.shadowRoot
-        ?.querySelector<HTMLButtonElement>('[data-suggestion-kind="summer_cooling"]')
-        ?.click();
-      await card.updateComplete;
-      expect(
-        card.shadowRoot
-          ?.querySelector('[data-suggestion-kind="summer_cooling"]')
-          ?.getAttribute("aria-pressed"),
-      ).toBe("true");
-      card.setConfig({ show_header: true, default_airflow: 50 });
-      await card.updateComplete;
-      expect(
-        card.shadowRoot
-          ?.querySelector('[data-suggestion-kind="summer_cooling"]')
-          ?.getAttribute("aria-pressed"),
-      ).toBe("false");
-
-      // Another tab writes a favorite directly to localStorage; storage event syncs it without reload.
-      const otherTabFav: CrossVentLocalFavorite = {
-        id: "fav_other_tab",
-        name: "Other tab scene",
-        supply_units: ["slave_2", "slave_removed"],
-        extract_units: ["slave_3"],
-        airflow: 35,
-        balance_airflow: true,
-      };
-      saveLocalFavorites("sync_house", [otherTabFav]);
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: localFavoritesStorageKey("sync_house"),
+    push({
+      ...payload,
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living",
+          extract_air_temperature: 22.0,
+          co2_extract_air: 550,
+          humidity_extract_air: 45,
         }),
-      );
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
+        makeUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          extract_air_temperature: 26.5,
+          co2_extract_air: 550,
+          humidity_extract_air: 45,
+        }),
+        makeUnit({
+          key: "slave_4",
+          name: "Bath",
+          extract_air_temperature: 23.0,
+          co2_extract_air: 550,
+          humidity_extract_air: 45,
+        }),
+      ],
+    });
+    await card.updateComplete;
+    expect(
+      queryRequired(card, '[data-suggestion-kind="summer_cooling"]').getAttribute("aria-pressed"),
+    ).toBe("false");
 
-      // Applying favorite with removed unit key surfaces warning toast.
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-apply")?.click();
-      await card.updateComplete;
-      expect(
-        toasts.events.some((e) => e.message.includes("Other tab scene") && e.message.includes("1")),
-      ).toBe(true);
+    // Re-click suggestion, then setConfig changing default_airflow clears active suggestion highlight.
+    clickButton(card, '[data-suggestion-kind="summer_cooling"]');
+    await card.updateComplete;
+    expect(
+      queryRequired(card, '[data-suggestion-kind="summer_cooling"]').getAttribute("aria-pressed"),
+    ).toBe("true");
+    card.setConfig({ show_header: true, default_airflow: 50 });
+    await card.updateComplete;
+    expect(
+      queryRequired(card, '[data-suggestion-kind="summer_cooling"]').getAttribute("aria-pressed"),
+    ).toBe("false");
 
-      // Read-before-write: another tab appends a 2nd favorite silently before this tab saves -> both preserved!
-      const silentTabFav: CrossVentLocalFavorite = {
-        id: "fav_silent",
-        name: "Silent tab",
-        supply_units: ["slave_2"],
-        extract_units: ["slave_4"],
-        airflow: 45,
-        balance_airflow: true,
-      };
-      saveLocalFavorites("sync_house", [otherTabFav, silentTabFav]);
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
-      await card.updateComplete;
-      const inp = card.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
-      if (inp) {
-        inp.value = "My tab";
-        inp.dispatchEvent(new InputEvent("input", { bubbles: true }));
-      }
-      await card.updateComplete;
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
-      await card.updateComplete;
-      expect(loadLocalFavorites("sync_house").map((f) => f.name)).toEqual([
-        "Other tab scene",
-        "Silent tab",
-        "My tab",
-      ]);
+    // Another tab writes a favorite directly to localStorage; storage event syncs it without reload.
+    const otherTabFav: CrossVentLocalFavorite = {
+      id: "fav_other_tab",
+      name: "Other tab scene",
+      supply_units: ["slave_2", "slave_removed"],
+      extract_units: ["slave_3"],
+      airflow: 35,
+      balance_airflow: true,
+    };
+    saveLocalFavorites("sync_house", [otherTabFav]);
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: localFavoritesStorageKey("sync_house") }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
 
-      // Disconnect resets open save bar cleanly.
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
-      card.remove();
-      document.body.appendChild(card);
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
-    } finally {
-      toasts.stop();
-    }
+    // Applying favorite with removed unit key surfaces warning toast and marks favorite active.
+    toasts.clear();
+    clickButton(card, ".mv-cv-fav-apply");
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-cv-fav-apply").getAttribute("aria-pressed")).toBe("true");
+    expect(
+      toasts.events.some((e) => e.message.includes("Other tab scene") && e.message.includes("1")),
+    ).toBe(true);
+
+    // Read-before-write: another tab appends a 2nd favorite silently before this tab saves -> both preserved!
+    const silentTabFav: CrossVentLocalFavorite = {
+      id: "fav_silent",
+      name: "Silent tab",
+      supply_units: ["slave_2"],
+      extract_units: ["slave_4"],
+      airflow: 45,
+      balance_airflow: true,
+    };
+    saveLocalFavorites("sync_house", [otherTabFav, silentTabFav]);
+    await saveFavoriteViaUi(card, "My tab");
+    expect(loadLocalFavorites("sync_house").map((f) => f.name)).toEqual([
+      "Other tab scene",
+      "Silent tab",
+      "My tab",
+    ]);
+
+    // Another tab removes the currently active favorite -> card clears stale active selection cleanly.
+    saveLocalFavorites("sync_house", [otherTabFav]);
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: localFavoritesStorageKey("sync_house") }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
+    expect(queryRequired(card, ".mv-cv-fav-apply").getAttribute("aria-pressed")).toBe("false");
+
+    // Disconnect resets open save bar cleanly.
+    clickButton(card, ".mv-cv-save-trigger");
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
+    card.remove();
+    document.body.appendChild(card);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
   });
 
   it("couples preview arrow with extract group, mounts persistent error live region, and restores focus across save/delete/error flows", async () => {
-    const callService = vi.fn(async () => {
-      throw new Error("Command failed");
-    });
-    const payload = makePayload({ entry_id: "focus_house" });
-    const { hass } = makeSubHass(payload, { callService });
-    const card: MeltemCrossVentilationCard = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
+    const { card } = await mountSubCrossVentCard(
+      makePayload({ entry_id: "focus_house" }),
       { show_header: true },
-      hass,
+      {
+        callService: () => {
+          throw new Error("Command failed");
+        },
+      },
     );
 
-    try {
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-cv-unit-row")).not.toBeNull();
-      });
+    // Persistent error alert live region is mounted with .is-empty initially.
+    const errorLive = queryRequired(card, '.mv-cv-live-region[role="alert"]');
+    expect(errorLive.classList.contains("is-empty")).toBe(true);
 
-      // Persistent error alert live region is mounted with .is-empty initially.
-      const errorLive = card.shadowRoot?.querySelector('.mv-cv-live-region[role="alert"]');
-      expect(errorLive).not.toBeNull();
-      expect(errorLive?.classList.contains("is-empty")).toBe(true);
+    // Assign supply + extract -> preview arrow sits inside .mv-cv-extract-flow alongside extract group.
+    await setUnitRole(card, "slave_2", "supply");
+    await setUnitRole(card, "slave_3", "extract");
 
-      // Assign supply + extract -> preview arrow sits inside .mv-cv-extract-flow alongside extract group.
-      card.shadowRoot
-        ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_2"] .role-supply')
-        ?.click();
-      card.shadowRoot
-        ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_3"] .role-extract')
-        ?.click();
-      await card.updateComplete;
+    const extractFlow = queryRequired(card, ".mv-cv-extract-flow");
+    expect(extractFlow.querySelector(".mv-cv-preview-arrow")).not.toBeNull();
+    expect(extractFlow.querySelector('.mv-cv-flow-group[aria-label="Extract"]')).not.toBeNull();
 
-      const extractFlow = card.shadowRoot?.querySelector(".mv-cv-extract-flow");
-      expect(extractFlow?.querySelector(".mv-cv-preview-arrow")).not.toBeNull();
-      expect(extractFlow?.querySelector('.mv-cv-flow-group[aria-label="Extract"]')).not.toBeNull();
+    // Cancel Save favorite -> focus returns to .mv-cv-save-trigger.
+    clickButton(card, ".mv-cv-save-trigger");
+    await card.updateComplete;
+    clickButton(card, ".mv-cv-save-cancel");
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
+    });
 
-      // Cancel Save favorite -> focus returns to .mv-cv-save-trigger.
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
-      await card.updateComplete;
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-cancel")?.click();
+    // Confirm two favorites -> focus returns cleanly after save.
+    for (const name of ["Fav One", "Fav Two"]) {
+      await saveFavoriteViaUi(card, name);
       await vi.waitFor(() => {
         expect(card.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
       });
-
-      // Confirm two favorites -> focus returns cleanly after save.
-      for (const name of ["Fav One", "Fav Two"]) {
-        card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
-        await card.updateComplete;
-        const inp = card.shadowRoot?.querySelector<HTMLInputElement>(".mv-cv-save-input");
-        if (inp) {
-          inp.value = name;
-          inp.dispatchEvent(new InputEvent("input", { bubbles: true }));
-        }
-        await card.updateComplete;
-        card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
-        await vi.waitFor(() => {
-          expect(card.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(
-            true,
-          );
-        });
-      }
-
-      // Delete first favorite -> focus moves to remaining adjacent favorite button.
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
-      await vi.waitFor(() => {
-        const active = card.shadowRoot?.activeElement;
-        expect(active?.classList.contains("mv-cv-fav-apply")).toBe(true);
-        expect(active?.textContent).toContain("Fav Two");
-      });
-
-      // Delete last favorite -> focus falls back to .mv-cv-save-trigger.
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")?.click();
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
-      });
-
-      // Trigger action error, then close -> persistent region returns to .is-empty and focus returns to enabled action button.
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-start-btn")?.click();
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
-      });
-      expect(errorLive?.classList.contains("is-empty")).toBe(false);
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-error-box .mv-retry-btn")?.click();
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
-        expect(errorLive?.classList.contains("is-empty")).toBe(true);
-        const active = card.shadowRoot?.activeElement as HTMLButtonElement | null;
-        expect(active).not.toBeNull();
-        expect(active?.disabled).toBe(false);
-      });
-    } finally {
-      window.localStorage.clear();
-      card.remove();
     }
+
+    // Delete first favorite -> focus moves to remaining adjacent favorite button.
+    clickButton(card, ".mv-cv-fav-delete");
+    await vi.waitFor(() => {
+      const active = card.shadowRoot?.activeElement;
+      expect(active?.classList.contains("mv-cv-fav-apply")).toBe(true);
+      expect(active?.textContent).toContain("Fav Two");
+    });
+
+    // Delete last favorite -> focus falls back to .mv-cv-save-trigger.
+    clickButton(card, ".mv-cv-fav-delete");
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
+    });
+
+    // Trigger action error, then close -> persistent region returns to .is-empty and focus returns to Start button.
+    clickButton(card, ".mv-cv-start-btn");
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
+    });
+    expect(errorLive.classList.contains("is-empty")).toBe(false);
+    clickButton(card, ".mv-error-box .mv-retry-btn");
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+      expect(errorLive.classList.contains("is-empty")).toBe(true);
+      const startBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn");
+      expect(card.shadowRoot?.activeElement).toBe(startBtn);
+      expect(startBtn.disabled).toBe(false);
+    });
   });
 
   it("exposes Lovelace sizing/editor metadata and preserves drafts on slider cancel and display-only setConfig", async () => {
@@ -2743,281 +2624,231 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     });
     expect(MeltemCrossVentilationCard.getConfigForm()).toHaveProperty("schema");
 
-    const callService = vi.fn(async () => {});
+    const callService = mockCallService();
     const callWS = mockCallWS(async () => makePayload());
+    const basePresets = [
+      {
+        name: "Evening",
+        supply_units: ["slave_2", "slave_3"],
+        extract_units: ["slave_4"],
+        airflow: 40,
+        balance_airflow: false,
+      },
+      {
+        name: "Supply only",
+        supply_units: ["slave_2"],
+      },
+    ];
     const card = mountCard<MeltemCrossVentilationCard>(
       "mv-test-cross-vent-card",
       {
         show_header: true,
         default_airflow: 30,
         default_balance_airflow: true,
-        presets: [
-          {
-            name: "Evening",
-            supply_units: ["slave_2", "slave_3"],
-            extract_units: ["slave_4"],
-            airflow: 40,
-            balance_airflow: false,
-          },
-        ],
+        presets: basePresets,
       },
       makeMockHass({ callWS, callService }),
     );
     expect(card.getCardSize()).toBe(5);
     expect(card.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
 
-    try {
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-cv-preset-btn")).not.toBeNull();
-      });
-      await card.updateComplete;
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-cv-preset-btn")).not.toBeNull();
+    });
+    await card.updateComplete;
 
-      // Apply preset -> clicking an already-active role is a no-op that preserves preset selection.
-      const presetBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-cv-preset-btn")!;
-      presetBtn.click();
-      await card.updateComplete;
-      expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
-      card.shadowRoot
-        ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_2"] .role-supply')
-        ?.click();
-      await card.updateComplete;
-      expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
+    // Omitted-side preset stays selected across display-only setConfig (identical undefined extract_units).
+    const presetButtons = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-cv-preset-btn");
+    expect(presetButtons).toHaveLength(2);
+    presetButtons?.[1]?.click();
+    await card.updateComplete;
+    expect(presetButtons?.[1]?.getAttribute("aria-pressed")).toBe("true");
+    card.setConfig({
+      show_header: false,
+      default_airflow: 30,
+      default_balance_airflow: true,
+      presets: basePresets,
+    });
+    await card.updateComplete;
+    expect(presetButtons?.[1]?.getAttribute("aria-pressed")).toBe("true");
 
-      // Slider preview updates readout & distribution preview without overwriting committed value or clearing preset;
-      // airflow-cancel reverts cleanly, and non-finite preview/commit payloads are ignored.
-      const slider = card.shadowRoot!.querySelector("mv-airflow-slider") as HTMLElement & {
-        value: number;
-      };
-      slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 65 } }));
-      await card.updateComplete;
-      expect(slider.value).toBe(40);
-      expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-        "65\u00a0m³/h",
-      );
-      expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
+    // Apply Evening preset -> clicking an already-active role is a no-op that preserves preset selection.
+    const presetBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-preset-btn");
+    presetBtn.click();
+    await card.updateComplete;
+    expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
+    await setUnitRole(card, "slave_2", "supply");
+    expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
 
-      slider.dispatchEvent(new CustomEvent("airflow-cancel"));
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-        "40\u00a0m³/h",
-      );
-      expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
+    // Slider preview updates readout & distribution preview without overwriting committed value or clearing preset;
+    // airflow-cancel reverts cleanly, and non-finite preview/commit payloads are ignored.
+    const slider = sliderEl(card);
+    await dispatchSliderEvent(card, "airflow-preview", 65);
+    expect(slider.value).toBe(40);
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("65\u00a0m³/h");
+    expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
 
-      slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: Number.NaN } }));
-      slider.dispatchEvent(
-        new CustomEvent("airflow-commit", { detail: { value: Number.POSITIVE_INFINITY } }),
-      );
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-        "40\u00a0m³/h",
-      );
+    await dispatchSliderEvent(card, "airflow-cancel");
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("40\u00a0m³/h");
+    expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
 
-      // Display-only setConfig (show_header toggle) keeps draft airflow, balance, preset highlight,
-      // open save bar, and does not trigger an unnecessary callWS refetch.
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
-      await card.updateComplete;
-      const wsCallsBefore = callWS.mock.calls.length;
-      card.setConfig({
-        show_header: false,
-        default_airflow: 30,
-        default_balance_airflow: true,
-        presets: [
-          {
-            name: "Evening",
-            supply_units: ["slave_2", "slave_3"],
-            extract_units: ["slave_4"],
-            airflow: 40,
-            balance_airflow: false,
-          },
-        ],
-      });
-      await card.updateComplete;
-      expect(callWS).toHaveBeenCalledTimes(wsCallsBefore);
-      expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
-      expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-        "40\u00a0m³/h",
-      );
-      expect(
-        card.shadowRoot?.querySelector(".mv-cv-balance-btn")?.getAttribute("aria-checked"),
-      ).toBe("false");
-      expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
-      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
+    await dispatchSliderEvent(card, "airflow-preview", Number.NaN);
+    await dispatchSliderEvent(card, "airflow-commit", Number.POSITIVE_INFINITY);
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("40\u00a0m³/h");
 
-      // Editing an active preset's definition clears stale selection highlight.
-      card.setConfig({
-        show_header: true,
-        default_airflow: 30,
-        default_balance_airflow: true,
-        presets: [
-          {
-            name: "Evening",
-            supply_units: ["slave_2"],
-            extract_units: ["slave_4"],
-            airflow: 40,
-            balance_airflow: false,
-          },
-        ],
-      });
-      await card.updateComplete;
-      expect(
-        card.shadowRoot?.querySelector(".mv-cv-preset-btn")?.getAttribute("aria-pressed"),
-      ).toBe("false");
+    // Display-only setConfig (show_header toggle) keeps draft airflow, balance, preset highlight,
+    // open save bar, and does not trigger an unnecessary callWS refetch.
+    clickButton(card, ".mv-cv-save-trigger");
+    await card.updateComplete;
+    const wsCallsBefore = callWS.mock.calls.length;
+    card.setConfig({
+      show_header: true,
+      default_airflow: 30,
+      default_balance_airflow: true,
+      presets: basePresets,
+    });
+    await card.updateComplete;
+    expect(callWS).toHaveBeenCalledTimes(wsCallsBefore);
+    expect(card.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull();
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("40\u00a0m³/h");
+    expect(queryRequired(card, ".mv-cv-balance-btn").getAttribute("aria-checked")).toBe("false");
+    expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
 
-      // Starting while a slider preview is active sends & commits the previewed airflow matching the preview plan.
-      slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 45 } }));
-      await card.updateComplete;
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-start-btn")?.click();
-      await vi.waitFor(() => {
-        expect(callService).toHaveBeenCalledWith("meltem_ventilation", "set_cross_ventilation", {
-          supply_devices: ["dev_slave_2", "dev_slave_3"],
-          extract_devices: ["dev_slave_4"],
-          airflow: 45,
+    // Editing an active preset's definition clears stale selection highlight.
+    card.setConfig({
+      show_header: true,
+      default_airflow: 30,
+      default_balance_airflow: true,
+      presets: [
+        {
+          name: "Evening",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_4"],
+          airflow: 40,
           balance_airflow: false,
-        });
+        },
+      ],
+    });
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-cv-preset-btn").getAttribute("aria-pressed")).toBe("false");
+
+    // Starting while a slider preview is active sends & commits the previewed airflow matching the preview plan.
+    await dispatchSliderEvent(card, "airflow-preview", 45);
+    clickButton(card, ".mv-cv-start-btn");
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith("meltem_ventilation", "set_cross_ventilation", {
+        supply_devices: ["dev_slave_2", "dev_slave_3"],
+        extract_devices: ["dev_slave_4"],
+        airflow: 45,
+        balance_airflow: false,
       });
-      await settle(card);
-      expect(slider.value).toBe(45);
-    } finally {
-      card.remove();
-    }
+    });
+    await settle(card);
+    expect(slider.value).toBe(45);
   });
 
   it("handles document Escape, aria-controls, hass teardown, and payload loss cleanup for the save bar", async () => {
-    window.localStorage.clear();
-    let resolveService!: () => void;
-    const callService = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveService = resolve;
-        }),
-    );
-    const { hass, push } = makeSubHass(makePayload({ entry_id: "esc_house" }), { callService });
-    const card: MeltemCrossVentilationCard = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
+    const serviceCall = createDeferred<void>();
+    const callService = mockCallService(() => serviceCall.promise);
+    const { card, push } = await mountSubCrossVentCard(
+      makePayload({ entry_id: "esc_house" }),
       { show_header: true },
-      hass,
+      { callService },
     );
 
-    try {
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-cv-unit-row")).not.toBeNull();
-      });
+    await setUnitRole(card, "slave_2", "supply");
+    await setUnitRole(card, "slave_3", "extract");
 
-      card.shadowRoot
-        ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_2"] .role-supply')
-        ?.click();
-      card.shadowRoot
-        ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_3"] .role-extract')
-        ?.click();
-      await card.updateComplete;
+    const saveTrigger = queryRequired<HTMLButtonElement>(card, ".mv-cv-save-trigger");
+    expect(saveTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(saveTrigger.hasAttribute("aria-controls")).toBe(false);
 
-      const saveTrigger = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")!;
-      expect(saveTrigger.getAttribute("aria-expanded")).toBe("false");
-      expect(saveTrigger.hasAttribute("aria-controls")).toBe(false);
+    // Opening mounts #mv-cv-save-bar and wires aria-controls; clicking trigger again closes it.
+    saveTrigger.click();
+    await card.updateComplete;
+    expect(saveTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(saveTrigger.getAttribute("aria-controls")).toBe("mv-cv-save-bar");
+    expect(card.shadowRoot?.getElementById("mv-cv-save-bar")).not.toBeNull();
+    saveTrigger.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.getElementById("mv-cv-save-bar")).toBeNull();
+    expect(saveTrigger.hasAttribute("aria-controls")).toBe(false);
 
-      // Opening mounts #mv-cv-save-bar and wires aria-controls; clicking trigger again closes it.
-      saveTrigger.click();
-      await card.updateComplete;
-      expect(saveTrigger.getAttribute("aria-expanded")).toBe("true");
-      expect(saveTrigger.getAttribute("aria-controls")).toBe("mv-cv-save-bar");
-      expect(card.shadowRoot?.getElementById("mv-cv-save-bar")).not.toBeNull();
-      saveTrigger.click();
-      await card.updateComplete;
-      expect(card.shadowRoot?.getElementById("mv-cv-save-bar")).toBeNull();
-      expect(saveTrigger.hasAttribute("aria-controls")).toBe(false);
+    // Reopen, move focus outside save bar, and press document Escape -> closes bar & restores focus.
+    saveTrigger.click();
+    await card.updateComplete;
+    saveTrigger.focus();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
+      expect(card.shadowRoot?.activeElement).toBe(saveTrigger);
+    });
 
-      // Reopen, move focus outside save bar, and press document Escape -> closes bar & restores focus.
-      saveTrigger.click();
-      await card.updateComplete;
-      saveTrigger.focus();
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
-        expect(card.shadowRoot?.activeElement).toBe(saveTrigger);
-      });
-
-      // Document Escape is suppressed while an action is busy; active update shows "Updating…" and
-      // slider preview/commit events while busy are ignored.
-      push(
-        makePayload({
-          entry_id: "esc_house",
-          active_cross_ventilation: {
-            active: true,
-            supply_units: ["Living Room"],
-            extract_units: ["Bedroom"],
-            supply_flow: 30,
-            extract_flow: 30,
-          },
+    // Document Escape is suppressed while an action is busy; active update shows "Updating…" and
+    // slider preview/commit events while busy are ignored.
+    push(
+      makePayload({
+        entry_id: "esc_house",
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living Room"],
+          extract_units: ["Bedroom"],
+          supply_flow: 30,
+          extract_flow: 30,
         }),
-      );
-      await card.updateComplete;
-      saveTrigger.click();
-      await card.updateComplete;
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-start-btn")?.click();
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-start-btn")?.textContent).toContain(
-        "Updating cross-ventilation…",
-      );
-      const slider = card.shadowRoot!.querySelector("mv-airflow-slider") as HTMLElement;
-      slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 80 } }));
-      slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 80 } }));
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-slider-val")?.textContent).toContain(
-        "30\u00a0m³/h",
-      );
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
-      resolveService();
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-cv-start-btn")?.getAttribute("aria-busy")).toBe(
-          "false",
-        );
-      });
+      }),
+    );
+    await card.updateComplete;
+    saveTrigger.click();
+    await card.updateComplete;
+    clickButton(card, ".mv-cv-start-btn");
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-cv-start-btn").textContent).toContain(
+      "Updating cross-ventilation…",
+    );
+    await dispatchSliderEvent(card, "airflow-preview", 80);
+    await dispatchSliderEvent(card, "airflow-commit", 80);
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("30\u00a0m³/h");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
+    serviceCall.resolve();
+    await vi.waitFor(() => {
+      expect(queryRequired(card, ".mv-cv-start-btn").getAttribute("aria-busy")).toBe("false");
+    });
 
-      // Live push removing assigned supply unit closes stale save bar cleanly so it doesn't pop back open.
-      push(
-        makePayload({
-          entry_id: "esc_house",
-          units: [
-            makeUnit({ key: "slave_3", name: "Bedroom" }),
-            makeUnit({ key: "slave_4", name: "Bath" }),
-          ],
-        }),
-      );
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
-      card.shadowRoot
-        ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_4"] .role-supply')
-        ?.click();
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
+    // Live push removing assigned supply unit closes stale save bar cleanly so it doesn't pop back open.
+    push(
+      makePayload({
+        entry_id: "esc_house",
+        units: [
+          makeUnit({ key: "slave_3", name: "Bedroom" }),
+          makeUnit({ key: "slave_4", name: "Bath" }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
+    await setUnitRole(card, "slave_4", "supply");
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
 
-      // Clearing hass closes open save bar, disables footer service actions, and cancels preview cleanly.
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
-      card.hass = undefined;
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
-      expect(card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-start-btn")?.disabled).toBe(
-        true,
-      );
-      expect(card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-resume-btn")?.disabled).toBe(
-        true,
-      );
-      expect(card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-sensor-btn")?.disabled).toBe(
-        true,
-      );
-    } finally {
-      window.localStorage.clear();
-      card.remove();
-    }
+    // Clearing hass closes open save bar, disables footer service actions, and exposes undefined getter.
+    clickButton(card, ".mv-cv-save-trigger");
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
+    card.hass = undefined;
+    await card.updateComplete;
+    expect(card.hass).toBeUndefined();
+    expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn").disabled).toBe(true);
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-resume-btn").disabled).toBe(true);
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-sensor-btn").disabled).toBe(true);
   });
 
-  it("filters balanced return to online units during partial outages and handles sensor abort/partial refresh", async () => {
-    const callService = vi.fn(async () => {});
-    const { hass, push } = makeSubHass(
+  it("filters balanced return to online units during partial outages and toasts partial sensor return counts", async () => {
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const { card, push, callService } = await mountSubCrossVentCard(
       makePayload({
         units: [
           makeUnit({ key: "slave_2", name: "Living Room", available: true }),
@@ -3025,117 +2856,90 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
           makeUnit({ key: "slave_4", name: "Bath", available: true, profile: "s_plain" }),
         ],
       }),
-      { callService },
-    );
-    const card: MeltemCrossVentilationCard = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
       { show_header: true },
-      hass,
+      {},
+      ".mv-cv-resume-btn",
     );
 
-    try {
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-cv-resume-btn")).not.toBeNull();
-      });
+    // Partial outage targets only online unit device IDs so the offline unit does not abort the batch.
+    const getResumeBtn = () => queryRequired<HTMLButtonElement>(card, ".mv-cv-resume-btn");
+    expect(getResumeBtn().disabled).toBe(false);
+    getResumeBtn().click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith(
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 35, extract_airflow: 35 },
+        { device_id: ["dev_slave_2", "dev_slave_4"] },
+      );
+    });
+    await settle(card);
 
-      // Partial outage targets only online unit device IDs so the offline unit does not abort the batch.
-      const getResumeBtn = () =>
-        card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-cv-resume-btn")!;
-      expect(getResumeBtn().disabled).toBe(false);
-      getResumeBtn().click();
-      await vi.waitFor(() => {
-        expect(callService).toHaveBeenCalledWith(
-          "meltem_ventilation",
-          "set_airflow",
-          { supply_airflow: 35, extract_airflow: 35 },
-          { device_id: ["dev_slave_2", "dev_slave_4"] },
-        );
-      });
-      await settle(card);
-
-      // Partial sensor return (1 of 2 sensor units already active) toasts partial count honestly.
-      callService.mockClear();
-      const partialToasts = captureEvents<{ message: string }>(window, "hass-notification");
-      try {
-        push(
-          makePayload({
-            units: [
-              makeUnit({
-                key: "slave_2",
-                name: "Living Room",
-                profile: "ii_fc",
-                operation_mode: "automatic",
-              }),
-              makeUnit({
-                key: "slave_3",
-                name: "Bedroom",
-                profile: "s_f",
-                operation_mode: "manual",
-              }),
-            ],
+    // Partial sensor return (1 of 2 sensor units already active) toasts partial count honestly.
+    callService.mockClear();
+    toasts.clear();
+    push(
+      makePayload({
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            profile: "ii_fc",
+            operation_mode: "automatic",
           }),
-        );
-        await card.updateComplete;
-        card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-sensor-btn")?.click();
-        await vi.waitFor(() => {
-          expect(callService).toHaveBeenCalledTimes(1);
-          expect(partialToasts.events.some((e) => e.message.includes("1/2"))).toBe(true);
-        });
-      } finally {
-        partialToasts.stop();
-      }
-      await settle(card);
+          makeUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            profile: "s_f",
+            operation_mode: "manual",
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    clickButton(card, ".mv-cv-sensor-btn");
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(1);
+      expect(toasts.events.some((e) => e.message.includes("1/2"))).toBe(true);
+    });
+    await settle(card);
 
-      // Partial outage where online unit lacks device_id or all units are offline disables balanced return.
-      push(
-        makePayload({
-          units: [
-            makeUnit({ key: "slave_2", name: "Living Room", available: true, device_id: "   " }),
-            makeUnit({ key: "slave_3", name: "Bedroom", available: false }),
-          ],
-        }),
-      );
-      await card.updateComplete;
-      expect(getResumeBtn().disabled).toBe(true);
-      expect(
-        card.shadowRoot?.querySelector<HTMLButtonElement>('[data-unit-key="slave_2"] .role-supply')
-          ?.disabled,
-      ).toBe(true);
+    // Partial outage where online unit lacks device_id or all units are offline disables balanced return.
+    push(
+      makePayload({
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", available: true, device_id: "   " }),
+          makeUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(getResumeBtn().disabled).toBe(true);
+    expect(
+      queryRequired<HTMLButtonElement>(card, '[data-unit-key="slave_2"] .role-supply').disabled,
+    ).toBe(true);
 
-      push(
-        makePayload({
-          units: [
-            makeUnit({ key: "slave_2", name: "Living Room", available: false }),
-            makeUnit({ key: "slave_3", name: "Bedroom", available: false }),
-          ],
-        }),
-      );
-      await card.updateComplete;
-      expect(getResumeBtn().disabled).toBe(true);
-    } finally {
-      card.remove();
-    }
+    push(
+      makePayload({
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", available: false }),
+          makeUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(getResumeBtn().disabled).toBe(true);
+  });
 
-    // Fallback callWS mode: partial sensor failure triggers refresh after updated unit, and unmount aborts cleanly.
+  it("refreshes via callWS after partial sensor failure and aborts mid-flight sensor/resume actions cleanly on unmount", async () => {
     const toasts = captureEvents<{ message: string }>(window, "hass-notification");
-    let resolveStep1!: () => void;
-    let rejectLateStart!: (err: Error) => void;
-    const fallbackService = vi
-      .fn<() => Promise<void>>()
+    const step1 = createDeferred<void>();
+    const lateStart = createDeferred<void>();
+    const fallbackService = mockCallService()
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("bus fail"))
-      .mockImplementationOnce(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveStep1 = resolve;
-          }),
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise<void>((_resolve, reject) => {
-            rejectLateStart = reject;
-          }),
-      );
+      .mockReturnValueOnce(step1.promise)
+      .mockReturnValueOnce(lateStart.promise);
     const fallbackWS = mockCallWS(async () =>
       makePayload({
         units: [
@@ -3150,77 +2954,71 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
       { show_header: true },
       makeMockHass({ callWS: fallbackWS, callService: fallbackService }),
     );
-    try {
-      await vi.waitFor(() => {
-        expect(fallbackCard.shadowRoot?.querySelector(".mv-cv-sensor-btn")).not.toBeNull();
-      });
-      const wsBefore = fallbackWS.mock.calls.length;
-      fallbackCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-sensor-btn")?.click();
-      await vi.waitFor(() => {
-        expect(fallbackCard.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
-          "Bedroom failed (bus fail). Already updated: Living.",
-        );
-      });
-      expect(fallbackWS.mock.calls.length).toBeGreaterThan(wsBefore);
 
-      // Unmount mid-sensor batch aborts cleanly with no extra error toast.
-      const toastsBeforeAbort = toasts.events.length;
-      fallbackCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-sensor-btn")?.click();
-      await fallbackCard.updateComplete;
-      fallbackCard.remove();
-      resolveStep1();
-      await settle(fallbackCard);
-      expect(toasts.events.length).toBe(toastsBeforeAbort);
+    await vi.waitFor(() => {
+      expect(fallbackCard.shadowRoot?.querySelector(".mv-cv-sensor-btn")).not.toBeNull();
+    });
+    const wsBefore = fallbackWS.mock.calls.length;
+    clickButton(fallbackCard, ".mv-cv-sensor-btn");
+    await vi.waitFor(() => {
+      expect(fallbackCard.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
+        "Bedroom failed (bus fail). Already updated: Living.",
+      );
+    });
+    expect(fallbackWS.mock.calls.length).toBeGreaterThan(wsBefore);
 
-      // Re-mount and reject an in-flight resume after disconnect -> late rejection is ignored without toasting.
-      document.body.appendChild(fallbackCard);
-      await fallbackCard.updateComplete;
-      fallbackCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-resume-btn")?.click();
-      await fallbackCard.updateComplete;
-      fallbackCard.remove();
-      rejectLateStart(new Error("late failure after unmount"));
-      await settle(fallbackCard);
-      expect(toasts.events.length).toBe(toastsBeforeAbort);
-    } finally {
-      toasts.stop();
-      fallbackCard.remove();
-    }
+    // Unmount mid-sensor batch aborts cleanly with no extra error toast.
+    toasts.clear();
+    clickButton(fallbackCard, ".mv-cv-sensor-btn");
+    await fallbackCard.updateComplete;
+    fallbackCard.remove();
+    step1.resolve();
+    await settle(fallbackCard);
+    expect(toasts.events).toHaveLength(0);
+
+    // Re-mount and reject an in-flight resume after disconnect -> late rejection is ignored without toasting.
+    document.body.appendChild(fallbackCard);
+    await fallbackCard.updateComplete;
+    clickButton(fallbackCard, ".mv-cv-resume-btn");
+    await fallbackCard.updateComplete;
+    fallbackCard.remove();
+    lateStart.reject(new Error("late failure after unmount"));
+    await settle(fallbackCard);
+    expect(toasts.events).toHaveLength(0);
   });
 
-  it("formats °F/K temperatures, wires header more-info chips, renders CO₂/RH-only suggestions, and guards non-finite telemetry", async () => {
-    window.localStorage.clear();
+  it("formats °F/K temperatures, falls back to outdoor entity units, and wires header more-info chips", async () => {
     const moreInfo = captureEvents<{ entityId: string }>(window, "hass-more-info");
-    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
 
-    const baseUnits = [
-      makeUnit({
-        key: "slave_2",
-        name: "Living Room",
-        extract_air_temperature: 25.0,
-        humidity_extract_air: 45,
-        co2_extract_air: 1150,
-        entities: {
-          extract_air_temperature: "sensor.living_extract_temp",
-          outdoor_air_temperature: "sensor.living_outdoor_temp",
-        },
-      }),
-      makeUnit({
-        key: "slave_3",
-        name: "Bedroom",
-        extract_air_temperature: 22.0,
-        humidity_extract_air: 48,
-        co2_extract_air: 550,
-        entities: {
-          extract_air_temperature: "sensor.bed_extract_temp",
-        },
-      }),
-    ];
-    const { hass, push } = makeSubHass(
+    const { card, hass, push } = await mountSubCrossVentCard(
       makePayload({
         entry_id: "units_house",
         outdoor_air_temperature: 15.0,
-        units: baseUnits,
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            extract_air_temperature: 25.0,
+            humidity_extract_air: 45,
+            co2_extract_air: 550,
+            entities: {
+              extract_air_temperature: "sensor.living_extract_temp",
+              outdoor_air_temperature: "sensor.living_outdoor_temp",
+            },
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            extract_air_temperature: 22.0,
+            humidity_extract_air: 48,
+            co2_extract_air: 550,
+            entities: {
+              extract_air_temperature: "sensor.bed_extract_temp",
+            },
+          }),
+        ],
       }),
+      { show_header: true },
       {
         states: {
           "sensor.living_extract_temp": {
@@ -3235,175 +3033,239 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
           },
         },
       },
+      ".mv-cv-header-right",
     );
-    const card: MeltemCrossVentilationCard = mountCard<MeltemCrossVentilationCard>(
-      "mv-test-cross-vent-card",
+
+    // °F unit formatting in header chip, unit context, and summer cooling suggestion.
+    const headerButtons = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+      ".mv-cv-header-right button.mv-chip",
+    );
+    expect(headerButtons).toHaveLength(1);
+    expect(headerButtons?.[0]?.textContent).toContain("59.0\u00a0°F");
+    expect(
+      queryRequired(card, '[data-unit-key="slave_2"] .mv-cv-unit-context').textContent,
+    ).toContain("77.0\u00a0°F");
+    expect(queryRequired(card, '[data-suggestion-kind="summer_cooling"]').textContent).toContain(
+      "77.0\u00a0°F (outdoor 59.0\u00a0°F)",
+    );
+
+    // Clicking outdoor temperature chip opens native hass-more-info.
+    headerButtons?.[0]?.click();
+    expect(moreInfo.events).toEqual([{ entityId: "sensor.living_outdoor_temp" }]);
+
+    // Summer cooling suggestion falls back to outdoor_air_temperature entity unit when extract_air_temperature entity is absent.
+    push(
+      makePayload({
+        entry_id: "units_house",
+        outdoor_air_temperature: 15.0,
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            extract_air_temperature: 25.0,
+            co2_extract_air: 550,
+            humidity_extract_air: 45,
+            entities: { outdoor_air_temperature: "sensor.living_outdoor_temp" },
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            extract_air_temperature: 22.0,
+            co2_extract_air: 550,
+            humidity_extract_air: 45,
+            entities: {},
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired(card, '[data-suggestion-kind="summer_cooling"]').textContent).toContain(
+      "77.0\u00a0°F (outdoor 59.0\u00a0°F)",
+    );
+
+    // Kelvin unit system fallback when entity states lack unit_of_measurement.
+    card.hass = {
+      ...hass,
+      states: {},
+      config: { unit_system: { temperature: "K" } },
+    };
+    push(makePayload({ entry_id: "units_house", outdoor_air_temperature: 5.0 }));
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-cv-header-right").textContent).toContain("278.1\u00a0K");
+
+    // Offline gateway status pill opens gateway_connectivity more-info.
+    moreInfo.clear();
+    push(makePayload({ entry_id: "units_house", gateway_connected: false }));
+    await card.updateComplete;
+    clickButton(card, ".mv-cv-header-right button.mv-chip.is-error");
+    expect(moreInfo.events).toEqual([{ entityId: "binary_sensor.meltem_gateway_conn" }]);
+  });
+
+  it("renders CO₂-only and RH-only air-quality suggestions and pluralizes missing-unit warnings", async () => {
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const { card, push } = await mountSubCrossVentCard(
+      makePayload({
+        entry_id: "aq_plural_house",
+        outdoor_air_temperature: 5.0,
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            extract_air_temperature: 25.0,
+            humidity_extract_air: 45,
+            co2_extract_air: 1150,
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            extract_air_temperature: 22.0,
+            humidity_extract_air: 48,
+            co2_extract_air: 550,
+          }),
+        ],
+      }),
       { show_header: true },
-      hass,
+      {},
+      '[data-suggestion-kind="air_quality"]',
     );
 
-    try {
-      await vi.waitFor(() => {
-        expect(card.shadowRoot?.querySelector(".mv-cv-header-right")).not.toBeNull();
-      });
-      await card.updateComplete;
+    // CO₂-only air-quality suggestion (winter outdoor temp disables summer cooling).
+    const co2OnlyBtn = queryRequired<HTMLButtonElement>(
+      card,
+      '[data-suggestion-kind="air_quality"]',
+    );
+    expect(co2OnlyBtn.textContent).toContain("1150 ppm");
+    expect(co2OnlyBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:molecule-co2");
 
-      // °F unit formatting in header chip, unit context, and summer cooling suggestion.
-      const headerButtons = card.shadowRoot!.querySelectorAll<HTMLButtonElement>(
-        ".mv-cv-header-right button.mv-chip",
-      );
-      expect(headerButtons).toHaveLength(1);
-      expect(headerButtons[0].textContent).toContain("59.0\u00a0°F");
-      expect(
-        card.shadowRoot?.querySelector('[data-unit-key="slave_2"] .mv-cv-unit-context')
-          ?.textContent,
-      ).toContain("77.0\u00a0°F");
-      expect(
-        card.shadowRoot?.querySelector('[data-suggestion-kind="summer_cooling"]')?.textContent,
-      ).toContain("77.0\u00a0°F (outdoor 59.0\u00a0°F)");
+    // Humidity-only air-quality suggestion renders water-percent icon and RH%.
+    push(
+      makePayload({
+        entry_id: "aq_plural_house",
+        outdoor_air_temperature: 5.0,
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Bath",
+            profile: "s_f",
+            extract_air_temperature: 22.0,
+            humidity_extract_air: 72,
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Hall",
+            profile: "s_f",
+            extract_air_temperature: 21.0,
+            humidity_extract_air: 45,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    const rhOnlyBtn = queryRequired<HTMLButtonElement>(
+      card,
+      '[data-suggestion-kind="air_quality"]',
+    );
+    expect(rhOnlyBtn.textContent).toContain("72%");
+    expect(rhOnlyBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:water-percent");
 
-      // Clicking outdoor temperature chip opens native hass-more-info.
-      headerButtons[0].click();
-      expect(moreInfo.events).toContainEqual({ entityId: "sensor.living_outdoor_temp" });
+    // Plural missing-unit warning toast when favorite references >= 2 missing units.
+    saveLocalFavorites("aq_plural_house", [
+      {
+        id: "fav_plural_missing",
+        name: "Old house",
+        supply_units: ["ghost_a"],
+        extract_units: ["ghost_b"],
+        airflow: 35,
+        balance_airflow: true,
+      },
+    ]);
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: localFavoritesStorageKey("aq_plural_house") }),
+    );
+    await card.updateComplete;
+    toasts.clear();
+    clickButton(card, ".mv-cv-fav-apply");
+    await card.updateComplete;
+    expect(
+      toasts.events.some(
+        (e) => e.message.includes("Old house") && e.message.includes("2 saved units"),
+      ),
+    ).toBe(true);
+  });
 
-      // CO₂-only air-quality suggestion (winter outdoor temp disables summer cooling).
-      push(
-        makePayload({
-          entry_id: "units_house",
-          outdoor_air_temperature: 5.0,
-          units: baseUnits,
+  it("guards non-finite telemetry, null unit flows with sensor context, and NaN max_airflow preview pills", async () => {
+    const { card, push } = await mountSubCrossVentCard(
+      makePayload({
+        entry_id: "nonfinite_house",
+        gateway_connected: false,
+        max_common_airflow: Number.NaN,
+        outdoor_air_temperature: Number.NaN,
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living"],
+          extract_units: ["Bath"],
+          supply_flow: Number.NaN,
+          extract_flow: Number.POSITIVE_INFINITY,
         }),
-      );
-      await card.updateComplete;
-      const co2OnlyBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
-        '[data-suggestion-kind="air_quality"]',
-      );
-      expect(co2OnlyBtn?.textContent).toContain("1150 ppm");
-      expect(co2OnlyBtn?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:molecule-co2");
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living",
+            max_airflow: Number.NaN,
+            extract_air_temperature: Number.NaN,
+            humidity_extract_air: Number.POSITIVE_INFINITY,
+            co2_extract_air: Number.NaN,
+            supply_air_flow: Number.NaN,
+            extract_air_flow: Number.NaN,
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Bath",
+            profile: "s_plain",
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+        ],
+      }),
+    );
 
-      // Humidity-only air-quality suggestion + Kelvin unit system fallback.
-      card.hass = {
-        ...hass,
-        states: {},
-        config: { unit_system: { temperature: "K" } },
-      };
-      push(
-        makePayload({
-          entry_id: "units_house",
-          outdoor_air_temperature: 5.0,
-          units: [
-            makeUnit({
-              key: "slave_2",
-              name: "Bath",
-              extract_air_temperature: 22.0,
-              humidity_extract_air: 72,
-              co2_extract_air: null,
-            }),
-            makeUnit({
-              key: "slave_3",
-              name: "Hall",
-              extract_air_temperature: 21.0,
-              humidity_extract_air: 45,
-              co2_extract_air: null,
-            }),
-          ],
-        }),
-      );
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).toContain(
-        "278.1\u00a0K",
-      );
-      const rhOnlyBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
-        '[data-suggestion-kind="air_quality"]',
-      );
-      expect(rhOnlyBtn?.textContent).toContain("72%");
-      expect(rhOnlyBtn?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:water-percent");
+    expect(card.shadowRoot?.textContent).not.toContain("NaN");
+    expect(card.shadowRoot?.textContent).not.toContain("Infinity");
+    expect(card.shadowRoot?.querySelector(".mv-cv-unit-context")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-cv-neutral-note")).toBeNull();
+    const bannerFlow = queryRequired(card, ".mv-cross-banner-flow").textContent ?? "";
+    expect(bannerFlow).toContain("Living (— m³/h)");
+    expect(bannerFlow).toContain("Bath (— m³/h)");
 
-      // Plural missing-unit warning toast when favorite references >= 2 missing units.
-      saveLocalFavorites("units_house", [
-        {
-          id: "fav_plural_missing",
-          name: "Old house",
-          supply_units: ["ghost_a"],
-          extract_units: ["ghost_b"],
-          airflow: 35,
-          balance_airflow: true,
-        },
-      ]);
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: localFavoritesStorageKey("units_house"),
-        }),
-      );
-      await card.updateComplete;
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-fav-apply")?.click();
-      await card.updateComplete;
-      expect(
-        toasts.events.some(
-          (e) => e.message.includes("Old house") && e.message.includes("2 saved units"),
-        ),
-      ).toBe(true);
+    // Assigning roles with NaN max_airflow renders overloaded SR text with safe 0 m³/h cap (never "NaN").
+    await setUnitRole(card, "slave_2", "supply");
+    await setUnitRole(card, "slave_3", "extract");
+    expect(queryRequired(card, ".mv-cv-flow-pill.is-overloaded .mv-sr-only").textContent).toContain(
+      "exceeds max 0 m³/h",
+    );
 
-      // Offline gateway status pill opens gateway_connectivity more-info; non-finite telemetry never renders "NaN"
-      // and omits empty .mv-cv-unit-context.
-      push(
-        makePayload({
-          entry_id: "units_house",
-          gateway_connected: false,
-          max_common_airflow: Number.NaN,
-          outdoor_air_temperature: Number.NaN,
-          active_cross_ventilation: {
-            active: true,
-            supply_units: ["Living"],
-            extract_units: ["Bath"],
-            supply_flow: Number.NaN,
-            extract_flow: Number.POSITIVE_INFINITY,
-          },
-          units: [
-            makeUnit({
-              key: "slave_2",
-              name: "Living",
-              max_airflow: Number.NaN,
-              extract_air_temperature: Number.NaN,
-              humidity_extract_air: Number.POSITIVE_INFINITY,
-              co2_extract_air: Number.NaN,
-              supply_air_flow: Number.NaN,
-              extract_air_flow: Number.NaN,
-            }),
-            makeUnit({
-              key: "slave_3",
-              name: "Bath",
-              max_airflow: 97,
-              extract_air_temperature: null,
-              humidity_extract_air: null,
-              co2_extract_air: null,
-              supply_air_flow: null,
-              extract_air_flow: null,
-            }),
-          ],
-        }),
-      );
-      await card.updateComplete;
-      expect(card.shadowRoot?.textContent).not.toContain("NaN");
-      expect(card.shadowRoot?.textContent).not.toContain("Infinity");
-      expect(card.shadowRoot?.querySelector(".mv-cv-unit-context")).toBeNull();
-      expect(card.shadowRoot?.querySelector(".mv-cv-neutral-note")).toBeNull();
-      expect(card.shadowRoot?.querySelector(".mv-cross-banner-flow")?.textContent).toContain("—");
-
-      const offlineStatusBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
-        ".mv-cv-header-right button.mv-chip.is-error",
-      );
-      expect(offlineStatusBtn).not.toBeNull();
-      offlineStatusBtn?.click();
-      expect(moreInfo.events).toContainEqual({
-        entityId: "binary_sensor.meltem_gateway_conn",
-      });
-    } finally {
-      moreInfo.stop();
-      toasts.stop();
-      window.localStorage.clear();
-      card.remove();
-    }
+    // Unit with valid sensor context but null flows renders sensor context without the fan-flow chip.
+    push(
+      makePayload({
+        entry_id: "nonfinite_house",
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living",
+            extract_air_temperature: 22.4,
+            humidity_extract_air: 51,
+            co2_extract_air: 740,
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+          makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    const livingCtx = queryRequired(card, '[data-unit-key="slave_2"] .mv-cv-unit-context');
+    expect(livingCtx.textContent).toContain("22.4\u00a0°C");
+    expect(livingCtx.querySelector('ha-icon[icon="mdi:fan"]')).toBeNull();
   });
 });
 
@@ -3439,469 +3301,429 @@ class FakeFavoritesHost extends HTMLElement implements CrossVentFavoritesHost {
 
 defineElementOnce("mv-test-fav-host", FakeFavoritesHost);
 
-function makeSeedFavorites(count: number, prefix = "Fav"): CrossVentLocalFavorite[] {
-  return Array.from({ length: count }, (_, idx) => ({
-    id: `fav_${idx + 1}`,
-    name: `${prefix} ${idx + 1}`,
-    supply_units: ["slave_2"],
-    extract_units: ["slave_3"],
-    airflow: 35,
-    balance_airflow: true,
-  }));
+function mountFavoritesController(options: {
+  shadowHtml?: string;
+  getEntryId: () => string | null | undefined;
+  getLang?: () => string;
+  attach?: boolean;
+}) {
+  const host = document.createElement("mv-test-fav-host") as FakeFavoritesHost;
+  let shadow: ShadowRoot | null = null;
+  if (options.shadowHtml !== undefined) {
+    shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = options.shadowHtml;
+  }
+  const onSyncFavorites = vi.fn();
+  const onSaved = vi.fn();
+  const onDeleted = vi.fn();
+  const ctrl = new CrossVentFavoritesController(host, {
+    getEntryId: options.getEntryId,
+    getLang: options.getLang ?? (() => "en"),
+    onSyncFavorites,
+    onSaved,
+    onDeleted,
+  });
+  if (options.attach !== false) {
+    document.body.appendChild(host);
+  }
+  return { host, shadow, ctrl, onSyncFavorites, onSaved, onDeleted };
 }
 
 describe("CrossVentFavoritesController", () => {
   it("guards keyboard Escape/Enter against IME composition, modifiers, repeat, defaultPrevented, and disabled state", async () => {
-    window.localStorage.clear();
     const payload = makePayload({ entry_id: "kbd_house" });
     const roles: Record<string, CrossVentRole> = { slave_2: "supply", slave_3: "extract" };
-    const host = document.createElement("mv-test-fav-host") as FakeFavoritesHost;
-    host.attachShadow({ mode: "open" });
-    host.shadowRoot!.innerHTML = `
-      <div class="mv-cv-save-bar">
-        <input class="mv-cv-save-input" />
-      </div>
-      <button class="mv-cv-save-trigger">Save</button>
-    `;
-    const onSyncFavorites = vi.fn();
-    const onSaved = vi.fn();
-    const onDeleted = vi.fn();
-    const ctrl = new CrossVentFavoritesController(host, {
+    const { host, ctrl, onSaved } = mountFavoritesController({
+      shadowHtml: `
+        <div class="mv-cv-save-bar">
+          <input class="mv-cv-save-input" />
+        </div>
+        <button class="mv-cv-save-trigger">Save</button>
+      `,
       getEntryId: () => payload.entry_id,
-      getLang: () => "en",
-      onSyncFavorites,
-      onSaved,
-      onDeleted,
     });
-    document.body.appendChild(host);
 
-    try {
-      // Handlers are no-ops when save bar is closed.
-      expect(ctrl.handleSaveBarKeyDown(new KeyboardEvent("keydown", { key: "Escape" }))).toBe(
-        false,
-      );
-      expect(
-        ctrl.handleSaveInputKeyDown(
-          new KeyboardEvent("keydown", { key: "Enter" }),
-          payload,
-          roles,
-          35,
-          true,
-        ),
-      ).toBe(false);
+    // Handlers are no-ops when save bar is closed.
+    expect(ctrl.handleSaveBarKeyDown(new KeyboardEvent("keydown", { key: "Escape" }))).toBe(false);
+    expect(
+      ctrl.handleSaveInputKeyDown(
+        new KeyboardEvent("keydown", { key: "Enter" }),
+        payload,
+        roles,
+        35,
+        true,
+      ),
+    ).toBe(false);
 
-      expect(ctrl.openSave(payload, roles)).toBe(true);
-      expect(ctrl.saveOpen).toBe(true);
+    expect(ctrl.openSave(payload, roles)).toBe(true);
+    expect(ctrl.saveOpen).toBe(true);
 
-      // Non-plain or disabled Escape events never cancel.
-      const ignoredEscapeOpts: KeyboardEventInit[] = [
-        { key: "Tab" },
-        { key: "Escape", isComposing: true },
-        { key: "Escape", repeat: true },
-        { key: "Escape", altKey: true },
-        { key: "Escape", ctrlKey: true },
-        { key: "Escape", metaKey: true },
-        { key: "Escape", shiftKey: true },
-      ];
-      for (const init of ignoredEscapeOpts) {
-        expect(ctrl.handleSaveBarKeyDown(new KeyboardEvent("keydown", init))).toBe(false);
-      }
-      const prePreventedEsc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-      prePreventedEsc.preventDefault();
-      expect(ctrl.handleSaveBarKeyDown(prePreventedEsc)).toBe(false);
-      expect(ctrl.handleSaveBarKeyDown(new KeyboardEvent("keydown", { key: "Escape" }), true)).toBe(
-        false,
-      );
-      expect(ctrl.saveOpen).toBe(true);
-
-      // Non-plain or disabled Enter events never submit.
-      const ignoredEnterOpts: KeyboardEventInit[] = [
-        { key: "a" },
-        { key: "Enter", isComposing: true },
-        { key: "Enter", repeat: true },
-        { key: "Enter", altKey: true },
-        { key: "Enter", ctrlKey: true },
-        { key: "Enter", metaKey: true },
-        { key: "Enter", shiftKey: true },
-      ];
-      for (const init of ignoredEnterOpts) {
-        expect(
-          ctrl.handleSaveInputKeyDown(new KeyboardEvent("keydown", init), payload, roles, 35, true),
-        ).toBe(false);
-      }
-      expect(
-        ctrl.handleSaveInputKeyDown(
-          new KeyboardEvent("keydown", { key: "Enter" }),
-          payload,
-          roles,
-          35,
-          true,
-          true,
-        ),
-      ).toBe(false);
-      expect(onSaved).not.toHaveBeenCalled();
-
-      // Plain Escape prevents default, stops propagation, closes bar, and restores focus.
-      const plainEsc = new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      });
-      const stopSpy = vi.spyOn(plainEsc, "stopPropagation");
-      expect(ctrl.handleSaveBarKeyDown(plainEsc)).toBe(true);
-      expect(plainEsc.defaultPrevented).toBe(true);
-      expect(stopSpy).toHaveBeenCalledTimes(1);
-      expect(ctrl.saveOpen).toBe(false);
-      expect(ctrl.saveName).toBe("");
-      await vi.waitFor(() => {
-        expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
-      });
-
-      // Plain Enter prevents default and saves the favorite.
-      expect(ctrl.openSave(payload, roles)).toBe(true);
-      const plainEnter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
-      expect(ctrl.handleSaveInputKeyDown(plainEnter, payload, roles, 40, false)).toBe(true);
-      expect(plainEnter.defaultPrevented).toBe(true);
-      expect(onSaved).toHaveBeenCalledTimes(1);
-      expect(ctrl.saveOpen).toBe(false);
-      expect(ctrl.favorites).toHaveLength(1);
-    } finally {
-      host.remove();
-      window.localStorage.clear();
+    // Non-plain or disabled Escape events never cancel.
+    const ignoredEscapeOpts: KeyboardEventInit[] = [
+      { key: "Tab" },
+      { key: "Escape", isComposing: true },
+      { key: "Escape", repeat: true },
+      { key: "Escape", altKey: true },
+      { key: "Escape", ctrlKey: true },
+      { key: "Escape", metaKey: true },
+      { key: "Escape", shiftKey: true },
+    ];
+    for (const init of ignoredEscapeOpts) {
+      expect(ctrl.handleSaveBarKeyDown(new KeyboardEvent("keydown", init))).toBe(false);
     }
+    const prePreventedEsc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    prePreventedEsc.preventDefault();
+    expect(ctrl.handleSaveBarKeyDown(prePreventedEsc)).toBe(false);
+    expect(ctrl.handleSaveBarKeyDown(new KeyboardEvent("keydown", { key: "Escape" }), true)).toBe(
+      false,
+    );
+    expect(ctrl.saveOpen).toBe(true);
+
+    // Non-plain or disabled Enter events never submit.
+    const ignoredEnterOpts: KeyboardEventInit[] = [
+      { key: "a" },
+      { key: "Enter", isComposing: true },
+      { key: "Enter", repeat: true },
+      { key: "Enter", altKey: true },
+      { key: "Enter", ctrlKey: true },
+      { key: "Enter", metaKey: true },
+      { key: "Enter", shiftKey: true },
+    ];
+    for (const init of ignoredEnterOpts) {
+      expect(
+        ctrl.handleSaveInputKeyDown(new KeyboardEvent("keydown", init), payload, roles, 35, true),
+      ).toBe(false);
+    }
+    expect(
+      ctrl.handleSaveInputKeyDown(
+        new KeyboardEvent("keydown", { key: "Enter" }),
+        payload,
+        roles,
+        35,
+        true,
+        true,
+      ),
+    ).toBe(false);
+    expect(onSaved).not.toHaveBeenCalled();
+
+    // Plain Escape prevents default, stops propagation, closes bar, and restores focus.
+    const plainEsc = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    const stopSpy = vi.spyOn(plainEsc, "stopPropagation");
+    expect(ctrl.handleSaveBarKeyDown(plainEsc)).toBe(true);
+    expect(plainEsc.defaultPrevented).toBe(true);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(ctrl.saveOpen).toBe(false);
+    expect(ctrl.saveName).toBe("");
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
+    });
+
+    // Plain Enter prevents default and saves the favorite.
+    expect(ctrl.openSave(payload, roles)).toBe(true);
+    const plainEnter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+    expect(ctrl.handleSaveInputKeyDown(plainEnter, payload, roles, 40, false)).toBe(true);
+    expect(plainEnter.defaultPrevented).toBe(true);
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(ctrl.saveOpen).toBe(false);
+    expect(ctrl.favorites).toHaveLength(1);
   });
 
   it("enforces save-state invariants, name clamping, blank/incomplete drafts, concurrent limits, and concurrent deletes", async () => {
-    window.localStorage.clear();
     const toasts = captureEvents<{ message: string }>(window, "hass-notification");
     const payload = makePayload({ entry_id: "state_house" });
     const validRoles: Record<string, CrossVentRole> = { slave_2: "supply", slave_3: "extract" };
     const invalidRoles: Record<string, CrossVentRole> = { slave_2: "supply" };
-    const host = document.createElement("mv-test-fav-host") as FakeFavoritesHost;
-    host.attachShadow({ mode: "open" });
-    host.shadowRoot!.innerHTML = `
-      <span class="mv-cv-fav-pill" data-favorite-id="fav_other"><button class="mv-cv-fav-apply">Other</button></span>
-      <span class="mv-cv-fav-pill" data-favorite-id="fav_1"><button class="mv-cv-fav-apply">Fav 1</button></span>
-      <button class="mv-cv-save-trigger">Save</button>
-      <button class="mv-cv-start-btn">Start</button>
-    `;
-    const onSyncFavorites = vi.fn();
-    const onSaved = vi.fn();
-    const onDeleted = vi.fn();
-    const ctrl = new CrossVentFavoritesController(host, {
+    const { host, ctrl, onSaved, onDeleted } = mountFavoritesController({
+      shadowHtml: `
+        <span class="mv-cv-fav-pill" data-favorite-id="fav_other"><button class="mv-cv-fav-apply">Other</button></span>
+        <span class="mv-cv-fav-pill" data-favorite-id="fav_1"><button class="mv-cv-fav-apply">Fav 1</button></span>
+        <button class="mv-cv-save-trigger">Save</button>
+        <button class="mv-cv-start-btn">Start</button>
+      `,
       getEntryId: () => payload.entry_id,
-      getLang: () => "en",
-      onSyncFavorites,
-      onSaved,
-      onDeleted,
     });
-    document.body.appendChild(host);
 
-    try {
-      // Closed-bar guards: closeSave, cancelSave, setSaveName, and confirmSave are safe no-ops.
-      const updatesBefore = host.updates;
-      ctrl.closeSave();
-      ctrl.cancelSave();
-      ctrl.setSaveName("Ignored while closed");
-      expect(ctrl.confirmSave(payload, validRoles, 35, true)).toBe(false);
-      expect(ctrl.saveOpen).toBe(false);
-      expect(ctrl.saveName).toBe("");
-      expect(host.updates).toBe(updatesBefore);
+    // Closed-bar guards: closeSave, cancelSave, setSaveName, and confirmSave are safe no-ops.
+    const updatesBefore = host.updates;
+    ctrl.closeSave();
+    ctrl.cancelSave();
+    ctrl.setSaveName("Ignored while closed");
+    expect(ctrl.confirmSave(payload, validRoles, 35, true)).toBe(false);
+    expect(ctrl.saveOpen).toBe(false);
+    expect(ctrl.saveName).toBe("");
+    expect(host.updates).toBe(updatesBefore);
 
-      // openSave rejects incomplete draft without both supply and extract.
-      expect(ctrl.openSave(payload, invalidRoles)).toBe(false);
-      expect(ctrl.saveOpen).toBe(false);
+    // openSave rejects incomplete draft without both supply and extract.
+    expect(ctrl.openSave(payload, invalidRoles)).toBe(false);
+    expect(ctrl.saveOpen).toBe(false);
 
-      // setSaveName clamps overlong names and skips redundant updates on identical value.
-      expect(ctrl.openSave(payload, validRoles)).toBe(true);
-      const longName = "X".repeat(MAX_FAVORITE_NAME_LENGTH + 15);
-      ctrl.setSaveName(longName);
-      expect(ctrl.saveName).toHaveLength(MAX_FAVORITE_NAME_LENGTH);
-      const updatesAfterClamp = host.updates;
-      ctrl.setSaveName(longName);
-      expect(host.updates).toBe(updatesAfterClamp);
+    // setSaveName clamps overlong names and skips redundant updates on identical value.
+    expect(ctrl.openSave(payload, validRoles)).toBe(true);
+    const longName = "X".repeat(MAX_FAVORITE_NAME_LENGTH + 15);
+    ctrl.setSaveName(longName);
+    expect(ctrl.saveName).toHaveLength(MAX_FAVORITE_NAME_LENGTH);
+    const updatesAfterClamp = host.updates;
+    ctrl.setSaveName(longName);
+    expect(host.updates).toBe(updatesAfterClamp);
 
-      // Blank/whitespace name keeps save bar open without writing or toasting.
-      ctrl.setSaveName("   ");
-      expect(ctrl.confirmSave(payload, validRoles, 35, true)).toBe(false);
-      expect(ctrl.saveOpen).toBe(true);
-      expect(onSaved).not.toHaveBeenCalled();
+    // Blank/whitespace name keeps save bar open without writing or toasting.
+    ctrl.setSaveName("   ");
+    expect(ctrl.confirmSave(payload, validRoles, 35, true)).toBe(false);
+    expect(ctrl.saveOpen).toBe(true);
+    expect(onSaved).not.toHaveBeenCalled();
 
-      // Draft losing supply/extract while save bar is open closes bar cleanly.
-      ctrl.setSaveName("Still named");
-      expect(ctrl.confirmSave(payload, invalidRoles, 35, true)).toBe(false);
-      expect(ctrl.saveOpen).toBe(false);
-      expect(ctrl.saveName).toBe("");
+    // Draft losing supply/extract while save bar is open closes bar cleanly.
+    ctrl.setSaveName("Still named");
+    expect(ctrl.confirmSave(payload, invalidRoles, 35, true)).toBe(false);
+    expect(ctrl.saveOpen).toBe(false);
+    expect(ctrl.saveName).toBe("");
 
-      // closeSave clears both saveOpen and saveName.
-      expect(ctrl.openSave(payload, validRoles)).toBe(true);
-      ctrl.setSaveName("Draft name");
-      ctrl.closeSave();
-      expect(ctrl.saveOpen).toBe(false);
-      expect(ctrl.saveName).toBe("");
+    // closeSave clears both saveOpen and saveName.
+    expect(ctrl.openSave(payload, validRoles)).toBe(true);
+    ctrl.setSaveName("Draft name");
+    ctrl.closeSave();
+    expect(ctrl.saveOpen).toBe(false);
+    expect(ctrl.saveName).toBe("");
 
-      // Another tab hits MAX_LOCAL_FAVORITES while save bar is open -> confirmSave closes & focuses favorite pill.
-      expect(ctrl.openSave(payload, validRoles)).toBe(true);
-      saveLocalFavorites(payload.entry_id, makeSeedFavorites(MAX_LOCAL_FAVORITES));
-      expect(ctrl.confirmSave(payload, validRoles, 35, true)).toBe(false);
-      expect(ctrl.saveOpen).toBe(false);
-      expect(ctrl.favorites).toHaveLength(MAX_LOCAL_FAVORITES);
-      await vi.waitFor(() => {
-        expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-apply")).toBe(true);
-      });
+    // Another tab hits MAX_LOCAL_FAVORITES while save bar is open -> confirmSave closes & focuses favorite pill.
+    expect(ctrl.openSave(payload, validRoles)).toBe(true);
+    saveLocalFavorites(payload.entry_id, makeSeedFavorites(MAX_LOCAL_FAVORITES));
+    expect(ctrl.confirmSave(payload, validRoles, 35, true)).toBe(false);
+    expect(ctrl.saveOpen).toBe(false);
+    expect(ctrl.favorites).toHaveLength(MAX_LOCAL_FAVORITES);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-apply")).toBe(true);
+    });
 
-      // openSave while already at MAX_LOCAL_FAVORITES refuses to open and restores focus.
-      expect(ctrl.openSave(payload, validRoles)).toBe(false);
-      expect(ctrl.saveOpen).toBe(false);
+    // openSave while already at MAX_LOCAL_FAVORITES refuses to open and restores focus.
+    expect(ctrl.openSave(payload, validRoles)).toBe(false);
+    expect(ctrl.saveOpen).toBe(false);
 
-      // Concurrent delete of a favorite already removed in another tab skips localStorage.setItem.
-      const setItemSpy = vi.spyOn(window.localStorage, "setItem");
-      const ghostFav: CrossVentLocalFavorite = {
-        id: "fav_already_gone",
-        name: "Ghost scene",
-        supply_units: ["slave_2"],
-        extract_units: ["slave_3"],
-        airflow: 35,
-        balance_airflow: true,
-      };
-      expect(ctrl.deleteFavorite(payload, ghostFav)).toBe(true);
-      expect(setItemSpy).not.toHaveBeenCalled();
-      expect(onDeleted).toHaveBeenCalledWith("fav_already_gone");
-      expect(toasts.events.some((e) => e.message.includes("Ghost scene"))).toBe(true);
-      setItemSpy.mockRestore();
+    // Concurrent delete of a favorite already removed in another tab skips localStorage.setItem.
+    const setItemSpy = vi.spyOn(window.localStorage, "setItem");
+    const ghostFav: CrossVentLocalFavorite = {
+      id: "fav_already_gone",
+      name: "Ghost scene",
+      supply_units: ["slave_2"],
+      extract_units: ["slave_3"],
+      airflow: 35,
+      balance_airflow: true,
+    };
+    expect(ctrl.deleteFavorite(payload, ghostFav)).toBe(true);
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(onDeleted).toHaveBeenCalledWith("fav_already_gone");
+    expect(toasts.events.some((e) => e.message.includes("Ghost scene"))).toBe(true);
+    setItemSpy.mockRestore();
 
-      // Save 5th favorite focuses newly created favorite pill when it exists, and falls back if disabled/missing.
-      saveLocalFavorites(payload.entry_id, makeSeedFavorites(MAX_LOCAL_FAVORITES - 1));
-      ctrl.syncForEntry("other_entry");
-      ctrl.syncForEntry(payload.entry_id);
-      expect(ctrl.openSave(payload, validRoles)).toBe(true);
-      ctrl.setSaveName("Fifth scene");
-      expect(ctrl.confirmSave(payload, validRoles, 35, true)).toBe(true);
-      expect(ctrl.favorites).toHaveLength(MAX_LOCAL_FAVORITES);
-      // Matching pill for newly created random id is absent in static DOM -> falls back cleanly to .mv-cv-fav-apply.
-      await vi.waitFor(() => {
-        expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-apply")).toBe(true);
-      });
+    // Save 5th favorite focuses newly created favorite pill when it exists, and falls back if missing.
+    saveLocalFavorites(payload.entry_id, makeSeedFavorites(MAX_LOCAL_FAVORITES - 1));
+    ctrl.syncForEntry("other_entry");
+    ctrl.syncForEntry(payload.entry_id);
+    expect(ctrl.openSave(payload, validRoles)).toBe(true);
+    ctrl.setSaveName("Fifth scene");
+    expect(ctrl.confirmSave(payload, validRoles, 35, true)).toBe(true);
+    expect(ctrl.favorites).toHaveLength(MAX_LOCAL_FAVORITES);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-apply")).toBe(true);
+    });
 
-      // Matching pill exists ("fav_1") but its apply button is disabled -> breaks and falls back to .mv-cv-save-trigger.
-      saveLocalFavorites(payload.entry_id, makeSeedFavorites(2));
-      ctrl.syncForEntry("reset_entry");
-      ctrl.syncForEntry(payload.entry_id);
-      const fav1Btn = host.shadowRoot!.querySelector<HTMLButtonElement>(
-        '[data-favorite-id="fav_1"] .mv-cv-fav-apply',
-      )!;
-      fav1Btn.disabled = true;
-      expect(ctrl.deleteFavorite(payload, ctrl.favorites[1])).toBe(true);
-      await vi.waitFor(() => {
-        expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
-      });
-    } finally {
-      toasts.stop();
-      host.remove();
-      window.localStorage.clear();
-    }
+    // Matching pill exists ("fav_1") but its apply button is disabled -> falls back to .mv-cv-save-trigger.
+    saveLocalFavorites(payload.entry_id, makeSeedFavorites(2));
+    ctrl.syncForEntry("reset_entry");
+    ctrl.syncForEntry(payload.entry_id);
+    const fav1Btn = queryRequired<HTMLButtonElement>(
+      host,
+      '[data-favorite-id="fav_1"] .mv-cv-fav-apply',
+    );
+    fav1Btn.disabled = true;
+    expect(ctrl.deleteFavorite(payload, ctrl.favorites[1])).toBe(true);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
+    });
   });
 
-  it("handles storageArea filtering, cross-tab limit closure, entry-ID focus return, reconnect resets, SSR, and updateComplete races", async () => {
-    window.localStorage.clear();
+  it("handles storageArea filtering, cross-tab limit closure, entry-ID focus return, and disabled save input", async () => {
     const payloadA = makePayload({ entry_id: "entry_a" });
     const roles: Record<string, CrossVentRole> = { slave_2: "supply", slave_3: "extract" };
-
-    const host = document.createElement("mv-test-fav-host") as FakeFavoritesHost;
-    host.attachShadow({ mode: "open" });
-    host.shadowRoot!.innerHTML = `
-      <div class="mv-cv-save-bar">
-        <input class="mv-cv-save-input" />
-      </div>
-      <span class="mv-cv-fav-pill" data-favorite-id="fav_1"><button class="mv-cv-fav-apply">Fav 1</button></span>
-      <button class="mv-cv-save-trigger">Save</button>
-      <button class="mv-cv-start-btn">Start</button>
-    `;
-    let currentEntryId: string | null | undefined;
-    const onSyncFavorites = vi.fn();
-    const ctrl = new CrossVentFavoritesController(host, {
-      getEntryId: () => currentEntryId,
+    const { host, ctrl, onSyncFavorites } = mountFavoritesController({
+      shadowHtml: `
+        <div class="mv-cv-save-bar">
+          <input class="mv-cv-save-input" />
+        </div>
+        <span class="mv-cv-fav-pill" data-favorite-id="fav_1"><button class="mv-cv-fav-apply">Fav 1</button></span>
+        <button class="mv-cv-save-trigger">Save</button>
+        <button class="mv-cv-start-btn">Start</button>
+      `,
+      getEntryId: () => undefined,
       getLang: () => "de",
-      onSyncFavorites,
-      onSaved: vi.fn(),
-      onDeleted: vi.fn(),
     });
+
+    // Idempotent double hostConnected does not duplicate window storage listener.
+    const addSpy = vi.spyOn(window, "addEventListener");
+    ctrl.hostConnected();
+    expect(addSpy).not.toHaveBeenCalled();
+    addSpy.mockRestore();
+
+    // Storage event before any scope is loaded is ignored.
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(onSyncFavorites).not.toHaveBeenCalled();
+
+    // Load entry_a (and verify whitespace-equivalent syncForEntry is a no-op).
+    saveLocalFavorites("entry_a", makeSeedFavorites(1));
+    ctrl.syncForEntry("entry_a");
+    expect(ctrl.favorites).toHaveLength(1);
+    const syncCountAfterLoad = onSyncFavorites.mock.calls.length;
+    ctrl.syncForEntry("  entry_a  ");
+    expect(onSyncFavorites).toHaveBeenCalledTimes(syncCountAfterLoad);
+
+    // sessionStorage event (even with key: null) is ignored; unrelated key is ignored.
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: null, storageArea: window.sessionStorage }),
+    );
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: localFavoritesStorageKey("entry_other"),
+        storageArea: window.localStorage,
+      }),
+    );
+    expect(onSyncFavorites).toHaveBeenCalledTimes(syncCountAfterLoad);
+
+    // Open save bar & focus input, then another tab pushes localStorage to MAX_LOCAL_FAVORITES -> closes bar & restores focus.
+    expect(ctrl.openSave(payloadA, roles)).toBe(true);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-input")).toBe(true);
+    });
+    saveLocalFavorites("entry_a", makeSeedFavorites(MAX_LOCAL_FAVORITES));
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: localFavoritesStorageKey("entry_a"),
+        storageArea: window.localStorage,
+      }),
+    );
+    expect(ctrl.saveOpen).toBe(false);
+    expect(ctrl.saveName).toBe("");
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-apply")).toBe(true);
+    });
+
+    // localStorage.clear() (key: null) reloads empty favorites cleanly.
+    window.localStorage.clear();
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: null, storageArea: window.localStorage }),
+    );
+    expect(ctrl.favorites).toEqual([]);
+
+    // Switching entry while focus is inside .mv-cv-save-bar closes save bar and restores focus to trigger.
+    expect(ctrl.openSave(payloadA, roles)).toBe(true);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-input")).toBe(true);
+    });
+    ctrl.syncForEntry(null);
+    expect(ctrl.saveOpen).toBe(false);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
+    });
+
+    // Disabled save input is never focused/selected by openSave.
+    const saveInput = queryRequired<HTMLInputElement>(host, ".mv-cv-save-input");
+    saveInput.disabled = true;
+    const focusSpy = vi.spyOn(saveInput, "focus");
+    expect(ctrl.openSave(payloadA, roles)).toBe(true);
+    await Promise.resolve();
+    expect(focusSpy).not.toHaveBeenCalled();
+  });
+
+  it("handles reconnect resets, updateComplete races, null shadowRoot, restricted localStorage, and SSR", async () => {
+    const payloadA = makePayload({ entry_id: "entry_a" });
+    const roles: Record<string, CrossVentRole> = { slave_2: "supply", slave_3: "extract" };
+    const { host, ctrl } = mountFavoritesController({
+      shadowHtml: `
+        <div class="mv-cv-save-bar">
+          <input class="mv-cv-save-input" />
+        </div>
+        <button class="mv-cv-save-trigger">Save</button>
+      `,
+      getEntryId: () => undefined,
+    });
+    const saveInput = queryRequired<HTMLInputElement>(host, ".mv-cv-save-input");
+
+    // Disconnect with open save bar and 0 favorites, then reconnect with getEntryId() === undefined -> flushes update.
+    expect(ctrl.openSave(payloadA, roles)).toBe(true);
+    const updatesBeforeDisconnect = host.updates;
+    host.remove();
+    expect(ctrl.saveOpen).toBe(false);
     document.body.appendChild(host);
+    expect(host.updates).toBe(updatesBeforeDisconnect + 1);
 
-    try {
-      // Idempotent double hostConnected does not duplicate window storage listener.
-      const addSpy = vi.spyOn(window, "addEventListener");
-      ctrl.hostConnected();
-      expect(addSpy).not.toHaveBeenCalled();
-      addSpy.mockRestore();
+    // Disconnect with non-empty favorites, then reconnect with getEntryId() === undefined -> clears stale favorites.
+    saveLocalFavorites("entry_a", makeSeedFavorites(2));
+    ctrl.syncForEntry("entry_a");
+    expect(ctrl.favorites).toHaveLength(2);
+    host.remove();
+    document.body.appendChild(host);
+    expect(ctrl.favorites).toEqual([]);
 
-      // Storage event before any scope is loaded is ignored.
-      window.dispatchEvent(new StorageEvent("storage", { key: null }));
-      expect(onSyncFavorites).not.toHaveBeenCalled();
+    // Stale focus generation & rejected updateComplete never throw or steal focus.
+    const pendingUpdate = createDeferred<boolean>();
+    host.nextUpdateComplete = pendingUpdate.promise;
+    expect(ctrl.openSave(payloadA, roles)).toBe(true);
+    ctrl.closeSave();
+    const inputFocusSpy = vi.spyOn(saveInput, "focus");
+    pendingUpdate.resolve(true);
+    await Promise.resolve();
+    expect(inputFocusSpy).not.toHaveBeenCalled();
+    inputFocusSpy.mockRestore();
 
-      // Load entry_a (and verify whitespace-equivalent syncForEntry is a no-op).
-      saveLocalFavorites("entry_a", makeSeedFavorites(1));
-      ctrl.syncForEntry("entry_a");
-      expect(ctrl.favorites).toHaveLength(1);
-      const syncCountAfterLoad = onSyncFavorites.mock.calls.length;
-      ctrl.syncForEntry("  entry_a  ");
-      expect(onSyncFavorites).toHaveBeenCalledTimes(syncCountAfterLoad);
+    host.nextUpdateComplete = Promise.reject(new Error("teardown"));
+    expect(ctrl.openSave(payloadA, roles)).toBe(true);
+    await Promise.resolve();
+    ctrl.closeSave();
 
-      // sessionStorage event (even with key: null) is ignored; unrelated key is ignored.
-      window.dispatchEvent(
-        new StorageEvent("storage", { key: null, storageArea: window.sessionStorage }),
-      );
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: localFavoritesStorageKey("entry_other"),
-          storageArea: window.localStorage,
-        }),
-      );
-      expect(onSyncFavorites).toHaveBeenCalledTimes(syncCountAfterLoad);
+    // Host without shadowRoot never throws on openSave focus scheduling.
+    host.nextUpdateComplete = Promise.resolve(true);
+    const { ctrl: noShadowCtrl } = mountFavoritesController({ getEntryId: () => undefined });
+    expect(noShadowCtrl.openSave(payloadA, roles)).toBe(true);
+    await Promise.resolve();
 
-      // Open save bar & focus input, then another tab pushes localStorage to MAX_LOCAL_FAVORITES -> closes bar & restores focus.
-      expect(ctrl.openSave(payloadA, roles)).toBe(true);
-      await vi.waitFor(() => {
-        expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-input")).toBe(true);
-      });
-      saveLocalFavorites("entry_a", makeSeedFavorites(MAX_LOCAL_FAVORITES));
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: localFavoritesStorageKey("entry_a"),
-          storageArea: window.localStorage,
-        }),
-      );
-      expect(ctrl.saveOpen).toBe(false);
-      expect(ctrl.saveName).toBe("");
-      await vi.waitFor(() => {
-        expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-apply")).toBe(true);
-      });
-
-      // localStorage.clear() (key: null) reloads empty favorites cleanly.
-      window.localStorage.clear();
-      window.dispatchEvent(
-        new StorageEvent("storage", { key: null, storageArea: window.localStorage }),
-      );
-      expect(ctrl.favorites).toEqual([]);
-
-      // Switching entry while focus is inside .mv-cv-save-bar closes save bar and restores focus to trigger.
-      expect(ctrl.openSave(payloadA, roles)).toBe(true);
-      await vi.waitFor(() => {
-        expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-input")).toBe(true);
-      });
-      ctrl.syncForEntry(null);
-      expect(ctrl.saveOpen).toBe(false);
-      await vi.waitFor(() => {
-        expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
-      });
-
-      // Disabled save input is never focused/selected by openSave.
-      const saveInput = host.shadowRoot!.querySelector<HTMLInputElement>(".mv-cv-save-input")!;
-      saveInput.disabled = true;
-      const focusSpy = vi.spyOn(saveInput, "focus");
-      expect(ctrl.openSave(payloadA, roles)).toBe(true);
-      await Promise.resolve();
-      expect(focusSpy).not.toHaveBeenCalled();
-      focusSpy.mockRestore();
-      saveInput.disabled = false;
-
-      // Disconnect with open save bar and 0 favorites, then reconnect with getEntryId() === undefined -> flushes update.
-      currentEntryId = undefined;
-      const updatesBeforeDisconnect = host.updates;
-      host.remove();
-      expect(ctrl.saveOpen).toBe(false);
-      document.body.appendChild(host);
-      expect(host.updates).toBe(updatesBeforeDisconnect + 1);
-
-      // Disconnect with non-empty favorites, then reconnect with getEntryId() === undefined -> clears stale favorites.
-      saveLocalFavorites("entry_a", makeSeedFavorites(2));
-      ctrl.syncForEntry("entry_a");
-      expect(ctrl.favorites).toHaveLength(2);
-      host.remove();
-      document.body.appendChild(host);
-      expect(ctrl.favorites).toEqual([]);
-
-      // Stale focus generation & rejected updateComplete & null shadowRoot never throw or steal focus.
-      let resolveDeferred!: (value: boolean) => void;
-      host.nextUpdateComplete = new Promise<boolean>((resolve) => {
-        resolveDeferred = resolve;
-      });
-      expect(ctrl.openSave(payloadA, roles)).toBe(true);
-      ctrl.closeSave();
-      const inputFocusSpy = vi.spyOn(saveInput, "focus");
-      resolveDeferred(true);
-      await Promise.resolve();
-      expect(inputFocusSpy).not.toHaveBeenCalled();
-      inputFocusSpy.mockRestore();
-
-      host.nextUpdateComplete = Promise.reject(new Error("teardown"));
-      expect(ctrl.openSave(payloadA, roles)).toBe(true);
-      await Promise.resolve();
-      ctrl.closeSave();
-
-      host.nextUpdateComplete = Promise.resolve(true);
-      const noShadowHost = document.createElement("mv-test-fav-host") as FakeFavoritesHost;
-      const noShadowCtrl = new CrossVentFavoritesController(noShadowHost, {
-        getEntryId: () => undefined,
-        getLang: () => "en",
-        onSyncFavorites: vi.fn(),
-        onSaved: vi.fn(),
-        onDeleted: vi.fn(),
-      });
-      document.body.appendChild(noShadowHost);
-      expect(noShadowCtrl.openSave(payloadA, roles)).toBe(true);
-      await Promise.resolve();
-      noShadowHost.remove();
-
-      // Blocking/missing localStorage getter & SSR (window === undefined) are handled safely.
-      const origStorageDesc = Object.getOwnPropertyDescriptor(window, "localStorage");
-      try {
-        Object.defineProperty(window, "localStorage", {
-          configurable: true,
-          get() {
-            throw new Error("SecurityError");
-          },
-        });
+    // Blocking/missing window.localStorage is handled safely.
+    withLocalStorageDescriptor(
+      window,
+      {
+        get() {
+          throw new Error("SecurityError");
+        },
+      },
+      () => {
         expect(ctrl.openSave(payloadA, roles)).toBe(true);
         expect(ctrl.confirmSave(payloadA, roles, 35, true)).toBe(false);
+      },
+    );
+    withLocalStorageDescriptor(window, { value: undefined }, () => {
+      expect(ctrl.confirmSave(payloadA, roles, 35, true)).toBe(false);
+    });
 
-        Object.defineProperty(window, "localStorage", {
-          configurable: true,
-          value: undefined,
-        });
-        expect(ctrl.confirmSave(payloadA, roles, 35, true)).toBe(false);
-      } finally {
-        if (origStorageDesc) {
-          Object.defineProperty(window, "localStorage", origStorageDesc);
-        }
-      }
-
-      const ssrHost = document.createElement("mv-test-fav-host") as FakeFavoritesHost;
-      Object.defineProperty(ssrHost, "ownerDocument", {
-        configurable: true,
-        value: { defaultView: null },
-      });
-      const ssrCtrl = new CrossVentFavoritesController(ssrHost, {
-        getEntryId: () => "ssr_entry",
-        getLang: () => "en",
-        onSyncFavorites: vi.fn(),
-        onSaved: vi.fn(),
-        onDeleted: vi.fn(),
-      });
-      // Detached document with defaultView: null falls back to global window while window exists.
+    // Detached document with defaultView: null falls back to window while present, and SSR (window === undefined) is safe.
+    const { host: ssrHost, ctrl: ssrCtrl } = mountFavoritesController({
+      getEntryId: () => "ssr_entry",
+      attach: false,
+    });
+    Object.defineProperty(ssrHost, "ownerDocument", {
+      configurable: true,
+      value: { defaultView: null },
+    });
+    ssrCtrl.hostConnected();
+    ssrCtrl.hostDisconnected();
+    try {
+      vi.stubGlobal("window", undefined);
       ssrCtrl.hostConnected();
+      expect(ssrCtrl.favorites).toEqual([]);
       ssrCtrl.hostDisconnected();
-      try {
-        vi.stubGlobal("window", undefined);
-        ssrCtrl.hostConnected();
-        expect(ssrCtrl.favorites).toEqual([]);
-        ssrCtrl.hostDisconnected();
-      } finally {
-        vi.unstubAllGlobals();
-      }
     } finally {
-      host.remove();
-      window.localStorage.clear();
+      vi.unstubAllGlobals();
     }
   });
 });

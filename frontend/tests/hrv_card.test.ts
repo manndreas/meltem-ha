@@ -11,6 +11,7 @@ import {
   flowAnimationDurationSeconds,
   formatDehumidifyDeltaLabel,
   formatSignedTemp,
+  type HrvCardConfig,
   hrvCoreSubLabel,
   hrvExplanationText,
   hrvFlowModeBadge,
@@ -19,11 +20,76 @@ import {
 import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/shared.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../src/generated/i18n/hrv.ts";
+import type { RoomOverviewPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import { makeHrvRoomPayload } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass, mockCallWS, mountCard } from "./helpers/hass.ts";
+import {
+  captureEvents,
+  createDeferred,
+  makeMockHass,
+  makeSubHass,
+  mockCallWS,
+  mountCard,
+} from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-hrv-card", MeltemHeatRecoveryCard);
+
+function stubResizeObserver() {
+  const callbacks: ResizeObserverCallback[] = [];
+  const observed: Element[] = [];
+  const disconnect = vi.fn();
+  class FakeResizeObserver {
+    constructor(cb: ResizeObserverCallback) {
+      callbacks.push(cb);
+    }
+    observe(target: Element): void {
+      observed.push(target);
+    }
+    unobserve(): void {}
+    disconnect = disconnect;
+  }
+  vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  return {
+    callbacks,
+    observed,
+    disconnect,
+    notify(width: number, index = 0): void {
+      const cb = callbacks[index];
+      expect(cb).toBeTypeOf("function");
+      cb([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
+    },
+  };
+}
+
+function stubIntersectionObserver() {
+  const callbacks: IntersectionObserverCallback[] = [];
+  const observed: Element[] = [];
+  const disconnect = vi.fn();
+  class FakeIntersectionObserver {
+    constructor(cb: IntersectionObserverCallback) {
+      callbacks.push(cb);
+    }
+    observe(target: Element): void {
+      observed.push(target);
+    }
+    unobserve(): void {}
+    disconnect = disconnect;
+  }
+  vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+  return {
+    callbacks,
+    observed,
+    disconnect,
+    notify(entries: ReadonlyArray<{ isIntersecting: boolean }>, index = 0): void {
+      const cb = callbacks[index];
+      expect(cb).toBeTypeOf("function");
+      cb(
+        entries.map((entry) => entry as IntersectionObserverEntry),
+        {} as IntersectionObserver,
+      );
+    },
+  };
+}
 
 describe("hrv-logic pure helpers", () => {
   it("classifies flow modes, target-pending fallback, quantized animation durations, and style-guide card tones", () => {
@@ -141,16 +207,36 @@ describe("hrv-logic pure helpers", () => {
       computeHrvFlowMode(makeHrvRoomPayload({ supply_measured: Number.NaN, extract_measured: 40 })),
     ).toBe("unavailable");
 
-    for (const mode of [
-      "balanced",
-      "unbalanced",
-      "supply_only",
-      "extract_only",
-      "stopped",
-      "unavailable",
-    ] as const) {
-      expect(hrvFlowModeBadge(mode, en, common).label.length).toBeGreaterThan(0);
-    }
+    expect(hrvFlowModeBadge("balanced", en, common)).toEqual({
+      label: common.balanced,
+      tone: "ok",
+      icon: "mdi:scale-balance",
+    });
+    expect(hrvFlowModeBadge("unbalanced", en, common)).toEqual({
+      label: common.mode_unbalanced,
+      tone: "info",
+      icon: "mdi:scale-unbalanced",
+    });
+    expect(hrvFlowModeBadge("supply_only", en, common)).toEqual({
+      label: en.state_supply_only,
+      tone: "info",
+      icon: "mdi:arrow-right-circle-outline",
+    });
+    expect(hrvFlowModeBadge("extract_only", en, common)).toEqual({
+      label: en.state_extract_only,
+      tone: "warn",
+      icon: "mdi:arrow-left-circle-outline",
+    });
+    expect(hrvFlowModeBadge("stopped", en, common)).toEqual({
+      label: en.state_stopped,
+      tone: "neutral",
+      icon: "mdi:fan-off",
+    });
+    expect(hrvFlowModeBadge("unavailable", en, common)).toEqual({
+      label: common.unavailable,
+      tone: "error",
+      icon: "mdi:lan-disconnect",
+    });
     expect(hrvFlowModeBadge("balanced", en, common, 40.4, "m³/h").label).toBe(
       "Balanced · 40\u00a0m³/h",
     );
@@ -174,20 +260,15 @@ describe("hrv-logic pure helpers", () => {
     expect(flowAnimationDurationSeconds(undefined, 100)).toBeNull();
     expect(flowAnimationDurationSeconds(Number.NaN, 100)).toBeNull();
     expect(flowAnimationDurationSeconds(Number.POSITIVE_INFINITY, 100)).toBeNull();
-    const minSpd = flowAnimationDurationSeconds(5, 100) as number;
-    const slow = flowAnimationDurationSeconds(20, 100) as number;
-    const midA = flowAnimationDurationSeconds(38, 100) as number;
-    const midB = flowAnimationDurationSeconds(42, 100) as number;
-    const fast = flowAnimationDurationSeconds(80, 100) as number;
-    const maxSpd = flowAnimationDurationSeconds(100, 0) as number;
-    const clampedHigh = flowAnimationDurationSeconds(150, 97) as number;
-    expect(minSpd).toBe(2.8);
-    expect(midA).toBe(midB);
-    expect(minSpd).toBeGreaterThan(slow);
-    expect(slow).toBeGreaterThan(midA);
-    expect(midA).toBeGreaterThan(fast);
-    expect(fast).toBeGreaterThan(maxSpd);
-    expect(clampedHigh).toBe(maxSpd);
+    expect(flowAnimationDurationSeconds(5, 100)).toBe(2.8);
+    expect(flowAnimationDurationSeconds(20, 100)).toBe(2.3);
+    expect(flowAnimationDurationSeconds(38, 100)).toBe(1.8);
+    expect(flowAnimationDurationSeconds(42, 100)).toBe(1.8);
+    expect(flowAnimationDurationSeconds(80, 100)).toBe(1.3);
+    expect(flowAnimationDurationSeconds(100, 0)).toBe(0.8);
+    expect(flowAnimationDurationSeconds(150, 97)).toBe(0.8);
+    expect(flowAnimationDurationSeconds(50, Number.NaN)).toBe(1.8);
+    expect(flowAnimationDurationSeconds(50, -50)).toBe(1.8);
 
     // Card tone follows the shared severity hierarchy and aligns with room-card.
     expect(computeHrvCardTone(makeHrvRoomPayload())).toBe("green");
@@ -349,14 +430,12 @@ describe("hrv-logic pure helpers", () => {
     expect(formatDehumidifyDeltaLabel(Number.POSITIVE_INFINITY, en, "en")).toBe("");
     expect(formatDehumidifyDeltaLabel(null, en, "en")).toBe("");
     expect(formatDehumidifyDeltaLabel(undefined, en, "en")).toBe("");
-    expect(hrvFlowModeBadge("balanced", en, COMMON_UI_I18N.en, 40, "m³/h").label).toBe(
-      "Balanced · 40\u00a0m³/h",
-    );
 
-    // buildSchematicAriaLabel uses formatPercent ("87%" EN, "87 %" DE) and converts °C / °F / K.
+    // buildSchematicAriaLabel interpolates all four streams + formatPercent ("87%" EN, "87 %" DE) across °C / °F / K.
     const ariaEn = buildSchematicAriaLabel(makeHrvRoomPayload(), en, "en");
-    expect(ariaEn).toContain("4.5\u00a0°C");
-    expect(ariaEn).toContain("87%");
+    expect(ariaEn).toBe(
+      "Heat exchanger schematic: outdoor 4.5\u00a0°C to supply 19.6\u00a0°C, extract 21.8\u00a0°C to exhaust 6.8\u00a0°C, heat recovery 87%.",
+    );
     const ariaDe = buildSchematicAriaLabel(makeHrvRoomPayload(), HRV_CARD_I18N.de, "de");
     expect(ariaDe).toContain("4,5\u00a0°C");
     expect(ariaDe).toContain("87\u00a0%");
@@ -383,39 +462,68 @@ describe("hrv-logic pure helpers", () => {
 });
 
 describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
-  it("handles error/retry, unit not found, plain-profile unsupported, and setConfig normalization", async () => {
+  it("handles loading skeleton, error/retry, unit not found, plain-profile unsupported, and setConfig normalization", async () => {
     const card = document.createElement("mv-test-hrv-card") as MeltemHeatRecoveryCard;
+    expect(card.hass).toBeUndefined();
 
-    // Guard nullish config and normalize numeric unit refs to strings.
+    // Guard nullish config, whitespace type/language, and normalize numeric unit refs to strings.
     card.setConfig(undefined);
-    card.setConfig({ unit: 2 as unknown as string, language: "  " });
+    card.setConfig({
+      type: "   ",
+      unit: 2 as unknown as string,
+      language: "  ",
+      show_header: "yes" as unknown as boolean,
+    });
     document.body.appendChild(card);
 
+    const firstFetch = createDeferred<RoomOverviewPayload>();
     let step = 0;
-    card.hass = makeMockHass({
-      callWS: async (msg) => {
-        step += 1;
-        if (step === 1) {
-          expect(msg.unit).toBe("2");
-          throw new Error("timeout");
-        }
-        if (step === 2) return makeHrvRoomPayload({ found: false });
-        return makeHrvRoomPayload({ supports_hrv: false });
-      },
+    const callWS = mockCallWS(async () => {
+      step += 1;
+      if (step === 1) return firstFetch.promise;
+      if (step === 2) return makeHrvRoomPayload({ found: false });
+      return makeHrvRoomPayload({ supports_hrv: false });
     });
+    card.hass = makeMockHass({ callWS });
 
+    // Loading skeleton renders while the initial WS request is in flight.
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
+      expect(card.shadowRoot?.querySelectorAll(".mv-skeleton .mv-skel-box")).toHaveLength(3);
+    });
+    expect(callWS).toHaveBeenCalledTimes(1);
+    expect(callWS.mock.calls[0][0]).toEqual({
+      type: "meltem_ventilation/room_overview",
+      language: "en",
+      unit: "2",
     });
 
-    (card.shadowRoot?.querySelector(".mv-retry-btn") as HTMLButtonElement | null)?.click();
+    firstFetch.reject(new Error("timeout"));
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain("timeout");
+    });
+
+    const retryBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-retry-btn");
+    expect(retryBtn).not.toBeNull();
+    retryBtn!.click();
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-empty-state")?.textContent).toContain("not found");
     });
+    expect(card.shadowRoot?.querySelector(".mv-empty-state ha-icon")?.getAttribute("icon")).toBe(
+      "mdi:swap-horizontal-circle-outline",
+    );
 
     card.setConfig({ entity: "sensor.plain_exhaust" });
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-empty-state")?.textContent).toContain("-F, -FC");
+    });
+    expect(card.shadowRoot?.querySelector(".mv-empty-state ha-icon")?.getAttribute("icon")).toBe(
+      "mdi:information-outline",
+    );
+    expect(callWS).toHaveBeenCalledTimes(3);
+    expect(callWS.mock.calls[2][0]).toEqual({
+      type: "meltem_ventilation/room_overview",
+      language: "en",
+      entity_id: "sensor.plain_exhaust",
     });
   });
 
@@ -444,6 +552,11 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-hrv-stream-flow.is-extract")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("70%");
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.is-good")).not.toBeNull();
+    // Relative navigation_path stays a static <span> pill when room_navigation_enabled is omitted.
+    expect(card.shadowRoot?.querySelector("span.mv-hrv-unit-pill")?.textContent).toContain(
+      "Living Room",
+    );
+    expect(card.shadowRoot?.querySelector("button.mv-hrv-unit-pill")).toBeNull();
     // Tooltip is always mounted directly on the core HRV badge, never floating beside the room pill.
     expect(card.shadowRoot?.querySelector(".mv-card-header mv-tooltip")).toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.has-tip mv-tooltip")).not.toBeNull();
@@ -476,9 +589,9 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-kpis .mv-kpi-tile").length).toBe(2);
 
     // Dehumidification tile is a full-tile <button> with sibling <mv-tooltip>.
-    const dehumBtn = card.shadowRoot?.querySelector(
+    const dehumBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
       ".mv-hrv-kpi-tile-wrap > button.mv-kpi-tile",
-    ) as HTMLButtonElement | null;
+    );
     expect(dehumBtn).not.toBeNull();
     expect(dehumBtn?.textContent).toContain("Dehumidification");
     expect(dehumBtn?.textContent).toContain("Possible");
@@ -486,27 +599,42 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       card.shadowRoot?.querySelector(".mv-hrv-kpi-tile-wrap > mv-tooltip.mv-hrv-kpi-tip"),
     ).not.toBeNull();
 
-    // Click Outdoor node, Core HRV badge, ΔT tile, and full Dehumidification tile -> hass-more-info
+    // Click all 4 stream nodes, Core HRV badge, ΔT tile, and full Dehumidification tile -> hass-more-info
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
-    (card.shadowRoot?.querySelector(".mv-hrv-node-outdoor") as HTMLButtonElement | null)?.click();
-    (card.shadowRoot?.querySelector(".mv-hrv-core-btn") as HTMLButtonElement | null)?.click();
-    (
-      card.shadowRoot?.querySelector(
-        ".mv-hrv-kpis > button.mv-kpi-tile",
-      ) as HTMLButtonElement | null
-    )?.click();
-    dehumBtn?.click();
+    for (const selector of [
+      ".mv-hrv-node-outdoor",
+      ".mv-hrv-node-extract",
+      ".mv-hrv-node-exhaust",
+      ".mv-hrv-node-supply",
+      ".mv-hrv-core-btn",
+      ".mv-hrv-kpis > button.mv-kpi-tile",
+    ]) {
+      const btn = card.shadowRoot?.querySelector<HTMLButtonElement>(selector);
+      expect(btn, `expected clickable ${selector}`).not.toBeNull();
+      btn!.click();
+    }
+    dehumBtn!.click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.living_outdoor",
+      "sensor.living_extract_temp",
+      "sensor.living_exhaust_temp",
+      "sensor.living_supply_temp",
       "sensor.living_hrv",
       "sensor.living_supply_temp",
       "binary_sensor.living_dehum",
     ]);
 
-    // Summer cooling (negative ΔT), extract_only, frost protection, and thermal drill-down matching displayed value.
+    // 69.4 rounds to 69% and stays below the .is-good threshold.
+    push(makeHrvRoomPayload({ heat_recovery_efficiency: 69.4 }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("69%");
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.is-good")).toBeNull();
+
+    // Summer cooling (negative ΔT), supply_only, frost protection, and thermal drill-down matching displayed value.
+    // Payload stays language="en" so setting hass.language="de" genuinely proves live hass.language overrides payload.language.
     push(
       makeHrvRoomPayload({
-        language: "de",
+        language: "en",
         outdoor_air_temperature: 32.0,
         supply_air_temperature: 24.5,
         supply_measured: 50,
@@ -528,7 +656,6 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
         },
       }),
     );
-    // Live hass.language change overrides payload.language immediately (even before WS re-pushes).
     card.hass = { ...hass, language: "de" };
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-title")?.textContent).toContain(
@@ -537,11 +664,20 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
 
     expect(card.shadowRoot?.querySelector(".mv-hrv-stream-flow.is-supply")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-stream-flow.is-extract")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-outdoor.is-idle")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-supply.is-idle")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-extract.is-idle")?.textContent).toContain(
+      "0\u00a0m³/h",
+    );
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-exhaust.is-idle")?.textContent).toContain(
+      "0\u00a0m³/h",
+    );
     expect(card.shadowRoot?.querySelector(".mv-alert-stack")?.classList.contains("is-empty")).toBe(
       false,
     );
     expect(card.shadowRoot?.querySelector(".mv-alert-row.sev-warning")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("—");
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-sub")?.textContent).toBe("Inaktiv");
     // Summer cooling label & thermometer-minus icon
     expect(card.shadowRoot?.textContent).toContain("Kühlung (ΔT)");
     expect(card.shadowRoot?.textContent).toContain("−7,5\u00a0°C");
@@ -557,10 +693,10 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.textContent).toContain("Nicht möglich");
 
     // Clicking loss KPI opens sensor.living_loss_kwh (NOT unknown sensor.living_loss_w).
-    moreInfo.events.length = 0;
+    moreInfo.clear();
     const kpiButtons = Array.from(
-      card.shadowRoot?.querySelectorAll(".mv-hrv-kpis button.mv-kpi-tile") ?? [],
-    ) as HTMLButtonElement[];
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-hrv-kpis button.mv-kpi-tile") ?? [],
+    );
     for (const btn of kpiButtons) {
       btn.click();
     }
@@ -568,7 +704,6 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       "sensor.living_hrv_w",
       "sensor.living_loss_kwh",
     ]);
-    moreInfo.stop();
 
     // Power-only recovery + power+energy loss + unknown dehumidification + unbalanced mode
     push(
@@ -654,49 +789,26 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     });
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
+        "temporary ws failure",
+      );
     });
     expect(card.shadowRoot?.querySelector(".mv-hrv-schematic")).not.toBeNull();
 
     // Clicking Retry recovers and updates value.
-    (card.shadowRoot?.querySelector(".mv-retry-btn") as HTMLButtonElement | null)?.click();
+    const retryBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-retry-btn");
+    expect(retryBtn).not.toBeNull();
+    retryBtn!.click();
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
       expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("91%");
     });
+    expect(callWS).toHaveBeenCalledTimes(3);
   });
 
   it("observes <ha-card> via ResizeObserver and pauses animations off-screen via IntersectionObserver", async () => {
-    const resizeCallbacks: ResizeObserverCallback[] = [];
-    const observedResizeTargets: Element[] = [];
-    const resizeDisconnect = vi.fn();
-    const resizeUnobserve = vi.fn();
-    class FakeResizeObserver {
-      constructor(cb: ResizeObserverCallback) {
-        resizeCallbacks.push(cb);
-      }
-      observe(target: Element): void {
-        observedResizeTargets.push(target);
-      }
-      unobserve(target: Element): void {
-        resizeUnobserve(target);
-      }
-      disconnect = resizeDisconnect;
-    }
-
-    const ioCallbacks: IntersectionObserverCallback[] = [];
-    const ioDisconnect = vi.fn();
-    class FakeIntersectionObserver {
-      constructor(cb: IntersectionObserverCallback) {
-        ioCallbacks.push(cb);
-      }
-      observe(): void {}
-      unobserve(): void {}
-      disconnect = ioDisconnect;
-    }
-
-    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
-    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    const ro = stubResizeObserver();
+    const io = stubIntersectionObserver();
     const { hass, push } = makeSubHass(makeHrvRoomPayload());
     const card = mountCard<MeltemHeatRecoveryCard>("mv-test-hrv-card", { unit: "slave_2" }, hass);
 
@@ -704,14 +816,14 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       expect(card.shadowRoot?.querySelector(".mv-hrv-svg")).not.toBeNull();
     });
     // ResizeObserver targets <ha-card> (matching @container content box), not :host.
-    expect(observedResizeTargets.some((el) => el.tagName.toLowerCase() === "ha-card")).toBe(true);
+    expect(ro.observed.some((el) => el.tagName.toLowerCase() === "ha-card")).toBe(true);
+    expect(io.observed).toEqual([card]);
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("viewBox")).toBe(
       "0 0 180 132",
     );
 
     // Simulate narrow ha-card content-box width (408px, e.g. 440px host width minus 32px padding).
-    const notifyResize = resizeCallbacks[0];
-    notifyResize([{ contentRect: { width: 408 } } as ResizeObserverEntry], {} as ResizeObserver);
+    ro.notify(408);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")?.getAttribute("viewBox")).toBe(
       "0 0 260 96",
@@ -719,11 +831,10 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(2);
 
     // IntersectionObserver pauses flow animation when scrolled off-screen.
-    const notifyIo = ioCallbacks[0];
-    notifyIo([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    io.notify([{ isIntersecting: false }]);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).not.toBeNull();
-    notifyIo([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    io.notify([{ isIntersecting: true }]);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
 
@@ -732,14 +843,23 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(0);
 
-    // Zero-width entry is ignored
-    notifyResize([{ contentRect: { width: 0 } } as ResizeObserverEntry], {} as ResizeObserver);
+    // Zero-width entry is ignored; exact breakpoint boundary switches between <= 420px and > 420px.
+    ro.notify(0);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
+    ro.notify(420);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
+    ro.notify(421);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("viewBox")).toBe(
+      "0 0 180 132",
+    );
 
     card.remove();
-    expect(resizeDisconnect).toHaveBeenCalledOnce();
-    expect(ioDisconnect).toHaveBeenCalledOnce();
+    expect(ro.disconnect).toHaveBeenCalledOnce();
+    expect(io.disconnect).toHaveBeenCalledOnce();
 
     // Pre-render host width hint sets initial narrow orientation without ResizeObserver
     vi.stubGlobal("ResizeObserver", undefined);
@@ -752,11 +872,10 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     await vi.waitFor(() => {
       expect(narrowCard.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
     });
-    narrowCard.remove();
   });
 
   it("supports opt-in room navigation pill, chart-sync event dispatch, and inline ΔT<2°C sub-label", async () => {
-    const { hass } = makeSubHass(
+    const { hass, push } = makeSubHass(
       makeHrvRoomPayload({
         supply_measured: 50,
         extract_measured: 30,
@@ -789,17 +908,26 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     const nav = captureEvents(window, "location-changed");
     const navBtn = card.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-hrv-unit-pill");
     expect(navBtn).not.toBeNull();
-    navBtn?.click();
-    nav.stop();
+    expect(navBtn?.getAttribute("aria-label")).toBe("Open room view: Living Room");
+    expect(navBtn?.querySelector(".mv-drill-icon")).not.toBeNull();
+    navBtn!.click();
     expect(nav.events).toHaveLength(1);
+    expect(window.location.pathname).toBe("/room-slave-2");
 
     // Chart-sync icon button dispatches CLIMATE_CHART_SELECT_UNIT_EVENT with unitKey.
-    const chartSync = captureEvents<{ unitKey: string }>(window, CLIMATE_CHART_SELECT_UNIT_EVENT);
+    const chartSync = captureEvents<{ unitKey: string; scroll: boolean }>(
+      window,
+      CLIMATE_CHART_SELECT_UNIT_EVENT,
+    );
     const chartBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-hrv-chart-btn");
     expect(chartBtn).not.toBeNull();
-    chartBtn?.click();
-    chartSync.stop();
+    chartBtn!.click();
     expect(chartSync.events).toEqual([{ unitKey: "slave_2", scroll: true }]);
+
+    // Missing/null unit_key hides the chart-sync button even when chart_sync_enabled=true.
+    push(makeHrvRoomPayload({ unit_key: null }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-chart-btn")).toBeNull();
   });
 
   it("exposes card metadata, unique per-instance SVG gradient IDs, and LTR SVG coordinate directionality", async () => {
@@ -845,6 +973,8 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
 
     const idsA = Array.from(svgA.querySelectorAll("linearGradient")).map((el) => el.id);
     const idsB = Array.from(svgB.querySelectorAll("linearGradient")).map((el) => el.id);
+    expect(idsA).toHaveLength(2);
+    expect(idsB).toHaveLength(2);
     expect(idsA[0]).toMatch(/^mv-hrv-sup-\d+$/);
     expect(idsA[1]).toMatch(/^mv-hrv-ext-\d+$/);
     expect(idsB[0]).toMatch(/^mv-hrv-sup-\d+$/);
@@ -905,11 +1035,13 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
   });
 
   it("avoids redundant WS refetches on display-only setConfig edits and watches data_health in fallback mode", async () => {
+    const efficiencies = [80, 84, 89];
     let callCount = 0;
     const callWS = mockCallWS(async () => {
+      const efficiency = efficiencies[callCount] ?? 89;
       callCount += 1;
       return makeHrvRoomPayload({
-        heat_recovery_efficiency: callCount === 1 ? 80 : 89,
+        heat_recovery_efficiency: efficiency,
         entities: {
           ...makeHrvRoomPayload().entities,
           data_health: "sensor.living_data_health",
@@ -931,18 +1063,23 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("80%");
     });
-    expect(callCount).toBe(1);
+    expect(callWS).toHaveBeenCalledTimes(1);
 
     // Display-only edits re-render without spamming fallback callWS.
     card.setConfig({ unit: "slave_2", show_header: true, show_unit_badge: false });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-hrv-unit-pill")).toBeNull();
-    expect(callCount).toBe(1);
+    expect(callWS).toHaveBeenCalledTimes(1);
 
     // Array config is normalized safely as empty config (target changes from slave_2 to default).
-    card.setConfig([] as unknown as Record<string, unknown>);
+    card.setConfig([] as unknown as HrvCardConfig);
     await vi.waitFor(() => {
-      expect(callCount).toBe(2);
+      expect(callWS).toHaveBeenCalledTimes(2);
+      expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("84%");
+    });
+    expect(callWS.mock.calls[1][0]).toEqual({
+      type: "meltem_ventilation/room_overview",
+      language: "en",
     });
 
     // data_health update refreshes fallback data via _watchKey().
@@ -953,7 +1090,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       callWS,
     });
     await vi.waitFor(() => {
-      expect(callCount).toBe(3);
+      expect(callWS).toHaveBeenCalledTimes(3);
       expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("89%");
     });
   });
@@ -1042,9 +1179,9 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-hrv-kpis > button.mv-kpi-tile") ??
         [],
     );
-    allKpiBtns[1]?.click();
-    allKpiBtns[2]?.click();
-    moreInfo.stop();
+    expect(allKpiBtns).toHaveLength(3);
+    allKpiBtns[1].click();
+    allKpiBtns[2].click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.living_outdoor",
       "binary_sensor.living_dehum",
@@ -1071,7 +1208,8 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-kpis .mv-kpi-tile").length).toBe(3);
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-kpis button.mv-kpi-tile").length).toBe(0);
 
-    // Offline unit suppresses stale .is-good, .is-dehum-yes, frost alert, and dehum tooltip.
+    // Offline unit with header suppresses stale .is-good, .is-dehum-yes, frost alert, dehum tooltip,
+    // duplicate offline alert row (header badge already indicates Unavailable), and flow animations.
     push(
       makeHrvRoomPayload({
         available: false,
@@ -1088,28 +1226,25 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-kpi-tile.is-dehum-yes")).toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-kpi-tip")).toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-alert-row.sev-warning")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-alert-row.sev-error")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-card-header")?.textContent).toContain("Unavailable");
+    expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow")).toHaveLength(0);
+    expect(card.shadowRoot?.querySelectorAll(".mv-hrv-node.is-idle")).toHaveLength(4);
 
     // Root-relative navigation_path works even when room_navigation_enabled is false.
     card.setConfig({ unit: "slave_2", show_header: true, room_navigation_enabled: false });
     push(makeHrvRoomPayload({ navigation_path: "/meltem-ventilation/room-slave-2" }));
     await card.updateComplete;
     const nav = captureEvents(window, "location-changed");
-    card.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-hrv-unit-pill")?.click();
-    nav.stop();
+    const rootNavBtn = card.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-hrv-unit-pill");
+    expect(rootNavBtn).not.toBeNull();
+    rootNavBtn!.click();
     expect(nav.events).toHaveLength(1);
+    expect(window.location.pathname).toBe("/meltem-ventilation/room-slave-2");
   });
 
-  it("ignores stale IntersectionObserver callbacks after disconnect and handles empty entries", async () => {
-    const ioCallbacks: IntersectionObserverCallback[] = [];
-    class FakeIO {
-      constructor(cb: IntersectionObserverCallback) {
-        ioCallbacks.push(cb);
-      }
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    vi.stubGlobal("IntersectionObserver", FakeIO);
+  it("ignores stale IntersectionObserver callbacks after disconnect, resets paused state, and handles batched/empty entries", async () => {
+    const io = stubIntersectionObserver();
 
     const card = mountCard<MeltemHeatRecoveryCard>(
       "mv-test-hrv-card",
@@ -1121,18 +1256,32 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     });
 
     // Empty entries array does not throw or flip paused state.
-    ioCallbacks[0]([], {} as IntersectionObserver);
+    io.notify([]);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
 
-    // Disconnect and reconnect creates a fresh observer; late callback from old observer is ignored.
-    const oldCb = ioCallbacks[0];
+    // Multi-entry batches follow the latest entry; disconnect resets off-screen state.
+    io.notify([{ isIntersecting: true }, { isIntersecting: false }]);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).not.toBeNull();
+
+    // Disconnect and reconnect resets paused state and creates a fresh observer; stale callback is ignored.
     card.remove();
     document.body.appendChild(card);
     await card.updateComplete;
-    oldCb([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
+    expect(io.callbacks).toHaveLength(2);
+
+    io.notify([{ isIntersecting: false }], 0);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
-    card.remove();
+
+    // New observer actively pauses and resumes animations.
+    io.notify([{ isIntersecting: false }], 1);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).not.toBeNull();
+    io.notify([{ isIntersecting: false }, { isIntersecting: true }], 1);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
   });
 });

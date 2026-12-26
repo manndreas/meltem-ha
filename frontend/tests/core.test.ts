@@ -8,10 +8,19 @@ import { MeltemHouseControlCard } from "../src/cards/house/house-card.ts";
 import { MeltemHeatRecoveryCard } from "../src/cards/hrv/hrv-card.ts";
 import {
   createLazyCardClass,
+  type LazyCardConstructor,
+  type LovelaceCardElement,
   registerAllLazyCards,
   registerLazyCard,
 } from "../src/cards/lazy_wrappers.ts";
-import { cardMeta, findCardMeta } from "../src/cards/meta.ts";
+import {
+  CARD_METAS,
+  type CardConfigForm,
+  cardMeta,
+  findCardMeta,
+  resolveCardSize,
+  resolveGridOptions,
+} from "../src/cards/meta.ts";
 import { MeltemRoomCard } from "../src/cards/room/room-card.ts";
 import {
   buildEntityWatchKey,
@@ -64,9 +73,67 @@ import {
   MeltemSectionStrategy,
   MeltemViewStrategy,
 } from "../src/strategy.ts";
-import { dismissFallbackToast, showToast } from "../src/toast.ts";
+import {
+  dismissFallbackToast,
+  type HassNotificationDetail,
+  showToast,
+  type ToastOptions,
+} from "../src/toast.ts";
 import type { HomeAssistant } from "../src/types.ts";
-import { captureEvents, makeMockHass, mockCallWS, settle } from "./helpers/hass.ts";
+import {
+  captureEvents,
+  createDeferred,
+  makeMockHass,
+  mockCallService,
+  mockCallWS,
+  settle,
+} from "./helpers/hass.ts";
+
+type CardWithFormCtor = {
+  getStubConfig(): Record<string, unknown>;
+  getConfigForm?: () => CardConfigForm | Record<string, unknown>;
+};
+
+type DirectCardCtor = CardWithFormCtor &
+  (new () => HTMLElement & {
+    getCardSize(): number;
+    getGridOptions(): Record<string, unknown>;
+  });
+
+type SizedLazyElement = LovelaceCardElement & {
+  getCardSize(): number;
+  getGridOptions(): Record<string, unknown>;
+};
+
+type HomeAssistantShellEl = HTMLElement & {
+  hass?: Pick<HomeAssistant, "language" | "locale">;
+};
+
+function requireCardConfigForm(
+  form: CardConfigForm | Record<string, unknown> | undefined,
+  label: string,
+): Required<CardConfigForm> {
+  const candidate = form as Partial<CardConfigForm> | undefined;
+  expect(Array.isArray(candidate?.schema), `missing schema for ${label}`).toBe(true);
+  expect(candidate?.computeLabel, `missing computeLabel for ${label}`).toBeTypeOf("function");
+  expect(candidate?.computeHelper, `missing computeHelper for ${label}`).toBeTypeOf("function");
+  if (!Array.isArray(candidate?.schema) || !candidate.computeLabel || !candidate.computeHelper) {
+    throw new Error(`Incomplete configForm for ${label}`);
+  }
+  return {
+    schema: candidate.schema,
+    computeLabel: candidate.computeLabel,
+    computeHelper: candidate.computeHelper,
+  };
+}
+
+function getSelectOptions(
+  form: CardConfigForm,
+  fieldName: string,
+): ReadonlyArray<{ readonly value: string; readonly label: string }> | undefined {
+  const selector = form.schema.find((f) => f.name === fieldName)?.selector;
+  return selector && "select" in selector ? selector.select.options : undefined;
+}
 
 describe("errors", () => {
   it("extracts messages from Error, strings, HA objects, nested errors, codes, and fallback", () => {
@@ -177,6 +244,7 @@ describe("errors", () => {
     expect(extractHaErrorMessage(new Error("", { cause: { message: "Gateway busy" } }))).toBe(
       "Gateway busy",
     );
+    expect(extractHaErrorMessage(new Error("", { cause: { code: "timeout" } }))).toBe("timeout");
     expect(extractHaErrorMessage({ error: new DOMException("", "AbortError") })).toBe("AbortError");
 
     const blankErr = new Error("   ");
@@ -201,7 +269,9 @@ describe("errors", () => {
   });
 
   it("normalizes whitespace/control chars, preserves NBSP, localizes fallbacks, and survives hostile objects", () => {
-    expect(extractHaErrorMessage("  Line 1\r\n\tLine 2\u0000\u0007\u001b  ")).toBe("Line 1 Line 2");
+    expect(
+      extractHaErrorMessage("  Line 1\r\n\tLine 2\u2028Line 3\u2029\u0000\u0007\u001b  "),
+    ).toBe("Line 1 Line 2 Line 3");
     expect(extractHaErrorMessage("Zuluft: 40\u00a0m³/h\nfehlt")).toBe("Zuluft: 40\u00a0m³/h fehlt");
     expect(extractHaErrorMessage("\u0000\u0007\r\n\t  ", undefined, "de-AT")).toBe(
       "Unbekannter Fehler",
@@ -365,30 +435,33 @@ describe("format & shared utilities", () => {
         }),
       ),
     ).toBe("de-CH");
-    const prevDocLang = document.documentElement.lang;
-    const shell = document.createElement("home-assistant") as HTMLElement & {
-      hass?: { language?: string; locale?: { language?: string } };
-    };
+    const shell = document.createElement("home-assistant") as HomeAssistantShellEl;
     const navSpy = vi.spyOn(navigator, "language", "get");
+    shell.hass = { locale: { language: "   " }, language: " de-AT " };
+    document.body.appendChild(shell);
+    expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-AT");
+    shell.hass = { locale: { language: "  de-DE  " }, language: "en" };
+    expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-DE");
+    shell.hass = { locale: { language: "  " }, language: "  " };
+    document.documentElement.lang = "  de-CH  ";
+    expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-CH");
+    document.documentElement.lang = "   ";
+    navSpy.mockReturnValue("  fr-FR  ");
+    expect(detectLang(undefined, undefined, "de", { includeBrowser: true })).toBe("fr-FR");
+    navSpy.mockReturnValue("   ");
+    expect(detectLang(undefined, undefined, "  de  ", { includeBrowser: true })).toBe("de");
+    expect(detectLang(undefined, undefined, "   ", { includeBrowser: true })).toBe("en");
+
+    // SSR fallback when browser globals (`document` / `navigator`) are unavailable
     try {
-      shell.hass = { locale: { language: "   " }, language: " de-AT " };
-      document.body.appendChild(shell);
-      expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-AT");
-      shell.hass = { locale: { language: "  de-DE  " }, language: "en" };
-      expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-DE");
-      shell.hass = { locale: { language: "  " }, language: "  " };
-      document.documentElement.lang = "  de-CH  ";
-      expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-CH");
-      document.documentElement.lang = "   ";
-      navSpy.mockReturnValue("  fr-FR  ");
-      expect(detectLang(undefined, undefined, "de", { includeBrowser: true })).toBe("fr-FR");
-      navSpy.mockReturnValue("   ");
-      expect(detectLang(undefined, undefined, "  de  ", { includeBrowser: true })).toBe("de");
-      expect(detectLang(undefined, undefined, "   ", { includeBrowser: true })).toBe("en");
+      vi.stubGlobal("document", undefined);
+      navSpy.mockReturnValue("  de-AT  ");
+      expect(detectLang(undefined, undefined, "en", { includeBrowser: true })).toBe("de-AT");
+      vi.stubGlobal("navigator", undefined);
+      expect(detectLang(undefined, undefined, "de", { includeBrowser: true })).toBe("de");
+      expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("en");
     } finally {
-      navSpy.mockRestore();
-      shell.remove();
-      document.documentElement.lang = prevDocLang;
+      vi.unstubAllGlobals();
     }
 
     // Numeric edge cases: -0, negative/non-integer/out-of-range decimals, null/undefined
@@ -466,28 +539,25 @@ describe("format & shared utilities", () => {
     expect(formatDateTime(ts, { dateStyle: "short", hour: "2-digit" }, "fr-FR")).toContain("2026");
 
     const dtfSpy = vi.spyOn(Intl, "DateTimeFormat");
-    try {
-      const a = formatDateTime(
-        ts,
-        { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "UTC" },
-        "en",
-      );
-      const b = formatDateTime(
-        ts,
-        {
-          timeZone: "UTC",
-          second: "2-digit",
-          minute: "2-digit",
-          hour: "2-digit",
-          weekday: undefined,
-        },
-        "en-GB",
-      );
-      expect(a).toBe(b);
-      expect(dtfSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      dtfSpy.mockRestore();
-    }
+    const a = formatDateTime(
+      ts,
+      { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "UTC" },
+      "en",
+    );
+    const b = formatDateTime(
+      ts,
+      {
+        timeZone: "UTC",
+        second: "2-digit",
+        minute: "2-digit",
+        hour: "2-digit",
+        weekday: undefined,
+      },
+      "en-GB",
+    );
+    expect(a).toBe("15:30:00");
+    expect(b).toBe("15:30:00");
+    expect(dtfSpy).toHaveBeenCalledTimes(1);
 
     // Exercise bounded FIFO cache eviction (> 64 distinct locale keys)
     for (let i = 0; i < 70; i += 1) {
@@ -496,7 +566,7 @@ describe("format & shared utilities", () => {
   });
 
   it("resolves card languages, i18n labels, navigation paths, and HA services", async () => {
-    const callService = vi.fn(async () => ({}));
+    const callService = mockCallService();
     const hass = makeMockHass({
       language: undefined,
       locale: { language: "de-DE" },
@@ -515,7 +585,6 @@ describe("format & shared utilities", () => {
     expect(moreInfo.events).toEqual([]);
     dispatchMoreInfo(target, "fan.meltem_living_supply");
     expect(moreInfo.events).toEqual([{ entityId: "fan.meltem_living_supply" }]);
-    moreInfo.stop();
 
     expect(resolveNavigationPath("/meltem-ventilation/overview", "room-slave-2")).toBe(
       "/meltem-ventilation/room-slave-2",
@@ -528,11 +597,11 @@ describe("format & shared utilities", () => {
     expect(resolveNavigationPath("/a/b", "  ")).toBe("/a/b");
     expect(resolveNavigationPath("/a/b", "///abs/path")).toBe("/a/b");
 
-    const nav = captureEvents(window, "location-changed");
+    const nav = captureEvents<{ replace: boolean }>(window, "location-changed");
     navigateToLovelacePath("room-slave-2");
     navigateToLovelacePath(undefined);
-    expect(nav.events).toHaveLength(1);
-    nav.stop();
+    expect(nav.events).toEqual([{ replace: false }]);
+    expect(window.location.pathname).toBe("/room-slave-2");
 
     await callHaService(hass, "meltem_ventilation", "set_airflow", { supply_airflow: 40 });
     await callHaService(
@@ -543,16 +612,33 @@ describe("format & shared utilities", () => {
       { device_id: "d1" },
     );
     expect(callService).toHaveBeenCalledTimes(2);
+    expect(callService).toHaveBeenNthCalledWith(1, "meltem_ventilation", "set_airflow", {
+      supply_airflow: 40,
+    });
+    expect(callService).toHaveBeenNthCalledWith(
+      2,
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 30 },
+      { device_id: "d1" },
+    );
 
     const wsOnly = makeMockHass();
     await callHaService(wsOnly, "switch", "turn_on", {}, { entity_id: "switch.x" });
     await callHaService(wsOnly, "switch", "turn_off");
-    expect(wsOnly.callWS).toHaveBeenCalledWith({
+    expect(wsOnly.callWS).toHaveBeenCalledTimes(2);
+    expect(wsOnly.callWS).toHaveBeenNthCalledWith(1, {
       type: "call_service",
       domain: "switch",
       service: "turn_on",
       service_data: {},
       target: { entity_id: "switch.x" },
+    });
+    expect(wsOnly.callWS).toHaveBeenNthCalledWith(2, {
+      type: "call_service",
+      domain: "switch",
+      service: "turn_off",
+      service_data: {},
     });
     expect(resolveCardLang(makeMockHass({ language: "de" }))).toBe("de");
     expect(resolveCardLang(null)).toBe("en");
@@ -563,9 +649,7 @@ describe("format & shared utilities", () => {
     expect(detectLang(undefined, undefined, "de")).toBe("de");
     document.documentElement.lang = "de-AT";
     expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-AT");
-    const shell = document.createElement("home-assistant") as HTMLElement & {
-      hass?: { language?: string };
-    };
+    const shell = document.createElement("home-assistant") as HomeAssistantShellEl;
     shell.hass = { language: "de-CH" };
     document.body.appendChild(shell);
     expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe("de-CH");
@@ -574,15 +658,10 @@ describe("format & shared utilities", () => {
     expect(detectLang(undefined, undefined, undefined, { includeBrowser: true })).toBe(
       navigator.language,
     );
-    document.documentElement.lang = "en";
 
     // settle() resolves cleanly even when fake timers are active.
     vi.useFakeTimers();
-    try {
-      await settle({ updateComplete: Promise.resolve(true) });
-    } finally {
-      vi.useRealTimers();
-    }
+    await settle({ updateComplete: Promise.resolve(true) });
   });
 
   it("covers shared domain, navigation, focus, and sequential Modbus write helpers", async () => {
@@ -654,14 +733,16 @@ describe("format & shared utilities", () => {
     expect(canNavigateRoom("/lovelace/room-2", false)).toBe(true);
     expect(resolveRoomHref("/abs/view")).toBe("/abs/view");
 
-    const nav = captureEvents(window, "location-changed");
+    const nav = captureEvents<{ replace: boolean }>(window, "location-changed");
     handleSpaLinkClick(new MouseEvent("click", { button: 0 }), null);
-    handleSpaLinkClick(new MouseEvent("click", { button: 0, ctrlKey: true }), "/x");
+    const ctrlClick = new MouseEvent("click", { button: 0, ctrlKey: true, cancelable: true });
+    handleSpaLinkClick(ctrlClick, "/x");
+    expect(ctrlClick.defaultPrevented).toBe(false);
     const primaryClick = new MouseEvent("click", { button: 0, cancelable: true });
     handleSpaLinkClick(primaryClick, "/x");
     expect(primaryClick.defaultPrevented).toBe(true);
-    expect(nav.events).toHaveLength(1);
-    nav.stop();
+    expect(nav.events).toEqual([{ replace: false }]);
+    expect(window.location.pathname).toBe("/x");
 
     const hostEl = Object.assign(document.createElement("div"), {
       updateComplete: Promise.resolve(true),
@@ -979,11 +1060,12 @@ describe("format & shared utilities", () => {
       ).plainBalancedTargets,
     ).toEqual([{ deviceId: "dev_bad", unitName: "BadFlow", airflow: 1 }]);
 
-    const planCallService = vi.fn(async () => ({}));
+    const planCallService = mockCallService();
     const planHass = makeMockHass({ callService: planCallService });
     const planTargets = buildSensorReturnTargets(planHass, sensorPlan);
     const planBatch = await runSequentialUnitWrites(planTargets, "en", () => true);
     expect(planBatch.ok).toBe(true);
+    expect(planCallService).toHaveBeenCalledTimes(4);
     expect(planCallService).toHaveBeenNthCalledWith(1, "select", "select_option", {
       entity_id: "select.living_mode",
       option: "automatic",
@@ -994,6 +1076,20 @@ describe("format & shared utilities", () => {
       "set_airflow",
       { supply_airflow: 30, extract_airflow: 30 },
       { device_id: "dev_bath" },
+    );
+    expect(planCallService).toHaveBeenNthCalledWith(
+      3,
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 35, extract_airflow: 35 },
+      { device_id: "dev_guest" },
+    );
+    expect(planCallService).toHaveBeenNthCalledWith(
+      4,
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 35, extract_airflow: 35 },
+      { device_id: "dev_inf" },
     );
 
     // runSequentialUnitWrites post-last-target abort and empty inactive abort
@@ -1027,19 +1123,16 @@ describe("format & shared utilities", () => {
     dispatchMoreInfo(blankTarget, null);
     dispatchMoreInfo(blankTarget, "  sensor.temp  ");
     expect(blankCapture.events).toEqual([{ entityId: "sensor.temp" }]);
-    blankCapture.stop();
 
     const docCapture = captureEvents<{ entityId: string }>(document, "hass-more-info");
     dispatchMoreInfo(document, "sensor.doc_target");
     expect(docCapture.events).toEqual([{ entityId: "sensor.doc_target" }]);
-    docCapture.stop();
 
     const detachedDoc = document.implementation.createHTMLDocument("detached");
     const detachedEl = detachedDoc.createElement("div");
     const detachedCapture = captureEvents<{ entityId: string }>(detachedEl, "hass-more-info");
     dispatchMoreInfo(detachedEl, "sensor.detached");
     expect(detachedCapture.events).toEqual([{ entityId: "sensor.detached" }]);
-    detachedCapture.stop();
 
     const makeFakeWin = <T extends Record<string, unknown>>(obj: T): T & EventTarget => {
       (obj as Record<string, unknown>).window = obj;
@@ -1070,14 +1163,13 @@ describe("format & shared utilities", () => {
     dispatchMoreInfo(realmHost, "sensor.realm");
     expect(realmEvents[0]).toBeInstanceOf(RealmCustomEvent);
 
+    const docWrapperDispatch = vi.fn((_ev: Event) => true);
     const docWrapperHost = {
       document: { defaultView: realmWin },
-      dispatchEvent: vi.fn(() => true),
+      dispatchEvent: docWrapperDispatch,
     } as unknown as EventTarget;
     dispatchMoreInfo(docWrapperHost, "sensor.doc_wrapper");
-    expect(
-      (docWrapperHost.dispatchEvent as ReturnType<typeof vi.fn>).mock.calls[0][0],
-    ).toBeInstanceOf(RealmCustomEvent);
+    expect(docWrapperDispatch.mock.calls[0][0]).toBeInstanceOf(RealmCustomEvent);
 
     // Navigation security: reject javascript:, data:, vbscript:, external, //, \, and control chars
     const unsafePaths = [
@@ -1105,12 +1197,11 @@ describe("format & shared utilities", () => {
     expect(resolveNavigationPath("//evil.com", "  ")).toBe("/");
     expect(resolveNavigationPath("not-rooted", "  ")).toBe("/");
 
-    const unsafeNav = captureEvents(window, "location-changed");
+    const nav = captureEvents(window, "location-changed");
     for (const bad of unsafePaths) {
       navigateToLovelacePath(bad);
     }
-    expect(unsafeNav.events).toHaveLength(0);
-    unsafeNav.stop();
+    expect(nav.events).toHaveLength(0);
 
     // navigateToLovelacePath: replaceState, cross-realm host, throwing history, missing history
     navigateToLovelacePath("room-slave-2", { host: realmHost });
@@ -1155,7 +1246,7 @@ describe("format & shared utilities", () => {
     expect(noDispatchWin.history.pushState).toHaveBeenCalledWith(null, "", "/safe");
 
     // handleSpaLinkClick: defaultPrevented, executable scheme blocking, external ignore, host forwarding
-    const spaNav = captureEvents(window, "location-changed");
+    nav.clear();
     const prePrevented = new MouseEvent("click", { button: 0, cancelable: true });
     prePrevented.preventDefault();
     handleSpaLinkClick(prePrevented, "/x");
@@ -1171,8 +1262,7 @@ describe("format & shared utilities", () => {
     const midClick = new MouseEvent("click", { button: 1, cancelable: true });
     handleSpaLinkClick(midClick, "/x");
     expect(midClick.defaultPrevented).toBe(false);
-    expect(spaNav.events).toHaveLength(0);
-    spaNav.stop();
+    expect(nav.events).toHaveLength(0);
 
     const realmClick = new MouseEvent("click", { button: 0, cancelable: true });
     Object.defineProperty(realmClick, "currentTarget", { value: realmHost });
@@ -1190,7 +1280,10 @@ describe("format & shared utilities", () => {
       navigateToLovelacePath("/config/repairs");
       expect(resolveRoomHref("room-2")).toBe("/room-2");
       vi.stubGlobal("CustomEvent", undefined);
-      dispatchMoreInfo(new EventTarget(), "sensor.ssr");
+      const ssrTarget = new EventTarget();
+      const ssrDispatch = vi.spyOn(ssrTarget, "dispatchEvent");
+      dispatchMoreInfo(ssrTarget, "sensor.ssr");
+      expect(ssrDispatch).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -1203,7 +1296,6 @@ describe("format & shared utilities", () => {
     focusShadowElement(noShadowHost, []);
     focusShadowElement(noShadowHost, ".btn");
     await Promise.resolve();
-    noShadowHost.remove();
 
     const complexHost = Object.assign(document.createElement("div"), {
       updateComplete: Promise.resolve(true),
@@ -1226,7 +1318,6 @@ describe("format & shared utilities", () => {
     focusShadowElement(complexHost, ["", "[[[invalid", ".item"]);
     await Promise.resolve();
     expect(goodFocus).toHaveBeenCalledOnce();
-    complexHost.remove();
 
     const rejectedHost = Object.assign(document.createElement("div"), {
       updateComplete: Promise.reject(new Error("teardown")),
@@ -1241,19 +1332,17 @@ describe("format & shared utilities", () => {
     await expect(callHaService(planHass, "fan", "  ")).rejects.toThrow(
       'Invalid Home Assistant service "fan."',
     );
-    const wsFallbackSpy = vi.fn(async () => ({}));
     const failingServiceHass = makeMockHass({
-      callService: vi.fn(async () => {
+      callService: async () => {
         throw { code: "home_assistant_error", message: "Modbus busy" };
-      }),
-      callWS: wsFallbackSpy,
+      },
     });
     await expect(
       callHaService(failingServiceHass, "meltem_ventilation", "set_airflow", {
         supply_airflow: 40,
       }),
     ).rejects.toEqual({ code: "home_assistant_error", message: "Modbus busy" });
-    expect(wsFallbackSpy).not.toHaveBeenCalled();
+    expect(failingServiceHass.callWS).not.toHaveBeenCalled();
 
     const noTransportHass = {} as unknown as HomeAssistant;
     await expect(callHaService(noTransportHass, "fan", "turn_on")).rejects.toThrow(
@@ -1303,29 +1392,38 @@ describe("format & shared utilities", () => {
 
 describe("registry, toast, strategies & lazy wrappers", () => {
   it("registers custom cards without duplicates and resolves cardMeta", () => {
-    delete window.customCards;
+    const prevCustomCards = window.customCards;
     const card = { type: "meltem-test-card", name: "Test", description: "Desc" };
     const card2 = { type: "meltem-test-card-2", name: "Test 2", description: "Desc 2" };
-    registerCustomCard(card);
-    registerCustomCard(card);
-    registerCustomCard(card2);
-    expect(window.customCards).toHaveLength(2);
+    try {
+      delete window.customCards;
+      registerCustomCard(card);
+      registerCustomCard(card);
+      registerCustomCard(card2);
+      expect(window.customCards).toHaveLength(2);
 
-    // Recovers when a third-party script leaves `window.customCards` as a non-array
-    // or inserts nullish / malformed entries into the shared array.
-    (window as unknown as { customCards: unknown }).customCards = { broken: true };
-    registerCustomCard(card);
-    expect(window.customCards).toEqual([card]);
+      // Recovers when a third-party script leaves `window.customCards` as a non-array
+      // or inserts nullish / malformed entries into the shared array.
+      (window as unknown as { customCards: unknown }).customCards = { broken: true };
+      registerCustomCard(card);
+      expect(window.customCards).toEqual([card]);
 
-    const mixedEntries = [null, undefined, {}, card] as unknown as NonNullable<
-      typeof window.customCards
-    >;
-    window.customCards = mixedEntries;
-    registerCustomCard(card);
-    registerCustomCard(card2);
-    expect(window.customCards).toBe(mixedEntries);
-    expect(window.customCards).toHaveLength(5);
-    expect(window.customCards[4]).toBe(card2);
+      const mixedEntries = [null, undefined, {}, card] as unknown as NonNullable<
+        typeof window.customCards
+      >;
+      window.customCards = mixedEntries;
+      registerCustomCard(card);
+      registerCustomCard(card2);
+      expect(window.customCards).toBe(mixedEntries);
+      expect(window.customCards).toHaveLength(5);
+      expect(window.customCards[4]).toBe(card2);
+    } finally {
+      if (prevCustomCards === undefined) {
+        delete window.customCards;
+      } else {
+        window.customCards = prevCustomCards;
+      }
+    }
 
     const sampleMeta = {
       tagName: "meltem-test-card",
@@ -1379,248 +1477,235 @@ describe("registry, toast, strategies & lazy wrappers", () => {
 
   it("shows fallback toast, auto-dismisses, and respects home-assistant shell", () => {
     vi.useFakeTimers();
-    const toasts = captureEvents<import("../src/toast.ts").HassNotificationDetail>(
-      window,
-      "hass-notification",
-    );
-    try {
-      showToast("  ", { kind: "info" });
-      showToast(null as unknown as string);
-      expect(toasts.events).toHaveLength(0);
-      expect(document.getElementById("mv-fallback-toast")).toBeNull();
+    const toasts = captureEvents<HassNotificationDetail>(window, "hass-notification");
 
-      // Default options: info kind, 4000ms duration, polite status live region, WCAG color-mix accent.
-      showToast("Default info");
-      expect(toasts.events).toEqual([{ message: "Default info", duration: 4000 }]);
-      const infoEl = document.getElementById("mv-fallback-toast");
-      expect(infoEl?.textContent).toBe("Default info");
-      expect(infoEl?.classList.contains("is-info")).toBe(true);
-      expect(infoEl?.getAttribute("role")).toBe("status");
-      expect(infoEl?.getAttribute("aria-live")).toBe("polite");
-      expect(infoEl?.getAttribute("aria-atomic")).toBe("true");
-      expect(infoEl?.style.getPropertyValue("border-inline-start")).toContain("color-mix");
-      expect(infoEl?.style.getPropertyValue("background")).toContain("--ha-card-background");
+    showToast("  ", { kind: "info" });
+    showToast(null as unknown as string);
+    expect(toasts.events).toHaveLength(0);
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
-      // Success toast auto-dismisses after durationMs.
-      showToast("Saved airflow", { kind: "success", durationMs: 50 });
-      expect(toasts.events.at(-1)).toEqual({ message: "Saved airflow", duration: 50 });
-      const successEl = document.getElementById("mv-fallback-toast");
-      expect(successEl?.textContent).toBe("Saved airflow");
-      expect(successEl?.classList.contains("is-success")).toBe(true);
-      expect(successEl?.getAttribute("role")).toBe("status");
-      expect(successEl?.getAttribute("aria-live")).toBe("polite");
-      expect(successEl?.style.getPropertyValue("border-inline-start")).toContain("--success-color");
-      vi.advanceTimersByTime(60);
-      expect(document.getElementById("mv-fallback-toast")).toBeNull();
+    // Default options: info kind, 4000ms duration, polite status live region, WCAG color-mix accent.
+    showToast("Default info");
+    expect(toasts.events).toEqual([{ message: "Default info", duration: 4000 }]);
+    const infoEl = document.getElementById("mv-fallback-toast");
+    expect(infoEl?.textContent).toBe("Default info");
+    expect(infoEl?.classList.contains("is-info")).toBe(true);
+    expect(infoEl?.getAttribute("role")).toBe("status");
+    expect(infoEl?.getAttribute("aria-live")).toBe("polite");
+    expect(infoEl?.getAttribute("aria-atomic")).toBe("true");
+    expect(infoEl?.style.getPropertyValue("border-inline-start")).toContain("color-mix");
+    expect(infoEl?.style.getPropertyValue("background")).toContain("--ha-card-background");
 
-      // Invalid durations fall back to 4000ms; error toast uses assertive alert role.
-      const errorOpts: import("../src/toast.ts").ToastOptions = {
-        kind: "error",
-        durationMs: Number.NaN,
-      };
-      showToast("First", { kind: "warning", durationMs: -5 });
-      expect(toasts.events.at(-1)).toEqual({ message: "First", duration: 4000 });
-      expect(
-        document.getElementById("mv-fallback-toast")?.style.getPropertyValue("border-inline-start"),
-      ).toContain("--warning-color");
+    // Success toast auto-dismisses after durationMs.
+    showToast("Saved airflow", { kind: "success", durationMs: 50 });
+    expect(toasts.events.at(-1)).toEqual({ message: "Saved airflow", duration: 50 });
+    const successEl = document.getElementById("mv-fallback-toast");
+    expect(successEl?.textContent).toBe("Saved airflow");
+    expect(successEl?.classList.contains("is-success")).toBe(true);
+    expect(successEl?.getAttribute("role")).toBe("status");
+    expect(successEl?.getAttribute("aria-live")).toBe("polite");
+    expect(successEl?.style.getPropertyValue("border-inline-start")).toContain("--success-color");
+    vi.advanceTimersByTime(60);
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
-      showToast("Second", errorOpts);
-      expect(toasts.events.at(-1)).toEqual({ message: "Second", duration: 4000 });
-      const errorEl = document.getElementById("mv-fallback-toast");
-      expect(errorEl?.classList.contains("is-error")).toBe(true);
-      expect(errorEl?.getAttribute("role")).toBe("alert");
-      expect(errorEl?.getAttribute("aria-live")).toBe("assertive");
-      expect(errorEl?.getAttribute("aria-atomic")).toBe("true");
-      expect(errorEl?.style.getPropertyValue("border-inline-start")).toContain("--error-color");
+    // Invalid durations fall back to 4000ms; error toast uses assertive alert role.
+    const errorOpts: ToastOptions = {
+      kind: "error",
+      durationMs: Number.NaN,
+    };
+    showToast("First", { kind: "warning", durationMs: -5 });
+    expect(toasts.events.at(-1)).toEqual({ message: "First", duration: 4000 });
+    const warnEl = document.getElementById("mv-fallback-toast");
+    expect(warnEl?.classList.contains("is-warning")).toBe(true);
+    expect(warnEl?.style.getPropertyValue("border-inline-start")).toContain("--warning-color");
 
-      dismissFallbackToast();
-      expect(document.getElementById("mv-fallback-toast")).toBeNull();
+    showToast("Second", errorOpts);
+    expect(toasts.events.at(-1)).toEqual({ message: "Second", duration: 4000 });
+    const errorEl = document.getElementById("mv-fallback-toast");
+    expect(errorEl?.classList.contains("is-error")).toBe(true);
+    expect(errorEl?.getAttribute("role")).toBe("alert");
+    expect(errorEl?.getAttribute("aria-live")).toBe("assertive");
+    expect(errorEl?.getAttribute("aria-atomic")).toBe("true");
+    expect(errorEl?.style.getPropertyValue("border-inline-start")).toContain("--error-color");
 
-      // disableFallback suppresses DOM toast while still emitting hass-notification.
-      showToast("Err", { kind: "error", disableFallback: true });
-      expect(toasts.events.at(-1)).toEqual({ message: "Err", duration: 4000 });
-      expect(document.getElementById("mv-fallback-toast")).toBeNull();
+    dismissFallbackToast();
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
-      // Home Assistant shell suppresses fallback toast.
-      const haShell = document.createElement("home-assistant");
-      document.body.appendChild(haShell);
-      showToast("Inside HA", { kind: "info" });
-      expect(toasts.events.at(-1)).toEqual({ message: "Inside HA", duration: 4000 });
-      expect(document.getElementById("mv-fallback-toast")).toBeNull();
-    } finally {
-      toasts.stop();
-      vi.useRealTimers();
-    }
+    // disableFallback suppresses DOM toast while still emitting hass-notification.
+    showToast("Err", { kind: "error", disableFallback: true });
+    expect(toasts.events.at(-1)).toEqual({ message: "Err", duration: 4000 });
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+
+    // Home Assistant shell suppresses fallback toast.
+    const haShell = document.createElement("home-assistant");
+    document.body.appendChild(haShell);
+    showToast("Inside HA", { kind: "info" });
+    expect(toasts.events.at(-1)).toEqual({ message: "Inside HA", duration: 4000 });
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
   });
 
   it("prevents duplicate hass-notification dispatch across host, window, document, Shadow DOM, and ownerDocument", () => {
-    const winToasts = captureEvents<import("../src/toast.ts").HassNotificationDetail>(
-      window,
+    const winToasts = captureEvents<HassNotificationDetail>(window, "hass-notification");
+
+    // Connected element bubbles once to window.
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    showToast("Connected host", { host, disableFallback: true });
+    expect(winToasts.events.map((e) => e.message)).toEqual(["Connected host"]);
+
+    // Connected ShadowRoot and inner element bubble once across shadow boundary.
+    winToasts.clear();
+    const sr = host.attachShadow({ mode: "open" });
+    const inner = document.createElement("button");
+    sr.appendChild(inner);
+    showToast("Shadow child", { host: inner, disableFallback: true });
+    showToast("Shadow root", { host: sr, disableFallback: true });
+    expect(winToasts.events.map((e) => e.message)).toEqual(["Shadow child", "Shadow root"]);
+
+    // Passing window or document as host never dispatches twice.
+    winToasts.clear();
+    showToast("Window host", { host: window, disableFallback: true });
+    showToast("Document host", { host: document, disableFallback: true });
+    expect(winToasts.events.map((e) => e.message)).toEqual(["Window host", "Document host"]);
+
+    // Ancestor stopping propagation prevents duplicate fallback dispatch to window.
+    winToasts.clear();
+    const stopWrapper = document.createElement("div");
+    const stopChild = document.createElement("div");
+    stopWrapper.appendChild(stopChild);
+    document.body.appendChild(stopWrapper);
+    let stoppedCount = 0;
+    stopWrapper.addEventListener("hass-notification", (ev) => {
+      stoppedCount += 1;
+      ev.stopPropagation();
+    });
+    showToast("Handled by shell", { host: stopChild, disableFallback: true });
+    expect(stoppedCount).toBe(1);
+    expect(winToasts.events).toEqual([]);
+
+    // Disconnected element and plain EventTarget notify both host and window once each,
+    // even when a listener re-entrantly triggers another toast.
+    winToasts.clear();
+    const disconnected = document.createElement("div");
+    const disconnectedHits = captureEvents<HassNotificationDetail>(
+      disconnected,
       "hass-notification",
     );
-    try {
-      // Connected element bubbles once to window.
-      const host = document.createElement("div");
-      document.body.appendChild(host);
-      showToast("Connected host", { host, disableFallback: true });
-      expect(winToasts.events).toHaveLength(1);
+    let triggeredReentrant = false;
+    disconnected.addEventListener("hass-notification", () => {
+      if (!triggeredReentrant) {
+        triggeredReentrant = true;
+        showToast("Nested", { disableFallback: true });
+      }
+    });
+    showToast("Detached", { host: disconnected, disableFallback: true });
+    expect(disconnectedHits.events.map((e) => e.message)).toEqual(["Detached"]);
+    expect(winToasts.events.map((e) => e.message)).toEqual(["Nested", "Detached"]);
 
-      // Connected ShadowRoot and inner element bubble once across shadow boundary.
-      const sr = host.attachShadow({ mode: "open" });
-      const inner = document.createElement("button");
-      sr.appendChild(inner);
-      showToast("Shadow child", { host: inner, disableFallback: true });
-      showToast("Shadow root", { host: sr, disableFallback: true });
-      expect(winToasts.events).toHaveLength(3);
+    winToasts.clear();
+    const customTarget = new EventTarget();
+    const customHits = captureEvents<HassNotificationDetail>(customTarget, "hass-notification");
+    showToast("Custom target", { host: customTarget, disableFallback: true });
+    expect(customHits.events.map((e) => e.message)).toEqual(["Custom target"]);
+    expect(winToasts.events.map((e) => e.message)).toEqual(["Custom target"]);
 
-      // Passing window or document as host never dispatches twice.
-      showToast("Window host", { host: window, disableFallback: true });
-      showToast("Document host", { host: document, disableFallback: true });
-      expect(winToasts.events).toHaveLength(5);
+    // Secondary ownerDocument renders into its own body and delivers once to window.
+    winToasts.clear();
+    const subDoc = document.implementation.createHTMLDocument("sub");
+    const subHost = subDoc.createElement("div");
+    subDoc.body.appendChild(subHost);
+    const subHits = captureEvents<HassNotificationDetail>(subDoc, "hass-notification");
+    showToast("Subdoc toast", { host: subHost, durationMs: 0 });
+    expect(subHits.events.map((e) => e.message)).toEqual(["Subdoc toast"]);
+    expect(winToasts.events.map((e) => e.message)).toEqual(["Subdoc toast"]);
+    expect(subDoc.getElementById("mv-fallback-toast")?.textContent).toBe("Subdoc toast");
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+    // Escape on subDoc dismisses the subDoc toast.
+    subDoc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(subDoc.getElementById("mv-fallback-toast")).toBeNull();
 
-      // Ancestor stopping propagation prevents duplicate fallback dispatch to window.
-      const stopWrapper = document.createElement("div");
-      const stopChild = document.createElement("div");
-      stopWrapper.appendChild(stopChild);
-      document.body.appendChild(stopWrapper);
-      let stoppedCount = 0;
-      stopWrapper.addEventListener("hass-notification", (ev) => {
-        stoppedCount += 1;
-        ev.stopPropagation();
-      });
-      showToast("Handled by shell", { host: stopChild, disableFallback: true });
-      expect(stoppedCount).toBe(1);
-      expect(winToasts.events).toHaveLength(5);
+    // dismissFallbackToast() cleans up an active toast mounted in a secondary ownerDocument.
+    showToast("Subdoc cleanup", { host: subHost, durationMs: 0 });
+    expect(subDoc.getElementById("mv-fallback-toast")).not.toBeNull();
+    dismissFallbackToast();
+    expect(subDoc.getElementById("mv-fallback-toast")).toBeNull();
 
-      // Disconnected element and plain EventTarget notify both host and window once each,
-      // even when a listener re-entrantly triggers another toast.
-      const disconnected = document.createElement("div");
-      const disconnectedHits = captureEvents<import("../src/toast.ts").HassNotificationDetail>(
-        disconnected,
-        "hass-notification",
-      );
-      let triggeredReentrant = false;
-      disconnected.addEventListener("hass-notification", () => {
-        if (!triggeredReentrant) {
-          triggeredReentrant = true;
-          showToast("Nested", { disableFallback: true });
-        }
-      });
-      showToast("Detached", { host: disconnected, disableFallback: true });
-      expect(disconnectedHits.events).toHaveLength(1);
-      expect(winToasts.events.slice(-2).map((e) => e.message)).toEqual(["Nested", "Detached"]);
-      expect(winToasts.events).toHaveLength(7);
-      disconnectedHits.stop();
+    // Home Assistant shell in either subDoc or global document suppresses fallback toast.
+    const subHa = subDoc.createElement("home-assistant");
+    subDoc.body.appendChild(subHa);
+    showToast("Subdoc HA", { host: subHost });
+    expect(subDoc.getElementById("mv-fallback-toast")).toBeNull();
+    subHa.remove();
 
-      const customTarget = new EventTarget();
-      const customHits = captureEvents<import("../src/toast.ts").HassNotificationDetail>(
-        customTarget,
-        "hass-notification",
-      );
-      showToast("Custom target", { host: customTarget, disableFallback: true });
-      expect(customHits.events).toHaveLength(1);
-      expect(winToasts.events).toHaveLength(8);
-      customHits.stop();
+    const globalHa = document.createElement("home-assistant");
+    document.body.appendChild(globalHa);
+    showToast("Global HA", { host: subHost });
+    expect(subDoc.getElementById("mv-fallback-toast")).toBeNull();
+    globalHa.remove();
 
-      // Secondary ownerDocument renders into its own body and delivers once to window.
-      const subDoc = document.implementation.createHTMLDocument("sub");
-      const subHost = subDoc.createElement("div");
-      subDoc.body.appendChild(subHost);
-      const subHits = captureEvents<import("../src/toast.ts").HassNotificationDetail>(
-        subDoc,
-        "hass-notification",
-      );
-      showToast("Subdoc toast", { host: subHost, durationMs: 0 });
-      expect(subHits.events).toHaveLength(1);
-      expect(winToasts.events).toHaveLength(9);
-      expect(subDoc.getElementById("mv-fallback-toast")?.textContent).toBe("Subdoc toast");
-      expect(document.getElementById("mv-fallback-toast")).toBeNull();
-      // Escape on subDoc dismisses the subDoc toast.
-      subDoc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      expect(subDoc.getElementById("mv-fallback-toast")).toBeNull();
-
-      // dismissFallbackToast() cleans up an active toast mounted in a secondary ownerDocument.
-      showToast("Subdoc cleanup", { host: subHost, durationMs: 0 });
-      expect(subDoc.getElementById("mv-fallback-toast")).not.toBeNull();
-      dismissFallbackToast();
-      expect(subDoc.getElementById("mv-fallback-toast")).toBeNull();
-
-      // Home Assistant shell in either subDoc or global document suppresses fallback toast.
-      const subHa = subDoc.createElement("home-assistant");
-      subDoc.body.appendChild(subHa);
-      showToast("Subdoc HA", { host: subHost });
-      expect(subDoc.getElementById("mv-fallback-toast")).toBeNull();
-      subHa.remove();
-
-      const globalHa = document.createElement("home-assistant");
-      document.body.appendChild(globalHa);
-      showToast("Global HA", { host: subHost });
-      expect(subDoc.getElementById("mv-fallback-toast")).toBeNull();
-      globalHa.remove();
-
-      // Bodyless document does not throw when fallback rendering is attempted.
-      subDoc.body.remove();
-      expect(() => showToast("No body", { host: subHost })).not.toThrow();
-      subHits.stop();
-    } finally {
-      winToasts.stop();
-    }
+    // Bodyless document does not throw when fallback rendering is attempted.
+    subDoc.body.remove();
+    expect(() => showToast("No body", { host: subHost })).not.toThrow();
   });
 
   it("handles sticky toast click/Escape dismissal, stale-timer races, stray cleanup, and SSR safety", () => {
     vi.useFakeTimers();
-    try {
-      // Sticky toast (durationMs: -0 -> 0) persists across timers and dismisses on click.
-      showToast("Sticky click", { durationMs: -0 });
-      vi.advanceTimersByTime(60_000);
-      const stickyEl = document.getElementById("mv-fallback-toast");
-      expect(stickyEl?.textContent).toBe("Sticky click");
-      stickyEl?.click();
-      expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
-      // Plain Escape dismisses, while non-Escape / prevented / composing / repeat / modifier chords are ignored.
-      showToast("Escape guarded", { durationMs: 0 });
-      const ignoredEvents: KeyboardEventInit[] = [
-        { key: "Enter" },
-        { key: "Escape", isComposing: true },
-        { key: "Escape", repeat: true },
-        { key: "Escape", altKey: true },
-        { key: "Escape", ctrlKey: true },
-        { key: "Escape", metaKey: true },
-        { key: "Escape", shiftKey: true },
-      ];
-      for (const init of ignoredEvents) {
-        document.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }));
+    // Sticky toast (durationMs: -0 -> 0) persists across timers and dismisses on click.
+    showToast("Sticky click", { durationMs: -0 });
+    vi.advanceTimersByTime(60_000);
+    const stickyEl = document.getElementById("mv-fallback-toast");
+    expect(stickyEl?.textContent).toBe("Sticky click");
+    stickyEl?.click();
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+
+    // Plain Escape dismisses, while non-Escape / prevented / composing / repeat / modifier chords are ignored.
+    showToast("Escape guarded", { durationMs: 0 });
+    const ignoredEvents: KeyboardEventInit[] = [
+      { key: "Enter" },
+      { key: "Escape", isComposing: true },
+      { key: "Escape", repeat: true },
+      { key: "Escape", altKey: true },
+      { key: "Escape", ctrlKey: true },
+      { key: "Escape", metaKey: true },
+      { key: "Escape", shiftKey: true },
+    ];
+    for (const init of ignoredEvents) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }));
+    }
+    const prevented = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    prevented.preventDefault();
+    document.dispatchEvent(prevented);
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Escape guarded");
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+
+    // Clicking a stale detached toast element does not dismiss its replacement.
+    showToast("Old toast", { durationMs: 0 });
+    const oldEl = document.getElementById("mv-fallback-toast");
+    showToast("New toast", { durationMs: 0 });
+    oldEl?.click();
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("New toast");
+    dismissFallbackToast();
+
+    // Stale timeout callback from a replaced toast cannot dismiss or clobber the active replacement.
+    const scheduled: Array<() => void> = [];
+    const origSetTimeout = globalThis.setTimeout;
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      fn: TimerHandler,
+      delay?: number,
+    ) => {
+      if (typeof fn === "function") {
+        scheduled.push(() => fn());
       }
-      const prevented = new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      });
-      prevented.preventDefault();
-      document.dispatchEvent(prevented);
-      expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Escape guarded");
-
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      expect(document.getElementById("mv-fallback-toast")).toBeNull();
-
-      // Clicking a stale detached toast element does not dismiss its replacement.
-      showToast("Old toast", { durationMs: 0 });
-      const oldEl = document.getElementById("mv-fallback-toast");
-      showToast("New toast", { durationMs: 0 });
-      oldEl?.click();
-      expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("New toast");
-      dismissFallbackToast();
-
-      // Stale timeout callback from a replaced toast cannot dismiss or clobber the active replacement.
-      const scheduled: Array<() => void> = [];
-      const origSetTimeout = globalThis.setTimeout;
-      vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: TimerHandler, delay?: number) => {
-        if (typeof fn === "function") {
-          scheduled.push(() => fn());
-        }
-        return origSetTimeout(fn, delay);
-      }) as typeof setTimeout);
+      return origSetTimeout(fn, delay);
+    }) as typeof setTimeout);
+    try {
       showToast("Replaced soon", { durationMs: 50 });
       showToast("Active replacement", { durationMs: 500 });
       expect(scheduled).toHaveLength(2);
@@ -1628,38 +1713,39 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Active replacement");
       vi.advanceTimersByTime(500);
       expect(document.getElementById("mv-fallback-toast")).toBeNull();
-      vi.restoreAllMocks();
+    } finally {
+      setTimeoutSpy.mockRestore();
+    }
 
-      // Stray pre-existing fallback DOM node is cleaned up by dismissFallbackToast().
-      const stray = document.createElement("div");
-      stray.id = "mv-fallback-toast";
-      document.body.appendChild(stray);
-      dismissFallbackToast();
-      expect(document.getElementById("mv-fallback-toast")).toBeNull();
+    // Stray pre-existing fallback DOM node is cleaned up by dismissFallbackToast().
+    const stray = document.createElement("div");
+    stray.id = "mv-fallback-toast";
+    document.body.appendChild(stray);
+    dismissFallbackToast();
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
-      // Missing CustomEvent skips event dispatch safely while still rendering fallback toast.
+    // Missing CustomEvent skips event dispatch safely while still rendering fallback toast.
+    try {
       vi.stubGlobal("CustomEvent", undefined);
       showToast("No CustomEvent", { durationMs: 0 });
       expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("No CustomEvent");
       dismissFallbackToast();
+    } finally {
       vi.unstubAllGlobals();
+    }
 
-      // SSR environment without window/document never throws and still dispatches to EventTarget host.
+    // SSR environment without window/document never throws and still dispatches to EventTarget host.
+    try {
       vi.stubGlobal("window", undefined);
       vi.stubGlobal("document", undefined);
       const ssrTarget = new EventTarget();
-      const ssrHits = captureEvents<import("../src/toast.ts").HassNotificationDetail>(
-        ssrTarget,
-        "hass-notification",
-      );
+      const ssrHits = captureEvents<HassNotificationDetail>(ssrTarget, "hass-notification");
       expect(() => showToast("SSR plain")).not.toThrow();
       expect(() => showToast("SSR target", { host: ssrTarget })).not.toThrow();
       expect(ssrHits.events).toEqual([{ message: "SSR target", duration: 4000 }]);
       expect(() => dismissFallbackToast()).not.toThrow();
-      ssrHits.stop();
-      vi.unstubAllGlobals();
     } finally {
-      vi.useRealTimers();
+      vi.unstubAllGlobals();
     }
   });
 
@@ -1883,22 +1969,9 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     registerAllLazyCards();
     expect(customElements.get("meltem-health-maintenance-card")).toBeUndefined();
 
-    type CardCtor = {
-      getStubConfig: () => Record<string, unknown>;
-      getConfigForm: () => {
-        schema: Array<{ name: string; selector?: Record<string, unknown> }>;
-        computeLabel: (s: { name: string }) => string;
-      };
-    };
-    type CardInstance = HTMLElement & {
-      setConfig: (c: Record<string, unknown>) => void;
-      getCardSize: () => number;
-      getGridOptions: () => Record<string, unknown>;
-    };
-
     const specs: Array<{
       tag: string;
-      directClass: CardCtor & (new () => CardInstance);
+      directClass: DirectCardCtor;
       unitScoped?: boolean;
       stubMatch: Record<string, unknown>;
       defaultSize: number;
@@ -1907,7 +1980,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     }> = [
       {
         tag: "meltem-room-card",
-        directClass: MeltemRoomCard as unknown as CardCtor & (new () => CardInstance),
+        directClass: MeltemRoomCard,
         unitScoped: true,
         stubMatch: { type: "custom:meltem-room-card", kpi_mode: "all", show_profile_badge: true },
         defaultSize: 4,
@@ -1916,7 +1989,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
       {
         tag: "meltem-house-control-card",
-        directClass: MeltemHouseControlCard as unknown as CardCtor & (new () => CardInstance),
+        directClass: MeltemHouseControlCard,
         stubMatch: { type: "custom:meltem-house-control-card" },
         defaultSize: 3,
         enLabel: ["show_header", "Show card header"],
@@ -1924,7 +1997,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
       {
         tag: "meltem-cross-ventilation-card",
-        directClass: MeltemCrossVentilationCard as unknown as CardCtor & (new () => CardInstance),
+        directClass: MeltemCrossVentilationCard,
         stubMatch: { type: "custom:meltem-cross-ventilation-card" },
         defaultSize: 5,
         enLabel: ["default_airflow", "m³/h"],
@@ -1932,7 +2005,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
       {
         tag: "meltem-heat-recovery-card",
-        directClass: MeltemHeatRecoveryCard as unknown as CardCtor & (new () => CardInstance),
+        directClass: MeltemHeatRecoveryCard,
         unitScoped: true,
         stubMatch: { type: "custom:meltem-heat-recovery-card", show_unit_badge: true },
         defaultSize: 4,
@@ -1941,7 +2014,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
       {
         tag: "meltem-climate-chart-card",
-        directClass: MeltemClimateChartCard as unknown as CardCtor & (new () => CardInstance),
+        directClass: MeltemClimateChartCard,
         unitScoped: true,
         stubMatch: {
           type: "custom:meltem-climate-chart-card",
@@ -1956,7 +2029,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
       {
         tag: "meltem-climate-matrix-card",
-        directClass: MeltemClimateMatrixCard as unknown as CardCtor & (new () => CardInstance),
+        directClass: MeltemClimateMatrixCard,
         stubMatch: { type: "custom:meltem-climate-matrix-card", show_header: true },
         defaultSize: 3,
         enLabel: ["room_navigation_enabled", "room view"],
@@ -1964,7 +2037,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
       {
         tag: "meltem-unit-settings-card",
-        directClass: MeltemUnitSettingsCard as unknown as CardCtor & (new () => CardInstance),
+        directClass: MeltemUnitSettingsCard,
         unitScoped: true,
         stubMatch: {
           type: "custom:meltem-unit-settings-card",
@@ -1977,7 +2050,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
       {
         tag: "meltem-filter-maintenance-card",
-        directClass: MeltemFilterMaintenanceCard as unknown as CardCtor & (new () => CardInstance),
+        directClass: MeltemFilterMaintenanceCard,
         stubMatch: { type: "custom:meltem-filter-maintenance-card", show_header: true },
         defaultSize: 3,
         enLabel: ["room_navigation_enabled", "room view"],
@@ -1985,7 +2058,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
       {
         tag: "meltem-system-health-card",
-        directClass: MeltemSystemHealthCard as unknown as CardCtor & (new () => CardInstance),
+        directClass: MeltemSystemHealthCard,
         stubMatch: { type: "custom:meltem-system-health-card", show_header: true },
         defaultSize: 5,
         enLabel: ["default_expand_diagnostics", "cumulative"],
@@ -2001,15 +2074,15 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     };
 
     for (const spec of specs) {
-      const lazyCtor = customElements.get(spec.tag) as unknown as CardCtor | undefined;
+      const lazyCtor = customElements.get(spec.tag) as LazyCardConstructor | undefined;
       expect(lazyCtor, `missing lazy registration for ${spec.tag}`).toBeDefined();
+      if (!lazyCtor) continue;
 
       // Verify both lazy wrapper and direct class expose matching static metadata.
-      for (const ctor of [lazyCtor!, spec.directClass]) {
+      for (const ctor of [lazyCtor, spec.directClass] as const) {
         expect(ctor.getStubConfig()).toMatchObject(spec.stubMatch);
         document.documentElement.lang = "en";
-        const enForm = ctor.getConfigForm();
-        expect(enForm.schema).toBeDefined();
+        const enForm = requireCardConfigForm(ctor.getConfigForm?.(), spec.tag);
         if (spec.unitScoped) {
           expect(enForm.schema.find((f) => f.name === "unit")?.selector).toEqual(
             expectedDeviceSelector,
@@ -2017,27 +2090,26 @@ describe("registry, toast, strategies & lazy wrappers", () => {
         }
         expect(enForm.computeLabel({ name: spec.enLabel[0] })).toContain(spec.enLabel[1]);
         document.documentElement.lang = "de";
-        expect(ctor.getConfigForm().computeLabel({ name: spec.deLabel[0] })).toContain(
-          spec.deLabel[1],
-        );
+        const deForm = requireCardConfigForm(ctor.getConfigForm?.(), spec.tag);
+        expect(deForm.computeLabel({ name: spec.deLabel[0] })).toContain(spec.deLabel[1]);
       }
 
       // Verify default getCardSize & getGridOptions on both lazy shell and direct class instance.
-      const lazyEl = document.createElement(spec.tag) as CardInstance;
+      const lazyEl = document.createElement(spec.tag) as SizedLazyElement;
       lazyEl.setConfig({ show_header: true });
       expect(lazyEl.getCardSize()).toBe(spec.defaultSize);
       expect(lazyEl.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
 
       const directTag = `mv-meta-${spec.tag}`;
-      defineElementOnce(directTag, spec.directClass as unknown as CustomElementConstructor);
-      const directEl = document.createElement(directTag) as CardInstance;
+      defineElementOnce(directTag, spec.directClass);
+      const directEl = document.createElement(directTag) as InstanceType<DirectCardCtor>;
       expect(directEl.getCardSize()).toBe(spec.defaultSize);
       expect(directEl.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
     }
 
     // Card-specific config form details (select options, unknown key fallback, HA shell locale override).
-    const roomCtor = customElements.get("meltem-room-card") as unknown as CardCtor;
-    const chartCtor = customElements.get("meltem-climate-chart-card") as unknown as CardCtor;
+    const roomCtor = customElements.get("meltem-room-card") as LazyCardConstructor;
+    const chartCtor = customElements.get("meltem-climate-chart-card") as LazyCardConstructor;
     document.documentElement.lang = "en";
     expect(cardMeta("meltem-room-card").card.name).toBe("Meltem Room Ventilation");
     expect(cardMeta("meltem-room-card").card.description).toContain("metrics");
@@ -2045,45 +2117,34 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(cardMeta("meltem-room-card").card.name).toBe("Meltem Raumlüftung");
     expect(cardMeta("meltem-room-card").card.description).toContain("Luftstromsteuerung");
     document.documentElement.lang = "en";
-    const layoutOptsEn = (
-      roomCtor.getConfigForm().schema.find((f) => f.name === "layout")?.selector as {
-        select?: { options?: Array<{ value: string; label: string }> };
-      }
-    )?.select?.options;
-    expect(layoutOptsEn).toEqual([
+    const roomFormEn = requireCardConfigForm(roomCtor.getConfigForm?.(), "meltem-room-card");
+    const chartFormEn = requireCardConfigForm(
+      chartCtor.getConfigForm?.(),
+      "meltem-climate-chart-card",
+    );
+    expect(getSelectOptions(roomFormEn, "layout")).toEqual([
       { value: "full", label: "Full" },
       { value: "compact", label: "Compact" },
       { value: "tile", label: "Tile" },
     ]);
-    const metricOptsEn = (
-      chartCtor.getConfigForm().schema.find((f) => f.name === "default_metric")?.selector as {
-        select?: { options?: Array<{ value: string; label: string }> };
-      }
-    )?.select?.options;
-    expect(metricOptsEn?.some((o) => o.value === "thermal")).toBe(true);
-    expect(roomCtor.getConfigForm().computeLabel({ name: "unknown_key" })).toBe("unknown_key");
+    expect(
+      getSelectOptions(chartFormEn, "default_metric")?.some((o) => o.value === "thermal"),
+    ).toBe(true);
+    expect(roomFormEn.computeLabel({ name: "unknown_key" })).toBe("unknown_key");
 
-    const haShell = document.createElement("home-assistant") as HTMLElement & {
-      hass?: { locale?: { language?: string } };
-    };
+    const haShell = document.createElement("home-assistant") as HomeAssistantShellEl;
     haShell.hass = { locale: { language: "de-DE" } };
     document.body.appendChild(haShell);
-    expect(roomCtor.getConfigForm().computeLabel({ name: "layout" })).toBe("Kartenlayout");
-    const layoutOptsDe = (
-      roomCtor.getConfigForm().schema.find((f) => f.name === "layout")?.selector as {
-        select?: { options?: Array<{ value: string; label: string }> };
-      }
-    )?.select?.options;
-    expect(layoutOptsDe).toEqual([
+    const roomFormShellDe = requireCardConfigForm(roomCtor.getConfigForm?.(), "meltem-room-card");
+    expect(roomFormShellDe.computeLabel({ name: "layout" })).toBe("Kartenlayout");
+    expect(getSelectOptions(roomFormShellDe, "layout")).toEqual([
       { value: "full", label: "Vollständig" },
       { value: "compact", label: "Kompakt" },
       { value: "tile", label: "Kachel" },
     ]);
-    haShell.remove();
-    document.documentElement.lang = "en";
 
     // Pre-hydration dynamic getCardSize & getGridOptions parity on lazy wrappers.
-    const roomLazy = document.createElement("meltem-room-card") as CardInstance;
+    const roomLazy = document.createElement("meltem-room-card") as SizedLazyElement;
     roomLazy.setConfig({ unit: "slave_2", layout: "full" });
     expect(roomLazy.getCardSize()).toBe(4);
     expect(roomLazy.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
@@ -2093,233 +2154,213 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(roomLazy.getCardSize()).toBe(2);
     expect(roomLazy.getGridOptions()).toEqual({ columns: 6, min_columns: 6, rows: "auto" });
 
-    const settingsLazy = document.createElement("meltem-unit-settings-card") as CardInstance;
+    const settingsLazy = document.createElement("meltem-unit-settings-card") as SizedLazyElement;
     settingsLazy.setConfig({ unit: "slave_2" });
     expect(settingsLazy.getCardSize()).toBe(3);
     settingsLazy.setConfig({ unit: "slave_2", default_expand_curves: true });
     expect(settingsLazy.getCardSize()).toBe(6);
   });
 
-  it("enforces metadata immutability, bilingual helpers, cardName resolution, and config guards", async () => {
-    const { CARD_METAS, resolveCardSize, resolveGridOptions } = await import(
-      "../src/cards/meta.ts"
-    );
-    const prevDocLang = document.documentElement.lang;
-    try {
-      expect(CARD_METAS).toHaveLength(9);
-      expect(Object.isFrozen(CARD_METAS)).toBe(true);
-      expect(new Set(CARD_METAS.map((m) => m.tagName)).size).toBe(9);
+  it("enforces metadata immutability, bilingual helpers, cardName resolution, and config guards", () => {
+    expect(CARD_METAS).toHaveLength(9);
+    expect(Object.isFrozen(CARD_METAS)).toBe(true);
+    expect(new Set(CARD_METAS.map((m) => m.tagName)).size).toBe(9);
 
-      for (const meta of CARD_METAS) {
-        expect(Object.isFrozen(meta)).toBe(true);
-        expect(meta.card.type).toBe(meta.tagName);
-        expect(meta.card.preview).toBe(true);
-        expect(meta.card.documentationURL).toContain("docs/DASHBOARD.md");
-        expect(meta.stubConfig().type).toBe(`custom:${meta.tagName}`);
+    for (const meta of CARD_METAS) {
+      expect(Object.isFrozen(meta)).toBe(true);
+      expect(meta.card.type).toBe(meta.tagName);
+      expect(meta.card.preview).toBe(true);
+      expect(meta.card.documentationURL).toContain("docs/DASHBOARD.md");
+      expect(meta.stubConfig().type).toBe(`custom:${meta.tagName}`);
 
-        // cardName resolves explicit tags, falls back to editor locale for blank/omitted lang.
-        document.documentElement.lang = "en";
-        const enName = meta.card.name;
-        const enDesc = meta.card.description;
-        expect(meta.cardName?.("en")).toBe(enName);
-        expect(meta.cardName?.("fr")).toBe(enName);
-        expect(meta.cardName?.()).toBe(enName);
-        expect(meta.cardName?.("   ")).toBe(enName);
-
-        document.documentElement.lang = "de";
-        const deName = meta.card.name;
-        const deDesc = meta.card.description;
-        expect(deName).not.toBe(enName);
-        expect(deDesc).not.toBe(enDesc);
-        expect(meta.cardName?.("de-AT")).toBe(deName);
-        expect(meta.cardName?.()).toBe(deName);
-        expect(meta.cardName?.("")).toBe(deName);
-
-        // Every configured schema field has non-raw localized EN & DE labels and prototype safety.
-        document.documentElement.lang = "en";
-        const enForm = meta.configForm!();
-        for (const field of enForm.schema) {
-          const enLabel = enForm.computeLabel!(field);
-          expect(enLabel.length).toBeGreaterThan(0);
-          expect(enLabel).not.toBe(field.name);
-        }
-        expect(enForm.computeLabel!({ name: "toString" })).toBe("toString");
-        expect(enForm.computeLabel!({ name: "constructor" })).toBe("constructor");
-        expect(enForm.computeHelper!({ name: "toString" })).toBeUndefined();
-        expect(enForm.computeHelper!({ name: "show_header" })).toBeUndefined();
-
-        document.documentElement.lang = "de";
-        const deForm = meta.configForm!();
-        for (const field of deForm.schema) {
-          const deLabel = deForm.computeLabel!(field);
-          expect(deLabel.length).toBeGreaterThan(0);
-          expect(deLabel).not.toBe(field.name);
-        }
-      }
-
-      // Bilingual computeHelper coverage (common helpers + card-specific overrides).
-      const roomForm = cardMeta("meltem-room-card").configForm!();
-      const houseForm = cardMeta("meltem-house-control-card").configForm!();
-      const cvForm = cardMeta("meltem-cross-ventilation-card").configForm!();
-      const hrvForm = cardMeta("meltem-heat-recovery-card").configForm!();
-      const chartForm = cardMeta("meltem-climate-chart-card").configForm!();
-      const matrixForm = cardMeta("meltem-climate-matrix-card").configForm!();
-      const settingsForm = cardMeta("meltem-unit-settings-card").configForm!();
-      const healthForm = cardMeta("meltem-system-health-card").configForm!();
-
+      // cardName resolves explicit tags, falls back to editor locale for blank/omitted lang.
       document.documentElement.lang = "en";
-      expect(roomForm.computeHelper!({ name: "unit" })).toContain("first configured unit");
-      expect(roomForm.computeHelper!({ name: "entity" })).toContain("belonging to that unit");
-      expect(roomForm.computeHelper!({ name: "show_profile_badge" })).toContain("Full layout");
-      expect(roomForm.computeHelper!({ name: "navigation_path" })).toContain("room-slave-2");
-      expect(houseForm.computeHelper!({ name: "cross_ventilation_path" })).toContain(
-        "cross-ventilation",
-      );
-      expect(houseForm.computeHelper!({ name: "room_navigation_enabled" })).toContain(
-        "filter warnings",
-      );
-      expect(cvForm.computeHelper!({ name: "default_balance_airflow" })).toContain(
-        "uneven room groups",
-      );
-      expect(hrvForm.computeHelper!({ name: "room_navigation_enabled" })).toContain(
-        "Show unit name",
-      );
-      expect(hrvForm.computeHelper!({ name: "chart_sync_enabled" })).toContain("Climate History");
-      expect(chartForm.computeHelper!({ name: "unit" })).toContain("Single unit");
-      expect(chartForm.computeHelper!({ name: "show_unit_selector" })).toContain("2+ units");
-      expect(matrixForm.computeHelper!({ name: "room_navigation_enabled" })).toContain(
-        "standalone dashboards",
-      );
-      expect(settingsForm.computeHelper!({ name: "default_expand_curves" })).toContain("collapsed");
-      expect(healthForm.computeHelper!({ name: "default_expand_diagnostics" })).toContain(
-        "gateway counter entities",
-      );
+      const enName = meta.card.name;
+      const enDesc = meta.card.description;
+      expect(meta.cardName?.("en")).toBe(enName);
+      expect(meta.cardName?.("fr")).toBe(enName);
+      expect(meta.cardName?.()).toBe(enName);
+      expect(meta.cardName?.("   ")).toBe(enName);
 
       document.documentElement.lang = "de";
-      expect(roomForm.computeHelper!({ name: "unit" })).toContain("erste eingerichtete Gerät");
-      expect(roomForm.computeHelper!({ name: "show_profile_badge" })).toContain("„Vollständig“");
-      expect(hrvForm.computeHelper!({ name: "chart_sync_enabled" })).toContain("Klimaverlauf");
-      expect(chartForm.computeHelper!({ name: "unit" })).toContain("„Einzelgerät“");
-      expect(matrixForm.computeHelper!({ name: "room_navigation_enabled" })).toContain(
-        "Entitätsdetails",
-      );
-      expect(settingsForm.computeHelper!({ name: "default_expand_curves" })).toContain(
-        "aufgeklappt",
-      );
-      expect(healthForm.computeHelper!({ name: "default_expand_diagnostics" })).toContain(
-        "Gateway-Zähler-Entitäten",
-      );
+      const deName = meta.card.name;
+      const deDesc = meta.card.description;
+      expect(deName).not.toBe(enName);
+      expect(deDesc).not.toBe(enDesc);
+      expect(meta.cardName?.("de-AT")).toBe(deName);
+      expect(meta.cardName?.()).toBe(deName);
+      expect(meta.cardName?.("")).toBe(deName);
 
-      // Climate chart schema order and German select option labels (including invariant CO₂ / VOC).
-      const chartFormDe = cardMeta("meltem-climate-chart-card").configForm!();
-      expect(chartFormDe.schema.map((f) => f.name)).toEqual([
-        "scope",
-        "unit",
-        "entity",
-        "default_metric",
-        "default_range",
-        "show_header",
-        "show_unit_selector",
-        "show_profile_badge",
-      ]);
-      const metricSelectDe = chartFormDe.schema.find((f) => f.name === "default_metric")!.selector;
-      expect("select" in metricSelectDe && metricSelectDe.select.options).toEqual([
-        { value: "airflow", label: "Luftstrom" },
-        { value: "temp", label: "Temperaturen" },
-        { value: "co2", label: "CO₂" },
-        { value: "voc", label: "VOC" },
-        { value: "humidity", label: "Feuchte" },
-        { value: "hrv", label: "WRG-Wirkungsgrad" },
-        { value: "thermal", label: "Wärmeleistung (optional)" },
-      ]);
-
-      // Defensive cloning: caller mutations to stubConfig, gridOptions, or form schemas never leak.
+      // Every configured schema field has non-raw localized EN & DE labels and prototype safety.
       document.documentElement.lang = "en";
-      const roomMeta = cardMeta("meltem-room-card");
-      const stub = roomMeta.stubConfig();
-      stub.layout = "mutated";
-      stub.injected = true;
-      expect(roomMeta.stubConfig()).toEqual({
-        type: "custom:meltem-room-card",
-        layout: "full",
-        show_header: true,
-        show_profile_badge: true,
-        kpi_mode: "all",
-      });
+      const enForm = requireCardConfigForm(meta.configForm?.(), meta.tagName);
+      for (const field of enForm.schema) {
+        const enLabel = enForm.computeLabel(field);
+        expect(enLabel.length).toBeGreaterThan(0);
+        expect(enLabel).not.toBe(field.name);
+      }
+      expect(enForm.computeLabel({ name: "toString" })).toBe("toString");
+      expect(enForm.computeLabel({ name: "constructor" })).toBe("constructor");
+      expect(enForm.computeHelper({ name: "toString" })).toBeUndefined();
+      expect(enForm.computeHelper({ name: "show_header" })).toBeUndefined();
 
-      const defaultGrid = resolveGridOptions(roomMeta, { layout: "full" });
-      defaultGrid.columns = 12;
-      const tileGrid = resolveGridOptions(roomMeta, { layout: "tile" });
-      tileGrid.columns = 3;
-      expect(resolveGridOptions(roomMeta, { layout: "full" })).toEqual({
-        columns: "full",
-        rows: "auto",
-      });
-      expect(resolveGridOptions(roomMeta, { layout: "tile" })).toEqual({
-        columns: 6,
-        min_columns: 6,
-        rows: "auto",
-      });
-
-      const mutableRoomForm = roomMeta.configForm!();
-      const unitField = mutableRoomForm.schema[0] as unknown as {
-        name: string;
-        selector: { device: { filter: { integration: string }; entity: { domain: string } } };
-      };
-      unitField.name = "mutated";
-      unitField.selector.device.filter.integration = "other";
-      unitField.selector.device.entity.domain = "light";
-      const entityField = mutableRoomForm.schema[1] as unknown as {
-        selector: { entity: { integration: string } };
-      };
-      entityField.selector.entity.integration = "other";
-      mutableRoomForm.schema.pop();
-
-      const freshRoomForm = roomMeta.configForm!();
-      const freshHrvForm = cardMeta("meltem-heat-recovery-card").configForm!();
-      expect(freshRoomForm.schema).toHaveLength(7);
-      expect(freshRoomForm.schema[0]).toEqual({
-        name: "unit",
-        selector: {
-          device: {
-            filter: { integration: "meltem_ventilation" },
-            entity: { integration: "meltem_ventilation", domain: "fan" },
-          },
-        },
-      });
-      expect(freshHrvForm.schema[0]).toEqual(freshRoomForm.schema[0]);
-      expect(freshHrvForm.schema[1]).toEqual({
-        name: "entity",
-        selector: { entity: { integration: "meltem_ventilation" } },
-      });
-
-      // resolveCardSize & resolveGridOptions handle nullish and non-object configs safely.
-      expect(resolveCardSize(roomMeta, undefined)).toBe(4);
-      expect(resolveCardSize(roomMeta, null)).toBe(4);
-      expect(resolveCardSize(roomMeta, "bad" as unknown as object)).toBe(4);
-      expect(resolveGridOptions(roomMeta, null)).toEqual({ columns: "full", rows: "auto" });
-      expect(resolveGridOptions(roomMeta, 42 as unknown as object)).toEqual({
-        columns: "full",
-        rows: "auto",
-      });
-    } finally {
-      document.documentElement.lang = prevDocLang;
+      document.documentElement.lang = "de";
+      const deForm = requireCardConfigForm(meta.configForm?.(), meta.tagName);
+      for (const field of deForm.schema) {
+        const deLabel = deForm.computeLabel(field);
+        expect(deLabel.length).toBeGreaterThan(0);
+        expect(deLabel).not.toBe(field.name);
+      }
     }
+
+    // Bilingual computeHelper coverage (common helpers + card-specific overrides).
+    const formOf = (tag: (typeof CARD_METAS)[number]["tagName"]) =>
+      requireCardConfigForm(cardMeta(tag).configForm?.(), tag);
+    const roomForm = formOf("meltem-room-card");
+    const houseForm = formOf("meltem-house-control-card");
+    const cvForm = formOf("meltem-cross-ventilation-card");
+    const hrvForm = formOf("meltem-heat-recovery-card");
+    const chartForm = formOf("meltem-climate-chart-card");
+    const matrixForm = formOf("meltem-climate-matrix-card");
+    const settingsForm = formOf("meltem-unit-settings-card");
+    const healthForm = formOf("meltem-system-health-card");
+
+    document.documentElement.lang = "en";
+    expect(roomForm.computeHelper({ name: "unit" })).toContain("first configured unit");
+    expect(roomForm.computeHelper({ name: "entity" })).toContain("belonging to that unit");
+    expect(roomForm.computeHelper({ name: "show_profile_badge" })).toContain("Full layout");
+    expect(roomForm.computeHelper({ name: "navigation_path" })).toContain("room-slave-2");
+    expect(houseForm.computeHelper({ name: "cross_ventilation_path" })).toContain(
+      "cross-ventilation",
+    );
+    expect(houseForm.computeHelper({ name: "room_navigation_enabled" })).toContain(
+      "filter warnings",
+    );
+    expect(cvForm.computeHelper({ name: "default_balance_airflow" })).toContain(
+      "uneven room groups",
+    );
+    expect(hrvForm.computeHelper({ name: "room_navigation_enabled" })).toContain("Show unit name");
+    expect(hrvForm.computeHelper({ name: "chart_sync_enabled" })).toContain("Climate History");
+    expect(chartForm.computeHelper({ name: "unit" })).toContain("Single unit");
+    expect(chartForm.computeHelper({ name: "show_unit_selector" })).toContain("2+ units");
+    expect(matrixForm.computeHelper({ name: "room_navigation_enabled" })).toContain(
+      "standalone dashboards",
+    );
+    expect(settingsForm.computeHelper({ name: "default_expand_curves" })).toContain("collapsed");
+    expect(healthForm.computeHelper({ name: "default_expand_diagnostics" })).toContain(
+      "gateway counter entities",
+    );
+
+    document.documentElement.lang = "de";
+    expect(roomForm.computeHelper({ name: "unit" })).toContain("erste eingerichtete Gerät");
+    expect(roomForm.computeHelper({ name: "show_profile_badge" })).toContain("„Vollständig“");
+    expect(hrvForm.computeHelper({ name: "chart_sync_enabled" })).toContain("Klimaverlauf");
+    expect(chartForm.computeHelper({ name: "unit" })).toContain("„Einzelgerät“");
+    expect(matrixForm.computeHelper({ name: "room_navigation_enabled" })).toContain(
+      "Entitätsdetails",
+    );
+    expect(settingsForm.computeHelper({ name: "default_expand_curves" })).toContain("aufgeklappt");
+    expect(healthForm.computeHelper({ name: "default_expand_diagnostics" })).toContain(
+      "Gateway-Zähler-Entitäten",
+    );
+
+    // Climate chart schema order and German select option labels (including invariant CO₂ / VOC).
+    const chartFormDe = formOf("meltem-climate-chart-card");
+    expect(chartFormDe.schema.map((f) => f.name)).toEqual([
+      "scope",
+      "unit",
+      "entity",
+      "default_metric",
+      "default_range",
+      "show_header",
+      "show_unit_selector",
+      "show_profile_badge",
+    ]);
+    expect(getSelectOptions(chartFormDe, "default_metric")).toEqual([
+      { value: "airflow", label: "Luftstrom" },
+      { value: "temp", label: "Temperaturen" },
+      { value: "co2", label: "CO₂" },
+      { value: "voc", label: "VOC" },
+      { value: "humidity", label: "Feuchte" },
+      { value: "hrv", label: "WRG-Wirkungsgrad" },
+      { value: "thermal", label: "Wärmeleistung (optional)" },
+    ]);
+
+    // Defensive cloning: caller mutations to stubConfig, gridOptions, or form schemas never leak.
+    document.documentElement.lang = "en";
+    const roomMeta = cardMeta("meltem-room-card");
+    const stub = roomMeta.stubConfig();
+    stub.layout = "mutated";
+    stub.injected = true;
+    expect(roomMeta.stubConfig()).toEqual({
+      type: "custom:meltem-room-card",
+      layout: "full",
+      show_header: true,
+      show_profile_badge: true,
+      kpi_mode: "all",
+    });
+
+    const defaultGrid = resolveGridOptions(roomMeta, { layout: "full" });
+    defaultGrid.columns = 12;
+    const tileGrid = resolveGridOptions(roomMeta, { layout: "tile" });
+    tileGrid.columns = 3;
+    expect(resolveGridOptions(roomMeta, { layout: "full" })).toEqual({
+      columns: "full",
+      rows: "auto",
+    });
+    expect(resolveGridOptions(roomMeta, { layout: "tile" })).toEqual({
+      columns: 6,
+      min_columns: 6,
+      rows: "auto",
+    });
+
+    const mutableRoomForm = formOf("meltem-room-card");
+    const unitField = mutableRoomForm.schema[0] as unknown as {
+      name: string;
+      selector: { device: { filter: { integration: string }; entity: { domain: string } } };
+    };
+    unitField.name = "mutated";
+    unitField.selector.device.filter.integration = "other";
+    unitField.selector.device.entity.domain = "light";
+    const entityField = mutableRoomForm.schema[1] as unknown as {
+      selector: { entity: { integration: string } };
+    };
+    entityField.selector.entity.integration = "other";
+    mutableRoomForm.schema.pop();
+
+    const freshRoomForm = formOf("meltem-room-card");
+    const freshHrvForm = formOf("meltem-heat-recovery-card");
+    expect(freshRoomForm.schema).toHaveLength(7);
+    expect(freshRoomForm.schema[0]).toEqual({
+      name: "unit",
+      selector: {
+        device: {
+          filter: { integration: "meltem_ventilation" },
+          entity: { integration: "meltem_ventilation", domain: "fan" },
+        },
+      },
+    });
+    expect(freshHrvForm.schema[0]).toEqual(freshRoomForm.schema[0]);
+    expect(freshHrvForm.schema[1]).toEqual({
+      name: "entity",
+      selector: { entity: { integration: "meltem_ventilation" } },
+    });
+
+    // resolveCardSize & resolveGridOptions handle nullish and non-object configs safely.
+    expect(resolveCardSize(roomMeta, undefined)).toBe(4);
+    expect(resolveCardSize(roomMeta, null)).toBe(4);
+    expect(resolveCardSize(roomMeta, "bad" as unknown as object)).toBe(4);
+    expect(resolveGridOptions(roomMeta, null)).toEqual({ columns: "full", rows: "auto" });
+    expect(resolveGridOptions(roomMeta, 42 as unknown as object)).toEqual({
+      columns: "full",
+      rows: "auto",
+    });
   });
 
   it("hydrates all 9 lazy card shells into their -impl elements on mount", async () => {
     registerAllLazyCards();
-    const tags = [
-      "meltem-room-card",
-      "meltem-house-control-card",
-      "meltem-cross-ventilation-card",
-      "meltem-heat-recovery-card",
-      "meltem-climate-chart-card",
-      "meltem-climate-matrix-card",
-      "meltem-unit-settings-card",
-      "meltem-filter-maintenance-card",
-      "meltem-system-health-card",
-    ];
+    const tags = CARD_METAS.map((m) => m.tagName);
+    expect(tags).toHaveLength(9);
     const elements = tags.map((tag) => document.createElement(tag));
     document.body.append(...elements);
     await vi.waitFor(() => {
@@ -2359,19 +2400,11 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
     });
 
-    const Ctor = customElements.get(tag) as CustomElementConstructor & {
-      getStubConfig: () => Record<string, unknown>;
-      getConfigForm: () => Record<string, unknown>;
-    };
+    const Ctor = customElements.get(tag) as LazyCardConstructor;
     expect(Ctor.getStubConfig()).toEqual({ type: `custom:${tag}` });
-    expect(Ctor.getConfigForm()).toEqual({ schema: [] });
+    expect(Ctor.getConfigForm?.()).toEqual({ schema: [] });
 
-    const el = document.createElement(tag) as HTMLElement & {
-      hass?: HomeAssistant;
-      setConfig: (c: Record<string, unknown>) => void;
-      getCardSize: () => number;
-      getGridOptions: () => Record<string, unknown>;
-    };
+    const el = document.createElement(tag) as SizedLazyElement;
     expect(el.getCardSize()).toBe(2);
     expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
 
@@ -2382,7 +2415,8 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       expect(el.querySelector(".mv-lazy-error")).not.toBeNull();
     });
     expect(el.querySelector(".mv-lazy-error")?.textContent).toContain("fehlgeschlagen");
-    expect(el.querySelector(".mv-lazy-retry")?.textContent).toBe("Erneut versuchen");
+    const retryBtn = el.querySelector<HTMLButtonElement>(".mv-lazy-retry");
+    expect(retryBtn?.textContent).toBe("Erneut versuchen");
     expect(el.querySelector("style")?.textContent).toContain(".mv-lazy-retry:focus-visible");
 
     // Cooldown suppresses non-forced hass retries immediately after a chunk error.
@@ -2390,7 +2424,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(el.hass).toBe(hass);
 
     shouldFail = false;
-    (el.querySelector(".mv-lazy-retry") as HTMLButtonElement).click();
+    retryBtn?.click();
     await vi.waitFor(() => {
       expect(el.querySelector(`${tag}-impl`)).not.toBeNull();
     });
@@ -2398,11 +2432,14 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     el.setConfig({ unit: "slave_3" });
     el.hass = hass;
     expect(el.hass).toBe(hass);
+    const inner = el.querySelector(`${tag}-impl`) as LoadedCard;
+    expect(inner.lastConfig).toEqual({ unit: "slave_3" });
+    expect(inner.hass).toBe(hass);
     expect(el.getCardSize()).toBe(4);
     expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
 
     // Direct createLazyCardClass without configForm and disconnecting mid-load.
-    let resolveDelayed!: (c: CustomElementConstructor) => void;
+    const delayedLoad = createDeferred<CustomElementConstructor>();
     const delayedTag = "mv-test-lazy-delayed";
     const Plain = createLazyCardClass({
       tagName: delayedTag,
@@ -2410,24 +2447,21 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       stubConfig: () => ({}),
       cardSize: 1,
       gridOptions: {},
-      load: () =>
-        new Promise((res) => {
-          resolveDelayed = res;
-        }),
+      load: () => delayedLoad.promise,
     });
     expect("getConfigForm" in Plain).toBe(false);
     defineElementOnce(delayedTag, Plain);
     const delayedEl = document.createElement(delayedTag);
     document.body.appendChild(delayedEl);
     delayedEl.remove();
-    resolveDelayed(LoadedCard);
+    delayedLoad.resolve(LoadedCard);
     await Promise.resolve();
     expect(delayedEl.querySelector(`${delayedTag}-impl`)).toBeNull();
   });
 
   it("defers chunk loads while disconnected, coalesces mid-load updates, preserves display, and supports reconnects", async () => {
     const lifecycleLog: string[] = [];
-    let resolveChunk!: (c: CustomElementConstructor) => void;
+    const chunkLoad = createDeferred<CustomElementConstructor>();
     let loadCalls = 0;
 
     class InstrumentedCard extends HTMLElement {
@@ -2445,12 +2479,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
         return this._hass;
       }
       connectedCallback(): void {
-        const host = this.parentElement as
-          | (HTMLElement & {
-              hass?: HomeAssistant | null;
-              getCardSize: () => number;
-            })
-          | null;
+        const host = this.parentElement as SizedLazyElement | null;
         lifecycleLog.push(
           `connected:cfg=${String(this.configs.at(-1)?.unit ?? "none")}:hass=${String(this._hass?.language ?? "none")}:hostSize=${String(host?.getCardSize())}`,
         );
@@ -2472,9 +2501,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       gridOptions: { columns: "full", rows: "auto" },
       load: () => {
         loadCalls += 1;
-        return new Promise((res) => {
-          resolveChunk = res;
-        });
+        return chunkLoad.promise;
       },
     });
     // Re-registering an already defined tag is idempotent and skips redefining.
@@ -2487,14 +2514,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       load: async () => InstrumentedCard,
     });
 
-    type LazyEl = HTMLElement & {
-      hass?: HomeAssistant | null;
-      setConfig: (c: Record<string, unknown>) => void;
-      getCardSize: () => number;
-      getGridOptions: () => Record<string, unknown>;
-    };
-
-    const el1 = document.createElement(tag) as LazyEl;
+    const el1 = document.createElement(tag) as SizedLazyElement;
     const hassEn = makeMockHass({ language: "en" });
     const hassDe = makeMockHass({ language: "de" });
     const hassFr = makeMockHass({ language: "fr" });
@@ -2520,12 +2540,12 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(loadCalls).toBe(1);
 
     // A second instance mounting mid-load shares the single in-flight pendingLoad promise.
-    const el2 = document.createElement(tag) as LazyEl;
+    const el2 = document.createElement(tag) as SizedLazyElement;
     document.body.appendChild(el2);
     expect(el2.style.display).toBe("block");
     expect(loadCalls).toBe(1);
 
-    resolveChunk(InstrumentedCard);
+    chunkLoad.resolve(InstrumentedCard);
     await vi.waitFor(
       () => {
         expect(el1.querySelector(`${tag}-impl`)).not.toBeNull();
@@ -2549,6 +2569,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     // Null/undefined hass updates forward cleanly after hydration.
     el1.hass = null;
     expect(el1.hass).toBeNull();
+    expect(inner1.hassValues).toEqual([hassFr, null]);
 
     // Disconnecting and reconnecting an already hydrated wrapper keeps the same inner node.
     el1.remove();
@@ -2557,7 +2578,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(loadCalls).toBe(1);
 
     // Subsequent instances reuse the already-defined -impl element without calling load().
-    const el3 = document.createElement(tag) as LazyEl;
+    const el3 = document.createElement(tag) as SizedLazyElement;
     document.body.appendChild(el3);
     await vi.waitFor(
       () => {
@@ -2580,7 +2601,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       gridOptions: { columns: "full", rows: "auto" },
       load: async () => MinimalCard,
     });
-    const minEl = document.createElement(minTag) as LazyEl;
+    const minEl = document.createElement(minTag) as SizedLazyElement;
     document.body.appendChild(minEl);
     await vi.waitFor(
       () => {
@@ -2598,7 +2619,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     }
 
     // 1. Disconnect + immediate reconnect while a resolving load is in flight: stale gen aborts.
-    let resolveRace!: (c: CustomElementConstructor) => void;
+    const raceLoad = createDeferred<CustomElementConstructor>();
     let raceLoads = 0;
     const raceTag = "mv-test-lazy-race-ok";
     registerLazyCard({
@@ -2609,9 +2630,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       gridOptions: {},
       load: () => {
         raceLoads += 1;
-        return new Promise((res) => {
-          resolveRace = res;
-        });
+        return raceLoad.promise;
       },
     });
     const raceEl = document.createElement(raceTag);
@@ -2619,7 +2638,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     raceEl.remove();
     document.body.appendChild(raceEl);
     expect(raceLoads).toBe(1);
-    resolveRace(SimpleCard);
+    raceLoad.resolve(SimpleCard);
     await vi.waitFor(
       () => {
         expect(raceEl.querySelector(`${raceTag}-impl`)).not.toBeNull();
@@ -2629,7 +2648,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(raceEl.children).toHaveLength(1);
 
     // 2. Disconnect mid-rejecting load clears pendingLoad silently; reconnect retries and succeeds.
-    let rejectDetached!: (err: unknown) => void;
+    const detachedLoad = createDeferred<CustomElementConstructor>();
     let detachLoads = 0;
     const detachFailTag = "mv-test-lazy-detach-fail";
     registerLazyCard({
@@ -2640,18 +2659,13 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       gridOptions: {},
       load: () => {
         detachLoads += 1;
-        if (detachLoads === 1) {
-          return new Promise((_, rej) => {
-            rejectDetached = rej;
-          });
-        }
-        return Promise.resolve(SimpleCard);
+        return detachLoads === 1 ? detachedLoad.promise : Promise.resolve(SimpleCard);
       },
     });
     const detachEl = document.createElement(detachFailTag);
     document.body.appendChild(detachEl);
     detachEl.remove();
-    rejectDetached(new Error("offline"));
+    detachedLoad.reject(new Error("offline"));
     await Promise.resolve();
     await Promise.resolve();
     expect(detachEl.children).toHaveLength(0);
@@ -2666,7 +2680,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(detachLoads).toBe(2);
 
     // 3. Disconnect + immediate reconnect mid-rejecting load: stale gen aborts, active gen renders error.
-    let rejectRaceFail!: (err: unknown) => void;
+    const raceFailLoad = createDeferred<CustomElementConstructor>();
     const raceFailTag = "mv-test-lazy-race-fail";
     registerLazyCard({
       tagName: raceFailTag,
@@ -2674,16 +2688,13 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       stubConfig: () => ({}),
       cardSize: 2,
       gridOptions: {},
-      load: () =>
-        new Promise((_, rej) => {
-          rejectRaceFail = rej;
-        }),
+      load: () => raceFailLoad.promise,
     });
     const raceFailEl = document.createElement(raceFailTag);
     document.body.appendChild(raceFailEl);
     raceFailEl.remove();
     document.body.appendChild(raceFailEl);
-    rejectRaceFail(new Error("transient 502"));
+    raceFailLoad.reject(new Error("transient 502"));
     await vi.waitFor(
       () => {
         expect(raceFailEl.querySelector(".mv-lazy-error")).not.toBeNull();
@@ -2710,9 +2721,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       },
     });
     try {
-      const cdEl = document.createElement(cooldownTag) as HTMLElement & {
-        hass?: HomeAssistant;
-      };
+      const cdEl = document.createElement(cooldownTag) as LovelaceCardElement;
       document.body.appendChild(cdEl);
       await vi.waitFor(
         () => {
@@ -2773,14 +2782,10 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       load: () => nextOutcome(),
     });
 
-    type LazyEl = HTMLElement & {
-      hass?: HomeAssistant;
-      setConfig: (c: Record<string, unknown>) => void;
-    };
     const outsideBtn = document.createElement("button");
     document.body.appendChild(outsideBtn);
     outsideBtn.focus();
-    const el = document.createElement(tag) as LazyEl;
+    const el = document.createElement(tag) as LovelaceCardElement;
     document.documentElement.lang = "en";
     document.body.appendChild(el);
 
@@ -2802,28 +2807,28 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(el.querySelector("style")?.textContent).toContain("68%,var(--primary-text-color");
 
     // 2. Retry button disables + sets aria-busy while retry is in flight and restores focus on repeat failure.
-    let rejectSlowRetry!: (err: unknown) => void;
-    nextOutcome = () =>
-      new Promise((_, rej) => {
-        rejectSlowRetry = rej;
-      });
-    const firstRetryBtn = el.querySelector(".mv-lazy-retry") as HTMLButtonElement;
+    const slowRetry = createDeferred<CustomElementConstructor>();
+    nextOutcome = () => slowRetry.promise;
+    const firstRetryBtn = el.querySelector<HTMLButtonElement>(".mv-lazy-retry");
+    expect(firstRetryBtn).not.toBeNull();
+    if (!firstRetryBtn) return;
     firstRetryBtn.focus();
     expect(document.activeElement).toBe(firstRetryBtn);
     firstRetryBtn.click();
     expect(firstRetryBtn.disabled).toBe(true);
     expect(firstRetryBtn.getAttribute("aria-busy")).toBe("true");
 
-    rejectSlowRetry("   plain string failure   ");
+    slowRetry.reject("   plain string failure   ");
     await vi.waitFor(
       () => {
         expect(el.querySelector(".mv-lazy-error")?.textContent).toContain("plain string failure");
       },
       { interval: 5 },
     );
-    const secondRetryBtn = el.querySelector(".mv-lazy-retry") as HTMLButtonElement;
+    const secondRetryBtn = el.querySelector<HTMLButtonElement>(".mv-lazy-retry");
+    expect(secondRetryBtn).not.toBeNull();
     expect(secondRetryBtn).not.toBe(firstRetryBtn);
-    expect(secondRetryBtn.disabled).toBe(false);
+    expect(secondRetryBtn?.disabled).toBe(false);
     expect(document.activeElement).toBe(secondRetryBtn);
 
     // 3. Verify all error normalization shapes in both EN and DE (blank Error/name, string, object, throwing getter, non-constructor).
@@ -2889,12 +2894,47 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     }
 
     // 4. Clicking a retained detached Retry button is a safe no-op.
-    const retainedBtn = el.querySelector(".mv-lazy-retry") as HTMLButtonElement;
+    const retainedBtn = el.querySelector<HTMLButtonElement>(".mv-lazy-retry");
+    expect(retainedBtn).not.toBeNull();
     el.remove();
-    retainedBtn.click();
-    expect(retainedBtn.disabled).toBe(false);
+    retainedBtn?.click();
+    expect(retainedBtn?.disabled).toBe(false);
 
-    // 5. Synchronous error thrown inside inner.setConfig() rolls back cleanly and recovers when fixed.
+    // 5. Shadow-DOM hosted card preserves Retry button focus across repeat failures.
+    const shadowHost = document.createElement("div");
+    const shadowRoot = shadowHost.attachShadow({ mode: "open" });
+    document.body.appendChild(shadowHost);
+    nextOutcome = async () => Promise.reject(new Error("shadow first fail"));
+    const shadowEl = document.createElement(tag) as LovelaceCardElement;
+    shadowRoot.appendChild(shadowEl);
+    await vi.waitFor(
+      () => {
+        expect(shadowEl.querySelector(".mv-lazy-error")?.textContent).toContain(
+          "shadow first fail",
+        );
+      },
+      { interval: 5 },
+    );
+    const shadowRetry1 = shadowEl.querySelector<HTMLButtonElement>(".mv-lazy-retry");
+    expect(shadowRetry1).not.toBeNull();
+    shadowRetry1?.focus();
+    expect(shadowRoot.activeElement).toBe(shadowRetry1);
+    nextOutcome = async () => Promise.reject(new Error("shadow second fail"));
+    shadowRetry1?.click();
+    await vi.waitFor(
+      () => {
+        expect(shadowEl.querySelector(".mv-lazy-error")?.textContent).toContain(
+          "shadow second fail",
+        );
+      },
+      { interval: 5 },
+    );
+    const shadowRetry2 = shadowEl.querySelector<HTMLButtonElement>(".mv-lazy-retry");
+    expect(shadowRetry2).not.toBeNull();
+    expect(shadowRetry2).not.toBe(shadowRetry1);
+    expect(shadowRoot.activeElement).toBe(shadowRetry2);
+
+    // 6. Synchronous error thrown inside inner.setConfig() rolls back cleanly and recovers when fixed.
     class ValidatingCard extends HTMLElement {
       setConfig(cfg: Record<string, unknown>): void {
         if (cfg.bad) throw new Error("invalid card config");
@@ -2909,7 +2949,7 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       gridOptions: {},
       load: async () => ValidatingCard,
     });
-    const cfgEl = document.createElement(cfgErrTag) as LazyEl;
+    const cfgEl = document.createElement(cfgErrTag) as LovelaceCardElement;
     cfgEl.setConfig({ bad: true });
     document.body.appendChild(cfgEl);
     await vi.waitFor(
@@ -2930,7 +2970,6 @@ describe("registry, toast, strategies & lazy wrappers", () => {
   });
 
   it("evaluates index.ts in strategy-first order, idempotently across reloads, and safely in SSR", async () => {
-    const { CARD_METAS } = await import("../src/cards/meta.ts");
     const expectedStrategies = [
       "ll-strategy-dashboard-meltem-ventilation",
       "ll-strategy-view-meltem-ventilation",
