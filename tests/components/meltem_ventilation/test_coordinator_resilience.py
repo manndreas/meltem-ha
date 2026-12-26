@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from types import SimpleNamespace
+from typing import Final
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from custom_components.meltem_ventilation.const import (
+    DEFAULT_SCAN_SLAVE_END,
+    DEFAULT_SCAN_SLAVE_START,
+)
 from custom_components.meltem_ventilation.coordinator import (
     ROOM_SILENT_AFTER_SECONDS,
     ROOM_UNAVAILABLE_AFTER_FAILURES,
@@ -19,11 +24,12 @@ from custom_components.meltem_ventilation.models import (
     ReadHealth,
     RefreshPlan,
     RoomConfig,
-    RoomRead,
     RoomState,
     UnitProbeResult,
 )
 from custom_components.meltem_ventilation.polling import (
+    AIRFLOW_REFRESH_PLAN,
+    IDLE_TICK_SECONDS,
     SILENT_ROOM_POLL_SECONDS,
     TRANSPORT_BACKOFF_AFTER_FAILURES,
     TRANSPORT_BACKOFF_MAX_SECONDS,
@@ -34,7 +40,11 @@ from custom_components.meltem_ventilation.polling import (
 
 from ._coordinator_test_helpers import (
     ROOM_1,
+    ROOM_2,
     build_coordinator,
+    due_job,
+    read_ok,
+    set_jobs_due,
     start_backoff,
 )
 from .common import (
@@ -45,10 +55,15 @@ from .common import (
     run_job,
     run_tick,
     skip_startup,
+    transport_failure_count,
     with_fresh_read_groups,
 )
 
 pytestmark = pytest.mark.usefixtures("skip_settle_delays")
+
+_COORDINATOR_LOGGER: Final = "custom_components.meltem_ventilation.coordinator"
+_POLLING_LOGGER: Final = "custom_components.meltem_ventilation.polling"
+_BROKEN_ROOM: Final = RoomConfig(key="broken", name="Broken", profile="ii_plain", slave=2)
 
 
 class TestCoordinatorResilience:
@@ -58,9 +73,8 @@ class TestCoordinatorResilience:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         coordinator, _ = build_coordinator(hass, ROOM_1)
-        polling_logger = "custom_components.meltem_ventilation.polling"
 
-        with caplog.at_level(logging.DEBUG, logger=polling_logger):
+        with caplog.at_level(logging.DEBUG, logger=_POLLING_LOGGER):
             for _ in range(TRANSPORT_BACKOFF_AFTER_FAILURES - 1):
                 record_transport_failure(coordinator)
             assert not caplog.records
@@ -74,60 +88,55 @@ class TestCoordinatorResilience:
             record_transport_failure(coordinator)
             assert all(record.levelno == logging.DEBUG for record in caplog.records)
             assert len(caplog.records) == 2
+            assert "Increasing" in caplog.records[1].message
+            assert f"{TRANSPORT_BACKOFF_START_SECONDS * 2:.0f} s" in caplog.records[1].message
 
             record_transport_success(coordinator)
             record_transport_success(coordinator)
             assert all(record.levelno == logging.DEBUG for record in caplog.records)
             assert len(caplog.records) == 3
+            assert "reachable again" in caplog.records[2].message
 
     async def test_room_unavailability_and_recovery_are_logged_once(
         self,
         hass: HomeAssistant,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        room = RoomConfig(key="broken", name="Broken", profile="ii_plain", slave=2)
-        coordinator, client = build_coordinator(hass, room)
-        states = {"broken": RoomState(target_level=30)}
-        job = PollJob(
-            key="flow_broken",
-            room_key="broken",
-            refresh_plan=RefreshPlan.only(refresh_airflow=True),
-            interval_seconds=10,
-            next_due=0.0,
-        )
-        coord_logger = "custom_components.meltem_ventilation.coordinator"
+        coordinator, client = build_coordinator(hass, ROOM_1)
+        client.fail_rooms.add(ROOM_1.key)
+        states = {ROOM_1.key: RoomState(target_level=30)}
+        job = due_job("flow", ROOM_1.key)
 
-        with caplog.at_level(logging.DEBUG, logger=coord_logger):
-            for _ in range(ROOM_UNAVAILABLE_AFTER_FAILURES):
+        with caplog.at_level(logging.DEBUG, logger=_COORDINATOR_LOGGER):
+            for _ in range(ROOM_UNAVAILABLE_AFTER_FAILURES - 1):
                 states = await run_job(coordinator, states, job)
+            assert not [r for r in caplog.records if r.levelno >= logging.INFO]
+
+            states = await run_job(coordinator, states, job)
             info_records = [r for r in caplog.records if r.levelno == logging.INFO]
             warn_records = [r for r in caplog.records if r.levelno >= logging.WARNING]
             debug_records = [r for r in caplog.records if r.levelno == logging.DEBUG]
             assert len(info_records) == 1
-            assert "broken" in info_records[0].message
+            assert ROOM_1.key in info_records[0].message
             assert "unavailable" in info_records[0].message
             assert str(ROOM_UNAVAILABLE_AFTER_FAILURES) in info_records[0].message
             assert not warn_records
-            assert any("flow_broken" in r.message and "broken" in r.message for r in debug_records)
+            assert any(job.key in r.message and ROOM_1.key in r.message for r in debug_records)
 
             states = await run_job(coordinator, states, job)
             assert len([r for r in caplog.records if r.levelno == logging.INFO]) == 1
             assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
-            async def _recover(*_args: object) -> RoomRead:
-                return make_read_result(
-                    with_fresh_read_groups(RoomState(target_level=30), "flow"), ("flow",)
-                )
-
-            with patch.object(client, "read_room", side_effect=_recover):
-                states = await run_job(coordinator, states, job)
-                states = await run_job(coordinator, states, job)
+            client.fail_rooms.clear()
+            states = await run_job(coordinator, states, job)
+            states = await run_job(coordinator, states, job)
 
             info_records = [r for r in caplog.records if r.levelno == logging.INFO]
             assert len(info_records) == 2
-            assert "broken" in info_records[1].message
+            assert ROOM_1.key in info_records[1].message
             assert "reachable" in info_records[1].message
             assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+            assert coordinator.room_runtime(ROOM_1.key).read_failures == 0
 
     async def test_silent_room_unavailability_and_recovery_are_logged_once(
         self,
@@ -135,36 +144,31 @@ class TestCoordinatorResilience:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         coordinator, client = build_coordinator(hass, ROOM_1)
-        states = {"unit_1": RoomState(target_level=30)}
+        states = {ROOM_1.key: RoomState(target_level=30)}
         coordinator.data = states
         client.silent_seconds_by_slave[ROOM_1.slave] = ROOM_SILENT_AFTER_SECONDS + 1
-        job = PollJob(
-            key="flow",
-            room_key="unit_1",
-            refresh_plan=RefreshPlan.only(refresh_airflow=True),
-            interval_seconds=10,
-            next_due=0.0,
-        )
-        coord_logger = "custom_components.meltem_ventilation.coordinator"
+        job = due_job("flow", ROOM_1.key)
 
-        with caplog.at_level(logging.INFO, logger=coord_logger):
+        with caplog.at_level(logging.INFO, logger=_COORDINATOR_LOGGER):
             # Optional reads swallow their errors, so a silent unit's job still
             # succeeds; that must not count as a recovery.
             states = await run_job(coordinator, states, job)
             states = await run_job(coordinator, states, job)
-            info_records = [r for r in caplog.records if r.levelno == logging.INFO]
-            assert len(info_records) == 1
-            assert "unit_1" in info_records[0].message
-            assert "unavailable" in info_records[0].message
-            assert f"{ROOM_SILENT_AFTER_SECONDS:.0f} seconds" in info_records[0].message
+            assert len(caplog.records) == 1
+            assert caplog.records[0].levelno == logging.INFO
+            assert ROOM_1.key in caplog.records[0].message
+            assert "unavailable" in caplog.records[0].message
+            assert f"{ROOM_SILENT_AFTER_SECONDS:.0f} seconds" in caplog.records[0].message
+            assert not coordinator.room_available(ROOM_1.key)
 
             client.silent_seconds_by_slave[ROOM_1.slave] = 0
             states = await run_job(coordinator, states, job)
             states = await run_job(coordinator, states, job)
-            info_records = [r for r in caplog.records if r.levelno == logging.INFO]
-            assert len(info_records) == 2
-            assert "unit_1" in info_records[1].message
-            assert "reachable" in info_records[1].message
+            assert len(caplog.records) == 2
+            assert caplog.records[1].levelno == logging.INFO
+            assert ROOM_1.key in caplog.records[1].message
+            assert "reachable" in caplog.records[1].message
+            assert coordinator.room_available(ROOM_1.key)
 
     def test_availability_queries_do_not_log(
         self,
@@ -172,18 +176,17 @@ class TestCoordinatorResilience:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         coordinator, client = build_coordinator(hass, ROOM_1)
-        coordinator.data = {"unit_1": RoomState(target_level=30)}
+        coordinator.data = {ROOM_1.key: RoomState(target_level=30)}
         client.silent_seconds_by_slave[ROOM_1.slave] = ROOM_SILENT_AFTER_SECONDS + 1
-        coord_logger = "custom_components.meltem_ventilation.coordinator"
 
-        with caplog.at_level(logging.INFO, logger=coord_logger):
-            assert not coordinator.room_available("unit_1")
+        with caplog.at_level(logging.DEBUG, logger=_COORDINATOR_LOGGER):
+            assert not coordinator.room_available(ROOM_1.key)
             client.silent_seconds_by_slave[ROOM_1.slave] = 0
-            assert coordinator.room_available("unit_1")
-            coordinator.room_runtime("unit_1").read_failures = ROOM_UNAVAILABLE_AFTER_FAILURES
-            assert not coordinator.room_available("unit_1")
+            assert coordinator.room_available(ROOM_1.key)
+            coordinator.room_runtime(ROOM_1.key).read_failures = ROOM_UNAVAILABLE_AFTER_FAILURES
+            assert not coordinator.room_available(ROOM_1.key)
 
-        assert not [r for r in caplog.records if r.levelno == logging.INFO]
+        assert not caplog.records
 
     def test_polling_backs_off_after_repeated_transport_failures(
         self,
@@ -192,12 +195,18 @@ class TestCoordinatorResilience:
         coordinator, _ = build_coordinator(hass, ROOM_1)
 
         start_backoff(coordinator)
-
+        assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
         assert coordinator.next_poll_delay == TRANSPORT_BACKOFF_START_SECONDS
 
+        record_transport_failure(coordinator)
+        assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS * 2
+        assert coordinator.next_poll_delay == TRANSPORT_BACKOFF_START_SECONDS * 2
+
+        # Large failure streak also guards against 2**exponent float overflow.
         for _ in range(1100):
             record_transport_failure(coordinator)
 
+        assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_MAX_SECONDS
         assert coordinator.next_poll_delay == TRANSPORT_BACKOFF_MAX_SECONDS
 
         record_transport_success(coordinator)
@@ -213,6 +222,7 @@ class TestCoordinatorResilience:
 
         coordinator.update_request_rate(1.0)
 
+        assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
         assert coordinator.next_poll_delay == TRANSPORT_BACKOFF_START_SECONDS
         assert client.max_requests_per_second == 1.0
 
@@ -222,47 +232,48 @@ class TestCoordinatorResilience:
     ) -> None:
         coordinator, client = build_coordinator(hass, ROOM_1)
         skip_startup(coordinator)
-        for job in coordinator.poll_jobs:
-            job.next_due = 0.0
+        set_jobs_due(coordinator, 0.0)
+        assert coordinator.next_poll_delay == 0.5
 
         coordinator.update_request_rate(4.0)
 
         assert client.max_requests_per_second == 4.0
-        assert coordinator._scheduler.tick_seconds == 0.25
-        assert 0.25 <= coordinator.next_poll_delay < 1.25
+        assert coordinator.next_poll_delay == 0.25
 
-    def test_idle_tick_when_no_jobs_are_configured(
+    async def test_idle_tick_when_no_jobs_are_configured(
         self,
         hass: HomeAssistant,
     ) -> None:
         coordinator, _ = build_coordinator(hass, rooms_list=[])
 
-        coordinator._schedule_next_tick()
-
-        assert coordinator.next_poll_delay == 60.0
+        assert await run_tick(coordinator) == {}
+        assert coordinator.next_poll_delay == IDLE_TICK_SECONDS
 
     def test_room_becomes_unavailable_after_repeated_read_failures(
         self,
         hass: HomeAssistant,
     ) -> None:
         coordinator, _ = build_coordinator(hass, ROOM_1)
-        coordinator.data = {"unit_1": RoomState(target_level=30)}
-        assert coordinator.room_available("unit_1")
+        coordinator.data = {ROOM_1.key: RoomState(target_level=30)}
+        assert coordinator.room_available(ROOM_1.key)
 
-        coordinator.room_runtime("unit_1").read_failures = ROOM_UNAVAILABLE_AFTER_FAILURES
-        assert not coordinator.room_available("unit_1")
+        coordinator.room_runtime(ROOM_1.key).read_failures = ROOM_UNAVAILABLE_AFTER_FAILURES - 1
+        assert coordinator.room_available(ROOM_1.key)
+
+        coordinator.room_runtime(ROOM_1.key).read_failures = ROOM_UNAVAILABLE_AFTER_FAILURES
+        assert not coordinator.room_available(ROOM_1.key)
 
     def test_room_without_any_data_is_unavailable(self, hass: HomeAssistant) -> None:
         coordinator, _ = build_coordinator(hass, ROOM_1)
-        coordinator.data = {"unit_1": RoomState()}
+        coordinator.data = {ROOM_1.key: RoomState()}
 
-        assert not coordinator.room_available("unit_1")
+        assert not coordinator.room_available(ROOM_1.key)
 
     def test_room_is_unavailable_before_the_first_poll(self, hass: HomeAssistant) -> None:
         coordinator, _ = build_coordinator(hass, ROOM_1)
 
         assert coordinator.data is None
-        assert not coordinator.room_available("unit_1")
+        assert not coordinator.room_available(ROOM_1.key)
 
     def test_state_room_count_ignores_empty_room_states(self, hass: HomeAssistant) -> None:
         coordinator, _ = build_coordinator(
@@ -283,117 +294,107 @@ class TestCoordinatorResilience:
     ) -> None:
         """Optional reads swallow errors, so cached values alone prove nothing."""
         coordinator, client = build_coordinator(hass, ROOM_1)
-        coordinator.data = {"unit_1": RoomState(target_level=30)}
+        coordinator.data = {ROOM_1.key: RoomState(target_level=30)}
 
-        client.silent_seconds_by_slave[2] = ROOM_SILENT_AFTER_SECONDS - 1
-        assert coordinator.room_available("unit_1")
+        client.silent_seconds_by_slave[ROOM_1.slave] = ROOM_SILENT_AFTER_SECONDS
+        assert coordinator.room_available(ROOM_1.key)
 
-        client.silent_seconds_by_slave[2] = ROOM_SILENT_AFTER_SECONDS + 1
-        assert not coordinator.room_available("unit_1")
+        client.silent_seconds_by_slave[ROOM_1.slave] = ROOM_SILENT_AFTER_SECONDS + 1
+        assert not coordinator.room_available(ROOM_1.key)
 
     async def test_failed_job_marks_only_the_affected_room(self, hass: HomeAssistant) -> None:
-        rooms = [
-            RoomConfig(key="broken", name="Broken", profile="ii_plain", slave=2),
-            RoomConfig(key="unit_2", name="Unit 2", profile="ii_plain", slave=3),
-        ]
-        coordinator, _ = build_coordinator(hass, *rooms)
-        previous = {"broken": RoomState(target_level=10), "unit_2": RoomState(target_level=20)}
+        coordinator, _ = build_coordinator(hass, _BROKEN_ROOM, ROOM_2)
+        previous = {
+            _BROKEN_ROOM.key: RoomState(target_level=10),
+            ROOM_2.key: RoomState(target_level=20),
+        }
+        job = due_job("flow", _BROKEN_ROOM.key)
 
         for _ in range(ROOM_UNAVAILABLE_AFTER_FAILURES):
-            previous = await run_job(
-                coordinator,
-                previous,
-                PollJob(
-                    key="flow_broken",
-                    room_key="broken",
-                    refresh_plan=RefreshPlan.only(refresh_airflow=True),
-                    interval_seconds=10,
-                    next_due=0.0,
-                ),
-            )
+            previous = await run_job(coordinator, previous, job)
 
         coordinator.data = previous
-        assert previous["unit_2"] == RoomState(target_level=20)
-        assert not coordinator.room_available("broken")
-        assert coordinator.room_available("unit_2")
+        assert previous[_BROKEN_ROOM.key].target_level == 10
+        assert previous[ROOM_2.key] == RoomState(target_level=20)
+        assert coordinator.room_runtime(_BROKEN_ROOM.key).read_failures == (
+            ROOM_UNAVAILABLE_AFTER_FAILURES
+        )
+        assert coordinator.room_runtime(ROOM_2.key).read_failures == 0
+        assert not coordinator.room_available(_BROKEN_ROOM.key)
+        assert coordinator.room_available(ROOM_2.key)
 
     async def test_each_unit_keeps_its_last_error_while_others_succeed(
         self, hass: HomeAssistant
     ) -> None:
-        rooms = [
-            RoomConfig(key="broken", name="Broken", profile="ii_plain", slave=2),
-            RoomConfig(key="unit_2", name="Unit 2", profile="ii_plain", slave=3),
-        ]
-        coordinator, _ = build_coordinator(hass, *rooms)
-        plan = RefreshPlan.only(refresh_airflow=True)
+        coordinator, _ = build_coordinator(hass, _BROKEN_ROOM, ROOM_2)
         states: dict[str, RoomState] = {}
         before = dt_util.utcnow()
 
-        states = await run_job(coordinator, states, PollJob("flow", "broken", plan, 10, 0.0))
-        states = await run_job(coordinator, states, PollJob("flow", "unit_2", plan, 10, 0.0))
+        states = await run_job(coordinator, states, due_job("flow", _BROKEN_ROOM.key))
+        assert coordinator.last_job_error is not None
+        after_failure = dt_util.utcnow()
+
+        states = await run_job(coordinator, states, due_job("flow", ROOM_2.key))
 
         # The job error only reflects the latest job, the per-unit error stays.
         assert coordinator.last_job_error is None
-        assert set(coordinator.last_room_errors) == {"broken"}
-        error = coordinator.last_room_errors["broken"]
+        assert set(coordinator.last_room_errors) == {_BROKEN_ROOM.key}
+        error = coordinator.last_room_errors[_BROKEN_ROOM.key]
         assert error.message == "boom"
-        assert error.at >= before
+        assert before <= error.at <= after_failure
 
     async def test_failing_jobs_trigger_the_polling_backoff(
         self,
         hass: HomeAssistant,
     ) -> None:
         """_async_execute_job swallows the error, so success must not be assumed."""
-        coordinator, _ = build_coordinator(
-            hass,
-            RoomConfig(key="broken", name="Broken", profile="ii_plain", slave=2),
-        )
-        coordinator.data = {"broken": RoomState(target_level=30)}
+        coordinator, _ = build_coordinator(hass, _BROKEN_ROOM)
+        coordinator.data = {_BROKEN_ROOM.key: RoomState(target_level=30)}
         normal_interval = coordinator.next_poll_delay
 
         for _ in range(TRANSPORT_BACKOFF_AFTER_FAILURES):
-            for job in coordinator.poll_jobs:
-                job.next_due = 0.0
+            set_jobs_due(coordinator, 0.0)
             # Lift the request-rate cap so every call runs a job.
             allow_next_read(coordinator)
             await run_tick(coordinator)
 
+        assert transport_failure_count(coordinator) == TRANSPORT_BACKOFF_AFTER_FAILURES
+        assert coordinator.backoff_seconds == TRANSPORT_BACKOFF_START_SECONDS
         assert coordinator.next_poll_delay != normal_interval
-        assert coordinator.next_poll_delay >= TRANSPORT_BACKOFF_START_SECONDS
+        assert coordinator.next_poll_delay == TRANSPORT_BACKOFF_START_SECONDS
 
     async def test_successful_job_restores_the_normal_rate(
         self,
         hass: HomeAssistant,
     ) -> None:
         coordinator, _ = build_coordinator(hass, ROOM_1)
-        coordinator.data = {"unit_1": RoomState(target_level=30)}
+        coordinator.data = {ROOM_1.key: RoomState(target_level=30)}
         start_backoff(coordinator)
 
-        for job in coordinator.poll_jobs:
-            job.next_due = 0.0
+        set_jobs_due(coordinator, 0.0)
         await run_tick(coordinator)
 
+        assert transport_failure_count(coordinator) == 0
         assert coordinator.backoff_seconds is None
         assert coordinator.next_poll_delay < TRANSPORT_BACKOFF_START_SECONDS
 
 
 class TestSilentUnitScheduling:
     async def test_silent_units_are_polled_less_often(
-        self, hass: HomeAssistant, clock: object
+        self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
         coordinator, client = build_coordinator(hass, ROOM_1)
-        now = getattr(clock, "now")
+        now: float = clock.now
         flow_job = next(job for job in coordinator.poll_jobs if job.key == "flow")
         hours_job = next(job for job in coordinator.poll_jobs if job.key == "hours")
         coordinator.data = {
-            "unit_1": with_fresh_read_groups(
+            ROOM_1.key: with_fresh_read_groups(
                 RoomState(target_level=30), "flow", "flow_control", "hours", "fan_hours"
             )
         }
         skip_startup(coordinator)
 
-        for job in coordinator.poll_jobs:
-            job.next_due = now + 9999.0
+        set_jobs_due(coordinator, now + 9999.0)
         flow_job.next_due = now
         await run_tick(coordinator)
         assert flow_job.next_due == pytest.approx(now + flow_job.interval_seconds)
@@ -404,21 +405,35 @@ class TestSilentUnitScheduling:
         await run_tick(coordinator)
         assert flow_job.next_due == pytest.approx(now + SILENT_ROOM_POLL_SECONDS)
 
+        # Already slower than the silent cadence, so silence must not shorten it.
         hours_job.next_due = now
         allow_next_read(coordinator)
         await run_tick(coordinator)
         assert hours_job.next_due == pytest.approx(now + hours_job.interval_seconds)
 
-    def test_units_that_never_answered_count_as_silent(
+    async def test_units_that_never_answered_count_as_silent(
         self,
         hass: HomeAssistant,
+        clock: SimpleNamespace,
     ) -> None:
-        coordinator, _ = build_coordinator(hass, ROOM_1)
-        assert not coordinator._room_silent("unit_1")
+        coordinator, client = build_coordinator(hass, ROOM_1)
+        client.fail_rooms.add(ROOM_1.key)
+        flow_job = next(job for job in coordinator.poll_jobs if job.key == "flow")
+        coordinator.data = {ROOM_1.key: RoomState(target_level=30)}
+        skip_startup(coordinator)
 
-        coordinator._scheduler._started_at -= ROOM_SILENT_AFTER_SECONDS + 1
+        clock.now += ROOM_SILENT_AFTER_SECONDS
+        set_jobs_due(coordinator, clock.now + 9999.0)
+        flow_job.next_due = clock.now
+        await run_tick(coordinator)
+        assert flow_job.next_due == pytest.approx(clock.now + flow_job.interval_seconds)
 
-        assert coordinator._room_silent("unit_1")
+        clock.now += 1.0
+        set_jobs_due(coordinator, clock.now + 9999.0)
+        flow_job.next_due = clock.now
+        allow_next_read(coordinator)
+        await run_tick(coordinator)
+        assert flow_job.next_due == pytest.approx(clock.now + SILENT_ROOM_POLL_SECONDS)
 
 
 class TestCoordinatorDiscoveryAndJobs:
@@ -431,7 +446,7 @@ class TestCoordinatorDiscoveryAndJobs:
         discovered = await coordinator.async_discover_gateway_units()
 
         assert discovered == [2, 3, 4]
-        assert client.discover_calls == [(2, 16)]
+        assert client.discover_calls == [(DEFAULT_SCAN_SLAVE_START, DEFAULT_SCAN_SLAVE_END)]
 
     async def test_async_probe_slave_details_uses_client(
         self,
@@ -468,23 +483,18 @@ class TestCoordinatorDiscoveryAndJobs:
 
         jobs = {(job.room_key, job.key) for job in coordinator.poll_jobs}
 
-        assert ("temps_only", "temperature") in jobs
-        assert ("temps_only", "flow") not in jobs
-        assert ("flow_only", "flow") in jobs
-        assert ("flow_only", "hours") not in jobs
+        assert jobs == {("temps_only", "temperature"), ("flow_only", "flow")}
 
-    def test_select_due_job_returns_earliest_due(
-        self,
-        hass: HomeAssistant,
-    ) -> None:
-        coordinator, _ = build_coordinator(hass, ROOM_1)
-        coordinator.poll_jobs = [
+    def test_select_due_job_returns_earliest_due(self) -> None:
+        jobs = [
             PollJob("status", "unit_1", RefreshPlan.only(refresh_status=True), 60, 15.0),
-            PollJob("flow", "unit_1", RefreshPlan.only(refresh_airflow=True), 10, 5.0),
+            PollJob("temperature", "unit_1", RefreshPlan.only(refresh_temperatures=True), 60, 8.0),
+            PollJob("flow", "unit_1", AIRFLOW_REFRESH_PLAN, 10, 5.0),
         ]
 
-        selected = select_due_job(coordinator.poll_jobs, 10.0)
+        assert select_due_job(jobs, 4.0) is None
 
+        selected = select_due_job(jobs, 10.0)
         assert selected is not None
         assert selected.key == "flow"
 
@@ -492,48 +502,48 @@ class TestCoordinatorDiscoveryAndJobs:
         self,
         hass: HomeAssistant,
     ) -> None:
-        coordinator, _ = build_coordinator(
-            hass,
-            RoomConfig(key="broken", name="Broken", profile="ii_plain", slave=2),
-        )
-        previous = {"broken": RoomState(target_level=30)}
-        job = PollJob("flow", "broken", RefreshPlan.only(refresh_airflow=True), 10, 0.0)
+        coordinator, _ = build_coordinator(hass, _BROKEN_ROOM)
+        previous = {_BROKEN_ROOM.key: RoomState(target_level=30)}
+        job = due_job("flow", _BROKEN_ROOM.key)
 
         state_map = await run_job(coordinator, previous, job)
 
-        assert state_map["broken"].target_level == 30
+        assert state_map[_BROKEN_ROOM.key].target_level == 30
+        flow_health = state_map[_BROKEN_ROOM.key].read_health_for("flow")
+        assert flow_health.consecutive_failures == 1
+        assert flow_health.last_error == "boom"
 
     async def test_partial_read_group_failure_is_counted_per_group(
         self,
         hass: HomeAssistant,
     ) -> None:
-        room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc", slave=2)
-        coordinator, client = build_coordinator(hass, room)
+        coordinator, client = build_coordinator(hass, ROOM_2)
         diagnostics = await CumulativeDiagnostics.async_create(hass, "read-issue")
         coordinator.cumulative_diagnostics = diagnostics
         plan = RefreshPlan.only(refresh_status=True, refresh_temperatures=True)
         groups = plan.read_groups()
         assert len(groups) > 1
-        attempted_at = dt_util.utcnow() + timedelta(seconds=1)
+        attempted_at = dt_util.utcnow()
         state = RoomState(
             group_read_health=tuple(
                 (
                     group,
                     ReadHealth(last_attempt=attempted_at, last_error="register refused")
                     if index == 0
-                    else ReadHealth(
-                        last_attempt=attempted_at,
-                        last_successful_read=attempted_at,
-                    ),
+                    else read_ok(attempted_at),
                 )
                 for index, group in enumerate(groups)
             )
         )
-        client.read_room = AsyncMock(  # type: ignore[method-assign]
-            return_value=make_read_result(state, groups[1:], failed={groups[0]: "register refused"})
-        )
-        job = PollJob("mixed", "unit_1", plan, 60, 0.0)
+        read_result = make_read_result(state, groups[1:], failed={groups[0]: "register refused"})
+        job = PollJob("mixed", ROOM_2.key, plan, 60, 0.0)
 
-        await run_job(coordinator, {}, job)
+        try:
+            with patch.object(client, "read_room", new=AsyncMock(return_value=read_result)):
+                await run_job(coordinator, {}, job)
 
-        assert diagnostics.diagnostics()["read_failures"] == {"unit_1": {groups[0]: 1}}
+            assert coordinator.last_job_error is None
+            assert coordinator.room_runtime(ROOM_2.key).read_failures == 0
+            assert diagnostics.diagnostics()["read_failures"] == {ROOM_2.key: {groups[0]: 1}}
+        finally:
+            await coordinator.async_shutdown()

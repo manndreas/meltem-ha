@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from types import SimpleNamespace
-from typing import cast
-from unittest.mock import AsyncMock, patch
+from typing import Final, cast
+from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -28,6 +28,8 @@ from custom_components.meltem_ventilation.models import MeltemIntegrationConfigE
 
 from ._coordinator_test_helpers import build_coordinator
 from .common import TEST_ENTRY_ID, mock_coordinator
+
+_RESET_BUTTON_ENTITY_ID: Final = "button.meltem_gateway_m_wrg_gw_reset_diagnostic_counters"
 
 
 async def test_setup_adds_disabled_diagnostic_reset_button_on_gateway_device() -> None:
@@ -59,6 +61,7 @@ async def test_setup_adds_disabled_diagnostic_reset_button_on_gateway_device() -
     assert len(entities) == 1
     button = entities[0]
     assert isinstance(button, MeltemGatewayResetDiagnosticsButton)
+    assert button.coordinator is coordinator
     assert button.entity_description is GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
     assert button.entity_category is EntityCategory.DIAGNOSTIC
     assert button.entity_registry_enabled_default is False
@@ -89,15 +92,16 @@ def test_reset_button_stays_available_during_gateway_and_unit_outages() -> None:
 
 async def test_press_delegates_to_coordinator_and_propagates_errors() -> None:
     coordinator = mock_coordinator()
-    coordinator.async_reset_cumulative_diagnostics = AsyncMock()
     button = MeltemGatewayResetDiagnosticsButton(coordinator, TEST_ENTRY_ID)
 
     await button.async_press()
     coordinator.async_reset_cumulative_diagnostics.assert_awaited_once_with()
 
-    coordinator.async_reset_cumulative_diagnostics = AsyncMock(side_effect=OSError("disk full"))
+    coordinator.async_reset_cumulative_diagnostics.reset_mock()
+    coordinator.async_reset_cumulative_diagnostics.side_effect = OSError("disk full")
     with pytest.raises(OSError, match="disk full"):
         await button.async_press()
+    coordinator.async_reset_cumulative_diagnostics.assert_awaited_once_with()
 
 
 async def test_press_action_resets_persisted_diagnostics_without_modbus_io(
@@ -114,6 +118,7 @@ async def test_press_action_resets_persisted_diagnostics_without_modbus_io(
         diagnostics.record_link_recycle()
         diagnostics.record_read_failure("unit_1", "flow")
         diagnostics.record_write_issue("unit_1", "airflow_levels", "failed")
+        await diagnostics.async_flush()
         coordinator.last_update_success = False
 
         notified = 0
@@ -149,7 +154,9 @@ async def test_press_action_resets_persisted_diagnostics_without_modbus_io(
             assert diagnostics.failed_read_groups == 0
             assert diagnostics.write_issues == 0
             assert client.read_calls == []
+            assert client.target_read_calls == []
 
+            freezer.move_to("2026-11-02T12:06:00+00:00")
             reloaded = await CumulativeDiagnostics.async_create(hass, coordinator.entry_id)
             assert reloaded.period_started_at == "2026-11-02T12:05:00+00:00"
             assert reloaded.request_attempts == 0
@@ -164,38 +171,28 @@ async def test_press_action_resets_persisted_diagnostics_without_modbus_io(
 
 
 @pytest.mark.parametrize(
-    ("last_state", "expected_state"),
+    ("last_state_value", "expected_state"),
     [
         pytest.param(
-            State(
-                "button.meltem_gateway_m_wrg_gw_reset_diagnostic_counters",
-                "2026-11-02T12:05:00+00:00",
-            ),
+            "2026-11-02T12:05:00+00:00",
             "2026-11-02T12:05:00+00:00",
             id="restores-timestamp",
         ),
-        pytest.param(
-            State(
-                "button.meltem_gateway_m_wrg_gw_reset_diagnostic_counters",
-                STATE_UNAVAILABLE,
-            ),
-            None,
-            id="ignores-unavailable",
-        ),
+        pytest.param(STATE_UNAVAILABLE, None, id="ignores-unavailable"),
         pytest.param(None, None, id="no-previous-state"),
     ],
 )
 async def test_restores_last_pressed_timestamp_on_reload(
     hass: HomeAssistant,
-    last_state: State | None,
+    last_state_value: str | None,
     expected_state: str | None,
 ) -> None:
-    if last_state is not None:
-        mock_restore_cache(hass, [last_state])
+    if last_state_value is not None:
+        mock_restore_cache(hass, [State(_RESET_BUTTON_ENTITY_ID, last_state_value)])
 
     button = MeltemGatewayResetDiagnosticsButton(mock_coordinator(), TEST_ENTRY_ID)
     button.hass = hass
-    button.entity_id = "button.meltem_gateway_m_wrg_gw_reset_diagnostic_counters"
+    button.entity_id = _RESET_BUTTON_ENTITY_ID
     button.platform = cast(EntityPlatform, SimpleNamespace(platform_name=DOMAIN, config_entry=None))
 
     await button.async_internal_added_to_hass()

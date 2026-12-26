@@ -3,19 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import logging
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from typing import Any, cast
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
 import pytest
-from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+from homeassistant.components import frontend as ha_frontend
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_YAML
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntryChange,
+    ConfigEntryDisabler,
     ConfigEntryState,
 )
 from homeassistant.core import CoreState, HomeAssistant
@@ -34,8 +42,11 @@ from custom_components.meltem_ventilation.frontend import (
     async_sync_sidebar_dashboard,
     register_entity_registry_sync,
 )
+from custom_components.meltem_ventilation.frontend import panel as frontend_panel
 from custom_components.meltem_ventilation.frontend.const import (
+    DASHBOARD_ICON,
     DASHBOARD_URL_PATH,
+    FRONTEND_CHUNKS_STATIC_URL,
     FRONTEND_STATIC_URL,
 )
 from custom_components.meltem_ventilation.frontend.panel import (
@@ -43,9 +54,156 @@ from custom_components.meltem_ventilation.frontend.panel import (
     async_register_static_assets,
 )
 from custom_components.meltem_ventilation.frontend.ws_api import register_ws_commands
+from custom_components.meltem_ventilation.identifiers import (
+    room_entity_unique_id,
+    room_identifier,
+)
 from custom_components.meltem_ventilation.models import RoomConfig, RoomState
 
 from ._frontend_helpers import attach_loaded_entry
+
+
+@dataclass(slots=True)
+class _FakeLovelaceData:
+    """Minimal Lovelace runtime store exposing the ``dashboards`` registry."""
+
+    dashboards: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class _ExtraModuleUrls:
+    """Real Home Assistant ``UrlManager`` paired with its recorded add events."""
+
+    manager: UrlManager
+    added: list[str]
+
+
+@dataclass(slots=True)
+class _FakeSidebarPanels:
+    """In-memory stand-in for Home Assistant's built-in sidebar panel registry."""
+
+    panels: set[str]
+    register_panel: MagicMock
+    remove_panel: MagicMock
+
+
+def _install_lovelace_data(
+    hass: HomeAssistant,
+    dashboards: dict[str, object] | None = None,
+) -> _FakeLovelaceData:
+    """Attach a minimal Lovelace dashboard store to ``hass.data``."""
+
+    lovelace_data = _FakeLovelaceData(dashboards=dict(dashboards) if dashboards is not None else {})
+    cast(dict[object, object], hass.data)[LOVELACE_DATA] = lovelace_data
+    return lovelace_data
+
+
+def _enable_extra_module_urls(hass: HomeAssistant) -> _ExtraModuleUrls:
+    """Attach a real Home Assistant ``UrlManager`` for extra frontend module URLs."""
+
+    added: list[str] = []
+
+    def _on_change(action: str, url: str) -> None:
+        if action == "added":
+            added.append(url)
+
+    manager = UrlManager(_on_change, [])
+    hass.data[DATA_EXTRA_MODULE_URL] = manager
+    return _ExtraModuleUrls(manager=manager, added=added)
+
+
+def _stub_http(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    side_effect: Callable[[Sequence[StaticPathConfig]], Awaitable[None]] | None = None,
+) -> AsyncMock:
+    """Attach a stub HTTP component restored automatically on teardown."""
+
+    register_static_paths = AsyncMock(side_effect=side_effect)
+    monkeypatch.setattr(
+        hass,
+        "http",
+        SimpleNamespace(async_register_static_paths=register_static_paths),
+    )
+    return register_static_paths
+
+
+@contextmanager
+def _fake_sidebar_panels() -> Iterator[_FakeSidebarPanels]:
+    """Patch HA frontend panel helpers with an isolated in-memory panel set."""
+
+    panels: set[str] = set()
+
+    def _register_panel(*_args: object, **kwargs: object) -> None:
+        panels.add(str(kwargs["frontend_url_path"]))
+
+    def _remove_panel(_hass: HomeAssistant, url_path: str) -> None:
+        panels.discard(url_path)
+
+    with (
+        patch.object(
+            ha_frontend,
+            "async_panel_exists",
+            side_effect=lambda _hass, path: path in panels,
+        ),
+        patch.object(
+            ha_frontend,
+            "async_register_built_in_panel",
+            side_effect=_register_panel,
+        ) as register_panel,
+        patch.object(
+            ha_frontend,
+            "async_remove_panel",
+            side_effect=_remove_panel,
+        ) as remove_panel,
+    ):
+        yield _FakeSidebarPanels(
+            panels=panels,
+            register_panel=register_panel,
+            remove_panel=remove_panel,
+        )
+
+
+def _assert_sidebar_panel_registered(
+    register_panel: MagicMock,
+    hass: HomeAssistant,
+    *,
+    title: str = "Meltem",
+    update: bool = False,
+) -> None:
+    """Assert that the Meltem sidebar Lovelace panel was registered with expected options."""
+
+    register_panel.assert_called_once_with(
+        hass,
+        "lovelace",
+        sidebar_title=title,
+        sidebar_icon=DASHBOARD_ICON,
+        frontend_url_path=DASHBOARD_URL_PATH,
+        config={"mode": MODE_YAML},
+        require_admin=False,
+        show_in_sidebar=True,
+        update=update,
+    )
+
+
+@contextmanager
+def _hass_stopping(hass: HomeAssistant) -> Iterator[None]:
+    """Temporarily switch ``hass`` into ``CoreState.stopping`` and restore prior state."""
+
+    previous_state = hass.state
+    hass.set_state(CoreState.stopping)
+    try:
+        yield
+    finally:
+        hass.set_state(previous_state)
+
+
+async def _drain_registry_sync(hass: HomeAssistant) -> None:
+    """Flush pending HA bus events and one-tick deferred ``loop.call_soon`` callbacks."""
+
+    await hass.async_block_till_done()
+    await asyncio.sleep(0)
 
 
 class TestI18n:
@@ -77,9 +235,9 @@ class TestI18n:
         assert isinstance(i18n._CATALOGS["en"], MappingProxyType)
         assert isinstance(i18n._CATALOGS["en"]["dashboard"], MappingProxyType)
         with pytest.raises(TypeError):
-            cast(dict[str, Any], i18n._CATALOGS)["fr"] = {}
+            cast(dict[str, object], i18n._CATALOGS)["fr"] = {}
         with pytest.raises(TypeError):
-            cast(dict[str, Any], i18n._CATALOGS["en"]["dashboard"])["title"] = "Mutated"
+            cast(dict[str, object], i18n._CATALOGS["en"]["dashboard"])["title"] = "Mutated"
 
         raw_en = json.loads((i18n._LOCALE_DIR / "en.json").read_text(encoding="utf-8"))
         assert i18n._JS_ONLY_CARD_SECTIONS <= set(raw_en)
@@ -152,71 +310,80 @@ class TestFrontendInit:
             assert hasattr(meltem_frontend, name)
 
     async def test_concurrent_setup_serializes_registration_and_static_assets(
-        self, hass: HomeAssistant, tmp_path: Path
+        self, hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         started = asyncio.Event()
         release = asyncio.Event()
         register_calls = 0
 
-        async def _slow_register_static_paths(_paths: Any) -> None:
+        async def _slow_register_static_paths(_paths: Sequence[StaticPathConfig]) -> None:
             nonlocal register_calls
             register_calls += 1
             started.set()
             await release.wait()
 
-        hass.http = MagicMock()
-        hass.http.async_register_static_paths = AsyncMock(side_effect=_slow_register_static_paths)
-        cast(dict[Any, Any], hass.data)[DATA_EXTRA_MODULE_URL] = set()
+        _stub_http(hass, monkeypatch, side_effect=_slow_register_static_paths)
+        extra_urls = _enable_extra_module_urls(hass)
         chunks_dir = tmp_path / "chunks"
         chunks_dir.mkdir()
 
         with (
-            patch(
-                "custom_components.meltem_ventilation.frontend.register_ws_commands",
+            patch.object(
+                meltem_frontend,
+                "register_ws_commands",
                 wraps=register_ws_commands,
             ) as reg_ws,
-            patch(
-                "custom_components.meltem_ventilation.frontend.register_entity_registry_sync",
+            patch.object(
+                meltem_frontend,
+                "register_entity_registry_sync",
                 wraps=register_entity_registry_sync,
             ) as reg_er,
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel._CHUNKS_DIR",
-                chunks_dir,
-            ),
-            patch("custom_components.meltem_ventilation.frontend.panel.add_extra_js_url") as add_js,
+            patch.object(frontend_panel, "_CHUNKS_DIR", chunks_dir),
         ):
             first = asyncio.create_task(async_setup_frontend(hass))
-            await started.wait()
-            second = asyncio.create_task(async_setup_frontend(hass))
-            await asyncio.sleep(0)
-            assert not second.done()
-            release.set()
-            await asyncio.gather(first, second)
+            second: asyncio.Task[None] | None = None
+            try:
+                await started.wait()
+                second = asyncio.create_task(async_setup_frontend(hass))
+                await asyncio.sleep(0)
+                assert not second.done()
+            finally:
+                release.set()
+                tasks = [first] if second is None else [first, second]
+                await asyncio.gather(*tasks)
             await async_setup_frontend(hass)
 
         assert register_calls == 1
         reg_ws.assert_called_once_with(hass)
         reg_er.assert_called_once_with(hass)
-        add_js.assert_called_once()
+        assert len(extra_urls.added) == 1
+        assert extra_urls.added[0].startswith(
+            f"{FRONTEND_STATIC_URL}?v={_read_manifest_version()}-"
+        )
 
     async def test_partial_setup_failure_retries_only_unfinished_steps(
         self, hass: HomeAssistant
     ) -> None:
         # Failure in the first step leaves nothing marked registered.
         with (
-            patch(
-                "custom_components.meltem_ventilation.frontend.register_ws_commands",
+            patch.object(
+                meltem_frontend,
+                "register_ws_commands",
                 side_effect=[RuntimeError("ws failed"), None],
             ) as reg_ws,
-            patch(
-                "custom_components.meltem_ventilation.frontend._register_lifecycle_listener"
+            patch.object(
+                meltem_frontend,
+                "_register_lifecycle_listener",
+                side_effect=[RuntimeError("lifecycle failed"), None],
             ) as reg_lifecycle,
-            patch(
-                "custom_components.meltem_ventilation.frontend.register_entity_registry_sync",
+            patch.object(
+                meltem_frontend,
+                "register_entity_registry_sync",
                 side_effect=[RuntimeError("er failed"), None],
             ) as reg_er,
-            patch(
-                "custom_components.meltem_ventilation.frontend.async_register_static_assets",
+            patch.object(
+                meltem_frontend,
+                "async_register_static_assets",
                 new=AsyncMock(
                     side_effect=[OSError("static failed"), asyncio.CancelledError(), None]
                 ),
@@ -228,19 +395,27 @@ class TestFrontendInit:
             reg_er.assert_not_called()
             reg_static.assert_not_awaited()
 
-            # Second attempt registers WS and lifecycle once, then fails on ER sync.
+            # Second attempt registers WS once, then fails on lifecycle listener.
+            with pytest.raises(RuntimeError, match="lifecycle failed"):
+                await async_setup_frontend(hass)
+            assert reg_ws.call_count == 2
+            assert reg_lifecycle.call_count == 1
+            reg_er.assert_not_called()
+            reg_static.assert_not_awaited()
+
+            # Third attempt skips WS, finishes lifecycle, then fails on ER sync.
             with pytest.raises(RuntimeError, match="er failed"):
                 await async_setup_frontend(hass)
             assert reg_ws.call_count == 2
-            reg_lifecycle.assert_called_once_with(hass)
+            assert reg_lifecycle.call_count == 2
             assert reg_er.call_count == 1
             reg_static.assert_not_awaited()
 
-            # Third attempt finishes ER sync, then fails on static assets.
+            # Fourth attempt finishes ER sync, then fails on static assets.
             with pytest.raises(OSError, match="static failed"):
                 await async_setup_frontend(hass)
             assert reg_ws.call_count == 2
-            reg_lifecycle.assert_called_once_with(hass)
+            assert reg_lifecycle.call_count == 2
             assert reg_er.call_count == 2
             assert reg_static.await_count == 1
 
@@ -252,7 +427,7 @@ class TestFrontendInit:
             # Final retry only invokes static asset registration and completes cleanly.
             await async_setup_frontend(hass)
             assert reg_ws.call_count == 2
-            reg_lifecycle.assert_called_once_with(hass)
+            assert reg_lifecycle.call_count == 2
             assert reg_er.call_count == 2
             assert reg_static.await_count == 3
 
@@ -264,8 +439,9 @@ class TestFrontendInit:
         meltem_a = MockConfigEntry(domain=DOMAIN, entry_id="meltem-a")
         meltem_b = MockConfigEntry(domain=DOMAIN, entry_id="meltem-b")
 
-        with patch(
-            "custom_components.meltem_ventilation.frontend.async_sync_sidebar_dashboard",
+        with patch.object(
+            meltem_frontend,
+            "async_sync_sidebar_dashboard",
             new=AsyncMock(),
         ) as sync_sidebar:
             # Foreign domain, non-UPDATED changes, and active/in-progress states are ignored.
@@ -292,14 +468,11 @@ class TestFrontendInit:
 
             # Signals arriving while Home Assistant is stopping are ignored.
             meltem_a.mock_state(hass, ConfigEntryState.NOT_LOADED)
-            hass.set_state(CoreState.stopping)
-            try:
+            with _hass_stopping(hass):
                 async_dispatcher_send(
                     hass, SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryChange.UPDATED, meltem_a
                 )
                 await asyncio.sleep(0)
-            finally:
-                hass.set_state(CoreState.running)
             sync_sidebar.assert_not_awaited()
 
             # Every terminal/unloaded entry state schedules a sidebar sync.
@@ -337,8 +510,9 @@ class TestFrontendInit:
         reloading = MockConfigEntry(domain=DOMAIN, entry_id="meltem-reload")
         unloaded = MockConfigEntry(domain=DOMAIN, entry_id="meltem-unloaded")
 
-        with patch(
-            "custom_components.meltem_ventilation.frontend.async_sync_sidebar_dashboard",
+        with patch.object(
+            meltem_frontend,
+            "async_sync_sidebar_dashboard",
             new=AsyncMock(),
         ) as sync_sidebar:
             # Reloads transition NOT_LOADED -> SETUP_IN_PROGRESS within the same loop turn;
@@ -356,11 +530,8 @@ class TestFrontendInit:
             async_dispatcher_send(
                 hass, SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryChange.UPDATED, unloaded
             )
-            hass.set_state(CoreState.stopping)
-            try:
+            with _hass_stopping(hass):
                 await asyncio.sleep(0)
-            finally:
-                hass.set_state(CoreState.running)
             sync_sidebar.assert_not_awaited()
 
             # Mixed turn: one entry reloads while another stays unloaded -> sync still runs once.
@@ -379,59 +550,80 @@ class TestFrontendInit:
 
 class TestFrontendPanelAndStaticAssets:
     async def test_setup_frontend_is_idempotent_and_registers_assets(
-        self, hass: HomeAssistant, tmp_path: Path
+        self, hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        hass.http = MagicMock()
-        hass.http.async_register_static_paths = AsyncMock()
-        cast(dict[Any, Any], hass.data)[DATA_EXTRA_MODULE_URL] = set()
+        register_static_paths = _stub_http(hass, monkeypatch)
+        extra_urls = _enable_extra_module_urls(hass)
         chunks_dir = tmp_path / "chunks"
         chunks_dir.mkdir()
 
-        with (
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel._CHUNKS_DIR",
-                chunks_dir,
-            ),
-            patch("custom_components.meltem_ventilation.frontend.panel.add_extra_js_url") as add_js,
-        ):
+        with patch.object(frontend_panel, "_CHUNKS_DIR", chunks_dir):
             await async_setup_frontend(hass)
             await async_setup_frontend(hass)
 
-        hass.http.async_register_static_paths.assert_awaited_once()
-        registered = hass.http.async_register_static_paths.await_args.args[0]
-        assert len(registered) == 2
-        add_js.assert_called_once()
-        registered_url = add_js.call_args.args[1]
-        assert registered_url.startswith(f"{FRONTEND_STATIC_URL}?v={_read_manifest_version()}-")
+        register_static_paths.assert_awaited_once_with(
+            [
+                StaticPathConfig(
+                    FRONTEND_STATIC_URL,
+                    str(frontend_panel._JS_FILE),
+                    cache_headers=False,
+                ),
+                StaticPathConfig(
+                    FRONTEND_CHUNKS_STATIC_URL,
+                    str(chunks_dir),
+                    cache_headers=True,
+                ),
+            ]
+        )
+        expected_digest = hashlib.sha256(frontend_panel._JS_FILE.read_bytes()).hexdigest()[:8]
+        expected_url = f"{FRONTEND_STATIC_URL}?v={_read_manifest_version()}-{expected_digest}"
+        assert extra_urls.added == [expected_url]
+        assert extra_urls.manager.urls == frozenset({expected_url})
 
     async def test_register_static_assets_handles_missing_http_and_chunks(
-        self, hass: HomeAssistant, tmp_path: Path
+        self, hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        hass.http = None  # type: ignore[assignment]
+        monkeypatch.setattr(hass, "http", None)
         await async_register_static_assets(hass)
+        assert not hass.data.get(frontend_panel._STATIC_PATHS_REGISTERED_KEY)
 
-        hass.http = MagicMock()
-        hass.http.async_register_static_paths = AsyncMock()
-        with patch(
-            "custom_components.meltem_ventilation.frontend.panel._CHUNKS_DIR",
-            tmp_path / "absent",
-        ):
+        monkeypatch.setattr(hass, "http", SimpleNamespace())
+        await async_register_static_assets(hass)
+        assert not hass.data.get(frontend_panel._STATIC_PATHS_REGISTERED_KEY)
+
+        register_static_paths = _stub_http(hass, monkeypatch)
+        with patch.object(frontend_panel, "_CHUNKS_DIR", tmp_path / "absent"):
             await async_register_static_assets(hass)
-        registered = hass.http.async_register_static_paths.await_args.args[0]
-        assert len(registered) == 1
+
+        register_static_paths.assert_awaited_once_with(
+            [
+                StaticPathConfig(
+                    FRONTEND_STATIC_URL,
+                    str(frontend_panel._JS_FILE),
+                    cache_headers=False,
+                ),
+            ]
+        )
 
     async def test_dashboard_config_wrapper_methods(self, hass: HomeAssistant) -> None:
         dash = MeltemLovelaceDashboard(hass, DASHBOARD_URL_PATH, {"title": "Meltem"})
         assert dash.mode == MODE_YAML
         info = await dash.async_get_info()
         assert info == {"mode": MODE_YAML, "views": 1}
-        loaded = await dash.async_load(False)
-        assert loaded == {
+
+        expected_config = {
             "title": "Meltem",
             "strategy": {"type": f"custom:{DASHBOARD_URL_PATH}"},
         }
+        loaded = await dash.async_load(False)
+        assert loaded == expected_config
+        # Mutating the returned config must not corrupt subsequent loads.
+        loaded["strategy"]["extra"] = True
+        assert await dash.async_load(True) == expected_config
+
         frag = await dash.async_json(False)
-        assert f"custom:{DASHBOARD_URL_PATH}".encode() in orjson.dumps(frag)
+        assert orjson.loads(orjson.dumps(frag)) == expected_config
+
         with patch.object(dash, "_config_updated") as updated:
             dash.notify_updated()
         updated.assert_called_once()
@@ -439,8 +631,7 @@ class TestFrontendPanelAndStaticAssets:
     async def test_entity_registry_sync_coalesces_and_filters_updates(
         self, hass: HomeAssistant
     ) -> None:
-        lovelace_data = SimpleNamespace(dashboards={})
-        cast(dict[Any, Any], hass.data)[LOVELACE_DATA] = lovelace_data
+        lovelace_data = _install_lovelace_data(hass)
         dash = MeltemLovelaceDashboard(hass, DASHBOARD_URL_PATH, {"title": "Meltem"})
         lovelace_data.dashboards[DASHBOARD_URL_PATH] = dash
 
@@ -448,7 +639,7 @@ class TestFrontendPanelAndStaticAssets:
         entry, _coord = attach_loaded_entry(hass, rooms=[room], states={"slave_2": RoomState()})
         ent_reg = er.async_get(hass)
         meltem_ent = ent_reg.async_get_entity_id(
-            "fan", DOMAIN, f"{DOMAIN}_{entry.entry_id}_slave_2_supply_level"
+            "fan", DOMAIN, room_entity_unique_id(entry.entry_id, room.key, "supply_level")
         )
         assert meltem_ent is not None
         other_ent = ent_reg.async_get_or_create("sensor", "other_domain", "other_uid")
@@ -457,11 +648,10 @@ class TestFrontendPanelAndStaticAssets:
 
         with (
             patch.object(dash, "notify_updated") as notify_dash,
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel.async_notify_frontend_update"
-            ) as notify_fe,
+            patch.object(frontend_panel, "async_notify_frontend_update") as notify_fe,
         ):
-            # Ignored: non-update action, irrelevant field, non-string entity_id, foreign platform.
+            # Ignored: non-update action, irrelevant/malformed changes, non-string/unknown entity,
+            # and foreign platform.
             hass.bus.async_fire(
                 str(er.EVENT_ENTITY_REGISTRY_UPDATED),
                 {"action": "create", "entity_id": meltem_ent, "changes": {"name": "X"}},
@@ -472,18 +662,25 @@ class TestFrontendPanelAndStaticAssets:
             )
             hass.bus.async_fire(
                 str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                {"action": "update", "entity_id": meltem_ent, "changes": ["name"]},
+            )
+            hass.bus.async_fire(
+                str(er.EVENT_ENTITY_REGISTRY_UPDATED),
                 {"action": "update", "entity_id": 123, "changes": {"name": "X"}},
+            )
+            hass.bus.async_fire(
+                str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                {"action": "update", "entity_id": "fan.nonexistent", "changes": {"name": "X"}},
             )
             hass.bus.async_fire(
                 str(er.EVENT_ENTITY_REGISTRY_UPDATED),
                 {"action": "update", "entity_id": other_ent.entity_id, "changes": {"name": "Y"}},
             )
-            await hass.async_block_till_done()
-            await asyncio.sleep(0)
+            await _drain_registry_sync(hass)
             notify_dash.assert_not_called()
             notify_fe.assert_not_called()
 
-            # Coalesced: two rapid Meltem ER updates trigger a single dashboard + frontend refresh.
+            # Coalesced: rapid Meltem ER updates trigger a single dashboard + frontend refresh.
             hass.bus.async_fire(
                 str(er.EVENT_ENTITY_REGISTRY_UPDATED),
                 {"action": "update", "entity_id": meltem_ent, "changes": {"disabled_by": None}},
@@ -492,19 +689,24 @@ class TestFrontendPanelAndStaticAssets:
                 str(er.EVENT_ENTITY_REGISTRY_UPDATED),
                 {"action": "update", "entity_id": meltem_ent, "changes": {"name": "Living Air"}},
             )
-            await hass.async_block_till_done()
-            await asyncio.sleep(0)
+            hass.bus.async_fire(
+                str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                {"action": "update", "entity_id": meltem_ent, "changes": {"entity_id": "fan.old"}},
+            )
+            await _drain_registry_sync(hass)
             notify_dash.assert_called_once()
             notify_fe.assert_called_once_with(hass, entry_id=entry.entry_id, topic="config")
             notify_dash.reset_mock()
             notify_fe.reset_mock()
 
-            # Device registry rename & area sync: filters irrelevant/foreign devices and coalesces updates.
+            # Device registry rename & area sync: filters irrelevant/foreign devices and coalesces.
             area_reg = ar.async_get(hass)
             living_area = area_reg.async_create("Wohnzimmer")
             other_area = area_reg.async_create("Keller")
             dev_reg = dr.async_get(hass)
-            meltem_dev = dev_reg.async_get_device_by_identifier((DOMAIN, "slave_2"), entry.entry_id)
+            meltem_dev = dev_reg.async_get_device_by_identifier(
+                room_identifier(room.key), entry.entry_id
+            )
             assert meltem_dev is not None
             other_dev = dev_reg.async_get_or_create(
                 config_entry_id=entry.entry_id,
@@ -525,18 +727,28 @@ class TestFrontendPanelAndStaticAssets:
             )
             hass.bus.async_fire(
                 str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
+                {
+                    "action": "update",
+                    "device_id": "nonexistent-device",
+                    "changes": {"name_by_user": "A"},
+                },
+            )
+            hass.bus.async_fire(
+                str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
                 {"action": "update", "device_id": other_dev.id, "changes": {"name_by_user": "B"}},
             )
+            dev_reg.async_update_device(other_dev.id, area_id=other_area.id)
             hass.bus.async_fire(
                 str(ar.EVENT_AREA_REGISTRY_UPDATED),
                 {"action": "create", "area_id": living_area.id},
             )
             hass.bus.async_fire(
                 str(ar.EVENT_AREA_REGISTRY_UPDATED),
-                {"action": "update", "area_id": other_area.id},
+                {"action": "update", "area_id": 123},
             )
-            await hass.async_block_till_done()
-            await asyncio.sleep(0)
+            # Updating an area that only contains a foreign device must not trigger a refresh.
+            area_reg.async_update(other_area.id, name="Keller Neu")
+            await _drain_registry_sync(hass)
             notify_dash.assert_not_called()
             notify_fe.assert_not_called()
 
@@ -552,8 +764,7 @@ class TestFrontendPanelAndStaticAssets:
                 str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
                 {"action": "update", "device_id": meltem_dev.id, "changes": {"name": "Living"}},
             )
-            await hass.async_block_till_done()
-            await asyncio.sleep(0)
+            await _drain_registry_sync(hass)
             notify_dash.assert_called_once()
             notify_fe.assert_called_once_with(hass, entry_id=entry.entry_id, topic="config")
             notify_dash.reset_mock()
@@ -561,16 +772,14 @@ class TestFrontendPanelAndStaticAssets:
 
             # Assigning a Meltem device to an area and renaming that area refresh the dashboard.
             dev_reg.async_update_device(meltem_dev.id, area_id=living_area.id)
-            await hass.async_block_till_done()
-            await asyncio.sleep(0)
+            await _drain_registry_sync(hass)
             notify_dash.assert_called_once()
             notify_fe.assert_called_once_with(hass, entry_id=entry.entry_id, topic="config")
             notify_dash.reset_mock()
             notify_fe.reset_mock()
 
             area_reg.async_update(living_area.id, name="Wohnzimmer Neu")
-            await hass.async_block_till_done()
-            await asyncio.sleep(0)
+            await _drain_registry_sync(hass)
             notify_dash.assert_called_once()
             notify_fe.assert_called_once_with(hass, entry_id=entry.entry_id, topic="config")
 
@@ -578,39 +787,19 @@ class TestFrontendPanelAndStaticAssets:
         # Without LOVELACE_DATA it returns cleanly.
         await async_sync_sidebar_dashboard(hass)
 
-        lovelace_data = SimpleNamespace(dashboards={})
-        cast(dict[Any, Any], hass.data)[LOVELACE_DATA] = lovelace_data
+        lovelace_data = _install_lovelace_data(hass)
         room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
         entry, _coord = attach_loaded_entry(hass, rooms=[room], states={"slave_2": RoomState()})
 
-        panels: set[str] = set()
-
-        def _register_panel(*_args: Any, **kwargs: Any) -> None:
-            panels.add(str(kwargs["frontend_url_path"]))
-
-        def _remove_panel(_hass: Any, url_path: str) -> None:
-            panels.discard(url_path)
-
-        with (
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel.frontend.async_panel_exists",
-                side_effect=lambda _h, p: p in panels,
-            ),
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel.frontend.async_register_built_in_panel",
-                side_effect=_register_panel,
-            ) as reg_panel,
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel.frontend.async_remove_panel",
-                side_effect=_remove_panel,
-            ) as rem_panel,
-        ):
+        with _fake_sidebar_panels() as sidebar:
             await async_sync_sidebar_dashboard(hass)
-            assert isinstance(lovelace_data.dashboards[DASHBOARD_URL_PATH], MeltemLovelaceDashboard)
-            reg_panel.assert_called_once()
+            dash = lovelace_data.dashboards[DASHBOARD_URL_PATH]
+            assert isinstance(dash, MeltemLovelaceDashboard)
+            assert DASHBOARD_URL_PATH in sidebar.panels
+            _assert_sidebar_panel_registered(sidebar.register_panel, hass, update=False)
+            sidebar.register_panel.reset_mock()
 
             # Refresh existing dashboard triggers notify_updated via loop.call_soon.
-            dash = lovelace_data.dashboards[DASHBOARD_URL_PATH]
             with patch.object(dash, "notify_updated") as notify:
                 await async_sync_sidebar_dashboard(hass)
                 await asyncio.sleep(0)
@@ -623,7 +812,7 @@ class TestFrontendPanelAndStaticAssets:
                 await async_sync_sidebar_dashboard(hass, unloading_entry_id=entry.entry_id)
                 await asyncio.sleep(0)
             assert DASHBOARD_URL_PATH in lovelace_data.dashboards
-            rem_panel.assert_not_called()
+            sidebar.remove_panel.assert_not_called()
             notify_reload.assert_not_called()
 
             # Turning off the option removes both dashboard and panel.
@@ -633,76 +822,75 @@ class TestFrontendPanelAndStaticAssets:
             )
             await async_sync_sidebar_dashboard(hass)
             assert DASHBOARD_URL_PATH not in lovelace_data.dashboards
-            rem_panel.assert_called_once_with(hass, DASHBOARD_URL_PATH)
+            assert DASHBOARD_URL_PATH not in sidebar.panels
+            sidebar.remove_panel.assert_called_once_with(hass, DASHBOARD_URL_PATH)
 
             # Never clobber a user-defined dashboard or foreign panel.
             hass.config_entries.async_update_entry(
                 entry, options={CONF_SHOW_SIDEBAR_DASHBOARD: True}
             )
-            lovelace_data.dashboards[DASHBOARD_URL_PATH] = object()
+            user_dashboard = object()
+            lovelace_data.dashboards[DASHBOARD_URL_PATH] = user_dashboard
             await async_sync_sidebar_dashboard(hass)
-            assert not isinstance(
-                lovelace_data.dashboards[DASHBOARD_URL_PATH], MeltemLovelaceDashboard
-            )
-            lovelace_data.dashboards.clear()
+            assert lovelace_data.dashboards[DASHBOARD_URL_PATH] is user_dashboard
+            sidebar.register_panel.assert_not_called()
 
-        with (
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel.frontend.async_panel_exists",
-                return_value=True,
-            ),
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel.frontend.async_register_built_in_panel"
-            ) as reg_panel,
-        ):
+            lovelace_data.dashboards.clear()
+            sidebar.panels.add(DASHBOARD_URL_PATH)
             await async_sync_sidebar_dashboard(hass)
-            reg_panel.assert_not_called()
+            assert DASHBOARD_URL_PATH not in lovelace_data.dashboards
+            sidebar.register_panel.assert_not_called()
 
     async def test_register_static_assets_serializes_concurrent_calls_and_staged_readiness(
         self,
         hass: HomeAssistant,
         tmp_path: Path,
         caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        hass.http = MagicMock()
-        hass.http.async_register_static_paths = AsyncMock()
+        register_static_paths = _stub_http(hass, monkeypatch)
 
         # First: concurrent callers while only http is ready register static paths once.
-        with (
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel._read_bundle_metadata",
-                return_value=("6.0.2-deadbeef", False),
-            ) as read_meta,
-            patch("custom_components.meltem_ventilation.frontend.panel.add_extra_js_url") as add_js,
-        ):
+        with patch.object(
+            frontend_panel,
+            "_read_bundle_metadata",
+            return_value=("6.0.2-deadbeef", False),
+        ) as read_meta:
             await asyncio.gather(
                 async_register_static_assets(hass),
                 async_register_static_assets(hass),
             )
         read_meta.assert_called_once()
-        hass.http.async_register_static_paths.assert_awaited_once()
-        add_js.assert_not_called()
+        register_static_paths.assert_awaited_once_with(
+            [
+                StaticPathConfig(
+                    FRONTEND_STATIC_URL,
+                    str(frontend_panel._JS_FILE),
+                    cache_headers=False,
+                ),
+            ]
+        )
+        assert not hass.data.get(frontend_panel._EXTRA_JS_REGISTERED_KEY)
 
         # Next: DATA_EXTRA_MODULE_URL becomes ready later and bundle file is missing.
-        cast(dict[Any, Any], hass.data)[DATA_EXTRA_MODULE_URL] = set()
+        extra_urls = _enable_extra_module_urls(hass)
         missing_js = tmp_path / "missing-strategy.js"
         with (
-            patch("custom_components.meltem_ventilation.frontend.panel._JS_FILE", missing_js),
-            patch("custom_components.meltem_ventilation.frontend.panel.add_extra_js_url") as add_js,
+            caplog.at_level(logging.WARNING),
+            patch.object(frontend_panel, "_JS_FILE", missing_js),
         ):
             await async_register_static_assets(hass)
             # Finally: subsequent call hits the fast path and performs no extra work.
             await async_register_static_assets(hass)
 
-        hass.http.async_register_static_paths.assert_awaited_once()
-        add_js.assert_called_once_with(hass, f"{FRONTEND_STATIC_URL}?v={_read_manifest_version()}")
+        register_static_paths.assert_awaited_once()
+        expected_fallback_url = f"{FRONTEND_STATIC_URL}?v={_read_manifest_version()}"
+        assert extra_urls.added == [expected_fallback_url]
         assert "is missing" in caplog.text
 
     async def test_entity_registry_sync_handles_missing_lovelace_multi_entry_and_stopping(
         self, hass: HomeAssistant
     ) -> None:
-        from homeassistant.core import CoreState
-
         room_1 = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
         room_2 = RoomConfig(key="slave_3", name="Bedroom", profile="ii_f", slave=3)
         entry_1, _ = attach_loaded_entry(
@@ -721,19 +909,17 @@ class TestFrontendPanelAndStaticAssets:
         )
         ent_reg = er.async_get(hass)
         ent_1 = ent_reg.async_get_entity_id(
-            "fan", DOMAIN, f"{DOMAIN}_{entry_1.entry_id}_slave_2_supply_level"
+            "fan", DOMAIN, room_entity_unique_id(entry_1.entry_id, room_1.key, "supply_level")
         )
         ent_2 = ent_reg.async_get_entity_id(
-            "fan", DOMAIN, f"{DOMAIN}_{entry_2.entry_id}_slave_3_supply_level"
+            "fan", DOMAIN, room_entity_unique_id(entry_2.entry_id, room_2.key, "supply_level")
         )
         assert ent_1 is not None
         assert ent_2 is not None
 
         register_entity_registry_sync(hass)
 
-        with patch(
-            "custom_components.meltem_ventilation.frontend.panel.async_notify_frontend_update"
-        ) as notify_fe:
+        with patch.object(frontend_panel, "async_notify_frontend_update") as notify_fe:
             # Missing LOVELACE_DATA + two entries in one tick => unscoped (entry_id=None) refresh.
             hass.bus.async_fire(
                 str(er.EVENT_ENTITY_REGISTRY_UPDATED),
@@ -743,45 +929,33 @@ class TestFrontendPanelAndStaticAssets:
                 str(er.EVENT_ENTITY_REGISTRY_UPDATED),
                 {"action": "update", "entity_id": ent_2, "changes": {"name": "B"}},
             )
-            await hass.async_block_till_done()
-            await asyncio.sleep(0)
+            await _drain_registry_sync(hass)
             notify_fe.assert_called_once_with(hass, entry_id=None, topic="config")
             notify_fe.reset_mock()
 
             # LOVELACE_DATA present without a MeltemLovelaceDashboard still notifies frontend.
-            cast(dict[Any, Any], hass.data)[LOVELACE_DATA] = SimpleNamespace(
-                dashboards={DASHBOARD_URL_PATH: object()}
-            )
+            _install_lovelace_data(hass, dashboards={DASHBOARD_URL_PATH: object()})
             hass.bus.async_fire(
                 str(er.EVENT_ENTITY_REGISTRY_UPDATED),
                 {"action": "update", "entity_id": ent_1, "changes": {"name": "C"}},
             )
-            await hass.async_block_till_done()
-            await asyncio.sleep(0)
+            await _drain_registry_sync(hass)
             notify_fe.assert_called_once_with(hass, entry_id=entry_1.entry_id, topic="config")
             notify_fe.reset_mock()
 
             # While Home Assistant is stopping, queued sync flushes are suppressed.
-            hass.set_state(CoreState.stopping)
-            try:
+            with _hass_stopping(hass):
                 hass.bus.async_fire(
                     str(er.EVENT_ENTITY_REGISTRY_UPDATED),
                     {"action": "update", "entity_id": ent_1, "changes": {"name": "D"}},
                 )
-                await hass.async_block_till_done()
-                await asyncio.sleep(0)
+                await _drain_registry_sync(hass)
                 notify_fe.assert_not_called()
-            finally:
-                hass.set_state(CoreState.running)
 
     async def test_sidebar_dashboard_edge_cases_title_update_teardown_race_and_entry_states(
         self, hass: HomeAssistant
     ) -> None:
-        from homeassistant.config_entries import ConfigEntryDisabler
-        from homeassistant.core import CoreState
-
-        lovelace_data = SimpleNamespace(dashboards={})
-        cast(dict[Any, Any], hass.data)[LOVELACE_DATA] = lovelace_data
+        lovelace_data = _install_lovelace_data(hass)
         room_1 = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
         entry_1, _ = attach_loaded_entry(
             hass,
@@ -790,41 +964,21 @@ class TestFrontendPanelAndStaticAssets:
             entry_id="entry-1",
             port="/dev/serial/by-id/gw-1",
         )
-        panels: set[str] = set()
 
-        def _register_panel(*_args: Any, **kwargs: Any) -> None:
-            panels.add(str(kwargs["frontend_url_path"]))
-
-        def _remove_panel(_hass: Any, url_path: str) -> None:
-            panels.discard(url_path)
-
-        with (
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel.frontend.async_panel_exists",
-                side_effect=lambda _h, p: p in panels,
-            ),
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel.frontend.async_register_built_in_panel",
-                side_effect=_register_panel,
-            ) as reg_panel,
-            patch(
-                "custom_components.meltem_ventilation.frontend.panel.frontend.async_remove_panel",
-                side_effect=_remove_panel,
-            ) as rem_panel,
-        ):
+        with _fake_sidebar_panels() as sidebar:
             # Do not create a brand-new panel while the only entry is mid-unload.
             entry_1.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
             await async_sync_sidebar_dashboard(hass, unloading_entry_id=entry_1.entry_id)
             assert DASHBOARD_URL_PATH not in lovelace_data.dashboards
-            reg_panel.assert_not_called()
+            sidebar.register_panel.assert_not_called()
 
             # SETUP_IN_PROGRESS with runtime_data attached registers the sidebar panel.
             entry_1.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
             await async_sync_sidebar_dashboard(hass)
             dash = lovelace_data.dashboards[DASHBOARD_URL_PATH]
             assert isinstance(dash, MeltemLovelaceDashboard)
-            reg_panel.assert_called_once()
-            reg_panel.reset_mock()
+            _assert_sidebar_panel_registered(sidebar.register_panel, hass, update=False)
+            sidebar.register_panel.reset_mock()
 
             # Stale dashboard title triggers an in-place panel update (`update=True`).
             entry_1.mock_state(hass, ConfigEntryState.LOADED)
@@ -833,9 +987,8 @@ class TestFrontendPanelAndStaticAssets:
             await async_sync_sidebar_dashboard(hass)
             await asyncio.sleep(0)
             assert dash.config["title"] == "Meltem"
-            reg_panel.assert_called_once()
-            assert reg_panel.call_args.kwargs["update"] is True
-            reg_panel.reset_mock()
+            _assert_sidebar_panel_registered(sidebar.register_panel, hass, update=True)
+            sidebar.register_panel.reset_mock()
 
             # Same-turn teardown cancels deferred notification when dashboard is popped first.
             with patch.object(dash, "notify_updated") as notify:
@@ -848,26 +1001,24 @@ class TestFrontendPanelAndStaticAssets:
             lovelace_data.dashboards[DASHBOARD_URL_PATH] = dash
             with patch.object(dash, "notify_updated") as notify:
                 await async_sync_sidebar_dashboard(hass)
-                hass.set_state(CoreState.stopping)
-                try:
+                with _hass_stopping(hass):
                     await asyncio.sleep(0)
-                finally:
-                    hass.set_state(CoreState.running)
             notify.assert_not_called()
 
             # FAILED_UNLOAD with stale runtime_data still attached removes dashboard and panel.
             entry_1.mock_state(hass, ConfigEntryState.FAILED_UNLOAD)
             await async_sync_sidebar_dashboard(hass)
             assert DASHBOARD_URL_PATH not in lovelace_data.dashboards
-            rem_panel.assert_called_once_with(hass, DASHBOARD_URL_PATH)
-            rem_panel.reset_mock()
+            assert DASHBOARD_URL_PATH not in sidebar.panels
+            sidebar.remove_panel.assert_called_once_with(hass, DASHBOARD_URL_PATH)
+            sidebar.remove_panel.reset_mock()
 
             # Removing when nothing (or a user-defined dashboard) exists does not call remove_panel.
             user_dash = object()
             lovelace_data.dashboards[DASHBOARD_URL_PATH] = user_dash
             await async_sync_sidebar_dashboard(hass)
             assert lovelace_data.dashboards[DASHBOARD_URL_PATH] is user_dash
-            rem_panel.assert_not_called()
+            sidebar.remove_panel.assert_not_called()
             lovelace_data.dashboards.clear()
 
             # Disabled entry (even during UNLOAD_IN_PROGRESS) tears down our dashboard;
@@ -875,12 +1026,12 @@ class TestFrontendPanelAndStaticAssets:
             entry_1.mock_state(hass, ConfigEntryState.LOADED)
             await async_sync_sidebar_dashboard(hass)
             assert isinstance(lovelace_data.dashboards[DASHBOARD_URL_PATH], MeltemLovelaceDashboard)
-            panels.clear()
+            sidebar.panels.clear()
             entry_1.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
             entry_1.disabled_by = ConfigEntryDisabler.USER
             await async_sync_sidebar_dashboard(hass, unloading_entry_id=entry_1.entry_id)
             assert DASHBOARD_URL_PATH not in lovelace_data.dashboards
-            rem_panel.assert_not_called()
+            sidebar.remove_panel.assert_not_called()
 
             # Re-enable entry_1 and test multi-entry reload + remove behavior.
             entry_1.disabled_by = None
@@ -918,4 +1069,5 @@ class TestFrontendPanelAndStaticAssets:
             )
             await async_sync_sidebar_dashboard(hass, removing_entry_id=entry_1.entry_id)
             assert DASHBOARD_URL_PATH not in lovelace_data.dashboards
-            rem_panel.assert_called_once_with(hass, DASHBOARD_URL_PATH)
+            assert DASHBOARD_URL_PATH not in sidebar.panels
+            sidebar.remove_panel.assert_called_once_with(hass, DASHBOARD_URL_PATH)

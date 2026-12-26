@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 import sys
+import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
-from modbus_connection.mock import MockModbusConnection
+from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
@@ -28,21 +29,23 @@ if sys.platform == "win32":
     # pipe there, so CI runs with the plain guard.
     _real_socket = socket.socket
     _real_socketpair = socket.socketpair
+    _socketpair_lock = threading.Lock()
 
-    def _loopback_socketpair(*args, **kwargs):
-        guarded_socket = socket.socket
-        socket.socket = _real_socket
-        try:
-            return _real_socketpair(*args, **kwargs)
-        finally:
-            socket.socket = guarded_socket
+    def _loopback_socketpair(*args: Any, **kwargs: Any) -> tuple[socket.socket, socket.socket]:
+        with _socketpair_lock:
+            guarded_socket = socket.socket
+            setattr(socket, "socket", _real_socket)
+            try:
+                return _real_socketpair(*args, **kwargs)
+            finally:
+                setattr(socket, "socket", guarded_socket)
 
     socket.socketpair = _loopback_socketpair
 
 
 @pytest.fixture(name="skip_settle_delays")
 def skip_settle_delays_fixture() -> Iterator[None]:
-    """Skip post-write settle delays in coordinator tests."""
+    """Skip post-write settle and read-spacing delays in coordinator tests."""
 
     with patch("custom_components.meltem_ventilation.coordinator.async_sleep", new=AsyncMock()):
         yield
@@ -53,11 +56,9 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Provide a controllable monotonic clock for coordinator, gateway-read, and overlay tests."""
 
     clock = SimpleNamespace(now=time.monotonic())
+    fake_time = SimpleNamespace(monotonic=lambda: clock.now)
     for module in ("coordinator", "gateway_reads", "overlay"):
-        monkeypatch.setattr(
-            f"custom_components.meltem_ventilation.{module}.time",
-            SimpleNamespace(monotonic=lambda: clock.now),
-        )
+        monkeypatch.setattr(f"custom_components.meltem_ventilation.{module}.time", fake_time)
     return clock
 
 
@@ -68,7 +69,9 @@ def gateway_link_fixture() -> Iterator[MockModbusConnection]:
     connection = MockModbusConnection()
 
     @asynccontextmanager
-    async def _temporary_unit(hass: Any, params: Any, unit_id: int) -> AsyncIterator[Any]:
+    async def _temporary_unit(
+        hass: Any, params: Any, unit_id: int
+    ) -> AsyncIterator[MockModbusUnit]:
         yield connection.for_unit(unit_id)
 
     with patch(
@@ -80,7 +83,7 @@ def gateway_link_fixture() -> Iterator[MockModbusConnection]:
 
 @pytest.fixture(name="entry")
 def entry_fixture(hass: HomeAssistant) -> MockConfigEntry:
-    """Return a v2 single-unit Meltem config entry added to ``hass``."""
+    """Return a current v2.2 single-unit Meltem config entry added to ``hass``."""
 
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -99,6 +102,7 @@ def entry_fixture(hass: HomeAssistant) -> MockConfigEntry:
             )
         ],
         version=2,
+        minor_version=2,
         source="user",
     )
     entry.add_to_hass(hass)
@@ -126,7 +130,11 @@ def link_fixture(sleeps: list[float]) -> MockModbusConnection:
 
 
 @pytest.fixture(name="client")
-def client_fixture(link: MockModbusConnection) -> MeltemModbusClient:
-    """Return a ``MeltemModbusClient`` bound to the in-memory ``link``."""
+def client_fixture(link: MockModbusConnection) -> Iterator[MeltemModbusClient]:
+    """Yield a ``MeltemModbusClient`` bound to ``link`` and shut it down on teardown."""
 
-    return MeltemModbusClient(link.for_unit, port=TEST_PORT)
+    client = MeltemModbusClient(link.for_unit, port=TEST_PORT)
+    try:
+        yield client
+    finally:
+        client.shutdown()

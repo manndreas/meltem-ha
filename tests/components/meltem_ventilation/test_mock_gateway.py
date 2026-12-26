@@ -4,26 +4,31 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Mapping
-from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 import pytest
 from homeassistant import config_entries
 from homeassistant.components.modbus import async_get_temporary_unit
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import ExtendedJSONEncoder
-from modbus_connection import AcknowledgeError, GatewayTargetError, IllegalDataAddressError
+from modbus_connection import (
+    AcknowledgeError,
+    GatewayTargetError,
+    IllegalDataAddressError,
+    ModbusUnit,
+)
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.const import (
@@ -35,8 +40,8 @@ from custom_components.meltem_ventilation.const import (
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
     DOMAIN,
+    FIXED_TIMEOUT,
     MODE_MANUAL,
-    NETWORK_TIMEOUT,
     PROFILE_METADATA,
     REGISTER_CO2_EXTRACT_AIR,
     REGISTER_CO2_STARTING_POINT,
@@ -59,11 +64,13 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_VOC_SUPPLY_AIR,
     SUBENTRY_TYPE_UNIT,
 )
+from custom_components.meltem_ventilation.device import TransportPolicy
 from custom_components.meltem_ventilation.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.meltem_ventilation.gateway_connection import (
     ModbusTcpGatewayConnection,
+    NetworkGatewayConnection,
     RtuTcpGatewayConnection,
 )
 from custom_components.meltem_ventilation.identifiers import room_entity_unique_id
@@ -85,6 +92,7 @@ from tools.mock_gateway import (
     RtuTcpMockGateway,
     _serve,
     build_gateway,
+    main,
     parse_args,
     parse_units,
     request_echo,
@@ -93,6 +101,11 @@ from tools.mock_gateway import (
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _MOCK_READY = "Mock Meltem gateway listening on 127.0.0.1:"
+_MBAP_READY = "Simulated Modbus TCP/MBAP bridge listening on 127.0.0.1:"
+_HUMIDITY_PDU = b"\x03\x02\x000"
+_AIRFLOW_REPLY = rtu_frame(bytes((2, 3, 4)) + (40).to_bytes(2, "big") * 2)
+
+type _MockLink = tuple[RtuTcpMockGateway, asyncio.StreamReader, asyncio.StreamWriter]
 
 
 @pytest.fixture(autouse=True)
@@ -111,15 +124,151 @@ def _fast_loopback_modbus_timing(monkeypatch: pytest.MonkeyPatch) -> None:
 
     orig_prepare_unit = modbus_helpers_mod.prepare_unit
 
-    def _fast_prepare_unit(*args: Any, **kwargs: Any) -> Any:
-        kwargs["message_spacing"] = 0.0
-        return orig_prepare_unit(*args, **kwargs)
+    def _fast_prepare_unit(
+        unit: ModbusUnit,
+        unit_id: int,
+        policy: TransportPolicy,
+        *,
+        message_spacing: float = 0.0,
+        timeout: float = FIXED_TIMEOUT,
+    ) -> ModbusUnit:
+        del message_spacing
+        return orig_prepare_unit(unit, unit_id, policy, message_spacing=0.0, timeout=timeout)
 
     monkeypatch.setattr(integration_init, "DEFAULT_MAX_REQUESTS_PER_SECOND", 1000.0)
     monkeypatch.setattr(write_controller_mod, "WRITE_SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(modbus_helpers_mod, "prepare_unit", _fast_prepare_unit)
     monkeypatch.setattr(modbus_client_mod, "prepare_unit", _fast_prepare_unit)
     monkeypatch.setattr(flow_helpers_mod, "prepare_unit", _fast_prepare_unit)
+
+
+# ---------------------------------------------------------------------------
+#  Protocol and lifecycle helpers
+# ---------------------------------------------------------------------------
+
+
+def _created_entry(result: Mapping[str, object]) -> config_entries.ConfigEntry:
+    entry = result.get("result")
+    assert isinstance(entry, config_entries.ConfigEntry)
+    return entry
+
+
+def _read_frame(unit_id: int, address: int, count: int) -> bytes:
+    return rtu_frame(bytes((unit_id, 3)) + request_echo(address, count))
+
+
+def _write_frame(unit_id: int, address: int, value: int) -> bytes:
+    return rtu_frame(bytes((unit_id, 6)) + request_echo(address, value))
+
+
+def _mbap_request(transaction_id: int, unit_id: int, pdu: bytes) -> bytes:
+    return (
+        transaction_id.to_bytes(2, "big")
+        + b"\x00\x00"
+        + (len(pdu) + 1).to_bytes(2, "big")
+        + bytes((unit_id,))
+        + pdu
+    )
+
+
+def _mbap_read_request(transaction_id: int, unit_id: int, address: int, count: int = 1) -> bytes:
+    return _mbap_request(transaction_id, unit_id, bytes((3,)) + request_echo(address, count))
+
+
+def _mbap_write_request(transaction_id: int, unit_id: int, address: int, value: int) -> bytes:
+    return _mbap_request(transaction_id, unit_id, bytes((6,)) + request_echo(address, value))
+
+
+async def _read_mbap_response(reader: asyncio.StreamReader) -> tuple[int, bytes]:
+    header = await reader.readexactly(7)
+    pdu = await reader.readexactly(int.from_bytes(header[4:6], "big") - 1)
+    return int.from_bytes(header[:2], "big"), pdu
+
+
+async def _send(writer: asyncio.StreamWriter, frame: bytes) -> None:
+    writer.write(frame)
+    await writer.drain()
+
+
+async def _assert_no_reply(reader: asyncio.StreamReader) -> None:
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(reader.read(1), 0.2)
+
+
+@asynccontextmanager
+async def _running_gateway(
+    gateway: RtuTcpMockGateway, *, host: str = "127.0.0.1", port: int = 0
+) -> AsyncIterator[int]:
+    bound_port = await gateway.start(host, port)
+    try:
+        yield bound_port
+    finally:
+        await gateway.close()
+
+
+@asynccontextmanager
+async def _running_mbap_bridge(
+    bridge: MbapRtuTcpMockBridge, *, host: str = "127.0.0.1", port: int = 0
+) -> AsyncIterator[int]:
+    bound_port = await bridge.start(host, port)
+    try:
+        yield bound_port
+    finally:
+        await bridge.close()
+
+
+@asynccontextmanager
+async def _tcp_client(
+    port: int, *, host: str = "127.0.0.1"
+) -> AsyncIterator[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
+    reader, writer = await asyncio.open_connection(host, port)
+    try:
+        yield reader, writer
+    finally:
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+
+
+@pytest.fixture(name="mock_link")
+async def mock_link_fixture(socket_enabled: None) -> AsyncIterator[_MockLink]:
+    gateway = RtuTcpMockGateway({2: "ii_plain"})
+    async with (
+        _running_gateway(gateway) as port,
+        _tcp_client(port) as (reader, writer),
+    ):
+        yield gateway, reader, writer
+
+
+async def _read_cli_line(process: asyncio.subprocess.Process, needle: str) -> str:
+    """Read lines from ``process.stdout`` until one contains ``needle``."""
+    assert process.stdout is not None
+    seen: list[str] = []
+    while True:
+        raw = await process.stdout.readline()
+        if not raw:
+            raise AssertionError(f"CLI gateway exited before emitting {needle!r}; output={seen!r}")
+        line = raw.decode(errors="replace").strip()
+        seen.append(line)
+        if needle in line:
+            return line
+
+
+async def _read_cli_port(process: asyncio.subprocess.Process, prefix: str) -> int:
+    line = await _read_cli_line(process, prefix)
+    assert line.startswith(prefix), line
+    return int(line.removeprefix(prefix))
+
+
+async def _stop_cli_gateway(process: asyncio.subprocess.Process) -> bytes:
+    if process.returncode is None:
+        process.terminate()
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(), 5)
+    except TimeoutError:
+        process.kill()
+        output, _ = await asyncio.wait_for(process.communicate(), 5)
+    return output or b""
 
 
 async def _start_cli_gateway(
@@ -138,35 +287,75 @@ async def _start_cli_gateway(
         stderr=asyncio.subprocess.STDOUT,
     )
     try:
-        assert process.stdout is not None
-        ready = (await asyncio.wait_for(process.stdout.readline(), 15)).decode().strip()
-        assert ready.startswith(_MOCK_READY), ready
-        return process, int(ready.removeprefix(_MOCK_READY))
+        async with asyncio.timeout(15):
+            bound_port = await _read_cli_port(process, _MOCK_READY)
+        return process, bound_port
     except BaseException:
-        if process.returncode is None:
-            process.terminate()
-            await process.wait()
+        await _stop_cli_gateway(process)
         raise
 
 
-async def _stop_cli_gateway(process: asyncio.subprocess.Process) -> bytes:
-    if process.returncode is None:
-        process.terminate()
-    output, _ = await asyncio.wait_for(process.communicate(), 5)
-    return output or b""
+async def _unload_meltem_entries(hass: HomeAssistant) -> None:
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state is ConfigEntryState.LOADED:
+            await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def _wait_for_entities(hass: HomeAssistant, entity_ids: tuple[str, ...]) -> None:
     for _ in range(300):
         await hass.async_block_till_done()
         if all(
-            (state := hass.states.get(entity_id)) is not None and state.state != STATE_UNAVAILABLE
+            (state := hass.states.get(entity_id)) is not None
+            and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
             for entity_id in entity_ids
         ):
             return
         await asyncio.sleep(0.02)
     states = {entity_id: hass.states.get(entity_id) for entity_id in entity_ids}
     raise AssertionError(f"Smoke-test entities did not become available: {states}")
+
+
+async def _assert_client_discovery_and_write(
+    hass: HomeAssistant, connection: NetworkGatewayConnection
+) -> None:
+    async with AsyncExitStack() as stack:
+        units = {
+            slave: await stack.enter_async_context(
+                async_get_temporary_unit(hass, connection.modbus_params(), slave)
+            )
+            for slave in (1, 2, 3)
+        }
+        client = MeltemModbusClient(
+            units.__getitem__,
+            port=connection.unique_id,
+            timeout=connection.timeout,
+        )
+        try:
+            await client.async_validate_gateway()
+            assert await read_gateway_node_count(client.unit_for(1)) == 2
+            assert await discover_gateway_nodes(
+                client.unit_for(1), connection.unique_id, start=2, end=16
+            ) == [2, 3]
+            assert (await detect_slave_details(client.unit_for(2))).profile == "fc_voc"
+            assert (await detect_slave_details(client.unit_for(3))).profile == "f"
+
+            room = RoomConfig(key="slave_2", name="Unit 2", profile="ii_fc_voc", slave=2)
+            state = await client.read_room_state(room)
+            assert state.software_version == 2326
+            assert state.rf_signal_strength == -43
+            await client.write_level(room, 50)
+            assert await client.unit_for(2).read_holding_registers(REGISTER_MODE_STATUS, 3) == [
+                MODE_MANUAL,
+                100,
+                100,
+            ]
+        finally:
+            client.shutdown()
+
+
+# ---------------------------------------------------------------------------
+#  Argument parsing and initial register state
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -200,586 +389,6 @@ def test_mock_product_id_matches_simulated_series(profile: str, product_id: int)
     assert registers[REGISTER_PRODUCT_ID] | registers[REGISTER_PRODUCT_ID + 1] << 16 == product_id
 
 
-async def test_mock_gateway_serves_discovery_profiles_and_committed_writes(
-    hass: HomeAssistant, socket_enabled: None
-) -> None:
-    gateway = RtuTcpMockGateway(parse_units(DEFAULT_UNITS))
-    port = await gateway.start()
-    connection = RtuTcpGatewayConnection("127.0.0.1", port)
-    try:
-        async with (
-            async_get_temporary_unit(hass, connection.modbus_params(), 1) as gateway_unit,
-            async_get_temporary_unit(hass, connection.modbus_params(), 2) as room_unit,
-            async_get_temporary_unit(hass, connection.modbus_params(), 3) as humidity_unit,
-        ):
-            units = {1: gateway_unit, 2: room_unit, 3: humidity_unit}
-            client = MeltemModbusClient(
-                lambda slave: units[slave],
-                port=connection.unique_id,
-                timeout=NETWORK_TIMEOUT,
-            )
-            try:
-                await client.async_validate_gateway()
-                assert await read_gateway_node_count(client.unit_for(1)) == 2
-                assert await discover_gateway_nodes(
-                    client.unit_for(1), connection.unique_id, start=2, end=16
-                ) == [2, 3]
-                assert (await detect_slave_details(client.unit_for(2))).profile == "fc_voc"
-                assert (await detect_slave_details(client.unit_for(3))).profile == "f"
-
-                room = RoomConfig(key="slave_2", name="Unit 2", profile="ii_fc_voc", slave=2)
-                state = await client.read_room_state(room)
-                assert state.software_version == 2326
-                assert state.rf_signal_strength == -43
-                await client.write_level(room, 50)
-                assert await client.unit_for(2).read_holding_registers(REGISTER_MODE_STATUS, 3) == [
-                    MODE_MANUAL,
-                    100,
-                    100,
-                ]
-            finally:
-                client.shutdown()
-    finally:
-        await gateway.close()
-
-
-async def test_mock_gateway_serves_mbap_through_simulated_bridge(
-    hass: HomeAssistant, socket_enabled: None
-) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_fc_voc", 3: "ii_f"})
-    rtu_port = await gateway.start()
-    bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port)
-    mbap_port = await bridge.start()
-    connection = ModbusTcpGatewayConnection("127.0.0.1", mbap_port)
-    units = {}
-    try:
-        async with AsyncExitStack() as stack:
-            for slave in (1, 2, 3):
-                units[slave] = await stack.enter_async_context(
-                    async_get_temporary_unit(hass, connection.modbus_params(), slave)
-                )
-            client = MeltemModbusClient(
-                units.__getitem__,
-                port=connection.unique_id,
-                timeout=connection.timeout,
-            )
-            try:
-                await client.async_validate_gateway()
-                assert await read_gateway_node_count(client.unit_for(1)) == 2
-                assert await discover_gateway_nodes(
-                    client.unit_for(1), connection.unique_id, start=2, end=16
-                ) == [2, 3]
-                assert (await detect_slave_details(client.unit_for(2))).profile == "fc_voc"
-                assert (await detect_slave_details(client.unit_for(3))).profile == "f"
-
-                room = RoomConfig(key="slave_2", name="Unit 2", profile="ii_fc_voc", slave=2)
-                state = await client.read_room_state(room)
-                assert state.software_version == 2326
-                assert state.rf_signal_strength == -43
-                await client.write_level(room, 50)
-                assert await client.unit_for(2).read_holding_registers(REGISTER_MODE_STATUS, 3) == [
-                    MODE_MANUAL,
-                    100,
-                    100,
-                ]
-            finally:
-                client.shutdown()
-    finally:
-        await bridge.close()
-        await gateway.close()
-    assert gateway.writes == 3
-
-
-async def test_mbap_bridge_preserves_transaction_id_of_a_late_reply(
-    socket_enabled: None,
-) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"})
-    rtu_port = await gateway.start()
-    bridge = MbapRtuTcpMockBridge("0.0.0.0", rtu_port)
-    mbap_port = await bridge.start()
-    bridge.inject_late_reply(2)
-    reader, writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-
-    try:
-        writer.write(_mbap_read_request(1, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-        await writer.drain()
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(_read_mbap_response(reader), 0.05)
-
-        writer.write(_mbap_read_request(2, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-        await writer.drain()
-
-        expected_pdu = b"\x03\x02\x000"
-        assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (1, expected_pdu)
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(_read_mbap_response(reader), 0.05)
-
-        writer.write(_mbap_read_request(3, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-        await writer.drain()
-        assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (2, expected_pdu)
-        assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (3, expected_pdu)
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        await bridge.close()
-        await gateway.close()
-
-
-@pytest.mark.parametrize(
-    ("bridge_exceptions", "expected"),
-    [(False, None), (True, b"\x83\x0b")],
-)
-async def test_mbap_bridge_answers_a_silent_unit_only_with_bridge_exceptions(
-    socket_enabled: None, bridge_exceptions: bool, expected: bytes | None
-) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"}, silent_units=[2])
-    rtu_port = await gateway.start()
-    bridge = MbapRtuTcpMockBridge(
-        "127.0.0.1", rtu_port, backend_timeout=0.1, bridge_exceptions=bridge_exceptions
-    )
-    mbap_port = await bridge.start()
-    reader, writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-    try:
-        writer.write(_mbap_read_request(7, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-        await writer.drain()
-        if expected is None:
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(_read_mbap_response(reader), 0.5)
-        else:
-            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (7, expected)
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        await bridge.close()
-        await gateway.close()
-
-
-@pytest.mark.parametrize("fault", ["bad-crc", "wrong-function"])
-async def test_mbap_bridge_exceptions_report_an_invalid_rtu_reply(
-    socket_enabled: None, fault: str
-) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"})
-    rtu_port = await gateway.start()
-    bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port, bridge_exceptions=True)
-    mbap_port = await bridge.start()
-    gateway.inject_fault(fault, 2)
-    reader, writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-    try:
-        for transaction_id in (1, 2):
-            writer.write(_mbap_read_request(transaction_id, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-            await writer.drain()
-        assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (1, b"\x83\x0b")
-        # The client connection stays open, and the next reply is valid again.
-        assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (2, b"\x03\x02\x000")
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        await bridge.close()
-        await gateway.close()
-
-
-async def test_mbap_bridge_exceptions_report_an_unreachable_rtu_side(
-    socket_enabled: None,
-) -> None:
-    bridge = MbapRtuTcpMockBridge("127.0.0.1", 5020, bridge_exceptions=True)
-    mbap_port = await bridge.start()
-    reader, writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-    try:
-        with patch.object(
-            bridge, "_open_backend", side_effect=ConnectionRefusedError("RTU side is down")
-        ):
-            writer.write(_mbap_read_request(3, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-            await writer.drain()
-            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (3, b"\x83\x0a")
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        await bridge.close()
-
-
-@pytest.mark.parametrize(
-    ("bridge_exceptions", "expected"),
-    [(False, None), (True, b"\x83\x0b")],
-)
-async def test_mbap_bridge_handles_an_rtu_side_that_drops_the_connection(
-    socket_enabled: None, bridge_exceptions: bool, expected: bytes | None
-) -> None:
-    async def drop_connection(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        writer.close()
-
-    backend = await asyncio.start_server(drop_connection, "127.0.0.1", 0)
-    backend_port = backend.sockets[0].getsockname()[1]
-    bridge = MbapRtuTcpMockBridge("127.0.0.1", backend_port, bridge_exceptions=bridge_exceptions)
-    mbap_port = await bridge.start()
-    reader, writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-    try:
-        writer.write(_mbap_read_request(4, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-        await writer.drain()
-        if expected is None:
-            # Without bridge exceptions, the bridge closes the client connection.
-            assert await asyncio.wait_for(reader.read(), 2) == b""
-        else:
-            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (4, expected)
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        await bridge.close()
-        backend.close()
-        await backend.wait_closed()
-
-
-@pytest.mark.parametrize(
-    ("bridge_exceptions", "timeout"),
-    [
-        (False, DEFAULT_MBAP_RESPONSE_TIMEOUT),
-        (True, DEFAULT_MBAP_BRIDGE_EXCEPTION_TIMEOUT),
-    ],
-)
-def test_mbap_bridge_response_timeout_follows_bridge_exceptions(
-    bridge_exceptions: bool, timeout: float
-) -> None:
-    bridge = MbapRtuTcpMockBridge("127.0.0.1", 5020, bridge_exceptions=bridge_exceptions)
-
-    assert bridge.backend_timeout == timeout
-    assert MbapRtuTcpMockBridge("127.0.0.1", 5020, backend_timeout=2.5).backend_timeout == 2.5
-
-
-async def test_mbap_bridge_connects_on_wildcard_host_and_forwards_gateway_late_fault(
-    socket_enabled: None,
-) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"})
-    rtu_port = await gateway.start("0.0.0.0", 0)
-    bridge = MbapRtuTcpMockBridge("0.0.0.0", rtu_port, gateway=gateway)
-    mbap_port = await bridge.start("0.0.0.0", 0)
-    gateway.inject_fault("late", 2)
-    reader, writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-
-    async def read_mbap_response() -> tuple[int, bytes]:
-        header = await reader.readexactly(7)
-        pdu = await reader.readexactly(int.from_bytes(header[4:6], "big") - 1)
-        return int.from_bytes(header[:2], "big"), pdu
-
-    try:
-        writer.write(_mbap_read_request(11, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-        await writer.drain()
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(read_mbap_response(), 0.05)
-
-        writer.write(_mbap_read_request(12, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-        await writer.drain()
-
-        expected_pdu = b"\x03\x02\x000"
-        assert await asyncio.wait_for(read_mbap_response(), 2) == (11, expected_pdu)
-        assert await asyncio.wait_for(read_mbap_response(), 2) == (12, expected_pdu)
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        await bridge.close()
-        await gateway.close()
-
-
-async def test_mbap_bridge_enforces_single_client(socket_enabled: None) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"})
-    rtu_port = await gateway.start()
-    bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port, single_client=True)
-    mbap_port = await bridge.start()
-    first_reader, first_writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-    second_reader, second_writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-    try:
-        assert await asyncio.wait_for(second_reader.read(), 2) == b""
-        assert not first_reader.at_eof()
-    finally:
-        first_writer.close()
-        second_writer.close()
-        await first_writer.wait_closed()
-        await second_writer.wait_closed()
-        await bridge.close()
-        await gateway.close()
-
-
-@pytest.mark.parametrize(
-    ("host", "backend_host"),
-    [
-        ("", "127.0.0.1"),
-        ("0.0.0.0", "127.0.0.1"),
-        ("::", "::1"),
-        ("127.0.0.1", "127.0.0.1"),
-        ("::1", "::1"),
-        ("192.0.2.1", "192.0.2.1"),
-        ("localhost", "localhost"),
-    ],
-)
-def test_mbap_bridge_reaches_a_wildcard_backend_through_loopback(
-    host: str, backend_host: str
-) -> None:
-    assert MbapRtuTcpMockBridge(host, 5020).backend_host == backend_host
-
-
-@pytest.mark.parametrize("host", ["0.0.0.0", "::"])
-async def test_cli_binds_both_listeners_to_the_requested_host(host: str) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"})
-    args = parse_args(
-        ["--host", host, "--port", "0", "--mbap-port", "0", "--mbap-response-timeout", "0.5"]
-    )
-    with (
-        patch.object(gateway, "start", return_value=5020) as start,
-        patch.object(gateway, "serve_forever"),
-        patch.object(gateway, "close"),
-        patch("tools.mock_gateway._read_stdin_commands"),
-        patch("tools.mock_gateway.MbapRtuTcpMockBridge", autospec=True) as bridge,
-    ):
-        bridge.return_value.start.return_value = 1502
-        await _serve(args, gateway)
-
-        start.assert_awaited_once_with(host, 0)
-        # The bridge itself maps a wildcard backend host to loopback.
-        assert bridge.call_args.args == (host, 5020)
-        assert bridge.call_args.kwargs["backend_timeout"] == 0.5
-        bridge.return_value.start.assert_awaited_once_with(host, 0)
-
-
-async def test_cli_starts_mbap_bridge_for_the_existing_mock(
-    hass: HomeAssistant, socket_enabled: None
-) -> None:
-    process, _ = await _start_cli_gateway("--units", "2:ii_f", "--mbap-port", "0")
-    try:
-        assert process.stdout is not None
-        mbap_port: int | None = None
-        while mbap_port is None:
-            line = await asyncio.wait_for(process.stdout.readline(), 5)
-            assert line
-            text = line.decode().strip()
-            if text.startswith("Simulated Modbus TCP/MBAP bridge listening on 127.0.0.1:"):
-                mbap_port = int(text.rsplit(":", 1)[1])
-
-        connection = ModbusTcpGatewayConnection("127.0.0.1", mbap_port)
-        async with async_get_temporary_unit(hass, connection.modbus_params(), 1) as gateway_unit:
-            assert await read_gateway_node_count(gateway_unit) == 1
-    finally:
-        await _stop_cli_gateway(process)
-
-
-async def test_cli_applies_single_client_limit_to_mbap_bridge(
-    socket_enabled: None,
-) -> None:
-    process, _ = await _start_cli_gateway(
-        "--units", "2:ii_f", "--single-client", "--mbap-port", "0"
-    )
-    first_writer: asyncio.StreamWriter | None = None
-    second_writer: asyncio.StreamWriter | None = None
-    try:
-        assert process.stdout is not None
-        mbap_port: int | None = None
-        while mbap_port is None:
-            line = await asyncio.wait_for(process.stdout.readline(), 5)
-            assert line
-            text = line.decode().strip()
-            if text.startswith("Simulated Modbus TCP/MBAP bridge listening on 127.0.0.1:"):
-                mbap_port = int(text.rsplit(":", 1)[1])
-
-        _, first_writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-        second_reader, second_writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-        assert await asyncio.wait_for(second_reader.read(), 2) == b""
-    finally:
-        for writer in (first_writer, second_writer):
-            if writer is not None:
-                writer.close()
-                await writer.wait_closed()
-        await _stop_cli_gateway(process)
-
-
-async def test_mbap_bridge_single_client_serves_consecutive_requests_without_race(
-    socket_enabled: None,
-) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"}, single_client=True)
-    rtu_port = await gateway.start()
-    bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port, single_client=True)
-    mbap_port = await bridge.start()
-    reader, writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-    second_writer: asyncio.StreamWriter | None = None
-    try:
-        for tx_id in range(1, 11):
-            writer.write(_mbap_read_request(tx_id, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-            await writer.drain()
-            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (
-                tx_id,
-                b"\x03\x02\x000",
-            )
-
-        second_reader, second_writer = await asyncio.open_connection("127.0.0.1", mbap_port)
-        assert await asyncio.wait_for(second_reader.read(), 2) == b""
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        if second_writer is not None:
-            second_writer.close()
-            await second_writer.wait_closed()
-        await bridge.close()
-        await gateway.close()
-
-
-async def test_cli_passes_bridge_exceptions_to_the_mbap_bridge(
-    hass: HomeAssistant, socket_enabled: None
-) -> None:
-    process, _ = await _start_cli_gateway(
-        "--units",
-        "2:ii_f",
-        "--silent-unit",
-        "2",
-        "--mbap-port",
-        "0",
-        "--mbap-bridge-exceptions",
-    )
-    try:
-        assert process.stdout is not None
-        mbap_port: int | None = None
-        while mbap_port is None:
-            line = await asyncio.wait_for(process.stdout.readline(), 5)
-            assert line
-            text = line.decode().strip()
-            if text.startswith("Simulated Modbus TCP/MBAP bridge listening on 127.0.0.1:"):
-                mbap_port = int(text.rsplit(":", 1)[1])
-
-        connection = ModbusTcpGatewayConnection("127.0.0.1", mbap_port)
-        async with async_get_temporary_unit(hass, connection.modbus_params(), 2) as unit:
-            # With its default 1 s response timeout, the bridge answers for the
-            # silent unit before the 5 s network timeout.
-            with pytest.raises(GatewayTargetError):
-                await asyncio.wait_for(
-                    unit.read_holding_registers(REGISTER_HUMIDITY_EXTRACT_AIR, 1), 4
-                )
-    finally:
-        await _stop_cli_gateway(process)
-
-
-async def test_mbap_config_flow_sets_up_real_integration_against_simulated_bridge(
-    hass: HomeAssistant, socket_enabled: None
-) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"})
-    rtu_port = await gateway.start()
-    bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port)
-    mbap_port = await bridge.start()
-    try:
-        flow = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": config_entries.SOURCE_USER}
-        )
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"],
-            {
-                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
-                CONF_HOST: "127.0.0.1",
-                CONF_MODBUS_TCP_PORT: mbap_port,
-            },
-        )
-        assert flow.get("step_id") == "profiles"
-        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"slave_2": "ii_f"})
-        entry = _created_entry(flow)
-        await hass.async_block_till_done()
-
-        assert entry.state is ConfigEntryState.LOADED
-        assert entry.data == {
-            CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
-            CONF_HOST: "127.0.0.1",
-            CONF_NETWORK_PORT: mbap_port,
-        }
-        registry = er.async_get(hass)
-        fan_entity_id = registry.async_get_entity_id(
-            "fan",
-            DOMAIN,
-            room_entity_unique_id(entry.entry_id, "slave_2", "supply_level"),
-        )
-        temperature_entity_id = registry.async_get_entity_id(
-            "sensor",
-            DOMAIN,
-            room_entity_unique_id(entry.entry_id, "slave_2", "extract_air_temperature"),
-        )
-        assert fan_entity_id is not None
-        assert temperature_entity_id is not None
-        await _wait_for_entities(hass, (fan_entity_id, temperature_entity_id))
-        await hass.services.async_call(
-            "fan",
-            "set_percentage",
-            {"entity_id": fan_entity_id, "percentage": 50},
-            blocking=True,
-        )
-        assert gateway.writes >= 3
-
-        diagnostics = await async_get_config_entry_diagnostics(hass, entry)
-        assert diagnostics["entry"]["data"][CONF_HOST] != "127.0.0.1"
-        assert "127.0.0.1" not in json.dumps(diagnostics, cls=ExtendedJSONEncoder)
-    finally:
-        for entry in hass.config_entries.async_entries(DOMAIN):
-            if entry.state is ConfigEntryState.LOADED:
-                await hass.config_entries.async_unload(entry.entry_id)
-        await bridge.close()
-        await gateway.close()
-
-
-async def test_mock_without_units_returns_a_valid_empty_discovery(
-    hass: HomeAssistant, socket_enabled: None
-) -> None:
-    gateway = RtuTcpMockGateway(parse_units(DEFAULT_UNITS), no_units=True)
-    port = await gateway.start()
-    connection = RtuTcpGatewayConnection("127.0.0.1", port)
-
-    try:
-        async with async_get_temporary_unit(hass, connection.modbus_params(), 1) as gateway_unit:
-            assert await read_gateway_node_count(gateway_unit) == 0
-            assert (
-                await discover_gateway_nodes(gateway_unit, connection.unique_id, start=2, end=16)
-                == []
-            )
-    finally:
-        await gateway.close()
-
-
-@pytest.mark.parametrize(
-    ("units", "no_units", "silent_address"),
-    [
-        pytest.param({2: "ii_plain"}, False, 9, id="unknown-address"),
-        pytest.param({2: "ii_plain", 3: "ii_f"}, True, 3, id="no-units"),
-    ],
-)
-async def test_unpaired_addresses_time_out_like_the_gateway(
-    socket_enabled: None, units: dict[int, str], no_units: bool, silent_address: int
-) -> None:
-    gateway = RtuTcpMockGateway(units, no_units=no_units)
-    port = await gateway.start()
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    try:
-        writer.write(_read_frame(silent_address, REGISTER_PRODUCT_ID, 2))
-        await writer.drain()
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(reader.read(1), 0.2)
-
-        # The gateway itself still answers on the same connection.
-        writer.write(_read_frame(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 1))
-        await writer.drain()
-        response = await asyncio.wait_for(reader.readexactly(7), 2)
-        assert response[:5] == bytes((1, 3, 2, 0, 0 if no_units else len(units)))
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        await gateway.close()
-
-
-async def test_close_returns_while_a_client_is_connected(socket_enabled: None) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_plain"})
-    port = await gateway.start()
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    try:
-        writer.write(_read_frame(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 1))
-        await writer.drain()
-        await asyncio.wait_for(reader.readexactly(7), 2)
-
-        await asyncio.wait_for(gateway.close(), 2)
-
-        assert await asyncio.wait_for(reader.read(), 2) == b""
-    finally:
-        writer.close()
-        await writer.wait_closed()
-
-
 @pytest.mark.parametrize("profile", sorted(PROFILE_METADATA))
 def test_mock_sensor_registers_report_the_hardware_placeholders(profile: str) -> None:
     capabilities = PROFILE_METADATA[profile].capabilities
@@ -809,31 +418,1011 @@ def test_mock_external_input_registers_hold_valid_defaults() -> None:
     assert registers[REGISTER_EXTERNAL_INPUT_RUN_ON] == 15
 
 
-def _created_entry(result: Mapping[str, object]) -> config_entries.ConfigEntry:
-    entry = result.get("result")
-    assert isinstance(entry, config_entries.ConfigEntry)
-    return entry
+# ---------------------------------------------------------------------------
+#  RTU-over-TCP gateway and MBAP bridge behavior
+# ---------------------------------------------------------------------------
 
 
-def _read_frame(unit_id: int, address: int, count: int) -> bytes:
-    return rtu_frame(bytes((unit_id, 3)) + request_echo(address, count))
+async def test_mock_gateway_serves_discovery_profiles_and_committed_writes(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    gateway = RtuTcpMockGateway(parse_units(DEFAULT_UNITS))
+    async with _running_gateway(gateway) as port:
+        await _assert_client_discovery_and_write(hass, RtuTcpGatewayConnection("127.0.0.1", port))
+    assert gateway.writes == 3
 
 
-def _mbap_read_request(transaction_id: int, unit_id: int, address: int) -> bytes:
-    pdu = bytes((3,)) + request_echo(address, 1)
-    return (
-        transaction_id.to_bytes(2, "big")
-        + b"\x00\x00"
-        + (len(pdu) + 1).to_bytes(2, "big")
-        + bytes((unit_id,))
-        + pdu
+async def test_mock_gateway_serves_mbap_through_simulated_bridge(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_fc_voc", 3: "ii_f"})
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port)
+        async with _running_mbap_bridge(bridge) as mbap_port:
+            await _assert_client_discovery_and_write(
+                hass, ModbusTcpGatewayConnection("127.0.0.1", mbap_port)
+            )
+    assert gateway.writes == 3
+
+
+async def test_mbap_bridge_preserves_transaction_id_of_a_late_reply(
+    socket_enabled: None,
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"})
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge("0.0.0.0", rtu_port)
+        bridge.inject_late_reply(2)
+        async with (
+            _running_mbap_bridge(bridge) as mbap_port,
+            _tcp_client(mbap_port) as (reader, writer),
+        ):
+            await _send(writer, _mbap_read_request(1, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(_read_mbap_response(reader), 0.05)
+
+            await _send(writer, _mbap_read_request(2, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (1, _HUMIDITY_PDU)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(_read_mbap_response(reader), 0.05)
+
+            await _send(writer, _mbap_read_request(3, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (2, _HUMIDITY_PDU)
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (3, _HUMIDITY_PDU)
+
+
+@pytest.mark.parametrize(
+    ("bridge_exceptions", "expected"),
+    [(False, None), (True, b"\x83\x0b")],
+)
+async def test_mbap_bridge_answers_a_silent_unit_only_with_bridge_exceptions(
+    socket_enabled: None, bridge_exceptions: bool, expected: bytes | None
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"}, silent_units=[2])
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge(
+            "127.0.0.1", rtu_port, backend_timeout=0.1, bridge_exceptions=bridge_exceptions
+        )
+        async with (
+            _running_mbap_bridge(bridge) as mbap_port,
+            _tcp_client(mbap_port) as (reader, writer),
+        ):
+            await _send(writer, _mbap_read_request(7, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            if expected is None:
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(_read_mbap_response(reader), 0.5)
+            else:
+                assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (7, expected)
+
+
+@pytest.mark.parametrize("fault", ["bad-crc", "wrong-function", "wrong-unit"])
+async def test_mbap_bridge_exceptions_report_an_invalid_rtu_reply(
+    socket_enabled: None, fault: str
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"})
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port, bridge_exceptions=True)
+        gateway.inject_fault(fault, 2)
+        async with (
+            _running_mbap_bridge(bridge) as mbap_port,
+            _tcp_client(mbap_port) as (reader, writer),
+        ):
+            for transaction_id in (1, 2):
+                await _send(
+                    writer, _mbap_read_request(transaction_id, 2, REGISTER_HUMIDITY_EXTRACT_AIR)
+                )
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (1, b"\x83\x0b")
+            # The client connection stays open, and the next reply is valid again.
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (2, _HUMIDITY_PDU)
+
+
+@pytest.mark.parametrize("fault", ["bad-crc", "wrong-function", "wrong-unit"])
+async def test_mbap_bridge_closes_client_on_invalid_rtu_reply_without_bridge_exceptions(
+    socket_enabled: None, fault: str
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"})
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port, bridge_exceptions=False)
+        gateway.inject_fault(fault, 2)
+        async with _running_mbap_bridge(bridge) as mbap_port:
+            async with _tcp_client(mbap_port) as (reader, writer):
+                await _send(writer, _mbap_read_request(1, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+                assert await asyncio.wait_for(reader.read(), 2) == b""
+
+            # A subsequent client still succeeds on the same bridge.
+            async with _tcp_client(mbap_port) as (reader, writer):
+                await _send(writer, _mbap_read_request(2, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+                assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (2, _HUMIDITY_PDU)
+
+
+@pytest.mark.parametrize(
+    ("bridge_exceptions", "expected"),
+    [(False, None), (True, b"\x83\x0a")],
+)
+async def test_mbap_bridge_handles_an_unreachable_rtu_side(
+    socket_enabled: None, bridge_exceptions: bool, expected: bytes | None
+) -> None:
+    bridge = MbapRtuTcpMockBridge("127.0.0.1", 5020, bridge_exceptions=bridge_exceptions)
+    async with (
+        _running_mbap_bridge(bridge) as mbap_port,
+        _tcp_client(mbap_port) as (reader, writer),
+    ):
+        with patch.object(
+            bridge, "_open_backend", side_effect=ConnectionRefusedError("RTU side is down")
+        ):
+            await _send(writer, _mbap_read_request(3, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            if expected is None:
+                assert await asyncio.wait_for(reader.read(), 2) == b""
+            else:
+                assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (3, expected)
+
+
+@pytest.mark.parametrize(
+    ("bridge_exceptions", "expected"),
+    [(False, None), (True, b"\x83\x0b")],
+)
+async def test_mbap_bridge_handles_an_rtu_side_that_drops_the_connection(
+    socket_enabled: None, bridge_exceptions: bool, expected: bytes | None
+) -> None:
+    async def drop_connection(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.close()
+
+    backend = await asyncio.start_server(drop_connection, "127.0.0.1", 0)
+    try:
+        backend_port = backend.sockets[0].getsockname()[1]
+        bridge = MbapRtuTcpMockBridge(
+            "127.0.0.1", backend_port, bridge_exceptions=bridge_exceptions
+        )
+        async with (
+            _running_mbap_bridge(bridge) as mbap_port,
+            _tcp_client(mbap_port) as (reader, writer),
+        ):
+            await _send(writer, _mbap_read_request(4, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            if expected is None:
+                # Without bridge exceptions, the bridge closes the client connection.
+                assert await asyncio.wait_for(reader.read(), 2) == b""
+            else:
+                assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (4, expected)
+    finally:
+        backend.close()
+        await backend.wait_closed()
+
+
+async def test_mbap_bridge_forwards_rtu_exceptions_and_writes(socket_enabled: None) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"}, refused=[(2, (41007, 41007))])
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port)
+        async with (
+            _running_mbap_bridge(bridge) as mbap_port,
+            _tcp_client(mbap_port) as (reader, writer),
+        ):
+            # Refused read forwards RTU Illegal Data Address (0x83 0x02).
+            await _send(writer, _mbap_read_request(1, 2, 41007))
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (1, b"\x83\x02")
+
+            # Write to the read-only gateway address forwards 0x86 0x02.
+            await _send(writer, _mbap_write_request(2, 1, REGISTER_GATEWAY_NUMBER_OF_NODES, 3))
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (2, b"\x86\x02")
+            assert gateway.writes == 0
+
+            # Valid single-register write applies and echoes through the bridge.
+            await _send(writer, _mbap_write_request(3, 2, REGISTER_HUMIDITY_STARTING_POINT, 62))
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (
+                3,
+                bytes((6,)) + request_echo(REGISTER_HUMIDITY_STARTING_POINT, 62),
+            )
+            assert gateway.model.peek(2, REGISTER_HUMIDITY_STARTING_POINT) == [62]
+            assert gateway.writes == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(b"\x00\x01\x00\x01\x00\x06\x02", id="nonzero-protocol-id"),
+        pytest.param(b"\x00\x01\x00\x00\x00\x01\x02", id="length-too-small"),
+        pytest.param(b"\x00\x01\x00\x00\x00\xff\x02", id="length-too-large"),
+        pytest.param(
+            _mbap_request(1, 2, bytes((4,)) + request_echo(REGISTER_HUMIDITY_EXTRACT_AIR, 1)),
+            id="unsupported-function",
+        ),
+        pytest.param(_mbap_request(1, 2, b"\x03\xa0\x2e\x00"), id="wrong-pdu-length"),
+    ],
+)
+async def test_mbap_bridge_closes_malformed_requests(socket_enabled: None, payload: bytes) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"})
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port)
+        async with _running_mbap_bridge(bridge) as mbap_port:
+            async with _tcp_client(mbap_port) as (reader, writer):
+                await _send(writer, payload)
+                assert await asyncio.wait_for(reader.read(), 2) == b""
+
+            # A valid client can still connect and read afterward.
+            async with _tcp_client(mbap_port) as (reader, writer):
+                await _send(writer, _mbap_read_request(2, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+                assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (2, _HUMIDITY_PDU)
+
+
+@pytest.mark.parametrize(
+    ("bridge_exceptions", "timeout"),
+    [
+        (False, DEFAULT_MBAP_RESPONSE_TIMEOUT),
+        (True, DEFAULT_MBAP_BRIDGE_EXCEPTION_TIMEOUT),
+    ],
+)
+def test_mbap_bridge_response_timeout_follows_bridge_exceptions(
+    bridge_exceptions: bool, timeout: float
+) -> None:
+    bridge = MbapRtuTcpMockBridge("127.0.0.1", 5020, bridge_exceptions=bridge_exceptions)
+
+    assert bridge.backend_timeout == timeout
+    assert MbapRtuTcpMockBridge("127.0.0.1", 5020, backend_timeout=2.5).backend_timeout == 2.5
+
+
+def test_mbap_bridge_rejects_invalid_options() -> None:
+    with pytest.raises(ValueError, match="port"):
+        MbapRtuTcpMockBridge("127.0.0.1", 0)
+    with pytest.raises(ValueError, match="port"):
+        MbapRtuTcpMockBridge("127.0.0.1", 65536)
+    with pytest.raises(ValueError, match="timeout"):
+        MbapRtuTcpMockBridge("127.0.0.1", 5020, backend_timeout=0)
+    with pytest.raises(ValueError, match="timeout"):
+        MbapRtuTcpMockBridge("127.0.0.1", 5020, backend_timeout=-1)
+
+    bridge = MbapRtuTcpMockBridge("127.0.0.1", 5020)
+    with pytest.raises(ValueError, match="late reply count"):
+        bridge.inject_late_reply(0)
+
+
+async def test_mbap_bridge_connects_on_wildcard_host_and_forwards_gateway_late_fault(
+    socket_enabled: None,
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"})
+    async with _running_gateway(gateway, host="0.0.0.0") as rtu_port:
+        bridge = MbapRtuTcpMockBridge("0.0.0.0", rtu_port, gateway=gateway)
+        gateway.inject_fault("late", 2)
+        async with (
+            _running_mbap_bridge(bridge, host="0.0.0.0") as mbap_port,
+            _tcp_client(mbap_port) as (reader, writer),
+        ):
+            await _send(writer, _mbap_read_request(11, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(_read_mbap_response(reader), 0.05)
+
+            await _send(writer, _mbap_read_request(12, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (11, _HUMIDITY_PDU)
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (12, _HUMIDITY_PDU)
+
+
+async def test_mbap_bridge_enforces_single_client(socket_enabled: None) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"})
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port, single_client=True)
+        async with (
+            _running_mbap_bridge(bridge) as mbap_port,
+            _tcp_client(mbap_port) as (first_reader, first_writer),
+        ):
+            # Exchange one request first so the server definitely accepted the first client.
+            await _send(first_writer, _mbap_read_request(1, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            assert await asyncio.wait_for(_read_mbap_response(first_reader), 2) == (
+                1,
+                _HUMIDITY_PDU,
+            )
+
+            async with _tcp_client(mbap_port) as (second_reader, _second_writer):
+                assert await asyncio.wait_for(second_reader.read(), 2) == b""
+
+            # Rejecting the second client leaves the active session usable.
+            await _send(first_writer, _mbap_read_request(2, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            assert await asyncio.wait_for(_read_mbap_response(first_reader), 2) == (
+                2,
+                _HUMIDITY_PDU,
+            )
+
+
+async def test_mbap_bridge_single_client_serves_consecutive_requests_without_race(
+    socket_enabled: None,
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"}, single_client=True)
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port, single_client=True)
+        async with (
+            _running_mbap_bridge(bridge) as mbap_port,
+            _tcp_client(mbap_port) as (reader, writer),
+        ):
+            for tx_id in range(1, 11):
+                await _send(writer, _mbap_read_request(tx_id, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+                assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (
+                    tx_id,
+                    _HUMIDITY_PDU,
+                )
+
+            async with _tcp_client(mbap_port) as (second_reader, _second_writer):
+                assert await asyncio.wait_for(second_reader.read(), 2) == b""
+
+            await _send(writer, _mbap_read_request(11, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (11, _HUMIDITY_PDU)
+
+
+@pytest.mark.parametrize(
+    ("host", "backend_host"),
+    [
+        ("", "127.0.0.1"),
+        ("0.0.0.0", "127.0.0.1"),
+        ("::", "::1"),
+        ("[::]", "::1"),
+        ("127.0.0.1", "127.0.0.1"),
+        ("::1", "::1"),
+        ("192.0.2.1", "192.0.2.1"),
+        ("localhost", "localhost"),
+    ],
+)
+def test_mbap_bridge_reaches_a_wildcard_backend_through_loopback(
+    host: str, backend_host: str
+) -> None:
+    assert MbapRtuTcpMockBridge(host, 5020).backend_host == backend_host
+
+
+async def test_rtu_gateway_enforces_single_client(socket_enabled: None) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_plain"}, single_client=True)
+    async with (
+        _running_gateway(gateway) as port,
+        _tcp_client(port) as (first_reader, first_writer),
+    ):
+        await _send(first_writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
+        assert await asyncio.wait_for(first_reader.readexactly(len(_AIRFLOW_REPLY)), 2) == (
+            _AIRFLOW_REPLY
+        )
+
+        async with _tcp_client(port) as (second_reader, _second_writer):
+            assert await asyncio.wait_for(second_reader.read(), 2) == b""
+
+        await _send(first_writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
+        assert await asyncio.wait_for(first_reader.readexactly(len(_AIRFLOW_REPLY)), 2) == (
+            _AIRFLOW_REPLY
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_frame",
+    [
+        pytest.param(
+            rtu_frame(bytes((2, 4)) + request_echo(REGISTER_EXTRACT_AIR_FLOW, 2)),
+            id="unsupported-function",
+        ),
+        pytest.param(
+            _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2)[:-1]
+            + bytes((_read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2)[-1] ^ 0xFF,)),
+            id="invalid-crc",
+        ),
+    ],
+)
+async def test_rtu_gateway_closes_client_on_unsupported_function_or_bad_crc(
+    socket_enabled: None, bad_frame: bytes
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_plain"})
+    async with _running_gateway(gateway) as port:
+        async with _tcp_client(port) as (reader, writer):
+            await _send(writer, bad_frame)
+            assert await asyncio.wait_for(reader.read(), 2) == b""
+
+        # Subsequent clients continue to be served normally.
+        async with _tcp_client(port) as (reader, writer):
+            await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
+            assert await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY)), 2) == (
+                _AIRFLOW_REPLY
+            )
+
+
+async def test_rtu_gateway_returns_exception_for_refused_write(socket_enabled: None) -> None:
+    gateway = RtuTcpMockGateway(
+        {2: "ii_f"},
+        refused=[(2, (REGISTER_HUMIDITY_STARTING_POINT, REGISTER_HUMIDITY_STARTING_POINT))],
+    )
+    async with (
+        _running_gateway(gateway) as port,
+        _tcp_client(port) as (reader, writer),
+    ):
+        await _send(writer, _write_frame(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 3))
+        assert await asyncio.wait_for(reader.readexactly(5), 2) == rtu_frame(bytes((1, 0x86, 0x02)))
+
+        await _send(writer, _write_frame(2, REGISTER_HUMIDITY_STARTING_POINT, 60))
+        assert await asyncio.wait_for(reader.readexactly(5), 2) == rtu_frame(bytes((2, 0x86, 0x02)))
+        assert gateway.model.peek(2, REGISTER_HUMIDITY_STARTING_POINT) == [55]
+        assert gateway.writes == 0
+
+
+async def test_server_lifecycle_guards_reject_duplicate_start_and_idle_serve(
+    socket_enabled: None,
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_plain"})
+    with pytest.raises(RuntimeError, match="not running"):
+        await gateway.serve_forever()
+
+    async with _running_gateway(gateway) as rtu_port:
+        with pytest.raises(RuntimeError, match="already running"):
+            await gateway.start()
+
+        bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port)
+        with pytest.raises(RuntimeError, match="not running"):
+            await bridge.serve_forever()
+
+        async with _running_mbap_bridge(bridge):
+            with pytest.raises(RuntimeError, match="already running"):
+                await bridge.start()
+
+
+async def test_mock_without_units_returns_a_valid_empty_discovery(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    gateway = RtuTcpMockGateway(parse_units(DEFAULT_UNITS), no_units=True)
+    async with _running_gateway(gateway) as port:
+        connection = RtuTcpGatewayConnection("127.0.0.1", port)
+        async with async_get_temporary_unit(hass, connection.modbus_params(), 1) as gateway_unit:
+            assert await read_gateway_node_count(gateway_unit) == 0
+            assert (
+                await discover_gateway_nodes(gateway_unit, connection.unique_id, start=2, end=16)
+                == []
+            )
+
+
+@pytest.mark.parametrize(
+    ("units", "no_units", "silent_address"),
+    [
+        pytest.param({2: "ii_plain"}, False, 9, id="unknown-address"),
+        pytest.param({2: "ii_plain", 3: "ii_f"}, True, 3, id="no-units"),
+    ],
+)
+async def test_unpaired_addresses_time_out_like_the_gateway(
+    socket_enabled: None, units: dict[int, str], no_units: bool, silent_address: int
+) -> None:
+    gateway = RtuTcpMockGateway(units, no_units=no_units)
+    async with (
+        _running_gateway(gateway) as port,
+        _tcp_client(port) as (reader, writer),
+    ):
+        await _send(writer, _read_frame(silent_address, REGISTER_PRODUCT_ID, 2))
+        await _assert_no_reply(reader)
+
+        # The gateway itself still answers on the same connection.
+        await _send(writer, _read_frame(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 1))
+        response = await asyncio.wait_for(reader.readexactly(7), 2)
+        assert response[:5] == bytes((1, 3, 2, 0, 0 if no_units else len(units)))
+
+
+async def test_close_returns_while_a_client_is_connected(socket_enabled: None) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_plain"})
+    async with (
+        _running_gateway(gateway) as port,
+        _tcp_client(port) as (reader, writer),
+    ):
+        await _send(writer, _read_frame(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 1))
+        await asyncio.wait_for(reader.readexactly(7), 2)
+
+        await asyncio.wait_for(gateway.close(), 2)
+
+        assert await asyncio.wait_for(reader.read(), 2) == b""
+
+
+# ---------------------------------------------------------------------------
+#  Fault injection, warm-up, runtime commands, and control port
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("action", "expected"),
+    [
+        ("bad-crc", _AIRFLOW_REPLY[:-1] + bytes((_AIRFLOW_REPLY[-1] ^ 0xFF,))),
+        ("short", _AIRFLOW_REPLY[:-2]),
+        ("wrong-unit", rtu_frame(bytes((3,)) + _AIRFLOW_REPLY[1:-2])),
+        ("wrong-function", rtu_frame(bytes((2, 4)) + _AIRFLOW_REPLY[2:-2])),
+        ("wrong-length", rtu_frame(bytes((2, 3, 6)) + _AIRFLOW_REPLY[3:-2] + b"\0\0")),
+        # Write-only faults leave a read reply alone.
+        ("wrong-address", _AIRFLOW_REPLY),
+        ("fragmented", _AIRFLOW_REPLY),
+        ("illegal-address", rtu_frame(bytes((2, 0x83, 0x02)))),
+        ("ack", rtu_frame(bytes((2, 0x83, 0x05)))),
+        ("busy", rtu_frame(bytes((2, 0x83, 0x06)))),
+        ("gateway-path", rtu_frame(bytes((2, 0x83, 0x0A)))),
+        ("gateway-target", rtu_frame(bytes((2, 0x83, 0x0B)))),
+    ],
+)
+async def test_scripted_faults_shape_only_the_next_reply(
+    mock_link: _MockLink, action: str, expected: bytes
+) -> None:
+    gateway, reader, writer = mock_link
+    assert gateway.execute(f"fault 2 {action}") == f"next 1 reply to 2: {action}"
+
+    await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
+    assert await asyncio.wait_for(reader.readexactly(len(expected)), 2) == expected
+
+    await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
+    assert await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY)), 2) == _AIRFLOW_REPLY
+
+
+async def test_scripted_faults_respect_unit_scope_and_repeat_count(socket_enabled: None) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_plain", 3: "ii_f"})
+    assert gateway.execute("fault 2 ack 2") == "next 2 replies to 2: ack"
+
+    async with (
+        _running_gateway(gateway) as port,
+        _tcp_client(port) as (reader, writer),
+    ):
+        # Unit 3 is unaffected by a fault queued for unit 2.
+        await _send(writer, _read_frame(3, REGISTER_HUMIDITY_EXTRACT_AIR, 1))
+        assert await asyncio.wait_for(reader.readexactly(7), 2) == rtu_frame(
+            bytes((3, 3, 2, 0, 48))
+        )
+
+        # Unit 2 receives the scripted ack twice, then recovers.
+        expected_ack = rtu_frame(bytes((2, 0x83, 0x05)))
+        for _ in range(2):
+            await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
+            assert await asyncio.wait_for(reader.readexactly(5), 2) == expected_ack
+
+        await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
+        assert await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY)), 2) == _AIRFLOW_REPLY
+
+
+def test_take_late_fault_honors_unit_availability_scope_and_ordering() -> None:
+    gateway = RtuTcpMockGateway({2: "ii_plain", 3: "ii_f"}, silent_units=[3])
+
+    # Silent and unpaired units never consume a queued late fault.
+    gateway.inject_fault("late", count=1)
+    assert not gateway.take_late_fault(3)
+    assert not gateway.take_late_fault(9)
+    assert gateway.take_late_fault(2)
+    assert not gateway.take_late_fault(2)
+
+    # A leading non-late fault for the same address blocks a queued late fault behind it.
+    gateway.inject_fault("ack", 2)
+    gateway.inject_fault("late", 2)
+    assert not gateway.take_late_fault(2)
+
+    # A fault for another unit does not block unit 2, and count > 1 decrements cleanly.
+    gateway.clear_faults()
+    gateway.inject_fault("ack", 3)
+    gateway.inject_fault("late", 2, count=2)
+    assert gateway.take_late_fault(2)
+    assert gateway.take_late_fault(2)
+    assert not gateway.take_late_fault(2)
+
+
+@pytest.mark.parametrize(
+    ("action", "echo"),
+    [
+        ("wrong-address", request_echo(REGISTER_HUMIDITY_STARTING_POINT + 1, 50)),
+        ("wrong-value", request_echo(REGISTER_HUMIDITY_STARTING_POINT, 51)),
+        # Read-only faults leave a write echo alone.
+        ("wrong-length", request_echo(REGISTER_HUMIDITY_STARTING_POINT, 50)),
+    ],
+)
+async def test_write_echo_faults(mock_link: _MockLink, action: str, echo: bytes) -> None:
+    gateway, reader, writer = mock_link
+    gateway.inject_fault(action, 2)
+
+    await _send(writer, _write_frame(2, REGISTER_HUMIDITY_STARTING_POINT, 50))
+
+    assert await asyncio.wait_for(reader.readexactly(8), 2) == rtu_frame(bytes((2, 6)) + echo)
+    assert gateway.model.peek(2, REGISTER_HUMIDITY_STARTING_POINT) == [50]
+
+
+async def test_timeouts_lost_replies_and_late_replies(mock_link: _MockLink) -> None:
+    gateway, reader, writer = mock_link
+    write = _write_frame(2, REGISTER_HUMIDITY_STARTING_POINT, 50)
+
+    # A lost request never reaches the unit.
+    gateway.inject_fault("timeout", 2)
+    await _send(writer, write)
+    await _assert_no_reply(reader)
+    assert gateway.model.peek(2, REGISTER_HUMIDITY_STARTING_POINT) == [55]
+
+    # A lost reply leaves the write applied.
+    gateway.inject_fault("lost-reply")
+    await _send(writer, write)
+    await _assert_no_reply(reader)
+    assert gateway.model.peek(2, REGISTER_HUMIDITY_STARTING_POINT) == [50]
+
+    gateway.inject_fault("late", 2)
+    await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
+    await _assert_no_reply(reader)
+    await _send(writer, _read_frame(2, REGISTER_RF_LAST_SEEN_AGE, 1))
+    reply = rtu_frame(bytes((2, 3, 2, 0, 0)))
+    assert (
+        await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY) + len(reply)), 2)
+        == _AIRFLOW_REPLY + reply
     )
 
 
-async def _read_mbap_response(reader: asyncio.StreamReader) -> tuple[int, bytes]:
-    header = await reader.readexactly(7)
-    pdu = await reader.readexactly(int.from_bytes(header[4:6], "big") - 1)
-    return int.from_bytes(header[:2], "big"), pdu
+async def test_rates_and_unit_delays(mock_link: _MockLink) -> None:
+    gateway, reader, writer = mock_link
+    request = _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2)
+
+    gateway.execute("drop-rate 1")
+    await _send(writer, request)
+    await _assert_no_reply(reader)
+
+    gateway.execute("drop-rate 0")
+    gateway.execute("corrupt-rate 1")
+    await _send(writer, request)
+    reply = await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY)), 2)
+    assert reply[:-2] == _AIRFLOW_REPLY[:-2]
+    assert rtu_frame(reply[:-2]) != reply
+
+    gateway.execute("corrupt-rate 0")
+    gateway.execute("delay 2 300")
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    await _send(writer, request)
+    assert await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY)), 2) == _AIRFLOW_REPLY
+    assert loop.time() - started >= 0.25
+
+    gateway.execute("delay 2 0")
+    assert gateway.unit_delays == {}
+
+
+async def test_real_client_sees_warmup_refusals_and_locked_set_registers(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"}, warmup_seconds=60, refused=[(2, (41007, 41007))])
+    async with _running_gateway(gateway) as port:
+        connection = RtuTcpGatewayConnection("127.0.0.1", port)
+        async with async_get_temporary_unit(hass, connection.modbus_params(), 2) as unit:
+            with pytest.raises(AcknowledgeError):
+                await unit.read_holding_registers(REGISTER_EXTRACT_AIR_TEMPERATURE, 6)
+            # The merged air-quality block of a -F unit fails as a whole (HW-10).
+            with pytest.raises(IllegalDataAddressError):
+                await unit.read_holding_registers(REGISTER_HUMIDITY_EXTRACT_AIR, 6)
+            with pytest.raises(AcknowledgeError):
+                await unit.read_holding_registers(REGISTER_CURRENT_LEVEL, 1)
+
+            gateway.execute("warmup 0")
+            assert len(await unit.read_holding_registers(REGISTER_EXTRACT_AIR_TEMPERATURE, 6)) == 6
+
+
+async def test_control_port_runs_runtime_commands(socket_enabled: None) -> None:
+    gateway = RtuTcpMockGateway(parse_units(DEFAULT_UNITS))
+    async with _running_gateway(gateway):
+        port = await gateway.start_control()
+        async with _tcp_client(port) as (reader, writer):
+            await _send(writer, b"pair 4 ii_f\nget 1 43901 4\n")
+            assert b"unit 4 paired" in await asyncio.wait_for(reader.readline(), 2)
+            assert await asyncio.wait_for(reader.readline(), 2) == b"43901: [3, 2, 3, 4]\n"
+            with pytest.raises(RuntimeError):
+                await gateway.start_control()
+
+
+def test_runtime_commands_change_the_simulation(tmp_path: Path) -> None:
+    gateway = RtuTcpMockGateway(parse_units(DEFAULT_UNITS))
+    dump = tmp_path / "map.json"
+
+    for command, expected in (
+        ("help", "pair ADDR PROFILE"),
+        ("bogus", "error: unknown command 'bogus'"),
+        ("pair 4 ii_f", "unit 4 paired as ii_f; the gateway lists [2, 3, 4]"),
+        ("unpair 3", "the gateway lists [2, 4]"),
+        ("silent 4 on", "unit 4 drops requests"),
+        ("silent 4 maybe", "error: expected on or off"),
+        ("set 2 41006 55", "address 2 register 41006 = 55"),
+        ("set 2 x 1", "error: invalid number 'x'"),
+        ("get 2 41006 2", "41006: [55, 720]"),
+        ("get 2 41006 200", "error: the count must be between 1 and 125"),
+        ("refuse 2 41007-41008", "address 2 refuses 41007-41008"),
+        ("allow 2 41008", "address 2 allows 41008"),
+        ("flag 2 frost on", "unit 2 frost on"),
+        ("app 2 high", "unit 2 changed as from the app"),
+        ("app 2", "error: usage: app ADDR"),
+        ("reboot 5", "gateway restarted; warm-up 5 s"),
+        ("warmup 0", "warm-up 0 s"),
+        ("warmup nope", "error: invalid warm-up 'nope'"),
+        ("clock -60", "gateway clock offset -60 s"),
+        ("settle 1500", "settle 1500 ms"),
+        ("delay 2 300", "extra reply delay for address 2: 300 ms"),
+        ("delay 50", "reply delay 50 ms"),
+        ("delay x", "error: invalid delay 'x'"),
+        ("delay 9 10", "error: no unit 9 is configured"),
+        ("drop-rate 2", "error: the drop rate must be between 0 and 1"),
+        ("corrupt-rate 0.5", "corrupt rate 0.5"),
+        ("fault * timeout 2", "next 2 replies to *: timeout"),
+        ("fault 9 ack", "error: no unit 9 is configured"),
+        ("fault 2 nope", "error: unknown fault 'nope'"),
+        ("status", "units 2: 300 ms"),
+        ("status", "scripted faults [* timeout x2]"),
+        ("fault clear", "scripted faults cleared"),
+        (f"dump {dump}", "register map written"),
+        (f"dump {tmp_path}", "error: cannot write"),
+    ):
+        output = gateway.execute(command)
+        assert expected in output, (command, output)
+    assert gateway.execute("") == gateway.execute("# comment") == ""
+
+    model = gateway.model
+    assert model.paired == [2, 4]
+    assert model.silent == {4}
+    assert model.refused(2) == {41007}
+    assert model.peek(2, REGISTER_FROST_PROTECTION_ACTIVE) == [1]
+    assert model.peek(2, REGISTER_MODE_STATUS, 3) == [MODE_MANUAL, 230, 230]
+    assert model.clock_offset == -60
+    assert model.settle_seconds == 1.5
+    assert (gateway.response_delay, gateway.unit_delays) == (0.05, {2: 0.3})
+    assert gateway.corrupt_rate == 0.5
+    assert json.loads(dump.read_text(encoding="utf-8"))["units"]["4"]["profile"] == "ii_f"
+
+    assert gateway.execute("delay 2 0") == "extra reply delay for address 2: 0 ms"
+    assert gateway.unit_delays == {}
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(
+            lambda: RtuTcpMockGateway({2: "ii_plain"}, response_delay=-1), id="response-delay"
+        ),
+        pytest.param(lambda: RtuTcpMockGateway({2: "ii_plain"}, drop_rate=2), id="drop-rate"),
+        pytest.param(
+            lambda: RtuTcpMockGateway({2: "ii_plain"}, corrupt_rate=-0.1), id="corrupt-rate"
+        ),
+        pytest.param(
+            lambda: RtuTcpMockGateway({2: "ii_plain"}, unit_delays={2: -1}),
+            id="negative-unit-delay",
+        ),
+        pytest.param(
+            lambda: RtuTcpMockGateway({2: "ii_plain"}, unit_delays={9: 1}),
+            id="unknown-unit-delay",
+        ),
+        pytest.param(
+            lambda: RtuTcpMockGateway({2: "ii_plain"}, settle_seconds=-1), id="settle-seconds"
+        ),
+        pytest.param(
+            lambda: RtuTcpMockGateway({2: "ii_plain"}, silent_units=[9]), id="unknown-silent-unit"
+        ),
+        pytest.param(
+            lambda: RtuTcpMockGateway({2: "ii_plain"}, refused=[(9, (41007, 41007))]),
+            id="unknown-refused-unit",
+        ),
+    ],
+)
+def test_invalid_gateway_options_are_rejected(factory: Callable[[], RtuTcpMockGateway]) -> None:
+    with pytest.raises(ValueError):
+        factory()
+
+
+def test_invalid_scripted_faults_are_rejected() -> None:
+    gateway = RtuTcpMockGateway({2: "ii_plain"})
+
+    with pytest.raises(ValueError):
+        gateway.inject_fault("timeout", 2, count=0)
+    with pytest.raises(ValueError):
+        gateway.inject_fault("explode")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--port", "-1"],
+        ["--port", "70000"],
+        ["--drop-rate", "2"],
+        ["--corrupt-rate", "-1"],
+        ["--settle-ms", "-1"],
+        ["--warmup-seconds", "-5"],
+        ["--response-delay-ms", "-1"],
+        ["--refuse", "2:x"],
+        ["--refuse", "2"],
+        ["--unit-delay", "2:-1"],
+        ["--unit-delay", "x:1"],
+        ["--unit-delay", "2:a"],
+        ["--mbap-port", "-1"],
+        ["--mbap-port", "70000"],
+        ["--mbap-port", "0", "--mbap-response-timeout", "0"],
+        ["--mbap-response-timeout", "1"],
+        ["--mbap-bridge-exceptions"],
+        ["--control-port", "-1"],
+        ["--control-port", "70000"],
+        ["--units", "2:nope"],
+    ],
+)
+def test_parse_args_rejects_invalid_options(argv: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(argv)
+
+
+# ---------------------------------------------------------------------------
+#  CLI lifecycle, MBAP config flow, and end-to-end Home Assistant smoke tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::"])
+async def test_cli_binds_both_listeners_to_the_requested_host(host: str) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"})
+    args = parse_args(
+        [
+            "--host",
+            host,
+            "--port",
+            "0",
+            "--mbap-port",
+            "0",
+            "--mbap-response-timeout",
+            "0.5",
+            "--control-port",
+            "0",
+        ]
+    )
+    with (
+        patch.object(gateway, "start", return_value=5020) as start,
+        patch.object(gateway, "start_control", return_value=5021) as start_control,
+        patch.object(gateway, "serve_forever"),
+        patch.object(gateway, "close"),
+        patch("tools.mock_gateway._read_stdin_commands"),
+        patch("tools.mock_gateway.MbapRtuTcpMockBridge", autospec=True) as bridge,
+    ):
+        bridge.return_value.start.return_value = 1502
+        await _serve(args, gateway)
+
+        start.assert_awaited_once_with(host, 0)
+        start_control.assert_awaited_once_with(host, 0)
+        # The bridge itself maps a wildcard backend host to loopback.
+        assert bridge.call_args.args == (host, 5020)
+        assert bridge.call_args.kwargs["backend_timeout"] == 0.5
+        bridge.return_value.start.assert_awaited_once_with(host, 0)
+
+
+def test_main_handles_errors_and_keyboard_interrupt(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit, match="Could not start mock gateway"):
+        main(["--silent-unit", "9"])
+
+    with pytest.raises(SystemExit, match="Could not write"):
+        main(["--dump-register-map", str(tmp_path)])
+
+    def _raise_keyboard_interrupt(coro: Coroutine[object, None, object]) -> None:
+        coro.close()
+        raise KeyboardInterrupt
+
+    with patch("tools.mock_gateway.asyncio.run", side_effect=_raise_keyboard_interrupt):
+        main(["--port", "0"])
+    assert "Mock Meltem gateway stopped." in capsys.readouterr().out
+
+    def _raise_os_error(coro: Coroutine[object, None, object]) -> None:
+        coro.close()
+        raise OSError("address already in use")
+
+    with (
+        patch("tools.mock_gateway.asyncio.run", side_effect=_raise_os_error),
+        pytest.raises(SystemExit, match="Could not start mock gateway: address already in use"),
+    ):
+        main(["--port", "0"])
+
+
+async def test_cli_starts_mbap_bridge_for_the_existing_mock(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    process, _ = await _start_cli_gateway("--units", "2:ii_f", "--mbap-port", "0")
+    try:
+        async with asyncio.timeout(5):
+            mbap_port = await _read_cli_port(process, _MBAP_READY)
+        connection = ModbusTcpGatewayConnection("127.0.0.1", mbap_port)
+        async with async_get_temporary_unit(hass, connection.modbus_params(), 1) as gateway_unit:
+            assert await read_gateway_node_count(gateway_unit) == 1
+    finally:
+        await _stop_cli_gateway(process)
+
+
+async def test_cli_applies_single_client_limit_to_mbap_bridge(
+    socket_enabled: None,
+) -> None:
+    process, _ = await _start_cli_gateway(
+        "--units", "2:ii_f", "--single-client", "--mbap-port", "0"
+    )
+    try:
+        async with asyncio.timeout(5):
+            mbap_port = await _read_cli_port(process, _MBAP_READY)
+        async with _tcp_client(mbap_port) as (first_reader, first_writer):
+            # Confirm the bridge accepted the first client before opening a second one.
+            await _send(first_writer, _mbap_read_request(1, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            assert await asyncio.wait_for(_read_mbap_response(first_reader), 2) == (
+                1,
+                _HUMIDITY_PDU,
+            )
+
+            async with _tcp_client(mbap_port) as (second_reader, _second_writer):
+                assert await asyncio.wait_for(second_reader.read(), 2) == b""
+
+            await _send(first_writer, _mbap_read_request(2, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+            assert await asyncio.wait_for(_read_mbap_response(first_reader), 2) == (
+                2,
+                _HUMIDITY_PDU,
+            )
+    finally:
+        await _stop_cli_gateway(process)
+
+
+async def test_cli_passes_bridge_exceptions_to_the_mbap_bridge(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    process, _ = await _start_cli_gateway(
+        "--units",
+        "2:ii_f",
+        "--silent-unit",
+        "2",
+        "--mbap-port",
+        "0",
+        "--mbap-bridge-exceptions",
+    )
+    try:
+        async with asyncio.timeout(5):
+            mbap_port = await _read_cli_port(process, _MBAP_READY)
+        connection = ModbusTcpGatewayConnection("127.0.0.1", mbap_port)
+        async with async_get_temporary_unit(hass, connection.modbus_params(), 2) as unit:
+            # With its default 1 s response timeout, the bridge answers for the
+            # silent unit before the 5 s network timeout.
+            with pytest.raises(GatewayTargetError):
+                await asyncio.wait_for(
+                    unit.read_holding_registers(REGISTER_HUMIDITY_EXTRACT_AIR, 1), 4
+                )
+    finally:
+        await _stop_cli_gateway(process)
+
+
+async def test_mbap_config_flow_sets_up_real_integration_against_simulated_bridge(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    gateway = RtuTcpMockGateway({2: "ii_f"})
+    async with _running_gateway(gateway) as rtu_port:
+        bridge = MbapRtuTcpMockBridge("127.0.0.1", rtu_port)
+        async with _running_mbap_bridge(bridge) as mbap_port:
+            try:
+                flow = await hass.config_entries.flow.async_init(
+                    DOMAIN, context={"source": config_entries.SOURCE_USER}
+                )
+                flow = await hass.config_entries.flow.async_configure(
+                    flow["flow_id"],
+                    {
+                        CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                        CONF_HOST: "127.0.0.1",
+                        CONF_MODBUS_TCP_PORT: mbap_port,
+                    },
+                )
+                assert flow.get("step_id") == "profiles"
+                flow = await hass.config_entries.flow.async_configure(
+                    flow["flow_id"], {"slave_2": "ii_f"}
+                )
+                entry = _created_entry(flow)
+                await hass.async_block_till_done()
+
+                assert entry.state is ConfigEntryState.LOADED
+                assert entry.data == {
+                    CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                    CONF_HOST: "127.0.0.1",
+                    CONF_NETWORK_PORT: mbap_port,
+                }
+                registry = er.async_get(hass)
+                fan_entity_id = registry.async_get_entity_id(
+                    "fan",
+                    DOMAIN,
+                    room_entity_unique_id(entry.entry_id, "slave_2", "supply_level"),
+                )
+                temperature_entity_id = registry.async_get_entity_id(
+                    "sensor",
+                    DOMAIN,
+                    room_entity_unique_id(entry.entry_id, "slave_2", "extract_air_temperature"),
+                )
+                assert fan_entity_id is not None
+                assert temperature_entity_id is not None
+                await _wait_for_entities(hass, (fan_entity_id, temperature_entity_id))
+                await hass.services.async_call(
+                    "fan",
+                    "set_percentage",
+                    {"entity_id": fan_entity_id, "percentage": 50},
+                    blocking=True,
+                )
+                assert gateway.writes >= 3
+
+                diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+                assert diagnostics["entry"]["data"][CONF_HOST] != "127.0.0.1"
+                assert "127.0.0.1" not in json.dumps(diagnostics, cls=ExtendedJSONEncoder)
+            finally:
+                await _unload_meltem_entries(hass)
 
 
 async def test_end_to_end_setup_entities_diagnostics_options_and_reconfigure(
@@ -842,7 +1431,6 @@ async def test_end_to_end_setup_entities_diagnostics_options_and_reconfigure(
     gateway_process, port = await _start_cli_gateway("--single-client")
     loop = asyncio.get_running_loop()
     getaddrinfo = loop.getaddrinfo
-    gateway_output = b""
     try:
         flow = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -876,7 +1464,8 @@ async def test_end_to_end_setup_entities_diagnostics_options_and_reconfigure(
             "116852",
         )
 
-        entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        registry = er.async_get(hass)
+        entities = er.async_entries_for_config_entry(registry, entry.entry_id)
         assert {entity.domain for entity in entities} >= {
             "sensor",
             "binary_sensor",
@@ -885,7 +1474,6 @@ async def test_end_to_end_setup_entities_diagnostics_options_and_reconfigure(
             "select",
             "switch",
         }
-        registry = er.async_get(hass)
 
         fan_entity_id = registry.async_get_entity_id(
             "fan",
@@ -897,13 +1485,13 @@ async def test_end_to_end_setup_entities_diagnostics_options_and_reconfigure(
             DOMAIN,
             room_entity_unique_id(entry.entry_id, "slave_2", "extract_level"),
         )
-        assert fan_entity_id is not None
-        assert extract_entity_id is not None
         number_entity_id = registry.async_get_entity_id(
             "number",
             DOMAIN,
             room_entity_unique_id(entry.entry_id, "slave_2", "co2_starting_point"),
         )
+        assert fan_entity_id is not None
+        assert extract_entity_id is not None
         assert number_entity_id is not None
         await _wait_for_entities(hass, (fan_entity_id, extract_entity_id, number_entity_id))
         await hass.services.async_call(
@@ -940,8 +1528,23 @@ async def test_end_to_end_setup_entities_diagnostics_options_and_reconfigure(
         )
         assert entry.options[CONF_MAX_REQUESTS_PER_SECOND] == 5.0
 
-        async def resolve_localhost(host: str, *args: Any, **kwargs: Any) -> Any:
-            return await getaddrinfo("127.0.0.1" if host == "localhost" else host, *args, **kwargs)
+        async def resolve_localhost(
+            host: bytes | str | None,
+            target_port: bytes | str | int | None,
+            *,
+            family: int = 0,
+            type: int = 0,
+            proto: int = 0,
+            flags: int = 0,
+        ) -> object:
+            return await getaddrinfo(
+                "127.0.0.1" if host == "localhost" else host,
+                target_port,
+                family=family,
+                type=type,
+                proto=proto,
+                flags=flags,
+            )
 
         with (
             patch.object(loop, "getaddrinfo", side_effect=resolve_localhost),
@@ -966,11 +1569,8 @@ async def test_end_to_end_setup_entities_diagnostics_options_and_reconfigure(
         assert reconfigure.get("reason") == "reconfigure_successful"
         assert entry.data[CONF_HOST] == "localhost"
     finally:
-        for entry in hass.config_entries.async_entries(DOMAIN):
-            if entry.state is ConfigEntryState.LOADED:
-                await hass.config_entries.async_unload(entry.entry_id)
-        if gateway_process is not None:
-            gateway_output += await _stop_cli_gateway(gateway_process)
+        await _unload_meltem_entries(hass)
+        gateway_output = await _stop_cli_gateway(gateway_process)
     assert b"WRITE unit=2 41120 = 3" in gateway_output
     assert b"WRITE unit=2 41121 = 100" in gateway_output
     assert b"WRITE unit=2 41132 = 0" in gateway_output
@@ -1002,7 +1602,6 @@ async def test_add_unit_flow_reloads_from_the_live_cli_mock(
         source="user",
     )
     entry.add_to_hass(hass)
-    gateway_output = b""
     try:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -1073,9 +1672,7 @@ async def test_no_units_setup_error_can_retry_against_a_live_cli_mock(
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.LOADED
     finally:
-        for entry in hass.config_entries.async_entries(DOMAIN):
-            if entry.state is ConfigEntryState.LOADED:
-                await hass.config_entries.async_unload(entry.entry_id)
+        await _unload_meltem_entries(hass)
         if empty_gateway is not None:
             await _stop_cli_gateway(empty_gateway)
         if working_gateway is not None:
@@ -1093,305 +1690,19 @@ def test_mock_gateway_cli_help() -> None:
     assert "RTU-over-TCP mock" in result.stdout
 
 
-_AIRFLOW_REPLY = rtu_frame(bytes((2, 3, 4)) + (40).to_bytes(2, "big") * 2)
-
-type _MockLink = tuple[RtuTcpMockGateway, asyncio.StreamReader, asyncio.StreamWriter]
-
-
-@pytest.fixture(name="mock_link")
-async def mock_link_fixture(socket_enabled: None) -> AsyncIterator[_MockLink]:
-    gateway = RtuTcpMockGateway({2: "ii_plain"})
-    port = await gateway.start()
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    try:
-        yield gateway, reader, writer
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        await gateway.close()
-
-
-async def _send(writer: asyncio.StreamWriter, frame: bytes) -> None:
-    writer.write(frame)
-    await writer.drain()
-
-
-async def _assert_no_reply(reader: asyncio.StreamReader) -> None:
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(reader.read(1), 0.2)
-
-
-@pytest.mark.parametrize(
-    ("action", "expected"),
-    [
-        ("bad-crc", _AIRFLOW_REPLY[:-1] + bytes((_AIRFLOW_REPLY[-1] ^ 0xFF,))),
-        ("short", _AIRFLOW_REPLY[:-2]),
-        ("wrong-unit", rtu_frame(bytes((3,)) + _AIRFLOW_REPLY[1:-2])),
-        ("wrong-function", rtu_frame(bytes((2, 4)) + _AIRFLOW_REPLY[2:-2])),
-        ("wrong-length", rtu_frame(bytes((2, 3, 6)) + _AIRFLOW_REPLY[3:-2] + b"\0\0")),
-        # Write-only faults leave a read reply alone.
-        ("wrong-address", _AIRFLOW_REPLY),
-        ("fragmented", _AIRFLOW_REPLY),
-        ("illegal-address", rtu_frame(bytes((2, 0x83, 0x02)))),
-        ("ack", rtu_frame(bytes((2, 0x83, 0x05)))),
-        ("busy", rtu_frame(bytes((2, 0x83, 0x06)))),
-        ("gateway-path", rtu_frame(bytes((2, 0x83, 0x0A)))),
-        ("gateway-target", rtu_frame(bytes((2, 0x83, 0x0B)))),
-    ],
-)
-async def test_scripted_faults_shape_only_the_next_reply(
-    mock_link: _MockLink, action: str, expected: bytes
-) -> None:
-    gateway, reader, writer = mock_link
-    assert gateway.execute(f"fault 2 {action}") == f"next 1 reply to 2: {action}"
-
-    await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
-    assert await asyncio.wait_for(reader.readexactly(len(expected)), 2) == expected
-
-    await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
-    assert await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY)), 2) == _AIRFLOW_REPLY
-
-
-@pytest.mark.parametrize(
-    ("action", "echo"),
-    [
-        ("wrong-address", request_echo(REGISTER_HUMIDITY_STARTING_POINT + 1, 50)),
-        ("wrong-value", request_echo(REGISTER_HUMIDITY_STARTING_POINT, 51)),
-        # Read-only faults leave a write echo alone.
-        ("wrong-length", request_echo(REGISTER_HUMIDITY_STARTING_POINT, 50)),
-    ],
-)
-async def test_write_echo_faults(mock_link: _MockLink, action: str, echo: bytes) -> None:
-    gateway, reader, writer = mock_link
-    gateway.inject_fault(action, 2)
-
-    await _send(
-        writer, rtu_frame(bytes((2, 6)) + request_echo(REGISTER_HUMIDITY_STARTING_POINT, 50))
-    )
-
-    assert await asyncio.wait_for(reader.readexactly(8), 2) == rtu_frame(bytes((2, 6)) + echo)
-    assert gateway.model.peek(2, REGISTER_HUMIDITY_STARTING_POINT) == [50]
-
-
-async def test_timeouts_lost_replies_and_late_replies(mock_link: _MockLink) -> None:
-    gateway, reader, writer = mock_link
-    write = rtu_frame(bytes((2, 6)) + request_echo(REGISTER_HUMIDITY_STARTING_POINT, 50))
-
-    # A lost request never reaches the unit.
-    gateway.inject_fault("timeout", 2)
-    await _send(writer, write)
-    await _assert_no_reply(reader)
-    assert gateway.model.peek(2, REGISTER_HUMIDITY_STARTING_POINT) == [55]
-
-    # A lost reply leaves the write applied.
-    gateway.inject_fault("lost-reply")
-    await _send(writer, write)
-    await _assert_no_reply(reader)
-    assert gateway.model.peek(2, REGISTER_HUMIDITY_STARTING_POINT) == [50]
-
-    gateway.inject_fault("late", 2)
-    await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
-    await _assert_no_reply(reader)
-    await _send(writer, _read_frame(2, REGISTER_RF_LAST_SEEN_AGE, 1))
-    reply = rtu_frame(bytes((2, 3, 2, 0, 0)))
-    assert (
-        await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY) + len(reply)), 2)
-        == _AIRFLOW_REPLY + reply
-    )
-
-
-async def test_rates_and_unit_delays(mock_link: _MockLink) -> None:
-    gateway, reader, writer = mock_link
-    request = _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2)
-
-    gateway.execute("drop-rate 1")
-    await _send(writer, request)
-    await _assert_no_reply(reader)
-
-    gateway.execute("drop-rate 0")
-    gateway.execute("corrupt-rate 1")
-    await _send(writer, request)
-    reply = await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY)), 2)
-    assert reply[:-2] == _AIRFLOW_REPLY[:-2]
-    assert reply != _AIRFLOW_REPLY
-
-    gateway.execute("corrupt-rate 0")
-    gateway.execute("delay 2 300")
-    loop = asyncio.get_running_loop()
-    started = loop.time()
-    await _send(writer, request)
-    assert await asyncio.wait_for(reader.readexactly(len(_AIRFLOW_REPLY)), 2) == _AIRFLOW_REPLY
-    assert loop.time() - started >= 0.25
-
-
-async def test_real_client_sees_warmup_refusals_and_locked_set_registers(
-    hass: HomeAssistant, socket_enabled: None
-) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"}, warmup_seconds=60, refused=[(2, (41007, 41007))])
-    port = await gateway.start()
-    connection = RtuTcpGatewayConnection("127.0.0.1", port)
-    try:
-        async with async_get_temporary_unit(hass, connection.modbus_params(), 2) as unit:
-            with pytest.raises(AcknowledgeError):
-                await unit.read_holding_registers(REGISTER_EXTRACT_AIR_TEMPERATURE, 6)
-            # The merged air-quality block of a -F unit fails as a whole (HW-10).
-            with pytest.raises(IllegalDataAddressError):
-                await unit.read_holding_registers(REGISTER_HUMIDITY_EXTRACT_AIR, 6)
-            with pytest.raises(AcknowledgeError):
-                await unit.read_holding_registers(REGISTER_CURRENT_LEVEL, 1)
-
-            gateway.execute("warmup 0")
-            assert len(await unit.read_holding_registers(REGISTER_EXTRACT_AIR_TEMPERATURE, 6)) == 6
-    finally:
-        await gateway.close()
-
-
-async def test_control_port_runs_runtime_commands(socket_enabled: None) -> None:
-    gateway = RtuTcpMockGateway(parse_units(DEFAULT_UNITS))
-    await gateway.start()
-    port = await gateway.start_control()
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    try:
-        await _send(writer, b"pair 4 ii_f\nget 1 43901 4\n")
-        assert b"unit 4 paired" in await asyncio.wait_for(reader.readline(), 2)
-        assert await asyncio.wait_for(reader.readline(), 2) == b"43901: [3, 2, 3, 4]\n"
-        with pytest.raises(RuntimeError):
-            await gateway.start_control()
-    finally:
-        writer.close()
-        await writer.wait_closed()
-        await gateway.close()
-
-
-def test_runtime_commands_change_the_simulation(tmp_path: Path) -> None:
-    gateway = RtuTcpMockGateway(parse_units(DEFAULT_UNITS))
-    dump = tmp_path / "map.json"
-
-    for command, expected in (
-        ("help", "pair ADDR PROFILE"),
-        ("bogus", "error: unknown command 'bogus'"),
-        ("pair 4 ii_f", "unit 4 paired as ii_f; the gateway lists [2, 3, 4]"),
-        ("unpair 3", "the gateway lists [2, 4]"),
-        ("silent 4 on", "unit 4 drops requests"),
-        ("silent 4 maybe", "error: expected on or off"),
-        ("set 2 41006 55", "address 2 register 41006 = 55"),
-        ("set 2 x 1", "error: invalid number 'x'"),
-        ("get 2 41006 2", "41006: [55, 720]"),
-        ("get 2 41006 200", "error: the count must be between 1 and 125"),
-        ("refuse 2 41007-41008", "address 2 refuses 41007-41008"),
-        ("allow 2 41008", "address 2 allows 41008"),
-        ("flag 2 frost on", "unit 2 frost on"),
-        ("app 2 high", "unit 2 changed as from the app"),
-        ("app 2", "error: usage: app ADDR"),
-        ("reboot 5", "gateway restarted; warm-up 5 s"),
-        ("warmup 0", "warm-up 0 s"),
-        ("clock -60", "gateway clock offset -60 s"),
-        ("settle 1500", "settle 1500 ms"),
-        ("delay 2 300", "extra reply delay for address 2: 300 ms"),
-        ("delay 50", "reply delay 50 ms"),
-        ("delay 9 10", "error: no unit 9 is configured"),
-        ("drop-rate 2", "error: the drop rate must be between 0 and 1"),
-        ("corrupt-rate 0.5", "corrupt rate 0.5"),
-        ("fault * timeout 2", "next 2 replies to *: timeout"),
-        ("fault 9 ack", "error: no unit 9 is configured"),
-        ("fault 2 nope", "error: unknown fault 'nope'"),
-        ("status", "scripted faults [* timeout x2]"),
-        ("fault clear", "scripted faults cleared"),
-        (f"dump {dump}", "register map written"),
-        (f"dump {tmp_path}", "error: cannot write"),
-    ):
-        output = gateway.execute(command)
-        assert expected in output, (command, output)
-    assert gateway.execute("") == gateway.execute("# comment") == ""
-
-    model = gateway.model
-    assert model.paired == [2, 4]
-    assert model.silent == {4}
-    assert model.refused(2) == {41007}
-    assert model.peek(2, REGISTER_FROST_PROTECTION_ACTIVE) == [1]
-    assert model.peek(2, REGISTER_MODE_STATUS, 3) == [MODE_MANUAL, 230, 230]
-    assert model.clock_offset == -60
-    assert model.settle_seconds == 1.5
-    assert (gateway.response_delay, gateway.unit_delays) == (0.05, {2: 0.3})
-    assert gateway.corrupt_rate == 0.5
-    assert json.loads(dump.read_text(encoding="utf-8"))["units"]["4"]["profile"] == "ii_f"
-
-
-@pytest.mark.parametrize(
-    "options",
-    [
-        {"response_delay": -1},
-        {"drop_rate": 2},
-        {"corrupt_rate": -0.1},
-        {"unit_delays": {2: -1}},
-        {"unit_delays": {9: 1}},
-        {"settle_seconds": -1},
-        {"silent_units": [9]},
-        {"refused": [(9, (41007, 41007))]},
-    ],
-)
-def test_invalid_gateway_options_are_rejected(options: dict[str, Any]) -> None:
-    with pytest.raises(ValueError):
-        RtuTcpMockGateway({2: "ii_plain"}, **options)
-
-
-def test_invalid_scripted_faults_are_rejected() -> None:
-    gateway = RtuTcpMockGateway({2: "ii_plain"})
-
-    with pytest.raises(ValueError):
-        gateway.inject_fault("timeout", 2, count=0)
-    with pytest.raises(ValueError):
-        gateway.inject_fault("explode")
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["--drop-rate", "2"],
-        ["--corrupt-rate", "-1"],
-        ["--settle-ms", "-1"],
-        ["--warmup-seconds", "-5"],
-        ["--response-delay-ms", "-1"],
-        ["--refuse", "2:x"],
-        ["--refuse", "2"],
-        ["--unit-delay", "2:-1"],
-        ["--unit-delay", "x:1"],
-        ["--unit-delay", "2:a"],
-        ["--mbap-port", "70000"],
-        ["--mbap-port", "0", "--mbap-response-timeout", "0"],
-        ["--mbap-response-timeout", "1"],
-        ["--mbap-bridge-exceptions"],
-        ["--control-port", "70000"],
-        ["--units", "2:nope"],
-    ],
-)
-def test_parse_args_rejects_invalid_options(argv: list[str]) -> None:
-    with pytest.raises(SystemExit):
-        parse_args(argv)
-
-
 async def test_cli_reads_runtime_commands_from_stdin(socket_enabled: None) -> None:
     process, port = await _start_cli_gateway("--units", "2:ii_plain")
     try:
         assert process.stdin is not None
-        assert process.stdout is not None
         process.stdin.write(b"pair 4 ii_f\n")
         await process.stdin.drain()
 
-        async def wait_for_pairing() -> None:
-            assert process.stdout is not None
-            while b"unit 4 paired" not in await process.stdout.readline():
-                pass
-
-        await asyncio.wait_for(wait_for_pairing(), 5)
-        reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        try:
+        async with asyncio.timeout(5):
+            await _read_cli_line(process, "unit 4 paired")
+        async with _tcp_client(port) as (reader, writer):
             await _send(writer, _read_frame(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 3))
             reply = await asyncio.wait_for(reader.readexactly(11), 2)
             assert reply[3:9] == bytes((0, 2, 0, 2, 0, 4))
-        finally:
-            writer.close()
-            await writer.wait_closed()
     finally:
         await _stop_cli_gateway(process)
 

@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import cast
-from unittest.mock import AsyncMock, patch
+from typing import Final, cast
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -14,6 +14,7 @@ from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UN
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.const import DOMAIN
 from custom_components.meltem_ventilation.coordinator import (
@@ -21,27 +22,32 @@ from custom_components.meltem_ventilation.coordinator import (
 )
 from custom_components.meltem_ventilation.models import (
     MeltemIntegrationConfigEntry,
-    RoomConfig,
     RoomState,
 )
 from custom_components.meltem_ventilation.switch import (
+    PARALLEL_UPDATES,
     MeltemIntensiveSwitch,
     MeltemLinkAirflowSwitch,
     async_setup_entry,
 )
 
-from .common import TEST_ENTRY_ID, mock_coordinator, patch_meltem_client, setup_meltem_entry
+from .common import (
+    TEST_ENTRY_ID,
+    TEST_UNIT_1,
+    mock_coordinator,
+    patch_meltem_client,
+    setup_meltem_entry,
+)
 
-_ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
-_ROOM_DATA = [
+_ROOM_DATA: Final = (
     {
         "key": "unit_1",
         "name": "Unit 1",
         "slave": 2,
         "profile": "ii_plain",
         "preview": "ID 1 | basic",
-    }
-]
+    },
+)
 
 
 def _switch(
@@ -50,12 +56,30 @@ def _switch(
     optimistic: bool | None = None,
 ) -> MeltemIntensiveSwitch:
     coordinator = mock_coordinator(data={"unit_1": state or RoomState()})
-    coordinator.optimistic_intensive.return_value = optimistic
-    return MeltemIntensiveSwitch(coordinator, _ROOM)
+    if optimistic is not None:
+        coordinator.optimistic_intensive.return_value = optimistic
+    return MeltemIntensiveSwitch(coordinator, TEST_UNIT_1)
 
 
 def _link_switch() -> MeltemLinkAirflowSwitch:
-    return MeltemLinkAirflowSwitch(mock_coordinator(), _ROOM)
+    return MeltemLinkAirflowSwitch(mock_coordinator(), TEST_UNIT_1)
+
+
+async def _setup_linked_airflow_entry(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> tuple[MockConfigEntry, str]:
+    patch_meltem_client(monkeypatch)
+    entry = await setup_meltem_entry(hass, _ROOM_DATA)
+    entity_id = er.async_get(hass).async_get_entity_id(
+        Platform.SWITCH, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_link_airflow"
+    )
+    assert entity_id is not None
+
+    await hass.services.async_call(
+        Platform.SWITCH, "turn_on", {"entity_id": entity_id}, blocking=True
+    )
+    assert entry.runtime_data.coordinator.airflow_linked("unit_1") is True
+    return entry, entity_id
 
 
 @pytest.mark.parametrize("build", [_switch, _link_switch], ids=("intensive", "link-airflow"))
@@ -68,21 +92,21 @@ def test_switch_entities_are_primary_controls(
 async def test_setup_entry_creates_only_supported_switch_entities() -> None:
     coordinator = mock_coordinator()
     coordinator.rooms = [
-        replace(_ROOM, key="both", subentry_id="sub_both"),
+        replace(TEST_UNIT_1, key="both", subentry_id="sub_both"),
         replace(
-            _ROOM,
+            TEST_UNIT_1,
             key="intensive_only",
             supported_entity_keys=frozenset({"intensive"}),
             subentry_id="sub_intensive",
         ),
         replace(
-            _ROOM,
+            TEST_UNIT_1,
             key="link_only",
             supported_entity_keys=frozenset({"link_airflow"}),
             subentry_id="sub_link",
         ),
         replace(
-            _ROOM,
+            TEST_UNIT_1,
             key="neither",
             supported_entity_keys=frozenset({"supply_level"}),
             subentry_id="sub_neither",
@@ -105,12 +129,26 @@ async def test_setup_entry_creates_only_supported_switch_entities() -> None:
 
     await async_setup_entry(cast(HomeAssistant, None), entry, _add_entities)
 
+    assert PARALLEL_UPDATES == 0
     assert [
-        (subentry_id, [type(entity) for entity in entities]) for entities, subentry_id in added
+        (subentry_id, [(type(entity), entity.unique_id) for entity in entities])
+        for entities, subentry_id in added
     ] == [
-        ("sub_both", [MeltemIntensiveSwitch, MeltemLinkAirflowSwitch]),
-        ("sub_intensive", [MeltemIntensiveSwitch]),
-        ("sub_link", [MeltemLinkAirflowSwitch]),
+        (
+            "sub_both",
+            [
+                (MeltemIntensiveSwitch, f"{DOMAIN}_{TEST_ENTRY_ID}_both_intensive"),
+                (MeltemLinkAirflowSwitch, f"{DOMAIN}_{TEST_ENTRY_ID}_both_link_airflow"),
+            ],
+        ),
+        (
+            "sub_intensive",
+            [(MeltemIntensiveSwitch, f"{DOMAIN}_{TEST_ENTRY_ID}_intensive_only_intensive")],
+        ),
+        (
+            "sub_link",
+            [(MeltemLinkAirflowSwitch, f"{DOMAIN}_{TEST_ENTRY_ID}_link_only_link_airflow")],
+        ),
     ]
 
 
@@ -133,30 +171,44 @@ def test_is_on_reports_the_override(
 
 
 def test_available_when_intensive_status_is_stale() -> None:
-    switch = _switch(RoomState(intensive_active=True))
-    with (
-        patch.object(switch.coordinator, "read_group_available", return_value=False) as available,
-        patch.object(switch.coordinator, "read_group_fresh", return_value=False),
-    ):
-        assert switch.available is True
-        assert switch.is_on is None
-        available.assert_not_called()
+    coordinator = mock_coordinator(
+        data={"unit_1": RoomState(intensive_active=True)},
+        read_group_available=False,
+        read_group_fresh=False,
+    )
+    switch = MeltemIntensiveSwitch(coordinator, TEST_UNIT_1)
+
+    assert switch.available is True
+    assert switch.is_on is None
+    coordinator.read_group_available.assert_not_called()
+    coordinator.read_group_fresh.assert_called_once_with("unit_1", "intensive")
 
 
 def test_intensive_unavailable_when_room_or_coordinator_unavailable() -> None:
-    switch = _switch(RoomState(intensive_active=False))
-    with patch.object(switch.coordinator, "room_available", return_value=False):
-        assert switch.available is False
+    coordinator = mock_coordinator(data={"unit_1": RoomState(intensive_active=False)})
+    switch = MeltemIntensiveSwitch(coordinator, TEST_UNIT_1)
+    assert switch.available is True
 
-    switch.coordinator.last_update_success = False
+    coordinator.room_available.return_value = False
+    assert switch.available is False
+
+    coordinator.room_available.return_value = True
+    coordinator.last_update_success = False
     assert switch.available is False
 
 
 @pytest.mark.parametrize("pending", [True, False])
 def test_pending_override_is_visible_with_stale_readback(pending: bool) -> None:
-    switch = _switch(RoomState(intensive_active=pending), optimistic=pending)
-    with patch.object(switch.coordinator, "read_group_fresh", return_value=False):
-        assert switch.is_on is pending
+    coordinator = mock_coordinator(
+        data={"unit_1": RoomState(intensive_active=not pending)},
+        read_group_fresh=False,
+    )
+    coordinator.optimistic_intensive.return_value = pending
+    switch = MeltemIntensiveSwitch(coordinator, TEST_UNIT_1)
+
+    assert switch.is_on is pending
+    coordinator.optimistic_intensive.assert_called_once_with("unit_1")
+    coordinator.read_group_fresh.assert_not_called()
 
 
 def test_intensive_status_has_its_own_read_health_group() -> None:
@@ -164,52 +216,58 @@ def test_intensive_status_has_its_own_read_health_group() -> None:
 
 
 async def test_turning_on_starts_the_override() -> None:
-    switch = _switch()
+    coordinator = mock_coordinator()
+    switch = MeltemIntensiveSwitch(coordinator, TEST_UNIT_1)
 
-    with patch.object(
-        switch.coordinator, "async_activate_intensive", new_callable=AsyncMock
-    ) as activate:
-        await switch.async_turn_on()
+    await switch.async_turn_on()
 
-    activate.assert_awaited_once_with("unit_1")
+    coordinator.async_activate_intensive.assert_awaited_once_with("unit_1")
+    coordinator.async_deactivate_intensive.assert_not_awaited()
 
 
 async def test_turning_off_cancels_the_override() -> None:
-    switch = _switch(RoomState(intensive_active=True))
+    coordinator = mock_coordinator(data={"unit_1": RoomState(intensive_active=True)})
+    switch = MeltemIntensiveSwitch(coordinator, TEST_UNIT_1)
 
-    with patch.object(
-        switch.coordinator, "async_deactivate_intensive", new_callable=AsyncMock
-    ) as deactivate:
-        await switch.async_turn_off()
+    await switch.async_turn_off()
 
-    deactivate.assert_awaited_once_with("unit_1")
+    coordinator.async_deactivate_intensive.assert_awaited_once_with("unit_1")
+    coordinator.async_activate_intensive.assert_not_awaited()
 
 
 def test_unique_id_uses_the_intensive_key() -> None:
-    assert _switch().unique_id == f"meltem_ventilation_{TEST_ENTRY_ID}_unit_1_intensive"
+    switch = _switch()
+    assert switch.unique_id == f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_intensive"
+    assert switch.translation_key == "intensive"
 
 
 class TestLinkAirflowSwitch:
-    def test_defaults_off_stays_available_and_toggles_coordinator(self) -> None:
-        coordinator = mock_coordinator()
+    def test_stays_available_and_tracks_coordinator_state(self) -> None:
+        coordinator = mock_coordinator(available=False, read_group_available=False)
         coordinator.last_update_success = False
-        coordinator.room_available.return_value = False
-        coordinator.airflow_linked.return_value = False
-        switch = MeltemLinkAirflowSwitch(coordinator, _ROOM)
+        switch = MeltemLinkAirflowSwitch(coordinator, TEST_UNIT_1)
 
-        assert switch.unique_id == f"meltem_ventilation_{TEST_ENTRY_ID}_unit_1_link_airflow"
+        assert switch.unique_id == f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_link_airflow"
+        assert switch.translation_key == "link_airflow"
         assert switch.available is True
         assert switch.is_on is False
+        coordinator.airflow_linked.assert_called_once_with("unit_1")
+
+        coordinator.airflow_linked.return_value = True
+        assert switch.is_on is True
+        assert coordinator.airflow_linked.call_args_list == [call("unit_1"), call("unit_1")]
 
     async def test_turn_on_and_off_update_coordinator(self) -> None:
         coordinator = mock_coordinator()
-        switch = MeltemLinkAirflowSwitch(coordinator, _ROOM)
+        switch = MeltemLinkAirflowSwitch(coordinator, TEST_UNIT_1)
 
         await switch.async_turn_on()
-        coordinator.set_airflow_linked.assert_called_with("unit_1", True)
-
         await switch.async_turn_off()
-        coordinator.set_airflow_linked.assert_called_with("unit_1", False)
+
+        assert coordinator.set_airflow_linked.call_args_list == [
+            call("unit_1", True),
+            call("unit_1", False),
+        ]
 
     @pytest.mark.parametrize(
         ("last_state", "expected"),
@@ -227,7 +285,7 @@ class TestLinkAirflowSwitch:
         self, last_state: State | None, expected: bool | None
     ) -> None:
         coordinator = mock_coordinator()
-        switch = MeltemLinkAirflowSwitch(coordinator, _ROOM)
+        switch = MeltemLinkAirflowSwitch(coordinator, TEST_UNIT_1)
         events: list[str] = []
         coordinator.set_airflow_linked.side_effect = lambda *_args: events.append("restore")
 
@@ -253,6 +311,7 @@ class TestLinkAirflowSwitch:
     @pytest.mark.parametrize(
         ("polling_stopped", "is_stopping", "entry_state", "should_uncouple"),
         [
+            pytest.param(False, None, ConfigEntryState.LOADED, True, id="hass-unset"),
             pytest.param(False, False, None, True, id="no-config-entry"),
             pytest.param(False, False, ConfigEntryState.LOADED, True, id="loaded-entry"),
             pytest.param(True, False, ConfigEntryState.LOADED, False, id="polling-stopped"),
@@ -276,7 +335,7 @@ class TestLinkAirflowSwitch:
     async def test_remove_uncouples_only_while_entry_stays_loaded(
         self,
         polling_stopped: bool,
-        is_stopping: bool,
+        is_stopping: bool | None,
         entry_state: ConfigEntryState | None,
         should_uncouple: bool,
     ) -> None:
@@ -285,12 +344,16 @@ class TestLinkAirflowSwitch:
         coordinator.config_entry = (
             None if entry_state is None else SimpleNamespace(state=entry_state)
         )
-        switch = MeltemLinkAirflowSwitch(coordinator, _ROOM)
-        switch.hass = cast(HomeAssistant, SimpleNamespace(is_stopping=is_stopping))
+        switch = MeltemLinkAirflowSwitch(coordinator, TEST_UNIT_1)
+        if is_stopping is not None:
+            switch.hass = cast(HomeAssistant, SimpleNamespace(is_stopping=is_stopping))
 
-        with patch("homeassistant.helpers.entity.Entity.async_will_remove_from_hass"):
+        with patch(
+            "homeassistant.helpers.entity.Entity.async_will_remove_from_hass"
+        ) as super_remove:
             await switch.async_will_remove_from_hass()
 
+        super_remove.assert_awaited_once_with()
         if should_uncouple:
             coordinator.set_airflow_linked.assert_called_once_with("unit_1", False)
         else:
@@ -299,18 +362,8 @@ class TestLinkAirflowSwitch:
     async def test_reload_keeps_coupling_without_uncoupling_during_unload(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        patch_meltem_client(monkeypatch)
-        entry = await setup_meltem_entry(hass, _ROOM_DATA)
-        entity_id = er.async_get(hass).async_get_entity_id(
-            Platform.SWITCH, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_link_airflow"
-        )
-        assert entity_id is not None
-
-        await hass.services.async_call(
-            Platform.SWITCH, "turn_on", {"entity_id": entity_id}, blocking=True
-        )
+        entry, entity_id = await _setup_linked_airflow_entry(hass, monkeypatch)
         old_coordinator = entry.runtime_data.coordinator
-        assert old_coordinator.airflow_linked("unit_1") is True
 
         with patch.object(
             old_coordinator, "set_airflow_linked", wraps=old_coordinator.set_airflow_linked
@@ -320,6 +373,7 @@ class TestLinkAirflowSwitch:
 
         set_linked.assert_not_called()
         assert old_coordinator.airflow_linked("unit_1") is True
+        assert entry.runtime_data.coordinator is not old_coordinator
         assert entry.runtime_data.coordinator.airflow_linked("unit_1") is True
         state = hass.states.get(entity_id)
         assert state is not None
@@ -329,52 +383,32 @@ class TestLinkAirflowSwitch:
     async def test_disabling_switch_in_registry_uncouples_airflow(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        patch_meltem_client(monkeypatch)
-        entry = await setup_meltem_entry(hass, _ROOM_DATA)
-        registry = er.async_get(hass)
-        entity_id = registry.async_get_entity_id(
-            Platform.SWITCH, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_link_airflow"
-        )
-        assert entity_id is not None
-
-        await hass.services.async_call(
-            Platform.SWITCH, "turn_on", {"entity_id": entity_id}, blocking=True
-        )
+        entry, entity_id = await _setup_linked_airflow_entry(hass, monkeypatch)
         coordinator = entry.runtime_data.coordinator
-        assert coordinator.airflow_linked("unit_1") is True
 
-        registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+        er.async_get(hass).async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.USER)
         await hass.async_block_till_done()
 
         assert coordinator.airflow_linked("unit_1") is False
+        assert hass.states.get(entity_id) is None
         assert await hass.config_entries.async_unload(entry.entry_id)
 
     async def test_renaming_entity_id_preserves_coupling_in_place_and_across_reload(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        patch_meltem_client(monkeypatch)
-        entry = await setup_meltem_entry(hass, _ROOM_DATA)
-        registry = er.async_get(hass)
-        entity_id = registry.async_get_entity_id(
-            Platform.SWITCH, DOMAIN, f"{DOMAIN}_{entry.entry_id}_unit_1_link_airflow"
-        )
-        assert entity_id is not None
-
-        await hass.services.async_call(
-            Platform.SWITCH, "turn_on", {"entity_id": entity_id}, blocking=True
-        )
+        entry, entity_id = await _setup_linked_airflow_entry(hass, monkeypatch)
         coordinator = entry.runtime_data.coordinator
-        assert coordinator.airflow_linked("unit_1") is True
 
         renamed_id = "switch.meltem_custom_link_airflow"
         with patch.object(
             coordinator, "set_airflow_linked", wraps=coordinator.set_airflow_linked
         ) as set_linked:
-            registry.async_update_entity(entity_id, new_entity_id=renamed_id)
+            er.async_get(hass).async_update_entity(entity_id, new_entity_id=renamed_id)
             await hass.async_block_till_done()
 
         set_linked.assert_not_called()
         assert coordinator.airflow_linked("unit_1") is True
+        assert hass.states.get(entity_id) is None
         renamed_state = hass.states.get(renamed_id)
         assert renamed_state is not None
         assert renamed_state.state == STATE_ON

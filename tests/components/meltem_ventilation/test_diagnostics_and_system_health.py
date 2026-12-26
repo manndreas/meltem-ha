@@ -4,20 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import json
-import types
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 from homeassistant.components.diagnostics import REDACTED
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.components.system_health import SystemHealthRegistration
+from homeassistant.config_entries import ConfigEntryState, ConfigSubentryData
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.json import ExtendedJSONEncoder, JSONEncoder
+from modbus_connection.mock import MockModbusConnection
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.const import (
@@ -42,6 +44,7 @@ from custom_components.meltem_ventilation.diagnostics import (
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
+    MeltemRuntimeData,
     ReadHealth,
     RoomConfig,
     RoomReadError,
@@ -76,7 +79,7 @@ _ROOM = RoomConfig(
 
 def _coordinator() -> MagicMock:
     coordinator = mock_coordinator(data={"unit_1": RoomState(target_level=40)})
-    coordinator.client = MagicMock()
+    coordinator.client = create_autospec(MeltemModbusClient, instance=True)
     coordinator.rooms = [_ROOM]
     coordinator.state_room_count = 1
     coordinator.last_job_error = None
@@ -84,7 +87,7 @@ def _coordinator() -> MagicMock:
     coordinator.next_poll_delay = 0.25
     coordinator.poll_scheduled = True
     coordinator.data_health_attributes.return_value = {}
-    coordinator.async_discover_gateway_units = AsyncMock(return_value=[2, 3])
+    coordinator.async_discover_gateway_units.return_value = [2, 3]
     coordinator.client.transport_diagnostics.return_value = {
         "consecutive_timeouts": 0,
         "link_recycles": 1,
@@ -93,29 +96,74 @@ def _coordinator() -> MagicMock:
     return coordinator
 
 
-def _entry(hass: HomeAssistant, *, with_runtime: bool = True) -> MockConfigEntry:
+def _entry(
+    hass: HomeAssistant,
+    *,
+    with_runtime: bool = True,
+    loaded: bool = False,
+    title: str = "Meltem",
+    data: Mapping[str, object] | None = None,
+    options: Mapping[str, object] | None = None,
+    version: int = 1,
+    subentries_data: Sequence[ConfigSubentryData] | None = None,
+    coordinator: MagicMock | MeltemDataUpdateCoordinator | None = None,
+) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
-        title="Meltem",
-        data={CONF_PORT: _PORT, CONF_ROOMS: [{"key": "unit_1", "slave": 2}]},
-        options={CONF_PORT: _PORT},
-        version=1,
+        title=title,
+        data=(
+            {CONF_PORT: _PORT, CONF_ROOMS: [{"key": "unit_1", "slave": 2}]}
+            if data is None
+            else dict(data)
+        ),
+        options={CONF_PORT: _PORT} if (options is None and data is None) else dict(options or {}),
+        subentries_data=subentries_data,
+        version=version,
         source="user",
     )
     entry.add_to_hass(hass)
-    if with_runtime:
-        entry.runtime_data = types.SimpleNamespace(coordinator=_coordinator())
+    if coordinator is not None:
+        entry.runtime_data = MeltemRuntimeData(coordinator=coordinator)
+    elif with_runtime:
+        entry.runtime_data = MeltemRuntimeData(coordinator=_coordinator())
+    if loaded:
+        entry.mock_state(hass, ConfigEntryState.LOADED)
     return entry
 
 
 def _loaded_coordinator(hass: HomeAssistant) -> MagicMock:
-    entry = _entry(hass)
-    entry.mock_state(hass, ConfigEntryState.LOADED)
-    coordinator: MagicMock = entry.runtime_data.coordinator
+    coordinator: MagicMock = _entry(hass, loaded=True).runtime_data.coordinator
     return coordinator
 
 
-def _dump(diagnostics: dict[str, Any]) -> str:
+@asynccontextmanager
+async def _real_coordinator_entry(
+    hass: HomeAssistant,
+    link: MockModbusConnection,
+) -> AsyncIterator[tuple[MockConfigEntry, MeltemDataUpdateCoordinator, MeltemModbusClient]]:
+    """Yield a config entry backed by a real coordinator and in-memory Modbus link."""
+
+    link.for_unit(1).holding.update({43901: 1, 43902: [2]})
+    client = MeltemModbusClient(link.for_unit, port=_PORT)
+    entry = _entry(hass, with_runtime=False)
+    coordinator = MeltemDataUpdateCoordinator(
+        hass,
+        config_entry=entry,
+        client=client,
+        rooms=[_ROOM],
+        max_requests_per_second=10.0,
+    )
+    entry.runtime_data = MeltemRuntimeData(coordinator=coordinator)
+    try:
+        yield entry, coordinator, client
+    finally:
+        try:
+            await coordinator.async_shutdown()
+        finally:
+            client.shutdown()
+
+
+def _dump(diagnostics: Mapping[str, object]) -> str:
     return json.dumps(diagnostics, cls=ExtendedJSONEncoder)
 
 
@@ -125,9 +173,15 @@ class TestDiagnostics:
         self, hass: HomeAssistant, with_runtime: bool
     ) -> None:
         name = "Meltem M-WRG-II (R00AB12)"
-        entry = MockConfigEntry(
-            domain=DOMAIN,
-            title="Meltem",
+        coordinator = None
+        if with_runtime:
+            coordinator = _coordinator()
+            coordinator.rooms = [
+                replace(_ROOM, name=name, name_is_device_name=True, app_setup_code="R00AB12")
+            ]
+        entry = _entry(
+            hass,
+            with_runtime=with_runtime,
             data={CONF_PORT: _PORT},
             subentries_data=[
                 unit_subentry_data(
@@ -141,22 +195,21 @@ class TestDiagnostics:
                     }
                 )
             ],
+            coordinator=coordinator,
         )
-        entry.add_to_hass(hass)
-        if with_runtime:
-            coordinator = _coordinator()
-            coordinator.rooms = [
-                replace(_ROOM, name=name, name_is_device_name=True, app_setup_code="R00AB12")
-            ]
-            entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
 
         result = await async_get_config_entry_diagnostics(hass, entry)
 
         assert "R00AB12" not in _dump(result)
-        assert result["entry"]["units"][0]["title"] == f"Meltem M-WRG-II ({REDACTED})"
+        unit = result["entry"]["units"][0]
+        assert unit["title"] == f"Meltem M-WRG-II ({REDACTED})"
+        assert unit["data"]["app_setup_code"] == REDACTED
         if with_runtime:
             assert result["coordinator"]["rooms"][0]["name"] == f"Meltem M-WRG-II ({REDACTED})"
-        assert next(iter(entry.subentries.values())).title == name
+            assert result["coordinator"]["rooms"][0]["app_setup_code"] == REDACTED
+        subentry = next(iter(entry.subentries.values()))
+        assert subentry.title == name
+        assert subentry.data["app_setup_code"] == "R00AB12"
 
     @pytest.mark.parametrize("fresh", [True, False])
     async def test_raw_mode_registers_report_freshness_without_normalizing(
@@ -192,22 +245,31 @@ class TestDiagnostics:
         assert not RoomState(mode_status_raw=(2, 80, 0)).has_data
 
     @pytest.mark.parametrize("with_runtime", [False, True])
-    @pytest.mark.parametrize("connection_type", [CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP])
+    @pytest.mark.parametrize(
+        ("connection_type", "network_port"),
+        [(CONNECTION_RTU_OVER_TCP, 5020), (CONNECTION_MODBUS_TCP, 502)],
+    )
     async def test_network_host_is_redacted(
-        self, hass: HomeAssistant, with_runtime: bool, connection_type: str
+        self,
+        hass: HomeAssistant,
+        with_runtime: bool,
+        connection_type: str,
+        network_port: int,
     ) -> None:
-        entry = _entry(hass, with_runtime=with_runtime)
-        hass.config_entries.async_update_entry(
-            entry,
+        entry = _entry(
+            hass,
+            with_runtime=with_runtime,
             data={
                 CONF_CONNECTION_TYPE: connection_type,
                 CONF_HOST: "private-bridge.local",
-                CONF_NETWORK_PORT: 502 if connection_type == CONNECTION_MODBUS_TCP else 5020,
+                CONF_NETWORK_PORT: network_port,
             },
         )
         if with_runtime:
             coordinator = entry.runtime_data.coordinator
-            coordinator.last_job_error = MeltemModbusError("socket://private-bridge.local:5020")
+            coordinator.last_job_error = MeltemModbusError(
+                f"socket://private-bridge.local:{network_port}"
+            )
             coordinator.async_discover_gateway_units.side_effect = MeltemModbusError(
                 "private-bridge.local is unavailable"
             )
@@ -224,20 +286,30 @@ class TestDiagnostics:
         result = await async_get_config_entry_diagnostics(hass, entry)
         assert "private-bridge.local" not in _dump(result)
         assert result["entry"]["data"][CONF_HOST] == REDACTED
+        if with_runtime:
+            diagnostics = result["coordinator"]
+            assert diagnostics["last_job_error"] == f"socket://{REDACTED}:{network_port}"
+            assert diagnostics["gateway_probe_error"] == (
+                f"MeltemModbusError: {REDACTED} is unavailable"
+            )
+            assert diagnostics["last_room_errors"]["unit_1"]["error"] == f"{REDACTED} failed"
+            assert (
+                diagnostics["room_states"]["unit_1"]["group_read_health"][0][1]["last_error"]
+                == f"{REDACTED} failed"
+            )
 
     async def test_short_network_host_redaction_keeps_unrelated_words(
         self, hass: HomeAssistant
     ) -> None:
-        entry = _entry(hass)
-        hass.config_entries.async_update_entry(
-            entry,
+        entry = _entry(
+            hass,
+            loaded=True,
             data={
                 CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
                 CONF_HOST: "io",
                 CONF_NETWORK_PORT: 5020,
             },
         )
-        entry.mock_state(hass, ConfigEntryState.LOADED)
         coordinator = entry.runtime_data.coordinator
         coordinator.last_job_error = MeltemModbusError(
             "ConnectionError on rtu-over-tcp://io:5020 during radio check"
@@ -251,42 +323,36 @@ class TestDiagnostics:
         assert info["last_job_error"] == expected
 
     async def test_write_confirmations_and_read_health_redact_endpoints_and_setup_codes(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, link: MockModbusConnection
     ) -> None:
-        from modbus_connection.mock import MockModbusConnection
-
-        link = MockModbusConnection()
-        link.for_unit(1).holding.update({43901: 1, 43902: [2]})
-        client = MeltemModbusClient(link.for_unit, port=_PORT)
-        entry = _entry(hass, with_runtime=False)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass,
-            config_entry=entry,
-            client=client,
-            rooms=[_ROOM],
-            max_requests_per_second=10.0,
-        )
-        coordinator.data = {
-            "unit_1": RoomState(target_level=40).with_read_health(
-                "flow_control", ReadHealth(last_error=f"Lost {_PORT} for R00AB12")
+        async with _real_coordinator_entry(hass, link) as (entry, coordinator, _client):
+            coordinator.data = {
+                "unit_1": RoomState(target_level=40).with_read_health(
+                    "flow_control", ReadHealth(last_error=f"Lost {_PORT} for R00AB12")
+                )
+            }
+            coordinator.write_confirmations.record_pending("unit_1", "airflow_levels", (50, 50))
+            coordinator.write_confirmations.set_status(
+                "unit_1",
+                "airflow_levels",
+                "failed",
+                error=f"Write to {_PORT} for R00CD34 failed",
             )
-        }
-        coordinator.write_confirmations.record_pending("unit_1", "airflow_levels", (50, 50))
-        coordinator.write_confirmations.set_status(
-            "unit_1",
-            "airflow_levels",
-            "failed",
-            error=f"Write to {_PORT} for R00CD34 failed",
-        )
-        entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
 
-        health_attrs = coordinator.data_health_attributes("unit_1")
-        diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+            health_attrs = coordinator.data_health_attributes("unit_1")
+            diagnostics = await async_get_config_entry_diagnostics(hass, entry)
 
         assert health_attrs["flow_control"]["last_error"] == f"Lost {REDACTED} for {REDACTED}"
         write_health = health_attrs["writes"]["airflow_levels"]
         assert isinstance(write_health, dict)
         assert write_health["last_error"] == f"Write to {REDACTED} for {REDACTED} failed"
+        assert diagnostics["coordinator"]["gateway_units"] == [2]
+        assert (
+            diagnostics["coordinator"]["room_states"]["unit_1"]["group_read_health"][0][1][
+                "last_error"
+            ]
+            == f"Lost {REDACTED} for {REDACTED}"
+        )
         assert (
             diagnostics["coordinator"]["write_confirmations"]["unit_1"]["airflow_levels"][
                 "last_error"
@@ -296,15 +362,31 @@ class TestDiagnostics:
         assert _SECRET not in _dump(diagnostics)
         assert "R00AB12" not in _dump(diagnostics)
         assert "R00CD34" not in _dump(diagnostics)
-        client.shutdown()
 
     @pytest.mark.parametrize("with_runtime", [False, True])
     async def test_setup_codes_are_redacted_everywhere_without_mutating_sources(
         self, hass: HomeAssistant, with_runtime: bool
     ) -> None:
-        entry = _entry(hass, with_runtime=with_runtime)
-        entry.data[CONF_ROOMS][0].update(app_setup_code="R00AB12", preview="R-Code R00AB12 | ID 42")
-        entry.data[CONF_ROOMS].append({"key": "unit_2", "preview": "R-Code R000123 | ID 43"})
+        entry = _entry(
+            hass,
+            with_runtime=with_runtime,
+            data={
+                CONF_PORT: _PORT,
+                CONF_ROOMS: [
+                    {
+                        "key": "unit_1",
+                        "slave": 2,
+                        "app_setup_code": "R00AB12",
+                        "preview": "R-Code R00AB12 | ID 42",
+                    },
+                    {
+                        "key": "unit_2",
+                        "app_setup_code": None,
+                        "preview": "R-Code R000123 | ID 43",
+                    },
+                ],
+            },
+        )
         original_data = deepcopy(dict(entry.data))
         if with_runtime:
             coordinator = entry.runtime_data.coordinator
@@ -333,9 +415,25 @@ class TestDiagnostics:
         assert "not-a-formatted-code" not in rendered
         assert result["entry"]["data"][CONF_ROOMS][0]["app_setup_code"] == REDACTED
         assert result["entry"]["data"][CONF_ROOMS][0]["preview"] == f"R-Code {REDACTED} | ID 42"
+        assert result["entry"]["data"][CONF_ROOMS][1]["app_setup_code"] is None
+        assert result["entry"]["data"][CONF_ROOMS][1]["preview"] == f"R-Code {REDACTED} | ID 43"
         assert dict(entry.data) == original_data
         if with_runtime:
             coordinator = entry.runtime_data.coordinator
+            diagnostics = result["coordinator"]
+            assert diagnostics["last_job_error"] == f"Read {REDACTED} failed"
+            assert diagnostics["gateway_probe_error"] == (
+                f"MeltemModbusError: Probe {REDACTED} failed"
+            )
+            assert (
+                diagnostics["room_states"]["unit_1"]["group_read_health"][0][1]["last_error"]
+                == f"Read {REDACTED} failed"
+            )
+            assert diagnostics["transport"] == {
+                "error": f"{REDACTED} failed",
+                "detail": f"embedded{REDACTED}suffix",
+                "app_setup_code": REDACTED,
+            }
             assert coordinator.rooms == [
                 replace(_ROOM, app_setup_code="R00AB12", preview="R-Code R00AB12 | ID 42")
             ]
@@ -420,6 +518,7 @@ class TestDiagnostics:
                     last_successful_read=read_at,
                     consecutive_failures=1,
                     last_error="temporary failure",
+                    last_success_monotonic=1234.5,
                 ),
             )
         }
@@ -470,30 +569,34 @@ class TestDiagnostics:
         entry = _entry(hass)
         coordinator = entry.runtime_data.coordinator
         cumulative = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
-        cumulative.record_request("no_answer")
-        cumulative.record_link_recycle()
-        cumulative.record_read_failure("unit_1", "flow")
-        cumulative.record_write_issue("unit_1", "airflow_levels", "mismatch")
-        coordinator.cumulative_diagnostics = cumulative
+        try:
+            cumulative.record_request("no_answer")
+            cumulative.record_link_recycle()
+            cumulative.record_read_failure("unit_1", "flow")
+            cumulative.record_write_issue("unit_1", "airflow_levels", "mismatch")
+            coordinator.cumulative_diagnostics = cumulative
 
-        result = await async_get_config_entry_diagnostics(hass, entry)
+            result = await async_get_config_entry_diagnostics(hass, entry)
 
-        assert result["coordinator"]["cumulative_diagnostics"] == {
-            "period_started_at": cumulative.period_started_at,
-            "transport": {
-                "request_attempts": 1,
-                "request_failures": 1,
-                "request_failures_by_category": {
-                    "no_answer": 1,
-                    "modbus_exception": 0,
-                    "other": 0,
+            assert result["coordinator"]["cumulative_diagnostics"] == {
+                "period_started_at": cumulative.period_started_at,
+                "transport": {
+                    "request_attempts": 1,
+                    "request_failures": 1,
+                    "request_failures_by_category": {
+                        "no_answer": 1,
+                        "modbus_exception": 0,
+                        "other": 0,
+                    },
+                    "successful_attempts": 0,
+                    "link_recycles": 1,
                 },
-                "successful_attempts": 0,
-                "link_recycles": 1,
-            },
-            "read_failures": {"unit_1": {"flow": 1}},
-            "write_issues": {"unit_1": {"readback_mismatch": {"airflow_levels": 1}}},
-        }
+                "read_failures": {"unit_1": {"flow": 1}},
+                "write_issues": {"unit_1": {"readback_mismatch": {"airflow_levels": 1}}},
+            }
+        finally:
+            cumulative.close()
+            await cumulative.async_flush()
 
     async def test_reports_a_failing_gateway_probe(self, hass: HomeAssistant) -> None:
         entry = _entry(hass)
@@ -516,30 +619,18 @@ class TestDiagnostics:
         assert result["coordinator"]["unavailable_rooms"] == ["unit_1"]
 
     async def test_captures_transport_counters_before_discovery_probe(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, link: MockModbusConnection
     ) -> None:
-        from modbus_connection.mock import MockModbusConnection
+        async with _real_coordinator_entry(hass, link) as (entry, coordinator, client):
+            client._policy._consecutive_timeouts = 2
+            coordinator._last_job_error = MeltemModbusError(f"Job failed at {_PORT}")
 
-        link = MockModbusConnection()
-        link.for_unit(1).holding.update({43901: 1, 43902: [2]})
-        client = MeltemModbusClient(link.for_unit, port=_PORT)
-        client._policy._consecutive_timeouts = 2
-        entry = _entry(hass, with_runtime=False)
-        coordinator = MeltemDataUpdateCoordinator(
-            hass,
-            config_entry=entry,
-            client=client,
-            rooms=[_ROOM],
-            max_requests_per_second=10.0,
-        )
-        coordinator._last_job_error = MeltemModbusError(f"Job failed at {_PORT}")
-        entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
+            result = await async_get_config_entry_diagnostics(hass, entry)
 
-        result = await async_get_config_entry_diagnostics(hass, entry)
-
-        assert result["coordinator"]["transport"]["consecutive_timeouts"] == 2
-        assert result["coordinator"]["last_job_error"] == f"Job failed at {REDACTED}"
-        client.shutdown()
+            assert result["coordinator"]["gateway_units"] == [2]
+            assert result["coordinator"]["transport"]["consecutive_timeouts"] == 2
+            assert client.transport_diagnostics()["consecutive_timeouts"] == 0
+            assert result["coordinator"]["last_job_error"] == f"Job failed at {REDACTED}"
 
     async def test_survives_an_entry_without_runtime_data(
         self,
@@ -605,13 +696,11 @@ class TestDiagnostics:
     async def test_redacts_case_ipv6_trailing_dot_and_malformed_entry_secrets(
         self,
         hass: HomeAssistant,
-        data: dict[str, Any],
+        data: Mapping[str, object],
         message: str,
         expected: str,
     ) -> None:
-        entry = _entry(hass)
-        hass.config_entries.async_update_entry(entry, data=data)
-        entry.mock_state(hass, ConfigEntryState.LOADED)
+        entry = _entry(hass, loaded=True, data=data)
         entry.runtime_data.coordinator.last_job_error = MeltemModbusError(message)
 
         result = await async_get_config_entry_diagnostics(hass, entry)
@@ -625,8 +714,7 @@ class TestDiagnostics:
         self, hass: HomeAssistant, with_runtime: bool
     ) -> None:
         title = f"Meltem ({_PORT})"
-        entry = _entry(hass, with_runtime=with_runtime)
-        hass.config_entries.async_update_entry(entry, title=title)
+        entry = _entry(hass, with_runtime=with_runtime, title=title)
 
         result = await async_get_config_entry_diagnostics(hass, entry)
 
@@ -649,9 +737,7 @@ class TestDiagnostics:
             coordinator.safe_data = {"unit_1": RoomState(target_level=90)}
             return [2]
 
-        coordinator.async_discover_gateway_units = AsyncMock(
-            side_effect=_discover_with_concurrent_mutation
-        )
+        coordinator.async_discover_gateway_units.side_effect = _discover_with_concurrent_mutation
 
         result = await async_get_config_entry_diagnostics(hass, entry)
         diagnostics = result["coordinator"]
@@ -671,10 +757,10 @@ class TestDiagnostics:
         entry = _entry(hass)
 
         async def _hang() -> list[int]:
-            await asyncio.sleep(5)
+            await asyncio.Event().wait()
             return [2]
 
-        entry.runtime_data.coordinator.async_discover_gateway_units = AsyncMock(side_effect=_hang)
+        entry.runtime_data.coordinator.async_discover_gateway_units.side_effect = _hang
 
         result = await async_get_config_entry_diagnostics(hass, entry)
         diagnostics = result["coordinator"]
@@ -686,8 +772,8 @@ class TestDiagnostics:
         self, hass: HomeAssistant
     ) -> None:
         entry = _entry(hass)
-        entry.runtime_data.coordinator.async_discover_gateway_units = AsyncMock(
-            side_effect=asyncio.CancelledError
+        entry.runtime_data.coordinator.async_discover_gateway_units.side_effect = (
+            asyncio.CancelledError
         )
 
         with pytest.raises(asyncio.CancelledError):
@@ -737,18 +823,20 @@ class TestDiagnostics:
     ) -> None:
         entry = _entry(hass)
         coordinator = entry.runtime_data.coordinator
-        live_transport: dict[str, Any] = {"consecutive_timeouts": 3}
+        live_transport: dict[str, int] = {"consecutive_timeouts": 3}
         coordinator.client.transport_diagnostics.return_value = live_transport
 
         async def _discover_and_mutate() -> list[int]:
             live_transport["consecutive_timeouts"] = 0
             return [2]
 
-        coordinator.async_discover_gateway_units = AsyncMock(side_effect=_discover_and_mutate)
+        coordinator.async_discover_gateway_units.side_effect = _discover_and_mutate
 
         result = await async_get_config_entry_diagnostics(hass, entry)
 
+        assert result["coordinator"]["gateway_units"] == [2]
         assert result["coordinator"]["transport"]["consecutive_timeouts"] == 3
+        assert live_transport["consecutive_timeouts"] == 0
 
     @pytest.mark.parametrize(
         ("data", "expected"),
@@ -774,7 +862,7 @@ class TestDiagnostics:
             ({CONF_PORT: "   "}, ""),
         ],
     )
-    def test_connection_secret_fallbacks(self, data: dict[str, Any], expected: str) -> None:
+    def test_connection_secret_fallbacks(self, data: Mapping[str, object], expected: str) -> None:
         assert connection_secret(data) == expected
 
     def test_redact_port_and_error_edge_cases(self) -> None:
@@ -790,27 +878,30 @@ class TestDiagnostics:
 
 
 class TestSystemHealth:
-    @pytest.mark.parametrize("connection_type", [CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP])
+    @pytest.mark.parametrize(
+        ("connection_type", "network_port"),
+        [(CONNECTION_RTU_OVER_TCP, 5020), (CONNECTION_MODBUS_TCP, 502)],
+    )
     async def test_redacts_network_host_in_errors(
-        self, hass: HomeAssistant, connection_type: str
+        self, hass: HomeAssistant, connection_type: str, network_port: int
     ) -> None:
-        entry = _entry(hass)
-        hass.config_entries.async_update_entry(
-            entry,
+        entry = _entry(
+            hass,
+            loaded=True,
             data={
                 CONF_CONNECTION_TYPE: connection_type,
                 CONF_HOST: "private-bridge.local",
-                CONF_NETWORK_PORT: 502 if connection_type == CONNECTION_MODBUS_TCP else 5020,
+                CONF_NETWORK_PORT: network_port,
             },
         )
-        entry.mock_state(hass, ConfigEntryState.LOADED)
         entry.runtime_data.coordinator.last_job_error = MeltemModbusError(
-            f"socket://private-bridge.local:{502 if connection_type == CONNECTION_MODBUS_TCP else 5020}"
+            f"socket://private-bridge.local:{network_port}"
         )
+
         info = await system_health_info(hass)
+
         assert "private-bridge.local" not in str(info)
-        expected_port = 502 if connection_type == CONNECTION_MODBUS_TCP else 5020
-        assert info["last_job_error"] == f"socket://{REDACTED}:{expected_port}"
+        assert info["last_job_error"] == f"socket://{REDACTED}:{network_port}"
 
     async def test_reports_nothing_without_entries(self, hass: HomeAssistant) -> None:
         assert await system_health_info(hass) == {"loaded_entries": 0}
@@ -886,11 +977,11 @@ class TestSystemHealth:
                     "flow": {"stale": True},
                     "status": {"stale": None},
                     "temperature": {"stale": True},
-                    "writes": {},
+                    "writes": {"stale": True},
                 },
                 "Unit 1: flow, temperature",
             ),
-            ({"flow": {"stale": False}, "writes": {}}, "none"),
+            ({"flow": {"stale": False}, "writes": {"stale": True}}, "none"),
         ],
         ids=("stale", "fresh"),
     )
@@ -917,35 +1008,20 @@ class TestSystemHealth:
         assert set(info) == set(strings["system_health"]["info"])
 
     def test_registers_the_info_callback(self, hass: HomeAssistant) -> None:
-        register = MagicMock()
+        register = create_autospec(SystemHealthRegistration, instance=True)
 
         async_register(hass, register)
 
         register.async_register_info.assert_called_once_with(system_health_info)
 
     async def test_skips_loaded_entry_without_runtime_data(self, hass: HomeAssistant) -> None:
-        entry = _entry(hass, with_runtime=False)
-        entry.mock_state(hass, ConfigEntryState.LOADED)
+        _entry(hass, with_runtime=False, loaded=True)
 
         assert await system_health_info(hass) == {"loaded_entries": 0}
 
     async def test_aggregates_multiple_loaded_entries(self, hass: HomeAssistant) -> None:
-        entry_1 = _entry(hass)
-        hass.config_entries.async_update_entry(entry_1, title=f"Gateway A ({_PORT})")
-        entry_1.mock_state(hass, ConfigEntryState.LOADED)
+        _entry(hass, loaded=True, title=f"Gateway A ({_PORT})")
 
-        entry_2 = MockConfigEntry(
-            domain=DOMAIN,
-            title="Gateway B",
-            data={
-                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
-                CONF_HOST: "bridge-b.local",
-                CONF_NETWORK_PORT: 502,
-            },
-            version=2,
-            source="user",
-        )
-        entry_2.add_to_hass(hass)
         coordinator_2 = _coordinator()
         unit_2 = replace(_ROOM, key="unit_2", name="Unit 2", slave=3)
         unit_3 = replace(_ROOM, key="unit_3", name="Unit 3", slave=4)
@@ -961,8 +1037,18 @@ class TestSystemHealth:
         coordinator_2.data_health_attributes.side_effect = lambda key: (
             {"flow": {"stale": True}, "writes": {}} if key == "unit_2" else {}
         )
-        entry_2.runtime_data = types.SimpleNamespace(coordinator=coordinator_2)
-        entry_2.mock_state(hass, ConfigEntryState.LOADED)
+        _entry(
+            hass,
+            loaded=True,
+            title="Gateway B",
+            data={
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: "bridge-b.local",
+                CONF_NETWORK_PORT: 502,
+            },
+            version=2,
+            coordinator=coordinator_2,
+        )
 
         info = await system_health_info(hass)
 
@@ -1056,9 +1142,7 @@ class TestSystemHealth:
     async def test_multi_entry_prefixes_every_unit_record_and_redacts_entry_titles(
         self, hass: HomeAssistant
     ) -> None:
-        entry_1 = _entry(hass)
-        hass.config_entries.async_update_entry(entry_1, title=f"Gateway A ({_PORT}) R00AB12")
-        entry_1.mock_state(hass, ConfigEntryState.LOADED)
+        entry_1 = _entry(hass, loaded=True, title=f"Gateway A ({_PORT}) R00AB12")
         coordinator_1 = entry_1.runtime_data.coordinator
         at = datetime(2026, 11, 2, 12, 0, 5, tzinfo=UTC)
         coordinator_1.last_job_error = MeltemModbusError(f"Lost {_PORT}\nretrying")
@@ -1066,18 +1150,6 @@ class TestSystemHealth:
         coordinator_1.room_available.return_value = False
         coordinator_1.data_health_attributes.return_value = {"status": {"stale": True}}
 
-        entry_2 = MockConfigEntry(
-            domain=DOMAIN,
-            title="   ",
-            data={
-                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
-                CONF_HOST: "bridge-b.local",
-                CONF_NETWORK_PORT: 502,
-            },
-            version=2,
-            source="user",
-        )
-        entry_2.add_to_hass(hass)
         coordinator_2 = _coordinator()
         unit_2 = replace(_ROOM, key="unit_2", name="Unit 2", slave=3)
         unit_3 = replace(_ROOM, key="unit_3", name="Unit 3", slave=4)
@@ -1090,8 +1162,18 @@ class TestSystemHealth:
         coordinator_2.data_health_attributes.side_effect = lambda key: (
             {"flow": {"stale": True}} if key == "unit_2" else {"temperature": {"stale": True}}
         )
-        entry_2.runtime_data = types.SimpleNamespace(coordinator=coordinator_2)
-        entry_2.mock_state(hass, ConfigEntryState.LOADED)
+        entry_2 = _entry(
+            hass,
+            loaded=True,
+            title="   ",
+            data={
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: "bridge-b.local",
+                CONF_NETWORK_PORT: 502,
+            },
+            version=2,
+            coordinator=coordinator_2,
+        )
 
         info = await system_health_info(hass)
 

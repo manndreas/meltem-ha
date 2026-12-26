@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -12,6 +15,7 @@ from modbus_connection import (
     IllegalDataValueError,
     ModbusConnectionError,
     ModbusTimeoutError,
+    ModbusUnit,
 )
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit, WriteEvent
 
@@ -58,15 +62,43 @@ from custom_components.meltem_ventilation.models import (
     RoomState,
 )
 
+from .common import TEST_GATEWAY_MAC, TEST_PORT, TEST_UNIT_1
 from .common import read_events as _reads
 
-_PORT = "/dev/ttyACM0"
-_TEST_GATEWAY_MAC = "02:00:00:00:00:01"
-_ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_plain", slave=2)
+_ROOM = TEST_UNIT_1
 _ROOM_S = RoomConfig(key="unit_s", name="Unit S", profile="s_plain", slave=3)
 _ROOM_F = RoomConfig(key="unit_f", name="Unit F", profile="ii_f", slave=5)
 _ROOM_FC_VOC = RoomConfig(key="unit_v", name="Unit V", profile="ii_fc_voc", slave=4)
 _AIRFLOW = RefreshPlan.only(refresh_airflow=True)
+
+
+@contextmanager
+def _managed_client(
+    unit_factory: Callable[[int], ModbusUnit],
+    *,
+    max_requests_per_second: float | None = None,
+) -> Iterator[MeltemModbusClient]:
+    client = MeltemModbusClient(
+        unit_factory,
+        port=TEST_PORT,
+        max_requests_per_second=max_requests_per_second,
+    )
+    try:
+        yield client
+    finally:
+        client.shutdown()
+
+
+def _tracking_factory(
+    link: MockModbusConnection,
+) -> tuple[Callable[[int], MockModbusUnit], list[int]]:
+    requested: list[int] = []
+
+    def _factory(unit_id: int) -> MockModbusUnit:
+        requested.append(unit_id)
+        return link.for_unit(unit_id)
+
+    return _factory, requested
 
 
 def _writes(link: MockModbusConnection, room: RoomConfig) -> list[WriteEvent]:
@@ -76,7 +108,14 @@ def _writes(link: MockModbusConnection, room: RoomConfig) -> list[WriteEvent]:
 
 
 def _written(events: list[WriteEvent]) -> list[tuple[int, int]]:
-    return [(event.address, event.values[0]) for event in events]
+    for event in events:
+        assert event.function_code == 0x06
+        assert len(event.values) == 1
+    return [(event.address, int(event.values[0])) for event in events]
+
+
+def _warning_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
 
 
 # ---------------------------------------------------------------------------
@@ -88,32 +127,53 @@ class TestUnits:
     async def test_every_unit_asks_for_the_gateway_timing(
         self, client: MeltemModbusClient, link: MockModbusConnection
     ) -> None:
+        gateway = link.for_unit(DEFAULT_GATEWAY_DEVICE_ID)
+        gateway.holding[REGISTER_GATEWAY_NUMBER_OF_NODES] = 1
+
+        await client.async_validate_gateway()
         await client.read_room_state(_ROOM, RoomState(), _AIRFLOW)
 
-        unit = link.for_unit(2)
-        assert unit.message_spacing == 0.1
-        assert unit.required_timeout == 0.8
+        for unit in (gateway, link.for_unit(_ROOM.slave)):
+            assert unit.message_spacing == 0.1
+            assert unit.required_timeout == 0.8
 
     async def test_each_unit_is_requested_once(self, link: MockModbusConnection) -> None:
-        requested: list[int] = []
+        factory, requested = _tracking_factory(link)
 
-        def _factory(unit_id: int) -> MockModbusUnit:
-            requested.append(unit_id)
-            return link.for_unit(unit_id)
-
-        client = MeltemModbusClient(_factory, port=_PORT)
-        for _ in range(2):
-            await client.read_room_state(_ROOM, RoomState(), _AIRFLOW)
-            await client.read_room_state(_ROOM_S, RoomState(), _AIRFLOW)
+        with _managed_client(factory) as client:
+            for _ in range(2):
+                await client.read_room_state(_ROOM, RoomState(), _AIRFLOW)
+                await client.read_room_state(_ROOM_S, RoomState(), _AIRFLOW)
 
         assert requested == [2, 3]
 
     async def test_constructor_applies_initial_request_rate(
-        self, link: MockModbusConnection
+        self,
+        link: MockModbusConnection,
+        sleeps: list[float],
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        client = MeltemModbusClient(link.for_unit, port=_PORT, max_requests_per_second=2.5)
+        clock = SimpleNamespace(now=100.0)
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.device.transport.time",
+            SimpleNamespace(monotonic=lambda: clock.now),
+        )
 
-        assert client._policy._read_interval == pytest.approx(0.4)
+        async def _advance(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock.now += seconds
+
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.device.transport.async_sleep",
+            _advance,
+        )
+        link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).holding[REGISTER_GATEWAY_NUMBER_OF_NODES] = 1
+
+        with _managed_client(link.for_unit, max_requests_per_second=2.5) as client:
+            await client.async_read_gateway_node_count()
+            await client.async_read_gateway_node_count()
+
+        assert sleeps == [pytest.approx(0.4)]
 
     async def test_answered_reads_update_the_silence_timer(
         self, client: MeltemModbusClient
@@ -122,7 +182,9 @@ class TestUnits:
 
         await client.read_room_state(_ROOM, RoomState(), _AIRFLOW)
 
-        assert client.seconds_since_successful_read(2) is not None
+        elapsed = client.seconds_since_successful_read(2)
+        assert elapsed is not None
+        assert elapsed >= 0.0
         assert client.seconds_since_successful_read(3) is None
 
 
@@ -147,19 +209,21 @@ class TestGatewayOperations:
     ) -> None:
         link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).fail_requests(ModbusTimeoutError("silent"))
 
-        with pytest.raises(MeltemModbusError):
+        with pytest.raises(MeltemModbusError, match="validating the gateway") as err:
             await client.async_validate_gateway()
+
+        assert not isinstance(err.value, MeltemConnectionError)
 
     async def test_validate_passes_a_link_conflict_through(self) -> None:
+        conflict = HomeAssistantError("already in use with different link settings")
+
         def _conflicting(_unit_id: int) -> MockModbusUnit:
-            raise HomeAssistantError("already in use with different link settings")
+            raise conflict
 
-        client = MeltemModbusClient(_conflicting, port=_PORT)
-
-        with pytest.raises(HomeAssistantError) as err:
+        with _managed_client(_conflicting) as client, pytest.raises(HomeAssistantError) as err:
             await client.async_validate_gateway()
 
-        assert not isinstance(err.value, MeltemModbusError)
+        assert err.value is conflict
 
     async def test_disconnect_gateway_ignores_a_dead_link(
         self,
@@ -167,20 +231,12 @@ class TestGatewayOperations:
         link: MockModbusConnection,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        disconnected = False
-
-        async def _fail_disconnect() -> None:
-            nonlocal disconnected
-            disconnected = True
-            raise ModbusConnectionError("already gone")
-
-        monkeypatch.setattr(
-            link.for_unit(DEFAULT_GATEWAY_DEVICE_ID), "disconnect", _fail_disconnect
-        )
+        disconnect = AsyncMock(side_effect=ModbusConnectionError("already gone"))
+        monkeypatch.setattr(link.for_unit(DEFAULT_GATEWAY_DEVICE_ID), "disconnect", disconnect)
 
         await client.async_disconnect_gateway()
 
-        assert disconnected
+        disconnect.assert_awaited_once()
 
     async def test_unexpected_gateway_error_is_logged_and_passed_through(
         self,
@@ -211,7 +267,9 @@ class TestGatewayOperations:
             None,
         )
         assert record is not None
-        assert record.exc_info is not None
+        assert record.levelname == "ERROR"
+        assert isinstance(record.exc_info, tuple)
+        assert record.exc_info[1] is error
 
     async def test_read_gateway_mac_decodes_three_registers(
         self, client: MeltemModbusClient, link: MockModbusConnection
@@ -219,7 +277,7 @@ class TestGatewayOperations:
         gateway = link.for_unit(DEFAULT_GATEWAY_DEVICE_ID)
         gateway.holding[REGISTER_GATEWAY_MAC_START] = [0x0200, 0x0000, 0x0001]
 
-        assert await client.async_read_gateway_mac() == _TEST_GATEWAY_MAC
+        assert await client.async_read_gateway_mac() == TEST_GATEWAY_MAC
         assert _reads(gateway) == [(REGISTER_GATEWAY_MAC_START, 3)]
 
     @pytest.mark.parametrize("words", [[0, 0, 0], [0xFFFF] * 3, [0x0100, 0, 1]])
@@ -228,8 +286,10 @@ class TestGatewayOperations:
     ) -> None:
         link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).holding[REGISTER_GATEWAY_MAC_START] = words
 
-        with pytest.raises(MeltemModbusError, match="invalid Ethernet MAC address"):
+        with pytest.raises(MeltemModbusError, match="invalid Ethernet MAC address") as err:
             await client.async_read_gateway_mac()
+
+        assert not isinstance(err.value, MeltemConnectionError)
 
     async def test_read_gateway_uptime_decodes_low_word_first(
         self, client: MeltemModbusClient, link: MockModbusConnection
@@ -243,19 +303,26 @@ class TestGatewayOperations:
     async def test_discovery_uses_the_gateway_unit(
         self, client: MeltemModbusClient, link: MockModbusConnection
     ) -> None:
-        link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).holding.update(
+        gateway = link.for_unit(DEFAULT_GATEWAY_DEVICE_ID)
+        gateway.holding.update(
             {REGISTER_GATEWAY_NUMBER_OF_NODES: 2, REGISTER_GATEWAY_NODE_ADDRESS_1: [2, 3]}
         )
 
         assert await client.discover_gateway_units(2, 16) == [2, 3]
+        assert _reads(gateway) == [
+            (REGISTER_GATEWAY_NUMBER_OF_NODES, 1),
+            (REGISTER_GATEWAY_NODE_ADDRESS_1, 2),
+        ]
 
     async def test_strict_discovery_passes_meltem_modbus_error_through(
         self, client: MeltemModbusClient, link: MockModbusConnection
     ) -> None:
         link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).fail_requests(ModbusTimeoutError("silent"))
 
-        with pytest.raises(MeltemModbusError, match="node count"):
+        with pytest.raises(MeltemModbusError, match="node count") as err:
             await client.discover_gateway_units(2, 16, strict=True)
+
+        assert not isinstance(err.value, MeltemConnectionError)
 
     async def test_probe_uses_the_room_unit(
         self, client: MeltemModbusClient, link: MockModbusConnection
@@ -268,6 +335,7 @@ class TestGatewayOperations:
         assert result.app_setup_code is None
         assert result.preview is not None
         assert result.preview.startswith("ID 116852 |")
+        assert link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).read_events == []
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +353,7 @@ class TestReadFailures:
         unit = link.for_unit(2)
         unit.fail_requests(ModbusConnectionError("unplugged"))
 
-        with pytest.raises(MeltemConnectionError, match=_PORT):
+        with pytest.raises(MeltemConnectionError, match=TEST_PORT):
             await client.read_room_state(_ROOM, RoomState(), RefreshPlan())
 
         assert len(unit.read_events) == 1
@@ -303,8 +371,18 @@ class TestReadFailures:
         assert _reads(unit) == [(REGISTER_EXTRACT_AIR_FLOW, 2)]
         assert state.supply_air_flow == 30
         assert state.operation_mode == "manual"
-        for group in ("flow", "flow_control", "status", "temperature", "hours"):
-            assert state.read_health_for(group).consecutive_failures == 1
+        for group in (
+            "flow",
+            "flow_control",
+            "intensive",
+            "status",
+            "filter",
+            "temperature",
+            "hours",
+        ):
+            health = state.read_health_for(group)
+            assert health.consecutive_failures == 1
+            assert health.last_error_timed_out is True
 
     async def test_a_unit_falling_silent_mid_job_skips_the_mode_reads(
         self, client: MeltemModbusClient, link: MockModbusConnection
@@ -318,7 +396,10 @@ class TestReadFailures:
         assert state.supply_air_flow == 40
         assert all(address != REGISTER_MODE_STATUS for address, _count in _reads(unit))
         assert outcome.attempted_groups == {"flow", "temperature"}
-        assert state.read_health_for("flow_control").consecutive_failures == 1
+        for group in ("flow_control", "intensive"):
+            health = state.read_health_for(group)
+            assert health.consecutive_failures == 1
+            assert health.last_error_timed_out is True
         assert state.read_health_for("status").last_attempt is None
         assert state.read_health_for("filter").last_attempt is None
         assert state.read_health_for("hours").last_attempt is None
@@ -330,7 +411,7 @@ class TestReadFailures:
         unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [40, 40]
         unit.fail_read(REGISTER_MODE_STATUS, ModbusConnectionError("unplugged"))
 
-        with pytest.raises(MeltemConnectionError, match=_PORT):
+        with pytest.raises(MeltemConnectionError, match=TEST_PORT):
             await client.read_room(_ROOM, RoomState(), _AIRFLOW)
 
     async def test_silent_units_do_not_recycle_the_link(
@@ -359,6 +440,7 @@ class TestReadFailures:
     async def test_shutdown_rejects_later_operations(
         self, client: MeltemModbusClient, link: MockModbusConnection
     ) -> None:
+        events = _writes(link, _ROOM)
         client.shutdown()
 
         with pytest.raises(MeltemConnectionError, match="shut down"):
@@ -367,25 +449,22 @@ class TestReadFailures:
             await client.write_level(_ROOM, 40)
 
         assert link.for_unit(2).read_events == []
+        assert events == []
 
     async def test_external_input_after_shutdown_does_not_acquire_unit(
         self, link: MockModbusConnection
     ) -> None:
-        requested: list[int] = []
+        factory, requested = _tracking_factory(link)
 
-        def _factory(unit_id: int) -> MockModbusUnit:
-            requested.append(unit_id)
-            return link.for_unit(unit_id)
+        with _managed_client(factory) as client:
+            client.shutdown()
 
-        client = MeltemModbusClient(_factory, port=_PORT)
-        client.shutdown()
-
-        with pytest.raises(MeltemConnectionError, match="shut down"):
-            await client.async_validate_gateway()
-        with pytest.raises(MeltemConnectionError, match="shut down"):
-            await client.async_read_external_input_setting(_ROOM, "external_input_level")
-        with pytest.raises(MeltemConnectionError, match="shut down"):
-            await client.async_write_external_input_setting(_ROOM, "external_input_level", 60)
+            with pytest.raises(MeltemConnectionError, match="shut down"):
+                await client.async_validate_gateway()
+            with pytest.raises(MeltemConnectionError, match="shut down"):
+                await client.async_read_external_input_setting(_ROOM, "external_input_level")
+            with pytest.raises(MeltemConnectionError, match="shut down"):
+                await client.async_write_external_input_setting(_ROOM, "external_input_level", 60)
 
         assert requested == []
 
@@ -395,13 +474,13 @@ class TestReadFailures:
         with patch.object(
             link, "_connect_client", new=AsyncMock(side_effect=ModbusTimeoutError("open"))
         ):
-            with pytest.raises(MeltemConnectionError, match=_PORT):
+            with pytest.raises(MeltemConnectionError, match=TEST_PORT):
                 await client.async_read_gateway_uptime()
-            with pytest.raises(MeltemConnectionError, match=_PORT):
+            with pytest.raises(MeltemConnectionError, match=TEST_PORT):
                 await client.write_level(_ROOM, 40)
-            with pytest.raises(MeltemConnectionError, match=_PORT):
+            with pytest.raises(MeltemConnectionError, match=TEST_PORT):
                 await client.write_control_setting(_ROOM_FC_VOC, "humidity_starting_point", 60)
-            with pytest.raises(MeltemConnectionError, match=_PORT):
+            with pytest.raises(MeltemConnectionError, match=TEST_PORT):
                 await client.async_write_external_input_setting(_ROOM, "external_input_level", 60)
 
 
@@ -474,16 +553,21 @@ class TestWriteLevel:
         events = _writes(link, _ROOM)
         link.for_unit(2).fail_write(REGISTER_CURRENT_LEVEL, IllegalDataValueError())
 
-        with pytest.raises(MeltemModbusError):
+        with pytest.raises(MeltemModbusError, match="writing level") as err:
             await client.write_level(_ROOM, 50)
 
+        assert not isinstance(err.value, MeltemConnectionError)
         # The APPLY latch must not fire after a half-written request.
         assert _written(events) == [(REGISTER_MODE, MODE_MANUAL)]
 
     async def test_an_unanswered_write_is_retried_once(
-        self, client: MeltemModbusClient, link: MockModbusConnection
+        self,
+        client: MeltemModbusClient,
+        link: MockModbusConnection,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        unit = link.for_unit(2)
+        unit = link.for_unit(_ROOM.slave)
+        events = _writes(link, _ROOM)
         attempts: list[int] = []
         write_register = unit.write_register
 
@@ -493,7 +577,7 @@ class TestWriteLevel:
                 raise ModbusTimeoutError("lost")
             await write_register(address, value)
 
-        unit.write_register = _lose_the_first_apply  # type: ignore[method-assign]
+        monkeypatch.setattr(unit, "write_register", _lose_the_first_apply)
 
         await client.write_level(_ROOM, 50)
 
@@ -503,24 +587,56 @@ class TestWriteLevel:
             REGISTER_APPLY,
             REGISTER_APPLY,
         ]
+        assert _written(events) == [
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, 100),
+            (REGISTER_APPLY, 0),
+        ]
 
     async def test_a_write_unanswered_twice_is_raised(
-        self, client: MeltemModbusClient, link: MockModbusConnection
+        self,
+        client: MeltemModbusClient,
+        link: MockModbusConnection,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        link.for_unit(2).fail_write(REGISTER_APPLY, ModbusTimeoutError("silent"))
+        unit = link.for_unit(_ROOM.slave)
+        events = _writes(link, _ROOM)
+        attempts: list[int] = []
+        write_register = unit.write_register
 
-        with pytest.raises(MeltemModbusError):
+        async def _record_attempt(address: int, value: int) -> None:
+            attempts.append(address)
+            await write_register(address, value)
+
+        monkeypatch.setattr(unit, "write_register", _record_attempt)
+        unit.fail_write(REGISTER_APPLY, ModbusTimeoutError("silent"))
+
+        with pytest.raises(MeltemModbusError, match="silent") as err:
             await client.write_level(_ROOM, 50)
+
+        assert not isinstance(err.value, MeltemConnectionError)
+        assert attempts == [
+            REGISTER_MODE,
+            REGISTER_CURRENT_LEVEL,
+            REGISTER_APPLY,
+            REGISTER_APPLY,
+        ]
+        assert _written(events) == [
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, 100),
+        ]
 
     async def test_a_lost_write_link_is_retried_once_after_the_usb_recovery_delay(
         self, client: MeltemModbusClient, link: MockModbusConnection, sleeps: list[float]
     ) -> None:
         unit = link.for_unit(2)
+        events = _writes(link, _ROOM)
         unit.fail_requests(ModbusConnectionError("unplugged"))
 
-        with pytest.raises(MeltemConnectionError):
+        with pytest.raises(MeltemConnectionError, match=TEST_PORT):
             await client.write_level(_ROOM, 50)
 
+        assert events == []
         # The client uses the production delay that lets a USB endpoint re-enumerate.
         assert sleeps == [TRANSPORT_RETRY_DELAY_SECONDS]
         assert TRANSPORT_RETRY_DELAY_SECONDS == 5.0
@@ -539,6 +655,7 @@ class TestWriteUnbalancedLevels:
         self,
         client: MeltemModbusClient,
         link: MockModbusConnection,
+        monkeypatch: pytest.MonkeyPatch,
         failed_register: int,
         failure: str,
     ) -> None:
@@ -560,7 +677,7 @@ class TestWriteUnbalancedLevels:
                 raise ModbusTimeoutError("write response lost")
             await original_write(address, value)
 
-        unit.write_register = interrupted_write  # type: ignore[method-assign]
+        monkeypatch.setattr(unit, "write_register", interrupted_write)
         sequence = [
             (REGISTER_MODE, MODE_UNBALANCED),
             (REGISTER_CURRENT_LEVEL, 120),
@@ -791,9 +908,15 @@ class TestWritePresetMode:
             (REGISTER_APPLY, 0),
         ]
 
-    async def test_unknown_preset_is_rejected(self, client: MeltemModbusClient) -> None:
+    async def test_unknown_preset_is_rejected(
+        self, client: MeltemModbusClient, link: MockModbusConnection
+    ) -> None:
+        events = _writes(link, _ROOM)
+
         with pytest.raises(MeltemModbusError, match="Unsupported preset mode"):
             await client.write_preset_mode(_ROOM, "turbo")
+
+        assert events == []
 
     async def test_a_commit_over_staged_registers_is_logged(
         self,
@@ -812,7 +935,7 @@ class TestWritePresetMode:
         unit.fail_write(REGISTER_PRESET_MODE, IllegalDataValueError())
         with pytest.raises(MeltemModbusError):
             await client.clear_intensive(_ROOM)
-        assert not [record for record in caplog.records if record.levelname == "WARNING"]
+        assert not _warning_messages(caplog)
         unit.fail_write(REGISTER_PRESET_MODE, None)
 
         await client.clear_intensive(_ROOM)
@@ -823,17 +946,17 @@ class TestWritePresetMode:
             (REGISTER_PRESET_VALUE, 0),
             (REGISTER_APPLY, 0),
         ]
-        warnings = [record for record in caplog.records if record.levelname == "WARNING"]
+        warnings = _warning_messages(caplog)
         assert len(warnings) == 1
-        assert "clearing intensive mode also applies" in warnings[0].getMessage()
+        assert "clearing intensive mode also applies" in warnings[0]
         # The refused extract target never reached the unit, so it is not staged.
-        assert "applies current_level, mode, left staged" in warnings[0].getMessage()
+        assert "applies current_level, mode, left staged" in warnings[0]
 
         caplog.clear()
         await client.write_unbalanced_levels(_ROOM, 30, 50)
         await client.clear_intensive(_ROOM)
 
-        assert not [record for record in caplog.records if record.levelname == "WARNING"]
+        assert not _warning_messages(caplog)
 
     async def test_a_write_without_an_answer_counts_as_staged(
         self,
@@ -849,9 +972,9 @@ class TestWritePresetMode:
 
         await client.clear_intensive(_ROOM)
 
-        warnings = [record for record in caplog.records if record.levelname == "WARNING"]
+        warnings = _warning_messages(caplog)
         assert len(warnings) == 1
-        assert "current_level, extract_target_level, mode" in warnings[0].getMessage()
+        assert "current_level, extract_target_level, mode" in warnings[0]
 
 
 class TestWriteControlSetting:
@@ -892,9 +1015,15 @@ class TestWriteControlSetting:
         assert written == expected
         assert _written(events) == [(register, expected)]
 
-    async def test_unknown_setting_is_rejected(self, client: MeltemModbusClient) -> None:
+    async def test_unknown_setting_is_rejected(
+        self, client: MeltemModbusClient, link: MockModbusConnection
+    ) -> None:
+        events = _writes(link, _ROOM_FC_VOC)
+
         with pytest.raises(MeltemModbusError, match="Unsupported control setting"):
             await client.write_control_setting(_ROOM_FC_VOC, "turbo", 1)
+
+        assert events == []
 
     @pytest.mark.parametrize(
         ("room", "setting_key", "value"),

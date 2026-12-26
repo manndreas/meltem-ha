@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock
+from types import MappingProxyType
+from typing import Any, Final
 
+import probatio as vol
 import pytest
 import yaml
 from freezegun.api import FrozenDateTimeFactory
@@ -26,11 +29,15 @@ from homeassistant.const import (
     EntityCategory,
 )
 from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, State, is_callback
+from homeassistant.helpers import condition as ha_condition
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import trigger as ha_trigger
 from homeassistant.helpers.automation import DomainSpec
 from homeassistant.helpers.condition import ConditionConfig
 from homeassistant.helpers.trigger import TriggerConfig
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.meltem_ventilation.automation import (
@@ -49,6 +56,7 @@ from custom_components.meltem_ventilation.const import (
     SUBENTRY_TYPE_UNIT,
 )
 from custom_components.meltem_ventilation.identifiers import (
+    entry_entity_unique_id_prefix,
     gateway_entity_unique_id,
     legacy_room_entity_unique_id,
     room_entity_unique_id,
@@ -60,7 +68,10 @@ from custom_components.meltem_ventilation.trigger import (
 )
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
-_COMPONENT_DIR = Path(__file__).resolve().parents[3] / "custom_components" / "meltem_ventilation"
+_COMPONENT_DIR: Final = (
+    Path(__file__).resolve().parents[3] / "custom_components" / "meltem_ventilation"
+)
+_FILTER_CHANGE_DUE_KEY: Final = f"{DOMAIN}.{FILTER_CHANGE_DUE_ENTITY_KEY}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +83,21 @@ class _TwoUnitFilterSetup:
     living_filter_entity_id: str
     living_error_entity_id: str
     bedroom_filter_entity_id: str
+
+
+@dataclass(slots=True)
+class _AttachedTrigger:
+    """Recorded trigger payloads and an idempotent unsubscribe handle."""
+
+    calls: list[dict[str, Any]]
+    _unsub: CALLBACK_TYPE | None
+
+    def unsubscribe(self) -> None:
+        """Detach the trigger listener once."""
+        if self._unsub is not None:
+            unsub = self._unsub
+            self._unsub = None
+            unsub()
 
 
 def _create_two_unit_filter_setup(hass: HomeAssistant) -> _TwoUnitFilterSetup:
@@ -120,7 +146,7 @@ def _create_two_unit_filter_setup(hass: HomeAssistant) -> _TwoUnitFilterSetup:
         name="Bedroom",
     )
     living_filter = ent_reg.async_get_or_create(
-        "binary_sensor",
+        BINARY_SENSOR_DOMAIN,
         DOMAIN,
         room_entity_unique_id(entry.entry_id, "unit_1", FILTER_CHANGE_DUE_ENTITY_KEY),
         config_entry=entry,
@@ -131,7 +157,7 @@ def _create_two_unit_filter_setup(hass: HomeAssistant) -> _TwoUnitFilterSetup:
         translation_key=FILTER_CHANGE_DUE_ENTITY_KEY,
     )
     living_error = ent_reg.async_get_or_create(
-        "binary_sensor",
+        BINARY_SENSOR_DOMAIN,
         DOMAIN,
         room_entity_unique_id(entry.entry_id, "unit_1", "error_status"),
         config_entry=entry,
@@ -141,7 +167,7 @@ def _create_two_unit_filter_setup(hass: HomeAssistant) -> _TwoUnitFilterSetup:
         translation_key="error_status",
     )
     bedroom_filter = ent_reg.async_get_or_create(
-        "binary_sensor",
+        BINARY_SENSOR_DOMAIN,
         DOMAIN,
         room_entity_unique_id(entry.entry_id, "unit_2", FILTER_CHANGE_DUE_ENTITY_KEY),
         config_entry=entry,
@@ -160,12 +186,30 @@ def _create_two_unit_filter_setup(hass: HomeAssistant) -> _TwoUnitFilterSetup:
     )
 
 
+async def _setup_condition(
+    stack: ExitStack,
+    hass: HomeAssistant,
+    *,
+    target: dict[str, Any],
+    options: dict[str, Any],
+) -> FilterChangeDueCondition:
+    """Create, set up, and register teardown for a ``FilterChangeDueCondition``."""
+    condition = FilterChangeDueCondition(
+        hass,
+        ConditionConfig(target=target, options=options),
+    )
+    await condition.async_setup()
+    stack.callback(condition.async_unload)
+    return condition
+
+
 async def _attach_trigger_recorder(
+    stack: ExitStack,
     hass: HomeAssistant,
     target: dict[str, Any],
     options: dict[str, Any] | None = None,
-) -> tuple[list[dict[str, Any]], CALLBACK_TYPE]:
-    """Attach a ``FilterChangeDueTrigger`` and record every fired payload."""
+) -> _AttachedTrigger:
+    """Attach a ``FilterChangeDueTrigger``, record every payload, and register cleanup."""
     calls: list[dict[str, Any]] = []
 
     async def _action(run_variables: dict[str, Any], context: Context | None = None) -> None:
@@ -177,26 +221,90 @@ async def _attach_trigger_recorder(
     trigger = FilterChangeDueTrigger(
         hass,
         TriggerConfig(
-            key=f"{DOMAIN}.{FILTER_CHANGE_DUE_ENTITY_KEY}",
+            key=_FILTER_CHANGE_DUE_KEY,
             target=target,
             options=options or {},
         ),
     )
-    unsub = await trigger.async_attach_action(_action, _build_payload)
-    return calls, unsub
+    attached = _AttachedTrigger(
+        calls=calls,
+        _unsub=await trigger.async_attach_action(_action, _build_payload),
+    )
+    stack.callback(attached.unsubscribe)
+    return attached
 
 
 class TestPurposeSpecificAutomation:
     def test_domain_specs_is_immutable_and_allows_customized_device_class(self) -> None:
+        assert isinstance(FILTER_CHANGE_DUE_DOMAIN_SPECS, MappingProxyType)
         assert dict(FILTER_CHANGE_DUE_DOMAIN_SPECS) == {BINARY_SENSOR_DOMAIN: DomainSpec()}
-        with pytest.raises(TypeError):
-            FILTER_CHANGE_DUE_DOMAIN_SPECS["sensor"] = DomainSpec()  # type: ignore[index]
+        assert is_callback(filter_change_due_entities)
 
-    async def test_filter_change_platforms_register_the_expected_key(
-        self, hass: HomeAssistant
+    async def test_ha_loads_and_validates_trigger_and_condition_descriptions(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
     ) -> None:
-        assert set(await async_get_triggers(hass)) == {FILTER_CHANGE_DUE_ENTITY_KEY}
-        assert set(await async_get_conditions(hass)) == {FILTER_CHANGE_DUE_ENTITY_KEY}
+        """Verify HA registers both platforms and validates their YAML descriptions."""
+        with caplog.at_level(logging.WARNING, logger="homeassistant.helpers"):
+            assert await async_setup_component(hass, DOMAIN, {})
+            await hass.async_block_till_done()
+
+            trigger_descriptions = await ha_trigger.async_get_all_descriptions(hass)
+            condition_descriptions = await ha_condition.async_get_all_descriptions(hass)
+
+        helper_warnings = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name.startswith(
+                ("homeassistant.helpers.trigger", "homeassistant.helpers.condition")
+            )
+        ]
+        assert helper_warnings == []
+
+        expected_target = {
+            "entity": [
+                {
+                    "integration": DOMAIN,
+                    "domain": [BINARY_SENSOR_DOMAIN],
+                    "device_class": [BinarySensorDeviceClass.PROBLEM],
+                }
+            ],
+            "primary_entities_only": False,
+        }
+        expected_duration_field = {
+            "required": True,
+            "default": "00:00:00",
+            "selector": {"duration": {"enable_second": True}},
+        }
+
+        domain_prefix = f"{DOMAIN}."
+        assert {k for k in trigger_descriptions if k.startswith(domain_prefix)} == {
+            _FILTER_CHANGE_DUE_KEY
+        }
+        assert {k for k in condition_descriptions if k.startswith(domain_prefix)} == {
+            _FILTER_CHANGE_DUE_KEY
+        }
+        assert trigger_descriptions[_FILTER_CHANGE_DUE_KEY] == {
+            "target": expected_target,
+            "fields": {
+                "behavior": {
+                    "required": True,
+                    "default": "each",
+                    "selector": {"automation_behavior": {"mode": "trigger"}},
+                },
+                "for": expected_duration_field,
+            },
+        }
+        assert condition_descriptions[_FILTER_CHANGE_DUE_KEY] == {
+            "target": expected_target,
+            "fields": {
+                "behavior": {
+                    "required": True,
+                    "default": "any",
+                    "selector": {"automation_behavior": {"mode": "condition"}},
+                },
+                "for": expected_duration_field,
+            },
+        }
 
     async def test_conditions_registry_is_immutable_and_returns_defensive_copy(
         self, hass: HomeAssistant
@@ -204,12 +312,10 @@ class TestPurposeSpecificAutomation:
         conditions_yaml = yaml.safe_load(
             (_COMPONENT_DIR / "conditions.yaml").read_text(encoding="utf-8")
         )
+        assert isinstance(CONDITIONS, MappingProxyType)
         assert dict(CONDITIONS) == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueCondition}
         assert set(CONDITIONS) == set(conditions_yaml)
         assert is_callback(FilterChangeDueCondition.entity_filter)
-
-        with pytest.raises(TypeError):
-            CONDITIONS["extra"] = FilterChangeDueCondition  # type: ignore[index]
 
         first = await async_get_conditions(hass)
         assert first == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueCondition}
@@ -224,24 +330,10 @@ class TestPurposeSpecificAutomation:
         triggers_yaml = yaml.safe_load(
             (_COMPONENT_DIR / "triggers.yaml").read_text(encoding="utf-8")
         )
+        assert isinstance(TRIGGERS, MappingProxyType)
         assert dict(TRIGGERS) == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueTrigger}
         assert set(TRIGGERS) == set(triggers_yaml)
-        assert triggers_yaml[FILTER_CHANGE_DUE_ENTITY_KEY]["fields"] == {
-            "behavior": {
-                "required": True,
-                "default": "each",
-                "selector": {"automation_behavior": {"mode": "trigger"}},
-            },
-            "for": {
-                "required": True,
-                "default": "00:00:00",
-                "selector": {"duration": None},
-            },
-        }
         assert is_callback(FilterChangeDueTrigger.entity_filter)
-
-        with pytest.raises(TypeError):
-            TRIGGERS["extra"] = FilterChangeDueTrigger  # type: ignore[index]
 
         first = await async_get_triggers(hass)
         assert first == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueTrigger}
@@ -250,33 +342,17 @@ class TestPurposeSpecificAutomation:
         second = await async_get_triggers(hass)
         assert second == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueTrigger}
 
-    @pytest.mark.parametrize("filename", ["conditions.yaml", "triggers.yaml"])
-    def test_filter_change_targets_only_integration_devices(self, filename: str) -> None:
-        config = yaml.safe_load((_COMPONENT_DIR / filename).read_text(encoding="utf-8"))
-
-        assert config["filter_change_due"]["target"] == {
-            "entity": [
-                {
-                    "integration": DOMAIN,
-                    "domain": "binary_sensor",
-                    "device_class": "problem",
-                }
-            ],
-            "primary_entities_only": False,
-        }
-
-    def test_trigger_and_condition_match_filter_due_state(self) -> None:
-        hass = MagicMock()
+    def test_trigger_and_condition_match_filter_due_state(self, hass: HomeAssistant) -> None:
         entity_id = "binary_sensor.living_room_filter_change_due"
         target = {"entity_id": [entity_id]}
         trigger = FilterChangeDueTrigger(
-            hass, TriggerConfig(key=f"{DOMAIN}.filter_change_due", target=target, options={})
+            hass, TriggerConfig(key=_FILTER_CHANGE_DUE_KEY, target=target, options={})
         )
         condition = FilterChangeDueCondition(
             hass, ConditionConfig(target=target, options={"behavior": "any"})
         )
-        state_on = State(entity_id, STATE_ON, {"device_class": "problem"})
-        state_off = State(entity_id, STATE_OFF, {"device_class": "problem"})
+        state_on = State(entity_id, STATE_ON, {"device_class": BinarySensorDeviceClass.PROBLEM})
+        state_off = State(entity_id, STATE_OFF, {"device_class": BinarySensorDeviceClass.PROBLEM})
 
         def ignore_reason(_reason: str, /, **_data: Any) -> None:
             return None
@@ -285,6 +361,7 @@ class TestPurposeSpecificAutomation:
         assert not trigger.is_valid_state(state_off, ignore_reason)
         assert trigger.is_valid_transition(state_off, state_on)
         assert not trigger.is_valid_transition(state_on, state_on)
+        assert not trigger.is_valid_transition(state_on, state_off)
         assert condition.is_valid_state(state_on)
         assert not condition.is_valid_state(state_off)
 
@@ -294,17 +371,17 @@ class TestPurposeSpecificAutomation:
         registry = er.async_get(hass)
         filter_due, error = (
             registry.async_get_or_create(
-                "binary_sensor",
+                BINARY_SENSOR_DOMAIN,
                 DOMAIN,
                 legacy_room_entity_unique_id("unit_1", key),
                 original_device_class=BinarySensorDeviceClass.PROBLEM,
             ).entity_id
-            for key in ("filter_change_due", "error_status")
+            for key in (FILTER_CHANGE_DUE_ENTITY_KEY, "error_status")
         )
         entities = {filter_due, error, "sensor.living_room_humidity"}
         target = {"entity_id": sorted(entities)}
         trigger = FilterChangeDueTrigger(
-            hass, TriggerConfig(key=f"{DOMAIN}.filter_change_due", target=target, options={})
+            hass, TriggerConfig(key=_FILTER_CHANGE_DUE_KEY, target=target, options={})
         )
         condition = FilterChangeDueCondition(
             hass, ConditionConfig(target=target, options={"behavior": "any"})
@@ -318,19 +395,19 @@ class TestPurposeSpecificAutomation:
     ) -> None:
         registry = er.async_get(hass)
         filter_due = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             legacy_room_entity_unique_id("unit_1", FILTER_CHANGE_DUE_ENTITY_KEY),
             translation_key=FILTER_CHANGE_DUE_ENTITY_KEY,
         )
         error = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             legacy_room_entity_unique_id("unit_1", "error_status"),
             translation_key="error_status",
         )
         foreign = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             "other_integration",
             legacy_room_entity_unique_id("unit_1", FILTER_CHANGE_DUE_ENTITY_KEY),
         )
@@ -341,14 +418,14 @@ class TestPurposeSpecificAutomation:
             translation_key=FILTER_CHANGE_DUE_ENTITY_KEY,
         )
         disabled = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             legacy_room_entity_unique_id("unit_2", FILTER_CHANGE_DUE_ENTITY_KEY),
             disabled_by=er.RegistryEntryDisabler.USER,
             translation_key=FILTER_CHANGE_DUE_ENTITY_KEY,
         )
         wrong_translation = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             legacy_room_entity_unique_id("unit_3", "custom_filter_change_due"),
             translation_key="custom_filter_change_due",
@@ -417,36 +494,44 @@ class TestPurposeSpecificAutomation:
         registry = er.async_get(hass)
 
         valid = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             room_entity_unique_id(entry.entry_id, "slave_2_2", FILTER_CHANGE_DUE_ENTITY_KEY),
             config_entry=entry,
             config_subentry_id=subentries_by_title["Living Room"],
             translation_key=FILTER_CHANGE_DUE_ENTITY_KEY,
         )
+        wrong_unit_key = registry.async_get_or_create(
+            BINARY_SENSOR_DOMAIN,
+            DOMAIN,
+            room_entity_unique_id(entry.entry_id, "other_unit", FILTER_CHANGE_DUE_ENTITY_KEY),
+            config_entry=entry,
+            config_subentry_id=subentries_by_title["Living Room"],
+            translation_key=FILTER_CHANGE_DUE_ENTITY_KEY,
+        )
         suffix_collision = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             room_entity_unique_id(entry.entry_id, "slave_2_2", "custom_filter_change_due"),
             config_entry=entry,
             config_subentry_id=subentries_by_title["Living Room"],
         )
         missing_key = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             room_entity_unique_id(entry.entry_id, "slave_3", FILTER_CHANGE_DUE_ENTITY_KEY),
             config_entry=entry,
             config_subentry_id=subentries_by_title["Missing Key"],
         )
         blank_key = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             room_entity_unique_id(entry.entry_id, "slave_4", FILTER_CHANGE_DUE_ENTITY_KEY),
             config_entry=entry,
             config_subentry_id=subentries_by_title["Blank Key"],
         )
         non_unit = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             room_entity_unique_id(entry.entry_id, "slave_5", FILTER_CHANGE_DUE_ENTITY_KEY),
             config_entry=entry,
@@ -455,6 +540,7 @@ class TestPurposeSpecificAutomation:
 
         candidates = {
             valid.entity_id,
+            wrong_unit_key.entity_id,
             suffix_collision.entity_id,
             missing_key.entity_id,
             blank_key.entity_id,
@@ -470,45 +556,51 @@ class TestPurposeSpecificAutomation:
         registry = er.async_get(hass)
 
         legacy_with_entry = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             legacy_room_entity_unique_id("unit_1", FILTER_CHANGE_DUE_ENTITY_KEY),
             config_entry=entry,
         )
         v2_without_subentry = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             room_entity_unique_id(entry.entry_id, "unit_2", FILTER_CHANGE_DUE_ENTITY_KEY),
             config_entry=entry,
         )
         gateway_shaped = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             gateway_entity_unique_id(entry.entry_id, FILTER_CHANGE_DUE_ENTITY_KEY),
             config_entry=entry,
         )
+        v2_empty_room_key = registry.async_get_or_create(
+            BINARY_SENSOR_DOMAIN,
+            DOMAIN,
+            f"{entry_entity_unique_id_prefix(entry.entry_id)}_{FILTER_CHANGE_DUE_ENTITY_KEY}",
+            config_entry=entry,
+        )
         no_room_key = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             f"{DOMAIN}_{FILTER_CHANGE_DUE_ENTITY_KEY}",
         )
         empty_room_key = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             f"{DOMAIN}__{FILTER_CHANGE_DUE_ENTITY_KEY}",
         )
         blank_room_key = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             f"{DOMAIN}_   _{FILTER_CHANGE_DUE_ENTITY_KEY}",
         )
         missing_domain_prefix = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             f"other_unit_{FILTER_CHANGE_DUE_ENTITY_KEY}",
         )
         bare_suffix = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             f"_{FILTER_CHANGE_DUE_ENTITY_KEY}",
         )
@@ -517,6 +609,7 @@ class TestPurposeSpecificAutomation:
             legacy_with_entry.entity_id,
             v2_without_subentry.entity_id,
             gateway_shaped.entity_id,
+            v2_empty_room_key.entity_id,
             no_room_key.entity_id,
             empty_room_key.entity_id,
             blank_room_key.entity_id,
@@ -533,7 +626,7 @@ class TestPurposeSpecificAutomation:
     ) -> None:
         registry = er.async_get(hass)
         filter_entry = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             legacy_room_entity_unique_id("unit_1", FILTER_CHANGE_DUE_ENTITY_KEY),
             original_device_class=BinarySensorDeviceClass.PROBLEM,
@@ -542,7 +635,7 @@ class TestPurposeSpecificAutomation:
             filter_entry.entity_id, device_class=BinarySensorDeviceClass.SAFETY
         )
         gateway_connectivity = registry.async_get_or_create(
-            "binary_sensor",
+            BINARY_SENSOR_DOMAIN,
             DOMAIN,
             gateway_entity_unique_id("entry", "gateway_connectivity"),
             original_device_class=BinarySensorDeviceClass.CONNECTIVITY,
@@ -550,7 +643,7 @@ class TestPurposeSpecificAutomation:
         entities = {filter_entry.entity_id, gateway_connectivity, "sensor.living_room_humidity"}
         target = {"entity_id": sorted(entities)}
         trigger = FilterChangeDueTrigger(
-            hass, TriggerConfig(key=f"{DOMAIN}.filter_change_due", target=target, options={})
+            hass, TriggerConfig(key=_FILTER_CHANGE_DUE_KEY, target=target, options={})
         )
         condition = FilterChangeDueCondition(
             hass, ConditionConfig(target=target, options={"behavior": "any"})
@@ -564,99 +657,106 @@ class TestPurposeSpecificAutomation:
     async def test_trigger_and_condition_validate_device_target_and_options(
         self, hass: HomeAssistant
     ) -> None:
-        trigger_cfg = await FilterChangeDueTrigger.async_validate_config(
+        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+
+        trigger_cfgs = await ha_trigger.async_validate_trigger_config(
             hass,
-            {
-                "target": {"device_id": "unit_device_1"},
-                "options": {"behavior": "each", "for": "00:05:00"},
-            },
+            cv.TRIGGER_SCHEMA(
+                {
+                    "trigger": _FILTER_CHANGE_DUE_KEY,
+                    "target": {"device_id": "unit_device_1"},
+                    "options": {"behavior": "each", "for": "00:05:00"},
+                }
+            ),
         )
-        condition_cfg = await FilterChangeDueCondition.async_validate_config(
+        condition_cfg = await ha_condition.async_validate_condition_config(
             hass,
             {
+                "condition": _FILTER_CHANGE_DUE_KEY,
                 "target": {"device_id": "unit_device_1"},
                 "options": {"behavior": "all", "for": {"minutes": 10}},
             },
         )
 
-        assert trigger_cfg["target"] == {"device_id": ["unit_device_1"]}
-        assert trigger_cfg["options"] == {"behavior": "each", "for": timedelta(minutes=5)}
-        assert condition_cfg["target"] == {"device_id": ["unit_device_1"]}
-        assert condition_cfg["options"] == {"behavior": "all", "for": timedelta(minutes=10)}
+        assert trigger_cfgs == [
+            {
+                "platform": _FILTER_CHANGE_DUE_KEY,
+                "target": {"device_id": ["unit_device_1"]},
+                "options": {"behavior": "each", "for": timedelta(minutes=5)},
+            }
+        ]
+        assert condition_cfg == {
+            "condition": _FILTER_CHANGE_DUE_KEY,
+            "target": {"device_id": ["unit_device_1"]},
+            "options": {"behavior": "all", "for": timedelta(minutes=10)},
+        }
+
+        checker = await ha_condition.async_from_config(hass, condition_cfg)
+        try:
+            assert isinstance(checker, FilterChangeDueCondition)
+        finally:
+            checker.async_unload()
+
+        with pytest.raises(vol.Invalid):
+            await ha_trigger.async_validate_trigger_config(
+                hass,
+                cv.TRIGGER_SCHEMA(
+                    {
+                        "trigger": _FILTER_CHANGE_DUE_KEY,
+                        "options": {"behavior": "each"},
+                    }
+                ),
+            )
+        with pytest.raises(vol.Invalid):
+            await ha_condition.async_validate_condition_config(
+                hass,
+                {
+                    "condition": _FILTER_CHANGE_DUE_KEY,
+                    "target": {"device_id": "unit_device_1"},
+                    "options": {"behavior": "each"},
+                },
+            )
 
     async def test_filter_condition_matches_diagnostic_entity_via_device_target(
         self, hass: HomeAssistant
     ) -> None:
-        entry = MockConfigEntry(
-            domain=DOMAIN,
-            title="Meltem",
-            source="user",
-            version=2,
-            subentries_data=[
-                unit_subentry_data(
-                    {
-                        CONF_UNIT_KEY: "unit_1",
-                        "name": "Living Room",
-                        "slave": 2,
-                        "profile": "ii_plain",
-                    }
-                )
-            ],
-        )
-        entry.add_to_hass(hass)
-        subentry_id = next(iter(entry.subentries))
-        device = dr.async_get(hass).async_get_or_create(
-            config_entry_id=entry.entry_id,
-            config_subentry_id=subentry_id,
-            identifiers={(DOMAIN, "unit_1")},
-            name="Living Room",
-        )
-        filter_entry = er.async_get(hass).async_get_or_create(
-            "binary_sensor",
-            DOMAIN,
-            room_entity_unique_id(entry.entry_id, "unit_1", FILTER_CHANGE_DUE_ENTITY_KEY),
-            config_entry=entry,
-            config_subentry_id=subentry_id,
-            device_id=device.id,
-            entity_category=EntityCategory.DIAGNOSTIC,
-            original_device_class=BinarySensorDeviceClass.PROBLEM,
-            translation_key=FILTER_CHANGE_DUE_ENTITY_KEY,
-        )
-        hass.states.async_set(filter_entry.entity_id, STATE_ON)
+        setup = _create_two_unit_filter_setup(hass)
+        hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
 
-        condition = FilterChangeDueCondition(
-            hass,
-            ConditionConfig(
-                target={"device_id": [device.id]},
+        with ExitStack() as stack:
+            condition = await _setup_condition(
+                stack,
+                hass,
+                target={"device_id": [setup.living_device_id]},
                 options={"behavior": "any"},
-            ),
-        )
-        assert condition._async_check() is True
-        hass.states.async_set(filter_entry.entity_id, STATE_OFF)
-        assert condition._async_check() is False
+            )
+            assert condition.async_check() is True
+            hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
+            assert condition.async_check() is False
 
-        # Even with a direct entity target and a lingering state, a disabled sensor does not match.
-        hass.states.async_set(filter_entry.entity_id, STATE_ON)
-        er.async_get(hass).async_update_entity(
-            filter_entry.entity_id, disabled_by=er.RegistryEntryDisabler.USER
-        )
-        direct_condition = FilterChangeDueCondition(
-            hass,
-            ConditionConfig(
-                target={"entity_id": [filter_entry.entity_id]},
+            # Even with a direct entity target and a lingering state, a disabled sensor does not
+            # match.
+            hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
+            er.async_get(hass).async_update_entity(
+                setup.living_filter_entity_id, disabled_by=er.RegistryEntryDisabler.USER
+            )
+            direct_condition = await _setup_condition(
+                stack,
+                hass,
+                target={"entity_id": [setup.living_filter_entity_id]},
                 options={"behavior": "any"},
-            ),
-        )
-        direct_trigger = FilterChangeDueTrigger(
-            hass,
-            TriggerConfig(
-                key=f"{DOMAIN}.filter_change_due",
-                target={"entity_id": [filter_entry.entity_id]},
-                options={},
-            ),
-        )
-        assert direct_condition._async_check() is False
-        assert direct_trigger.entity_filter({filter_entry.entity_id}) == set()
+            )
+            direct_trigger = FilterChangeDueTrigger(
+                hass,
+                TriggerConfig(
+                    key=_FILTER_CHANGE_DUE_KEY,
+                    target={"entity_id": [setup.living_filter_entity_id]},
+                    options={},
+                ),
+            )
+            assert direct_condition.async_check() is False
+            assert direct_trigger.entity_filter({setup.living_filter_entity_id}) == set()
 
     async def test_filter_condition_behavior_duration_and_same_device_isolation(
         self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
@@ -669,38 +769,35 @@ class TestPurposeSpecificAutomation:
         hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
         hass.states.async_set(setup.bedroom_filter_entity_id, STATE_OFF)
 
-        single_any = FilterChangeDueCondition(
-            hass,
-            ConditionConfig(
+        with ExitStack() as stack:
+            single_any = await _setup_condition(
+                stack,
+                hass,
                 target={"device_id": [setup.living_device_id]},
                 options={"behavior": "any"},
-            ),
-        )
-        both_any = FilterChangeDueCondition(
-            hass,
-            ConditionConfig(
+            )
+            both_any = await _setup_condition(
+                stack,
+                hass,
                 target={"device_id": [setup.living_device_id, setup.bedroom_device_id]},
                 options={"behavior": "any"},
-            ),
-        )
-        both_all = FilterChangeDueCondition(
-            hass,
-            ConditionConfig(
+            )
+            both_all = await _setup_condition(
+                stack,
+                hass,
                 target={"device_id": [setup.living_device_id, setup.bedroom_device_id]},
                 options={"behavior": "all"},
-            ),
-        )
-        duration_any = FilterChangeDueCondition(
-            hass,
-            ConditionConfig(
+            )
+            duration_any = await _setup_condition(
+                stack,
+                hass,
                 target={"device_id": [setup.living_device_id]},
                 options={"behavior": "any", "for": timedelta(minutes=5)},
-            ),
-        )
-        for cond in (single_any, both_any, both_all, duration_any):
-            await cond.async_setup()
+            )
 
-        try:
+            assert single_any.needs_polling is False
+            assert duration_any.needs_polling is True
+            assert duration_any._needs_duration_tracking is False
             assert single_any.async_check() is False
 
             for excluded_state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -711,17 +808,20 @@ class TestPurposeSpecificAutomation:
             assert single_any.async_check() is True
             assert both_any.async_check() is True
             assert both_all.async_check() is False
-            assert duration_any._needs_duration_tracking is False
             assert duration_any.async_check() is False
 
-            freezer.tick(timedelta(minutes=5))
+            # Attribute-only updates while on must not reset the `for:` duration anchor.
+            freezer.tick(timedelta(minutes=4))
+            hass.states.async_set(
+                setup.living_filter_entity_id, STATE_ON, {"friendly_name": "Living Filter"}
+            )
+            assert duration_any.async_check() is False
+
+            freezer.tick(timedelta(minutes=1))
             assert duration_any.async_check() is True
 
             hass.states.async_set(setup.bedroom_filter_entity_id, STATE_ON)
             assert both_all.async_check() is True
-        finally:
-            for cond in (single_any, both_any, both_all, duration_any):
-                cond.async_unload()
 
     async def test_filter_trigger_lifecycle_sibling_isolation_excluded_states_and_unload(
         self, hass: HomeAssistant
@@ -731,40 +831,42 @@ class TestPurposeSpecificAutomation:
         hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
         hass.states.async_set(setup.bedroom_filter_entity_id, STATE_ON)
 
-        living_calls, unsub_living = await _attach_trigger_recorder(
-            hass,
-            target={"device_id": [setup.living_device_id]},
-        )
-        bedroom_calls, unsub_bedroom = await _attach_trigger_recorder(
-            hass,
-            target={"device_id": [setup.bedroom_device_id]},
-        )
+        with ExitStack() as stack:
+            living = await _attach_trigger_recorder(
+                stack,
+                hass,
+                target={"device_id": [setup.living_device_id]},
+            )
+            bedroom = await _attach_trigger_recorder(
+                stack,
+                hass,
+                target={"device_id": [setup.bedroom_device_id]},
+            )
 
-        try:
             await hass.async_block_till_done()
             # Already-on sensor does not fire on attach.
-            assert bedroom_calls == []
+            assert bedroom.calls == []
 
             # Sibling problem sensor on the same device must not fire the filter trigger.
             hass.states.async_set(setup.living_error_entity_id, STATE_ON)
             await hass.async_block_till_done()
-            assert living_calls == []
+            assert living.calls == []
 
             # Diagnostic filter_change_due sensor fires on off -> on via device target.
             hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
             await hass.async_block_till_done()
-            assert len(living_calls) == 1
-            assert living_calls[0]["entity_id"] == setup.living_filter_entity_id
-            assert living_calls[0]["from_state"].state == STATE_OFF
-            assert living_calls[0]["to_state"].state == STATE_ON
-            assert living_calls[0]["for"] is None
+            assert len(living.calls) == 1
+            assert living.calls[0]["entity_id"] == setup.living_filter_entity_id
+            assert living.calls[0]["from_state"].state == STATE_OFF
+            assert living.calls[0]["to_state"].state == STATE_ON
+            assert living.calls[0]["for"] is None
 
             # Attribute-only update while already on does not re-fire.
             hass.states.async_set(
                 setup.living_filter_entity_id, STATE_ON, {"friendly_name": "Living Filter"}
             )
             await hass.async_block_till_done()
-            assert len(living_calls) == 1
+            assert len(living.calls) == 1
 
             # Recovery from unavailable/unknown to on must not spuriously fire.
             for excluded_state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -772,7 +874,7 @@ class TestPurposeSpecificAutomation:
                 await hass.async_block_till_done()
                 hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
                 await hass.async_block_till_done()
-            assert len(living_calls) == 1
+            assert len(living.calls) == 1
 
             # Disabling the entity in the registry stops tracking until re-enabled.
             hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
@@ -785,7 +887,7 @@ class TestPurposeSpecificAutomation:
 
             hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
             await hass.async_block_till_done()
-            assert len(living_calls) == 1
+            assert len(living.calls) == 1
 
             hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
             await hass.async_block_till_done()
@@ -794,18 +896,16 @@ class TestPurposeSpecificAutomation:
 
             hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
             await hass.async_block_till_done()
-            assert len(living_calls) == 2
+            assert len(living.calls) == 2
 
             # Unsubscribing cleanly detaches state listeners.
-            unsub_living()
+            living.unsubscribe()
             hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
             await hass.async_block_till_done()
             hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
             await hass.async_block_till_done()
-            assert len(living_calls) == 2
-        finally:
-            unsub_living()
-            unsub_bedroom()
+            assert len(living.calls) == 2
+            assert bedroom.calls == []
 
     async def test_filter_trigger_behaviors_each_first_and_all(self, hass: HomeAssistant) -> None:
         setup = _create_two_unit_filter_setup(hass)
@@ -815,33 +915,33 @@ class TestPurposeSpecificAutomation:
         hass.states.async_set(setup.bedroom_filter_entity_id, STATE_OFF)
 
         both_devices = {"device_id": [setup.living_device_id, setup.bedroom_device_id]}
-        each_calls, unsub_each = await _attach_trigger_recorder(
-            hass, target=both_devices, options={"behavior": "each"}
-        )
-        first_calls, unsub_first = await _attach_trigger_recorder(
-            hass, target=both_devices, options={"behavior": "first"}
-        )
-        all_calls, unsub_all = await _attach_trigger_recorder(
-            hass, target=both_devices, options={"behavior": "all"}
-        )
+        with ExitStack() as stack:
+            each = await _attach_trigger_recorder(
+                stack, hass, target=both_devices, options={"behavior": "each"}
+            )
+            first = await _attach_trigger_recorder(
+                stack, hass, target=both_devices, options={"behavior": "first"}
+            )
+            all_units = await _attach_trigger_recorder(
+                stack, hass, target=both_devices, options={"behavior": "all"}
+            )
 
-        try:
             # First unit becomes due: each and first fire, all waits for the second unit.
             hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
             await hass.async_block_till_done()
-            assert [c["entity_id"] for c in each_calls] == [setup.living_filter_entity_id]
-            assert [c["entity_id"] for c in first_calls] == [setup.living_filter_entity_id]
-            assert all_calls == []
+            assert [c["entity_id"] for c in each.calls] == [setup.living_filter_entity_id]
+            assert [c["entity_id"] for c in first.calls] == [setup.living_filter_entity_id]
+            assert all_units.calls == []
 
             # Second unit becomes due: each and all fire, first does not re-fire.
             hass.states.async_set(setup.bedroom_filter_entity_id, STATE_ON)
             await hass.async_block_till_done()
-            assert [c["entity_id"] for c in each_calls] == [
+            assert [c["entity_id"] for c in each.calls] == [
                 setup.living_filter_entity_id,
                 setup.bedroom_filter_entity_id,
             ]
-            assert [c["entity_id"] for c in first_calls] == [setup.living_filter_entity_id]
-            assert [c["entity_id"] for c in all_calls] == [setup.bedroom_filter_entity_id]
+            assert [c["entity_id"] for c in first.calls] == [setup.living_filter_entity_id]
+            assert [c["entity_id"] for c in all_units.calls] == [setup.bedroom_filter_entity_id]
 
             # Living room clears and becomes due again while bedroom stays due:
             # each and all fire again, first stays at 1.
@@ -849,20 +949,37 @@ class TestPurposeSpecificAutomation:
             await hass.async_block_till_done()
             hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
             await hass.async_block_till_done()
-            assert [c["entity_id"] for c in each_calls] == [
+            assert [c["entity_id"] for c in each.calls] == [
                 setup.living_filter_entity_id,
                 setup.bedroom_filter_entity_id,
                 setup.living_filter_entity_id,
             ]
-            assert [c["entity_id"] for c in first_calls] == [setup.living_filter_entity_id]
-            assert [c["entity_id"] for c in all_calls] == [
+            assert [c["entity_id"] for c in first.calls] == [setup.living_filter_entity_id]
+            assert [c["entity_id"] for c in all_units.calls] == [
                 setup.bedroom_filter_entity_id,
                 setup.living_filter_entity_id,
             ]
-        finally:
-            unsub_each()
-            unsub_first()
-            unsub_all()
+
+            # Once all targeted units clear, the next unit to become due fires `first` again.
+            hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
+            hass.states.async_set(setup.bedroom_filter_entity_id, STATE_OFF)
+            await hass.async_block_till_done()
+            hass.states.async_set(setup.bedroom_filter_entity_id, STATE_ON)
+            await hass.async_block_till_done()
+            assert [c["entity_id"] for c in each.calls] == [
+                setup.living_filter_entity_id,
+                setup.bedroom_filter_entity_id,
+                setup.living_filter_entity_id,
+                setup.bedroom_filter_entity_id,
+            ]
+            assert [c["entity_id"] for c in first.calls] == [
+                setup.living_filter_entity_id,
+                setup.bedroom_filter_entity_id,
+            ]
+            assert [c["entity_id"] for c in all_units.calls] == [
+                setup.bedroom_filter_entity_id,
+                setup.living_filter_entity_id,
+            ]
 
     async def test_filter_trigger_for_duration_cancellation_and_unload(
         self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
@@ -872,13 +989,14 @@ class TestPurposeSpecificAutomation:
         hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
 
         duration = timedelta(minutes=5)
-        calls, unsub = await _attach_trigger_recorder(
-            hass,
-            target={"device_id": [setup.living_device_id]},
-            options={"behavior": "each", "for": duration},
-        )
+        with ExitStack() as stack:
+            living = await _attach_trigger_recorder(
+                stack,
+                hass,
+                target={"device_id": [setup.living_device_id]},
+                options={"behavior": "each", "for": duration},
+            )
 
-        try:
             # 1. Fires only after the full `for:` duration has elapsed.
             hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
             await hass.async_block_till_done()
@@ -886,14 +1004,14 @@ class TestPurposeSpecificAutomation:
             freezer.tick(timedelta(minutes=4))
             async_fire_time_changed(hass)
             await hass.async_block_till_done()
-            assert calls == []
+            assert living.calls == []
 
             freezer.tick(timedelta(minutes=1))
             async_fire_time_changed(hass)
             await hass.async_block_till_done()
-            assert len(calls) == 1
-            assert calls[0]["entity_id"] == setup.living_filter_entity_id
-            assert calls[0]["for"] == duration
+            assert len(living.calls) == 1
+            assert living.calls[0]["entity_id"] == setup.living_filter_entity_id
+            assert living.calls[0]["for"] == duration
 
             # 2. Reverting to off before the duration elapses cancels the pending timer.
             hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
@@ -910,7 +1028,7 @@ class TestPurposeSpecificAutomation:
             freezer.tick(timedelta(minutes=3))
             async_fire_time_changed(hass)
             await hass.async_block_till_done()
-            assert len(calls) == 1
+            assert len(living.calls) == 1
 
             # 3. Disabling the entity while a duration timer is pending cancels it.
             hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
@@ -928,7 +1046,7 @@ class TestPurposeSpecificAutomation:
             freezer.tick(timedelta(minutes=5))
             async_fire_time_changed(hass)
             await hass.async_block_till_done()
-            assert len(calls) == 1
+            assert len(living.calls) == 1
 
             # 4. Unsubscribing while a duration timer is pending cancels it cleanly.
             hass.states.async_set(setup.living_filter_entity_id, STATE_OFF)
@@ -941,11 +1059,9 @@ class TestPurposeSpecificAutomation:
             freezer.tick(timedelta(minutes=2))
             async_fire_time_changed(hass)
             await hass.async_block_till_done()
-            unsub()
+            living.unsubscribe()
 
             freezer.tick(timedelta(minutes=5))
             async_fire_time_changed(hass)
             await hass.async_block_till_done()
-            assert len(calls) == 1
-        finally:
-            unsub()
+            assert len(living.calls) == 1
