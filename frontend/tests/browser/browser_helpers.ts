@@ -5,7 +5,7 @@
  */
 
 import { afterEach, expect, vi } from "vitest";
-import { page } from "vitest/browser";
+import { commands, page } from "vitest/browser";
 
 import { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemClimateMatrixCard } from "../../src/cards/climate_matrix/climate-matrix-card.ts";
@@ -27,7 +27,7 @@ import type {
   UnitSettingsPayload,
 } from "../../src/generated/ws_types.ts";
 import { defineElementOnce } from "../../src/registry.ts";
-import type { HomeAssistant } from "../../src/types.ts";
+import type { HassWebSocketMessage, HomeAssistant } from "../../src/types.ts";
 import {
   makeClimateHistoryMeta,
   makeClimateMatrixPayload,
@@ -51,62 +51,69 @@ import { makeMockHass } from "../helpers/hass.ts";
 
 export { TEST_NOW_MS };
 
+export type RgbColor = [number, number, number];
+export type RgbaColor = [number, number, number, number];
+
+const BROWSER_CARD_REGISTRY = {
+  "mv-browser-room-card": MeltemRoomCard,
+  "mv-browser-house-card": MeltemHouseControlCard,
+  "mv-browser-cross-vent-card": MeltemCrossVentilationCard,
+  "mv-browser-hrv-card": MeltemHeatRecoveryCard,
+  "mv-browser-climate-chart-card": MeltemClimateChartCard,
+  "mv-browser-climate-matrix-card": MeltemClimateMatrixCard,
+  "mv-browser-unit-settings-card": MeltemUnitSettingsCard,
+  "mv-browser-filter-maintenance-card": MeltemFilterMaintenanceCard,
+  "mv-browser-system-health-card": MeltemSystemHealthCard,
+} as const;
+
+export type BrowserCardTag = keyof typeof BROWSER_CARD_REGISTRY;
+
+let _cardsRegistered = false;
+
 function registerBrowserCards(): void {
-  defineElementOnce("mv-browser-room-card", MeltemRoomCard);
-  defineElementOnce("mv-browser-house-card", MeltemHouseControlCard);
-  defineElementOnce("mv-browser-cross-vent-card", MeltemCrossVentilationCard);
-  defineElementOnce("mv-browser-hrv-card", MeltemHeatRecoveryCard);
-  defineElementOnce("mv-browser-climate-chart-card", MeltemClimateChartCard);
-  defineElementOnce("mv-browser-climate-matrix-card", MeltemClimateMatrixCard);
-  defineElementOnce("mv-browser-unit-settings-card", MeltemUnitSettingsCard);
-  defineElementOnce("mv-browser-filter-maintenance-card", MeltemFilterMaintenanceCard);
-  defineElementOnce("mv-browser-system-health-card", MeltemSystemHealthCard);
+  if (_cardsRegistered) return;
+  for (const [tag, ctor] of Object.entries(BROWSER_CARD_REGISTRY)) {
+    defineElementOnce(tag, ctor);
+  }
+  _cardsRegistered = true;
 }
 
-const HA_THEME_VARS = [
-  "--ha-card-background",
-  "--card-background-color",
-  "--primary-text-color",
-  "--secondary-text-color",
-  "--divider-color",
-  "--secondary-background-color",
-  "--primary-color",
-  "--info-color",
-  "--warning-color",
-  "--error-color",
-  "--success-color",
-] as const;
+const HA_THEME_SHARED = {
+  "--primary-color": "#03a9f4",
+  "--info-color": "#039be5",
+  "--warning-color": "#ffa600",
+  "--error-color": "#db4437",
+  "--success-color": "#43a047",
+} as const;
+
+const HA_LIGHT_THEME = {
+  "--ha-card-background": "#ffffff",
+  "--card-background-color": "#ffffff",
+  "--primary-text-color": "#212121",
+  "--secondary-text-color": "#727272",
+  "--divider-color": "rgba(0,0,0,0.12)",
+  "--secondary-background-color": "#f0f0f0",
+  ...HA_THEME_SHARED,
+} as const;
+
+type HaThemeVar = keyof typeof HA_LIGHT_THEME;
+
+const HA_DARK_THEME = {
+  "--ha-card-background": "#1c1c1c",
+  "--card-background-color": "#1c1c1c",
+  "--primary-text-color": "#e1e1e1",
+  "--secondary-text-color": "#9b9b9b",
+  "--divider-color": "rgba(225,225,225,0.14)",
+  "--secondary-background-color": "#282828",
+  ...HA_THEME_SHARED,
+} as const satisfies Record<HaThemeVar, string>;
+
+const HA_THEME_VARS = Object.keys(HA_LIGHT_THEME) as readonly HaThemeVar[];
 
 /** Apply standard Home Assistant Light or Dark CSS theme variables and return card background RGB. */
-export function applyHaTheme(dark: boolean): [number, number, number] {
+export function applyHaTheme(dark: boolean): RgbColor {
   const root = document.documentElement;
-  const vars: Record<(typeof HA_THEME_VARS)[number], string> = dark
-    ? {
-        "--ha-card-background": "#1c1c1c",
-        "--card-background-color": "#1c1c1c",
-        "--primary-text-color": "#e1e1e1",
-        "--secondary-text-color": "#9b9b9b",
-        "--divider-color": "rgba(225,225,225,0.14)",
-        "--secondary-background-color": "#282828",
-        "--primary-color": "#03a9f4",
-        "--info-color": "#039be5",
-        "--warning-color": "#ffa600",
-        "--error-color": "#db4437",
-        "--success-color": "#43a047",
-      }
-    : {
-        "--ha-card-background": "#ffffff",
-        "--card-background-color": "#ffffff",
-        "--primary-text-color": "#212121",
-        "--secondary-text-color": "#727272",
-        "--divider-color": "rgba(0,0,0,0.12)",
-        "--secondary-background-color": "#f0f0f0",
-        "--primary-color": "#03a9f4",
-        "--info-color": "#039be5",
-        "--warning-color": "#ffa600",
-        "--error-color": "#db4437",
-        "--success-color": "#43a047",
-      };
+  const vars: Record<HaThemeVar, string> = dark ? HA_DARK_THEME : HA_LIGHT_THEME;
   for (const key of HA_THEME_VARS) {
     root.style.setProperty(key, vars[key]);
   }
@@ -114,7 +121,7 @@ export function applyHaTheme(dark: boolean): [number, number, number] {
 }
 
 /** Remove all HA theme variables set on `document.documentElement`. */
-function resetHaTheme(): void {
+export function resetHaTheme(): void {
   for (const key of HA_THEME_VARS) {
     document.documentElement.style.removeProperty(key);
   }
@@ -123,21 +130,25 @@ function resetHaTheme(): void {
 /** Register consistent per-test cleanup for browser suites. */
 export function setupBrowserSuite(): void {
   registerBrowserCards();
-  afterEach(() => {
+  afterEach(async () => {
     document.body.innerHTML = "";
+    document.documentElement.removeAttribute("dir");
     resetHaTheme();
     window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.scrollTo(0, 0);
+    await commands.setReducedMotion("no-preference");
   });
 }
 
-interface BrowserCardElement extends HTMLElement {
+export interface BrowserCardElement extends HTMLElement {
   hass?: HomeAssistant | null;
   setConfig(config: Record<string, unknown>): void;
   updateComplete: Promise<boolean>;
 }
 
-interface MountCardOptions {
-  tag: string;
+export interface MountCardOptions {
+  tag: BrowserCardTag | (string & {});
   config: Record<string, unknown>;
   hass: HomeAssistant;
   width: number;
@@ -148,11 +159,11 @@ interface MountCardOptions {
   waitForSelector: string;
 }
 
-interface MountedCard<T extends BrowserCardElement> {
+export interface MountedCard<T extends BrowserCardElement> {
   card: T;
   haCard: HTMLElement;
   wrap: HTMLDivElement;
-  cardBg: [number, number, number];
+  cardBg: RgbColor;
   cleanup: () => void;
 }
 
@@ -160,6 +171,7 @@ interface MountedCard<T extends BrowserCardElement> {
 export async function mountCard<T extends BrowserCardElement>(
   opts: MountCardOptions,
 ): Promise<MountedCard<T>> {
+  registerBrowserCards();
   await page.viewport(opts.width, opts.height ?? 960);
   const cardBg = applyHaTheme(opts.dark ?? false);
   const wrap = document.createElement("div");
@@ -168,24 +180,41 @@ export async function mountCard<T extends BrowserCardElement>(
   if (opts.rtl) wrap.dir = "rtl";
 
   const card = document.createElement(opts.tag) as T;
-  card.setConfig(opts.config);
-  card.hass = opts.hass;
-  wrap.appendChild(card);
-  document.body.appendChild(wrap);
+  if (typeof card.setConfig !== "function") {
+    throw new Error(`Custom element <${opts.tag}> is not registered as a Meltem card`);
+  }
+  try {
+    card.setConfig(opts.config);
+    card.hass = opts.hass;
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
 
-  await vi.waitFor(() => {
-    expect(card.shadowRoot?.querySelector(opts.waitForSelector)).not.toBeNull();
-  });
-  await card.updateComplete;
+    await card.updateComplete;
+    await vi.waitFor(
+      () => {
+        expect(card.shadowRoot?.querySelector(opts.waitForSelector)).not.toBeNull();
+      },
+      { interval: 10 },
+    );
+    await card.updateComplete;
 
-  const haCard = card.shadowRoot!.querySelector<HTMLElement>("ha-card")!;
-  return {
-    card,
-    haCard,
-    wrap,
-    cardBg,
-    cleanup: () => wrap.remove(),
-  };
+    const haCard = card.shadowRoot?.querySelector<HTMLElement>("ha-card");
+    if (!haCard) {
+      throw new Error(`<${opts.tag}> rendered without an <ha-card> root element`);
+    }
+    return {
+      card,
+      haCard,
+      wrap,
+      cardBg,
+      cleanup: () => {
+        wrap.remove();
+      },
+    };
+  } catch (err) {
+    wrap.remove();
+    throw err;
+  }
 }
 
 /** Assert zero horizontal overflow on an element (1px subpixel tolerance). */
@@ -195,18 +224,17 @@ export function assertNoOverflow(el: HTMLElement, label?: string): void {
   );
 }
 
+type BrowserWsHandler = (msg: Readonly<HassWebSocketMessage>) => unknown;
+
 /** Build a German-localized mock `HomeAssistant` returning a static WS payload or handler. */
-export function makeBrowserHass(
-  payloadOrFn: (msg: Record<string, unknown>) => unknown,
-  language?: string,
-): HomeAssistant;
+export function makeBrowserHass(payloadOrFn: BrowserWsHandler, language?: string): HomeAssistant;
 export function makeBrowserHass(payload: unknown, language?: string): HomeAssistant;
 export function makeBrowserHass(payloadOrFn: unknown, language = "de"): HomeAssistant {
   return makeMockHass({
     language,
     callWS:
       typeof payloadOrFn === "function"
-        ? (payloadOrFn as (msg: Record<string, unknown>) => unknown)
+        ? (payloadOrFn as BrowserWsHandler)
         : async () => payloadOrFn,
     callService: async () => ({}),
   });
@@ -215,6 +243,10 @@ export function makeBrowserHass(payloadOrFn: unknown, language = "de"): HomeAssi
 // ---------------------------------------------------------------------------
 // Tooltip clearance & touch target assertions
 // ---------------------------------------------------------------------------
+
+const MIN_TOUCH_TARGET_PX = 24;
+const TOOLTIP_TOUCH_HALO_PX = 7;
+const RECT_OVERLAP_TOLERANCE_PX = 0.5;
 
 interface Box {
   left: number;
@@ -234,78 +266,99 @@ function expandRect(rect: DOMRect, pad: number): Box {
 
 function rectsOverlap(a: Box, b: Box): boolean {
   return (
-    a.left < b.right - 0.5 &&
-    a.right > b.left + 0.5 &&
-    a.top < b.bottom - 0.5 &&
-    a.bottom > b.top + 0.5
+    a.left < b.right - RECT_OVERLAP_TOLERANCE_PX &&
+    a.right > b.left + RECT_OVERLAP_TOLERANCE_PX &&
+    a.top < b.bottom - RECT_OVERLAP_TOLERANCE_PX &&
+    a.bottom > b.top + RECT_OVERLAP_TOLERANCE_PX
   );
 }
 
+function isVisibleBox(el: HTMLElement, rect: DOMRect): boolean {
+  return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility === "visible";
+}
+
 /**
- * Verify every visible interactive control meets WCAG 2.5.8 (`>= 24px` height)
- * and every visible `<mv-tooltip>` (`-7px` touch halo) has 0px overlap with
- * sibling tooltips and interactive controls.
+ * Verify every visible interactive control meets WCAG 2.5.8 (`>= 24×24px`)
+ * and every visible `<mv-tooltip>` (`-7px` touch halo) meets `>= 24×24px` with
+ * 0px overlap against sibling tooltips and interactive controls.
  */
 export function assertTooltipClearance(
   cardName: string,
   root: ShadowRoot | null,
   minTooltips = 1,
 ): void {
-  expect(root).not.toBeNull();
-  const tooltips = Array.from(root?.querySelectorAll<HTMLElement>("mv-tooltip") ?? []).filter(
-    (tip) => {
-      const btn = tip.shadowRoot?.querySelector<HTMLElement>("button");
-      if (!btn) return false;
-      const r = btn.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    },
-  );
+  expect(root, `${cardName}: shadowRoot must exist`).not.toBeNull();
+  if (!root) return;
+
+  const tipHalos: Array<{ tip: HTMLElement; label: string; halo: Box }> = [];
+  for (const tip of root.querySelectorAll<HTMLElement>("mv-tooltip")) {
+    const btn = tip.shadowRoot?.querySelector<HTMLElement>("button");
+    if (!btn) continue;
+    const rect = btn.getBoundingClientRect();
+    if (!isVisibleBox(btn, rect)) continue;
+    tipHalos.push({
+      tip,
+      label: btn.getAttribute("aria-label") || tip.getAttribute("label") || "tooltip",
+      halo: expandRect(rect, TOOLTIP_TOUCH_HALO_PX),
+    });
+  }
   expect(
-    tooltips.length,
+    tipHalos.length,
     `${cardName}: expected at least ${minTooltips} visible <mv-tooltip>`,
   ).toBeGreaterThanOrEqual(minTooltips);
 
-  const controls = Array.from(
-    root?.querySelectorAll<HTMLElement>("button, a[href], select") ?? [],
-  ).filter((el) => {
-    if (el.hasAttribute("disabled")) return false;
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  });
-
-  for (const ctrl of controls) {
-    const r = ctrl.getBoundingClientRect();
+  for (const [idx, entry] of tipHalos.entries()) {
     expect(
-      r.height,
-      `${cardName}: control <${ctrl.tagName.toLowerCase()} class="${ctrl.className}"> height >= 24px`,
-    ).toBeGreaterThanOrEqual(24);
+      entry.halo.right - entry.halo.left,
+      `${cardName}: tooltip #${idx} ("${entry.label}") halo width >= ${MIN_TOUCH_TARGET_PX}px`,
+    ).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
+    expect(
+      entry.halo.bottom - entry.halo.top,
+      `${cardName}: tooltip #${idx} ("${entry.label}") halo height >= ${MIN_TOUCH_TARGET_PX}px`,
+    ).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
   }
 
-  const tipHalos = tooltips.map((tip) => {
-    const btn = tip.shadowRoot!.querySelector<HTMLElement>("button")!;
-    return { tip, halo: expandRect(btn.getBoundingClientRect(), 7) };
-  });
+  const controls: Array<{ el: HTMLElement; rect: DOMRect }> = [];
+  for (const el of root.querySelectorAll<HTMLElement>("button, a[href], select")) {
+    if (el.matches(":disabled")) continue;
+    const rect = el.getBoundingClientRect();
+    if (!isVisibleBox(el, rect)) continue;
+    controls.push({ el, rect });
+  }
+
+  for (const { el, rect } of controls) {
+    const desc = `<${el.tagName.toLowerCase()} class="${el.className}">`;
+    expect(
+      rect.width,
+      `${cardName}: control ${desc} width >= ${MIN_TOUCH_TARGET_PX}px`,
+    ).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
+    expect(
+      rect.height,
+      `${cardName}: control ${desc} height >= ${MIN_TOUCH_TARGET_PX}px`,
+    ).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
+  }
 
   for (let i = 0; i < tipHalos.length; i += 1) {
+    const current = tipHalos[i];
     for (let j = i + 1; j < tipHalos.length; j += 1) {
+      const other = tipHalos[j];
       expect(
-        rectsOverlap(tipHalos[i].halo, tipHalos[j].halo),
-        `${cardName}: tooltip #${i} and tooltip #${j} halos must not overlap`,
+        rectsOverlap(current.halo, other.halo),
+        `${cardName}: tooltip #${i} ("${current.label}") and tooltip #${j} ("${other.label}") halos must not overlap`,
       ).toBe(false);
     }
-    for (const ctrl of controls) {
+    for (const { el, rect } of controls) {
       // The HRV card intentionally overlays `.mv-hrv-kpi-tip` in the padded corner of its sibling `button.mv-kpi-tile.has-tip`.
       if (
-        tipHalos[i].tip.classList.contains("mv-hrv-kpi-tip") &&
-        ctrl.classList.contains("has-tip") &&
-        ctrl.parentElement === tipHalos[i].tip.parentElement
+        current.tip.classList.contains("mv-hrv-kpi-tip") &&
+        el.classList.contains("has-tip") &&
+        el.parentElement === current.tip.parentElement
       ) {
         continue;
       }
-      const ctrlRect = ctrl.getBoundingClientRect();
       expect(
-        rectsOverlap(tipHalos[i].halo, ctrlRect),
-        `${cardName}: tooltip halo overlaps <${ctrl.tagName.toLowerCase()} class="${ctrl.className}">`,
+        rectsOverlap(current.halo, rect),
+        `${cardName}: tooltip #${i} ("${current.label}") halo overlaps <${el.tagName.toLowerCase()} class="${el.className}">`,
       ).toBe(false);
     }
   }
@@ -315,6 +368,15 @@ export function assertTooltipClearance(
 // WCAG 2.1 AA contrast helpers
 // ---------------------------------------------------------------------------
 
+const CSS_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const HEX_COLOR_RE = /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i;
+const RGB_COMMA_RE =
+  /^rgba?\(\s*([^\s,/%]+%?)\s*,\s*([^\s,/%]+%?)\s*,\s*([^\s,/%]+%?)(?:\s*,\s*([^\s,/%]+%?))?\s*\)$/i;
+const RGB_SPACE_RE =
+  /^rgba?\(\s*([^\s,/%]+%?)\s+([^\s,/%]+%?)\s+([^\s,/%]+%?)(?:\s*\/\s*([^\s,/%]+%?))?\s*\)$/i;
+const SRGB_COLOR_RE =
+  /^color\(\s*srgb\s+([^\s/%]+%?)\s+([^\s/%]+%?)\s+([^\s/%]+%?)(?:\s*\/\s*([^\s/%]+%?))?\s*\)$/i;
+
 let _probeCtx: CanvasRenderingContext2D | null = null;
 
 function getProbeCtx(): CanvasRenderingContext2D {
@@ -322,26 +384,143 @@ function getProbeCtx(): CanvasRenderingContext2D {
     const canvas = document.createElement("canvas");
     canvas.width = 1;
     canvas.height = 1;
-    _probeCtx = canvas.getContext("2d", { willReadFrequently: true })!;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error("Unable to acquire 2D canvas context for CSS color probing");
+    }
+    _probeCtx = ctx;
   }
   return _probeCtx;
 }
 
-export function parseRgba(cssColor: string): [number, number, number, number] {
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function parseCssNumber(raw: string): number {
+  if (!CSS_NUMBER_RE.test(raw)) return Number.NaN;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : Number.NaN;
+}
+
+function parseUnitToken(raw: string): number {
+  const isPct = raw.endsWith("%");
+  const num = parseCssNumber(isPct ? raw.slice(0, -1) : raw);
+  return Number.isNaN(num) ? Number.NaN : clamp(isPct ? num / 100 : num, 0, 1);
+}
+
+function parseRgbChannelToken(raw: string): number {
+  if (raw.endsWith("%")) {
+    const unit = parseUnitToken(raw);
+    return Number.isNaN(unit) ? Number.NaN : Math.round(unit * 255);
+  }
+  const num = parseCssNumber(raw);
+  return Number.isNaN(num) ? Number.NaN : Math.round(clamp(num, 0, 255));
+}
+
+function parseSrgbChannelToken(raw: string): number {
+  const unit = parseUnitToken(raw);
+  return Number.isNaN(unit) ? Number.NaN : Math.round(unit * 255);
+}
+
+function parseTupleTokens(
+  rRaw: string,
+  gRaw: string,
+  bRaw: string,
+  aRaw: string | undefined,
+  parseChannel: (token: string) => number,
+): RgbaColor | null {
+  const r = parseChannel(rRaw);
+  const g = parseChannel(gRaw);
+  const b = parseChannel(bRaw);
+  const a = aRaw === undefined ? 1 : parseUnitToken(aRaw);
+  return Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b) || Number.isNaN(a)
+    ? null
+    : [r, g, b, a];
+}
+
+function tryParseHexColor(trimmed: string): RgbaColor | null {
+  if (!HEX_COLOR_RE.test(trimmed)) return null;
+  const hex = trimmed.slice(1);
+  if (hex.length === 3 || hex.length === 4) {
+    const r = Number.parseInt(hex[0], 16) * 17;
+    const g = Number.parseInt(hex[1], 16) * 17;
+    const b = Number.parseInt(hex[2], 16) * 17;
+    const a = hex.length === 4 ? (Number.parseInt(hex[3], 16) * 17) / 255 : 1;
+    return [r, g, b, a];
+  }
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) / 255 : 1;
+  return [r, g, b, a];
+}
+
+/**
+ * Parse standard CSS hex, `rgb()`/`rgba()`, and `color(srgb ...)` strings directly
+ * without going through 8-bit premultiplied canvas pixels (preserving exact low-alpha RGB).
+ */
+function tryParseCssRgba(cssColor: string): RgbaColor | null {
+  const trimmed = cssColor.trim();
+  if (!trimmed || trimmed.toLowerCase() === "transparent") {
+    return [0, 0, 0, 0];
+  }
+  const hex = tryParseHexColor(trimmed);
+  if (hex) return hex;
+
+  const commaMatch = RGB_COMMA_RE.exec(trimmed);
+  if (commaMatch) {
+    const [, rRaw, gRaw, bRaw, aRaw] = commaMatch;
+    const isPct = rRaw.endsWith("%");
+    if (gRaw.endsWith("%") !== isPct || bRaw.endsWith("%") !== isPct) {
+      return null;
+    }
+    return parseTupleTokens(rRaw, gRaw, bRaw, aRaw, parseRgbChannelToken);
+  }
+
+  const spaceMatch = RGB_SPACE_RE.exec(trimmed);
+  if (spaceMatch) {
+    const [, rRaw, gRaw, bRaw, aRaw] = spaceMatch;
+    return parseTupleTokens(rRaw, gRaw, bRaw, aRaw, parseRgbChannelToken);
+  }
+
+  const srgbMatch = SRGB_COLOR_RE.exec(trimmed);
+  if (srgbMatch) {
+    const [, rRaw, gRaw, bRaw, aRaw] = srgbMatch;
+    return parseTupleTokens(rRaw, gRaw, bRaw, aRaw, parseSrgbChannelToken);
+  }
+
+  return null;
+}
+
+/** Parse any browser-supported CSS color string into `[r, g, b, alpha]` (`0..255`, `0..1`). */
+export function parseRgba(cssColor: string): RgbaColor {
+  const direct = tryParseCssRgba(cssColor);
+  if (direct) return direct;
+
   const ctx = getProbeCtx();
+  ctx.fillStyle = "rgba(0, 0, 0, 0)";
+  ctx.fillStyle = cssColor.trim();
+  const serialized = ctx.fillStyle;
+  if (typeof serialized === "string") {
+    const parsed = tryParseCssRgba(serialized);
+    if (parsed) return parsed;
+  }
+
   ctx.clearRect(0, 0, 1, 1);
-  ctx.fillStyle = "rgba(0,0,0,0)";
-  ctx.fillStyle = cssColor;
   ctx.fillRect(0, 0, 1, 1);
   const d = ctx.getImageData(0, 0, 1, 1).data;
   return [d[0], d[1], d[2], d[3] / 255];
 }
 
+/** Alpha-composite an RGBA foreground color over an opaque RGB background. */
 export function compositeOver(
-  fg: [number, number, number, number],
-  bg: [number, number, number],
-): [number, number, number] {
-  const a = fg[3];
+  fg: readonly [number, number, number, number],
+  bg: readonly [number, number, number],
+  extraAlpha = 1,
+): RgbColor {
+  const opacity = Number.isFinite(extraAlpha) ? extraAlpha : 1;
+  const a = clamp(fg[3] * opacity, 0, 1);
   return [
     Math.round(fg[0] * a + bg[0] * (1 - a)),
     Math.round(fg[1] * a + bg[1] * (1 - a)),
@@ -349,15 +528,24 @@ export function compositeOver(
   ];
 }
 
-function relativeLuminance([r, g, b]: [number, number, number]): number {
-  const lin = [r, g, b].map((v) => {
-    const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+function srgbChannelToLinear(channel: number): number {
+  const s = clamp(channel / 255, 0, 1);
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 }
 
-export function contrastRatio(a: [number, number, number], b: [number, number, number]): number {
+function relativeLuminance([r, g, b]: readonly [number, number, number]): number {
+  return (
+    0.2126 * srgbChannelToLinear(r) +
+    0.7152 * srgbChannelToLinear(g) +
+    0.0722 * srgbChannelToLinear(b)
+  );
+}
+
+/** Compute the WCAG 2.1 contrast ratio (`1`..`21`) between two opaque sRGB colors. */
+export function contrastRatio(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): number {
   const l1 = relativeLuminance(a);
   const l2 = relativeLuminance(b);
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);

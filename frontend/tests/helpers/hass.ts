@@ -1,28 +1,69 @@
 /**
  * Typed Home Assistant mocks, WebSocket subscription helpers, event capture,
- * and Lit update settling utilities shared across frontend unit & browser tests.
+ * deferred promise utilities, and Lit update settling helpers shared across
+ * frontend unit & browser tests.
  */
 
-import { type Mock, vi } from "vitest";
+import { type Mock, onTestFinished, vi } from "vitest";
 
 import type {
   HassConnection,
+  HassConnectionEvent,
   HassServiceTarget,
+  HassUnsubscribeFunc,
   HassWebSocketMessage,
   HomeAssistant,
 } from "../../src/types.ts";
 
-type MockCallWS = HomeAssistant["callWS"] & Mock;
-type MockCallService = NonNullable<HomeAssistant["callService"]> & Mock;
+export type CallWSImpl = (msg: Readonly<HassWebSocketMessage>) => unknown;
 
-/** Create a Vitest mock assignable to `HomeAssistant["callWS"]` without unsafe casts. */
-export function mockCallWS(
-  impl: (msg: Readonly<HassWebSocketMessage>) => unknown = async () => ({}),
-): MockCallWS {
-  const fn = vi.fn((msg: Readonly<HassWebSocketMessage>) => {
+export type CallServiceImpl = (
+  domain: string,
+  service: string,
+  serviceData?: Readonly<Record<string, unknown>>,
+  target?: HassServiceTarget,
+) => unknown;
+
+export type MockCallWS = HomeAssistant["callWS"] &
+  Mock<(msg: Readonly<HassWebSocketMessage>) => Promise<unknown>>;
+
+export type MockCallService = Mock<NonNullable<HomeAssistant["callService"]>>;
+
+export type MockSubscribeMessage = NonNullable<HassConnection["subscribeMessage"]> &
+  Mock<
+    (
+      callback: (event: unknown) => void,
+      subscribeMessage: Readonly<HassWebSocketMessage>,
+    ) => Promise<HassUnsubscribeFunc>
+  >;
+
+export type MockUnsubscribe = Mock<HassUnsubscribeFunc>;
+
+export interface MockHomeAssistant extends HomeAssistant {
+  readonly callWS: MockCallWS;
+  readonly callService?: MockCallService;
+}
+
+export interface SubHomeAssistant extends MockHomeAssistant {
+  readonly connection: HassConnection;
+  readonly callService: MockCallService;
+}
+
+export interface MockConnectionHandle {
+  connection: HassConnection;
+  addEventListener: Mock<NonNullable<HassConnection["addEventListener"]>>;
+  removeEventListener: Mock<NonNullable<HassConnection["removeEventListener"]>>;
+  /** Dispatch a HA connection lifecycle event (`"ready"`, `"disconnected"`, `"reconnect-error"`). */
+  emit: (event: HassConnectionEvent) => void;
+  /** Number of active listeners currently registered for `event`. */
+  listenerCount: (event: HassConnectionEvent) => number;
+}
+
+/** Create a Vitest mock assignable to `HomeAssistant["callWS"]` with Promise normalization. */
+export function mockCallWS(impl: CallWSImpl = async () => ({})): MockCallWS {
+  const fn = vi.fn((msg: Readonly<HassWebSocketMessage>): Promise<unknown> => {
     try {
-      const res = impl(msg);
-      return res instanceof Promise ? res : Promise.resolve(res);
+      return Promise.resolve(impl(msg));
     } catch (err) {
       return Promise.reject(err);
     }
@@ -30,51 +71,92 @@ export function mockCallWS(
   return fn as unknown as MockCallWS;
 }
 
-/** Create a Vitest mock assignable to `HomeAssistant["callService"]`. */
-function mockCallService(
-  impl: (
-    domain: string,
-    service: string,
-    serviceData?: Readonly<Record<string, unknown>>,
-    target?: HassServiceTarget,
-  ) => unknown = async () => ({}),
-): MockCallService {
-  const fn = vi.fn(
+/** Create a Vitest mock assignable to `HomeAssistant["callService"]` with Promise normalization. */
+export function mockCallService(impl: CallServiceImpl = async () => ({})): MockCallService {
+  return vi.fn(
     (
       domain: string,
       service: string,
       serviceData?: Readonly<Record<string, unknown>>,
       target?: HassServiceTarget,
-    ) => {
+    ): Promise<unknown> => {
       try {
-        const res = impl(domain, service, serviceData, target);
-        return res instanceof Promise ? res : Promise.resolve(res);
+        return Promise.resolve(impl(domain, service, serviceData, target));
       } catch (err) {
         return Promise.reject(err);
       }
     },
   );
-  return fn as unknown as MockCallService;
 }
 
-interface MockHassOptions extends Omit<Partial<HomeAssistant>, "callWS" | "callService"> {
-  callWS?: ((msg: Readonly<HassWebSocketMessage>) => unknown) | MockCallWS;
-  callService?:
-    | ((
-        domain: string,
-        service: string,
-        serviceData?: Readonly<Record<string, unknown>>,
-        target?: HassServiceTarget,
-      ) => unknown)
-    | MockCallService;
+function _resolveMockCallWS(
+  wsOpt: CallWSImpl | MockCallWS | undefined,
+  fallback: CallWSImpl,
+): MockCallWS {
+  if (wsOpt && vi.isMockFunction(wsOpt)) {
+    return wsOpt as unknown as MockCallWS;
+  }
+  return mockCallWS(wsOpt ?? fallback);
+}
+
+function _resolveMockCallService(svcOpt: CallServiceImpl | MockCallService): MockCallService {
+  if (vi.isMockFunction(svcOpt)) {
+    return svcOpt as unknown as MockCallService;
+  }
+  return mockCallService(svcOpt);
+}
+
+/**
+ * Create a typed `HassConnection` stub with real `addEventListener`/`removeEventListener`
+ * tracking and an `emit(event)` trigger for connection lifecycle events.
+ */
+export function makeMockConnection(overrides: Partial<HassConnection> = {}): MockConnectionHandle {
+  const listeners = new Map<HassConnectionEvent, Set<() => void>>();
+  const addEventListener = vi.fn((event: HassConnectionEvent, listener: () => void): void => {
+    let set = listeners.get(event);
+    if (!set) {
+      set = new Set();
+      listeners.set(event, set);
+    }
+    set.add(listener);
+  });
+  const removeEventListener = vi.fn((event: HassConnectionEvent, listener: () => void): void => {
+    listeners.get(event)?.delete(listener);
+  });
+  const emit = (event: HassConnectionEvent): void => {
+    const set = listeners.get(event);
+    if (!set) return;
+    for (const listener of [...set]) {
+      if (set.has(listener)) {
+        listener();
+      }
+    }
+  };
+  const listenerCount = (event: HassConnectionEvent): number => listeners.get(event)?.size ?? 0;
+
+  return {
+    connection: {
+      addEventListener,
+      removeEventListener,
+      ...overrides,
+    },
+    addEventListener,
+    removeEventListener,
+    emit,
+    listenerCount,
+  };
+}
+
+export interface MockHassOptions extends Omit<Partial<HomeAssistant>, "callWS" | "callService"> {
+  callWS?: CallWSImpl | MockCallWS;
+  callService?: CallServiceImpl | MockCallService;
 }
 
 /** Build a strongly typed `HomeAssistant` stub with optional WS/service overrides. */
-export function makeMockHass(options: MockHassOptions = {}): HomeAssistant {
+export function makeMockHass(options: MockHassOptions = {}): MockHomeAssistant {
   const { callWS: wsOpt, callService: svcOpt, ...rest } = options;
-  const callWS = wsOpt && "mock" in wsOpt ? wsOpt : mockCallWS(wsOpt ?? (async () => ({})));
-  const callService =
-    svcOpt === undefined ? undefined : "mock" in svcOpt ? svcOpt : mockCallService(svcOpt);
+  const callWS = _resolveMockCallWS(wsOpt, async () => ({}));
+  const callService = svcOpt === undefined ? undefined : _resolveMockCallService(svcOpt);
   return {
     language: "en",
     states: {},
@@ -84,25 +166,36 @@ export function makeMockHass(options: MockHassOptions = {}): HomeAssistant {
   };
 }
 
-interface SubHassOptions extends Omit<MockHassOptions, "connection"> {
-  /** Extra fields to merge onto `hass.connection` (e.g. `addEventListener`). */
+export interface SubHassOptions extends Omit<MockHassOptions, "connection"> {
+  /** Extra fields to merge onto `hass.connection` (e.g. overriding `addEventListener`). */
   connectionExtra?: Partial<HassConnection>;
-  /** Custom `unsubscribe` mock returned by `subscribeMessage`. */
-  unsubscribe?: Mock;
+  /** Custom `unsubscribe` callback or mock invoked when a subscription tears down. */
+  unsubscribe?: HassUnsubscribeFunc | Mock;
+  /** Whether `subscribeMessage` pushes `initialPayload` immediately (default `true`). */
+  emitInitial?: boolean;
 }
 
-interface SubHassHandle<T> {
-  hass: HomeAssistant;
+export interface SubHassHandle<T> {
+  hass: SubHomeAssistant;
   push: (next: T) => void;
   callWS: MockCallWS;
   callService: MockCallService;
-  unsubscribe: Mock;
-  subscribeMessage: Mock;
+  unsubscribe: MockUnsubscribe;
+  subscribeMessage: MockSubscribeMessage;
+  /** Number of active (non-unsubscribed) `subscribeMessage` listeners. */
+  subscriberCount: () => number;
+  /** Emit a HA connection lifecycle event (e.g. `"ready"`, `"disconnected"`). */
+  emitConnectionEvent: (event: HassConnectionEvent) => void;
+}
+
+interface SubscriberEntry<T> {
+  readonly cb: (payload: T) => void;
 }
 
 /**
- * Build a `HomeAssistant` mock wired with `connection.subscribeMessage` that
- * immediately emits `initialPayload` and returns a `push(next)` helper.
+ * Build a `HomeAssistant` mock wired with `connection.subscribeMessage` (supporting
+ * multiple concurrent subscribers and real unsubscribe teardown) plus connection
+ * lifecycle events (`addEventListener`/`removeEventListener`).
  */
 export function makeSubHass<T>(initialPayload: T, options: SubHassOptions = {}): SubHassHandle<T> {
   const {
@@ -110,19 +203,44 @@ export function makeSubHass<T>(initialPayload: T, options: SubHassOptions = {}):
     callService: svcOpt,
     connectionExtra,
     unsubscribe: unsubOpt,
+    emitInitial = true,
     ...rest
   } = options;
   let latest = initialPayload;
-  let pushCb: ((payload: T) => void) | null = null;
-  const unsubscribe = unsubOpt ?? vi.fn();
-  const subscribeMessage = vi.fn(async (cb: (event: unknown) => void) => {
-    pushCb = cb as (payload: T) => void;
-    pushCb(latest);
-    return unsubscribe;
+  const subscribers = new Set<SubscriberEntry<T>>();
+  const unsubscribe: MockUnsubscribe = unsubOpt
+    ? vi.isMockFunction(unsubOpt)
+      ? (unsubOpt as unknown as MockUnsubscribe)
+      : vi.fn<HassUnsubscribeFunc>(unsubOpt)
+    : vi.fn<HassUnsubscribeFunc>();
+  const subscribeMessage = vi.fn(
+    async (
+      cb: (event: unknown) => void,
+      _msg?: Readonly<HassWebSocketMessage>,
+    ): Promise<HassUnsubscribeFunc> => {
+      const entry: SubscriberEntry<T> = { cb: cb as (payload: T) => void };
+      subscribers.add(entry);
+      if (emitInitial) {
+        try {
+          entry.cb(latest);
+        } catch (err) {
+          subscribers.delete(entry);
+          throw err;
+        }
+      }
+      return () => {
+        subscribers.delete(entry);
+        return unsubscribe();
+      };
+    },
+  ) as unknown as MockSubscribeMessage;
+
+  const connHandle = makeMockConnection({
+    subscribeMessage,
+    ...connectionExtra,
   });
-  const callWS = wsOpt && "mock" in wsOpt ? wsOpt : mockCallWS(wsOpt ?? (async () => latest));
-  const callService =
-    svcOpt && "mock" in svcOpt ? svcOpt : mockCallService(svcOpt ?? (async () => ({})));
+  const callWS = _resolveMockCallWS(wsOpt, async () => latest);
+  const callService = _resolveMockCallService(svcOpt ?? (async () => ({})));
   const initialLang =
     typeof initialPayload === "object" &&
     initialPayload !== null &&
@@ -130,14 +248,11 @@ export function makeSubHass<T>(initialPayload: T, options: SubHassOptions = {}):
     typeof (initialPayload as { language?: unknown }).language === "string"
       ? (initialPayload as { language: string }).language
       : "en";
-  const hass: HomeAssistant = {
+  const hass: SubHomeAssistant = {
     language: initialLang,
     states: {},
     ...rest,
-    connection: {
-      subscribeMessage: subscribeMessage as unknown as HassConnection["subscribeMessage"],
-      ...connectionExtra,
-    },
+    connection: connHandle.connection,
     callWS,
     callService,
   };
@@ -145,25 +260,39 @@ export function makeSubHass<T>(initialPayload: T, options: SubHassOptions = {}):
     hass,
     push: (next: T) => {
       latest = next;
-      pushCb?.(next);
+      for (const entry of [...subscribers]) {
+        if (subscribers.has(entry)) {
+          entry.cb(next);
+        }
+      }
     },
     callWS,
     callService,
     unsubscribe,
     subscribeMessage,
+    subscriberCount: () => subscribers.size,
+    emitConnectionEvent: connHandle.emit,
   };
 }
 
-interface EventCapture<T = unknown> {
+export interface EventCapture<T = unknown> {
   events: T[];
   rawEvents: CustomEvent<T>[];
+  /** Clear both `events` and `rawEvents` buffers together. */
+  clear: () => void;
+  /** Detach the event listener (idempotent; also auto-cleaned when the current test finishes). */
   stop: () => void;
 }
 
-/** Capture CustomEvent details (e.g. `hass-more-info`, `location-changed`, `hass-notification`). */
+/**
+ * Capture CustomEvent details (e.g. `hass-more-info`, `location-changed`, `hass-notification`).
+ * Automatically detaches on test finish via `onTestFinished` so failing assertions never leak
+ * listeners onto `window` or `document`.
+ */
 export function captureEvents<T = unknown>(
   target: EventTarget,
   eventType: string,
+  options?: boolean | AddEventListenerOptions,
 ): EventCapture<T> {
   const events: T[] = [];
   const rawEvents: CustomEvent<T>[] = [];
@@ -172,12 +301,44 @@ export function captureEvents<T = unknown>(
     rawEvents.push(custom);
     events.push(custom.detail);
   };
-  target.addEventListener(eventType, listener);
+  let stopped = false;
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    target.removeEventListener(eventType, listener, options);
+  };
+  target.addEventListener(eventType, listener, options);
+  try {
+    onTestFinished(stop);
+  } catch {
+    // Invoked outside a running test (e.g. beforeEach/beforeAll); caller owns stop().
+  }
   return {
     events,
     rawEvents,
-    stop: () => target.removeEventListener(eventType, listener),
+    clear: () => {
+      events.length = 0;
+      rawEvents.length = 0;
+    },
+    stop,
   };
+}
+
+export interface Deferred<T = void> {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T | PromiseLike<T>) => void;
+  readonly reject: (reason?: unknown) => void;
+}
+
+/** Create a manually resolvable/rejectable Promise (ES2023-compatible `Promise.withResolvers`). */
+export function createDeferred<T = void>(): Deferred<T> {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 // Capture native scheduling primitives before any test installs vi.useFakeTimers(),
@@ -185,6 +346,16 @@ export function captureEvents<T = unknown>(
 const _nativeSetImmediate =
   typeof globalThis.setImmediate === "function" ? globalThis.setImmediate.bind(globalThis) : null;
 const _nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+
+function _nextMacrotask(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (_nativeSetImmediate) {
+      _nativeSetImmediate(resolve);
+    } else {
+      _nativeSetTimeout(resolve, 0);
+    }
+  });
+}
 
 /** Wait for pending microtasks, Lit `updateComplete` cycles, and one real macrotask turn. */
 export async function settle(
@@ -200,48 +371,52 @@ export async function settle(
     }
   };
   await flush();
-  if (_nativeSetImmediate) {
-    await new Promise<void>((resolve) => {
-      _nativeSetImmediate(resolve);
-    });
-  } else {
-    await new Promise<void>((resolve) => {
-      _nativeSetTimeout(resolve, 0);
-    });
-  }
+  await _nextMacrotask();
   await flush();
 }
 
-interface MountableCard extends HTMLElement {
+export interface MountableCard extends HTMLElement {
   setConfig(config: never): void;
   hass?: HomeAssistant | null;
 }
+
+export interface MountCardOptions {
+  readonly clientWidth?: number;
+}
+
+export type MountedCardWithHass<T extends MountableCard> = T & {
+  get hass(): HomeAssistant;
+  set hass(value: HomeAssistant | null | undefined);
+};
 
 /** Create, configure, optionally bind `hass`, and attach a custom card element to `document.body`. */
 export function mountCard<T extends MountableCard>(
   tag: string,
   config: Parameters<T["setConfig"]>[0] | undefined,
   hass: HomeAssistant,
-  options?: { clientWidth?: number },
-): T & { hass: HomeAssistant };
+  options?: MountCardOptions,
+): MountedCardWithHass<T>;
 export function mountCard<T extends MountableCard>(
   tag: string,
   config?: Parameters<T["setConfig"]>[0],
   hass?: HomeAssistant | null,
-  options?: { clientWidth?: number },
+  options?: MountCardOptions,
 ): T;
 export function mountCard<T extends MountableCard>(
   tag: string,
   config?: Parameters<T["setConfig"]>[0],
   hass?: HomeAssistant | null,
-  options?: { clientWidth?: number },
+  options?: MountCardOptions,
 ): T {
+  if (typeof customElements !== "undefined" && !customElements.get(tag)) {
+    throw new Error(`mountCard: custom element <${tag}> is not registered in customElements`);
+  }
   const el = document.createElement(tag) as T;
   if (options?.clientWidth !== undefined) {
     Object.defineProperty(el, "clientWidth", { value: options.clientWidth, configurable: true });
   }
   if (config !== undefined) {
-    (el.setConfig as (cfg: unknown) => void)(config);
+    el.setConfig(config as never);
   }
   if (hass !== undefined) {
     el.hass = hass;

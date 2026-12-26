@@ -7,6 +7,9 @@
  */
 
 import type {
+  ActiveCrossVentilationPayload,
+  AlertItemPayload,
+  ClimateCompareUnitPayload,
   ClimateHistoryMetaPayload,
   ClimateMatrixPayload,
   ClimateMatrixUnitPayload,
@@ -21,14 +24,69 @@ import type {
   SystemHealthCumulativeCountersPayload,
   SystemHealthGatewayPayload,
   SystemHealthPayload,
+  SystemHealthReadGroupPayload,
   SystemHealthUnitPayload,
+  SystemHealthWriteItemPayload,
   UnitSettingsPayload,
 } from "../../src/generated/ws_types.ts";
 
 export const TEST_NOW_ISO = "2026-12-22T20:00:00Z";
 export const TEST_NOW_MS = Date.parse(TEST_NOW_ISO);
 
+/** Ten seconds before `TEST_NOW_ISO`, used for fresh read/update timestamps. */
+const TEST_RECENT_ISO = "2026-12-22T19:59:50Z";
+
+/** Supported Meltem unit profile keys matching `const.PROFILE_METADATA`. */
+export type UnitProfileKind =
+  "s_plain" | "s_f" | "s_fc" | "ii_plain" | "ii_f" | "ii_fc" | "ii_fc_voc";
+
+function roomNavPath(unitKey: string): string {
+  return `room-${unitKey.replaceAll("_", "-")}`;
+}
+
+function parseSlaveFromKey(unitKey: string): number | null {
+  const match = /^slave_(\d+)$/.exec(unitKey);
+  return match ? Number.parseInt(match[1], 10) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Shared nested sub-payloads
+// ---------------------------------------------------------------------------
+
+/** Build a schema-valid alert item for room and house overview payloads. */
+export function makeAlertItem(overrides: Partial<AlertItemPayload> = {}): AlertItemPayload {
+  return {
+    code: "unit_warning",
+    severity: "warning",
+    title: "Alert",
+    detail: "",
+    unit_key: null,
+    entity_id: null,
+    navigation_path: null,
+    ...overrides,
+  };
+}
+
+/** Build a fresh cross-ventilation status block (inactive by default). */
+export function makeActiveCrossVentilation(
+  overrides: Partial<ActiveCrossVentilationPayload> = {},
+): ActiveCrossVentilationPayload {
+  return {
+    active: false,
+    supply_units: [],
+    extract_units: [],
+    supply_flow: 0,
+    extract_flow: 0,
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Room & heat recovery overview
+// ---------------------------------------------------------------------------
+
 export function makeRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): RoomOverviewPayload {
+  const navKey = overrides.unit_key === undefined ? "slave_2" : overrides.unit_key;
   return {
     found: true,
     language: "en",
@@ -39,7 +97,7 @@ export function makeRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): R
     name: "Living Room",
     profile_label: "M-WRG-II (-FC)",
     max_airflow: 100,
-    navigation_path: "room-slave-2",
+    navigation_path: navKey ? roomNavPath(navKey) : "",
     available: true,
     supply_level: 40,
     extract_level: 40,
@@ -134,6 +192,10 @@ export function makeHrvRoomPayload(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Whole-house overview & cross-ventilation
+// ---------------------------------------------------------------------------
+
 export function makeHouseUnit(
   overrides: Partial<HouseUnitSummaryPayload> & { key: string; name: string },
 ): HouseUnitSummaryPayload {
@@ -185,13 +247,7 @@ export function makeHousePayload(
     heat_recovery_energy_kwh: null,
     heat_loss_power_w: null,
     heat_loss_energy_kwh: null,
-    active_cross_ventilation: {
-      active: false,
-      supply_units: [],
-      extract_units: [],
-      supply_flow: 0,
-      extract_flow: 0,
-    },
+    active_cross_ventilation: makeActiveCrossVentilation(),
     gateway_entities: {
       gateway_connectivity: "binary_sensor.meltem_gw_conn",
       gateway_supply_air_flow: "sensor.meltem_total_supply",
@@ -212,19 +268,24 @@ export function makeHousePayload(
   };
 }
 
+/**
+ * Build a cross-ventilation unit with hardware-accurate profile defaults
+ * (`max_airflow`, sensor availability, and `default_sensor_mode`).
+ */
 export function makeCrossVentUnit(
   overrides: Partial<CrossVentilationUnitPayload> & {
     key: string;
     name: string;
-    profile?: string;
+    profile?: UnitProfileKind;
   },
 ): CrossVentilationUnitPayload {
   const { profile = "ii_fc", ...unitOverrides } = overrides;
+  const isSeriesS = profile.startsWith("s_");
   const isPlain = profile.endsWith("_plain");
   const isCo2 = profile.includes("_fc");
   return {
     device_id: `dev_${unitOverrides.key}`,
-    max_airflow: 100,
+    max_airflow: isSeriesS ? 97 : 100,
     available: true,
     frost_protection_active: false,
     supply_air_flow: 35,
@@ -235,12 +296,12 @@ export function makeCrossVentUnit(
     default_sensor_mode: isPlain ? null : isCo2 ? "automatic" : "humidity_control",
     write_status: null,
     write_status_detail: null,
-    extract_air_temperature: 21.6,
-    humidity_extract_air: 52,
-    co2_extract_air: 780,
+    extract_air_temperature: isPlain ? null : 21.6,
+    humidity_extract_air: isPlain ? null : 52,
+    co2_extract_air: isCo2 ? 780 : null,
     entities: {
-      supply_level: `number.${unitOverrides.key}_supply`,
-      extract_level: `number.${unitOverrides.key}_extract`,
+      supply_level: `fan.${unitOverrides.key}_supply`,
+      extract_level: `fan.${unitOverrides.key}_extract`,
       frost_protection_active: `binary_sensor.${unitOverrides.key}_frost`,
       connectivity: `binary_sensor.${unitOverrides.key}_conn`,
     },
@@ -260,29 +321,33 @@ export function makeCrossVentPayload(
     gateway_connected: true,
     max_common_airflow: 97,
     outdoor_air_temperature: 6.2,
-    active_cross_ventilation: {
-      active: false,
-      supply_units: [],
-      extract_units: [],
-      supply_flow: 0,
-      extract_flow: 0,
-    },
+    active_cross_ventilation: makeActiveCrossVentilation(),
     gateway_entities: {
       gateway_connectivity: "binary_sensor.meltem_gateway_conn",
     },
     units: [
-      makeCrossVentUnit({ key: "slave_2", name: "Living Room", max_airflow: 100 }),
-      makeCrossVentUnit({ key: "slave_3", name: "Bedroom", max_airflow: 97, profile: "s_f" }),
-      makeCrossVentUnit({
-        key: "slave_4",
-        name: "Bath",
-        max_airflow: 97,
-        profile: "s_plain",
-        extract_air_temperature: null,
-        humidity_extract_air: null,
-        co2_extract_air: null,
-      }),
+      makeCrossVentUnit({ key: "slave_2", name: "Living Room", profile: "ii_fc" }),
+      makeCrossVentUnit({ key: "slave_3", name: "Bedroom", profile: "s_f" }),
+      makeCrossVentUnit({ key: "slave_4", name: "Bath", profile: "s_plain" }),
     ],
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Climate history chart & climate matrix
+// ---------------------------------------------------------------------------
+
+/** Build one multi-room comparison entry for house-scope climate chart payloads. */
+export function makeClimateCompareUnit(
+  overrides: Partial<ClimateCompareUnitPayload> = {},
+): ClimateCompareUnitPayload {
+  return {
+    key: "slave_2",
+    name: "Living room",
+    available: true,
+    entities: {},
+    live: {},
     ...overrides,
   };
 }
@@ -338,11 +403,74 @@ export function makeClimateHistoryMeta(
   };
 }
 
+/** Build a whole-house climate history meta payload with multi-room comparison units. */
+export function makeHouseClimateHistoryMeta(
+  overrides: Partial<ClimateHistoryMetaPayload> = {},
+): ClimateHistoryMetaPayload {
+  return makeClimateHistoryMeta({
+    scope: "house",
+    unit_key: null,
+    name: "Whole-house ventilation",
+    profile_label: "",
+    operation_mode: null,
+    humidity_starting_point: null,
+    co2_starting_point: null,
+    entities: {
+      supply_air_flow: "sensor.gw_supply",
+      extract_air_flow: "sensor.gw_extract",
+      airflow_balance: "sensor.gw_delta",
+    },
+    live: {
+      supply_air_flow: 110,
+      extract_air_flow: 110,
+      airflow_balance: 0,
+    },
+    compare_units: [
+      makeClimateCompareUnit({
+        key: "slave_2",
+        name: "Living room",
+        entities: {
+          extract_air_temperature: "sensor.living_temp",
+          humidity_extract_air: "sensor.living_rh",
+          absolute_humidity_extract_air: "sensor.living_abs_hum",
+          co2_extract_air: "sensor.living_co2",
+          heat_recovery_efficiency: "sensor.living_hrv",
+        },
+        live: {
+          extract_air_temperature: 21.6,
+          humidity_extract_air: 55,
+          absolute_humidity_extract_air: 10.4,
+          co2_extract_air: 840,
+          heat_recovery_efficiency: 87.3,
+        },
+      }),
+      makeClimateCompareUnit({
+        key: "slave_3",
+        name: "Bath",
+        entities: {
+          extract_air_temperature: "sensor.bath_temp",
+          humidity_extract_air: "sensor.bath_rh",
+          absolute_humidity_extract_air: "sensor.bath_abs_hum",
+          heat_recovery_efficiency: "sensor.bath_hrv",
+        },
+        live: {
+          extract_air_temperature: 20.4,
+          humidity_extract_air: 62,
+          absolute_humidity_extract_air: 10.9,
+          heat_recovery_efficiency: 85.0,
+        },
+      }),
+    ],
+    ...overrides,
+  });
+}
+
 export function makeClimateMatrixUnit(
   overrides: Partial<ClimateMatrixUnitPayload> = {},
 ): ClimateMatrixUnitPayload {
+  const key = overrides.key ?? "slave_2";
   return {
-    key: "slave_2",
+    key,
     name: "Living room",
     available: true,
     operation_mode: "automatic",
@@ -360,7 +488,7 @@ export function makeClimateMatrixUnit(
     voc_extract_air: null,
     heat_recovery_efficiency: 87.3,
     heat_recovery_power_w: 204,
-    navigation_path: "room-slave-2",
+    navigation_path: roomNavPath(key),
     entities: {
       supply_air_flow: "sensor.living_supply_flow",
       extract_air_flow: "sensor.living_extract_flow",
@@ -404,7 +532,6 @@ export function makeClimateMatrixPayload(
         voc_supply_air: 560,
         heat_recovery_efficiency: 86.0,
         heat_recovery_power_w: null,
-        navigation_path: "room-slave-3",
         entities: {
           supply_air_flow: "sensor.office_supply_flow",
           extract_air_temperature: "sensor.office_temp",
@@ -429,7 +556,6 @@ export function makeClimateMatrixPayload(
         voc_supply_air: null,
         heat_recovery_efficiency: null,
         heat_recovery_power_w: null,
-        navigation_path: "room-slave-4",
         entities: {
           supply_air_flow: "sensor.bath_supply_flow",
         },
@@ -438,6 +564,10 @@ export function makeClimateMatrixPayload(
     ...overrides,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Unit settings & filter maintenance
+// ---------------------------------------------------------------------------
 
 export function makeSettingField(
   overrides: Partial<SettingFieldPayload> & { key: string },
@@ -618,20 +748,54 @@ export function makeFilterMaintenancePayload(
   };
 }
 
+// ---------------------------------------------------------------------------
+// System health diagnostics
+// ---------------------------------------------------------------------------
+
+/** Build one per-group read health entry (fresh `"flow"` group by default). */
+export function makeSystemHealthReadGroup(
+  overrides: Partial<SystemHealthReadGroupPayload> = {},
+): SystemHealthReadGroupPayload {
+  return {
+    group: "flow",
+    stale: false,
+    consecutive_failures: 0,
+    last_successful_read: TEST_RECENT_ISO,
+    last_attempt: TEST_RECENT_ISO,
+    last_error: null,
+    ...overrides,
+  };
+}
+
+/** Build one recent write outcome entry (`"airflow_levels"` confirmed by default). */
+export function makeSystemHealthWriteItem(
+  overrides: Partial<SystemHealthWriteItemPayload> = {},
+): SystemHealthWriteItemPayload {
+  return {
+    write_key: "airflow_levels",
+    status: "confirmed",
+    last_error: null,
+    ...overrides,
+  };
+}
+
 export function makeSystemHealthUnit(
   overrides: Partial<SystemHealthUnitPayload> = {},
 ): SystemHealthUnitPayload {
+  const key = overrides.key ?? "slave_2";
+  const slave = overrides.slave ?? parseSlaveFromKey(key) ?? 2;
+  const deviceSuffix = Number.isFinite(slave) ? String(slave) : "2";
   return {
-    key: "slave_2",
+    key,
     name: "Living Room",
     profile_label: "M-WRG-II (-FC)",
-    slave: 2,
-    device_url: "/config/devices/device/dev_2",
-    navigation_path: "room-slave-2",
+    slave,
+    device_url: `/config/devices/device/dev_${deviceSuffix}`,
+    navigation_path: roomNavPath(key),
     available: true,
     connectivity: true,
     data_health_stale: false,
-    last_successful_update: "2026-12-22T19:59:50Z",
+    last_successful_update: TEST_RECENT_ISO,
     last_room_error: null,
     rf_signal_strength: null,
     rf_last_seen_age_seconds: null,
@@ -639,16 +803,7 @@ export function makeSystemHealthUnit(
     error_status: false,
     device_fault: null,
     value_error_status: null,
-    read_groups: [
-      {
-        group: "flow",
-        stale: false,
-        consecutive_failures: 0,
-        last_successful_read: "2026-12-22T19:59:50Z",
-        last_attempt: "2026-12-22T19:59:50Z",
-        last_error: null,
-      },
-    ],
+    read_groups: [makeSystemHealthReadGroup()],
     recent_writes: [],
     entities: {
       connectivity: "binary_sensor.living_conn",
@@ -721,42 +876,34 @@ export function makeSystemHealthPayload(
         name: "Bathroom",
         profile_label: "M-WRG-S (-F)",
         slave: 3,
-        device_url: "/config/devices/device/dev_3",
-        navigation_path: "room-slave-3",
         data_health_stale: true,
         last_room_error: "Read timeout on flow",
         rf_signal_strength: -54,
         rf_last_seen_age_seconds: 125,
         device_fault: true,
         read_groups: [
-          {
+          makeSystemHealthReadGroup({
             group: "flow",
             stale: true,
             consecutive_failures: 3,
             last_successful_read: "2026-12-22T19:55:00Z",
             last_attempt: "2026-12-22T19:59:55Z",
             last_error: "Modbus timeout",
-          },
-          {
+          }),
+          makeSystemHealthReadGroup({
             group: "hours",
             stale: null,
-            consecutive_failures: 0,
             last_successful_read: null,
             last_attempt: null,
-            last_error: null,
-          },
+          }),
         ],
         recent_writes: [
-          {
-            write_key: "airflow_levels",
-            status: "confirmed",
-            last_error: null,
-          },
-          {
+          makeSystemHealthWriteItem(),
+          makeSystemHealthWriteItem({
             write_key: "control_setting:humidity_starting_point",
             status: "failed",
             last_error: "Write refused",
-          },
+          }),
         ],
       }),
     ],

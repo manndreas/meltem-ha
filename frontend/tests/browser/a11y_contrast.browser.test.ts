@@ -3,14 +3,12 @@ import { describe, expect, it } from "vitest";
 import { commands } from "vitest/browser";
 
 import type { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
-import type { MeltemClimateMatrixCard } from "../../src/cards/climate_matrix/climate-matrix-card.ts";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
-import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import type { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
-import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
+import type { MeltemTooltip } from "../../src/components/tooltip.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
 import { defineElementOnce } from "../../src/registry.ts";
 import {
@@ -20,6 +18,7 @@ import {
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
 } from "../../src/styles/tokens.ts";
+import type { HomeAssistant } from "../../src/types.ts";
 import {
   makeFilterMaintenanceItem,
   makeFilterMaintenancePayload,
@@ -32,8 +31,12 @@ import {
 import {
   applyHaTheme,
   assertTooltipClearance,
+  type BrowserCardElement,
+  type BrowserCardTag,
   compositeOver,
   contrastRatio,
+  type MountCardOptions,
+  type MountedCard,
   makeBrowserChartMeta,
   makeBrowserCrossVentPayload,
   makeBrowserHass,
@@ -43,132 +46,454 @@ import {
   makeBrowserUnitSettingsPayload,
   mountCard,
   parseRgba,
+  type RgbaColor,
+  type RgbColor,
   setupBrowserSuite,
   TEST_NOW_MS,
 } from "./browser_helpers.ts";
 
 setupBrowserSuite();
 
+const WCAG_NORMAL_TEXT_RATIO = 4.5;
+const WCAG_LARGE_TEXT_RATIO = 3.0;
+const WCAG_NON_TEXT_RATIO = 3.0;
+// WCAG 2.1 SC 1.4.3 large text: >= 18pt (24px) regular, or >= 14pt (18.667px) bold (>= 700).
+const WCAG_LARGE_TEXT_PX = 24;
+const WCAG_LARGE_BOLD_TEXT_PX = (14 * 96) / 72;
+const WCAG_BOLD_WEIGHT = 700;
+const MIN_READABLE_FONT_PX = 12;
+const WHITE_RGB: RgbColor = [255, 255, 255];
+const IACVT_SENTINEL_CSS = "rgb(255, 0, 255)";
+const IACVT_SENTINEL_RGB: RgbColor = [255, 0, 255];
+
+const MV_TEXT_TOKENS = ["--mv-primary-ink", "--mv-subtle-muted"] as const;
+const MV_ACCENT_TOKENS = [
+  "--mv-warn-accent",
+  "--mv-primary-accent",
+  "--mv-supply-accent",
+  "--mv-extract-accent",
+  "--mv-outdoor-accent",
+  "--mv-exhaust-accent",
+  "--mv-recovery-accent",
+  "--mv-co2-accent",
+  "--mv-voc-accent",
+] as const;
+const MV_FALLBACK_TOKENS = [
+  "--mv-divider",
+  "--mv-border-strong",
+  "--mv-surface-card",
+  "--mv-surface-subtle",
+  "--mv-primary-fill",
+  ...MV_TEXT_TOKENS,
+  ...MV_ACCENT_TOKENS,
+] as const;
+
+const ALERT_PROBE_ROWS = [
+  ["sev-error", "mdi:alert-circle-outline", "Error", "Gateway did not respond."],
+  ["sev-warning", "mdi:alert-outline", "Warning", "Readback differed from target."],
+  ["sev-info", "mdi:information-outline", "Info", "Cross-ventilation active."],
+] as const;
+
+class MvTokenProbe extends LitElement {
+  static override styles = [
+    MV_TOKENS,
+    MV_CARD_CHROME_STYLES,
+    MV_ALERT_STYLES,
+    MV_CHIP_STYLES,
+    MV_STATUS_TONE_STYLES,
+  ];
+
+  protected override render() {
+    return html`
+      <ha-card class="tone-blue"></ha-card>
+      <ha-card class="tone-amber"></ha-card>
+      <ha-card class="tone-red"></ha-card>
+      <ha-card class="tone-grey"></ha-card>
+      <ha-card class="tone-green">
+        <div class="mv-alert-stack">
+          ${ALERT_PROBE_ROWS.map(
+            ([sev, icon, title, detail]) => html`
+              <button type="button" class="mv-alert-row ${sev}">
+                <ha-icon class="mv-alert-row-icon" icon=${icon} aria-hidden="true"></ha-icon>
+                <span class="mv-alert-row-text">
+                  <span class="mv-alert-row-title">${title}</span>
+                  <span class="mv-alert-row-detail">${detail}</span>
+                </span>
+              </button>
+            `,
+          )}
+        </div>
+        <button type="button" class="mv-retry-btn">
+          <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+          <span>Retry</span>
+        </button>
+        <button type="button" class="mv-chip">
+          <span>Unit</span>
+          <ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
+        </button>
+      </ha-card>
+    `;
+  }
+}
+
+defineElementOnce("mv-browser-token-probe", MvTokenProbe);
+
+function requireShadowRoot(el: Element, context: string): ShadowRoot {
+  const root = el.shadowRoot;
+  expect(root, `${context}: shadowRoot must exist`).not.toBeNull();
+  if (!root) {
+    throw new Error(`${context}: missing shadowRoot`);
+  }
+  return root;
+}
+
+function queryRequired<T extends Element = HTMLElement>(
+  root: ParentNode,
+  selector: string,
+  context: string,
+): T {
+  const el = root.querySelector<T>(selector);
+  expect(el, `${context}: expected element matching "${selector}"`).not.toBeNull();
+  if (!el) {
+    throw new Error(`${context}: missing "${selector}"`);
+  }
+  return el;
+}
+
+async function withMountedCard<T extends BrowserCardElement>(
+  opts: MountCardOptions,
+  fn: (mounted: MountedCard<T>) => Promise<void> | void,
+): Promise<void> {
+  const mounted = await mountCard<T>(opts);
+  try {
+    await fn(mounted);
+  } finally {
+    mounted.cleanup();
+  }
+}
+
+async function assertCardTooltipClearance(
+  cardName: string,
+  card: Element,
+  minTooltips = 1,
+): Promise<void> {
+  const root = requireShadowRoot(card, cardName);
+  const tips = Array.from(root.querySelectorAll<MeltemTooltip>("mv-tooltip"));
+  await Promise.all(tips.map((tip) => tip.updateComplete));
+  assertTooltipClearance(cardName, root, minTooltips);
+}
+
+function flushCssTransitions(root: Element | ShadowRoot): void {
+  if (root instanceof ShadowRoot) {
+    void root.host.getBoundingClientRect();
+  } else {
+    void root.getBoundingClientRect();
+  }
+  const anims =
+    root instanceof ShadowRoot ? root.getAnimations() : root.getAnimations({ subtree: true });
+  for (const anim of anims) {
+    if (typeof CSSTransition !== "undefined" && anim instanceof CSSTransition) {
+      anim.finish();
+    }
+  }
+}
+
+function parseOpacity(raw: string): number {
+  const value = Number.parseFloat(raw);
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(1, Math.max(0, value));
+}
+
+function parseFontWeight(raw: string): number {
+  if (raw === "bold" || raw === "bolder") return WCAG_BOLD_WEIGHT;
+  const weight = Number.parseFloat(raw);
+  return Number.isFinite(weight) ? weight : 400;
+}
+
+function wcagTextMinContrast(style: CSSStyleDeclaration): number {
+  const fontSizePx = Number.parseFloat(style.fontSize);
+  if (!Number.isFinite(fontSizePx) || fontSizePx <= 0) {
+    return WCAG_NORMAL_TEXT_RATIO;
+  }
+  const weight = parseFontWeight(style.fontWeight);
+  const isLarge =
+    fontSizePx >= WCAG_LARGE_TEXT_PX ||
+    (fontSizePx >= WCAG_LARGE_BOLD_TEXT_PX && weight >= WCAG_BOLD_WEIGHT);
+  return isLarge ? WCAG_LARGE_TEXT_RATIO : WCAG_NORMAL_TEXT_RATIO;
+}
+
+/** Porter-Duff `source-over` of straight (non-premultiplied) RGBA `src` over `dst`. */
+function sourceOver(src: Readonly<RgbaColor>, dst: Readonly<RgbaColor>): RgbaColor {
+  const sa = Math.min(1, Math.max(0, src[3]));
+  const da = Math.min(1, Math.max(0, dst[3]));
+  if (sa <= 0) return [dst[0], dst[1], dst[2], da];
+  if (sa >= 1 || da <= 0) return [src[0], src[1], src[2], sa];
+  const outA = sa + da * (1 - sa);
+  return [
+    (src[0] * sa + dst[0] * da * (1 - sa)) / outA,
+    (src[1] * sa + dst[1] * da * (1 - sa)) / outA,
+    (src[2] * sa + dst[2] * da * (1 - sa)) / outA,
+    outA,
+  ];
+}
+
+function parentAcrossShadow(el: Element): Element | null {
+  if (el.parentElement) return el.parentElement;
+  const root = el.getRootNode();
+  return root instanceof ShadowRoot ? root.host : null;
+}
+
+/**
+ * Composite an element-local RGBA sample bottom-up through `startEl` and all
+ * ancestors up to `stopAt`, faithfully applying each element's background fill
+ * and isolated CSS `opacity` group before flattening over `baseBg`.
+ */
+function compositeThroughAncestors(
+  leaf: Readonly<RgbaColor>,
+  startEl: Element | null,
+  baseBg: Readonly<RgbColor>,
+  stopAt?: Element,
+): RgbColor {
+  let pixel: RgbaColor = [leaf[0], leaf[1], leaf[2], leaf[3]];
+  let cur = startEl;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const style = getComputedStyle(cur);
+    pixel = sourceOver(pixel, parseRgba(style.backgroundColor));
+    const opacity = parseOpacity(style.opacity);
+    pixel = [pixel[0], pixel[1], pixel[2], pixel[3] * opacity];
+    if (cur === stopAt) break;
+    cur = parentAcrossShadow(cur);
+  }
+  return compositeOver(pixel, baseBg);
+}
+
+function renderedBackground(el: Element, baseBg: Readonly<RgbColor>, stopAt?: Element): RgbColor {
+  return compositeThroughAncestors([0, 0, 0, 0], el, baseBg, stopAt);
+}
+
+function renderedBackdrop(el: Element, baseBg: Readonly<RgbColor>, stopAt?: Element): RgbColor {
+  if (el === stopAt) {
+    return [baseBg[0], baseBg[1], baseBg[2]];
+  }
+  return compositeThroughAncestors([0, 0, 0, 0], parentAcrossShadow(el), baseBg, stopAt);
+}
+
+function renderedForeground(el: Element, baseBg: Readonly<RgbColor>, stopAt?: Element): RgbColor {
+  return compositeThroughAncestors(parseRgba(getComputedStyle(el).color), el, baseBg, stopAt);
+}
+
+function renderedBorderColor(
+  el: Element,
+  cssColor: string,
+  baseBg: Readonly<RgbColor>,
+  stopAt?: Element,
+): RgbColor {
+  return compositeThroughAncestors(parseRgba(cssColor), el, baseBg, stopAt);
+}
+
+function renderedPseudoBackground(
+  el: Element,
+  pseudo: "::before" | "::after",
+  baseBg: Readonly<RgbColor>,
+  stopAt?: Element,
+): RgbColor {
+  const pseudoStyle = getComputedStyle(el, pseudo);
+  const bg = parseRgba(pseudoStyle.backgroundColor);
+  const opacity = parseOpacity(pseudoStyle.opacity);
+  return compositeThroughAncestors([bg[0], bg[1], bg[2], bg[3] * opacity], el, baseBg, stopAt);
+}
+
+function resolveCssTokenRgba(container: ParentNode, token: string, label: string): RgbaColor {
+  const sentinel = document.createElement("span");
+  sentinel.style.color = IACVT_SENTINEL_CSS;
+  const probeEl = document.createElement("span");
+  probeEl.style.color = `var(${token})`;
+  sentinel.appendChild(probeEl);
+  container.appendChild(sentinel);
+  try {
+    const rgba = parseRgba(getComputedStyle(probeEl).color);
+    expect(rgba[3], `${label} (${token}) alpha`).toBeGreaterThan(0);
+    expect(rgba.slice(0, 3), `${label} (${token}) must not IACVT-inherit sentinel`).not.toEqual(
+      IACVT_SENTINEL_RGB,
+    );
+    return rgba;
+  } finally {
+    sentinel.remove();
+  }
+}
+
+function assertVisibleBox(el: Element, style: CSSStyleDeclaration, label: string): void {
+  expect(style.visibility, `${label} visibility`).toBe("visible");
+  expect(parseOpacity(style.opacity), `${label} opacity`).toBeGreaterThan(0);
+  const rect = el.getBoundingClientRect();
+  expect(rect.width, `${label} rendered width`).toBeGreaterThan(0);
+  expect(rect.height, `${label} rendered height`).toBeGreaterThan(0);
+}
+
+function assertTextContrast(
+  el: Element,
+  baseBg: Readonly<RgbColor>,
+  label: string,
+  stopAt?: Element,
+): void {
+  const style = getComputedStyle(el);
+  assertVisibleBox(el, style, label);
+  expect(
+    Number.parseFloat(style.fontSize),
+    `${label} >= ${MIN_READABLE_FONT_PX}px readability floor`,
+  ).toBeGreaterThanOrEqual(MIN_READABLE_FONT_PX);
+  const fg = renderedForeground(el, baseBg, stopAt);
+  const bg = renderedBackground(el, baseBg, stopAt);
+  expect(contrastRatio(fg, bg), label).toBeGreaterThanOrEqual(wcagTextMinContrast(style));
+}
+
+function assertBoxContrastAgainstBackdrop(
+  el: Element,
+  baseBg: Readonly<RgbColor>,
+  label: string,
+  stopAt?: Element,
+): void {
+  const style = getComputedStyle(el);
+  assertVisibleBox(el, style, label);
+  const boxRgb = renderedBackground(el, baseBg, stopAt);
+  const backdropRgb = renderedBackdrop(el, baseBg, stopAt);
+  expect(contrastRatio(boxRgb, backdropRgb), label).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+}
+
 describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast in real Chromium", () => {
   it("cards respect prefers-reduced-motion: reduce in real Chromium", async () => {
-    await commands.setReducedMotion("reduce");
-    try {
-      expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(true);
+    await commands.setReducedMotion("no-preference");
+    expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(false);
 
-      // 1. Heat recovery schematic stops continuous SVG airstream flow animations.
-      const hrv = await mountCard<MeltemHeatRecoveryCard>({
+    await withMountedCard<MeltemHeatRecoveryCard>(
+      {
         tag: "mv-browser-hrv-card",
         width: 760,
         height: 900,
         config: { unit: "slave_2", show_header: true },
         hass: makeBrowserHass(makeBrowserRoomPayload()),
         waitForSelector: ".mv-hrv-stream-flow",
-      });
-      for (const pathEl of Array.from(
-        hrv.card.shadowRoot?.querySelectorAll<SVGElement>(".mv-hrv-stream-flow") ?? [],
-      )) {
-        expect(getComputedStyle(pathEl).animationName).toBe("none");
-      }
-      hrv.cleanup();
+      },
+      async (hrv) => {
+        await withMountedCard<MeltemRoomCard>(
+          {
+            tag: "mv-browser-room-card",
+            width: 360,
+            height: 900,
+            config: { unit: "slave_2", show_header: true },
+            hass: makeBrowserHass(
+              () =>
+                new Promise<RoomOverviewPayload>(() => {
+                  // Keep card in loading skeleton state.
+                }),
+            ),
+            waitForSelector: ".mv-skel-box",
+          },
+          async (skel) => {
+            const hrvRoot = requireShadowRoot(hrv.card, "hrv");
+            const streamFlows = Array.from(
+              hrvRoot.querySelectorAll<SVGElement>(".mv-hrv-stream-flow"),
+            );
+            expect(streamFlows.length, "hrv must render airstream flow paths").toBeGreaterThan(0);
+            const skelBox = queryRequired(
+              requireShadowRoot(skel.card, "room skeleton"),
+              ".mv-skel-box",
+              "room skeleton",
+            );
 
-      // 2. Loading skeleton disables shimmer animations under reduced motion.
-      const skel = await mountCard<MeltemRoomCard>({
-        tag: "mv-browser-room-card",
-        width: 360,
-        height: 900,
-        config: { unit: "slave_2", show_header: true },
-        hass: makeBrowserHass(
-          () =>
-            new Promise<RoomOverviewPayload>(() => {
-              // Keep card in loading skeleton state.
-            }),
-        ),
-        waitForSelector: ".mv-skel-box",
-      });
-      const skelBox = skel.card.shadowRoot!.querySelector<HTMLElement>(".mv-skel-box")!;
-      expect(getComputedStyle(skelBox).animationName).toBe("none");
-      skel.cleanup();
-    } finally {
-      await commands.setReducedMotion("no-preference");
-    }
+            // Baseline under `no-preference`: animations are genuinely active before reduced motion disables them.
+            for (const pathEl of streamFlows) {
+              expect(getComputedStyle(pathEl).animationName).not.toBe("none");
+            }
+            expect(getComputedStyle(skelBox).animationName).not.toBe("none");
+
+            // Under `prefers-reduced-motion: reduce`, both HRV flow and skeleton shimmer stop.
+            await commands.setReducedMotion("reduce");
+            try {
+              expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(true);
+              for (const pathEl of streamFlows) {
+                expect(getComputedStyle(pathEl).animationName).toBe("none");
+              }
+              expect(getComputedStyle(skelBox).animationName).toBe("none");
+            } finally {
+              await commands.setReducedMotion("no-preference");
+            }
+          },
+        );
+      },
+    );
   });
 
   it("enforces >= 24px touch hitboxes and 0px <mv-tooltip> (-7px halo) overlap across all 7 tooltip-bearing cards at 360px and 412px", async () => {
+    const baseCrossVent = makeBrowserCrossVentPayload();
     const sampleChartMeta = makeBrowserChartMeta({
       humidity_starting_point: 55,
       co2_starting_point: 900,
     });
-    const sampleUnitSettings = makeBrowserUnitSettingsPayload({
-      humidity_settings: [
-        makeSettingField({
-          key: "humidity_starting_point",
-          entity_id: "number.living_h_start",
-          value: 60,
-          min_value: 40,
-          max_value: 80,
-          step: 1,
-          write_status: "mismatch",
-          write_status_detail: "Readback differed from target.",
-        }),
-        makeSettingField({
-          key: "humidity_min_level",
-          entity_id: "number.living_h_min",
-          value: 20,
-        }),
-        makeSettingField({
-          key: "humidity_max_level",
-          entity_id: "number.living_h_max",
-          value: 70,
-          min_value: 10,
-        }),
+    const sampleChartHistory = {
+      "sensor.living_extract_temp": [
+        { s: "21.5", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
+        { s: "21.8", lu: TEST_NOW_MS / 1000 },
       ],
-      external_input_settings: [],
-    });
+      "sensor.living_supply_temp": [
+        { s: "19.2", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
+        { s: "19.6", lu: TEST_NOW_MS / 1000 },
+      ],
+      "sensor.living_outdoor_temp": [
+        { s: "4.0", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
+        { s: "4.5", lu: TEST_NOW_MS / 1000 },
+      ],
+      "sensor.living_exhaust_temp": [
+        { s: "6.5", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
+        { s: "6.8", lu: TEST_NOW_MS / 1000 },
+      ],
+    };
+    const baseMatrix = makeBrowserMatrixPayload();
 
-    for (const width of [360, 412] as const) {
-      // 1. Room card (full with write badge + sensor control + REAL HRV temperature_spread_too_small + dehumidify tooltips)
-      const room = await mountCard<MeltemRoomCard>({
+    interface TooltipCardSpec {
+      readonly name: string;
+      readonly tag: BrowserCardTag;
+      readonly config: Record<string, unknown>;
+      readonly makeHass: () => HomeAssistant;
+      readonly waitForSelector: string;
+      readonly minTooltips?: number;
+    }
+
+    const tooltipSpecs: readonly TooltipCardSpec[] = [
+      {
+        name: "room",
         tag: "mv-browser-room-card",
-        width,
-        height: 1000,
         config: { unit: "slave_2", layout: "full", show_header: true, show_kpis: true },
-        hass: makeBrowserHass(
-          makeBrowserRoomPayload({
-            write_status: "mismatch",
-            write_status_detail: "Readback differed from target.",
-            heat_recovery_efficiency: null,
-            heat_recovery_status: "temperature_spread_too_small",
-          }),
-        ),
+        makeHass: () =>
+          makeBrowserHass(
+            makeBrowserRoomPayload({
+              write_status: "mismatch",
+              write_status_detail: "Readback differed from target.",
+              heat_recovery_efficiency: null,
+              heat_recovery_status: "temperature_spread_too_small",
+            }),
+          ),
         waitForSelector: ".mv-room-name",
-      });
-      // Verify at least 3 tooltips are actually rendered (write/sensor + dehumidify + HRV status tooltip).
-      assertTooltipClearance(`room@${width}`, room.card.shadowRoot, 3);
-      room.cleanup();
-
-      // 2. House card (incomplete totals tooltip)
-      const house = await mountCard<MeltemHouseControlCard>({
+        minTooltips: 3,
+      },
+      {
+        name: "house",
         tag: "mv-browser-house-card",
-        width,
-        height: 1000,
         config: { show_header: true, cross_ventilation_path: "cross-ventilation" },
-        hass: makeBrowserHass(
-          makeBrowserHousePayload({ totals_complete: false, unknown_units: ["Bad"] }),
-        ),
+        makeHass: () =>
+          makeBrowserHass(
+            makeBrowserHousePayload({ totals_complete: false, unknown_units: ["Bad"] }),
+          ),
         waitForSelector: ".mv-cross-banner",
-      });
-      assertTooltipClearance(`house@${width}`, house.card.shadowRoot);
-      house.cleanup();
-
-      // 3. Cross-ventilation card (balance switch tooltip + unit write-badge tooltip)
-      const cv = await mountCard<MeltemCrossVentilationCard>({
+      },
+      {
+        name: "cross_vent",
         tag: "mv-browser-cross-vent-card",
-        width,
-        height: 1000,
         config: { show_header: true },
-        hass: makeBrowserHass(
-          makeBrowserCrossVentPayload({
-            units: makeBrowserCrossVentPayload().units.map((u, idx) =>
+        makeHass: () =>
+          makeBrowserHass({
+            ...baseCrossVent,
+            units: baseCrossVent.units.map((u, idx) =>
               idx === 0
                 ? {
                     ...u,
@@ -178,495 +503,618 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
                 : u,
             ),
           }),
-        ),
         waitForSelector: ".mv-cv-preview",
-      });
-      assertTooltipClearance(`cross_vent@${width}`, cv.card.shadowRoot, 2);
-      cv.cleanup();
-
-      // 4. HRV card (schematic core efficiency + dehumidification tooltips)
-      const hrv = await mountCard<MeltemHeatRecoveryCard>({
+        minTooltips: 2,
+      },
+      {
+        name: "hrv",
         tag: "mv-browser-hrv-card",
-        width,
-        height: 1000,
         config: { unit: "slave_2", show_header: true },
-        hass: makeBrowserHass(makeBrowserRoomPayload()),
+        makeHass: () => makeBrowserHass(makeBrowserRoomPayload()),
         waitForSelector: ".mv-hrv-svg",
-      });
-      assertTooltipClearance(`hrv@${width}`, hrv.card.shadowRoot, 2);
-      hrv.cleanup();
-
-      // 5. Climate chart card (legend ΔT tooltip on temperature tab)
-      const chart = await mountCard<MeltemClimateChartCard>({
+        minTooltips: 2,
+      },
+      {
+        name: "climate_chart",
         tag: "mv-browser-climate-chart-card",
-        width,
-        height: 1000,
         config: { unit: "slave_2", default_metric: "temp", default_range: "24h" },
-        hass: makeBrowserHass(async (msg) => {
-          if (msg.type === "meltem_ventilation/climate_history_meta") return sampleChartMeta;
-          return {
-            "sensor.living_extract_temp": [
-              { s: "21.5", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
-              { s: "21.8", lu: TEST_NOW_MS / 1000 },
-            ],
-            "sensor.living_supply_temp": [
-              { s: "19.2", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
-              { s: "19.6", lu: TEST_NOW_MS / 1000 },
-            ],
-            "sensor.living_outdoor_temp": [
-              { s: "4.0", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
-              { s: "4.5", lu: TEST_NOW_MS / 1000 },
-            ],
-            "sensor.living_exhaust_temp": [
-              { s: "6.5", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
-              { s: "6.8", lu: TEST_NOW_MS / 1000 },
-            ],
-          };
-        }),
+        makeHass: () =>
+          makeBrowserHass(async (msg) =>
+            msg.type === "meltem_ventilation/climate_history_meta"
+              ? sampleChartMeta
+              : sampleChartHistory,
+          ),
         waitForSelector: ".mc-plot-wrap",
-      });
-      assertTooltipClearance(`climate_chart@${width}`, chart.card.shadowRoot);
-      chart.cleanup();
-
-      // 6. Unit settings card (curve write-status tooltip when expanded)
-      const us = await mountCard<MeltemUnitSettingsCard>({
+      },
+      {
+        name: "unit_settings",
         tag: "mv-browser-unit-settings-card",
-        width,
-        height: 1000,
         config: { unit: "slave_2", show_header: true, default_expand_curves: true },
-        hass: makeBrowserHass(sampleUnitSettings),
+        makeHass: () =>
+          makeBrowserHass(
+            makeBrowserUnitSettingsPayload({
+              humidity_settings: [
+                makeSettingField({
+                  key: "humidity_starting_point",
+                  entity_id: "number.living_h_start",
+                  value: 60,
+                  min_value: 40,
+                  max_value: 80,
+                  step: 1,
+                  write_status: "mismatch",
+                  write_status_detail: "Readback differed from target.",
+                }),
+                makeSettingField({
+                  key: "humidity_min_level",
+                  entity_id: "number.living_h_min",
+                  value: 20,
+                }),
+                makeSettingField({
+                  key: "humidity_max_level",
+                  entity_id: "number.living_h_max",
+                  value: 70,
+                  min_value: 10,
+                }),
+              ],
+              external_input_settings: [],
+            }),
+          ),
         waitForSelector: ".us-curve-svg",
-      });
-      assertTooltipClearance(`unit_settings@${width}`, us.card.shadowRoot);
-      us.cleanup();
-
-      // 7. Climate matrix card (dehumidification tooltips next to compact mobile cells)
-      const mat = await mountCard<MeltemClimateMatrixCard>({
+      },
+      {
+        name: "climate_matrix",
         tag: "mv-browser-climate-matrix-card",
-        width,
-        height: 1000,
         config: { show_header: true, room_navigation_enabled: true },
-        hass: makeBrowserHass(
-          makeBrowserMatrixPayload({
-            units: makeBrowserMatrixPayload().units.slice(0, 2),
-          }),
-        ),
+        makeHass: () => makeBrowserHass({ ...baseMatrix, units: baseMatrix.units.slice(0, 2) }),
         waitForSelector: ".cm-row",
-      });
-      assertTooltipClearance(`climate_matrix@${width}`, mat.card.shadowRoot, 2);
-      mat.cleanup();
+        minTooltips: 2,
+      },
+    ];
+
+    for (const width of [360, 412] as const) {
+      for (const spec of tooltipSpecs) {
+        await withMountedCard(
+          {
+            tag: spec.tag,
+            width,
+            height: 1000,
+            config: spec.config,
+            hass: spec.makeHass(),
+            waitForSelector: spec.waitForSelector,
+          },
+          async ({ card }) => {
+            await assertCardTooltipClearance(`${spec.name}@${width}`, card, spec.minTooltips);
+          },
+        );
+      }
     }
   });
 
   it("enforces WCAG 2.1 AA contrast ratios in Light and Dark Home Assistant themes", async () => {
+    const baseCrossVent = makeBrowserCrossVentPayload();
+    const contrastCrossVentPayload = makeBrowserCrossVentPayload({
+      language: "en",
+      outdoor_air_temperature: 17.0,
+      active_cross_ventilation: {
+        active: true,
+        supply_units: ["Wohnzimmer"],
+        extract_units: ["Bad"],
+        supply_flow: 40,
+        extract_flow: 40,
+      },
+      units: baseCrossVent.units.map((u, idx) => ({
+        ...u,
+        extract_air_temperature: idx === 0 ? 25.5 : 21.5,
+      })),
+    });
+    const contrastFilterPayload = makeFilterMaintenancePayload({
+      filters: [
+        makeFilterMaintenanceItem({
+          name: "Bathroom",
+          profile_label: "M-WRG-S (-F)",
+          filter_change_due: true,
+          days_until_filter_change: 0,
+          navigation_path: "room-slave-4",
+        }),
+        makeFilterMaintenanceItem({
+          name: "Living",
+          days_until_filter_change: 18,
+          operating_hours: 1200,
+          fan_motor_hours: 1100,
+          operating_hours_entity_id: "sensor.h1",
+        }),
+        makeFilterMaintenanceItem({
+          name: "Bedroom",
+          profile_label: "M-WRG-II (-F)",
+          days_until_filter_change: 140,
+          navigation_path: "room-slave-3",
+        }),
+      ],
+    });
+    const contrastHealthPayload = makeSystemHealthPayload({
+      gateway: makeSystemHealthGateway({
+        available_unit_count: 1,
+        reported_device_count: 3,
+        request_success_rate: 92,
+        uptime_days: 5,
+        last_job_error: "Timeout on slave 3",
+        entities: {},
+      }),
+      units: [
+        makeSystemHealthUnit({
+          key: "slave_2",
+          name: "Living",
+          data_health_stale: true,
+          read_groups: [],
+          recent_writes: [],
+          entities: {},
+        }),
+        makeSystemHealthUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          slave: 3,
+          data_health_stale: false,
+          read_groups: [],
+          recent_writes: [],
+          entities: {},
+        }),
+        makeSystemHealthUnit({
+          key: "slave_4",
+          name: "Bathroom",
+          slave: 4,
+          available: false,
+          connectivity: false,
+          read_groups: [],
+          recent_writes: [],
+          entities: {},
+        }),
+      ],
+      cumulative: makeSystemHealthCumulative(),
+    });
+    const contrastChartMeta = makeBrowserChartMeta({
+      language: "en",
+      name: "Living",
+      humidity_starting_point: 55,
+      co2_starting_point: 900,
+      entities: { extract_air_temperature: "sensor.living_t" },
+      live: { extract_air_temperature: 21.8 },
+      available_units: [],
+    });
+    const contrastChartHistory = {
+      "sensor.living_t": [
+        { s: "21.4", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
+        { s: "21.8", lu: TEST_NOW_MS / 1000 },
+      ],
+    };
+
     for (const dark of [false, true] as const) {
       const mode = dark ? "Dark" : "Light";
 
-      // 1. Cross-vent card: primary CTA, switch ON track/thumb, tinted suggestion detail text
-      const cv = await mountCard<MeltemCrossVentilationCard>({
-        tag: "mv-browser-cross-vent-card",
-        width: 1280,
-        hostWidth: 1080,
-        dark,
-        config: { show_header: true },
-        hass: makeBrowserHass(
-          makeBrowserCrossVentPayload({
-            language: "en",
-            outdoor_air_temperature: 17.0,
-            active_cross_ventilation: {
-              active: true,
-              supply_units: ["Wohnzimmer"],
-              extract_units: ["Bad"],
-              supply_flow: 40,
-              extract_flow: 40,
-            },
-            units: makeBrowserCrossVentPayload().units.map((u, idx) => ({
-              ...u,
-              extract_air_temperature: idx === 0 ? 25.5 : 21.5,
-            })),
-          }),
-          "en",
-        ),
-        waitForSelector: ".mv-cross-banner",
-      });
+      // 1. Cross-vent card: primary CTA, switch ON & OFF track/thumb/label, tinted suggestion detail text
+      await withMountedCard<MeltemCrossVentilationCard>(
+        {
+          tag: "mv-browser-cross-vent-card",
+          width: 1280,
+          hostWidth: 1080,
+          dark,
+          config: { show_header: true },
+          hass: makeBrowserHass(contrastCrossVentPayload, "en"),
+          waitForSelector: ".mv-cross-banner",
+        },
+        async (cv) => {
+          const root = requireShadowRoot(cv.card, `${mode} cross_vent`);
+          const primaryBtn = queryRequired<HTMLButtonElement>(
+            root,
+            ".mv-btn-primary",
+            `${mode} cross_vent`,
+          );
+          expect(primaryBtn.disabled, `${mode} .mv-btn-primary must be enabled`).toBe(false);
+          assertTextContrast(primaryBtn, cv.cardBg, `${mode} .mv-btn-primary text`, cv.haCard);
+          assertBoxContrastAgainstBackdrop(
+            primaryBtn,
+            cv.cardBg,
+            `${mode} .mv-btn-primary vs card`,
+            cv.haCard,
+          );
 
-      const primaryBtn = cv.card.shadowRoot!.querySelector<HTMLElement>(".mv-btn-primary")!;
-      const pBg = compositeOver(parseRgba(getComputedStyle(primaryBtn).backgroundColor), cv.cardBg);
-      const pFg = compositeOver(parseRgba(getComputedStyle(primaryBtn).color), pBg);
-      expect(contrastRatio(pFg, pBg), `${mode} .mv-btn-primary text`).toBeGreaterThanOrEqual(4.5);
-      expect(
-        contrastRatio(pBg, cv.cardBg),
-        `${mode} .mv-btn-primary vs card`,
-      ).toBeGreaterThanOrEqual(3.0);
+          const swBtn = queryRequired<HTMLButtonElement>(
+            root,
+            ".mv-cv-balance-btn.is-active",
+            `${mode} cross_vent switch ON`,
+          );
+          const swTrack = queryRequired(swBtn, ".mv-cv-switch-track", `${mode} switch track`);
+          const swThumb = queryRequired(swBtn, ".mv-cv-switch-thumb", `${mode} switch thumb`);
+          const assertSwitchContrast = (stateLabel: string): void => {
+            assertTextContrast(swBtn, cv.cardBg, `${mode} switch ${stateLabel} label`, cv.haCard);
+            assertBoxContrastAgainstBackdrop(
+              swTrack,
+              cv.cardBg,
+              `${mode} switch ${stateLabel} track vs btn`,
+              cv.haCard,
+            );
+            assertBoxContrastAgainstBackdrop(
+              swThumb,
+              cv.cardBg,
+              `${mode} switch ${stateLabel} thumb vs track`,
+              cv.haCard,
+            );
+          };
 
-      const swBtn = cv.card.shadowRoot!.querySelector<HTMLElement>(".mv-cv-balance-btn.is-active")!;
-      const swTrack = swBtn.querySelector<HTMLElement>(".mv-cv-switch-track")!;
-      const swThumb = swBtn.querySelector<HTMLElement>(".mv-cv-switch-thumb")!;
-      const swBtnBg = compositeOver(parseRgba(getComputedStyle(swBtn).backgroundColor), cv.cardBg);
-      const swTrackBg = compositeOver(
-        parseRgba(getComputedStyle(swTrack).backgroundColor),
-        swBtnBg,
-      );
-      const swThumbBg = compositeOver(
-        parseRgba(getComputedStyle(swThumb).backgroundColor),
-        swTrackBg,
-      );
-      expect(
-        contrastRatio(swTrackBg, swBtnBg),
-        `${mode} switch ON track vs btn`,
-      ).toBeGreaterThanOrEqual(3.0);
-      expect(
-        contrastRatio(swThumbBg, swTrackBg),
-        `${mode} switch ON thumb vs track`,
-      ).toBeGreaterThanOrEqual(3.0);
+          const onTrackRgb = renderedBackground(swTrack, cv.cardBg, cv.haCard);
+          assertSwitchContrast("ON");
 
-      const sugBtn = cv.card.shadowRoot?.querySelector<HTMLElement>(".mv-cv-suggestion-btn");
-      const sugDetail = sugBtn?.querySelector<HTMLElement>(".mv-cv-suggestion-detail");
-      if (sugBtn && sugDetail) {
-        const sugBg = compositeOver(parseRgba(getComputedStyle(sugBtn).backgroundColor), cv.cardBg);
-        const sugFg = compositeOver(parseRgba(getComputedStyle(sugDetail).color), sugBg);
-        expect(
-          contrastRatio(sugFg, sugBg),
-          `${mode} .mv-cv-suggestion-detail`,
-        ).toBeGreaterThanOrEqual(4.5);
-      }
-      cv.cleanup();
+          // WCAG 1.4.11 applies to both active and inactive switch states
+          swBtn.click();
+          await cv.card.updateComplete;
+          flushCssTransitions(swBtn);
+          expect(swBtn.classList.contains("is-active"), `${mode} switch toggled OFF`).toBe(false);
+          expect(swBtn.getAttribute("aria-checked"), `${mode} switch aria-checked OFF`).toBe(
+            "false",
+          );
+          expect(
+            renderedBackground(swTrack, cv.cardBg, cv.haCard),
+            `${mode} switch track color must settle to OFF state`,
+          ).not.toEqual(onTrackRgb);
+          assertSwitchContrast("OFF");
 
-      // 2. Filter maintenance bars: .soon and .ok >= 3.0:1 against .fm-bar-track (schema-valid fixture!)
-      const fm = await mountCard<MeltemFilterMaintenanceCard>({
-        tag: "mv-browser-filter-maintenance-card",
-        width: 1280,
-        hostWidth: 480,
-        dark,
-        config: { show_header: true },
-        hass: makeBrowserHass(
-          makeFilterMaintenancePayload({
-            filters: [
-              makeFilterMaintenanceItem({
-                name: "Living",
-                days_until_filter_change: 18,
-                operating_hours: 1200,
-                fan_motor_hours: 1100,
-                operating_hours_entity_id: "sensor.h1",
-              }),
-              makeFilterMaintenanceItem({
-                name: "Bedroom",
-                profile_label: "M-WRG-II (-F)",
-                days_until_filter_change: 140,
-                navigation_path: "room-slave-3",
-              }),
-            ],
-          }),
-          "en",
-        ),
-        waitForSelector: ".fm-bar-fill.soon",
-      });
-      const track = fm.card.shadowRoot!.querySelector<HTMLElement>(".fm-bar-track")!;
-      const trackBg = compositeOver(parseRgba(getComputedStyle(track).backgroundColor), fm.cardBg);
-      const soonRgb = compositeOver(
-        parseRgba(
-          getComputedStyle(fm.card.shadowRoot!.querySelector<HTMLElement>(".fm-bar-fill.soon")!)
-            .backgroundColor,
-        ),
-        trackBg,
+          // Tinted suggestion button & detail text must always render and meet AA contrast
+          const sugBtn = queryRequired(
+            root,
+            ".mv-cv-suggestion-btn",
+            `${mode} cross_vent suggestion`,
+          );
+          const sugDetail = queryRequired(
+            sugBtn,
+            ".mv-cv-suggestion-detail",
+            `${mode} cross_vent suggestion detail`,
+          );
+          assertTextContrast(sugDetail, cv.cardBg, `${mode} .mv-cv-suggestion-detail`, cv.haCard);
+        },
       );
-      const okRgb = compositeOver(
-        parseRgba(
-          getComputedStyle(fm.card.shadowRoot!.querySelector<HTMLElement>(".fm-bar-fill.ok")!)
-            .backgroundColor,
-        ),
-        trackBg,
-      );
-      expect(contrastRatio(soonRgb, trackBg), `${mode} .fm-bar-fill.soon`).toBeGreaterThanOrEqual(
-        3.0,
-      );
-      expect(contrastRatio(okRgb, trackBg), `${mode} .fm-bar-fill.ok`).toBeGreaterThanOrEqual(3.0);
-      fm.cleanup();
 
-      // 3. System health: warn KPI tile text/dot and stale dot (schema-valid fixture!)
-      const sh = await mountCard<MeltemSystemHealthCard>({
-        tag: "mv-browser-system-health-card",
-        width: 1280,
-        hostWidth: 900,
-        dark,
-        config: { show_header: true, room_navigation_enabled: true },
-        hass: makeBrowserHass(
-          makeSystemHealthPayload({
-            gateway: makeSystemHealthGateway({
-              available_unit_count: 1,
-              reported_device_count: 3,
-              request_success_rate: 92,
-              uptime_days: 5,
-              last_job_error: "Timeout on slave 3",
-              entities: {},
-            }),
-            units: [
-              makeSystemHealthUnit({
-                name: "Living",
-                data_health_stale: true,
-                read_groups: [],
-                recent_writes: [],
-                entities: {},
-              }),
-            ],
-            cumulative: makeSystemHealthCumulative(),
-          }),
-          "en",
-        ),
-        waitForSelector: ".mv-kpi-tile.is-warn",
-      });
+      // 2. Filter maintenance bars: .due, .soon, and .ok >= 3.0:1 against .fm-bar-track + link/name text
+      await withMountedCard<MeltemFilterMaintenanceCard>(
+        {
+          tag: "mv-browser-filter-maintenance-card",
+          width: 1280,
+          hostWidth: 480,
+          dark,
+          config: { show_header: true },
+          hass: makeBrowserHass(contrastFilterPayload, "en"),
+          waitForSelector: ".fm-bar-fill.soon",
+        },
+        (fm) => {
+          const root = requireShadowRoot(fm.card, `${mode} filter_maintenance`);
+          for (const urgency of ["due", "soon", "ok"] as const) {
+            const fill = queryRequired(
+              root,
+              `.fm-bar-fill.${urgency}`,
+              `${mode} filter_maintenance`,
+            );
+            assertBoxContrastAgainstBackdrop(
+              fill,
+              fm.cardBg,
+              `${mode} .fm-bar-fill.${urgency}`,
+              fm.haCard,
+            );
+          }
+          for (const selector of [".fm-filter-name-btn", ".fm-meta-link"] as const) {
+            const el = queryRequired(root, selector, `${mode} filter_maintenance`);
+            assertTextContrast(el, fm.cardBg, `${mode} ${selector}`, fm.haCard);
+          }
+        },
+      );
 
-      const warnTile = sh.card.shadowRoot!.querySelector<HTMLElement>(".mv-kpi-tile.is-warn")!;
-      const warnTileBg = compositeOver(
-        parseRgba(getComputedStyle(warnTile).backgroundColor),
-        sh.cardBg,
-      );
-      const warnSubFg = compositeOver(
-        parseRgba(getComputedStyle(warnTile.querySelector<HTMLElement>(".sh-kpi-sub")!).color),
-        warnTileBg,
-      );
-      expect(
-        contrastRatio(warnSubFg, warnTileBg),
-        `${mode} .mv-kpi-tile.is-warn .sh-kpi-sub`,
-      ).toBeGreaterThanOrEqual(4.5);
+      // 3. System health: warn KPI tile text/dot and unit status dots
+      await withMountedCard<MeltemSystemHealthCard>(
+        {
+          tag: "mv-browser-system-health-card",
+          width: 1280,
+          hostWidth: 900,
+          dark,
+          config: { show_header: true, room_navigation_enabled: true },
+          hass: makeBrowserHass(contrastHealthPayload, "en"),
+          waitForSelector: ".mv-kpi-tile.is-warn",
+        },
+        (sh) => {
+          const root = requireShadowRoot(sh.card, `${mode} system_health`);
+          const warnTile = queryRequired(root, ".mv-kpi-tile.is-warn", `${mode} system_health`);
+          for (const selector of [".sh-kpi-label", ".mv-kpi-val", ".sh-kpi-sub"] as const) {
+            const el = queryRequired(warnTile, selector, `${mode} system_health`);
+            assertTextContrast(
+              el,
+              sh.cardBg,
+              `${mode} .mv-kpi-tile.is-warn ${selector}`,
+              sh.haCard,
+            );
+          }
+          const warnDot = queryRequired(warnTile, ".sh-kpi-dot.warn", `${mode} system_health`);
+          assertBoxContrastAgainstBackdrop(
+            warnDot,
+            sh.cardBg,
+            `${mode} .sh-kpi-dot.warn`,
+            sh.haCard,
+          );
 
-      const warnDotRgb = compositeOver(
-        parseRgba(
-          getComputedStyle(warnTile.querySelector<HTMLElement>(".sh-kpi-dot.warn")!)
-            .backgroundColor,
-        ),
-        warnTileBg,
+          for (const dotClass of ["ok", "stale", "offline"] as const) {
+            const dot = queryRequired(root, `.sh-dot.${dotClass}`, `${mode} system_health`);
+            assertBoxContrastAgainstBackdrop(
+              dot,
+              sh.cardBg,
+              `${mode} .sh-dot.${dotClass}`,
+              sh.haCard,
+            );
+          }
+        },
       );
-      expect(
-        contrastRatio(warnDotRgb, warnTileBg),
-        `${mode} .sh-kpi-dot.warn`,
-      ).toBeGreaterThanOrEqual(3.0);
 
-      const staleDotRgb = compositeOver(
-        parseRgba(
-          getComputedStyle(sh.card.shadowRoot!.querySelector<HTMLElement>(".sh-dot.stale")!)
-            .backgroundColor,
-        ),
-        sh.cardBg,
-      );
-      expect(contrastRatio(staleDotRgb, sh.cardBg), `${mode} .sh-dot.stale`).toBeGreaterThanOrEqual(
-        3.0,
-      );
-      sh.cleanup();
+      // 4. Climate chart multi-room palette: all 8 room colors + threshold >= 3.0:1 vs real plot & subtle bg, all 8 RGBs distinct
+      await withMountedCard<MeltemClimateChartCard>(
+        {
+          tag: "mv-browser-climate-chart-card",
+          width: 1280,
+          hostWidth: 760,
+          dark,
+          config: { scope: "room", unit: "slave_2", default_metric: "temp" },
+          hass: makeBrowserHass(
+            async (msg) =>
+              msg.type === "meltem_ventilation/climate_history_meta"
+                ? contrastChartMeta
+                : contrastChartHistory,
+            "en",
+          ),
+          waitForSelector: ".mc-plot-svg",
+        },
+        (cc) => {
+          const root = requireShadowRoot(cc.card, `${mode} climate_chart`);
+          const plotSvg = queryRequired<SVGSVGElement>(
+            root,
+            ".mc-plot-svg",
+            `${mode} climate_chart`,
+          );
+          const plotBg = renderedBackground(plotSvg, cc.cardBg, cc.haCard);
+          const subtleBg = compositeOver(
+            resolveCssTokenRgba(root, "--mv-surface-subtle", `${mode} climate_chart`),
+            cc.cardBg,
+          );
+          const assertChartColorContrast = (token: string): RgbColor => {
+            const rgba = resolveCssTokenRgba(root, token, `${mode} climate_chart`);
+            const onPlot = compositeOver(rgba, plotBg);
+            expect(
+              contrastRatio(onPlot, plotBg),
+              `${mode} ${token} vs .mc-plot-svg`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+            expect(
+              contrastRatio(compositeOver(rgba, subtleBg), subtleBg),
+              `${mode} ${token} vs --mv-surface-subtle`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+            return onPlot;
+          };
 
-      // 4. Climate chart multi-room palette: all 8 room colors + threshold >= 3.0:1 vs plot bg, room-6 != room-1
-      const cc = await mountCard<MeltemClimateChartCard>({
-        tag: "mv-browser-climate-chart-card",
-        width: 1280,
-        hostWidth: 760,
-        dark,
-        config: { scope: "room", unit: "slave_2", default_metric: "temp" },
-        hass: makeBrowserHass(
-          async (msg) =>
-            msg.type === "meltem_ventilation/climate_history_meta"
-              ? makeBrowserChartMeta({
-                  language: "en",
-                  name: "Living",
-                  humidity_starting_point: 55,
-                  co2_starting_point: 900,
-                  entities: { extract_air_temperature: "sensor.living_t" },
-                  live: { extract_air_temperature: 21.8 },
-                  available_units: [],
-                })
-              : {},
-          "en",
-        ),
-        waitForSelector: "ha-card",
-      });
-      const ccStyle = getComputedStyle(cc.card);
-      const probeBg = compositeOver(
-        parseRgba(ccStyle.getPropertyValue("--mv-surface-subtle").trim()),
-        cc.cardBg,
+          const resolvedRoomKeys: string[] = [];
+          for (let i = 0; i < 8; i += 1) {
+            resolvedRoomKeys.push(assertChartColorContrast(`--mc-room-${i}`).join(","));
+          }
+          expect(
+            new Set(resolvedRoomKeys).size,
+            `${mode} all 8 --mc-room-* colors must resolve to distinct RGB values`,
+          ).toBe(8);
+          assertChartColorContrast("--mc-color-threshold");
+        },
       );
-      const roomColors: string[] = [];
-      for (let i = 0; i < 8; i += 1) {
-        const val = ccStyle.getPropertyValue(`--mc-room-${i}`).trim();
-        roomColors.push(val);
-        const rgb = compositeOver(parseRgba(val), probeBg);
-        expect(contrastRatio(rgb, probeBg), `${mode} --mc-room-${i}`).toBeGreaterThanOrEqual(3.0);
-      }
-      expect(roomColors[6]).not.toBe(roomColors[1]);
-      const threshRgb = compositeOver(
-        parseRgba(ccStyle.getPropertyValue("--mc-color-threshold").trim()),
-        probeBg,
-      );
-      expect(
-        contrastRatio(threshRgb, probeBg),
-        `${mode} --mc-color-threshold`,
-      ).toBeGreaterThanOrEqual(3.0);
-      cc.cleanup();
     }
   });
 
-  it("resolves MV_TOKENS without HA root vars and enforces WCAG AA contrast on focus rings, status stripes, alert bars, and strong borders", async () => {
-    class MvTokenProbe extends LitElement {
-      static override styles = [
-        MV_TOKENS,
-        MV_CARD_CHROME_STYLES,
-        MV_ALERT_STYLES,
-        MV_CHIP_STYLES,
-        MV_STATUS_TONE_STYLES,
-      ];
-
-      protected override render() {
-        return html`
-          <ha-card class="tone-blue"></ha-card>
-          <ha-card class="tone-amber"></ha-card>
-          <ha-card class="tone-red"></ha-card>
-          <ha-card class="tone-grey"></ha-card>
-          <ha-card class="tone-green">
-            <div class="mv-alert-stack">
-              <button type="button" class="mv-alert-row sev-error">
-                <span class="mv-alert-row-title">Error</span>
-              </button>
-              <button type="button" class="mv-alert-row sev-warning">
-                <span class="mv-alert-row-title">Warning</span>
-              </button>
-              <button type="button" class="mv-alert-row sev-info">
-                <span class="mv-alert-row-title">Info</span>
-              </button>
-            </div>
-            <button type="button" class="mv-retry-btn">
-              <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
-              <span>Retry</span>
-            </button>
-            <button type="button" class="mv-chip">
-              <span>Unit</span>
-              <ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
-            </button>
-          </ha-card>
-        `;
-      }
-    }
-
-    defineElementOnce("mv-browser-token-probe", MvTokenProbe);
-
+  it("resolves MV_TOKENS without HA root vars and enforces WCAG AA contrast on tokens, focus rings, status stripes, alert bars, and strong borders", async () => {
     const wrap = document.createElement("div");
     wrap.style.cssText = "width: 360px;";
-    const probe = document.createElement("mv-browser-token-probe") as LitElement;
+    const probe = document.createElement("mv-browser-token-probe");
+    expect(probe).toBeInstanceOf(MvTokenProbe);
+    if (!(probe instanceof MvTokenProbe)) return;
+
     wrap.appendChild(probe);
     document.body.appendChild(wrap);
-    await probe.updateComplete;
-
-    // 1. Standalone fallback resolution (no HA theme variables set on :root)
-    wrap.style.color = "rgb(255, 0, 255)";
-    const fallbackStyle = getComputedStyle(probe);
-    for (const token of [
-      "--mv-border-strong",
-      "--mv-warn-accent",
-      "--mv-primary-accent",
-      "--mv-primary-ink",
-      "--mv-subtle-muted",
-      "--mv-supply-accent",
-      "--mv-extract-accent",
-      "--mv-outdoor-accent",
-      "--mv-exhaust-accent",
-      "--mv-recovery-accent",
-      "--mv-co2-accent",
-      "--mv-voc-accent",
-    ]) {
-      const val = fallbackStyle.getPropertyValue(token).trim();
-      expect(val, `fallback ${token}`).not.toBe("");
-      const probeEl = document.createElement("span");
-      probeEl.style.color = `var(${token})`;
-      probe.shadowRoot!.appendChild(probeEl);
-      const rgba = parseRgba(getComputedStyle(probeEl).color);
-      expect(rgba[3], `fallback ${token} alpha`).toBeGreaterThan(0);
-      expect(rgba.slice(0, 3), `fallback ${token} must not IACVT-inherit sentinel`).not.toEqual([
-        255, 0, 255,
-      ]);
-      probeEl.remove();
-    }
-    wrap.style.color = "";
-
-    // 2. Retry button icon sizing & polymorphic button.mv-alert-row width + alignment
-    const retryIcon = probe.shadowRoot!.querySelector<HTMLElement>(".mv-retry-btn ha-icon")!;
-    expect(retryIcon.getBoundingClientRect().width).toBe(15);
-    expect(retryIcon.getBoundingClientRect().height).toBe(15);
-    const alertBtn = probe.shadowRoot!.querySelector<HTMLButtonElement>("button.mv-alert-row")!;
-    const alertBtnStyle = getComputedStyle(alertBtn);
-    expect(alertBtnStyle.textAlign).toBe("start");
-    expect(alertBtnStyle.cursor).toBe("pointer");
-    expect(alertBtn.getBoundingClientRect().width).toBeGreaterThan(300);
-
-    // 3. RTL drill chevron inside .mv-chip keeps both vertical optical offset and horizontal flip
-    wrap.dir = "rtl";
-    await probe.updateComplete;
-    const chipChevron = probe.shadowRoot!.querySelector<HTMLElement>(
-      '.mv-chip .mv-drill-icon[icon="mdi:chevron-right"]',
-    )!;
-    expect(getComputedStyle(chipChevron).transform).toBe("matrix(-1, 0, 0, 1, 0, -1)");
-    wrap.dir = "ltr";
-
-    // 4. Light & Dark WCAG 2.1 SC 1.4.11 contrast for focus ring, status stripes, alert bars, and strong borders
-    for (const dark of [false, true] as const) {
-      const mode = dark ? "Dark" : "Light";
-      const cardBg = applyHaTheme(dark);
+    try {
       await probe.updateComplete;
+      const probeRoot = requireShadowRoot(probe, "MvTokenProbe");
 
-      // Focus ring >= 3.0:1 against card background
-      const focusProbe = document.createElement("button");
-      focusProbe.style.outline = "var(--mv-focus-ring)";
-      probe.shadowRoot!.appendChild(focusProbe);
-      const focusRgb = compositeOver(parseRgba(getComputedStyle(focusProbe).outlineColor), cardBg);
-      expect(contrastRatio(focusRgb, cardBg), `${mode} --mv-focus-ring`).toBeGreaterThanOrEqual(
-        3.0,
-      );
-      focusProbe.remove();
+      // 1. Standalone fallback resolution (no HA theme variables set on :root)
+      const fallbackStyle = getComputedStyle(probe);
+      for (const token of MV_FALLBACK_TOKENS) {
+        expect(fallbackStyle.getPropertyValue(token).trim(), `fallback ${token}`).not.toBe("");
+        resolveCssTokenRgba(probeRoot, token, "fallback");
+      }
 
-      // --mv-border-strong is visibly stronger than --mv-divider in both themes
-      const dividerProbe = document.createElement("div");
-      dividerProbe.style.borderTop = "1px solid var(--mv-divider)";
-      const strongProbe = document.createElement("div");
-      strongProbe.style.borderTop = "1px solid var(--mv-border-strong)";
-      probe.shadowRoot!.append(dividerProbe, strongProbe);
-      const dividerRgb = compositeOver(
-        parseRgba(getComputedStyle(dividerProbe).borderTopColor),
-        cardBg,
+      // 2. Retry button icon sizing & polymorphic button.mv-alert-row width + alignment
+      const retryIcon = queryRequired(probeRoot, ".mv-retry-btn ha-icon", "MvTokenProbe");
+      expect(retryIcon.getBoundingClientRect().width).toBe(15);
+      expect(retryIcon.getBoundingClientRect().height).toBe(15);
+      const alertBtn = queryRequired<HTMLButtonElement>(
+        probeRoot,
+        "button.mv-alert-row",
+        "MvTokenProbe",
       );
-      const strongRgb = compositeOver(
-        parseRgba(getComputedStyle(strongProbe).borderTopColor),
-        cardBg,
-      );
-      expect(
-        contrastRatio(strongRgb, cardBg),
-        `${mode} --mv-border-strong > --mv-divider`,
-      ).toBeGreaterThan(contrastRatio(dividerRgb, cardBg));
-      dividerProbe.remove();
-      strongProbe.remove();
+      const alertBtnStyle = getComputedStyle(alertBtn);
+      expect(alertBtnStyle.textAlign).toBe("start");
+      expect(alertBtnStyle.cursor).toBe("pointer");
+      expect(alertBtn.getBoundingClientRect().width).toBeGreaterThan(300);
 
-      // All 4 visible ha-card::before status tone stripes >= 3.0:1 against card background
-      for (const tone of ["tone-blue", "tone-amber", "tone-red", "tone-grey"] as const) {
-        const card = probe.shadowRoot!.querySelector<HTMLElement>(`ha-card.${tone}`)!;
-        const stripeRgb = compositeOver(
-          parseRgba(getComputedStyle(card, "::before").backgroundColor),
+      // 3. RTL drill chevron inside .mv-chip keeps both vertical optical offset and horizontal flip
+      wrap.dir = "rtl";
+      try {
+        await probe.updateComplete;
+        const chipChevron = queryRequired(
+          probeRoot,
+          '.mv-chip .mv-drill-icon[icon="mdi:chevron-right"]',
+          "MvTokenProbe RTL",
+        );
+        expect(getComputedStyle(chipChevron).transform).toBe("matrix(-1, 0, 0, 1, 0, -1)");
+      } finally {
+        wrap.dir = "ltr";
+      }
+
+      // 4. Light & Dark WCAG 2.1 AA / SC 1.4.11 contrast for tokens, focus rings, status stripes, alert bars, and strong borders
+      const greenCard = queryRequired(probeRoot, "ha-card.tone-green", "MvTokenProbe");
+      for (const dark of [false, true] as const) {
+        const mode = dark ? "Dark" : "Light";
+        const cardBg = applyHaTheme(dark);
+        await probe.updateComplete;
+        flushCssTransitions(probeRoot);
+        const subtleBg = compositeOver(
+          resolveCssTokenRgba(probeRoot, "--mv-surface-subtle", `${mode} MV_TOKENS`),
+          cardBg,
+        );
+        const assertTokenOnSurfaces = (token: string, minRatio: number): void => {
+          const rgba = resolveCssTokenRgba(probeRoot, token, `${mode} MV_TOKENS`);
+          expect(
+            contrastRatio(compositeOver(rgba, cardBg), cardBg),
+            `${mode} ${token} vs card`,
+          ).toBeGreaterThanOrEqual(minRatio);
+          expect(
+            contrastRatio(compositeOver(rgba, subtleBg), subtleBg),
+            `${mode} ${token} vs subtle`,
+          ).toBeGreaterThanOrEqual(minRatio);
+        };
+
+        for (const textToken of MV_TEXT_TOKENS) {
+          assertTokenOnSurfaces(textToken, WCAG_NORMAL_TEXT_RATIO);
+        }
+        for (const accentToken of MV_ACCENT_TOKENS) {
+          assertTokenOnSurfaces(accentToken, WCAG_NON_TEXT_RATIO);
+        }
+
+        // Primary CTA fill >= 4.5:1 with white text AND >= 3.0:1 against card background
+        const primaryFillRgb = compositeOver(
+          resolveCssTokenRgba(probeRoot, "--mv-primary-fill", `${mode} MV_TOKENS`),
           cardBg,
         );
         expect(
-          contrastRatio(stripeRgb, cardBg),
-          `${mode} ha-card.${tone}::before`,
-        ).toBeGreaterThanOrEqual(3.0);
-      }
-
-      // All 3 .mv-alert-row severity start stripes >= 3.0:1 against card background
-      for (const sev of ["sev-error", "sev-warning", "sev-info"] as const) {
-        const row = probe.shadowRoot!.querySelector<HTMLElement>(`.mv-alert-row.${sev}`)!;
-        const stripeRgb = compositeOver(
-          parseRgba(getComputedStyle(row).borderInlineStartColor),
-          cardBg,
-        );
+          contrastRatio(WHITE_RGB, primaryFillRgb),
+          `${mode} white text on --mv-primary-fill`,
+        ).toBeGreaterThanOrEqual(WCAG_NORMAL_TEXT_RATIO);
         expect(
-          contrastRatio(stripeRgb, cardBg),
-          `${mode} .mv-alert-row.${sev}`,
-        ).toBeGreaterThanOrEqual(3.0);
+          contrastRatio(primaryFillRgb, cardBg),
+          `${mode} --mv-primary-fill vs card`,
+        ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+        // Focus ring: must resolve to solid >= 2px outline AND >= 3.0:1 against card & subtle surfaces
+        const focusProbe = document.createElement("button");
+        focusProbe.style.outline = "var(--mv-focus-ring)";
+        probeRoot.appendChild(focusProbe);
+        try {
+          const focusStyle = getComputedStyle(focusProbe);
+          expect(focusStyle.outlineStyle, `${mode} --mv-focus-ring style`).toBe("solid");
+          expect(
+            Number.parseFloat(focusStyle.outlineWidth),
+            `${mode} --mv-focus-ring width`,
+          ).toBeGreaterThanOrEqual(2);
+          const focusRgba = parseRgba(focusStyle.outlineColor);
+          const focusOpacity = parseOpacity(focusStyle.opacity);
+          expect(
+            contrastRatio(compositeOver(focusRgba, cardBg, focusOpacity), cardBg),
+            `${mode} --mv-focus-ring vs card`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          expect(
+            contrastRatio(compositeOver(focusRgba, subtleBg, focusOpacity), subtleBg),
+            `${mode} --mv-focus-ring vs subtle`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+        } finally {
+          focusProbe.remove();
+        }
+
+        // --mv-border-strong resolves to a solid border visibly stronger than --mv-divider in both themes
+        const dividerProbe = document.createElement("div");
+        dividerProbe.style.borderTop = "1px solid var(--mv-divider)";
+        const strongProbe = document.createElement("div");
+        strongProbe.style.borderTop = "1px solid var(--mv-border-strong)";
+        probeRoot.append(dividerProbe, strongProbe);
+        try {
+          const dividerStyle = getComputedStyle(dividerProbe);
+          const strongStyle = getComputedStyle(strongProbe);
+          expect(dividerStyle.borderTopStyle, `${mode} --mv-divider style`).toBe("solid");
+          expect(strongStyle.borderTopStyle, `${mode} --mv-border-strong style`).toBe("solid");
+          const dividerRgba = parseRgba(dividerStyle.borderTopColor);
+          const strongRgba = parseRgba(strongStyle.borderTopColor);
+          expect(dividerRgba[3], `${mode} --mv-divider alpha`).toBeGreaterThan(0);
+          expect(strongRgba[3], `${mode} --mv-border-strong alpha`).toBeGreaterThan(0);
+          expect(
+            contrastRatio(compositeOver(strongRgba, cardBg), cardBg),
+            `${mode} --mv-border-strong > --mv-divider`,
+          ).toBeGreaterThan(contrastRatio(compositeOver(dividerRgba, cardBg), cardBg));
+        } finally {
+          dividerProbe.remove();
+          strongProbe.remove();
+        }
+
+        // All 4 active ha-card::before status tone stripes are rendered (block, >= 3px) and >= 3.0:1 vs card;
+        // tone-green suppresses the outer stripe.
+        expect(
+          getComputedStyle(greenCard, "::before").display,
+          `${mode} ha-card.tone-green::before suppressed`,
+        ).toBe("none");
+        for (const tone of ["tone-blue", "tone-amber", "tone-red", "tone-grey"] as const) {
+          const card = queryRequired(probeRoot, `ha-card.${tone}`, `${mode} status stripe`);
+          const beforeStyle = getComputedStyle(card, "::before");
+          expect(beforeStyle.display, `${mode} ha-card.${tone}::before display`).toBe("block");
+          expect(
+            Number.parseFloat(beforeStyle.width),
+            `${mode} ha-card.${tone}::before width`,
+          ).toBeGreaterThanOrEqual(3);
+          const stripeRgb = renderedPseudoBackground(card, "::before", cardBg, card);
+          expect(
+            contrastRatio(stripeRgb, cardBg),
+            `${mode} ha-card.${tone}::before`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+        }
+
+        // All 3 .mv-alert-row severity rows: solid >= 3px start stripe >= 3.0:1 vs card & tinted row fill,
+        // icon >= 3.0:1 vs row fill, title & detail text >= 4.5:1 vs row fill.
+        for (const [sev] of ALERT_PROBE_ROWS) {
+          const row = queryRequired(probeRoot, `.mv-alert-row.${sev}`, `${mode} alert row`);
+          const rowStyle = getComputedStyle(row);
+          expect(rowStyle.borderInlineStartStyle, `${mode} .mv-alert-row.${sev} border style`).toBe(
+            "solid",
+          );
+          expect(
+            Number.parseFloat(rowStyle.borderInlineStartWidth),
+            `${mode} .mv-alert-row.${sev} border width`,
+          ).toBeGreaterThanOrEqual(3);
+
+          const rowBg = renderedBackground(row, cardBg, greenCard);
+          const stripeRgb = renderedBorderColor(
+            row,
+            rowStyle.borderInlineStartColor,
+            cardBg,
+            greenCard,
+          );
+          expect(
+            contrastRatio(stripeRgb, cardBg),
+            `${mode} .mv-alert-row.${sev} stripe vs card`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          expect(
+            contrastRatio(stripeRgb, rowBg),
+            `${mode} .mv-alert-row.${sev} stripe vs row fill`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+          const icon = queryRequired(row, ".mv-alert-row-icon", `${mode} .mv-alert-row.${sev}`);
+          const iconRgb = renderedForeground(icon, cardBg, greenCard);
+          expect(
+            contrastRatio(iconRgb, rowBg),
+            `${mode} .mv-alert-row.${sev} icon`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+          for (const part of ["title", "detail"] as const) {
+            const textEl = queryRequired(
+              row,
+              `.mv-alert-row-${part}`,
+              `${mode} .mv-alert-row.${sev}`,
+            );
+            assertTextContrast(textEl, cardBg, `${mode} .mv-alert-row.${sev} ${part}`, greenCard);
+          }
+        }
       }
+    } finally {
+      wrap.remove();
     }
-
-    wrap.remove();
   });
 });
