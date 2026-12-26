@@ -14,13 +14,24 @@ import type {
   SystemHealthUnitPayload,
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
-import { formatDateTime } from "../../shared/format.ts";
+import { formatDateTime, formatInteger } from "../../shared/format.ts";
 import { type CardTone, computeWriteStatusBadge, resolveCardLabels, tCard } from "../shared.ts";
 
-const SUCCESS_RATE_OK_MIN = 98;
-const SUCCESS_RATE_WARN_MIN = 90;
+const _SUCCESS_RATE_OK_MIN = 98;
+const _SUCCESS_RATE_WARN_MIN = 90;
+const _JUST_NOW_THRESHOLD_SECONDS = 5;
+const _SECONDS_PER_MINUTE = 60;
+const _SECONDS_PER_HOUR = 3600;
+const _SECONDS_PER_DAY = 86_400;
+const _MAX_DATE_MS = 8_640_000_000_000_000;
+const _CONTROL_SETTING_PREFIX = "control_setting:";
+const _EXTERNAL_INPUT_PREFIX = "external_input:";
+const _SHORT_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
+  dateStyle: "medium",
+  timeStyle: "short",
+};
 
-const OPTIONAL_DIAGNOSTIC_READ_GROUPS: ReadonlySet<string> = new Set([
+const _OPTIONAL_DIAGNOSTIC_READ_GROUPS: ReadonlySet<string> = new Set([
   "rf_last_seen",
   "rf_signal",
   "device_fault",
@@ -33,18 +44,52 @@ export type UnitHealthKind = "offline" | "fault" | "stale" | "ok" | "unknown";
 export type ReadGroupStateKind = "stale" | "retrying" | "unsupported" | "waiting" | "fresh";
 export type BadgeTone = "ok" | "warn" | "error" | "info" | "muted";
 
-interface ReadGroupClassification {
-  state: ReadGroupStateKind;
-  tone: BadgeTone;
-  isIssue: boolean;
-  isWarnRow: boolean;
+export interface ReadGroupClassification {
+  readonly state: ReadGroupStateKind;
+  readonly tone: BadgeTone;
+  readonly isIssue: boolean;
+  readonly isWarnRow: boolean;
 }
 
-interface PartitionedReadGroups {
-  issueGroups: SystemHealthReadGroupPayload[];
-  waitingGroups: SystemHealthReadGroupPayload[];
-  healthyGroups: SystemHealthReadGroupPayload[];
+export interface PartitionedReadGroups {
+  readonly issueGroups: readonly SystemHealthReadGroupPayload[];
+  readonly waitingGroups: readonly SystemHealthReadGroupPayload[];
+  readonly healthyGroups: readonly SystemHealthReadGroupPayload[];
 }
+
+export interface SystemHealthWriteBadge {
+  readonly label: string;
+  readonly tone: BadgeTone;
+}
+
+interface DurationKeys {
+  readonly seconds: SystemHealthCardI18nKey;
+  readonly minutes: SystemHealthCardI18nKey;
+  readonly hours: SystemHealthCardI18nKey;
+  readonly days: SystemHealthCardI18nKey;
+}
+
+const _READ_GROUP_CLASSIFICATION: Readonly<Record<ReadGroupStateKind, ReadGroupClassification>> = {
+  stale: { state: "stale", tone: "warn", isIssue: true, isWarnRow: true },
+  retrying: { state: "retrying", tone: "warn", isIssue: true, isWarnRow: true },
+  unsupported: { state: "unsupported", tone: "muted", isIssue: false, isWarnRow: false },
+  waiting: { state: "waiting", tone: "muted", isIssue: false, isWarnRow: false },
+  fresh: { state: "fresh", tone: "ok", isIssue: false, isWarnRow: false },
+};
+
+const _AGO_DURATION_KEYS: DurationKeys = {
+  seconds: "ago_seconds",
+  minutes: "ago_minutes",
+  hours: "ago_hours",
+  days: "ago_days",
+};
+
+const _AGE_DURATION_KEYS: DurationKeys = {
+  seconds: "age_seconds",
+  minutes: "age_minutes",
+  hours: "age_hours",
+  days: "age_days",
+};
 
 const _GROUP_KEY_MAP: Readonly<Record<string, SystemHealthCardI18nKey>> = {
   flow_control: "group_flow_control",
@@ -66,6 +111,13 @@ const _GROUP_COMMON_KEY_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
   intensive: "intensive",
 };
 
+const _WRITE_KEY_COMMON_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
+  airflow_levels: "airflow",
+  operation_mode: "sensor_control",
+  preset_mode: "quick_mode",
+  intensive: "intensive",
+};
+
 const _CONTROL_SETTING_LABEL_MAP: Readonly<Record<string, SystemHealthCardI18nKey>> = {
   humidity_starting_point: "write_setting_humidity_starting_point",
   humidity_min_level: "write_setting_humidity_min_level",
@@ -81,7 +133,59 @@ const _EXTERNAL_INPUT_LABEL_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
   external_input_run_on: "field_external_input_run_on",
 };
 
-export function unitHasFault(unit: SystemHealthUnitPayload): boolean {
+function _isFiniteNumber(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function _isPositiveFinite(value: number | null | undefined): boolean {
+  return _isFiniteNumber(value) && value > 0;
+}
+
+function _hasNonEmptyText(value: string | null | undefined): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function _ownLookup<T>(map: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+function _isValidTimestampMs(ts: number): boolean {
+  return Number.isFinite(ts) && Math.abs(ts) <= _MAX_DATE_MS;
+}
+
+function _parseIsoTimestamp(iso: string | null | undefined): number | null {
+  if (typeof iso !== "string") return null;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function _formatDurationBuckets(
+  totalSeconds: number,
+  lang: string | null | undefined,
+  keys: DurationKeys,
+): string {
+  if (totalSeconds < _SECONDS_PER_MINUTE) {
+    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, keys.seconds, {
+      value: formatInteger(totalSeconds, lang),
+    });
+  }
+  if (totalSeconds < _SECONDS_PER_HOUR) {
+    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, keys.minutes, {
+      value: formatInteger(Math.floor(totalSeconds / _SECONDS_PER_MINUTE), lang),
+    });
+  }
+  if (totalSeconds < _SECONDS_PER_DAY) {
+    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, keys.hours, {
+      value: formatInteger(Math.floor(totalSeconds / _SECONDS_PER_HOUR), lang),
+    });
+  }
+  return tCard(SYSTEM_HEALTH_CARD_I18N, lang, keys.days, {
+    value: formatInteger(Math.floor(totalSeconds / _SECONDS_PER_DAY), lang),
+  });
+}
+
+/** Return true when any active hardware, value, or RF fault flag is raised on the unit. */
+export function unitHasFault(unit: Readonly<SystemHealthUnitPayload>): boolean {
   return (
     unit.error_status === true ||
     unit.device_fault === true ||
@@ -90,37 +194,45 @@ export function unitHasFault(unit: SystemHealthUnitPayload): boolean {
   );
 }
 
-export function overallSystemHealth(data: SystemHealthPayload): OverallHealthKind {
+/** Summarize gateway transport telemetry and unit health into the card's top-level status. */
+export function overallSystemHealth(data: Readonly<SystemHealthPayload>): OverallHealthKind {
   const gw = data.gateway;
   if (!gw) return "waiting";
   if (gw.connected === false) return "offline";
-  const hasUnitProblem = data.units.some((u) => {
-    const status = unitHealthStatus(u);
-    return status === "offline" || status === "fault" || status === "stale";
-  });
-  const hasLowSuccess =
-    gw.request_success_rate !== null && gw.request_success_rate < SUCCESS_RATE_OK_MIN;
+
+  let hasWaitingUnit = false;
+  for (const unit of data.units) {
+    const status = unitHealthStatus(unit);
+    if (status === "ok") continue;
+    if (status === "unknown" && !unitHasFault(unit) && unit.data_health_stale !== true) {
+      hasWaitingUnit = true;
+      continue;
+    }
+    return "attention";
+  }
+
+  const rateTone = successRateTone(gw.request_success_rate);
+  const hasLowSuccess = rateTone === "warn" || rateTone === "error";
   const hasCountMismatch =
-    gw.reported_device_count !== null && gw.reported_device_count !== gw.configured_unit_count;
-  const hasBackoff = gw.backoff_seconds !== null && gw.backoff_seconds > 0;
-  const hasTimeouts = gw.consecutive_timeouts > 0;
+    _isFiniteNumber(gw.reported_device_count) &&
+    _isFiniteNumber(gw.configured_unit_count) &&
+    gw.reported_device_count !== gw.configured_unit_count;
   if (
-    hasUnitProblem ||
-    hasBackoff ||
-    hasTimeouts ||
-    gw.last_job_error !== null ||
+    _isPositiveFinite(gw.backoff_seconds) ||
+    _isPositiveFinite(gw.consecutive_timeouts) ||
+    _hasNonEmptyText(gw.last_job_error) ||
     hasLowSuccess ||
     hasCountMismatch
   ) {
     return "attention";
   }
-  const hasWaitingUnit = data.units.some((u) => unitHealthStatus(u) === "unknown");
   if (gw.connected === null || hasWaitingUnit) {
     return "waiting";
   }
   return "healthy";
 }
 
+/** Map overall system health to the card's outer status accent tone. */
 export function systemHealthCardTone(overall: OverallHealthKind): CardTone {
   switch (overall) {
     case "offline":
@@ -134,14 +246,16 @@ export function systemHealthCardTone(overall: OverallHealthKind): CardTone {
   }
 }
 
-export function successRateTone(rate: number | null): BadgeTone {
-  if (rate === null) return "muted";
-  if (rate >= SUCCESS_RATE_OK_MIN) return "ok";
-  if (rate >= SUCCESS_RATE_WARN_MIN) return "warn";
+/** Map the 5-minute Modbus request success rate (%) to a semantic badge tone. */
+export function successRateTone(rate: number | null | undefined): BadgeTone {
+  if (!_isFiniteNumber(rate)) return "muted";
+  if (rate >= _SUCCESS_RATE_OK_MIN) return "ok";
+  if (rate >= _SUCCESS_RATE_WARN_MIN) return "warn";
   return "error";
 }
 
-export function unitHealthStatus(unit: SystemHealthUnitPayload): UnitHealthKind {
+/** Classify one unit's primary communication and fault state. */
+export function unitHealthStatus(unit: Readonly<SystemHealthUnitPayload>): UnitHealthKind {
   if (unit.connectivity === false) return "offline";
   if (!unit.available) {
     return unit.connectivity === null ? "unknown" : "offline";
@@ -155,30 +269,32 @@ export function unitHealthStatus(unit: SystemHealthUnitPayload): UnitHealthKind 
   return "ok";
 }
 
-export function classifyReadGroup(grp: SystemHealthReadGroupPayload): ReadGroupClassification {
+/** Classify one polled read group's freshness, retry, or optional-unsupported state. */
+export function classifyReadGroup(
+  grp: Readonly<SystemHealthReadGroupPayload>,
+): ReadGroupClassification {
   if (grp.stale === true) {
-    return { state: "stale", tone: "warn", isIssue: true, isWarnRow: true };
+    return _READ_GROUP_CLASSIFICATION.stale;
   }
-  const hasFailure = grp.consecutive_failures > 0 || grp.last_error !== null;
+  const hasFailure =
+    _isPositiveFinite(grp.consecutive_failures) || _hasNonEmptyText(grp.last_error);
   if (grp.stale === false) {
-    if (hasFailure) {
-      return { state: "retrying", tone: "warn", isIssue: true, isWarnRow: true };
-    }
-    return { state: "fresh", tone: "ok", isIssue: false, isWarnRow: false };
+    return hasFailure ? _READ_GROUP_CLASSIFICATION.retrying : _READ_GROUP_CLASSIFICATION.fresh;
   }
-  if (hasFailure) {
-    if (
-      OPTIONAL_DIAGNOSTIC_READ_GROUPS.has(grp.group) &&
-      grp.last_successful_read === null &&
-      grp.last_attempt !== null
-    ) {
-      return { state: "unsupported", tone: "muted", isIssue: false, isWarnRow: false };
-    }
-    return { state: "retrying", tone: "warn", isIssue: true, isWarnRow: true };
+  if (!hasFailure) {
+    return _READ_GROUP_CLASSIFICATION.waiting;
   }
-  return { state: "waiting", tone: "muted", isIssue: false, isWarnRow: false };
+  if (
+    _OPTIONAL_DIAGNOSTIC_READ_GROUPS.has(grp.group) &&
+    !_hasNonEmptyText(grp.last_successful_read) &&
+    _hasNonEmptyText(grp.last_attempt)
+  ) {
+    return _READ_GROUP_CLASSIFICATION.unsupported;
+  }
+  return _READ_GROUP_CLASSIFICATION.retrying;
 }
 
+/** Partition a unit's read groups into issue, waiting/unsupported, and fresh buckets while preserving order. */
 export function partitionReadGroups(
   groups: readonly SystemHealthReadGroupPayload[],
 ): PartitionedReadGroups {
@@ -198,43 +314,45 @@ export function partitionReadGroups(
   return { issueGroups, waitingGroups, healthyGroups };
 }
 
+/** Map gateway transport connection kind to its localized label key. */
 export function transportLabelKey(kind: ConnectionKind): SystemHealthCardI18nKey {
-  if (kind === "rtu_over_tcp") return "transport_rtu_over_tcp";
-  if (kind === "modbus_tcp") return "transport_modbus_tcp";
-  return "transport_serial";
+  switch (kind) {
+    case "rtu_over_tcp":
+      return "transport_rtu_over_tcp";
+    case "modbus_tcp":
+      return "transport_modbus_tcp";
+    default:
+      return "transport_serial";
+  }
 }
 
-export function readGroupLabel(group: string, lang: string): string {
-  const commonKey = _GROUP_COMMON_KEY_MAP[group];
+/** Return the localized display label for a read-group identifier, falling back to the raw key. */
+export function readGroupLabel(group: string, lang: string | null | undefined): string {
+  const commonKey = _ownLookup(_GROUP_COMMON_KEY_MAP, group);
   if (commonKey) return tCard(COMMON_UI_I18N, lang, commonKey);
-  const key = _GROUP_KEY_MAP[group];
+  const key = _ownLookup(_GROUP_KEY_MAP, group);
   return key ? tCard(SYSTEM_HEALTH_CARD_I18N, lang, key) : group;
 }
 
-export function formatWriteKeyLabel(writeKey: string, lang: string): string {
-  if (writeKey === "airflow_levels") {
-    return tCard(COMMON_UI_I18N, lang, "airflow");
+/** Return the localized display label for a coordinator write-confirmation key. */
+export function formatWriteKeyLabel(writeKey: string, lang: string | null | undefined): string {
+  const commonKey = _ownLookup(_WRITE_KEY_COMMON_MAP, writeKey);
+  if (commonKey) {
+    return tCard(COMMON_UI_I18N, lang, commonKey);
   }
-  if (writeKey === "operation_mode") {
-    return tCard(COMMON_UI_I18N, lang, "sensor_control");
-  }
-  if (writeKey === "preset_mode") {
-    return tCard(COMMON_UI_I18N, lang, "quick_mode");
-  }
-  if (writeKey === "intensive") {
-    return tCard(COMMON_UI_I18N, lang, "intensive");
-  }
-  if (writeKey.startsWith("control_setting:")) {
-    const rawKey = writeKey.slice("control_setting:".length);
-    const labelKey = _CONTROL_SETTING_LABEL_MAP[rawKey];
+  if (writeKey.startsWith(_CONTROL_SETTING_PREFIX)) {
+    const rawKey = writeKey.slice(_CONTROL_SETTING_PREFIX.length).trim();
+    if (!rawKey) return writeKey;
+    const labelKey = _ownLookup(_CONTROL_SETTING_LABEL_MAP, rawKey);
     const friendly = labelKey ? tCard(SYSTEM_HEALTH_CARD_I18N, lang, labelKey) : rawKey;
     return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_control_setting", {
       key: friendly,
     });
   }
-  if (writeKey.startsWith("external_input:")) {
-    const rawKey = writeKey.slice("external_input:".length);
-    const labelKey = _EXTERNAL_INPUT_LABEL_MAP[rawKey];
+  if (writeKey.startsWith(_EXTERNAL_INPUT_PREFIX)) {
+    const rawKey = writeKey.slice(_EXTERNAL_INPUT_PREFIX.length).trim();
+    if (!rawKey) return writeKey;
+    const labelKey = _ownLookup(_EXTERNAL_INPUT_LABEL_MAP, rawKey);
     const friendly = labelKey ? tCard(COMMON_UI_I18N, lang, labelKey) : rawKey;
     return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_external_input", {
       key: friendly,
@@ -243,10 +361,11 @@ export function formatWriteKeyLabel(writeKey: string, lang: string): string {
   return writeKey;
 }
 
+/** Map a write-confirmation status to a localized badge label and tone. */
 export function writeStatusBadge(
   status: WriteStatusKind,
-  lang: string,
-): { label: string; tone: BadgeTone } {
+  lang: string | null | undefined,
+): SystemHealthWriteBadge {
   if (status === "superseded") {
     return {
       label: tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_status_superseded"),
@@ -264,54 +383,38 @@ export function writeStatusBadge(
   return { label: badge.label, tone };
 }
 
-export function formatRelativeAge(iso: string | null, nowMs: number, lang: string): string {
-  if (!iso) return "—";
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return "—";
+/** Format an ISO-8601 timestamp as a localized relative age against `nowMs`, clamping future skew to "just now". */
+export function formatRelativeAge(
+  iso: string | null | undefined,
+  nowMs: number,
+  lang: string | null | undefined,
+): string {
+  if (!_isValidTimestampMs(nowMs)) return "—";
+  const parsed = _parseIsoTimestamp(iso);
+  if (parsed === null) return "—";
   const diffSec = Math.max(0, Math.round((nowMs - parsed) / 1000));
-  if (diffSec < 5) return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "ago_just_now");
-  if (diffSec < 60) {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "ago_seconds", { value: diffSec });
+  if (diffSec < _JUST_NOW_THRESHOLD_SECONDS) {
+    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "ago_just_now");
   }
-  if (diffSec < 3600) {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "ago_minutes", {
-      value: Math.floor(diffSec / 60),
-    });
-  }
-  if (diffSec < 86_400) {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "ago_hours", {
-      value: Math.floor(diffSec / 3600),
-    });
-  }
-  return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "ago_days", {
-    value: Math.floor(diffSec / 86_400),
-  });
+  return _formatDurationBuckets(diffSec, lang, _AGO_DURATION_KEYS);
 }
 
-export function formatAgeSeconds(seconds: number | null, lang: string): string {
-  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return "—";
-  const s = Math.round(seconds);
-  if (s < 60) {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "age_seconds", { value: s });
-  }
-  if (s < 3600) {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "age_minutes", {
-      value: Math.floor(s / 60),
-    });
-  }
-  if (s < 86_400) {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "age_hours", {
-      value: Math.floor(s / 3600),
-    });
-  }
-  return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "age_days", {
-    value: Math.floor(s / 86_400),
-  });
+/** Format a non-negative duration in seconds into compact localized units (`s`, `min`, `h`, `d`). */
+export function formatAgeSeconds(
+  seconds: number | null | undefined,
+  lang: string | null | undefined,
+): string {
+  if (!_isFiniteNumber(seconds) || seconds < 0) return "—";
+  const totalSeconds = Math.round(seconds) || 0;
+  return _formatDurationBuckets(totalSeconds, lang, _AGE_DURATION_KEYS);
 }
 
-export function formatShortDate(iso: string | null, lang: string): string {
-  if (!iso) return "—";
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return "—";
-  return formatDateTime(parsed, { dateStyle: "medium", timeStyle: "short" }, lang);
+/** Format an ISO-8601 timestamp as a localized medium date + short time, or `—` when invalid. */
+export function formatShortDate(
+  iso: string | null | undefined,
+  lang: string | null | undefined,
+): string {
+  const parsed = _parseIsoTimestamp(iso);
+  if (parsed === null) return "—";
+  return formatDateTime(parsed, _SHORT_DATE_OPTIONS, lang);
 }

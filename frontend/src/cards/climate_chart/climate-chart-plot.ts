@@ -5,7 +5,8 @@
  */
 
 import { html, nothing, svg, type TemplateResult } from "lit";
-import { formatDecimal, isGermanLang } from "../../shared/format.ts";
+
+import { formatDecimal } from "../../shared/format.ts";
 import type { ClimateHistoryMetaPayload, HassEntities } from "../../types.ts";
 import { renderErrorBox } from "../chrome.ts";
 import type { ChartTextHelper } from "./climate-chart-chrome.ts";
@@ -53,62 +54,164 @@ import {
 } from "./climate-chart-logic.ts";
 import type { ChartScrubController } from "./climate-chart-scrub.ts";
 
+let _fallbackSvgUid = 0;
+
 interface SeriesRenderItem {
-  descriptor: ChartSeriesDescriptor;
-  linePath: string;
-  areaPath: string;
-  lastPoint: { xPct: number; yPct: number } | null;
+  readonly descriptor: ChartSeriesDescriptor;
+  readonly linePath: string;
+  readonly areaPath: string;
+  readonly lastPoint: { readonly xPct: number; readonly yPct: number } | null;
 }
 
 export interface PlotGeometry {
-  cacheKey: string;
-  meta: ClimateHistoryMetaPayload;
-  seriesMap: Readonly<Record<string, ChartPoint[]>>;
-  effectiveMap: Record<string, ChartPoint[]>;
-  visibleSeries: readonly ChartSeriesDescriptor[];
-  hasPoints: boolean;
-  startMs: number;
-  endMs: number;
-  stepMode: ChartStepMode;
-  threshold: number | null;
-  thresholdY: number | null;
-  thresholdActive: boolean | null;
-  showMinMaxEnv: boolean;
-  yDomain: YDomain;
-  yDecimals: number;
-  widestTick: string;
-  anchorPoints: ChartPoint[];
-  tempDelta: TempDeltaPolygons;
-  minMaxPath: string;
-  seriesItems: SeriesRenderItem[];
-  xTicks: XAxisTick[];
-  midnightMarkers: DayBoundaryMarker[];
-  bounds: SeriesBounds | null;
+  readonly cacheKey: string;
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly seriesMap: Readonly<Record<string, readonly ChartPoint[]>>;
+  readonly effectiveMap: Readonly<Record<string, readonly ChartPoint[]>>;
+  readonly visibleSeries: readonly ChartSeriesDescriptor[];
+  readonly hasPoints: boolean;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly stepMode: ChartStepMode;
+  readonly threshold: number | null;
+  readonly thresholdY: number | null;
+  readonly thresholdActive: boolean | null;
+  readonly showMinMaxEnv: boolean;
+  readonly yDomain: YDomain;
+  readonly yDecimals: number;
+  readonly widestTick: string;
+  readonly anchorPoints: readonly ChartPoint[];
+  readonly tempDelta: TempDeltaPolygons;
+  readonly minMaxPath: string;
+  readonly seriesItems: readonly SeriesRenderItem[];
+  readonly xTicks: readonly XAxisTick[];
+  readonly midnightMarkers: readonly DayBoundaryMarker[];
+  readonly bounds: SeriesBounds | null;
 }
 
-interface PlotGeometryInput {
-  prevCache: PlotGeometry | null;
-  meta: ClimateHistoryMetaPayload;
-  states: HassEntities | undefined;
-  renderMetric: MeltemChartMetric;
-  renderHumidityMode: HumidityChartMode;
-  metric: MeltemChartMetric;
-  humidityMode: HumidityChartMode;
-  range: MeltemChartRange;
-  seriesMap: Readonly<Record<string, ChartPoint[]>>;
-  seriesMetric: MeltemChartMetric;
-  seriesHumidityMode: HumidityChartMode;
-  seriesRange: MeltemChartRange;
-  seriesTargetKey: string;
-  seriesWindowStartMs: number;
-  seriesWindowEndMs: number;
-  windowEndMs: number;
-  serverNowMs: number;
-  liveTick: number;
-  activeSeries: readonly ChartSeriesDescriptor[];
-  hiddenSeries: readonly string[];
-  lang: string;
-  displayUnit: string;
+export interface PlotGeometryInput {
+  readonly prevCache: PlotGeometry | null;
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly states: HassEntities | undefined;
+  readonly renderMetric: MeltemChartMetric;
+  readonly renderHumidityMode: HumidityChartMode;
+  readonly seriesMap: Readonly<Record<string, readonly ChartPoint[]>>;
+  readonly seriesMetric: MeltemChartMetric;
+  readonly seriesHumidityMode: HumidityChartMode;
+  readonly seriesRange: MeltemChartRange;
+  readonly seriesTargetKey: string;
+  readonly seriesWindowStartMs: number;
+  readonly seriesWindowEndMs: number;
+  readonly windowEndMs: number;
+  readonly serverNowMs: number;
+  readonly liveTick: number;
+  readonly activeSeries: readonly ChartSeriesDescriptor[];
+  readonly hiddenSeries: readonly string[];
+  readonly lang: string;
+  readonly displayUnit: string;
+}
+
+interface CrosshairRow {
+  readonly color: string;
+  readonly label: string;
+  readonly formattedValue: string;
+}
+
+interface CrosshairModel {
+  readonly timeText: string;
+  readonly avgLabel: string;
+  readonly rows: readonly CrosshairRow[];
+  readonly extraLine: string;
+  readonly sampledByKey: ReadonlyMap<string, number | null>;
+}
+
+export interface RenderChartPlotOptions {
+  readonly svgUid: number;
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly states: HassEntities | undefined;
+  readonly renderMetric: MeltemChartMetric;
+  readonly renderHumidityMode: HumidityChartMode;
+  readonly seriesRange: MeltemChartRange;
+  readonly activeSeries: readonly ChartSeriesDescriptor[];
+  readonly hiddenSeries: readonly string[];
+  readonly geom: PlotGeometry;
+  readonly displayUnit: string;
+  readonly isNarrowPlot: boolean;
+  readonly isStale: boolean;
+  readonly isLoading: boolean;
+  readonly switchingTarget: boolean;
+  readonly hasMetaError: boolean;
+  readonly recorderUnavailable: boolean;
+  readonly seriesError: string | null;
+  readonly scrub: ChartScrubController;
+  readonly text: ChartTextHelper;
+  readonly onRetrySeries: () => void;
+  readonly onToggleSeries: (key: string) => void;
+}
+
+function _asFinite(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function _clampPct(value: number): number {
+  return Math.max(0, Math.min(100, value));
+}
+
+function _clampFrac(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+function _hasFiniteEnvelope(pt: ChartPoint): boolean {
+  return (
+    pt.min !== undefined &&
+    pt.max !== undefined &&
+    Number.isFinite(pt.min) &&
+    Number.isFinite(pt.max)
+  );
+}
+
+function _resolveSvgUid(svgUid: number): number {
+  if (Number.isFinite(svgUid) && svgUid >= 0) {
+    return Math.trunc(svgUid);
+  }
+  _fallbackSvgUid += 1;
+  return _fallbackSvgUid;
+}
+
+function _sanitizeSvgIdPart(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned || "series";
+}
+
+function _resolveNowMs(serverNowMs: number, seriesWindowEndMs: number): number | null {
+  const server = _asFinite(serverNowMs);
+  const seriesEnd = _asFinite(seriesWindowEndMs);
+  if (server !== null && seriesEnd !== null) return Math.max(server, seriesEnd);
+  return server ?? seriesEnd;
+}
+
+function _resolveWindowBounds(
+  input: PlotGeometryInput,
+  effectiveMap: Readonly<Record<string, readonly ChartPoint[]>>,
+  hasPoints: boolean,
+): { readonly startMs: number; readonly endMs: number } {
+  const rawStart = _asFinite(input.seriesWindowStartMs);
+  const rawSeriesEnd = _asFinite(input.seriesWindowEndMs);
+  const rawWindowEnd = _asFinite(input.windowEndMs);
+
+  let endMs =
+    (hasPoints ? rawSeriesEnd : rawWindowEnd) ?? rawWindowEnd ?? rawSeriesEnd ?? rawStart ?? 0;
+  for (const pts of Object.values(effectiveMap)) {
+    const lastT = _asFinite(pts[pts.length - 1]?.t);
+    if (lastT !== null && lastT > endMs) {
+      endMs = lastT;
+    }
+  }
+  const startMs = rawStart !== null ? Math.min(rawStart, endMs) : endMs;
+  return { startMs, endMs };
 }
 
 export function visibleSeriesFor(
@@ -128,25 +231,22 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
     input.seriesMetric === renderMetric &&
     input.seriesHumidityMode === renderHumidityMode &&
     input.seriesTargetKey === currentTargetKey;
-  const nowMs = Math.max(input.serverNowMs, input.seriesWindowEndMs);
+  const nowMs = _resolveNowMs(input.serverNowMs, input.seriesWindowEndMs);
   const statsGapMs = input.seriesRange === "30d" ? STATS_GAP_MS_DAY : STATS_GAP_MS;
 
   for (const s of input.activeSeries) {
     const pts = [...(input.seriesMap[s.key] ?? [])];
-    if (canAppendLive && pts.length > 0) {
-      const liveVal = resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit);
-      if (!liveVal.unavailable && liveVal.value !== null) {
-        const lastPt = pts[pts.length - 1];
+    if (canAppendLive && nowMs !== null && pts.length > 0) {
+      const liveRes = resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit);
+      const liveVal = !liveRes.unavailable ? _asFinite(liveRes.value) : null;
+      const lastPt = pts[pts.length - 1];
+      if (liveVal !== null && Number.isFinite(lastPt.t)) {
         const liveTs = Math.max(nowMs, lastPt.t);
         if (liveTs - lastPt.t > 1_000) {
           const hasGap =
             Boolean(lastPt.gapAfter) ||
             (isStatisticsRange(input.seriesRange) && liveTs - lastPt.t > statsGapMs);
-          pts.push(
-            hasGap
-              ? { t: liveTs, v: liveVal.value, gapBefore: true }
-              : { t: liveTs, v: liveVal.value },
-          );
+          pts.push(hasGap ? { t: liveTs, v: liveVal, gapBefore: true } : { t: liveTs, v: liveVal });
         }
       }
     }
@@ -158,12 +258,9 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
 /** Memoized SVG geometry & domain builder for the active plot view. */
 export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
   const visibleSeries = visibleSeriesFor(input.activeSeries, input.hiddenSeries);
-  const cacheKey = [
+  const cacheKey = JSON.stringify([
     input.renderMetric,
     input.renderHumidityMode,
-    input.metric,
-    input.humidityMode,
-    input.range,
     input.seriesMetric,
     input.seriesHumidityMode,
     input.seriesRange,
@@ -172,11 +269,12 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     input.seriesWindowEndMs,
     input.windowEndMs,
     input.liveTick,
-    input.hiddenSeries.join(","),
+    input.activeSeries.map((s) => s.key),
+    input.hiddenSeries,
     input.meta.operation_mode ?? "",
     input.lang,
     input.displayUnit,
-  ].join("|");
+  ]);
 
   const cached = input.prevCache;
   if (
@@ -192,24 +290,17 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
   const effectiveMap = _buildEffectiveSeriesMap(input);
   const visibleMap: Record<string, ChartPoint[]> = {};
   for (const s of visibleSeries) {
-    visibleMap[s.key] = effectiveMap[s.key] ?? [];
+    visibleMap[s.key] = effectiveMap[s.key];
   }
   const hasPoints = Object.values(effectiveMap).some((pts) => pts.length > 0);
-  const startMs = input.seriesWindowStartMs;
-  let endMs = hasPoints ? input.seriesWindowEndMs : input.windowEndMs;
-  for (const pts of Object.values(effectiveMap)) {
-    if (pts.length > 0) endMs = Math.max(endMs, pts[pts.length - 1].t);
-  }
+  const { startMs, endMs } = _resolveWindowBounds(input, effectiveMap, hasPoints);
 
   const stepMode = seriesStepMode(renderMetric, seriesRange);
   const threshold = thresholdForMetric(renderMetric, meta, renderHumidityMode);
   const thresholdActive = isThresholdControlActive(renderMetric, meta);
-  const primaryKey = visibleSeries[0]?.key ?? "";
+  const primaryPts = visibleSeries.length === 1 ? visibleMap[visibleSeries[0].key] : undefined;
   const showMinMaxEnv =
-    isStatisticsRange(seriesRange) &&
-    visibleSeries.length === 1 &&
-    Boolean(primaryKey) &&
-    (visibleMap[primaryKey]?.some((p) => p.min !== undefined && p.max !== undefined) ?? false);
+    isStatisticsRange(seriesRange) && Boolean(primaryPts?.some(_hasFiniteEnvelope));
 
   const yDomain = computeMultiSeriesYDomain(
     renderMetric,
@@ -233,40 +324,33 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
       ? yForValue(threshold, yDomain)
       : null;
 
-  const supplyVisible = visibleSeries.some((s) => s.key === "supply_air_temperature");
-  const outdoorVisible = visibleSeries.some((s) => s.key === "outdoor_air_temperature");
+  const supplyPts = visibleMap.supply_air_temperature;
+  const outdoorPts = visibleMap.outdoor_air_temperature;
   const showTempDelta =
     renderMetric === "temp" &&
-    supplyVisible &&
-    outdoorVisible &&
-    (visibleMap.supply_air_temperature?.length ?? 0) >= 2 &&
-    (visibleMap.outdoor_air_temperature?.length ?? 0) > 0;
+    supplyPts !== undefined &&
+    outdoorPts !== undefined &&
+    supplyPts.length >= 2 &&
+    outdoorPts.length > 0;
   const tempDelta: TempDeltaPolygons = showTempDelta
-    ? buildTempDeltaPolygons(
-        visibleMap.supply_air_temperature ?? [],
-        visibleMap.outdoor_air_temperature ?? [],
-        startMs,
-        endMs,
-        yDomain,
-      )
+    ? buildTempDeltaPolygons(supplyPts, outdoorPts, startMs, endMs, yDomain)
     : { gainPath: "", coolingPath: "", avgDelta: null, mode: "none" };
 
-  const minMaxPath = showMinMaxEnv
-    ? buildMinMaxBandPath(visibleMap[primaryKey] ?? [], startMs, endMs, yDomain)
-    : "";
+  const minMaxPath =
+    showMinMaxEnv && primaryPts ? buildMinMaxBandPath(primaryPts, startMs, endMs, yDomain) : "";
 
   const seriesItems: SeriesRenderItem[] = [];
   for (const s of visibleSeries) {
-    const pts = visibleMap[s.key] ?? [];
+    const pts = visibleMap[s.key];
     if (pts.length === 0) continue;
     const linePath = buildLinePath(pts, startMs, endMs, yDomain, stepMode);
     const areaPath = s.areaFill ? buildAreaPath(pts, startMs, endMs, yDomain, stepMode) : "";
     const last = pts[pts.length - 1];
     const lastPoint =
-      last && !last.gapAfter
+      !last.gapAfter && Number.isFinite(last.t) && Number.isFinite(last.v)
         ? {
-            xPct: (xForTime(last.t, startMs, endMs) / PLOT_W) * 100,
-            yPct: (yForValue(last.v, yDomain) / PLOT_H) * 100,
+            xPct: _clampPct((xForTime(last.t, startMs, endMs) / PLOT_W) * 100),
+            yPct: _clampPct((yForValue(last.v, yDomain) / PLOT_H) * 100),
           }
         : null;
     seriesItems.push({ descriptor: s, linePath, areaPath, lastPoint });
@@ -299,31 +383,18 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
   };
 }
 
-interface CrosshairRow {
-  color: string;
-  label: string;
-  formattedValue: string;
-}
-
-interface CrosshairModel {
-  timeText: string;
-  avgLabel: string;
-  rows: CrosshairRow[];
-  extraLine: string;
-}
-
 function _computeCrosshairExtraLine(opts: {
-  meta: ClimateHistoryMetaPayload;
-  renderMetric: MeltemChartMetric;
-  renderHumidityMode: HumidityChartMode;
-  seriesRange: MeltemChartRange;
-  visibleSeries: readonly ChartSeriesDescriptor[];
-  effectiveMap: Readonly<Record<string, readonly ChartPoint[]>>;
-  hoverTimeMs: number;
-  hoverIdx: number | null;
-  stepMode: ChartStepMode;
-  displayUnit: string;
-  text: ChartTextHelper;
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly renderMetric: MeltemChartMetric;
+  readonly renderHumidityMode: HumidityChartMode;
+  readonly seriesRange: MeltemChartRange;
+  readonly visibleSeries: readonly ChartSeriesDescriptor[];
+  readonly effectiveMap: Readonly<Record<string, readonly ChartPoint[]>>;
+  readonly sampledByKey: ReadonlyMap<string, number | null>;
+  readonly hoverTimeMs: number;
+  readonly hoverIdx: number;
+  readonly displayUnit: string;
+  readonly text: ChartTextHelper;
 }): string {
   const {
     meta,
@@ -332,22 +403,30 @@ function _computeCrosshairExtraLine(opts: {
     seriesRange,
     visibleSeries,
     effectiveMap,
+    sampledByKey,
     hoverTimeMs,
     hoverIdx,
-    stepMode,
     displayUnit,
     text,
   } = opts;
   const lang = text.lang;
   const multiRoom = isMultiRoomComparison(renderMetric, meta);
+  const sample = (key: string): number | null => sampledByKey.get(key) ?? null;
+
   if (multiRoom && visibleSeries.length >= 2) {
-    const vals: number[] = [];
+    let count = 0;
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
     for (const s of visibleSeries) {
-      const v = interpolateSeriesAtTimestamp(effectiveMap[s.key] ?? [], hoverTimeMs, false);
-      if (v !== null && Number.isFinite(v)) vals.push(v);
+      const v = sample(s.key);
+      if (v !== null) {
+        count += 1;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
     }
-    if (vals.length >= 2) {
-      const spread = Math.max(...vals) - Math.min(...vals);
+    const spread = count >= 2 ? _asFinite(hi - lo) : null;
+    if (spread !== null) {
       return text.t("tooltip_spread", {
         delta: formatChartValue(renderMetric, spread, lang, displayUnit, renderHumidityMode),
       });
@@ -355,56 +434,38 @@ function _computeCrosshairExtraLine(opts: {
     return "";
   }
 
-  const visibleKeys = new Set(visibleSeries.map((s) => s.key));
-  const sample = (key: string, mode: ChartStepMode = "linear"): number | null =>
-    interpolateSeriesAtTimestamp(effectiveMap[key] ?? [], hoverTimeMs, false, mode);
-
-  if (
-    !multiRoom &&
-    renderMetric === "airflow" &&
-    visibleKeys.has("supply_air_flow") &&
-    visibleKeys.has("extract_air_flow")
-  ) {
-    const sup = sample("supply_air_flow", stepMode);
-    const ext = sample("extract_air_flow", stepMode);
-    if (sup !== null && ext !== null) {
-      return `${text.t("series_balance")}: ${formatSignedChartDelta("airflow", sup - ext, lang, displayUnit)}`;
+  if (!multiRoom && renderMetric === "airflow") {
+    const sup = sample("supply_air_flow");
+    const ext = sample("extract_air_flow");
+    const delta = sup !== null && ext !== null ? _asFinite(sup - ext) : null;
+    if (delta !== null) {
+      return `${text.t("series_balance")}: ${formatSignedChartDelta("airflow", delta, lang, displayUnit)}`;
     }
-  } else if (
-    !multiRoom &&
-    renderMetric === "temp" &&
-    visibleKeys.has("supply_air_temperature") &&
-    visibleKeys.has("outdoor_air_temperature")
-  ) {
+  } else if (!multiRoom && renderMetric === "temp") {
     const sup = sample("supply_air_temperature");
     const out = sample("outdoor_air_temperature");
-    if (sup !== null && out !== null) {
-      const delta = sup - out;
+    const delta = sup !== null && out !== null ? _asFinite(sup - out) : null;
+    if (delta !== null) {
       const label = delta < -0.2 ? text.common("temp_cooling") : text.common("temp_gain");
       return `${label}: ${formatSignedChartDelta("temp", delta, lang, displayUnit)}`;
     }
-  } else if (
-    !multiRoom &&
-    renderMetric === "humidity" &&
-    renderHumidityMode === "abs" &&
-    visibleKeys.has("absolute_humidity_supply_air") &&
-    visibleKeys.has("absolute_humidity_extract_air")
-  ) {
+  } else if (!multiRoom && renderMetric === "humidity" && renderHumidityMode === "abs") {
     const sup = sample("absolute_humidity_supply_air");
     const ext = sample("absolute_humidity_extract_air");
-    if (sup !== null && ext !== null) {
+    const delta = sup !== null && ext !== null ? _asFinite(sup - ext) : null;
+    if (delta !== null) {
       return text.t("tooltip_dehum_delta", {
-        delta: formatSignedChartDelta("abs_humidity", sup - ext, lang, displayUnit),
+        delta: formatSignedChartDelta("abs_humidity", delta, lang, displayUnit),
       });
     }
   }
 
-  if (isStatisticsRange(seriesRange) && visibleSeries.length === 1 && hoverIdx !== null) {
+  if (isStatisticsRange(seriesRange) && visibleSeries.length === 1) {
     const pt = effectiveMap[visibleSeries[0].key]?.[hoverIdx];
-    if (pt && pt.min !== undefined && pt.max !== undefined) {
+    if (pt && pt.t === hoverTimeMs && _hasFiniteEnvelope(pt)) {
       return text.t("tooltip_minmax", {
-        min: formatChartValue(renderMetric, pt.min, lang, displayUnit, renderHumidityMode),
-        max: formatChartValue(renderMetric, pt.max, lang, displayUnit, renderHumidityMode),
+        min: formatChartValue(renderMetric, pt.min!, lang, displayUnit, renderHumidityMode),
+        max: formatChartValue(renderMetric, pt.max!, lang, displayUnit, renderHumidityMode),
       });
     }
   }
@@ -412,15 +473,15 @@ function _computeCrosshairExtraLine(opts: {
 }
 
 function _buildCrosshairModel(opts: {
-  meta: ClimateHistoryMetaPayload;
-  renderMetric: MeltemChartMetric;
-  renderHumidityMode: HumidityChartMode;
-  seriesRange: MeltemChartRange;
-  geom: PlotGeometry;
-  hoverTimeMs: number;
-  hoverIdx: number;
-  displayUnit: string;
-  text: ChartTextHelper;
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly renderMetric: MeltemChartMetric;
+  readonly renderHumidityMode: HumidityChartMode;
+  readonly seriesRange: MeltemChartRange;
+  readonly geom: PlotGeometry;
+  readonly hoverTimeMs: number;
+  readonly hoverIdx: number;
+  readonly displayUnit: string;
+  readonly text: ChartTextHelper;
 }): CrosshairModel {
   const {
     meta,
@@ -434,15 +495,20 @@ function _buildCrosshairModel(opts: {
     text,
   } = opts;
   const lang = text.lang;
-  const rawRows = geom.visibleSeries.map((descriptor) => ({
-    descriptor,
-    val: interpolateSeriesAtTimestamp(
-      geom.effectiveMap[descriptor.key] ?? [],
-      hoverTimeMs,
-      false,
-      geom.stepMode,
-    ),
-  }));
+  const sampledByKey = new Map<string, number | null>();
+  const rawRows = geom.visibleSeries.map((descriptor) => {
+    const val = _asFinite(
+      interpolateSeriesAtTimestamp(
+        geom.effectiveMap[descriptor.key] ?? [],
+        hoverTimeMs,
+        false,
+        geom.stepMode,
+      ),
+    );
+    sampledByKey.set(descriptor.key, val);
+    return { descriptor, val };
+  });
+
   if (isMultiRoomComparison(renderMetric, meta)) {
     rawRows.sort((a, b) => {
       if (a.val === null && b.val === null) return 0;
@@ -474,13 +540,24 @@ function _buildCrosshairModel(opts: {
       seriesRange,
       visibleSeries: geom.visibleSeries,
       effectiveMap: geom.effectiveMap,
+      sampledByKey,
       hoverTimeMs,
       hoverIdx,
-      stepMode: geom.stepMode,
       displayUnit,
       text,
     }),
+    sampledByKey,
   };
+}
+
+function _handleScrubDismissClick(ev: MouseEvent, onDismiss: () => void): void {
+  const plotWrap =
+    ev.detail === 0 && ev.currentTarget instanceof Element
+      ? (ev.currentTarget.closest(".mc-plot-area")?.querySelector<HTMLElement>(".mc-plot-wrap") ??
+        null)
+      : null;
+  onDismiss();
+  plotWrap?.focus();
 }
 
 function _renderScrubDock(
@@ -494,7 +571,11 @@ function _renderScrubDock(
       <div class="mc-scrub-dock-head">
         <span class="mc-scrub-dock-time">
           <span>${model.timeText}</span>
-          ${model.avgLabel ? html`<span class="mc-scrub-avg-tag">· ${model.avgLabel}</span>` : nothing}
+          ${
+            model.avgLabel
+              ? html`<span class="mc-scrub-avg-tag"><span aria-hidden="true">· </span>${model.avgLabel}</span>`
+              : nothing
+          }
         </span>
         ${
           hoverPinnedByTouch
@@ -503,7 +584,7 @@ function _renderScrubDock(
                   type="button"
                   class="mc-scrub-dismiss"
                   aria-label=${text.t("scrub_dismiss")}
-                  @click=${onDismiss}
+                  @click=${(ev: MouseEvent) => _handleScrubDismissClick(ev, onDismiss)}
                 >
                   <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
                 </button>
@@ -515,26 +596,31 @@ function _renderScrubDock(
         ${model.rows.map(
           (row) => html`
             <span class="mc-scrub-dock-item">
-              <span class="mc-tt-dot" style="background:${row.color}"></span>
+              <span class="mc-tt-dot" style="background:${row.color}" aria-hidden="true"></span>
               <span>${row.label}</span>
-              <span class="mc-tt-val">${row.formattedValue}</span>
+              <span class="mc-tt-val"><bdi dir="ltr">${row.formattedValue}</bdi></span>
             </span>
           `,
         )}
-        ${model.extraLine ? html`<span class="mc-scrub-avg-tag">· ${model.extraLine}</span>` : nothing}
+        ${
+          model.extraLine
+            ? html`<span class="mc-scrub-avg-tag"><span aria-hidden="true">· </span>${model.extraLine}</span>`
+            : nothing
+        }
       </div>
     </div>
   `;
 }
 
 function _renderCrosshairTooltip(model: CrosshairModel, hoverXPct: number): TemplateResult {
-  const placeLeft = hoverXPct > 55;
+  const clampedX = _clampPct(hoverXPct);
+  const placeLeft = clampedX > 55;
   const posStyle = placeLeft
-    ? `right:clamp(4px, ${Math.max(4, 100 - hoverXPct + 2).toFixed(1)}%, max(4px, calc(100% - 244px)));left:auto`
-    : `left:clamp(4px, ${Math.max(4, hoverXPct + 2).toFixed(1)}%, max(4px, calc(100% - 244px)));right:auto`;
+    ? `right:clamp(4px, ${Math.max(4, 100 - clampedX + 2).toFixed(1)}%, max(4px, calc(100% - 244px)));left:auto`
+    : `left:clamp(4px, ${Math.max(4, clampedX + 2).toFixed(1)}%, max(4px, calc(100% - 244px)));right:auto`;
 
   return html`
-    <div class="mc-tooltip" data-hover-x=${hoverXPct.toFixed(2)} style=${posStyle}>
+    <div class="mc-tooltip" data-hover-x=${clampedX.toFixed(2)} style=${posStyle}>
       <span class="mc-tt-time">
         <span>${model.timeText}</span>
         ${model.avgLabel ? html`<span class="mc-tt-avg">${model.avgLabel}</span>` : nothing}
@@ -543,10 +629,10 @@ function _renderCrosshairTooltip(model: CrosshairModel, hoverXPct: number): Temp
         (row) => html`
           <span class="mc-tt-row">
             <span class="mc-tt-series">
-              <span class="mc-tt-dot" style="background:${row.color}"></span>
+              <span class="mc-tt-dot" style="background:${row.color}" aria-hidden="true"></span>
               <span class="mc-tt-name">${row.label}</span>
             </span>
-            <span class="mc-tt-val">${row.formattedValue}</span>
+            <span class="mc-tt-val"><bdi dir="ltr">${row.formattedValue}</bdi></span>
           </span>
         `,
       )}
@@ -562,6 +648,7 @@ function _renderLegendSwatch(color: string, dash?: string): TemplateResult {
       viewBox="0 0 22 6"
       width="22"
       height="6"
+      direction="ltr"
       aria-hidden="true"
       style="color:${color}"
     >
@@ -573,7 +660,7 @@ function _renderLegendSwatch(color: string, dash?: string): TemplateResult {
         stroke="currentColor"
         stroke-width="2.5"
         stroke-linecap=${dash ? "butt" : "round"}
-        stroke-dasharray=${dash ?? ""}
+        stroke-dasharray=${dash || nothing}
       />
     </svg>
   `;
@@ -582,7 +669,7 @@ function _renderLegendSwatch(color: string, dash?: string): TemplateResult {
 function _legendDensityClass(meta: ClimateHistoryMetaPayload): string {
   const avail = availableMetricsForMeta(meta);
   if (avail.length <= 1) return "";
-  const compareCount = meta.compare_units?.length ?? 0;
+  const compareCount = meta.compare_units.length;
   if (
     meta.scope === "house" &&
     compareCount >= 5 &&
@@ -591,29 +678,31 @@ function _legendDensityClass(meta: ClimateHistoryMetaPayload): string {
     return "is-dense-legend";
   }
   for (const m of avail) {
-    const count =
-      seriesForMetric(m, meta, "rh").length +
-      (m === "temp" && !isMultiRoomComparison(m, meta) ? 1 : 0);
+    const baseCount = Math.max(
+      seriesForMetric(m, meta, "rh").length,
+      m === "humidity" ? seriesForMetric(m, meta, "abs").length : 0,
+    );
+    const count = baseCount + (m === "temp" && !isMultiRoomComparison(m, meta) ? 1 : 0);
     if (count >= 4) return "is-multi-series";
   }
   return "";
 }
 
-function renderLegend(opts: {
-  meta: ClimateHistoryMetaPayload;
-  states: HassEntities | undefined;
-  renderMetric: MeltemChartMetric;
-  renderHumidityMode: HumidityChartMode;
-  seriesRange: MeltemChartRange;
-  activeSeries: readonly ChartSeriesDescriptor[];
-  hiddenSeries: readonly string[];
-  displayUnit: string;
-  threshold: number | null;
-  thresholdActive: boolean | null;
-  tempDelta: TempDeltaPolygons;
-  hasMinMax: boolean;
-  text: ChartTextHelper;
-  onToggleSeries: (key: string) => void;
+function _renderLegend(opts: {
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly states: HassEntities | undefined;
+  readonly renderMetric: MeltemChartMetric;
+  readonly renderHumidityMode: HumidityChartMode;
+  readonly seriesRange: MeltemChartRange;
+  readonly activeSeries: readonly ChartSeriesDescriptor[];
+  readonly hiddenSeries: readonly string[];
+  readonly displayUnit: string;
+  readonly threshold: number | null;
+  readonly thresholdActive: boolean | null;
+  readonly tempDelta: TempDeltaPolygons;
+  readonly hasMinMax: boolean;
+  readonly text: ChartTextHelper;
+  readonly onToggleSeries: (key: string) => void;
 }): TemplateResult {
   const {
     meta,
@@ -633,16 +722,26 @@ function renderLegend(opts: {
   } = opts;
   const lang = text.lang;
   const interactive = activeSeries.length > 1;
-  const visibleCount = activeSeries.filter((s) => !hiddenSeries.includes(s.key)).length;
+  const visibleKeys = new Set(visibleSeriesFor(activeSeries, hiddenSeries).map((s) => s.key));
+  const visibleCount = visibleKeys.size;
   const hasTempGain = Boolean(tempDelta.gainPath);
   const hasTempCooling = Boolean(tempDelta.coolingPath);
   const densityCls = _legendDensityClass(meta);
+  const safeThreshold =
+    threshold !== null &&
+    Number.isFinite(threshold) &&
+    (renderMetric === "co2" || renderMetric === "humidity")
+      ? threshold
+      : null;
+  const thresholdNum = safeThreshold !== null ? formatDecimal(safeThreshold, 0, lang) : "";
 
   return html`
     <div class="mc-legend ${densityCls}">
       ${activeSeries.map((s) => {
-        const isHidden = hiddenSeries.includes(s.key);
-        const liveVal = resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit).value;
+        const isHidden = !visibleKeys.has(s.key);
+        const liveVal = _asFinite(
+          resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit).value,
+        );
         const liveStr =
           liveVal !== null
             ? formatChartValue(renderMetric, liveVal, lang, displayUnit, renderHumidityMode)
@@ -664,7 +763,7 @@ function renderLegend(opts: {
             >
               ${_renderLegendSwatch(s.color, s.dash)}
               <span>${label}</span>
-              ${liveStr ? html`<span class="mc-leg-val">${liveStr}</span>` : nothing}
+              ${liveStr ? html`<span class="mc-leg-val"><bdi dir="ltr">${liveStr}</bdi></span>` : nothing}
             </button>
           `;
         }
@@ -672,7 +771,7 @@ function renderLegend(opts: {
           <span class="mc-leg-item">
             ${_renderLegendSwatch(s.color, s.dash)}
             <span>${label}</span>
-            ${liveStr ? html`<span class="mc-leg-val">${liveStr}</span>` : nothing}
+            ${liveStr ? html`<span class="mc-leg-val"><bdi dir="ltr">${liveStr}</bdi></span>` : nothing}
           </span>
         `;
       })}
@@ -680,7 +779,7 @@ function renderLegend(opts: {
         hasTempGain
           ? html`
               <span class="mc-leg-item">
-                <span class="mc-swatch-area"></span>
+                <span class="mc-swatch-area" aria-hidden="true"></span>
                 <span>${text.common("temp_gain")}</span>
                 <mv-tooltip
                   text=${text.t("temp_gain_tooltip")}
@@ -694,7 +793,7 @@ function renderLegend(opts: {
         hasTempCooling
           ? html`
               <span class="mc-leg-item">
-                <span class="mc-swatch-area is-cooling"></span>
+                <span class="mc-swatch-area is-cooling" aria-hidden="true"></span>
                 <span>${text.common("temp_cooling")}</span>
                 <mv-tooltip
                   text=${text.t("temp_cooling_tooltip")}
@@ -708,7 +807,7 @@ function renderLegend(opts: {
         hasMinMax
           ? html`
               <span class="mc-leg-item">
-                <span class="mc-swatch-minmax"></span>
+                <span class="mc-swatch-minmax" aria-hidden="true"></span>
                 <span>
                   ${text.t(seriesRange === "30d" ? "series_minmax_daily" : "series_minmax")}
                 </span>
@@ -717,13 +816,13 @@ function renderLegend(opts: {
           : nothing
       }
       ${
-        threshold !== null
+        safeThreshold !== null
           ? html`
               <span class="mc-leg-item">
                 ${_renderLegendSwatch("var(--mc-color-threshold)", "5 4")}
                 <span>
                   ${text.t(renderMetric === "co2" ? "threshold_co2" : "threshold_humidity", {
-                    value: threshold,
+                    value: thresholdNum,
                   })}
                 </span>
                 <mv-tooltip
@@ -735,7 +834,7 @@ function renderLegend(opts: {
                       : thresholdActive === false
                         ? "threshold_tooltip_humidity_inactive"
                         : "threshold_tooltip_humidity",
-                    { value: threshold },
+                    { value: thresholdNum },
                   )}
                   label=${text.t(
                     renderMetric === "co2"
@@ -751,28 +850,346 @@ function renderLegend(opts: {
   `;
 }
 
-interface RenderChartPlotOptions {
-  svgUid: number;
-  meta: ClimateHistoryMetaPayload;
-  states: HassEntities | undefined;
-  renderMetric: MeltemChartMetric;
-  renderHumidityMode: HumidityChartMode;
-  seriesRange: MeltemChartRange;
-  activeSeries: readonly ChartSeriesDescriptor[];
-  hiddenSeries: readonly string[];
-  geom: PlotGeometry;
-  displayUnit: string;
-  isNarrowPlot: boolean;
-  isStale: boolean;
-  isLoading: boolean;
-  switchingTarget: boolean;
-  hasMetaError: boolean;
-  recorderUnavailable: boolean;
-  seriesError: string | null;
-  scrub: ChartScrubController;
-  text: ChartTextHelper;
-  onRetrySeries: () => void;
-  onToggleSeries: (key: string) => void;
+function _renderPlotSvg(opts: {
+  readonly uid: number;
+  readonly yDomain: YDomain;
+  readonly finiteYTicks: readonly number[];
+  readonly finiteXTicks: readonly XAxisTick[];
+  readonly finiteMidnights: readonly DayBoundaryMarker[];
+  readonly tempDelta: TempDeltaPolygons;
+  readonly minMaxPath: string;
+  readonly minMaxColor: string;
+  readonly thresholdY: number | null;
+  readonly thresholdActive: boolean | null;
+  readonly seriesItems: readonly SeriesRenderItem[];
+  readonly hoverX: number | null;
+}): TemplateResult {
+  const {
+    uid,
+    yDomain,
+    finiteYTicks,
+    finiteXTicks,
+    finiteMidnights,
+    tempDelta,
+    minMaxPath,
+    minMaxColor,
+    thresholdY,
+    thresholdActive,
+    seriesItems,
+    hoverX,
+  } = opts;
+  const gradGainId = `mc-grad-gain-${uid}`;
+  const gradCoolId = `mc-grad-cool-${uid}`;
+  const areaGradIds = seriesItems.map((item, idx) =>
+    item.areaPath ? `mc-grad-area-${uid}-${idx}-${_sanitizeSvgIdPart(item.descriptor.key)}` : "",
+  );
+  const hasDefs =
+    Boolean(tempDelta.gainPath) ||
+    Boolean(tempDelta.coolingPath) ||
+    areaGradIds.some((id) => id.length > 0);
+  const hoverXStr = hoverX !== null ? hoverX.toFixed(2) : null;
+
+  return html`
+    <svg
+      class="mc-plot-svg"
+      viewBox="0 0 ${PLOT_W} ${PLOT_H}"
+      preserveAspectRatio="none"
+      direction="ltr"
+      aria-hidden="true"
+    >
+      ${
+        hasDefs
+          ? svg`
+              <defs>
+                ${
+                  tempDelta.gainPath
+                    ? svg`
+                        <linearGradient id=${gradGainId} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stop-color="var(--mv-recovery-color, #10b981)" stop-opacity="0.22" />
+                          <stop offset="100%" stop-color="var(--mv-recovery-color, #10b981)" stop-opacity="0.05" />
+                        </linearGradient>
+                      `
+                    : nothing
+                }
+                ${
+                  tempDelta.coolingPath
+                    ? svg`
+                        <linearGradient id=${gradCoolId} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stop-color="var(--mv-supply-color, #0288d1)" stop-opacity="0.22" />
+                          <stop offset="100%" stop-color="var(--mv-supply-color, #0288d1)" stop-opacity="0.05" />
+                        </linearGradient>
+                      `
+                    : nothing
+                }
+                ${seriesItems.map(({ descriptor: s }, idx) => {
+                  const gradId = areaGradIds[idx];
+                  if (!gradId) return nothing;
+                  return svg`
+                    <linearGradient id=${gradId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color=${s.color} stop-opacity="0.18" />
+                      <stop offset="100%" stop-color=${s.color} stop-opacity="0.02" />
+                    </linearGradient>
+                  `;
+                })}
+              </defs>
+            `
+          : nothing
+      }
+
+      ${finiteYTicks.map((tick) => {
+        const y = yForValue(tick, yDomain).toFixed(2);
+        return svg`
+          <line
+            x1="0"
+            x2=${PLOT_W}
+            y1=${y}
+            y2=${y}
+            stroke="var(--divider-color, rgba(127, 127, 127, 0.2))"
+            stroke-width="1"
+            vector-effect="non-scaling-stroke"
+          />
+        `;
+      })}
+
+      ${finiteXTicks.map((tick) => {
+        const frac = _clampFrac(tick.frac);
+        if (frac <= 0.02 || frac >= 0.98) return nothing;
+        const x = (frac * PLOT_W).toFixed(2);
+        return svg`
+          <line
+            x1=${x}
+            x2=${x}
+            y1="0"
+            y2=${PLOT_H}
+            stroke="var(--divider-color, rgba(127, 127, 127, 0.14))"
+            stroke-width="1"
+            stroke-dasharray="2 4"
+            vector-effect="non-scaling-stroke"
+          />
+        `;
+      })}
+
+      ${finiteMidnights.map((m) => {
+        const x = (_clampFrac(m.frac) * PLOT_W).toFixed(2);
+        return svg`
+          <line
+            x1=${x}
+            x2=${x}
+            y1="0"
+            y2=${PLOT_H}
+            stroke="var(--secondary-text-color, #888)"
+            stroke-opacity="0.38"
+            stroke-width="1"
+            stroke-dasharray="3 3"
+            vector-effect="non-scaling-stroke"
+          />
+        `;
+      })}
+
+      ${
+        tempDelta.gainPath
+          ? svg`<path d=${tempDelta.gainPath} fill=${`url(#${gradGainId})`} stroke="none" />`
+          : nothing
+      }
+      ${
+        tempDelta.coolingPath
+          ? svg`<path d=${tempDelta.coolingPath} fill=${`url(#${gradCoolId})`} stroke="none" />`
+          : nothing
+      }
+      ${
+        minMaxPath
+          ? svg`<path d=${minMaxPath} fill=${minMaxColor} fill-opacity="0.18" stroke="none" />`
+          : nothing
+      }
+
+      ${
+        thresholdY !== null
+          ? svg`
+              <line
+                x1="0"
+                x2=${PLOT_W}
+                y1=${thresholdY.toFixed(2)}
+                y2=${thresholdY.toFixed(2)}
+                stroke="var(--mc-color-threshold)"
+                stroke-opacity=${thresholdActive === false ? "0.55" : "1"}
+                stroke-width="1.5"
+                stroke-dasharray="5 4"
+                vector-effect="non-scaling-stroke"
+              />
+            `
+          : nothing
+      }
+
+      ${seriesItems.map(({ descriptor: s, linePath, areaPath }, idx) => {
+        const gradId = areaGradIds[idx];
+        return svg`
+          ${areaPath ? svg`<path d=${areaPath} fill=${`url(#${gradId})`} stroke="none" />` : nothing}
+          ${
+            linePath
+              ? svg`
+                  <path
+                    d=${linePath}
+                    fill="none"
+                    stroke=${s.color}
+                    stroke-width=${s.strokeWidth ?? 2}
+                    stroke-dasharray=${s.dash || nothing}
+                    stroke-linejoin="round"
+                    stroke-linecap="round"
+                    vector-effect="non-scaling-stroke"
+                  />
+                `
+              : nothing
+          }
+        `;
+      })}
+
+      ${
+        hoverXStr !== null
+          ? svg`
+              <line
+                x1=${hoverXStr}
+                x2=${hoverXStr}
+                y1="0"
+                y2=${PLOT_H}
+                stroke="var(--secondary-text-color, #888)"
+                stroke-width="1"
+                stroke-dasharray="3 3"
+                vector-effect="non-scaling-stroke"
+              />
+            `
+          : nothing
+      }
+    </svg>
+  `;
+}
+
+function _renderPlotOverlays(opts: {
+  readonly finiteMidnights: readonly DayBoundaryMarker[];
+  readonly thresholdY: number | null;
+  readonly thresholdActive: boolean | null;
+  readonly thresholdBadgeText: string;
+  readonly seriesItems: readonly SeriesRenderItem[];
+  readonly visibleSeries: readonly ChartSeriesDescriptor[];
+  readonly yDomain: YDomain;
+  readonly crosshair: CrosshairModel | null;
+  readonly hoverXPct: number | null;
+  readonly isNarrowPlot: boolean;
+}): TemplateResult {
+  const {
+    finiteMidnights,
+    thresholdY,
+    thresholdActive,
+    thresholdBadgeText,
+    seriesItems,
+    visibleSeries,
+    yDomain,
+    crosshair,
+    hoverXPct,
+    isNarrowPlot,
+  } = opts;
+  const isHovering = crosshair !== null && hoverXPct !== null;
+
+  return html`
+    ${
+      !isHovering
+        ? finiteMidnights.map(
+            (m) => html`
+              <span
+                class="mc-midnight-lbl"
+                style="left:${(_clampFrac(m.frac) * 100).toFixed(2)}%"
+                aria-hidden="true"
+              >
+                ${m.label}
+              </span>
+            `,
+          )
+        : nothing
+    }
+
+    ${
+      !isHovering && thresholdY !== null && thresholdBadgeText
+        ? html`
+            <span
+              class="mc-threshold-badge ${thresholdActive === false ? "is-inactive" : ""}"
+              style="top:${_clampPct((thresholdY / PLOT_H) * 100).toFixed(2)}%"
+              aria-hidden="true"
+            >
+              <bdi dir="ltr">${thresholdBadgeText}</bdi>
+            </span>
+          `
+        : nothing
+    }
+
+    ${
+      !isHovering
+        ? seriesItems.map(({ descriptor: s, lastPoint }) => {
+            if (
+              !lastPoint ||
+              !Number.isFinite(lastPoint.xPct) ||
+              !Number.isFinite(lastPoint.yPct)
+            ) {
+              return nothing;
+            }
+            return html`
+              <span
+                class="mc-live-dot"
+                style="left:${_clampPct(lastPoint.xPct).toFixed(2)}%;top:${_clampPct(lastPoint.yPct).toFixed(2)}%;background:${s.color}"
+                aria-hidden="true"
+              ></span>
+            `;
+          })
+        : nothing
+    }
+
+    ${
+      isHovering
+        ? visibleSeries.map((s) => {
+            const val = crosshair.sampledByKey.get(s.key) ?? null;
+            if (val === null) return nothing;
+            const topPct = _clampPct((yForValue(val, yDomain) / PLOT_H) * 100);
+            return html`
+              <span
+                class="mc-dot-marker"
+                style="left:${_clampPct(hoverXPct).toFixed(2)}%;top:${topPct.toFixed(2)}%;background:${s.color}"
+                aria-hidden="true"
+              ></span>
+            `;
+          })
+        : nothing
+    }
+
+    ${!isNarrowPlot && isHovering ? _renderCrosshairTooltip(crosshair, hoverXPct) : nothing}
+  `;
+}
+
+function _renderXAxis(finiteXTicks: readonly XAxisTick[]): TemplateResult {
+  return html`
+    <div class="mc-x-wrap" aria-hidden="true">
+      <div class="mc-x-ticks">
+        ${finiteXTicks.map(
+          (tick) => html`
+            <span
+              class="mc-x-tick ${tick.align === "end" ? "is-end" : ""}"
+              style="left:${(_clampFrac(tick.frac) * 100).toFixed(2)}%"
+            ></span>
+          `,
+        )}
+      </div>
+      <div class="mc-x-axis">
+        ${finiteXTicks.map((tick) => {
+          const posCls = `is-${tick.align}`;
+          const quarterCls = tick.isSecondary ? "is-quarter" : "";
+          const style =
+            tick.align === "mid" ? `left:${(_clampFrac(tick.frac) * 100).toFixed(2)}%` : "";
+          return html`
+            <span class="mc-x-lbl ${posCls} ${quarterCls}" style=${style || nothing}>
+              ${tick.label}
+            </span>
+          `;
+        })}
+      </div>
+    </div>
+  `;
 }
 
 /** Render the SVG plot stage, axes, crosshair/tooltip/scrub-dock, and legend. */
@@ -822,7 +1239,7 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
 
   if ((isLoading || isSwitching) && !geom.hasPoints) {
     return html`
-      <div class="mc-skel-stage" aria-busy="true" aria-label=${text.common("loading")}>
+      <div class="mc-skel-stage" role="status" aria-busy="true" aria-label=${text.common("loading")}>
         <div class="mv-skel-box mc-skel-plot"></div>
         <div class="mv-skel-box mc-skel-legend"></div>
       </div>
@@ -839,11 +1256,9 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
   }
 
   const {
-    effectiveMap,
     visibleSeries,
     startMs,
     endMs,
-    stepMode,
     threshold,
     thresholdY,
     thresholdActive,
@@ -863,9 +1278,9 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
     scrub.hoverIdx !== null && scrub.hoverIdx >= 0 && scrub.hoverIdx < anchorPoints.length
       ? scrub.hoverIdx
       : null;
-  const hoverTimeMs = hoverIdx !== null ? anchorPoints[hoverIdx].t : null;
-  const hoverXPct =
-    hoverTimeMs !== null ? (xForTime(hoverTimeMs, startMs, endMs) / PLOT_W) * 100 : null;
+  const hoverTimeMs = hoverIdx !== null ? _asFinite(anchorPoints[hoverIdx].t) : null;
+  const hoverX = hoverTimeMs !== null ? xForTime(hoverTimeMs, startMs, endMs) : null;
+  const hoverXPct = hoverX !== null ? _clampPct((hoverX / PLOT_W) * 100) : null;
   const crosshair =
     hoverIdx !== null && hoverTimeMs !== null
       ? _buildCrosshairModel({
@@ -881,9 +1296,13 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
         })
       : null;
 
+  const houseFallbackTitle =
+    meta.compare_units.length > 0 ? text.t("title_house_compare") : text.t("title_house");
   const targetName =
-    meta.name || (meta.scope === "house" ? text.t("title_house") : text.t("title"));
-  const ariaLabel = bounds
+    meta.name.trim() || (meta.scope === "house" ? houseFallbackTitle : text.t("title"));
+  const hasFiniteBounds =
+    bounds !== null && Number.isFinite(bounds.min) && Number.isFinite(bounds.max);
+  const ariaLabel = hasFiniteBounds
     ? text.t("aria_plot_with_bounds", {
         target: targetName,
         metric: text.metricAriaLabel(renderMetric),
@@ -900,21 +1319,27 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
   const srLiveText =
     scrub.hoverAnnounceLive && crosshair
       ? [
-          `${crosshair.timeText}: ${crosshair.rows.map((r) => `${r.label} ${r.formattedValue}`).join(", ")}`,
+          `${crosshair.avgLabel ? `${crosshair.timeText} (${crosshair.avgLabel})` : crosshair.timeText}: ${crosshair.rows.map((r) => `${r.label} ${r.formattedValue}`).join(", ")}`,
           crosshair.extraLine,
         ]
           .filter(Boolean)
           .join(". ")
       : "";
 
-  const gradGainId = `mc-grad-gain-${svgUid}`;
-  const gradCoolId = `mc-grad-cool-${svgUid}`;
+  const safeThreshold = _asFinite(threshold);
+  const safeThresholdY =
+    thresholdY !== null && Number.isFinite(thresholdY)
+      ? Math.max(0, Math.min(PLOT_H, thresholdY))
+      : null;
   const thresholdBadgeText =
-    threshold !== null
-      ? renderMetric === "co2"
-        ? `${threshold}${isGermanLang(lang) ? "\u00a0" : " "}ppm`
-        : `${threshold}${isGermanLang(lang) ? "\u00a0" : ""}%`
+    safeThreshold !== null
+      ? formatChartValue(renderMetric, safeThreshold, lang, displayUnit, renderHumidityMode)
       : "";
+
+  const uid = _resolveSvgUid(svgUid);
+  const finiteYTicks = yDomain.ticks.filter((t) => Number.isFinite(t));
+  const finiteXTicks = xTicks.filter((t) => Number.isFinite(t.frac));
+  const finiteMidnights = midnightMarkers.filter((m) => Number.isFinite(m.frac));
 
   return html`
     <div
@@ -929,16 +1354,22 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
             : nothing
         }
         <div class="mc-chart-shell">
-          <span class="mc-y-unit" aria-hidden="true">${displayUnit}</span>
+          <span class="mc-y-unit" aria-hidden="true"><bdi dir="ltr">${displayUnit}</bdi></span>
           <div class="mc-y-axis" aria-hidden="true">
             <span class="mc-y-sizer">${widestTick}</span>
-            ${yDomain.ticks.map((tick, idx) => {
-              const topPct = (yForValue(tick, yDomain) / PLOT_H) * 100;
+            ${finiteYTicks.map((tick, idx) => {
+              const topPct = _clampPct((yForValue(tick, yDomain) / PLOT_H) * 100);
               const posCls =
-                idx === 0 ? "is-bottom" : idx === yDomain.ticks.length - 1 ? "is-top" : "";
+                finiteYTicks.length > 1
+                  ? idx === 0
+                    ? "is-bottom"
+                    : idx === finiteYTicks.length - 1
+                      ? "is-top"
+                      : ""
+                  : "";
               return html`
                 <span class="mc-y-tick ${posCls}" style="top:${topPct.toFixed(2)}%">
-                  ${formatDecimal(tick, yDecimals, lang)}
+                  <bdi dir="ltr">${formatDecimal(tick, yDecimals, lang)}</bdi>
                 </span>
               `;
             })}
@@ -956,267 +1387,44 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
               scrub.handlePointerMove(ev, anchorPoints, startMs, endMs)}
             @pointerup=${(ev: PointerEvent) => scrub.handlePointerUp(ev)}
             @pointerleave=${(ev: PointerEvent) => scrub.handlePointerLeave(ev)}
-            @pointercancel=${() => scrub.clear()}
+            @pointercancel=${(ev: PointerEvent) => scrub.handlePointerCancel(ev)}
             @blur=${() => scrub.handleBlur()}
             @keydown=${(ev: KeyboardEvent) => scrub.handlePlotKeydown(ev, anchorPoints)}
           >
-            <svg
-              class="mc-plot-svg"
-              viewBox="0 0 ${PLOT_W} ${PLOT_H}"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              <defs>
-                <linearGradient id=${gradGainId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="var(--mv-recovery-color, #10b981)" stop-opacity="0.22" />
-                  <stop offset="100%" stop-color="var(--mv-recovery-color, #10b981)" stop-opacity="0.05" />
-                </linearGradient>
-                <linearGradient id=${gradCoolId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="var(--mv-supply-color, #0288d1)" stop-opacity="0.22" />
-                  <stop offset="100%" stop-color="var(--mv-supply-color, #0288d1)" stop-opacity="0.05" />
-                </linearGradient>
-                ${seriesItems.map(({ descriptor: s, areaPath }) =>
-                  areaPath
-                    ? svg`
-                        <linearGradient
-                          id=${`mc-grad-area-${svgUid}-${s.key}`}
-                          x1="0"
-                          y1="0"
-                          x2="0"
-                          y2="1"
-                        >
-                          <stop offset="0%" stop-color=${s.color} stop-opacity="0.18" />
-                          <stop offset="100%" stop-color=${s.color} stop-opacity="0.02" />
-                        </linearGradient>
-                      `
-                    : nothing,
-                )}
-              </defs>
-
-              ${yDomain.ticks.map((tick) => {
-                const y = yForValue(tick, yDomain).toFixed(2);
-                return svg`
-                  <line
-                    x1="0"
-                    x2=${PLOT_W}
-                    y1=${y}
-                    y2=${y}
-                    stroke="var(--divider-color, rgba(127, 127, 127, 0.2))"
-                    stroke-width="1"
-                    vector-effect="non-scaling-stroke"
-                  />
-                `;
-              })}
-
-              ${xTicks.map((tick) => {
-                if (tick.frac <= 0.02 || tick.frac >= 0.98) return nothing;
-                const x = (tick.frac * PLOT_W).toFixed(2);
-                return svg`
-                  <line
-                    x1=${x}
-                    x2=${x}
-                    y1="0"
-                    y2=${PLOT_H}
-                    stroke="var(--divider-color, rgba(127, 127, 127, 0.14))"
-                    stroke-width="1"
-                    stroke-dasharray="2 4"
-                    vector-effect="non-scaling-stroke"
-                  />
-                `;
-              })}
-
-              ${midnightMarkers.map((m) => {
-                const x = (m.frac * PLOT_W).toFixed(2);
-                return svg`
-                  <line
-                    x1=${x}
-                    x2=${x}
-                    y1="0"
-                    y2=${PLOT_H}
-                    stroke="var(--secondary-text-color, #888)"
-                    stroke-opacity="0.38"
-                    stroke-width="1"
-                    stroke-dasharray="3 3"
-                    vector-effect="non-scaling-stroke"
-                  />
-                `;
-              })}
-
-              ${
-                tempDelta.gainPath
-                  ? svg`<path d=${tempDelta.gainPath} fill=${`url(#${gradGainId})`} stroke="none" />`
-                  : nothing
-              }
-              ${
-                tempDelta.coolingPath
-                  ? svg`<path d=${tempDelta.coolingPath} fill=${`url(#${gradCoolId})`} stroke="none" />`
-                  : nothing
-              }
-              ${
-                minMaxPath
-                  ? svg`<path d=${minMaxPath} fill="color-mix(in srgb, ${minMaxColor} 18%, transparent)" stroke="none" />`
-                  : nothing
-              }
-
-              ${
-                thresholdY !== null
-                  ? svg`
-                      <line
-                        x1="0"
-                        x2=${PLOT_W}
-                        y1=${thresholdY.toFixed(2)}
-                        y2=${thresholdY.toFixed(2)}
-                        stroke="var(--mc-color-threshold)"
-                        stroke-opacity=${thresholdActive === false ? "0.55" : "1"}
-                        stroke-width="1.5"
-                        stroke-dasharray="5 4"
-                        vector-effect="non-scaling-stroke"
-                      />
-                    `
-                  : nothing
-              }
-
-              ${seriesItems.map(
-                ({ descriptor: s, linePath, areaPath }) => svg`
-                  ${
-                    areaPath
-                      ? svg`<path d=${areaPath} fill=${`url(#mc-grad-area-${svgUid}-${s.key})`} stroke="none" />`
-                      : nothing
-                  }
-                  <path
-                    d=${linePath}
-                    fill="none"
-                    stroke=${s.color}
-                    stroke-width=${s.strokeWidth ?? 2}
-                    stroke-dasharray=${s.dash ?? ""}
-                    stroke-linejoin="round"
-                    stroke-linecap="round"
-                    vector-effect="non-scaling-stroke"
-                  />
-                `,
-              )}
-
-              ${
-                hoverTimeMs !== null
-                  ? svg`
-                      <line
-                        x1=${xForTime(hoverTimeMs, startMs, endMs).toFixed(2)}
-                        x2=${xForTime(hoverTimeMs, startMs, endMs).toFixed(2)}
-                        y1="0"
-                        y2=${PLOT_H}
-                        stroke="var(--secondary-text-color, #888)"
-                        stroke-width="1"
-                        stroke-dasharray="3 3"
-                        vector-effect="non-scaling-stroke"
-                      />
-                    `
-                  : nothing
-              }
-            </svg>
-
-            ${
-              hoverTimeMs === null
-                ? midnightMarkers.map(
-                    (m) => html`
-                      <span
-                        class="mc-midnight-lbl"
-                        style="left:${(m.frac * 100).toFixed(2)}%"
-                        aria-hidden="true"
-                      >
-                        ${m.label}
-                      </span>
-                    `,
-                  )
-                : nothing
-            }
-
-            ${
-              thresholdY !== null && thresholdBadgeText && hoverTimeMs === null
-                ? html`
-                    <span
-                      class="mc-threshold-badge ${thresholdActive === false ? "is-inactive" : ""}"
-                      style="top:${((thresholdY / PLOT_H) * 100).toFixed(2)}%"
-                      aria-hidden="true"
-                    >
-                      ${thresholdBadgeText}
-                    </span>
-                  `
-                : nothing
-            }
-
-            ${
-              hoverTimeMs === null
-                ? seriesItems.map(({ descriptor: s, lastPoint }) =>
-                    lastPoint
-                      ? html`
-                          <span
-                            class="mc-live-dot"
-                            style="left:${lastPoint.xPct.toFixed(2)}%;top:${lastPoint.yPct.toFixed(2)}%;background:${s.color}"
-                            aria-hidden="true"
-                          ></span>
-                        `
-                      : nothing,
-                  )
-                : nothing
-            }
-
-            ${
-              hoverTimeMs !== null && hoverXPct !== null
-                ? visibleSeries.map((s) => {
-                    const val = interpolateSeriesAtTimestamp(
-                      effectiveMap[s.key] ?? [],
-                      hoverTimeMs,
-                      false,
-                      stepMode,
-                    );
-                    if (val === null) return nothing;
-                    const topPct = (yForValue(val, yDomain) / PLOT_H) * 100;
-                    return html`
-                      <span
-                        class="mc-dot-marker"
-                        style="left:${hoverXPct.toFixed(2)}%;top:${topPct.toFixed(2)}%;background:${s.color}"
-                      ></span>
-                    `;
-                  })
-                : nothing
-            }
-
-            ${
-              !isNarrowPlot && crosshair && hoverXPct !== null
-                ? _renderCrosshairTooltip(crosshair, hoverXPct)
-                : nothing
-            }
+            ${_renderPlotSvg({
+              uid,
+              yDomain,
+              finiteYTicks,
+              finiteXTicks,
+              finiteMidnights,
+              tempDelta,
+              minMaxPath,
+              minMaxColor,
+              thresholdY: safeThresholdY,
+              thresholdActive,
+              seriesItems,
+              hoverX,
+            })}
+            ${_renderPlotOverlays({
+              finiteMidnights,
+              thresholdY: safeThresholdY,
+              thresholdActive,
+              thresholdBadgeText,
+              seriesItems,
+              visibleSeries,
+              yDomain,
+              crosshair,
+              hoverXPct,
+              isNarrowPlot,
+            })}
           </div>
           <span class="mv-sr-only" aria-live="polite" aria-atomic="true">${srLiveText}</span>
 
-          <div class="mc-x-wrap" aria-hidden="true">
-            <div class="mc-x-ticks">
-              ${xTicks.map(
-                (tick) => html`
-                  <span
-                    class="mc-x-tick ${tick.align === "end" ? "is-end" : ""}"
-                    style="left:${(tick.frac * 100).toFixed(1)}%"
-                  ></span>
-                `,
-              )}
-            </div>
-            <div class="mc-x-axis">
-              ${xTicks.map((tick) => {
-                const posCls = `is-${tick.align}`;
-                const quarterCls = tick.isSecondary ? "is-quarter" : "";
-                const style = tick.align === "mid" ? `left:${(tick.frac * 100).toFixed(2)}%` : "";
-                return html`
-                  <span class="mc-x-lbl ${posCls} ${quarterCls}" style=${style}>
-                    ${tick.label}
-                  </span>
-                `;
-              })}
-            </div>
-          </div>
+          ${_renderXAxis(finiteXTicks)}
         </div>
       </div>
 
-      ${renderLegend({
+      ${_renderLegend({
         meta,
         states,
         renderMetric,
@@ -1225,7 +1433,7 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
         activeSeries,
         hiddenSeries,
         displayUnit,
-        threshold,
+        threshold: safeThreshold,
         thresholdActive,
         tempDelta,
         hasMinMax: Boolean(minMaxPath),

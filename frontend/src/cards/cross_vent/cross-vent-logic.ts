@@ -9,6 +9,7 @@
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { CrossVentCardI18nKey } from "../../generated/i18n/cross_vent.ts";
 import type {
+  AlertSeverity,
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
@@ -22,74 +23,74 @@ import {
 export type CrossVentRole = "supply" | "neutral" | "extract";
 
 export interface CrossVentPresetConfig {
-  name: string;
-  supply_units?: string[];
-  extract_units?: string[];
-  airflow?: number;
-  balance_airflow?: boolean;
+  readonly name: string;
+  readonly supply_units?: readonly string[];
+  readonly extract_units?: readonly string[];
+  readonly airflow?: number;
+  readonly balance_airflow?: boolean;
 }
 
 export interface CrossVentCardConfig {
-  type?: string;
-  show_header?: boolean;
-  default_airflow?: number;
-  default_balance_airflow?: boolean;
-  presets?: CrossVentPresetConfig[];
-  language?: string;
+  readonly type?: string;
+  readonly show_header?: boolean;
+  readonly default_airflow?: number;
+  readonly default_balance_airflow?: boolean;
+  readonly presets?: readonly CrossVentPresetConfig[];
+  readonly language?: string;
 }
 
-interface PlannedUnitFlow {
-  unit: CrossVentilationUnitPayload;
-  flow: number;
-  exceedsMax: boolean;
+export interface PlannedUnitFlow {
+  readonly unit: CrossVentilationUnitPayload;
+  readonly flow: number;
+  readonly exceedsMax: boolean;
 }
 
 type CrossVentIssueKind = "need_both" | "frost" | "capacity" | "offline" | "device_missing";
 
 export interface CrossVentIssue {
-  kind: CrossVentIssueKind;
-  blocking: boolean;
-  severity: "error" | "warning" | "info";
-  units: string[];
-  suggestedMax?: number;
+  readonly kind: CrossVentIssueKind;
+  readonly blocking: boolean;
+  readonly severity: AlertSeverity;
+  readonly units: readonly string[];
+  readonly suggestedMax?: number;
 }
 
 export interface CrossVentPlan {
-  supplyAssignments: PlannedUnitFlow[];
-  extractAssignments: PlannedUnitFlow[];
-  totalSupply: number;
-  totalExtract: number;
-  balanced: boolean;
-  maxFeasibleAirflow: number;
-  issues: CrossVentIssue[];
-  canStart: boolean;
+  readonly supplyAssignments: readonly PlannedUnitFlow[];
+  readonly extractAssignments: readonly PlannedUnitFlow[];
+  readonly totalSupply: number;
+  readonly totalExtract: number;
+  readonly balanced: boolean;
+  readonly maxFeasibleAirflow: number;
+  readonly issues: readonly CrossVentIssue[];
+  readonly canStart: boolean;
 }
 
-interface CrossVentActiveDraft {
-  roles: Record<string, CrossVentRole>;
-  airflow: number;
-  balanceAirflow: boolean;
+export interface CrossVentActiveDraft {
+  readonly roles: Record<string, CrossVentRole>;
+  readonly airflow: number;
+  readonly balanceAirflow: boolean;
 }
 
 export type CrossVentSuggestionKind = "summer_cooling" | "air_quality";
 
 export interface CrossVentSuggestion {
-  kind: CrossVentSuggestionKind;
-  supplyKeys: string[];
-  extractKeys: string[];
-  warmestTemp?: number;
-  outdoorTemp?: number;
-  peakCo2?: number;
-  peakHumidity?: number;
+  readonly kind: CrossVentSuggestionKind;
+  readonly supplyKeys: readonly string[];
+  readonly extractKeys: readonly string[];
+  readonly warmestTemp?: number;
+  readonly outdoorTemp?: number;
+  readonly peakCo2?: number;
+  readonly peakHumidity?: number;
 }
 
 export interface CrossVentLocalFavorite {
-  id: string;
-  name: string;
-  supply_units: string[];
-  extract_units: string[];
-  airflow: number;
-  balance_airflow: boolean;
+  readonly id: string;
+  readonly name: string;
+  readonly supply_units: readonly string[];
+  readonly extract_units: readonly string[];
+  readonly airflow: number;
+  readonly balance_airflow: boolean;
 }
 
 export interface CrossVentStorageLike {
@@ -99,20 +100,26 @@ export interface CrossVentStorageLike {
 
 type CrossVentWriteBadgeKind = "pending" | "mismatch" | "unconfirmed" | "unverifiable" | "failed";
 
-interface CrossVentUnitWriteBadge {
-  kind: CrossVentWriteBadgeKind;
-  label: string;
-  tone: ChipTone;
-  icon: string;
-  detail: string | null;
+export interface CrossVentUnitWriteBadge {
+  readonly kind: CrossVentWriteBadgeKind;
+  readonly label: string;
+  readonly tone: ChipTone;
+  readonly icon: string;
+  readonly detail: string | null;
 }
 
 export interface CrossVentWriteSummary {
-  hasPending: boolean;
-  activePending: boolean;
-  failedUnits: CrossVentilationUnitPayload[];
-  warningUnits: CrossVentilationUnitPayload[];
-  issueUnits: CrossVentilationUnitPayload[];
+  readonly hasPending: boolean;
+  readonly activePending: boolean;
+  readonly failedUnits: readonly CrossVentilationUnitPayload[];
+  readonly warningUnits: readonly CrossVentilationUnitPayload[];
+  readonly issueUnits: readonly CrossVentilationUnitPayload[];
+}
+
+export interface CrossVentStatusPill {
+  readonly label: string;
+  readonly tone: ChipTone;
+  readonly icon: string;
 }
 
 export type CrossVentLabels = Readonly<Record<CrossVentCardI18nKey, string>>;
@@ -122,13 +129,37 @@ export const DEFAULT_CROSS_VENT_AIRFLOW = 30;
 export const MAX_LOCAL_FAVORITES = 5;
 export const MAX_FAVORITE_NAME_LENGTH = 40;
 
+const _MIN_CROSS_VENT_AIRFLOW = 1;
+const _MAX_CONFIG_AIRFLOW = 100;
 const _SUMMER_COOLING_MIN_ROOM_TEMP = 22.5;
 const _SUMMER_COOLING_MIN_OUTDOOR_TEMP = 8;
 const _SUMMER_COOLING_MIN_OUTDOOR_DELTA = 1.5;
 const _SUMMER_COOLING_MIN_ROOM_SPREAD = 0.5;
+const _TEMP_EPSILON = 1e-9;
 const _AIR_QUALITY_CO2_THRESHOLD = 900;
 const _AIR_QUALITY_HUMIDITY_THRESHOLD = 65;
 const _LOCAL_FAVORITES_STORAGE_PREFIX = "meltem_cross_vent_favorites_v1:";
+
+type OneSidedFlow =
+  | { readonly role: "supply"; readonly flow: number }
+  | { readonly role: "extract"; readonly flow: number }
+  | { readonly role: "neutral"; readonly flow: 0 };
+
+function _isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function _isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function _safeCapacity(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+}
+
+function _clampConfiguredAirflow(value: number): number {
+  return Math.min(_MAX_CONFIG_AIRFLOW, Math.max(_MIN_CROSS_VENT_AIRFLOW, Math.round(value)));
+}
 
 function _normalizeStringRefList(raw: unknown): string[] | undefined {
   if (typeof raw === "string") {
@@ -136,58 +167,69 @@ function _normalizeStringRefList(raw: unknown): string[] | undefined {
     return trimmed ? [trimmed] : [];
   }
   if (!Array.isArray(raw)) return undefined;
-  return raw
-    .filter((entry): entry is string => typeof entry === "string")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function _inspectOneSidedFlow(unit: CrossVentilationUnitPayload): OneSidedFlow {
+  const s = unit.supply_air_flow;
+  const e = unit.extract_air_flow;
+  if (!_isFiniteNumber(s) || !_isFiniteNumber(e)) return { role: "neutral", flow: 0 };
+  if (s > 0 && e === 0) return { role: "supply", flow: s };
+  if (e > 0 && s === 0) return { role: "extract", flow: e };
+  return { role: "neutral", flow: 0 };
 }
 
 /** Validate and normalize raw YAML/editor card config without throwing on malformed optionals. */
 export function normalizeCrossVentConfig(config: unknown): CrossVentCardConfig {
-  if (!config || typeof config !== "object" || Array.isArray(config)) {
+  if (!_isPlainRecord(config)) {
     throw new Error("Invalid configuration");
   }
-  const raw = config as Record<string, unknown>;
-  const normalized: CrossVentCardConfig = {};
 
-  if (typeof raw.type === "string" && raw.type.trim()) {
-    normalized.type = raw.type.trim();
-  }
-  if (typeof raw.show_header === "boolean") {
-    normalized.show_header = raw.show_header;
-  }
-  if (typeof raw.default_airflow === "number" && Number.isFinite(raw.default_airflow)) {
-    normalized.default_airflow = Math.min(100, Math.max(1, Math.round(raw.default_airflow)));
-  }
-  if (typeof raw.default_balance_airflow === "boolean") {
-    normalized.default_balance_airflow = raw.default_balance_airflow;
-  }
-  if (typeof raw.language === "string" && raw.language.trim()) {
-    normalized.language = raw.language.trim();
-  }
-  if (Array.isArray(raw.presets)) {
-    const presets: CrossVentPresetConfig[] = [];
-    for (const item of raw.presets) {
-      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-      const rec = item as Record<string, unknown>;
-      if (typeof rec.name !== "string" || !rec.name.trim()) continue;
-      const preset: CrossVentPresetConfig = { name: rec.name.trim() };
-      const supplyUnits = _normalizeStringRefList(rec.supply_units);
-      if (supplyUnits !== undefined) preset.supply_units = supplyUnits;
-      const extractUnits = _normalizeStringRefList(rec.extract_units);
-      if (extractUnits !== undefined) preset.extract_units = extractUnits;
-      if (typeof rec.airflow === "number" && Number.isFinite(rec.airflow)) {
-        preset.airflow = Math.min(100, Math.max(1, Math.round(rec.airflow)));
-      }
-      if (typeof rec.balance_airflow === "boolean") {
-        preset.balance_airflow = rec.balance_airflow;
-      }
-      presets.push(preset);
+  let presets: CrossVentPresetConfig[] | undefined;
+  if (Array.isArray(config.presets)) {
+    presets = [];
+    for (const item of config.presets) {
+      if (!_isPlainRecord(item)) continue;
+      if (typeof item.name !== "string" || !item.name.trim()) continue;
+      const supplyUnits = _normalizeStringRefList(item.supply_units);
+      const extractUnits = _normalizeStringRefList(item.extract_units);
+      presets.push({
+        name: item.name.trim(),
+        ...(supplyUnits !== undefined ? { supply_units: supplyUnits } : {}),
+        ...(extractUnits !== undefined ? { extract_units: extractUnits } : {}),
+        ...(_isFiniteNumber(item.airflow)
+          ? { airflow: _clampConfiguredAirflow(item.airflow) }
+          : {}),
+        ...(typeof item.balance_airflow === "boolean"
+          ? { balance_airflow: item.balance_airflow }
+          : {}),
+      });
     }
-    normalized.presets = presets;
   }
 
-  return normalized;
+  return {
+    ...(typeof config.type === "string" && config.type.trim() ? { type: config.type.trim() } : {}),
+    ...(typeof config.show_header === "boolean" ? { show_header: config.show_header } : {}),
+    ...(_isFiniteNumber(config.default_airflow)
+      ? { default_airflow: _clampConfiguredAirflow(config.default_airflow) }
+      : {}),
+    ...(typeof config.default_balance_airflow === "boolean"
+      ? { default_balance_airflow: config.default_balance_airflow }
+      : {}),
+    ...(typeof config.language === "string" && config.language.trim()
+      ? { language: config.language.trim() }
+      : {}),
+    ...(presets !== undefined ? { presets } : {}),
+  };
 }
 
 /**
@@ -199,17 +241,32 @@ export function normalizeCrossVentConfig(config: unknown): CrossVentCardConfig {
 export function distributeAirflow(total: number, capacities: readonly number[]): number[] {
   const count = capacities.length;
   if (count === 0) return [];
-  const safeTotal = Math.max(0, Math.floor(total));
+  const safeTotal = Number.isFinite(total) ? Math.max(0, Math.floor(total)) : 0;
   const base = Math.floor(safeTotal / count);
   const remainder = safeTotal - base * count;
   const flows = Array<number>(count).fill(base);
+  if (remainder === 0) return flows;
+
   const order = capacities
-    .map((cap, index) => ({ cap, index }))
+    .map((cap, index) => ({ cap: _safeCapacity(cap), index }))
     .sort((a, b) => (b.cap !== a.cap ? b.cap - a.cap : a.index - b.index));
   for (let i = 0; i < remainder; i += 1) {
     flows[order[i].index] += 1;
   }
   return flows;
+}
+
+function _maxBalancedGroupTotal(capacities: readonly number[]): number {
+  const count = capacities.length;
+  const sortedDesc = [...capacities].sort((a, b) => b - a);
+  let maxTotal = Number.POSITIVE_INFINITY;
+  // Rank `r` receives floor((T + count - 1 - r) / count), which stays <= sortedDesc[r]
+  // iff T <= count * sortedDesc[r] + r.
+  for (let rank = 0; rank < count; rank += 1) {
+    const limit = count * sortedDesc[rank] + rank;
+    if (limit < maxTotal) maxTotal = limit;
+  }
+  return maxTotal;
 }
 
 /**
@@ -222,32 +279,17 @@ export function computeMaxFeasibleAirflow(
   balanceAirflow: boolean,
 ): number {
   if (supplyCapacities.length === 0 || extractCapacities.length === 0) return 0;
+  const safeSupply = supplyCapacities.map(_safeCapacity);
+  const safeExtract = extractCapacities.map(_safeCapacity);
   if (!balanceAirflow) {
-    return Math.max(0, Math.min(...supplyCapacities, ...extractCapacities));
+    return Math.min(...safeSupply, ...safeExtract);
   }
-  const groupFactor = Math.max(supplyCapacities.length, extractCapacities.length);
-  const fits = (candidate: number): boolean => {
-    if (candidate < 1) return false;
-    const total = groupFactor * candidate;
-    const sFlows = distributeAirflow(total, supplyCapacities);
-    const eFlows = distributeAirflow(total, extractCapacities);
-    return (
-      sFlows.every((f, idx) => f >= 1 && f <= supplyCapacities[idx]) &&
-      eFlows.every((f, idx) => f >= 1 && f <= extractCapacities[idx])
-    );
-  };
-
-  let lo = 0;
-  let hi = Math.max(...supplyCapacities, ...extractCapacities);
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (fits(mid)) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return lo;
+  const groupFactor = Math.max(safeSupply.length, safeExtract.length);
+  const maxTotal = Math.min(
+    _maxBalancedGroupTotal(safeSupply),
+    _maxBalancedGroupTotal(safeExtract),
+  );
+  return Math.floor(maxTotal / groupFactor);
 }
 
 /** Match a preset reference string against a unit's key, display name, or device_id. */
@@ -266,15 +308,7 @@ export function rolesFromActiveCrossVent(
 ): Record<string, CrossVentRole> {
   const roles: Record<string, CrossVentRole> = {};
   for (const unit of units) {
-    const s = unit.supply_air_flow;
-    const e = unit.extract_air_flow;
-    if (s !== null && e !== null && s > 0 && e === 0) {
-      roles[unit.key] = "supply";
-    } else if (s !== null && e !== null && e > 0 && s === 0) {
-      roles[unit.key] = "extract";
-    } else {
-      roles[unit.key] = "neutral";
-    }
+    roles[unit.key] = _inspectOneSidedFlow(unit).role;
   }
   return roles;
 }
@@ -288,20 +322,32 @@ export function draftFromActiveCrossVent(
   units: readonly CrossVentilationUnitPayload[],
   activeCv: CrossVentilationPayload["active_cross_ventilation"],
 ): CrossVentActiveDraft {
-  const roles = rolesFromActiveCrossVent(units);
-  const supplyUnits = units.filter((u) => roles[u.key] === "supply");
-  const extractUnits = units.filter((u) => roles[u.key] === "extract");
-  const supplyCount = supplyUnits.length;
-  const extractCount = extractUnits.length;
+  const roles: Record<string, CrossVentRole> = {};
+  let supplyCount = 0;
+  let extractCount = 0;
+  let supplyUnitTotal = 0;
+  let extractUnitTotal = 0;
+
+  for (const unit of units) {
+    const inspected = _inspectOneSidedFlow(unit);
+    roles[unit.key] = inspected.role;
+    if (inspected.role === "supply") {
+      supplyCount += 1;
+      supplyUnitTotal += inspected.flow;
+    } else if (inspected.role === "extract") {
+      extractCount += 1;
+      extractUnitTotal += inspected.flow;
+    }
+  }
 
   const supplyTotal =
-    activeCv.supply_flow > 0
+    _isFiniteNumber(activeCv.supply_flow) && activeCv.supply_flow > 0
       ? activeCv.supply_flow
-      : supplyUnits.reduce((sum, u) => sum + (u.supply_air_flow ?? 0), 0);
+      : supplyUnitTotal;
   const extractTotal =
-    activeCv.extract_flow > 0
+    _isFiniteNumber(activeCv.extract_flow) && activeCv.extract_flow > 0
       ? activeCv.extract_flow
-      : extractUnits.reduce((sum, u) => sum + (u.extract_air_flow ?? 0), 0);
+      : extractUnitTotal;
 
   let balanceAirflow = true;
   let airflow = DEFAULT_CROSS_VENT_AIRFLOW;
@@ -310,14 +356,16 @@ export function draftFromActiveCrossVent(
     balanceAirflow = supplyTotal === extractTotal;
     if (balanceAirflow) {
       const groupFactor = Math.max(supplyCount, extractCount);
-      airflow = Math.round(Math.max(supplyTotal, extractTotal) / groupFactor);
+      airflow = _clampConfiguredAirflow(Math.max(supplyTotal, extractTotal) / groupFactor);
     } else {
-      airflow = Math.round((supplyTotal + extractTotal) / (supplyCount + extractCount));
+      airflow = _clampConfiguredAirflow(
+        (supplyTotal + extractTotal) / (supplyCount + extractCount),
+      );
     }
-    airflow = Math.min(100, Math.max(1, airflow));
-  } else if (supplyTotal > 0 || extractTotal > 0) {
-    const count = Math.max(1, supplyCount + extractCount);
-    airflow = Math.min(100, Math.max(1, Math.round((supplyTotal + extractTotal) / count)));
+  } else if (supplyCount > 0 && supplyTotal > 0) {
+    airflow = _clampConfiguredAirflow(supplyTotal / supplyCount);
+  } else if (extractCount > 0 && extractTotal > 0) {
+    airflow = _clampConfiguredAirflow(extractTotal / extractCount);
   }
 
   return { roles, airflow, balanceAirflow };
@@ -343,17 +391,20 @@ export function rolesFromPreset(
   return roles;
 }
 
-/** Count preset/favorite unit references that do not match any configured unit. */
+/** Count distinct preset/favorite unit references that do not match any configured unit. */
 export function countMissingUnitRefs(
   units: readonly CrossVentilationUnitPayload[],
   preset: Pick<CrossVentPresetConfig, "supply_units" | "extract_units">,
 ): number {
+  const seen = new Set<string>();
   const refs = [
     ...(_normalizeStringRefList(preset.supply_units) ?? []),
     ...(_normalizeStringRefList(preset.extract_units) ?? []),
   ];
   let missing = 0;
   for (const ref of refs) {
+    if (seen.has(ref)) continue;
+    seen.add(ref);
     if (!units.some((u) => matchUnitReference(u, ref))) {
       missing += 1;
     }
@@ -372,12 +423,13 @@ export function swapRoles(
   return swapped;
 }
 
-function _isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function _isSuggestionEligible(unit: CrossVentilationUnitPayload): boolean {
-  return unit.available && unit.frost_protection_active !== true && Boolean(unit.device_id);
+  return (
+    unit.available &&
+    unit.frost_protection_active !== true &&
+    Boolean(unit.device_id?.trim()) &&
+    _safeCapacity(unit.max_airflow) > 0
+  );
 }
 
 function _isAirQualityBurdened(unit: CrossVentilationUnitPayload): boolean {
@@ -392,14 +444,103 @@ function _suggestionSignature(
   supplyKeys: readonly string[],
   extractKeys: readonly string[],
 ): string {
-  return `${[...supplyKeys].sort().join(",")}->${[...extractKeys].sort().join(",")}`;
+  return JSON.stringify([[...supplyKeys].sort(), [...extractKeys].sort()]);
+}
+
+function _computeSummerCoolingSuggestion(
+  eligible: readonly CrossVentilationUnitPayload[],
+  outdoor: number | null,
+): CrossVentSuggestion | null {
+  if (!_isFiniteNumber(outdoor) || outdoor < _SUMMER_COOLING_MIN_OUTDOOR_TEMP) return null;
+  // Only consider rooms warmer than outdoor air so one-sided supply never warms a cooler room.
+  const tempUnits = eligible.filter(
+    (u): u is CrossVentilationUnitPayload & { extract_air_temperature: number } =>
+      _isFiniteNumber(u.extract_air_temperature) && u.extract_air_temperature > outdoor,
+  );
+  if (tempUnits.length < 2) return null;
+
+  const sorted = [...tempUnits].sort(
+    (a, b) => a.extract_air_temperature - b.extract_air_temperature,
+  );
+  const coolest = sorted[0].extract_air_temperature;
+  const warmest = sorted[sorted.length - 1].extract_air_temperature;
+  if (
+    warmest < _SUMMER_COOLING_MIN_ROOM_TEMP ||
+    warmest - outdoor < _SUMMER_COOLING_MIN_OUTDOOR_DELTA - _TEMP_EPSILON ||
+    warmest - coolest < _SUMMER_COOLING_MIN_ROOM_SPREAD - _TEMP_EPSILON
+  ) {
+    return null;
+  }
+
+  const midpoint = coolest + (warmest - coolest) / 2;
+  const supplyKeys: string[] = [];
+  const extractKeys: string[] = [];
+  for (const unit of sorted) {
+    if (unit.extract_air_temperature <= midpoint) {
+      supplyKeys.push(unit.key);
+    } else {
+      extractKeys.push(unit.key);
+    }
+  }
+  return {
+    kind: "summer_cooling",
+    supplyKeys,
+    extractKeys,
+    warmestTemp: warmest,
+    outdoorTemp: outdoor,
+  };
+}
+
+function _computeAirQualitySuggestion(
+  eligible: readonly CrossVentilationUnitPayload[],
+): CrossVentSuggestion | null {
+  const burdened: CrossVentilationUnitPayload[] = [];
+  const unburdened: CrossVentilationUnitPayload[] = [];
+  for (const unit of eligible) {
+    if (_isAirQualityBurdened(unit)) {
+      burdened.push(unit);
+    } else {
+      unburdened.push(unit);
+    }
+  }
+  if (burdened.length === 0 || unburdened.length === 0) return null;
+
+  const unburdenedWithSensors = unburdened.filter(
+    (u) => _isFiniteNumber(u.co2_extract_air) || _isFiniteNumber(u.humidity_extract_air),
+  );
+  const supplyUnits = unburdenedWithSensors.length > 0 ? unburdenedWithSensors : unburdened;
+  let peakCo2: number | undefined;
+  let peakHumidity: number | undefined;
+  for (const unit of burdened) {
+    if (
+      _isFiniteNumber(unit.co2_extract_air) &&
+      unit.co2_extract_air >= _AIR_QUALITY_CO2_THRESHOLD &&
+      (peakCo2 === undefined || unit.co2_extract_air > peakCo2)
+    ) {
+      peakCo2 = unit.co2_extract_air;
+    }
+    if (
+      _isFiniteNumber(unit.humidity_extract_air) &&
+      unit.humidity_extract_air >= _AIR_QUALITY_HUMIDITY_THRESHOLD &&
+      (peakHumidity === undefined || unit.humidity_extract_air > peakHumidity)
+    ) {
+      peakHumidity = unit.humidity_extract_air;
+    }
+  }
+  return {
+    kind: "air_quality",
+    supplyKeys: supplyUnits.map((u) => u.key),
+    extractKeys: burdened.map((u) => u.key),
+    peakCo2,
+    peakHumidity,
+  };
 }
 
 /**
  * Compute up to 2 actionable cross-ventilation draft suggestions from live telemetry.
  *
  * Strictly read-only: populates draft roles only and never triggers service calls.
- * Offline, frost-locked, or device-missing units are always left neutral.
+ * Offline, frost-locked, zero-capacity, or device-missing units are always left neutral.
  */
 export function computeSmartCrossVentSuggestions(
   data: CrossVentilationPayload,
@@ -409,76 +550,19 @@ export function computeSmartCrossVentSuggestions(
   if (eligible.length < 2) return [];
 
   const suggestions: CrossVentSuggestion[] = [];
-  const seenSignatures = new Set<string>();
-
-  // 1. Summer cooling / flush warmest rooms when outdoor air is meaningfully cooler.
-  const outdoor = data.outdoor_air_temperature;
-  if (_isFiniteNumber(outdoor) && outdoor >= _SUMMER_COOLING_MIN_OUTDOOR_TEMP) {
-    // Only consider rooms warmer than outdoor air so one-sided supply never warms a cooler room.
-    const tempUnits = eligible.filter(
-      (u): u is CrossVentilationUnitPayload & { extract_air_temperature: number } =>
-        _isFiniteNumber(u.extract_air_temperature) && u.extract_air_temperature > outdoor,
-    );
-    if (tempUnits.length >= 2) {
-      const sorted = [...tempUnits].sort(
-        (a, b) => a.extract_air_temperature - b.extract_air_temperature,
-      );
-      const coolest = sorted[0].extract_air_temperature;
-      const warmest = sorted[sorted.length - 1].extract_air_temperature;
-      if (
-        warmest >= _SUMMER_COOLING_MIN_ROOM_TEMP &&
-        warmest - outdoor >= _SUMMER_COOLING_MIN_OUTDOOR_DELTA &&
-        warmest - coolest >= _SUMMER_COOLING_MIN_ROOM_SPREAD
-      ) {
-        const midpoint = (coolest + warmest) / 2;
-        const supplyKeys = sorted
-          .filter((u) => u.extract_air_temperature <= midpoint)
-          .map((u) => u.key);
-        const extractKeys = sorted
-          .filter((u) => u.extract_air_temperature > midpoint)
-          .map((u) => u.key);
-        if (supplyKeys.length > 0 && extractKeys.length > 0) {
-          seenSignatures.add(_suggestionSignature(supplyKeys, extractKeys));
-          suggestions.push({
-            kind: "summer_cooling",
-            supplyKeys,
-            extractKeys,
-            warmestTemp: warmest,
-            outdoorTemp: outdoor,
-          });
-        }
-      }
-    }
+  const cooling = _computeSummerCoolingSuggestion(eligible, data.outdoor_air_temperature);
+  if (cooling) {
+    suggestions.push(cooling);
   }
-
-  // 2. Air quality purge when at least one eligible room has elevated CO₂ or humidity.
-  const burdened = eligible.filter(_isAirQualityBurdened);
-  const unburdened = eligible.filter((u) => !_isAirQualityBurdened(u));
-  if (burdened.length > 0 && unburdened.length > 0) {
-    const unburdenedWithSensors = unburdened.filter(
-      (u) => _isFiniteNumber(u.co2_extract_air) || _isFiniteNumber(u.humidity_extract_air),
-    );
-    const supplyUnits = unburdenedWithSensors.length > 0 ? unburdenedWithSensors : unburdened;
-    const supplyKeys = supplyUnits.map((u) => u.key);
-    const extractKeys = burdened.map((u) => u.key);
-    const sig = _suggestionSignature(supplyKeys, extractKeys);
-    if (!seenSignatures.has(sig)) {
-      const co2Values = burdened
-        .map((u) => u.co2_extract_air)
-        .filter((v): v is number => _isFiniteNumber(v) && v >= _AIR_QUALITY_CO2_THRESHOLD);
-      const humValues = burdened
-        .map((u) => u.humidity_extract_air)
-        .filter((v): v is number => _isFiniteNumber(v) && v >= _AIR_QUALITY_HUMIDITY_THRESHOLD);
-      suggestions.push({
-        kind: "air_quality",
-        supplyKeys,
-        extractKeys,
-        peakCo2: co2Values.length > 0 ? Math.max(...co2Values) : undefined,
-        peakHumidity: humValues.length > 0 ? Math.max(...humValues) : undefined,
-      });
-    }
+  const airQuality = _computeAirQualitySuggestion(eligible);
+  if (
+    airQuality &&
+    (!cooling ||
+      _suggestionSignature(airQuality.supplyKeys, airQuality.extractKeys) !==
+        _suggestionSignature(cooling.supplyKeys, cooling.extractKeys))
+  ) {
+    suggestions.push(airQuality);
   }
-
   return suggestions;
 }
 
@@ -522,8 +606,9 @@ export function localFavoritesStorageKey(entryId: string | null | undefined): st
 
 function _safeBrowserStorage(): CrossVentStorageLike | null {
   try {
-    if (typeof globalThis !== "undefined" && "localStorage" in globalThis) {
-      return globalThis.localStorage;
+    const storage = globalThis.localStorage;
+    if (storage && typeof storage.getItem === "function" && typeof storage.setItem === "function") {
+      return storage;
     }
   } catch {
     // Blocked storage in restricted iframes / private browsing.
@@ -537,22 +622,24 @@ export function sanitizeLocalFavorites(raw: unknown): CrossVentLocalFavorite[] {
   const out: CrossVentLocalFavorite[] = [];
   const seenIds = new Set<string>();
   for (const item of raw) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const rec = item as Record<string, unknown>;
-    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    if (!_isPlainRecord(item)) continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
     const name =
-      typeof rec.name === "string" ? rec.name.trim().slice(0, MAX_FAVORITE_NAME_LENGTH) : "";
-    const supplyUnits = _normalizeStringRefList(rec.supply_units) ?? [];
-    const extractUnits = _normalizeStringRefList(rec.extract_units) ?? [];
+      typeof item.name === "string"
+        ? item.name.trim().slice(0, MAX_FAVORITE_NAME_LENGTH).trimEnd()
+        : "";
+    const supplyUnits = _normalizeStringRefList(item.supply_units) ?? [];
+    const supplyLower = new Set(supplyUnits.map((ref) => ref.toLowerCase()));
+    const extractUnits = (_normalizeStringRefList(item.extract_units) ?? []).filter(
+      (ref) => !supplyLower.has(ref.toLowerCase()),
+    );
     if (!id || seenIds.has(id) || !name || supplyUnits.length === 0 || extractUnits.length === 0) {
       continue;
     }
-    const rawAirflow =
-      typeof rec.airflow === "number" && Number.isFinite(rec.airflow)
-        ? rec.airflow
-        : DEFAULT_CROSS_VENT_AIRFLOW;
-    const airflow = Math.min(100, Math.max(1, Math.round(rawAirflow)));
-    const balanceAirflow = typeof rec.balance_airflow === "boolean" ? rec.balance_airflow : true;
+    const airflow = _isFiniteNumber(item.airflow)
+      ? _clampConfiguredAirflow(item.airflow)
+      : DEFAULT_CROSS_VENT_AIRFLOW;
+    const balanceAirflow = typeof item.balance_airflow === "boolean" ? item.balance_airflow : true;
     seenIds.add(id);
     out.push({
       id,
@@ -606,17 +693,16 @@ function _disambiguateFavoriteName(
   baseName: string,
   existing: readonly CrossVentLocalFavorite[],
 ): string {
-  const cleaned = baseName.trim().slice(0, MAX_FAVORITE_NAME_LENGTH);
+  const cleaned = baseName.trim().slice(0, MAX_FAVORITE_NAME_LENGTH).trimEnd();
   if (!cleaned) return "";
   const usedLower = new Set(existing.map((f) => f.name.trim().toLowerCase()));
   if (!usedLower.has(cleaned.toLowerCase())) return cleaned;
-  for (let n = 2; n <= MAX_LOCAL_FAVORITES + 2; n += 1) {
+  for (let n = 2; ; n += 1) {
     const suffix = ` (${n})`;
     const maxBase = Math.max(1, MAX_FAVORITE_NAME_LENGTH - suffix.length);
     const candidate = `${cleaned.slice(0, maxBase).trimEnd()}${suffix}`;
     if (!usedLower.has(candidate.toLowerCase())) return candidate;
   }
-  return cleaned;
 }
 
 /** Create a new local favorite from the current studio draft, enforcing max cap and non-empty sides. */
@@ -627,7 +713,7 @@ export function createLocalFavorite(
   airflow: number,
   balanceAirflow: boolean,
   existing: readonly CrossVentLocalFavorite[],
-): { favorite: CrossVentLocalFavorite; next: CrossVentLocalFavorite[] } | null {
+): { readonly favorite: CrossVentLocalFavorite; readonly next: CrossVentLocalFavorite[] } | null {
   if (existing.length >= MAX_LOCAL_FAVORITES) return null;
   const cleanedName = _disambiguateFavoriteName(name, existing);
   if (!cleanedName) return null;
@@ -645,8 +731,8 @@ export function createLocalFavorite(
     suffix += 1;
   }
 
-  const safeAirflow = Number.isFinite(airflow)
-    ? Math.min(100, Math.max(1, Math.round(airflow)))
+  const safeAirflow = _isFiniteNumber(airflow)
+    ? _clampConfiguredAirflow(airflow)
     : DEFAULT_CROSS_VENT_AIRFLOW;
 
   const favorite: CrossVentLocalFavorite = {
@@ -702,7 +788,7 @@ function _appendAssignedUnitIssues(
     });
   }
 
-  const missingDevices = assigned.filter((u) => !u.device_id).map((u) => u.name);
+  const missingDevices = assigned.filter((u) => !u.device_id?.trim()).map((u) => u.name);
   if (missingDevices.length > 0) {
     issues.push({
       kind: "device_missing",
@@ -739,7 +825,9 @@ export function computeCrossVentPlan(
   const supplyUnits = units.filter((u) => roles[u.key] === "supply");
   const extractUnits = units.filter((u) => roles[u.key] === "extract");
   const assigned = [...supplyUnits, ...extractUnits];
-  const safeAirflow = Number.isFinite(airflow) ? Math.max(1, Math.round(airflow)) : 1;
+  const safeAirflow = _isFiniteNumber(airflow)
+    ? Math.max(_MIN_CROSS_VENT_AIRFLOW, Math.round(airflow))
+    : _MIN_CROSS_VENT_AIRFLOW;
 
   const issues: CrossVentIssue[] = [];
   if (supplyUnits.length === 0 || extractUnits.length === 0) {
@@ -755,12 +843,12 @@ export function computeCrossVentPlan(
       supplyAssignments: supplyUnits.map((unit) => ({
         unit,
         flow: safeAirflow,
-        exceedsMax: safeAirflow > unit.max_airflow,
+        exceedsMax: safeAirflow > _safeCapacity(unit.max_airflow),
       })),
       extractAssignments: extractUnits.map((unit) => ({
         unit,
         flow: safeAirflow,
-        exceedsMax: safeAirflow > unit.max_airflow,
+        exceedsMax: safeAirflow > _safeCapacity(unit.max_airflow),
       })),
       totalSupply: supplyUnits.length * safeAirflow,
       totalExtract: extractUnits.length * safeAirflow,
@@ -771,8 +859,8 @@ export function computeCrossVentPlan(
     };
   }
 
-  const supplyCaps = supplyUnits.map((u) => u.max_airflow);
-  const extractCaps = extractUnits.map((u) => u.max_airflow);
+  const supplyCaps = supplyUnits.map((u) => _safeCapacity(u.max_airflow));
+  const extractCaps = extractUnits.map((u) => _safeCapacity(u.max_airflow));
 
   let supplyFlows: number[];
   let extractFlows: number[];
@@ -788,12 +876,12 @@ export function computeCrossVentPlan(
   const supplyAssignments: PlannedUnitFlow[] = supplyUnits.map((unit, idx) => ({
     unit,
     flow: supplyFlows[idx],
-    exceedsMax: supplyFlows[idx] > unit.max_airflow,
+    exceedsMax: supplyFlows[idx] > supplyCaps[idx],
   }));
   const extractAssignments: PlannedUnitFlow[] = extractUnits.map((unit, idx) => ({
     unit,
     flow: extractFlows[idx],
-    exceedsMax: extractFlows[idx] > unit.max_airflow,
+    exceedsMax: extractFlows[idx] > extractCaps[idx],
   }));
 
   _appendAssignedUnitIssues(assigned, issues);
@@ -802,7 +890,8 @@ export function computeCrossVentPlan(
   const overloaded = [...supplyAssignments, ...extractAssignments]
     .filter((entry) => entry.exceedsMax)
     .map(
-      (entry) => `${entry.unit.name} (${entry.flow}/${entry.unit.max_airflow}\u00a0${unitLabel})`,
+      (entry) =>
+        `${entry.unit.name} (${entry.flow}/${_safeCapacity(entry.unit.max_airflow)}\u00a0${unitLabel})`,
     );
   if (overloaded.length > 0) {
     issues.push({
@@ -825,7 +914,7 @@ export function computeCrossVentPlan(
     extractAssignments,
     totalSupply,
     totalExtract,
-    balanced: totalSupply === totalExtract && totalSupply > 0,
+    balanced: totalSupply === totalExtract,
     maxFeasibleAirflow,
     issues,
     canStart: !hasBlocking,
@@ -855,26 +944,31 @@ export function summarizeCrossVentWriteState(
   units: readonly CrossVentilationUnitPayload[],
   activeCv: CrossVentilationPayload["active_cross_ventilation"],
 ): CrossVentWriteSummary {
-  const isPending = (u: CrossVentilationUnitPayload): boolean =>
-    u.write_status === "pending" || u.level_source === "pending";
+  const activeNames = activeCv.active
+    ? new Set([...activeCv.supply_units, ...activeCv.extract_units])
+    : null;
+  let hasPending = false;
+  let activePending = false;
+  const failedUnits: CrossVentilationUnitPayload[] = [];
+  const warningUnits: CrossVentilationUnitPayload[] = [];
 
-  const hasPending = units.some(isPending);
-  const activeNames = new Set([...activeCv.supply_units, ...activeCv.extract_units]);
-  const activeUnits = activeCv.active
-    ? units.filter(
-        (u) =>
-          activeNames.has(u.name) ||
-          (u.supply_air_flow !== null &&
-            u.extract_air_flow !== null &&
-            ((u.supply_air_flow > 0 && u.extract_air_flow === 0) ||
-              (u.extract_air_flow > 0 && u.supply_air_flow === 0))),
-      )
-    : [];
-  const activePending = activeUnits.some(isPending);
-  const failedUnits = units.filter((u) => u.write_status === "failed");
-  const warningUnits = units.filter(
-    (u) => u.write_status === "mismatch" || u.write_status === "unconfirmed",
-  );
+  for (const unit of units) {
+    const pending = unit.write_status === "pending" || unit.level_source === "pending";
+    if (pending) {
+      hasPending = true;
+      if (
+        activeNames &&
+        (activeNames.has(unit.name) || _inspectOneSidedFlow(unit).role !== "neutral")
+      ) {
+        activePending = true;
+      }
+    }
+    if (unit.write_status === "failed") {
+      failedUnits.push(unit);
+    } else if (unit.write_status === "mismatch" || unit.write_status === "unconfirmed") {
+      warningUnits.push(unit);
+    }
+  }
 
   return {
     hasPending,
@@ -913,7 +1007,7 @@ export function computeCrossVentStatusPill(
   plan: CrossVentPlan,
   labels: CrossVentLabels,
   common: CrossVentCommonLabels,
-): { label: string; tone: ChipTone; icon: string } {
+): CrossVentStatusPill {
   if (data.gateway_connected === false) {
     return {
       label: common.gateway_offline,

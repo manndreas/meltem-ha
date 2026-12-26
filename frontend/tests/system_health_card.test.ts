@@ -17,7 +17,7 @@ import {
   unitHealthStatus,
   writeStatusBadge,
 } from "../src/cards/system_health/system-health-logic.ts";
-import type { SystemHealthPayload } from "../src/generated/ws_types.ts";
+import type { SystemHealthPayload, WriteStatusKind } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import {
   makeSystemHealthPayload as makePayload,
@@ -286,6 +286,231 @@ describe("system-health-logic pure helpers", () => {
     expect(formatShortDate(null, "en")).toBe("—");
     expect(formatShortDate("invalid", "en")).toBe("—");
     expect(formatShortDate(NOW_ISO, "de")).toContain("2026");
+  });
+
+  it("handles non-finite numbers, clock skew, extreme timestamps, prototype keys, and waiting-unit faults", () => {
+    const healthy = makePayload({ units: [makeUnit()] });
+
+    // Waiting units with active hardware faults or stale data escalate to attention.
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit({ available: false, connectivity: null, device_fault: true })],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit({ available: false, connectivity: null, data_health_stale: true })],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit({ connectivity: false })],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit({ data_health_stale: true })],
+        }),
+      ),
+    ).toBe("attention");
+
+    // Non-finite gateway metrics & blank job errors do not falsely trigger attention.
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit()],
+          gateway: {
+            ...healthy.gateway!,
+            request_success_rate: Number.NaN,
+            reported_device_count: Number.NaN,
+            backoff_seconds: Number.POSITIVE_INFINITY,
+            consecutive_timeouts: Number.NaN,
+            last_job_error: "   ",
+          },
+        }),
+      ),
+    ).toBe("healthy");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit()],
+          gateway: {
+            ...healthy.gateway!,
+            request_success_rate: Number.NEGATIVE_INFINITY,
+            configured_unit_count: Number.NaN,
+            backoff_seconds: -0,
+            consecutive_timeouts: -2,
+            last_job_error: "",
+          },
+        }),
+      ),
+    ).toBe("healthy");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit()],
+          gateway: { ...healthy.gateway!, request_success_rate: 80 },
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit()],
+          gateway: { ...healthy.gateway!, backoff_seconds: 0.5 },
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit()],
+          gateway: { ...healthy.gateway!, last_job_error: "Timeout on slave 2" },
+        }),
+      ),
+    ).toBe("attention");
+
+    // Exact successRateTone boundaries and non-finite guards.
+    expect(successRateTone(undefined)).toBe("muted");
+    expect(successRateTone(Number.NaN)).toBe("muted");
+    expect(successRateTone(Number.POSITIVE_INFINITY)).toBe("muted");
+    expect(successRateTone(Number.NEGATIVE_INFINITY)).toBe("muted");
+    expect(successRateTone(98)).toBe("ok");
+    expect(successRateTone(97.9)).toBe("warn");
+    expect(successRateTone(90)).toBe("warn");
+    expect(successRateTone(89.9)).toBe("error");
+    expect(successRateTone(0)).toBe("error");
+    expect(successRateTone(-0)).toBe("error");
+
+    // Read-group blank error, non-finite failure count, and optional diagnostic edge cases.
+    expect(
+      classifyReadGroup({
+        group: "flow",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: "   ",
+      }).state,
+    ).toBe("fresh");
+    expect(
+      classifyReadGroup({
+        group: "flow",
+        stale: false,
+        consecutive_failures: Number.NaN,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      }).state,
+    ).toBe("fresh");
+    expect(
+      classifyReadGroup({
+        group: "flow",
+        stale: false,
+        consecutive_failures: 0,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: "CRC error",
+      }).state,
+    ).toBe("retrying");
+    expect(
+      classifyReadGroup({
+        group: "rf_signal",
+        stale: null,
+        consecutive_failures: 1,
+        last_successful_read: null,
+        last_attempt: NOW_ISO,
+        last_error: null,
+      }).state,
+    ).toBe("unsupported");
+    expect(
+      classifyReadGroup({
+        group: "rf_signal",
+        stale: null,
+        consecutive_failures: 1,
+        last_successful_read: NOW_ISO,
+        last_attempt: NOW_ISO,
+        last_error: "Timeout",
+      }).state,
+    ).toBe("retrying");
+    expect(
+      classifyReadGroup({
+        group: "rf_signal",
+        stale: null,
+        consecutive_failures: 1,
+        last_successful_read: null,
+        last_attempt: null,
+        last_error: "Timeout",
+      }).state,
+    ).toBe("retrying");
+
+    // Prototype-safe lookups and blank prefixed write keys.
+    expect(readGroupLabel("toString", "en")).toBe("toString");
+    expect(readGroupLabel("constructor", "de")).toBe("constructor");
+    expect(formatWriteKeyLabel("toString", "en")).toBe("toString");
+    expect(formatWriteKeyLabel("control_setting:", "en")).toBe("control_setting:");
+    expect(formatWriteKeyLabel("control_setting:   ", "de")).toBe("control_setting:   ");
+    expect(formatWriteKeyLabel("external_input:", "en")).toBe("external_input:");
+    expect(formatWriteKeyLabel("external_input:   ", "de")).toBe("external_input:   ");
+    expect(formatWriteKeyLabel("control_setting:toString", "en")).toBe("Setting (toString)");
+    expect(formatWriteKeyLabel("external_input:constructor", "en")).toBe(
+      "External input (constructor)",
+    );
+
+    // Unknown runtime write status falls back safely to muted badge.
+    expect(writeStatusBadge("future_status" as WriteStatusKind, "en")).toEqual({
+      label: "future_status",
+      tone: "muted",
+    });
+
+    // Relative age: invalid/extreme clocks, future skew, epoch 0, exact boundaries, DIN 5008 grouping.
+    expect(formatRelativeAge(undefined, NOW_MS, "en")).toBe("—");
+    expect(formatRelativeAge("   ", NOW_MS, "en")).toBe("—");
+    expect(formatRelativeAge("+275760-09-13T00:00:00.001Z", NOW_MS, "en")).toBe("—");
+    expect(formatRelativeAge(NOW_ISO, Number.NaN, "en")).toBe("—");
+    expect(formatRelativeAge(NOW_ISO, Number.POSITIVE_INFINITY, "en")).toBe("—");
+    expect(formatRelativeAge(NOW_ISO, Number.NEGATIVE_INFINITY, "en")).toBe("—");
+    expect(formatRelativeAge(NOW_ISO, 8_640_000_000_000_001, "en")).toBe("—");
+    expect(formatRelativeAge(NOW_ISO, -8_640_000_000_000_001, "en")).toBe("—");
+    expect(formatRelativeAge("1970-01-01T00:00:00Z", 0, "en")).toBe("just now");
+    expect(formatRelativeAge("2026-12-22T20:05:00Z", NOW_MS, "en")).toBe("just now");
+    expect(formatRelativeAge("2026-12-22T20:05:00Z", NOW_MS, "de")).toBe("gerade eben");
+    expect(formatRelativeAge(NOW_ISO, NOW_MS + 4_499, "en")).toBe("just now");
+    expect(formatRelativeAge(NOW_ISO, NOW_MS + 4_500, "en")).toBe("5 s ago");
+    expect(formatRelativeAge(NOW_ISO, NOW_MS + 4_500, "de")).toBe("vor 5\u00a0s");
+    expect(formatRelativeAge(NOW_ISO, NOW_MS + 59_500, "en")).toBe("1 min ago");
+    expect(formatRelativeAge(NOW_ISO, NOW_MS + 3_599_500, "de")).toBe("vor 1\u00a0Std.");
+    expect(formatRelativeAge(NOW_ISO, NOW_MS + 86_399_500, "en")).toBe("1 d ago");
+    expect(formatRelativeAge(NOW_ISO, NOW_MS + 1_234 * 86_400_000, "en")).toBe("1,234 d ago");
+    expect(formatRelativeAge(NOW_ISO, NOW_MS + 1_234 * 86_400_000, "de")).toBe("vor 1.234\u00a0T.");
+
+    // Duration seconds: non-finite, negative, -0, boundaries, DIN 5008 large day counts.
+    expect(formatAgeSeconds(undefined, "en")).toBe("—");
+    expect(formatAgeSeconds(Number.NaN, "en")).toBe("—");
+    expect(formatAgeSeconds(Number.POSITIVE_INFINITY, "en")).toBe("—");
+    expect(formatAgeSeconds(Number.NEGATIVE_INFINITY, "en")).toBe("—");
+    expect(formatAgeSeconds(-0.1, "en")).toBe("—");
+    expect(formatAgeSeconds(0, "en")).toBe("0 s");
+    expect(formatAgeSeconds(-0, "de")).toBe("0\u00a0s");
+    expect(formatAgeSeconds(59.4, "en")).toBe("59 s");
+    expect(formatAgeSeconds(59.5, "en")).toBe("1 min");
+    expect(formatAgeSeconds(3599.5, "de")).toBe("1\u00a0Std.");
+    expect(formatAgeSeconds(86_399.5, "en")).toBe("1 d");
+    expect(formatAgeSeconds(1_234 * 86_400, "en")).toBe("1,234 d");
+    expect(formatAgeSeconds(1_234 * 86_400, "de")).toBe("1.234\u00a0T.");
+
+    // Short date: undefined, blank, extreme, epoch 0.
+    expect(formatShortDate(undefined, "en")).toBe("—");
+    expect(formatShortDate("   ", "en")).toBe("—");
+    expect(formatShortDate("+275760-09-13T00:00:00.001Z", "en")).toBe("—");
+    expect(formatShortDate("1970-01-01T00:00:00Z", "en")).toContain("1970");
   });
 });
 
@@ -1222,5 +1447,586 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
     });
     outsideBtn.remove();
+  });
+
+  it("exposes static metadata, sizing, display-only setConfig guard, and malformed YAML normalization", async () => {
+    expect(MeltemSystemHealthCard.getStubConfig()).toEqual({
+      type: "custom:meltem-system-health-card",
+      show_header: true,
+    });
+    const form = MeltemSystemHealthCard.getConfigForm();
+    expect(form.schema.map((f) => f.name)).toEqual([
+      "show_header",
+      "default_expand_diagnostics",
+      "room_navigation_enabled",
+    ]);
+
+    const callWS = mockCallWS(async (msg) =>
+      makePayload({
+        language: typeof msg.language === "string" ? msg.language : "en",
+        cumulative: makeSystemHealthCumulative({
+          any_enabled: true,
+          reset_button_entity_id: "button.gw_reset",
+          entities: { gateway_reset_diagnostics: "button.gw_reset" },
+        }),
+      }),
+    );
+
+    const card = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true, default_expand_diagnostics: true },
+      makeMockHass({ callWS }),
+    );
+    expect(card.getCardSize()).toBe(5);
+    expect(card.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".sh-reset-trigger")).not.toBeNull();
+    });
+    expect(callWS).toHaveBeenCalledTimes(1);
+
+    // Open confirm bar, then perform display-only setConfig updates -> no extra WS call, bar preserved.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).not.toBeNull();
+
+    card.setConfig({
+      show_header: false,
+      default_expand_diagnostics: true,
+      room_navigation_enabled: true,
+    });
+    await card.updateComplete;
+    expect(callWS).toHaveBeenCalledTimes(1);
+    expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).not.toBeNull();
+
+    // Changing default_expand_diagnostics from true -> false collapses disclosure and closes confirm bar.
+    card.setConfig({
+      show_header: true,
+      default_expand_diagnostics: false,
+    });
+    await card.updateComplete;
+    expect(callWS).toHaveBeenCalledTimes(1);
+    expect(card.shadowRoot?.querySelector(".mv-disclosure-body")).toBeNull();
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).toBeNull();
+
+    // Malformed YAML values (arrays, stringified booleans, blank language) normalize safely.
+    card.setConfig([] as unknown as Record<string, unknown>);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-disclosure-body")).toBeNull();
+
+    card.setConfig({
+      show_header: "false",
+      default_expand_diagnostics: "false",
+      room_navigation_enabled: "true",
+      language: "   ",
+    } as unknown as Record<string, unknown>);
+    await card.updateComplete;
+    expect(callWS).toHaveBeenCalledTimes(1);
+    expect(card.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-disclosure-body")).toBeNull();
+
+    // Changing effective language DOES trigger a WS refresh with the new language.
+    card.setConfig({ language: "de" });
+    await vi.waitFor(() => {
+      expect(callWS).toHaveBeenCalledTimes(2);
+      expect(card.shadowRoot?.querySelector(".mv-card-title")?.textContent?.trim()).toBe(
+        "System- & Modbus-Status",
+      );
+    });
+    card.remove();
+  });
+
+  it("cleans transient state on hass detach, disconnect/reconnect, entry switch, unit removal, and gates 10s ticks", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW_MS);
+
+    let resolveReset!: () => void;
+    const callService = vi.fn(
+      () =>
+        new Promise<void>((res) => {
+          resolveReset = res;
+        }),
+    );
+
+    const basePayload = makePayload({
+      entry_id: "entry_a",
+      gateway: makeSystemHealthGateway({ last_answer_iso: null }),
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living Room",
+          last_successful_update: null,
+          read_groups: ["flow", "flow_control", "status", "temperature", "air_quality"].map(
+            (group) => ({
+              group,
+              stale: false,
+              consecutive_failures: 0,
+              last_successful_read: "2026-12-22T19:59:55Z",
+              last_attempt: NOW_ISO,
+              last_error: null,
+            }),
+          ),
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Bath",
+          last_successful_update: "2026-12-22T19:59:55Z",
+          read_groups: [],
+        }),
+      ],
+      cumulative: makeSystemHealthCumulative({
+        any_enabled: true,
+        reset_button_entity_id: "button.gw_reset",
+        entities: { gateway_reset_diagnostics: "button.gw_reset" },
+      }),
+    });
+    const { hass, push } = makeSubHass(basePayload, { callService });
+    const card: MeltemSystemHealthCard = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true, default_expand_diagnostics: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll(".sh-unit-summary")).toHaveLength(2);
+    });
+
+    // When gateway last_answer_iso is null and no unit is expanded, 10s ticks do not force updates.
+    const renderSpy = vi.spyOn(card as unknown as { render: () => unknown }, "render");
+    renderSpy.mockClear();
+    vi.advanceTimersByTime(20_000);
+    await card.updateComplete;
+    expect(renderSpy).not.toHaveBeenCalled();
+
+    // Expanding Living Room (all 5 healthy groups collapsed, last_successful_update=null) still has no visible timestamps.
+    card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary")[0]?.click();
+    await card.updateComplete;
+    renderSpy.mockClear();
+    vi.advanceTimersByTime(10_000);
+    await card.updateComplete;
+    expect(renderSpy).not.toHaveBeenCalled();
+
+    // Expanding all 5 healthy groups reveals timestamps and immediately refreshes relative ages.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-groups-toggle")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".sh-group-age")?.textContent?.trim()).toBe("35 s ago");
+    vi.advanceTimersByTime(10_000);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".sh-group-age")?.textContent?.trim()).toBe("45 s ago");
+
+    // Also verify Bath (with last_successful_update) ticks cleanly when expanded.
+    card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary")[1]?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".sh-unit-details")).toHaveLength(2);
+
+    // Removing Bath from payload prunes its expanded state; re-adding it later starts collapsed.
+    push({ ...basePayload, units: [basePayload.units[0]] });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".sh-unit-details")).toHaveLength(1);
+    push(basePayload);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".sh-unit-details")).toHaveLength(1);
+
+    // Entry switch clears expanded units/read groups, closes confirm bar, and aborts in-flight reset.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+    await card.updateComplete;
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-confirm-submit")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".sh-confirm-submit")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
+
+    push({ ...basePayload, entry_id: "entry_b" });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".sh-unit-details")).toHaveLength(0);
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).toBeNull();
+    resolveReset();
+    await Promise.resolve();
+
+    // Disconnect closes open confirm bar; reconnect restarts clock cleanly without restoring confirm bar.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).not.toBeNull();
+    card.remove();
+    document.body.appendChild(card);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).toBeNull();
+
+    // Detaching hass clears confirm bar and detaches Escape handling.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).not.toBeNull();
+    card.hass = null;
+    await card.updateComplete;
+    expect(card.hass).toBeUndefined();
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).toBeNull();
+
+    renderSpy.mockRestore();
+    card.remove();
+  });
+
+  it("handles aria-busy across disclosure collapse, modifier Escape keys, focus restoration, and non-stealing focus", async () => {
+    let resolveReset!: () => void;
+    let rejectReset!: (err: unknown) => void;
+    let callCount = 0;
+    const callService = vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<void>((res) => {
+          resolveReset = res;
+        });
+      }
+      return new Promise<void>((_, rej) => {
+        rejectReset = rej;
+      });
+    });
+
+    const payload = makePayload({
+      cumulative: makeSystemHealthCumulative({
+        any_enabled: true,
+        reset_button_entity_id: "button.gw_reset",
+        entities: { gateway_reset_diagnostics: "button.gw_reset" },
+      }),
+    });
+    const { hass, push } = makeSubHass(payload, { callService });
+    const card = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true, default_expand_diagnostics: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".sh-reset-trigger")).not.toBeNull();
+    });
+
+    // Confirm bar wires aria-describedby to prompt text and ignores modified/repeated Escape.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+    await card.updateComplete;
+    const confirmBar = card.shadowRoot?.querySelector<HTMLElement>("#sh-reset-confirm-bar");
+    expect(confirmBar?.getAttribute("aria-describedby")).toBe("sh-reset-confirm-prompt");
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-prompt")?.textContent).toContain(
+      "Reset all persisted",
+    );
+    confirmBar?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", ctrlKey: true, bubbles: true }),
+    );
+    confirmBar?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", repeat: true, bubbles: true }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).not.toBeNull();
+
+    // Start reset, collapse & re-expand disclosure mid-flight -> trigger button stays disabled with aria-busy.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-confirm-submit")?.click();
+    await card.updateComplete;
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-disclosure-btn")?.click();
+    await card.updateComplete;
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-disclosure-btn")?.click();
+    await card.updateComplete;
+    const busyTrigger = card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger");
+    expect(busyTrigger?.disabled).toBe(true);
+    expect(busyTrigger?.getAttribute("aria-busy")).toBe("true");
+
+    // External focus must not be stolen when reset completes.
+    const outsideBtn = document.createElement("button");
+    document.body.appendChild(outsideBtn);
+    outsideBtn.focus();
+    resolveReset();
+    await vi.waitFor(() => {
+      expect(busyTrigger?.disabled).toBe(false);
+    });
+    expect(document.activeElement).toBe(outsideBtn);
+
+    // Failed reset while focus is inside confirm bar restores focus onto submit button after re-enable.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
+    await card.updateComplete;
+    const submitBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".sh-confirm-submit")!;
+    submitBtn.focus();
+    submitBtn.click();
+    await card.updateComplete;
+    rejectReset(new Error("Service unavailable"));
+    await vi.waitFor(() => {
+      expect(submitBtn.disabled).toBe(false);
+    });
+    await card.updateComplete;
+    expect(card.shadowRoot?.activeElement?.classList.contains("sh-confirm-submit")).toBe(true);
+
+    // Removing reset_button_entity_id while focus is inside confirm bar restores focus to disclosure button.
+    push({
+      ...payload,
+      cumulative: { ...payload.cumulative, reset_button_entity_id: null },
+    });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector("#sh-reset-confirm-bar")).toBeNull();
+    expect(card.shadowRoot?.activeElement?.classList.contains("mv-disclosure-btn")).toBe(true);
+
+    outsideBtn.remove();
+    card.remove();
+  });
+
+  it("sanitizes non-finite metrics, whitespace strings, unsafe URLs, and exposes DIN 5008 + WCAG 2.5.3 ARIA semantics", async () => {
+    const edgePayload = makePayload({
+      language: "de",
+      integration_url: "javascript:alert(1)",
+      repairs_url: "https://evil.example/repairs",
+      gateway: makeSystemHealthGateway({
+        connected: true,
+        configured_unit_count: Number.NaN,
+        available_unit_count: 2,
+        reported_device_count: Number.NaN,
+        mean_response_time_ms: Number.POSITIVE_INFINITY,
+        request_success_rate: Number.NaN,
+        last_answer_iso: "invalid-date",
+        backoff_seconds: Number.POSITIVE_INFINITY,
+        consecutive_timeouts: Number.POSITIVE_INFINITY,
+        rf_load_current_hour: Number.NaN,
+        rf_messages_current_hour: -1,
+        uptime_days: Number.NEGATIVE_INFINITY,
+        last_job_error: "   ",
+        device_url: "//evil.example/device",
+        entities: {
+          gateway_connectivity: "   ",
+          gateway_connected_devices: "   ",
+          gateway_response_time: "   ",
+          gateway_success_rate: "   ",
+          gateway_last_answer: "   ",
+        },
+      }),
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Wohnzimmer",
+          slave: Number.NaN,
+          profile_label: "   ",
+          device_url: "javascript:void(0)",
+          navigation_path: "room-slave-2",
+          available: false,
+          connectivity: null,
+          data_health_stale: true,
+          last_successful_update: "invalid-date",
+          last_room_error: "   ",
+          rf_signal_strength: Number.NaN,
+          rf_last_seen_age_seconds: -10,
+          read_groups: [
+            {
+              group: "flow",
+              stale: false,
+              consecutive_failures: 0,
+              last_successful_read: NOW_ISO,
+              last_attempt: NOW_ISO,
+              last_error: "   ",
+            },
+            {
+              group: "status",
+              stale: true,
+              consecutive_failures: Number.POSITIVE_INFINITY,
+              last_successful_read: NOW_ISO,
+              last_attempt: NOW_ISO,
+              last_error: "Timeout",
+            },
+          ],
+          recent_writes: [
+            {
+              write_key: "airflow_levels",
+              status: "confirmed",
+              last_error: "   ",
+            },
+          ],
+          entities: {
+            connectivity: "   ",
+            data_health: "   ",
+            last_successful_update: "   ",
+          },
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Bad",
+          slave: 3,
+          profile_label: "M-WRG-S (-F)",
+          device_url: "/config/devices/device/dev_3",
+          navigation_path: "room-slave-3",
+          available: false,
+          connectivity: false,
+          data_health_stale: null,
+          error_status: true,
+          last_successful_update: null,
+          rf_signal_strength: -60,
+          rf_last_seen_age_seconds: null,
+          read_groups: [],
+          recent_writes: [],
+          entities: {
+            connectivity: "binary_sensor.bath_conn",
+            data_health: "binary_sensor.bath_health",
+          },
+        }),
+        makeUnit({
+          key: "slave_4",
+          name: "Flur",
+          slave: 4,
+          profile_label: "M-WRG-S",
+          device_url: null,
+          navigation_path: "",
+          available: true,
+          connectivity: true,
+          data_health_stale: false,
+          last_successful_update: null,
+          rf_signal_strength: null,
+          rf_last_seen_age_seconds: 90,
+          read_groups: [
+            {
+              group: "flow",
+              stale: true,
+              consecutive_failures: 1234,
+              last_successful_read: NOW_ISO,
+              last_attempt: NOW_ISO,
+              last_error: null,
+            },
+          ],
+          recent_writes: [],
+          entities: {},
+        }),
+      ],
+      cumulative: makeSystemHealthCumulative({
+        any_enabled: true,
+        period_started_at: "not-a-date",
+        modbus_attempts_total: Number.NaN,
+        modbus_failures_total: -5,
+        reset_button_entity_id: "   ",
+      }),
+    });
+
+    const card = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      {
+        show_header: true,
+        default_expand_diagnostics: true,
+        room_navigation_enabled: true,
+        language: "de",
+      },
+      makeMockHass({ language: "de", callWS: async () => edgePayload }),
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll(".sh-unit-summary")).toHaveLength(3);
+    });
+
+    // Unsafe admin/gateway links are omitted; whitespace entity IDs render static tiles/chips (not dead buttons).
+    expect(card.shadowRoot?.querySelector(".sh-links-footer")).toBeNull();
+    expect(card.shadowRoot?.querySelectorAll("button.mv-kpi-tile")).toHaveLength(0);
+    expect(card.shadowRoot?.querySelector(".sh-col-gateway .sh-chip-row")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".sh-col-gateway .sh-callout")).toBeNull();
+    const kpiVals = Array.from(
+      card.shadowRoot?.querySelectorAll(".sh-kpi-grid .mv-kpi-val") ?? [],
+    ).map((el) => el.textContent?.trim());
+    expect(kpiVals).toEqual(["—", "—", "—", "—"]);
+
+    // Sections expose landmark headings and lists expose list/listitem semantics.
+    expect(
+      card.shadowRoot?.querySelector('section[aria-labelledby="sh-gateway-heading"]'),
+    ).not.toBeNull();
+    expect(
+      card.shadowRoot?.querySelector('section[aria-labelledby="sh-units-heading"]'),
+    ).not.toBeNull();
+    expect(card.shadowRoot?.querySelector('.mv-bordered-list[role="list"]')).not.toBeNull();
+    expect(card.shadowRoot?.querySelectorAll('.mv-bordered-row[role="listitem"]')).toHaveLength(3);
+
+    // Unknown + stale unit displays both [Veraltet] and [Wartet]; offline + fault displays [Störung] + [Offline].
+    const summaries = Array.from(
+      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary") ?? [],
+    );
+    expect(
+      Array.from(summaries[0].querySelectorAll(".mv-chip.is-compact")).map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(["Veraltet", "Wartet"]);
+    expect(summaries[0].querySelector(".sh-unit-slave")).toBeNull();
+    expect(summaries[0].querySelector(".sh-unit-sub")).toBeNull();
+    expect(
+      Array.from(summaries[1].querySelectorAll(".mv-chip.is-compact")).map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(["Störung", "Offline"]);
+    expect(summaries[1].querySelector(".sh-unit-sub")?.textContent?.trim()).toBe("−60\u00a0dBm");
+    expect(summaries[2].querySelector(".sh-unit-sub")?.textContent?.trim()).toBe(
+      "Funk 1\u00a0Min.",
+    );
+
+    // Expand all 3 units to check sanitized details, DIN 5008 failure count, lists, and WCAG 2.5.3 labels.
+    for (const s of summaries) s.click();
+    await card.updateComplete;
+
+    const details = Array.from(card.shadowRoot?.querySelectorAll(".sh-unit-details") ?? []);
+    expect(details).toHaveLength(3);
+    // Unit 1: blank errors omitted, unsafe device_url omitted, scoped German link label, read-group & write list roles.
+    expect(details[0].querySelector(".sh-callout")).toBeNull();
+    expect(details[0].querySelector(".sh-chip-row")).toBeNull();
+    expect(details[0].querySelector(".sh-write-err")).toBeNull();
+    expect(details[0].querySelector('.sh-group-grid[role="list"]')).not.toBeNull();
+    expect(details[0].querySelector('.sh-writes-list[role="list"]')).not.toBeNull();
+    expect(details[0].querySelector(".sh-group-meta")?.textContent?.trim()).toBe("Timeout");
+    const unit1Links = Array.from(details[0].querySelectorAll<HTMLAnchorElement>("a"));
+    expect(unit1Links).toHaveLength(1);
+    expect(unit1Links[0].getAttribute("aria-label")).toBe("Raum öffnen – Wohnzimmer");
+
+    // Unit 2: offline connectivity chip (error), unknown data_health chip, scoped unit labels on chips & device link.
+    const unit2ChipLabels = Array.from(
+      details[1].querySelectorAll<HTMLButtonElement>(".sh-chip-row button"),
+    ).map((b) => b.getAttribute("aria-label"));
+    expect(unit2ChipLabels).toContain("Getrennt – Bad");
+    expect(unit2ChipLabels).toContain("Datenstatus – Bad");
+    const unit2DeviceLink =
+      details[1].querySelectorAll<HTMLAnchorElement>(".sh-detail-actions a")[1];
+    expect(unit2DeviceLink?.getAttribute("aria-label")).toBe("Geräteseite – Bad");
+
+    // Unit 3: no telemetry chips, no detail actions, DIN 5008 grouped failure count ("1.234 Fehler").
+    expect(details[2].querySelector(".sh-detail-actions")).toBeNull();
+    expect(details[2].querySelector(".sh-group-meta")?.textContent?.trim()).toBe("1.234 Fehler");
+
+    // Cumulative disclosure hides invalid period_started_at, non-finite counters, and blank reset entity.
+    expect(card.shadowRoot?.querySelector(".sh-cum-grid")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".sh-reset-trigger")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-disclosure-body")?.textContent).not.toContain(
+      "Zeitraum seit",
+    );
+    card.remove();
+
+    // DIN 5008 thousands formatting for large gateway response time / backoff / reported count, and tiny backoff clamp.
+    const largeGwCard = mountCard<MeltemSystemHealthCard>(
+      "mv-test-system-health-card",
+      { show_header: true, language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async () =>
+          makePayload({
+            language: "de",
+            gateway: makeSystemHealthGateway({
+              mean_response_time_ms: 1250,
+              reported_device_count: 1000,
+              backoff_seconds: 0.2,
+              consecutive_timeouts: 1234,
+            }),
+            units: [makeUnit({ name: "   ", navigation_path: "", device_url: null })],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(largeGwCard.shadowRoot?.querySelector(".sh-kpi-grid")).not.toBeNull();
+    });
+    expect(largeGwCard.shadowRoot?.querySelector(".sh-kpi-grid")?.textContent).toContain(
+      "1.250\u00a0ms",
+    );
+    expect(largeGwCard.shadowRoot?.querySelector(".sh-kpi-sub")?.textContent).toContain("1.000");
+    const gwChipText =
+      largeGwCard.shadowRoot?.querySelector(".sh-col-gateway .sh-chip-row")?.textContent ?? "";
+    expect(gwChipText).toContain("Wartezeit: 1\u00a0s");
+    expect(gwChipText).toContain("Timeouts: 1.234");
+
+    // Blank unit name omits suffix cleanly on fallback Open details button.
+    largeGwCard.shadowRoot?.querySelector<HTMLButtonElement>(".sh-unit-summary")?.click();
+    await largeGwCard.updateComplete;
+    const blankNameDetailsBtn = largeGwCard.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".sh-detail-actions button",
+    );
+    expect(blankNameDetailsBtn?.hasAttribute("aria-label")).toBe(false);
+    largeGwCard.remove();
   });
 });

@@ -29,6 +29,7 @@ import {
   saveRememberedAirflow,
   sensorOptionIcon,
   sensorOptionLabel,
+  stripUnitAlertPrefix,
 } from "../src/cards/room/room-logic.ts";
 import {
   co2ChipTone,
@@ -50,6 +51,9 @@ describe("room-logic pure helpers", () => {
     expect(clampAirflow(120, 97)).toBe(97);
     expect(clampAirflow(-5, 97)).toBe(0);
     expect(clampAirflow(Number.NaN, 0)).toBe(0);
+    expect(clampAirflow(50, 0.4)).toBe(50);
+    expect(clampAirflow(50, Number.POSITIVE_INFINITY)).toBe(50);
+    expect(Object.is(clampAirflow(-0.2, 100), 0)).toBe(true);
 
     const balanced = makeRoomPayload();
     expect(resolveSplitMode(balanced, null)).toBe(false);
@@ -66,10 +70,46 @@ describe("room-logic pure helpers", () => {
         null,
       ),
     ).toBe(false);
+    // Unbalanced extract-only shortcut with unknown extract target falls back to measured airflow.
+    expect(
+      resolveSplitMode(
+        makeRoomPayload({
+          airflow_linked: false,
+          operation_mode: "unbalanced",
+          supply_level: 0,
+          extract_level: null,
+          supply_measured: 0,
+          extract_measured: 60,
+        }),
+        null,
+      ),
+    ).toBe(true);
+    // Equal values once clamped to max_airflow stay coupled.
+    expect(
+      resolveSplitMode(
+        makeRoomPayload({
+          airflow_linked: false,
+          max_airflow: 97,
+          supply_level: 99,
+          extract_level: 98,
+        }),
+        null,
+      ),
+    ).toBe(false);
 
     expect(
       effectiveTargetPair(makeRoomPayload({ supply_level: null, extract_level: null })),
     ).toEqual({ supply: 40, extract: 40, known: true });
+    expect(
+      effectiveTargetPair(
+        makeRoomPayload({
+          supply_level: Number.NaN,
+          extract_level: Number.POSITIVE_INFINITY,
+          supply_measured: 30,
+          extract_measured: Number.NaN,
+        }),
+      ),
+    ).toEqual({ supply: 30, extract: null, known: false });
     expect(
       effectiveTargetPair(
         makeRoomPayload({
@@ -83,9 +123,25 @@ describe("room-logic pure helpers", () => {
     expect(
       averageMeasuredAirflow(makeRoomPayload({ supply_measured: 30, extract_measured: 50 })),
     ).toBe(40);
+    expect(
+      averageMeasuredAirflow(
+        makeRoomPayload({ supply_measured: Number.NaN, extract_measured: 35.4 }),
+      ),
+    ).toBe(35);
+    expect(
+      averageMeasuredAirflow(makeRoomPayload({ supply_measured: null, extract_measured: null })),
+    ).toBeNull();
+    expect(
+      Object.is(
+        averageMeasuredAirflow(makeRoomPayload({ supply_measured: -0.2, extract_measured: -0 })),
+        0,
+      ),
+    ).toBe(true);
     expect(coupledSliderValue({ supply: 0, extract: 50, known: true })).toBe(25);
+    expect(coupledSliderValue({ supply: 35, extract: null, known: false })).toBe(35);
     expect(coupledSliderValue({ supply: null, extract: 35, known: false })).toBe(35);
     expect(coupledSliderValue({ supply: null, extract: null, known: false })).toBe(0);
+    expect(coupledSliderValue({ supply: Number.NaN, extract: -0, known: false })).toBe(0);
 
     // Every value 0..97 (M-WRG-S) and 0..100 (M-WRG-II) round-trips HA percentage_to_ranged_value cleanly.
     for (const max of [97, 100]) {
@@ -96,9 +152,22 @@ describe("room-logic pure helpers", () => {
       }
     }
 
-    // Sensor-controlled at 0 m³/h and unknown (null) airflow are NOT stopped.
+    // Intensive overrides (even when base mode is "off"), sensor-controlled modes at 0 m³/h,
+    // and unknown (null) airflow are NOT stopped.
     expect(isSensorControlledMode("co2_control")).toBe(true);
     expect(isSensorControlledMode("manual")).toBe(false);
+    expect(
+      isRoomStopped(
+        makeRoomPayload({
+          operation_mode: "off",
+          intensive_active: true,
+          supply_level: 0,
+          extract_level: 0,
+          supply_measured: 80,
+          extract_measured: 80,
+        }),
+      ),
+    ).toBe(false);
     expect(
       isRoomStopped(
         makeRoomPayload({ operation_mode: "co2_control", supply_level: 0, extract_level: 0 }),
@@ -116,6 +185,7 @@ describe("room-logic pure helpers", () => {
       ),
     ).toBe(false);
     expect(isRoomStopped(makeRoomPayload({ operation_mode: "off" }))).toBe(true);
+    expect(isRoomStopped(makeRoomPayload({ operation_mode: " off " }))).toBe(true);
     expect(
       computeRoomCardTone(
         makeRoomPayload({ operation_mode: "co2_control", supply_level: 0, extract_level: 0 }),
@@ -128,6 +198,10 @@ describe("room-logic pure helpers", () => {
 
     expect(computeRoomCardTone(balanced)).toBe("green");
     expect(computeRoomCardTone(makeRoomPayload({ available: false }))).toBe("red");
+    expect(computeRoomCardTone(makeRoomPayload({ write_status: "failed" }))).toBe("red");
+    expect(computeRoomCardTone(makeRoomPayload({ write_status: "mismatch" }))).toBe("amber");
+    expect(computeRoomCardTone(makeRoomPayload({ write_status: "unconfirmed" }))).toBe("amber");
+    expect(computeRoomCardTone(makeRoomPayload({ filter_change_due: true }))).toBe("amber");
     expect(computeRoomCardTone(makeRoomPayload({ frost_protection_active: true }))).toBe("blue");
     expect(computeRoomCardTone(makeRoomPayload({ intensive_active: true }))).toBe("amber");
     expect(computeRoomCardTone(makeRoomPayload({ operation_mode: "co2_control" }))).toBe("green");
@@ -137,6 +211,9 @@ describe("room-logic pure helpers", () => {
 
     expect(computeRoomHeaderIcon(balanced)).toBe("mdi:fan");
     expect(computeRoomHeaderIcon(makeRoomPayload({ available: false }))).toBe("mdi:fan-alert");
+    expect(computeRoomHeaderIcon(makeRoomPayload({ write_status: "failed" }))).toBe(
+      "mdi:fan-alert",
+    );
     expect(computeRoomHeaderIcon(makeRoomPayload({ frost_protection_active: true }))).toBe(
       "mdi:snowflake-alert",
     );
@@ -159,58 +236,50 @@ describe("room-logic pure helpers", () => {
           supply_measured: null,
           extract_measured: null,
         }),
-        enRoom,
         enCommon,
       ).label,
     ).toBe("Unknown");
-    expect(computeModeBadge(makeRoomPayload({ available: false }), enRoom, enCommon).tone).toBe(
-      "error",
+    expect(computeModeBadge(makeRoomPayload({ available: false }), enCommon).tone).toBe("error");
+    expect(computeModeBadge(makeRoomPayload({ intensive_active: true }), enCommon).label).toBe(
+      "Intensive",
     );
     expect(
-      computeModeBadge(makeRoomPayload({ intensive_active: true }), enRoom, enCommon).label,
-    ).toBe("Intensive");
-    expect(
-      computeModeBadge(makeRoomPayload({ operation_mode: "humidity_control" }), enRoom, enCommon)
-        .label,
+      computeModeBadge(makeRoomPayload({ operation_mode: "humidity_control" }), enCommon).label,
     ).toBe("Humidity");
     expect(
-      computeModeBadge(makeRoomPayload({ operation_mode: "co2_control" }), enRoom, enCommon).label,
+      computeModeBadge(makeRoomPayload({ operation_mode: "co2_control" }), enCommon).label,
     ).toBe("CO₂");
+    expect(computeModeBadge(makeRoomPayload({ operation_mode: "automatic" }), enCommon).label).toBe(
+      "Auto",
+    );
     expect(
-      computeModeBadge(makeRoomPayload({ operation_mode: "automatic" }), enRoom, enCommon).label,
-    ).toBe("Auto");
-    expect(
-      computeModeBadge(makeRoomPayload({ operation_mode: "unbalanced" }), enRoom, enCommon).label,
+      computeModeBadge(makeRoomPayload({ operation_mode: "unbalanced" }), enCommon).label,
     ).toBe("Unbalanced");
-    expect(
-      computeModeBadge(makeRoomPayload({ operation_mode: "off" }), enRoom, enCommon).label,
-    ).toBe("Off");
+    expect(computeModeBadge(makeRoomPayload({ operation_mode: "off" }), enCommon).label).toBe(
+      "Off",
+    );
     expect(
       computeModeBadge(
         makeRoomPayload({ operation_mode: "manual", supply_level: 0, extract_level: 0 }),
-        enRoom,
         enCommon,
       ).label,
     ).toBe("Off");
     expect(
       computeModeBadge(
         makeRoomPayload({ operation_mode: "manual", supply_level: 50, extract_level: 20 }),
-        enRoom,
         enCommon,
       ).label,
     ).toBe("Unbalanced");
-    expect(computeModeBadge(makeRoomPayload({ preset_mode: "low" }), enRoom, enCommon).label).toBe(
+    expect(computeModeBadge(makeRoomPayload({ preset_mode: "low" }), enCommon).label).toBe(
       "Manual",
     );
-    expect(
-      computeModeBadge(makeRoomPayload({ preset_mode: "medium" }), enRoom, enCommon).label,
-    ).toBe("Manual");
-    expect(computeModeBadge(makeRoomPayload({ preset_mode: "high" }), enRoom, enCommon).label).toBe(
+    expect(computeModeBadge(makeRoomPayload({ preset_mode: "medium" }), enCommon).label).toBe(
       "Manual",
     );
-    expect(computeModeBadge(makeRoomPayload({ preset_mode: null }), enRoom, enCommon).label).toBe(
+    expect(computeModeBadge(makeRoomPayload({ preset_mode: "high" }), enCommon).label).toBe(
       "Manual",
     );
+    expect(computeModeBadge(makeRoomPayload({ preset_mode: null }), enCommon).label).toBe("Manual");
 
     // KPI mode resolution & localStorage persistence helpers
     expect(resolveRoomKpiMode({})).toBe("all");
@@ -226,9 +295,31 @@ describe("room-logic pure helpers", () => {
     expect(loadRememberedAirflow("slave_99", 97)).toBe(25);
     saveRememberedAirflow("slave_99", 0, 97);
     expect(loadRememberedAirflow("slave_99", 97)).toBe(25);
+    saveRememberedAirflow(null, 50, 97);
+    saveRememberedAirflow("   ", 50, 97);
     localStorage.setItem("meltem_room_last_airflow:slave_bad", "not-a-number");
     expect(loadRememberedAirflow("slave_bad", 97)).toBe(40);
+    // Stored sub-1 value that rounds to 0 must NOT restore 0 m³/h.
+    localStorage.setItem("meltem_room_last_airflow:slave_tiny", "0.4");
+    expect(loadRememberedAirflow("slave_tiny", 97)).toBe(40);
     expect(loadRememberedAirflow(null, 97)).toBe(40);
+    expect(loadRememberedAirflow("   ", 97)).toBe(40);
+
+    // Storage access errors (private browsing / quota exceeded) fall back safely without throwing.
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    });
+    try {
+      expect(loadRememberedAirflow("slave_99", 97)).toBe(40);
+      expect(() => saveRememberedAirflow("slave_99", 60, 97)).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
     localStorage.clear();
 
     // Transient write status, preset icons, and measured-vs-target divergence helper
@@ -236,6 +327,7 @@ describe("room-logic pure helpers", () => {
     expect(isTransientWriteStatus("confirmed")).toBe(true);
     expect(isTransientWriteStatus("mismatch")).toBe(false);
     expect(isTransientWriteStatus(null)).toBe(false);
+    expect(isTransientWriteStatus(undefined)).toBe(false);
 
     expect(presetOptionIcon("low")).toBe("mdi:fan-speed-1");
     expect(presetOptionIcon("medium")).toBe("mdi:fan-speed-2");
@@ -256,6 +348,80 @@ describe("room-logic pure helpers", () => {
         false,
       ),
     ).toBe("30");
+    // Asymmetric measured flows on a balanced target (e.g. frost protection or opposing drift)
+    // must surface both directions honestly instead of cancelling out via averaging.
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 40,
+          extract_level: 40,
+          supply_measured: 20,
+          extract_measured: 60,
+        }),
+        { supply: 40, extract: 40, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBe("20/60");
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 40,
+          extract_level: 40,
+          supply_measured: 0,
+          extract_measured: 40,
+        }),
+        { supply: 40, extract: 40, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBe("0/40");
+    // ±1 m³/h opposite-direction jitter stays suppressed (neither fan diverges by >= 2 m³/h).
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 40,
+          extract_level: 40,
+          supply_measured: 39,
+          extract_measured: 41,
+        }),
+        { supply: 40, extract: 40, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBeNull();
+    // Single-side measured reading on balanced target.
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: 30,
+          extract_measured: null,
+        }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBe("30");
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBeNull();
     expect(
       computeActualMismatchText(
         makeRoomPayload({
@@ -270,6 +436,35 @@ describe("room-logic pure helpers", () => {
         false,
       ),
     ).toBe("40/30");
+    // Non-finite measured value renders "—" instead of "NaN".
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 30,
+          supply_measured: Number.NaN,
+          extract_measured: 20,
+        }),
+        { supply: 50, extract: 30, known: true },
+        true,
+        "split",
+        false,
+      ),
+    ).toBe("—/20");
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 30,
+          supply_measured: 40,
+          extract_measured: null,
+        }),
+        { supply: 50, extract: 30, known: true },
+        true,
+        "split",
+        false,
+      ),
+    ).toBe("40/—");
     expect(
       computeActualMismatchText(
         makeRoomPayload({
@@ -299,12 +494,18 @@ describe("room-logic pure helpers", () => {
         false,
       ),
     ).toBeNull();
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({ available: false }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "unavailable",
+        false,
+      ),
+    ).toBeNull();
   });
 
   it("formats headlines, write badges, thresholds, tooltips, and labels", () => {
-    const enRoom = ROOM_CARD_I18N.en;
-    const enCommon = COMMON_UI_I18N.en;
-
     expect(
       computeAirflowHeadline(
         makeRoomPayload({ available: false }),
@@ -342,6 +543,19 @@ describe("room-logic pure helpers", () => {
     expect(
       computeAirflowHeadline(
         makeRoomPayload({
+          supply_level: null,
+          extract_level: 50,
+          supply_measured: null,
+          extract_measured: 50,
+        }),
+        { supply: null, extract: null },
+        false,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "split", supplyText: "— ↑", extractText: "50 ↓", balanceDelta: null });
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({
           level_source: "pending",
           supply_level: 60,
           extract_level: 60,
@@ -353,6 +567,23 @@ describe("room-logic pure helpers", () => {
         enCommon,
       ),
     ).toMatchObject({ mode: "pending_balanced", primary: "40 → 60" });
+    // Non-finite preview values fall back safely to settled target; finite preview clamps cleanly.
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({ max_airflow: 97, supply_level: 40, extract_level: 40 }),
+        { supply: Number.NaN, extract: Number.POSITIVE_INFINITY },
+        false,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "balanced", primary: "40" });
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({ max_airflow: 97, supply_level: 40, extract_level: 40 }),
+        { supply: 120, extract: 120 },
+        false,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "balanced", primary: "97" });
     expect(
       computeAirflowHeadline(
         makeRoomPayload({ supply_level: 50, extract_level: 35 }),
@@ -361,6 +592,14 @@ describe("room-logic pure helpers", () => {
         enCommon,
       ),
     ).toMatchObject({ mode: "split", supplyText: "50 ↑", extractText: "35 ↓" });
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({ supply_level: 40, extract_level: 40 }),
+        { supply: null, extract: null },
+        true,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "split", balanceDelta: "Balanced" });
 
     expect(computeWriteBadge(null, null, true, enCommon)).toBeNull();
     expect(computeWriteBadge("superseded", null, true, enCommon)).toBeNull();
@@ -378,13 +617,26 @@ describe("room-logic pure helpers", () => {
     expect(co2ChipTone(1450)).toBe("error");
 
     expect(filterChipTone(100, false)).toBe("neutral");
+    expect(filterChipTone(null, false)).toBe("neutral");
+    expect(filterChipTone(Number.NEGATIVE_INFINITY, false)).toBe("neutral");
+    expect(filterChipTone(Number.NaN, false)).toBe("neutral");
     expect(filterChipTone(20, false)).toBe("warn");
+    expect(filterChipTone(0.4, false)).toBe("error");
+    expect(filterChipTone(0, false)).toBe("error");
     expect(filterChipTone(0, true)).toBe("error");
+
+    expect(stripUnitAlertPrefix("Living Room: Frost protection", "Living Room")).toBe(
+      "Frost protection",
+    );
+    expect(stripUnitAlertPrefix("Frost protection", "Living Room")).toBe("Frost protection");
+    expect(stripUnitAlertPrefix(": Leading colon", "")).toBe(": Leading colon");
+    expect(stripUnitAlertPrefix(": Leading colon", "   ")).toBe(": Leading colon");
 
     expect(hrvStatusTooltip("fans_stopped", enRoom, enCommon)).toContain("stopped");
     expect(hrvStatusTooltip("temperature_spread_too_small", enRoom, enCommon)).toContain("2 °C");
     expect(hrvStatusTooltip("missing_readings", enRoom, enCommon)).toContain("Waiting");
     expect(hrvStatusTooltip("ok", enRoom, enCommon)).toBeNull();
+    expect(hrvStatusTooltip(null, enRoom, enCommon)).toBeNull();
 
     expect(sensorOptionLabel("humidity_control", enCommon)).toBe("Humidity");
     expect(sensorOptionLabel("co2_control", enCommon)).toBe("CO₂");
@@ -412,9 +664,6 @@ describe("room-logic pure helpers", () => {
   });
 
   it("resolves tile layout, tile alerts, and max-3 tile KPIs", () => {
-    const enRoom = ROOM_CARD_I18N.en;
-    const enCommon = COMMON_UI_I18N.en;
-
     expect(resolveRoomLayout({})).toBe("full");
     expect(resolveRoomLayout({ layout: "compact" })).toBe("compact");
     expect(resolveRoomLayout({ layout: "tile" })).toBe("tile");
@@ -437,7 +686,26 @@ describe("room-logic pure helpers", () => {
     });
     expect(soonFilter?.label).toContain("Filter: 18 d");
 
-    // Backend unit_filter alert is NOT duplicated by filter_change_due check; error beats warn/info.
+    // 0 days remaining even with filter_change_due=false classifies as due ("error").
+    const zeroDaysFilter = computeTileAlert(
+      makeRoomPayload({
+        days_until_filter_change: 0,
+        filter_change_due: false,
+        entities: {},
+      }),
+      enRoom,
+      enCommon,
+      null,
+    );
+    expect(zeroDaysFilter).toEqual({
+      severity: "error",
+      icon: "mdi:air-filter",
+      label: enRoom.filter_due,
+      count: 1,
+      entityId: null,
+    });
+
+    // Backend unit_filter alert is NOT duplicated by filter_change_due check; error sorts first in label.
     const multiAlert = computeTileAlert(
       makeRoomPayload({
         filter_change_due: true,
@@ -483,9 +751,9 @@ describe("room-logic pure helpers", () => {
       count: 4,
       entityId: "fan.living_supply",
     });
-    expect(multiAlert?.label).toContain("Command failed: timeout");
+    expect(multiAlert?.label.startsWith("Command failed: timeout")).toBe(true);
 
-    // Direct error alert + mismatch write status + fallback entityId.
+    // Direct error alert + mismatch write status + fallback entityId prioritizes highest-severity entity.
     const errAlert = computeTileAlert(
       makeRoomPayload({
         write_status: "mismatch",
@@ -493,21 +761,21 @@ describe("room-logic pure helpers", () => {
         entities: { extract_level: "fan.living_extract" },
         alerts: [
           {
-            code: "unit_error",
-            severity: "error",
-            title: "Device error",
-            detail: "Fault",
-            unit_key: "slave_2",
-            entity_id: null,
-            navigation_path: null,
-          },
-          {
             code: "other_warn",
             severity: "warning",
             title: "Warn",
             detail: "W",
             unit_key: "slave_2",
             entity_id: "sensor.warn",
+            navigation_path: null,
+          },
+          {
+            code: "unit_error",
+            severity: "error",
+            title: "Device error",
+            detail: "Fault",
+            unit_key: "slave_2",
+            entity_id: null,
             navigation_path: null,
           },
         ],
@@ -521,6 +789,19 @@ describe("room-logic pure helpers", () => {
       icon: "mdi:alert-circle-outline",
       count: 3,
       entityId: "sensor.warn",
+    });
+
+    // Write issue with no control entities yields null entityId cleanly.
+    const writeNoEntity = computeTileAlert(
+      makeRoomPayload({ write_status: "unconfirmed", entities: {} }),
+      enRoom,
+      enCommon,
+      computeWriteBadge("unconfirmed", null, false, enCommon),
+    );
+    expect(writeNoEntity).toMatchObject({
+      severity: "warn",
+      count: 1,
+      entityId: null,
     });
 
     // Standalone filter_change_due without unit_filter alert surfaces error filter icon.
@@ -552,6 +833,55 @@ describe("room-logic pure helpers", () => {
     expect(capped[0].value).toBe("21,5\u00a0°C");
     expect(capped[1].value).toBe("52\u00a0%");
     expect(capped[2]).toMatchObject({ value: "920\u00a0ppm", tone: "warn" });
+
+    // Temperature unit conversion (°F and K) and rounded CO₂ tone alignment.
+    const imperialKpis = buildTileKpis(
+      makeRoomPayload({
+        extract_air_temperature: 20,
+        co2_extract_air: 799.6,
+      }),
+      enCommon,
+      "all",
+      "en",
+      "°F",
+    );
+    expect(imperialKpis[0].value).toBe("68.0\u00a0°F");
+    expect(imperialKpis[2]).toMatchObject({ value: "800\u00a0ppm", tone: "warn" });
+    const kelvinKpis = buildTileKpis(
+      makeRoomPayload({ extract_air_temperature: 20 }),
+      enCommon,
+      "overview",
+      "de",
+      "K",
+    );
+    expect(kelvinKpis[0].value).toBe("293,1\u00a0K");
+
+    // Non-finite sensor values are omitted cleanly instead of emitting "NaN ppm" or wasting slots.
+    const nonFiniteKpis = buildTileKpis(
+      makeRoomPayload({
+        extract_air_temperature: Number.NaN,
+        humidity_extract_air: Number.POSITIVE_INFINITY,
+        supports_co2: true,
+        co2_extract_air: Number.NaN,
+        supports_voc: true,
+        voc_supply_air: Number.NaN,
+        voc_extract_air: 310.4,
+        entities: { ...makeRoomPayload().entities, voc_extract_air: "sensor.living_voc_ex" },
+      }),
+      enCommon,
+      "all",
+      "en",
+    );
+    expect(nonFiniteKpis).toEqual([
+      {
+        key: "voc",
+        icon: "mdi:air-purifier",
+        label: "VOC",
+        value: "310\u00a0ppm",
+        entityId: "sensor.living_voc_ex",
+        tone: "neutral",
+      },
+    ]);
 
     // Without CO₂, VOC fills the 3rd slot (extract fallback when supply VOC is null).
     const vocFallback = buildTileKpis(
@@ -2025,5 +2355,613 @@ describe("<meltem-room-card> component interactions", () => {
     expect(balanceChip?.textContent?.trim()).toBe("Ausgeglichen");
     expect(balanceChip?.textContent).not.toContain("Bilanz Ausgeglichen");
     card.remove();
+  });
+
+  it("exposes static metadata, sanitizes unsafe navigation paths, and avoids refetching on display-only setConfig changes", async () => {
+    expect(MeltemRoomCard.getStubConfig()).toMatchObject({
+      type: "custom:meltem-room-card",
+      layout: "full",
+    });
+    expect(MeltemRoomCard.getConfigForm()).toHaveProperty("schema");
+
+    const callWS = vi.fn(async () => makeRoomPayload());
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "full", navigation_path: "javascript:alert(1)" },
+      makeMockHass({ callWS }),
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-room-name")?.textContent).toBe("Living Room");
+    });
+
+    // Unsafe navigation_path is stripped: header renders static span, no nav chevron button.
+    expect(card.shadowRoot?.querySelector(".mv-room-title-btn")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-nav-btn")).toBeNull();
+
+    // Display-only setConfig edits (layout, kpi_mode, show_header, external URL rejection) do NOT refetch.
+    const callsBefore = callWS.mock.calls.length;
+    const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
+    slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 75 } }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hero-value")?.textContent?.trim()).toBe("75");
+
+    card.setConfig({
+      unit: "slave_2",
+      layout: "tile",
+      kpi_mode: "overview",
+      navigation_path: "https://evil.example/room",
+    });
+    await card.updateComplete;
+    expect(callWS.mock.calls.length).toBe(callsBefore);
+    // Changing layout clears stale drag preview and unsafe nav falls back to more-info in tile header.
+    expect(card.shadowRoot?.querySelector(".mv-tile-flow")?.textContent).toContain("40");
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-tile-main-btn")?.click();
+    expect(moreInfo.events.map((e) => e.entityId)).toContain("fan.living_supply");
+    moreInfo.stop();
+
+    // Changing language triggers a WS refetch; malformed non-object config resets cleanly.
+    card.setConfig({ unit: "slave_2", layout: "tile", language: "de" });
+    await vi.waitFor(() => {
+      expect(callWS.mock.calls.length).toBeGreaterThan(callsBefore);
+    });
+    card.setConfig([] as unknown as Parameters<MeltemRoomCard["setConfig"]>[0]);
+    expect(card.getCardSize()).toBe(4);
+    card.remove();
+  });
+
+  it("reacts to live hass temperature-unit updates and detaching hass cleanly", async () => {
+    const { hass } = makeSubHass(
+      makeRoomPayload({
+        extract_air_temperature: 20,
+        supply_air_temperature: 18,
+        outdoor_air_temperature: 5,
+      }),
+    );
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "full" },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.textContent).toContain("20.0\u00a0°C");
+    });
+
+    // Updating hass unit_system and per-entity unit_of_measurement re-renders temperatures in subscribed mode.
+    card.hass = {
+      ...hass,
+      config: { unit_system: { temperature: "°F" } },
+      states: {
+        ...hass.states,
+        "sensor.living_supply_temp": {
+          state: "291.15",
+          attributes: { unit_of_measurement: "K" },
+        },
+      },
+    };
+    await card.updateComplete;
+    expect(card.shadowRoot?.textContent).toContain("68.0\u00a0°F");
+    expect(card.shadowRoot?.textContent).toContain("291.1\u00a0K");
+    expect(card.shadowRoot?.textContent).toContain("41.0\u00a0°F");
+
+    // Detaching hass clears active preview and disables interactive controls; re-attaching re-enables them.
+    const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement & {
+      disabled?: boolean;
+    };
+    slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 70 } }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hero-value")?.textContent?.trim()).toBe("70");
+
+    (card as MeltemRoomCard).hass = undefined;
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hero-value")?.textContent?.trim()).toBe("40");
+    expect(slider.disabled).toBe(true);
+    expect(card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-power-btn")?.disabled).toBe(true);
+
+    card.hass = hass;
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-power-btn")?.disabled).toBe(
+      false,
+    );
+    card.remove();
+  });
+
+  it("gates offline active styles, omits empty toolbars/profiles, and hardens non-finite KPIs and slider events", async () => {
+    const callService = vi.fn(async () => {});
+    const { hass, push } = makeSubHass(
+      makeRoomPayload({
+        available: false,
+        name: "   ",
+        profile_label: "   ",
+        operation_mode: "co2_control",
+        preset_mode: "medium",
+        intensive_active: true,
+        level_source: "pending",
+        airflow_linked: false,
+        supply_level: 60,
+        extract_level: 30,
+        supply_measured: 60,
+        extract_measured: 30,
+        alerts: [
+          {
+            code: "blank",
+            severity: "info",
+            title: "   ",
+            detail: "   ",
+            unit_key: "slave_2",
+            entity_id: "   ",
+            navigation_path: null,
+          },
+        ],
+      }),
+      { callService },
+    );
+    const card = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", layout: "full" },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-room-card")).not.toBeNull();
+    });
+
+    // Offline unit suppresses running/active visual states, blank profile chip, blank alerts, and stale slider readouts.
+    expect(card.shadowRoot?.querySelector(".mv-room-profile")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-alert-stack")?.classList.contains("is-empty")).toBe(
+      true,
+    );
+    const powerBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-power-btn");
+    expect(powerBtn?.classList.contains("is-on")).toBe(false);
+    expect(powerBtn?.disabled).toBe(true);
+    expect(card.shadowRoot?.querySelector(".mv-preset-segmented .is-active")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-intensive-btn.is-active")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-sensor-segmented .is-active")).toBeNull();
+    const splitVals = Array.from(
+      card.shadowRoot?.querySelectorAll(".mv-split-slider-val") ?? [],
+    ).map((el) => el.textContent?.trim());
+    expect(splitVals).toEqual(["—", "—"]);
+    const splitSliders = Array.from(
+      card.shadowRoot?.querySelectorAll<
+        HTMLElement & { measured: number | null; disabled: boolean; label: string }
+      >("mv-airflow-slider") ?? [],
+    );
+    expect(splitSliders.every((s) => s.measured === null && s.disabled)).toBe(true);
+    expect(splitSliders[0].label).toBe("Supply");
+
+    // Plain unit with no presets/intensive/sensor control omits empty toolbar; non-finite KPIs never emit NaN.
+    push(
+      makeRoomPayload({
+        available: true,
+        preset_options: [],
+        supports_intensive: false,
+        sensor_control_options: [],
+        airflow_linked: true,
+        extract_air_temperature: Number.NaN,
+        supply_air_temperature: Number.POSITIVE_INFINITY,
+        outdoor_air_temperature: Number.POSITIVE_INFINITY,
+        humidity_extract_air: Number.NaN,
+        supports_co2: true,
+        co2_extract_air: Number.NaN,
+        supports_voc: true,
+        voc_supply_air: Number.NaN,
+        voc_extract_air: 310.4,
+        heat_recovery_efficiency: Number.NaN,
+        heat_recovery_status: "missing_readings",
+        days_until_filter_change: Number.NaN,
+        filter_change_due: false,
+        entities: {
+          ...makeRoomPayload().entities,
+          voc_extract_air: "sensor.living_voc_ex",
+          days_until_filter_change: "   ",
+        },
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-room-toolbar")).toBeNull();
+    const text = card.shadowRoot?.textContent ?? "";
+    expect(text).not.toContain("NaN");
+    expect(text).not.toContain("Infinity");
+    expect(text).toContain("310\u00a0ppm");
+    expect(card.shadowRoot?.querySelector(".mv-callouts-row mv-tooltip")).not.toBeNull();
+
+    // Rounded metric-tone alignment (799.6 -> 800 ppm warn, 74.6 -> 75% ok, 0.4 d -> Filter change due error).
+    push(
+      makeRoomPayload({
+        supports_co2: true,
+        co2_extract_air: 799.6,
+        heat_recovery_efficiency: 74.6,
+        days_until_filter_change: 0.4,
+        filter_change_due: false,
+        outdoor_air_temperature: null,
+        entities: {
+          ...makeRoomPayload().entities,
+          days_until_filter_change: "   ",
+          filter_change_due: "binary_sensor.living_filter",
+        },
+      }),
+    );
+    await card.updateComplete;
+    const warnCo2 = card.shadowRoot?.querySelector(".mv-metric-item.is-warn");
+    expect(warnCo2?.textContent).toContain("800\u00a0ppm");
+    const okHrv = Array.from(card.shadowRoot?.querySelectorAll(".mv-metric-item.is-ok") ?? []).find(
+      (el) => el.textContent?.includes("75%"),
+    );
+    expect(okHrv).toBeDefined();
+    expect(card.shadowRoot?.querySelector(".mv-callouts-row .is-error")?.textContent).toContain(
+      "Filter change due",
+    );
+
+    // Non-finite slider preview/commit events are ignored/prevented without calling service.
+    const coupled = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
+    coupled.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: Number.NaN } }));
+    const nanCommit = new CustomEvent("airflow-commit", {
+      detail: { value: Number.NaN },
+      cancelable: true,
+    });
+    coupled.dispatchEvent(nanCommit);
+    expect(nanCommit.defaultPrevented).toBe(true);
+    expect(callService).not.toHaveBeenCalled();
+
+    // Tile unknown headline exposes sr-only Unknown text; split partial unknown reads Unknown for missing side.
+    push(
+      makeRoomPayload({
+        airflow_linked: false,
+        supply_level: null,
+        extract_level: 45,
+        supply_measured: null,
+        extract_measured: 45,
+        entities: { supply_level: "fan.living_supply", extract_level: "fan.living_extract" },
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-split-readout .mv-sr-only")?.textContent).toContain(
+      "Supply Unknown",
+    );
+    // Split extract slider blocks commit when supply target is null and cancels cleanly.
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle")?.click();
+    await card.updateComplete;
+    const extractSlider = card.shadowRoot?.querySelectorAll("mv-airflow-slider")[1] as HTMLElement;
+    const blockedExtract = new CustomEvent("airflow-commit", {
+      detail: { value: 50 },
+      cancelable: true,
+    });
+    extractSlider.dispatchEvent(blockedExtract);
+    expect(blockedExtract.defaultPrevented).toBe(true);
+    card.shadowRoot
+      ?.querySelectorAll("mv-airflow-slider")[0]
+      .dispatchEvent(new CustomEvent("airflow-cancel"));
+    extractSlider.dispatchEvent(new CustomEvent("airflow-cancel"));
+
+    card.setConfig({ unit: "slave_2", layout: "tile" });
+    push(
+      makeRoomPayload({
+        supply_level: null,
+        extract_level: null,
+        supply_measured: null,
+        extract_measured: null,
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-tile-flow .mv-sr-only")?.textContent).toBe(
+      "Unknown",
+    );
+    card.remove();
+  });
+
+  it("supports extract-only and split fan fallbacks when device_id is absent", async () => {
+    const callService = vi.fn(async () => {});
+    const { hass, push } = makeSubHass(
+      makeRoomPayload({
+        device_id: null,
+        airflow_linked: true,
+        entities: {
+          extract_level: "fan.living_extract",
+        },
+      }),
+      { callService },
+    );
+    const card = mountCard<MeltemRoomCard>("mv-test-room-card", { unit: "slave_2" }, hass);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector("mv-airflow-slider")).not.toBeNull();
+    });
+
+    // Extract-only linked fallback still sends fan.set_percentage to extract_level instead of silently skipping.
+    const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
+    slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 55 } }));
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith("fan", "set_percentage", {
+        entity_id: "fan.living_extract",
+        percentage: 55,
+      });
+    });
+    await settle(card);
+
+    // Confirm step 1 push before testing split commit without device_id.
+    push(
+      makeRoomPayload({
+        device_id: null,
+        airflow_linked: true,
+        supply_level: 55,
+        extract_level: 55,
+        entities: {
+          supply_level: "fan.living_supply",
+          extract_level: "fan.living_extract",
+          link_airflow: "switch.living_link",
+        },
+      }),
+    );
+    await card.updateComplete;
+    push(
+      makeRoomPayload({
+        device_id: null,
+        airflow_linked: true,
+        supply_level: 40,
+        extract_level: 40,
+        entities: {
+          supply_level: "fan.living_supply",
+          extract_level: "fan.living_extract",
+          link_airflow: "switch.living_link",
+        },
+      }),
+    );
+    await card.updateComplete;
+    card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle")?.click();
+    await settle(card);
+    callService.mockClear();
+    const supplySlider = card.shadowRoot?.querySelectorAll("mv-airflow-slider")[0] as HTMLElement;
+    supplySlider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 65 } }));
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith("switch", "turn_off", {
+        entity_id: "switch.living_link",
+      });
+      expect(callService).toHaveBeenCalledWith("fan", "set_percentage", {
+        entity_id: "fan.living_supply",
+        percentage: 65,
+      });
+      expect(callService).toHaveBeenCalledWith("fan", "set_percentage", {
+        entity_id: "fan.living_extract",
+        percentage: 40,
+      });
+    });
+    await settle(card);
+    card.remove();
+  });
+
+  it("handles aria-busy, stale write-status freshness, committed-target handoff, unit switches, and fallback refresh races", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveSvc!: () => void;
+      let holdNext = false;
+      let pushSub!: (p: ReturnType<typeof makeRoomPayload>) => void;
+      let pushDuringCall: (() => void) | null = null;
+      const callService = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            if (pushDuringCall) {
+              const fn = pushDuringCall;
+              pushDuringCall = null;
+              fn();
+            }
+            if (holdNext) {
+              holdNext = false;
+              resolveSvc = resolve;
+              return;
+            }
+            resolve();
+          }),
+      );
+
+      const { hass, push } = makeSubHass(
+        makeRoomPayload({
+          supply_level: 0,
+          extract_level: 0,
+          supply_measured: 0,
+          extract_measured: 0,
+          operation_mode: "off",
+          write_status: "mismatch",
+          write_status_detail: "Old mismatch",
+          write_status_at: "2026-12-22T19:50:00Z",
+        }),
+        { callService },
+      );
+      pushSub = push;
+
+      const card = mountCard<MeltemRoomCard>("mv-test-room-card", { unit: "slave_2" }, hass);
+      await vi.advanceTimersByTimeAsync(10);
+      await card.updateComplete;
+
+      // In-flight action sets aria-busy="true" on toolbar and power button; stale T1 mismatch push does not falsely warn.
+      holdNext = true;
+      pushDuringCall = () => {
+        pushSub(
+          makeRoomPayload({
+            supply_level: 0,
+            extract_level: 0,
+            supply_measured: 0,
+            extract_measured: 0,
+            operation_mode: "off",
+            extract_air_temperature: 21.8,
+            write_status: "mismatch",
+            write_status_detail: "Old mismatch",
+            write_status_at: "2026-12-22T19:50:00Z",
+          }),
+        );
+      };
+      const powerBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-power-btn")!;
+      powerBtn.click();
+      await card.updateComplete;
+      expect(powerBtn.getAttribute("aria-busy")).toBe("true");
+      expect(card.shadowRoot?.querySelector(".mv-room-toolbar")?.getAttribute("aria-busy")).toBe(
+        "true",
+      );
+
+      resolveSvc();
+      await vi.advanceTimersByTimeAsync(10);
+      await card.updateComplete;
+      expect(powerBtn.hasAttribute("aria-busy")).toBe(false);
+      // Old T1 mismatch did NOT override info toast, and power button reflects ON immediately via committed hold.
+      expect(document.getElementById("mv-fallback-toast")?.classList.contains("is-info")).toBe(
+        true,
+      );
+      expect(powerBtn.classList.contains("is-on")).toBe(true);
+
+      // Unrelated telemetry push with pre-commit 0/0 preserves committed hold; 3s timer expires hold cleanly.
+      push(
+        makeRoomPayload({
+          supply_level: 0,
+          extract_level: 0,
+          supply_measured: 0,
+          extract_measured: 0,
+          operation_mode: "off",
+          extract_air_temperature: 21.9,
+        }),
+      );
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-hero-value")?.textContent?.trim()).toBe("40");
+
+      // Another client moving target to 70/70 immediately clears committed hold instead of masking server state.
+      push(
+        makeRoomPayload({
+          supply_level: 70,
+          extract_level: 70,
+          supply_measured: 70,
+          extract_measured: 70,
+          operation_mode: "manual",
+        }),
+      );
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-hero-value")?.textContent?.trim()).toBe("70");
+
+      // Fresh failed write with blank detail shows error toast with localized fallback label.
+      pushDuringCall = () => {
+        pushSub(
+          makeRoomPayload({
+            supply_level: 70,
+            extract_level: 70,
+            write_status: "failed",
+            write_status_detail: "   ",
+            write_status_at: "2026-12-22T20:05:00Z",
+          }),
+        );
+      };
+      const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement;
+      slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 55 } }));
+      await vi.advanceTimersByTimeAsync(10);
+      await card.updateComplete;
+      expect(document.getElementById("mv-fallback-toast")?.classList.contains("is-error")).toBe(
+        true,
+      );
+      expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Command failed");
+
+      // Committed hold auto-clears after 3s timeout when no WS update arrives.
+      slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 50 } }));
+      await vi.advanceTimersByTimeAsync(10);
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-hero-value")?.textContent?.trim()).toBe("50");
+      await vi.advanceTimersByTimeAsync(3_100);
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-hero-value")?.textContent?.trim()).toBe("70");
+
+      // Previous Confirmed flash clears immediately when write_status moves to pending.
+      slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 60 } }));
+      await vi.advanceTimersByTimeAsync(10);
+      push(
+        makeRoomPayload({
+          supply_level: 60,
+          extract_level: 60,
+          write_status: "confirmed",
+          write_status_at: "2026-12-22T20:06:00Z",
+        }),
+      );
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-hero-write-chip")?.textContent).toContain(
+        "Confirmed",
+      );
+      push(
+        makeRoomPayload({
+          supply_level: 60,
+          extract_level: 60,
+          write_status: "pending",
+          write_status_at: "2026-12-22T20:07:00Z",
+        }),
+      );
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-hero-write-chip")?.textContent).toContain(
+        "Sending",
+      );
+
+      // Silent unit switch in payload resets split override and transient state; found: false clears cleanly.
+      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle")?.click();
+      await vi.advanceTimersByTimeAsync(10);
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider")).toHaveLength(2);
+      push(makeRoomPayload({ unit_key: "slave_3", name: "Bedroom", airflow_linked: true }));
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelectorAll("mv-airflow-slider")).toHaveLength(1);
+      push(makeRoomPayload({ found: false }));
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
+
+      // Switching config mid-flight prevents stale _sendAirflow completion from clobbering new unit preview.
+      push(
+        makeRoomPayload({
+          unit_key: "slave_3",
+          name: "Bedroom",
+          supply_level: 40,
+          extract_level: 40,
+        }),
+      );
+      await card.updateComplete;
+      holdNext = true;
+      card
+        .shadowRoot!.querySelector<HTMLElement>("mv-airflow-slider")!
+        .dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 80 } }));
+      await card.updateComplete;
+      card.setConfig({ unit: "slave_4" });
+      await vi.advanceTimersByTimeAsync(10);
+      push(
+        makeRoomPayload({
+          unit_key: "slave_4",
+          name: "Office",
+          supply_level: 30,
+          extract_level: 30,
+        }),
+      );
+      await card.updateComplete;
+      card
+        .shadowRoot!.querySelector<HTMLElement>("mv-airflow-slider")!
+        .dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 65 } }));
+      await card.updateComplete;
+      resolveSvc();
+      await vi.advanceTimersByTimeAsync(10);
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".mv-hero-value")?.textContent?.trim()).toBe("65");
+      card.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Fallback callWS mode refreshes after both link toggle and airflow action.
+    const fbCallWS = vi.fn(async () => makeRoomPayload());
+    const fbCallService = vi.fn(async () => {});
+    const fbCard = mountCard<MeltemRoomCard>(
+      "mv-test-room-card",
+      { unit: "slave_2", language: "en" },
+      makeMockHass({ callWS: fbCallWS, callService: fbCallService }),
+    );
+    await vi.waitFor(() => {
+      expect(fbCard.shadowRoot?.querySelector(".mv-link-toggle")).not.toBeNull();
+    });
+    const wsBefore = fbCallWS.mock.calls.length;
+    fbCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-link-toggle")?.click();
+    await vi.waitFor(() => {
+      expect(fbCallWS.mock.calls.length).toBeGreaterThan(wsBefore);
+    });
+    const wsAfterLink = fbCallWS.mock.calls.length;
+    fbCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-intensive-btn")?.click();
+    await vi.waitFor(() => {
+      expect(fbCallWS.mock.calls.length).toBeGreaterThan(wsAfterLink);
+    });
+    fbCard.remove();
   });
 });

@@ -28,7 +28,7 @@ import { isSensorControlledOperationMode, planSensorReturn } from "../src/cards/
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../src/generated/i18n/house.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import type { HomeAssistant } from "../src/types.ts";
+import type { AlertItemPayload, HomeAssistant } from "../src/types.ts";
 import { makeHousePayload, makeHouseUnit } from "./helpers/fixtures.ts";
 import {
   captureEvents,
@@ -767,6 +767,506 @@ describe("house-logic pure helpers", () => {
       navigationPath: "maintenance",
     });
     expect(multiSoonDe?.tooltip).toContain("Bad (14\u00a0T.), Wohnzimmer (28\u00a0T.)");
+  });
+
+  it("hardens partial outages, offline gateways, stale presets, write failures, and non-finite inputs", () => {
+    const deHouse = HOUSE_CARD_I18N.de;
+    const deCommon = COMMON_UI_I18N.de;
+
+    // Sub-unit positive caps and non-finite caps fall back to 100 (never return 0)
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: 0.4 }))).toBe(100);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: Number.NaN }))).toBe(100);
+    expect(
+      resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: Number.POSITIVE_INFINITY })),
+    ).toBe(100);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: 96.6 }))).toBe(97);
+
+    // Offline gateway yields empty target collections across all bulk selectors
+    const offlineGw = makeHousePayload({ gateway_connected: false });
+    expect(collectSensorModeTargets(offlineGw)).toEqual([]);
+    expect(collectPresetModeTargets(offlineGw)).toEqual([]);
+    expect(collectIntensiveTargets(offlineGw, true)).toEqual([]);
+    expect(computeActiveHousePreset(offlineGw)).toBeNull();
+
+    // Whitespace-only IDs are ignored and non-empty IDs are trimmed
+    const whitespaceIds = makeHousePayload({
+      gateway_device_id: "   ",
+      units: [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          device_id: " dev_living ",
+          preset_mode_entity_id: " select.living_preset ",
+          intensive_entity_id: "   ",
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bath",
+          device_id: "   ",
+          preset_mode_entity_id: "   ",
+          intensive_entity_id: null,
+        }),
+      ],
+      configured_unit_count: 2,
+      available_unit_count: 2,
+    });
+    expect(hasIntensiveCapableUnits(whitespaceIds)).toBe(false);
+    expect(collectIntensiveTargets(whitespaceIds, true)).toEqual([]);
+    expect(collectPresetModeTargets(whitespaceIds)).toEqual([
+      { entityId: "select.living_preset", unitName: "Living" },
+    ]);
+    expect(resolveHouseAirflowTarget(whitespaceIds)).toEqual({
+      target: { device_id: ["dev_living"] },
+      targetCount: 1,
+    });
+
+    // Deactivating intensive skips already-inactive units while keeping active and unknown (null) units
+    const mixedIntensive = makeHousePayload({
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", intensive_active: false }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", intensive_active: null }),
+      ],
+    });
+    expect(collectIntensiveTargets(mixedIntensive, false).map((t) => t.entityId)).toEqual([
+      "switch.slave_2_intensive",
+      "switch.slave_4_intensive",
+    ]);
+    expect(collectIntensiveTargets(mixedIntensive, true).map((t) => t.entityId)).toEqual([
+      "switch.slave_3_intensive",
+      "switch.slave_4_intensive",
+    ]);
+
+    // Partial outage NEVER falls back to gateway_device_id when online units lack device_id
+    expect(
+      resolveHouseAirflowTarget(
+        makeHousePayload({
+          gateway_device_id: "dev_gateway",
+          configured_unit_count: 2,
+          available_unit_count: 1,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", available: true, device_id: null }),
+            makeHouseUnit({ key: "slave_3", name: "Bath", available: false }),
+          ],
+        }),
+      ),
+    ).toBeNull();
+    // Offline unit inside units[] forces per-unit targeting even if aggregate counts disagree
+    expect(
+      resolveHouseAirflowTarget(
+        makeHousePayload({
+          gateway_device_id: "dev_gateway",
+          configured_unit_count: 2,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", available: true }),
+            makeHouseUnit({ key: "slave_3", name: "Bath", available: false }),
+          ],
+        }),
+      ),
+    ).toEqual({ target: { device_id: ["dev_slave_2"] }, targetCount: 1 });
+    expect(
+      resolveHouseAirflowTarget(
+        makeHousePayload({ available_unit_count: Number.NaN, configured_unit_count: 3 }),
+      ),
+    ).toBeNull();
+
+    // Unanimous "high" preset matches cleanly
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          configured_unit_count: 2,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", preset_mode: "high" }),
+            makeHouseUnit({ key: "slave_3", name: "Bath", preset_mode: "high" }),
+          ],
+        }),
+      ),
+    ).toBe("high");
+
+    // Active preset excludes one-sided cross-vent units, stopped units with stale preset, and unbalanced units
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          units: [],
+          total_supply_air_flow: 0,
+          total_extract_air_flow: 0,
+          active_cross_ventilation: {
+            active: true,
+            supply_units: ["Living"],
+            extract_units: ["Bath"],
+            supply_flow: 40,
+            extract_flow: 40,
+          },
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          configured_unit_count: 2,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "manual",
+              preset_mode: "medium",
+              supply_air_flow: 40,
+              extract_air_flow: 0,
+            }),
+            makeHouseUnit({
+              key: "slave_3",
+              name: "Bath",
+              operation_mode: "manual",
+              preset_mode: "medium",
+              supply_air_flow: 0,
+              extract_air_flow: 40,
+            }),
+          ],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          configured_unit_count: 2,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "manual",
+              preset_mode: "medium",
+              supply_air_flow: 35,
+              extract_air_flow: 35,
+            }),
+            makeHouseUnit({
+              key: "slave_3",
+              name: "Bath",
+              operation_mode: "manual",
+              preset_mode: "medium",
+              supply_air_flow: 0,
+              extract_air_flow: 40,
+            }),
+          ],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          configured_unit_count: 2,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "off",
+              preset_mode: "low",
+              supply_air_flow: 0,
+              extract_air_flow: 0,
+            }),
+            makeHouseUnit({
+              key: "slave_3",
+              name: "Bath",
+              operation_mode: "manual",
+              preset_mode: "low",
+              supply_air_flow: 20,
+              extract_air_flow: 20,
+            }),
+          ],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          configured_unit_count: 2,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "unbalanced",
+              preset_mode: "medium",
+              supply_air_flow: 0,
+              extract_air_flow: 40,
+            }),
+            makeHouseUnit({
+              key: "slave_3",
+              name: "Bath",
+              operation_mode: "manual",
+              preset_mode: "medium",
+            }),
+          ],
+        }),
+      ),
+    ).toBeNull();
+
+    // Total unit outage (0/3 online) escalates both card tone and header pill to error
+    const totalUnitOutage = makeHousePayload({
+      gateway_connected: true,
+      configured_unit_count: 3,
+      available_unit_count: 0,
+      alerts: [],
+    });
+    expect(computeHouseCardTone(totalUnitOutage)).toBe("red");
+    expect(computeHouseStatusPill(totalUnitOutage, enHouse, enCommon)).toEqual({
+      label: "0/3 online",
+      tone: "error",
+      icon: "mdi:alert-circle-outline",
+    });
+
+    // Null or NaN total flows are treated as incomplete (amber), never fabricated as 0 (grey)
+    expect(
+      computeHouseCardTone(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: null,
+          total_extract_air_flow: null,
+        }),
+      ),
+    ).toBe("amber");
+    expect(
+      computeHouseCardTone(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: Number.NaN,
+          total_extract_air_flow: 0,
+        }),
+      ),
+    ).toBe("amber");
+
+    // Failed writes escalate badge tone to error and trim whitespace-only details
+    expect(
+      computeHouseWriteStatus(
+        makeHousePayload({
+          write_issue_unit_count: 1,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              write_status: "failed",
+              write_status_detail: "   ",
+            }),
+          ],
+        }),
+        enHouse,
+      ),
+    ).toMatchObject({
+      kind: "issue",
+      tone: "error",
+      icon: "mdi:alert-circle-outline",
+      label: "1 write issue",
+      tooltip: "Living",
+    });
+    expect(
+      computeHouseWriteStatus(
+        makeHousePayload({
+          write_issue_unit_count: Number.NaN,
+          pending_unit_count: Number.POSITIVE_INFINITY,
+        }),
+        enHouse,
+      ),
+    ).toBeNull();
+
+    // Alert sorting preserves input immutability and places unknown runtime severities last
+    const mixedAlerts: AlertItemPayload[] = [
+      {
+        code: "x",
+        severity: "unexpected" as AlertItemPayload["severity"],
+        title: "X",
+        detail: "",
+        unit_key: null,
+        entity_id: null,
+        navigation_path: null,
+      },
+      {
+        code: "i",
+        severity: "info",
+        title: "I",
+        detail: "",
+        unit_key: null,
+        entity_id: null,
+        navigation_path: null,
+      },
+      {
+        code: "e",
+        severity: "error",
+        title: "E",
+        detail: "",
+        unit_key: null,
+        entity_id: null,
+        navigation_path: null,
+      },
+      {
+        code: "y",
+        severity: "other" as AlertItemPayload["severity"],
+        title: "Y",
+        detail: "",
+        unit_key: null,
+        entity_id: null,
+        navigation_path: null,
+      },
+    ];
+    const sortedAlerts = sortHouseAlerts(mixedAlerts);
+    expect(sortedAlerts.map((a) => a.code)).toEqual(["e", "i", "x", "y"]);
+    expect(mixedAlerts.map((a) => a.code)).toEqual(["x", "i", "e", "y"]);
+
+    // Capacity handles null/NaN/negative/overflow flows and invalid unit caps cleanly
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: null,
+          total_extract_air_flow: -15,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", max_airflow: 100 }),
+            makeHouseUnit({ key: "slave_3", name: "Broken", max_airflow: Number.NaN }),
+            makeHouseUnit({ key: "slave_4", name: "Tiny", max_airflow: 0.4 }),
+          ],
+        }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 100,
+      supplyPct: null,
+      extractPct: 0,
+      supplyFillPct: 0,
+      extractFillPct: 0,
+    });
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: 450,
+          total_extract_air_flow: Number.NaN,
+        }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 300,
+      supplyPct: 100,
+      extractPct: null,
+      supplyFillPct: 100,
+      extractFillPct: 0,
+    });
+
+    // Balance gauge rejects NaN/Infinity, avoids -0, and tolerates non-finite supply/extract totals
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({ totals_complete: true, total_airflow_balance: Number.NaN }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({ known: false, deltaValue: "Incomplete" });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({
+          totals_complete: true,
+          total_airflow_balance: Number.POSITIVE_INFINITY,
+        }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({ known: false, deltaValue: "Incomplete" });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({ totals_complete: true, total_airflow_balance: -0.2 }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({ known: true, direction: "balanced", deltaValue: "0", fillWidthPct: 0 });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: Number.NaN,
+          total_extract_air_flow: Number.POSITIVE_INFINITY,
+          total_airflow_balance: 30,
+        }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({
+      known: true,
+      direction: "positive",
+      fillStartPct: 50,
+      fillWidthPct: 38,
+      deltaValue: "+30",
+    });
+
+    // Filter-soon clamps negative days, falls back blank navigation_path, and locale-sorts ties
+    expect(
+      computeHouseFilterSoon(
+        makeHousePayload({
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Bad",
+              filter_change_due: false,
+              days_until_filter_change: -2,
+              navigation_path: "   ",
+            }),
+            makeHouseUnit({
+              key: "slave_3",
+              name: "Flur",
+              filter_change_due: false,
+              days_until_filter_change: Number.NaN,
+            }),
+          ],
+        }),
+        deHouse,
+        deCommon,
+        "de",
+      ),
+    ).toMatchObject({
+      count: 1,
+      minDays: 0,
+      label: "Filter: 0\u00a0T.",
+      navigationPath: "maintenance",
+    });
+    const tiedSoonDe = computeHouseFilterSoon(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Zimmer", days_until_filter_change: 15 }),
+          makeHouseUnit({ key: "slave_3", name: "Ärztezimmer", days_until_filter_change: 15 }),
+        ],
+      }),
+      deHouse,
+      deCommon,
+      "de",
+    );
+    expect(tiedSoonDe?.tooltip).toContain("Ärztezimmer (15\u00a0T.), Zimmer (15\u00a0T.)");
+
+    // Default custom airflow handles non-finite and negative totals safely within 1..cap
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: Number.POSITIVE_INFINITY,
+          total_extract_air_flow: 60,
+        }),
+      ),
+    ).toBe(35);
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({
+          totals_complete: true,
+          configured_unit_count: 2,
+          total_supply_air_flow: -10,
+          total_extract_air_flow: 120,
+        }),
+      ),
+    ).toBe(30);
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({
+          totals_complete: false,
+          max_common_airflow: 0.4,
+        }),
+      ),
+    ).toBe(35);
   });
 });
 
@@ -2027,11 +2527,452 @@ describe("<meltem-house-control-card> component interactions", () => {
       expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
     });
 
-    // Opening confirm bar and disconnecting cleans up the document Escape listener.
+    // Opening confirm bar and disconnecting cleans up the document Escape listener,
+    // and reconnecting does not spuriously re-open the confirm bar or re-arm Escape.
     card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-preset-off")?.click();
     await card.updateComplete;
     card.remove();
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    document.body.appendChild(card);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
     externalBtn.remove();
+  });
+
+  it("reverts custom slider preview on airflow-cancel, disables drawer cancel while busy, and restores focus after drawer actions", async () => {
+    let resolveAirflow!: () => void;
+    const callService = vi.fn(
+      () =>
+        new Promise<void>((res) => {
+          resolveAirflow = res;
+        }),
+    );
+    const { hass } = makeSubHass(makeRichHousePayload(), { callService });
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-preset-custom")).not.toBeNull();
+    });
+
+    // Open Custom panel -> preview updates Apply button without mutating committed slider value;
+    // airflow-cancel restores original button label while keeping panel open.
+    const customBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-custom")!;
+    customBtn.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).not.toBeNull();
+    // Clicking Custom again toggles the panel closed cleanly.
+    customBtn.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
+    customBtn.click();
+    await card.updateComplete;
+
+    const slider = card.shadowRoot!.querySelector<HTMLElement & { value: number }>(
+      ".mv-custom-panel mv-airflow-slider",
+    )!;
+    const applyBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".mv-custom-actions .mv-btn-tonal",
+    )!;
+    const cancelBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".mv-custom-actions .mv-btn-secondary",
+    )!;
+    expect(slider.value).toBe(35);
+    expect(applyBtn.textContent).toContain("35 m³/h");
+
+    // Non-finite detail payloads are ignored safely.
+    slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: Number.NaN } }));
+    slider.dispatchEvent(
+      new CustomEvent("airflow-commit", { detail: { value: Number.POSITIVE_INFINITY } }),
+    );
+    await card.updateComplete;
+    expect(applyBtn.textContent).toContain("35 m³/h");
+
+    slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 72 } }));
+    await card.updateComplete;
+    expect(slider.value).toBe(35);
+    expect(applyBtn.textContent).toContain("72 m³/h");
+
+    // Modified Escape or already-prevented Escape inside .mv-house-body does not dismiss drawer.
+    slider.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", ctrlKey: true, bubbles: true }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).not.toBeNull();
+
+    slider.dispatchEvent(new CustomEvent("airflow-cancel", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(slider.value).toBe(35);
+    expect(applyBtn.textContent).toContain("35 m³/h");
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).not.toBeNull();
+
+    // Commit 55 and apply: while in flight, cancel is disabled and presets row / apply expose aria-busy="true".
+    slider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 55 } }));
+    await card.updateComplete;
+    applyBtn.focus();
+    applyBtn.click();
+    await card.updateComplete;
+    expect(cancelBtn.disabled).toBe(true);
+    expect(applyBtn.getAttribute("aria-busy")).toBe("true");
+    expect(card.shadowRoot?.querySelector(".mv-presets-row")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
+
+    resolveAirflow();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
+    });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.activeElement).toBe(customBtn);
+    });
+
+    // Confirming All Off closes confirm bar and restores focus to .mv-preset-off once finished.
+    const offBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-off")!;
+    offBtn.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+    // Clicking All Off again toggles the confirm bar closed cleanly.
+    offBtn.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    offBtn.click();
+    await card.updateComplete;
+    const confirmBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".mv-confirm-actions .is-danger",
+    )!;
+    confirmBtn.focus();
+    confirmBtn.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    resolveAirflow();
+    await vi.waitFor(() => {
+      expect(offBtn.disabled).toBe(false);
+    });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.activeElement).toBe(offBtn);
+    });
+  });
+
+  it("clears stale confirm/custom drawers and expanded alerts on offline transitions, empty payloads, and hass detach", async () => {
+    const richPayload = makeRichHousePayload();
+    const { hass, push } = makeSubHass(richPayload);
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-house-alerts-toggle")).not.toBeNull();
+    });
+
+    // Expand alerts and open All Off confirm bar.
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-house-alerts-toggle")!.click();
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-off")!.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelectorAll(".mv-alert-row").length).toBe(3);
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+
+    // Gateway offline clears the open confirm bar and collapsing alerts resets expansion state.
+    push({ ...richPayload, gateway_connected: false, alerts: [] });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+
+    // Gateway comes back online with 3 alerts -> confirm bar stays closed and alerts start collapsed.
+    push(richPayload);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    expect(card.shadowRoot?.querySelectorAll(".mv-alert-row").length).toBe(2);
+
+    // Open Custom drawer, then detach hass -> closes drawer, disables controls, and getter returns undefined.
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-custom")!.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).not.toBeNull();
+    const detachable: MeltemHouseControlCard = card;
+    detachable.hass = undefined;
+    await card.updateComplete;
+    expect(detachable.hass).toBeUndefined();
+    expect(card.shadowRoot?.querySelector(".mv-custom-panel")).toBeNull();
+    expect(card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-preset-custom")?.disabled).toBe(
+      true,
+    );
+  });
+
+  it("aborts in-flight sequential batch and airflow writes cleanly on disconnect without stale writes or toasts", async () => {
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    try {
+      // 1) Sequential batch aborts before unit #2 when card disconnects mid-write.
+      let resolveUnit1!: () => void;
+      const batchService = vi.fn(
+        () =>
+          new Promise<void>((res) => {
+            resolveUnit1 = res;
+          }),
+      );
+      const card1 = mountCard<MeltemHouseControlCard>(
+        "mv-test-house-card",
+        { show_header: true },
+        makeSubHass(makeHousePayload(), { callService: batchService }).hass,
+      );
+      await vi.waitFor(() => {
+        expect(card1.shadowRoot?.querySelector(".mv-house-presets-seg")).not.toBeNull();
+      });
+      card1.shadowRoot
+        ?.querySelector<HTMLButtonElement>(".mv-house-presets-seg .mv-preset-btn")
+        ?.click();
+      await card1.updateComplete;
+      expect(batchService).toHaveBeenCalledTimes(1);
+      card1.remove();
+      resolveUnit1();
+      await settle();
+      expect(batchService).toHaveBeenCalledTimes(1);
+      expect(toasts.events).toHaveLength(0);
+
+      // 2) Airflow write resolving after disconnect emits no stale toast.
+      let resolveAirflow!: () => void;
+      const okService = vi.fn(
+        () =>
+          new Promise<void>((res) => {
+            resolveAirflow = res;
+          }),
+      );
+      const card2 = mountCard<MeltemHouseControlCard>(
+        "mv-test-house-card",
+        { show_header: true },
+        makeSubHass(makeRichHousePayload(), { callService: okService }).hass,
+      );
+      await vi.waitFor(() => {
+        expect(card2.shadowRoot?.querySelector('[data-action="return-balanced"]')).not.toBeNull();
+      });
+      card2.shadowRoot
+        ?.querySelector<HTMLButtonElement>('[data-action="return-balanced"]')
+        ?.click();
+      await card2.updateComplete;
+      card2.remove();
+      resolveAirflow();
+      await settle();
+      expect(toasts.events).toHaveLength(0);
+
+      // 3) Airflow write rejecting after disconnect emits no stale error toast.
+      let rejectAirflow!: (err: unknown) => void;
+      const errService = vi.fn(
+        () =>
+          new Promise<void>((_res, rej) => {
+            rejectAirflow = rej;
+          }),
+      );
+      const card3 = mountCard<MeltemHouseControlCard>(
+        "mv-test-house-card",
+        { show_header: true },
+        makeSubHass(makeRichHousePayload(), { callService: errService }).hass,
+      );
+      await vi.waitFor(() => {
+        expect(card3.shadowRoot?.querySelector('[data-action="return-balanced"]')).not.toBeNull();
+      });
+      card3.shadowRoot
+        ?.querySelector<HTMLButtonElement>('[data-action="return-balanced"]')
+        ?.click();
+      await card3.updateComplete;
+      card3.remove();
+      rejectAirflow(new Error("late failure"));
+      await settle();
+      expect(toasts.events).toHaveLength(0);
+    } finally {
+      toasts.stop();
+    }
+  });
+
+  it("avoids redundant fallback WS refetches on display-only setConfig, rejects unsafe cross_ventilation_path, and refreshes on fallback partial/airflow writes", async () => {
+    let wsCalls = 0;
+    const payload = makeRichHousePayload();
+    const callWS = mockCallWS(async () => {
+      wsCalls += 1;
+      return payload;
+    });
+    const callService = vi.fn(async () => {});
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      {
+        type: "custom:meltem-house-control-card",
+        show_header: true,
+        cross_ventilation_path: "javascript:alert(1)",
+      },
+      makeMockHass({ callWS, callService }),
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
+    });
+    // Unsafe cross_ventilation_path is rejected so no broken Studio / Cross-vent button renders.
+    expect(card.shadowRoot?.querySelector(".mv-house-cv-link")).toBeNull();
+    expect(card.shadowRoot?.querySelector('[data-action="open-studio"]')).toBeNull();
+
+    // Display-only setConfig (including null/array/blank inputs) must not spam callWS or drop open confirm bar.
+    const callsAfterInit = wsCalls;
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-off")!.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+
+    card.setConfig({ show_header: false, cross_ventilation_path: "   ", language: "   " });
+    await card.updateComplete;
+    expect(wsCalls).toBe(callsAfterInit);
+    expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+
+    card.setConfig(null as unknown as Record<string, unknown>);
+    card.setConfig(["bad"] as unknown as Record<string, unknown>);
+    await card.updateComplete;
+    expect(wsCalls).toBe(callsAfterInit);
+
+    // Fallback airflow write triggers post-action WS refresh.
+    const callsBeforeAirflow = wsCalls;
+    card.shadowRoot?.querySelector<HTMLButtonElement>('[data-action="return-balanced"]')?.click();
+    await vi.waitFor(() => {
+      expect(wsCalls).toBeGreaterThan(callsBeforeAirflow);
+    });
+    await settle(card);
+
+    // Fallback partial sequential batch failure also refreshes so unit #1's updated state is reflected.
+    const callsBeforePartial = wsCalls;
+    callService.mockReset();
+    callService.mockResolvedValueOnce(undefined);
+    callService.mockRejectedValueOnce(new Error("unit 2 offline"));
+    card.shadowRoot
+      ?.querySelector<HTMLButtonElement>(".mv-house-presets-seg .mv-preset-btn")
+      ?.click();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
+        "Already updated: Living",
+      );
+      expect(wsCalls).toBeGreaterThan(callsBeforePartial);
+    });
+  });
+
+  it("handles banner already-active sensor return, non-intensive/all-off states, non-finite telemetry, actionless alerts, and card metadata", async () => {
+    expect(MeltemHouseControlCard.getStubConfig()).toMatchObject({
+      type: "custom:meltem-house-control-card",
+      show_header: true,
+    });
+    expect(MeltemHouseControlCard.getConfigForm()).toHaveProperty("schema");
+
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const callService = vi.fn(async () => {});
+    const { hass, push } = makeSubHass(
+      makeHousePayload({
+        configured_unit_count: 2,
+        available_unit_count: 2,
+        outdoor_air_temperature: Number.NaN,
+        heat_recovery_power_w: Number.NaN,
+        totals_complete: true,
+        total_airflow_balance: null,
+        unknown_units: [],
+        active_cross_ventilation: {
+          active: true,
+          supply_units: ["Living"],
+          extract_units: ["Bath"],
+          supply_flow: 35,
+          extract_flow: 35,
+        },
+        alerts: [
+          {
+            code: "info_only",
+            severity: "info",
+            title: "Informational notice",
+            detail: "No drill target",
+            unit_key: null,
+            entity_id: "   ",
+            navigation_path: null,
+          },
+        ],
+        units: [
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            operation_mode: "automatic",
+            default_sensor_mode: "automatic",
+            intensive_entity_id: null,
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Bath",
+            operation_mode_entity_id: null,
+            default_sensor_mode: null,
+            intensive_entity_id: null,
+            supply_air_flow: 35,
+            extract_air_flow: 35,
+          }),
+        ],
+      }),
+      { callService },
+    );
+    const card = mountCard<MeltemHouseControlCard>(
+      "mv-test-house-card",
+      { show_header: true },
+      hass,
+    );
+    expect(card.getCardSize()).toBe(3);
+    expect(card.getGridOptions()).toMatchObject({ columns: "full", rows: "auto" });
+
+    try {
+      await vi.waitFor(() => {
+        expect(card.shadowRoot?.querySelector(".mv-cross-banner")).not.toBeNull();
+      });
+
+      // Non-finite outdoor temp & thermal power are omitted; null balance renders Incomplete chip without tooltip.
+      expect(card.shadowRoot?.querySelector(".mv-house-header-end")?.textContent).not.toContain(
+        "Outdoor",
+      );
+      expect(card.shadowRoot?.querySelector(".mv-thermal-row")).toBeNull();
+      expect(card.shadowRoot?.querySelector(".mv-incomplete-wrap")?.textContent).toContain(
+        "Incomplete",
+      );
+      expect(card.shadowRoot?.querySelector(".mv-incomplete-wrap mv-tooltip")).toBeNull();
+
+      // Alert with whitespace entity_id & no navigation_path renders without an action button.
+      expect(card.shadowRoot?.querySelectorAll(".mv-alert-row").length).toBe(1);
+      expect(card.shadowRoot?.querySelector(".mv-house-alert-action")).toBeNull();
+
+      // No intensive-capable units hides the Intensive button.
+      expect(card.shadowRoot?.querySelector(".mv-preset-intensive")).toBeNull();
+
+      // Banner Sensor control when all sensor units are active and plain units are already balanced toasts without writes.
+      card.shadowRoot
+        ?.querySelector<HTMLButtonElement>('.mv-cross-banner [data-action="return-sensor"]')
+        ?.click();
+      await card.updateComplete;
+      expect(callService).not.toHaveBeenCalled();
+      expect(toasts.events.map((e) => e.message)).toContain("Sensor control is already active");
+
+      // All-Off active state highlights .mv-preset-off with aria-pressed="true"; incomplete non-entity flow cells show sr-only unavailable.
+      push(
+        makeHousePayload({
+          gateway_entities: {},
+          totals_complete: false,
+          total_supply_air_flow: null,
+          total_extract_air_flow: null,
+          total_airflow_balance: null,
+          configured_unit_count: 1,
+          available_unit_count: 1,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "off",
+              supply_air_flow: 0,
+              extract_air_flow: 0,
+            }),
+          ],
+        }),
+      );
+      await card.updateComplete;
+      const offBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-preset-off");
+      expect(offBtn?.classList.contains("is-active")).toBe(true);
+      expect(offBtn?.getAttribute("aria-pressed")).toBe("true");
+      expect(card.shadowRoot?.querySelector(".mv-flow-cell .mv-sr-only")?.textContent).toBe(
+        "Unavailable",
+      );
+    } finally {
+      toasts.stop();
+    }
   });
 });

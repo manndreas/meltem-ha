@@ -4,7 +4,7 @@
  * `custom:meltem-climate-chart-card`.
  */
 
-import { extractHaErrorMessage } from "../../errors.ts";
+import { extractHaErrorCode, extractHaErrorMessage } from "../../errors.ts";
 import type { ClimateChartCardI18nKey } from "../../generated/i18n/climate_chart.ts";
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -23,14 +23,14 @@ export type MeltemChartRange = "6h" | "24h" | "7d" | "30d";
 export type ChartStepMode = "linear" | "step-after";
 
 export interface ChartPoint {
-  t: number;
-  v: number;
-  min?: number;
-  max?: number;
+  readonly t: number;
+  readonly v: number;
+  readonly min?: number;
+  readonly max?: number;
   /** True when an outage (`unavailable`/`unknown`) or hourly statistics gap precedes this point. */
-  gapBefore?: boolean;
+  readonly gapBefore?: boolean;
   /** True when the raw history ended in an outage (`unavailable`/`unknown`) after this point. */
-  gapAfter?: boolean;
+  readonly gapAfter?: boolean;
 }
 
 export interface ClimateChartCardConfig {
@@ -50,32 +50,32 @@ export interface ClimateChartCardConfig {
 type ChartSeriesLabelKey = ClimateChartCardI18nKey | CommonUiI18nKey;
 
 export interface ChartSeriesDescriptor {
-  key: string;
-  labelKey?: ChartSeriesLabelKey;
-  labelText?: string;
-  entityId?: string;
-  unitKey?: string;
-  liveFallback?: number | null;
-  color: string;
-  dash?: string;
-  strokeWidth?: number;
-  areaFill?: boolean;
+  readonly key: string;
+  readonly labelKey?: ChartSeriesLabelKey;
+  readonly labelText?: string;
+  readonly entityId?: string;
+  readonly unitKey?: string;
+  readonly liveFallback?: number | null;
+  readonly color: string;
+  readonly dash?: string;
+  readonly strokeWidth?: number;
+  readonly areaFill?: boolean;
 }
 
 export interface YDomain {
-  min: number;
-  max: number;
-  ticks: number[];
+  readonly min: number;
+  readonly max: number;
+  readonly ticks: readonly number[];
 }
 
 export interface SeriesBounds {
-  min: number;
-  max: number;
+  readonly min: number;
+  readonly max: number;
 }
 
-interface LiveValueResult {
-  value: number | null;
-  unavailable: boolean;
+export interface LiveValueResult {
+  readonly value: number | null;
+  readonly unavailable: boolean;
 }
 
 export const PLOT_W = 400;
@@ -89,28 +89,43 @@ export const STATS_GAP_MS = 1.5 * 3_600_000;
 /** Gap threshold for daily `30d` statistics (`36 h`, DST-safe in UTC epoch ms). */
 export const STATS_GAP_MS_DAY = 36 * 3_600_000;
 
-const _AXIS_7D_DATE_OPTS: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric" };
-const _AXIS_30D_DATE_OPTS: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
-const _AXIS_TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
-const _TOOLTIP_7D_OPTS: Intl.DateTimeFormatOptions = {
+const _MAX_DATE_MS = 8_640_000_000_000_000;
+const _MAX_LOCAL_MIDNIGHTS = 400;
+
+const _AXIS_7D_DATE_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
+  weekday: "short",
+  day: "numeric",
+};
+const _AXIS_30D_DATE_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
+  day: "numeric",
+  month: "short",
+};
+const _AXIS_TIME_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
+  hour: "2-digit",
+  minute: "2-digit",
+};
+const _TOOLTIP_7D_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
   weekday: "short",
   day: "numeric",
   month: "short",
   hour: "2-digit",
   minute: "2-digit",
 };
-const _TOOLTIP_30D_OPTS: Intl.DateTimeFormatOptions = {
+const _TOOLTIP_30D_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
   weekday: "short",
   day: "numeric",
   month: "short",
 };
-const _TOOLTIP_CROSS_DAY_OPTS: Intl.DateTimeFormatOptions = {
+const _TOOLTIP_CROSS_DAY_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
   weekday: "short",
   day: "numeric",
   hour: "2-digit",
   minute: "2-digit",
 };
-const _TOOLTIP_TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+const _TOOLTIP_TIME_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
+  hour: "2-digit",
+  minute: "2-digit",
+};
 
 export const RANGE_HOURS: Readonly<Record<MeltemChartRange, number>> = {
   "6h": 6,
@@ -139,7 +154,7 @@ export const METRIC_ICONS: Readonly<Record<MeltemChartMetric, string>> = {
   thermal: "mdi:fire",
 };
 
-const _MULTI_ROOM_PALETTE: ReadonlyArray<{ color: string; dash?: string }> = [
+const _MULTI_ROOM_PALETTE: ReadonlyArray<{ readonly color: string; readonly dash?: string }> = [
   { color: "var(--mc-room-0, #0288d1)" },
   { color: "var(--mc-room-1, #f57c00)" },
   { color: "var(--mc-room-2, #10b981)" },
@@ -283,28 +298,35 @@ export function isStatisticsRange(range: MeltemChartRange): boolean {
   return range === "7d" || range === "30d";
 }
 
+function _normalizeEpochNumber(value: number): number | null {
+  if (!Number.isFinite(value)) return null;
+  const ms = Math.abs(value) < 1e12 ? value * 1000 : value;
+  if (Math.abs(ms) > _MAX_DATE_MS) return null;
+  return ms === 0 ? 0 : ms;
+}
+
 /** Parse epoch seconds, epoch milliseconds, or ISO timestamp into epoch ms. */
 export function toEpochMs(raw: unknown): number | null {
   if (typeof raw === "number") {
-    if (!Number.isFinite(raw)) return null;
-    return Math.abs(raw) < 1e12 ? raw * 1000 : raw;
+    return _normalizeEpochNumber(raw);
   }
   if (typeof raw === "string") {
     const trimmed = raw.trim();
     if (!trimmed) return null;
     const asNum = Number(trimmed);
     if (Number.isFinite(asNum)) {
-      return Math.abs(asNum) < 1e12 ? asNum * 1000 : asNum;
+      return _normalizeEpochNumber(asNum);
     }
     const parsed = Date.parse(trimmed);
-    return Number.isFinite(parsed) ? parsed : null;
+    return Number.isFinite(parsed) && Math.abs(parsed) <= _MAX_DATE_MS ? parsed : null;
   }
   return null;
 }
 
 export function parseFiniteState(raw: unknown): number | null {
   if (typeof raw === "number") {
-    return Number.isFinite(raw) ? raw : null;
+    if (!Number.isFinite(raw)) return null;
+    return raw === 0 ? 0 : raw;
   }
   if (typeof raw === "string") {
     const s = raw.trim().toLowerCase();
@@ -312,12 +334,13 @@ export function parseFiniteState(raw: unknown): number | null {
       return null;
     }
     const n = Number(s);
-    return Number.isFinite(n) ? n : null;
+    if (!Number.isFinite(n)) return null;
+    return n === 0 ? 0 : n;
   }
   return null;
 }
 
-function _sortAndDedupeByTime<T extends { t: number }>(records: T[]): T[] {
+function _sortAndDedupeByTime<T extends { readonly t: number }>(records: T[]): T[] {
   records.sort((a, b) => a.t - b.t);
   const deduped: T[] = [];
   for (const rec of records) {
@@ -341,20 +364,24 @@ export function parseHistorySeries(
   entityId: string,
   windowStartMs?: number,
 ): ChartPoint[] {
-  if (!rawResult || typeof rawResult !== "object") return [];
+  if (!rawResult || typeof rawResult !== "object" || !Object.hasOwn(rawResult, entityId)) {
+    return [];
+  }
   const rawList = (rawResult as Record<string, unknown>)[entityId];
   if (!Array.isArray(rawList)) return [];
 
-  const records: Array<{ t: number; v: number | null }> = [];
+  const records: Array<{ readonly t: number; readonly v: number | null }> = [];
   for (const item of rawList) {
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
-    const rawTs = rec.lu ?? rec.lc ?? rec.last_updated ?? rec.last_changed ?? null;
-    const ts = toEpochMs(rawTs);
+    const ts =
+      toEpochMs(rec.lu) ??
+      toEpochMs(rec.lc) ??
+      toEpochMs(rec.last_updated) ??
+      toEpochMs(rec.last_changed);
     if (ts === null) continue;
-    const rawVal = "s" in rec ? rec.s : rec.state;
-    const val = parseFiniteState(rawVal);
-    records.push({ t: ts, v: val });
+    const rawVal = rec.s !== undefined ? rec.s : rec.state;
+    records.push({ t: ts, v: parseFiniteState(rawVal) });
   }
 
   let dedupedRecords = _sortAndDedupeByTime(records);
@@ -362,8 +389,8 @@ export function parseHistorySeries(
   // Project HA's `include_start_time_state` boundary record (`t <= windowStartMs`) onto
   // `windowStartMs` so curves reach the left plot edge without exposing pre-window hover timestamps.
   if (typeof windowStartMs === "number" && Number.isFinite(windowStartMs)) {
-    let boundaryRec: { t: number; v: number | null } | null = null;
-    const afterStart: Array<{ t: number; v: number | null }> = [];
+    let boundaryRec: { readonly t: number; readonly v: number | null } | null = null;
+    const afterStart: Array<{ readonly t: number; readonly v: number | null }> = [];
     for (const rec of dedupedRecords) {
       if (rec.t <= windowStartMs) {
         boundaryRec = rec;
@@ -393,15 +420,16 @@ export function parseHistorySeries(
       sawGap = true;
       continue;
     }
-    const pt: ChartPoint = { t: rec.t, v: rec.v };
-    if (points.length > 0 && sawGap) {
-      pt.gapBefore = true;
-    }
+    points.push(
+      points.length > 0 && sawGap
+        ? { t: rec.t, v: rec.v, gapBefore: true }
+        : { t: rec.t, v: rec.v },
+    );
     sawGap = false;
-    points.push(pt);
   }
   if (sawGap && points.length > 0) {
-    points[points.length - 1].gapAfter = true;
+    const lastIdx = points.length - 1;
+    points[lastIdx] = { ...points[lastIdx], gapAfter: true };
   }
   return points;
 }
@@ -416,30 +444,30 @@ export function parseStatisticsSeries(
   entityId: string,
   gapMs: number = STATS_GAP_MS,
 ): ChartPoint[] {
-  if (!rawResult || typeof rawResult !== "object") return [];
+  if (!rawResult || typeof rawResult !== "object" || !Object.hasOwn(rawResult, entityId)) {
+    return [];
+  }
   const rawList = (rawResult as Record<string, unknown>)[entityId];
   if (!Array.isArray(rawList)) return [];
 
-  const records: Array<{ t: number; pt: ChartPoint | null }> = [];
+  const effectiveGapMs = Number.isFinite(gapMs) && gapMs > 0 ? gapMs : STATS_GAP_MS;
+  const records: Array<{ readonly t: number; readonly pt: ChartPoint | null }> = [];
   for (const item of rawList) {
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
-    const ts = toEpochMs(rec.start ?? rec.end ?? null);
+    const ts = toEpochMs(rec.start) ?? toEpochMs(rec.end);
     if (ts === null) continue;
-    const meanVal = parseFiniteState(rec.mean);
-    const stateVal = parseFiniteState(rec.state);
-    const val = meanVal ?? stateVal;
+    const val = parseFiniteState(rec.mean) ?? parseFiniteState(rec.state);
     if (val === null) {
       records.push({ t: ts, pt: null });
       continue;
     }
-    const pt: ChartPoint = { t: ts, v: val };
     const minVal = parseFiniteState(rec.min);
     const maxVal = parseFiniteState(rec.max);
-    if (minVal !== null && maxVal !== null) {
-      pt.min = Math.min(minVal, val);
-      pt.max = Math.max(maxVal, val);
-    }
+    const pt: ChartPoint =
+      minVal !== null && maxVal !== null
+        ? { t: ts, v: val, min: Math.min(minVal, val), max: Math.max(maxVal, val) }
+        : { t: ts, v: val };
     records.push({ t: ts, pt });
   }
   const dedupedRecords = _sortAndDedupeByTime(records);
@@ -452,14 +480,13 @@ export function parseStatisticsSeries(
       continue;
     }
     const prev = points.length > 0 ? points[points.length - 1] : null;
-    if (prev && (sawGap || rec.pt.t - prev.t > gapMs)) {
-      rec.pt.gapBefore = true;
-    }
+    const hasGapBefore = prev !== null && (sawGap || rec.pt.t - prev.t > effectiveGapMs);
+    points.push(hasGapBefore ? { ...rec.pt, gapBefore: true } : rec.pt);
     sawGap = false;
-    points.push(rec.pt);
   }
   if (sawGap && points.length > 0) {
-    points[points.length - 1].gapAfter = true;
+    const lastIdx = points.length - 1;
+    points[lastIdx] = { ...points[lastIdx], gapAfter: true };
   }
   return points;
 }
@@ -477,7 +504,7 @@ export function splitSeriesSegments(points: readonly ChartPoint[]): ChartPoint[]
       current.push(pt);
     }
   }
-  if (current.length > 0) segments.push(current);
+  segments.push(current);
   return segments;
 }
 
@@ -485,23 +512,22 @@ function _downsampleContiguousSegment(
   points: readonly ChartPoint[],
   maxBuckets: number,
 ): ChartPoint[] {
-  if (points.length <= maxBuckets * 2 || maxBuckets < 2) {
+  if (points.length <= maxBuckets * 2) {
     return [...points];
   }
   const first = points[0];
   const last = points[points.length - 1];
   const innerCount = points.length - 2;
-  const bucketCount = Math.max(1, maxBuckets - 1);
-  const bucketSize = innerCount / bucketCount;
+  const bucketCount = maxBuckets - 1;
 
   const out: ChartPoint[] = [first];
-  for (let b = 0; b < bucketCount; b++) {
-    const startIdx = 1 + Math.floor(b * bucketSize);
-    const endIdx = Math.min(points.length - 1, 1 + Math.floor((b + 1) * bucketSize));
-    if (startIdx >= endIdx) continue;
+  for (let b = 0; b < bucketCount; b += 1) {
+    // Integer-before-division avoids float drift dropping `points[points.length - 2]` on the final bucket.
+    const startIdx = 1 + Math.floor((b * innerCount) / bucketCount);
+    const endIdx = 1 + Math.floor(((b + 1) * innerCount) / bucketCount);
     let minIdx = startIdx;
     let maxIdx = startIdx;
-    for (let i = startIdx + 1; i < endIdx; i++) {
+    for (let i = startIdx + 1; i < endIdx; i += 1) {
       if (points[i].v < points[minIdx].v) minIdx = i;
       if (points[i].v > points[maxIdx].v) maxIdx = i;
     }
@@ -526,32 +552,37 @@ export function downsampleSeries(
   points: readonly ChartPoint[],
   maxBuckets: number = MAX_DOWNSAMPLE_BUCKETS,
 ): ChartPoint[] {
-  if (points.length <= maxBuckets * 2 || maxBuckets < 2) {
+  if (!Number.isFinite(maxBuckets)) {
+    return [...points];
+  }
+  const buckets = Math.floor(maxBuckets);
+  if (points.length <= buckets * 2 || buckets < 2) {
     return [...points];
   }
   const segments = splitSeriesSegments(points);
   if (segments.length <= 1) {
-    return _downsampleContiguousSegment(points, maxBuckets);
+    return _downsampleContiguousSegment(points, buckets);
   }
   const totalPoints = points.length;
   const out: ChartPoint[] = [];
-  for (let i = 0; i < segments.length; i += 1) {
-    const seg = segments[i];
-    const segBuckets = Math.max(2, Math.round((seg.length / totalPoints) * maxBuckets));
-    const sampled = _downsampleContiguousSegment(seg, segBuckets);
-    if (i > 0 && sampled.length > 0 && !sampled[0].gapBefore) {
-      sampled[0] = { ...sampled[0], gapBefore: true };
-    }
-    out.push(...sampled);
+  for (const seg of segments) {
+    const segBuckets = Math.max(2, Math.round((seg.length / totalPoints) * buckets));
+    out.push(..._downsampleContiguousSegment(seg, segBuckets));
   }
   return out;
+}
+
+type MultiRoomMetric = Exclude<MeltemChartMetric, "airflow" | "thermal">;
+
+function _isMultiRoomMetric(metric: MeltemChartMetric): metric is MultiRoomMetric {
+  return metric !== "airflow" && metric !== "thermal";
 }
 
 /** Return whether relative humidity (`% RH`) history sensors are enabled for `meta`. */
 export function supportsRelativeHumidity(meta: ClimateHistoryMetaPayload | null): boolean {
   if (!meta?.found) return false;
   if (meta.scope === "house") {
-    return (meta.compare_units ?? []).some((u) => Boolean(u.entities.humidity_extract_air));
+    return meta.compare_units.some((u) => Boolean(u.entities.humidity_extract_air));
   }
   return Boolean(meta.entities.humidity_extract_air || meta.entities.humidity_supply_air);
 }
@@ -560,9 +591,7 @@ export function supportsRelativeHumidity(meta: ClimateHistoryMetaPayload | null)
 export function supportsAbsoluteHumidity(meta: ClimateHistoryMetaPayload | null): boolean {
   if (!meta?.found) return false;
   if (meta.scope === "house") {
-    return (meta.compare_units ?? []).some((u) =>
-      Boolean(u.entities.absolute_humidity_extract_air),
-    );
+    return meta.compare_units.some((u) => Boolean(u.entities.absolute_humidity_extract_air));
   }
   return Boolean(
     meta.entities.absolute_humidity_extract_air || meta.entities.absolute_humidity_supply_air,
@@ -577,9 +606,8 @@ export function isMultiRoomComparison(
   return Boolean(
     meta?.found &&
       meta.scope === "house" &&
-      metric !== "airflow" &&
-      metric !== "thermal" &&
-      (meta.compare_units?.length ?? 0) > 0,
+      _isMultiRoomMetric(metric) &&
+      meta.compare_units.length > 0,
   );
 }
 
@@ -588,14 +616,14 @@ export function seriesEntityId(
   descriptor: ChartSeriesDescriptor,
   meta: ClimateHistoryMetaPayload | null,
 ): string | undefined {
-  return descriptor.entityId ?? meta?.entities?.[descriptor.key];
+  return descriptor.entityId ?? meta?.entities[descriptor.key];
 }
 
 function _compareEntityKeyForMetric(
-  metric: MeltemChartMetric,
+  metric: MultiRoomMetric,
   unitEntities: Readonly<Record<string, string>>,
   useAbsHumidity: boolean,
-): string | null {
+): string {
   switch (metric) {
     case "temp":
       return "extract_air_temperature";
@@ -607,8 +635,6 @@ function _compareEntityKeyForMetric(
       return useAbsHumidity ? "absolute_humidity_extract_air" : "humidity_extract_air";
     case "hrv":
       return "heat_recovery_efficiency";
-    default:
-      return null;
   }
 }
 
@@ -618,15 +644,14 @@ export function seriesForMetric(
   meta: ClimateHistoryMetaPayload | null,
   humidityMode: HumidityChartMode = "rh",
 ): ChartSeriesDescriptor[] {
-  if (!meta) return [];
+  if (!meta?.found) return [];
   const useAbs = metric === "humidity" && humidityMode === "abs" && supportsAbsoluteHumidity(meta);
-  if (isMultiRoomComparison(metric, meta)) {
-    const compareUnits = meta.compare_units ?? [];
+  if (meta.scope === "house" && meta.compare_units.length > 0 && _isMultiRoomMetric(metric)) {
+    const compareUnits = meta.compare_units;
     const out: ChartSeriesDescriptor[] = [];
     for (let idx = 0; idx < compareUnits.length; idx += 1) {
       const unit = compareUnits[idx];
       const entityKey = _compareEntityKeyForMetric(metric, unit.entities, useAbs);
-      if (!entityKey) continue;
       const eid = unit.entities[entityKey];
       if (!eid) continue;
       const pal = _MULTI_ROOM_PALETTE[idx % _MULTI_ROOM_PALETTE.length];
@@ -644,7 +669,6 @@ export function seriesForMetric(
     }
     return out;
   }
-  if (!meta.entities) return [];
   if (useAbs) {
     return _ABS_HUMIDITY_SERIES_DEFS.filter((s) => Boolean(meta.entities[s.key]));
   }
@@ -665,12 +689,46 @@ export function availableMetricsForMeta(
 
 function _metricForEntityKey(entityKey: string): MeltemChartMetric | null {
   if (entityKey.includes("temperature")) return "temp";
-  if (entityKey.includes("flow") || entityKey === "airflow_balance") return "airflow";
+  if (entityKey.includes("flow")) return "airflow";
   if (entityKey.includes("co2")) return "co2";
   if (entityKey.includes("voc")) return "voc";
   if (entityKey.includes("humidity")) return "humidity";
   if (entityKey.includes("power")) return "thermal";
   if (entityKey.includes("heat_recovery")) return "hrv";
+  return null;
+}
+
+function _isFahrenheitUnit(unit: string): boolean {
+  const upper = unit.toUpperCase();
+  return upper === "°F" || upper === "F" || upper === "℉";
+}
+
+function _isKelvinUnit(unit: string): boolean {
+  return unit.toUpperCase() === "K";
+}
+
+function _isCfmUnit(unit: string): boolean {
+  return unit === "ft³/min" || unit.toUpperCase() === "CFM";
+}
+
+function _isLitersPerSecondUnit(unit: string): boolean {
+  return unit === "L/s" || unit === "l/s";
+}
+
+function _firstEntityDisplayUnit(
+  metric: MeltemChartMetric,
+  meta: ClimateHistoryMetaPayload | null,
+  states: HassEntities | undefined,
+  humidityMode: HumidityChartMode,
+): string | null {
+  if (!meta || !states) return null;
+  for (const s of seriesForMetric(metric, meta, humidityMode)) {
+    const eid = seriesEntityId(s, meta);
+    const rawUnit = eid ? states[eid]?.attributes?.unit_of_measurement : undefined;
+    if (typeof rawUnit === "string" && rawUnit.trim()) {
+      return rawUnit.trim();
+    }
+  }
   return null;
 }
 
@@ -682,16 +740,8 @@ export function resolveMetricDisplayUnit(
   humidityMode: HumidityChartMode = "rh",
   fallbackTempUnit?: string | null,
 ): string {
-  if (meta && states) {
-    const defs = seriesForMetric(metric, meta, humidityMode);
-    for (const s of defs) {
-      const eid = seriesEntityId(s, meta);
-      const rawUnit = eid ? states[eid]?.attributes?.unit_of_measurement : undefined;
-      if (typeof rawUnit === "string" && rawUnit.trim()) {
-        return rawUnit.trim();
-      }
-    }
-  }
+  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode);
+  if (attrUnit) return attrUnit;
   if (metric === "temp" && typeof fallbackTempUnit === "string" && fallbackTempUnit.trim()) {
     return fallbackTempUnit.trim();
   }
@@ -710,10 +760,8 @@ export function convertNativeToDisplayUnit(
     return convertTemperature(nativeValue, unit);
   }
   if (metric === "airflow") {
-    if (unit === "ft³/min" || unit === "CFM" || unit === "cfm") {
-      return nativeValue * 0.588577779;
-    }
-    if (unit === "L/s" || unit === "l/s") return nativeValue / 3.6;
+    if (_isCfmUnit(unit)) return nativeValue * 0.588577779;
+    if (_isLitersPerSecondUnit(unit)) return nativeValue / 3.6;
     if (unit === "m³/min") return nativeValue / 60;
     return nativeValue;
   }
@@ -731,17 +779,7 @@ export function statisticsUnitsForMetric(
   states: HassEntities | undefined,
   humidityMode: HumidityChartMode = "rh",
 ): Record<string, string> | undefined {
-  if (!meta || !states) return undefined;
-  const defs = seriesForMetric(metric, meta, humidityMode);
-  let attrUnit: string | null = null;
-  for (const s of defs) {
-    const eid = seriesEntityId(s, meta);
-    const rawUnit = eid ? states[eid]?.attributes?.unit_of_measurement : undefined;
-    if (typeof rawUnit === "string" && rawUnit.trim()) {
-      attrUnit = rawUnit.trim();
-      break;
-    }
-  }
+  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode);
   if (!attrUnit) return undefined;
   if (metric === "temp") return { temperature: attrUnit };
   if (metric === "airflow") return { volume_flow_rate: attrUnit };
@@ -824,13 +862,18 @@ export function thresholdForMetric(
   humidityMode: HumidityChartMode = "rh",
 ): number | null {
   if (!meta || meta.scope === "house") return null;
-  if (metric === "co2" && typeof meta.co2_starting_point === "number") {
+  if (
+    metric === "co2" &&
+    typeof meta.co2_starting_point === "number" &&
+    Number.isFinite(meta.co2_starting_point)
+  ) {
     return meta.co2_starting_point;
   }
   if (
     metric === "humidity" &&
     humidityMode === "rh" &&
-    typeof meta.humidity_starting_point === "number"
+    typeof meta.humidity_starting_point === "number" &&
+    Number.isFinite(meta.humidity_starting_point)
   ) {
     return meta.humidity_starting_point;
   }
@@ -855,6 +898,12 @@ export function isThresholdControlActive(
 
 const _NICE_STEP_FACTORS = [1, 2, 2.5, 5, 10] as const;
 
+function _roundTick(value: number, step: number): number {
+  if (Math.abs(value) < step * 1e-6) return 0;
+  const decimals = Math.max(0, Math.min(8, Math.ceil(-Math.log10(step)) + 2));
+  return Number(value.toFixed(decimals));
+}
+
 function _buildCandidateTicks(
   lo: number,
   hi: number,
@@ -862,20 +911,18 @@ function _buildCandidateTicks(
   clampZero: boolean,
   clampHundred: boolean,
 ): number[] {
-  const niceMin = clampZero
-    ? Math.max(0, Math.floor(lo / step) * step)
-    : Math.floor(lo / step) * step;
-  const niceMax = clampHundred
-    ? Math.min(100, Math.ceil(hi / step) * step)
-    : Math.ceil(hi / step) * step;
+  const rawMin = Math.floor(lo / step + 1e-9) * step;
+  const rawMax = Math.ceil(hi / step - 1e-9) * step;
+  const niceMin = clampZero ? Math.max(0, rawMin) : rawMin;
+  const niceMax = clampHundred ? Math.min(100, rawMax) : rawMax;
+  const steps = Math.floor((niceMax - niceMin) / step + 1e-9);
+  if (steps < 1 || steps > 10) return [];
   const ticks: number[] = [];
-  for (let tick = niceMin; tick <= niceMax + step * 0.001; tick += step) {
-    const raw = Number(tick.toFixed(4));
-    const rounded = raw === 0 ? 0 : raw;
+  for (let i = 0; i <= steps; i += 1) {
+    const rounded = _roundTick(niceMin + i * step, step);
     if (ticks.length === 0 || ticks[ticks.length - 1] !== rounded) {
       ticks.push(rounded);
     }
-    if (ticks.length > 9) break;
   }
   return ticks;
 }
@@ -890,26 +937,34 @@ function _selectNiceTicks(
   clampZero: boolean,
   clampHundred: boolean,
 ): number[] {
-  const span = Math.max(0.001, hi - lo);
+  const span = Math.max(1e-6, hi - lo);
   const rawStep = span / 5;
   const exp = Math.floor(Math.log10(rawStep));
-  const candidates: number[] = [];
+  const candidateSet = new Set<number>();
   for (const e of [exp - 1, exp, exp + 1]) {
     const pow = 10 ** e;
     for (const f of _NICE_STEP_FACTORS) {
       const s = Number((f * pow).toPrecision(6));
-      if (s > 0 && !candidates.includes(s)) candidates.push(s);
+      if (s > 0 && Number.isFinite(s)) candidateSet.add(s);
     }
   }
-  candidates.sort((a, b) => a - b);
+  const candidates = Array.from(candidateSet).sort((a, b) => a - b);
 
   let bestTicks: number[] | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
+  let fallbackTicks: number[] | null = null;
+  let fallbackDist = Number.POSITIVE_INFINITY;
   for (const step of candidates) {
     const ticks = _buildCandidateTicks(lo, hi, step, clampZero, clampHundred);
     const intervals = ticks.length - 1;
+    if (intervals < 1) continue;
+    const dist = Math.abs(intervals - 4);
+    if (dist < fallbackDist) {
+      fallbackDist = dist;
+      fallbackTicks = ticks;
+    }
     if (intervals < 3 || intervals > 6) continue;
-    const domSpan = Math.max(0.001, ticks[ticks.length - 1] - ticks[0]);
+    const domSpan = Math.max(1e-6, ticks[ticks.length - 1] - ticks[0]);
     const waste = (domSpan - span) / domSpan;
     // Prefer 4–5 intervals with minimal unused headroom; penalize 6 intervals slightly.
     const intervalPenalty = intervals === 6 ? 0.14 : intervals === 3 ? 0.08 : 0;
@@ -919,9 +974,30 @@ function _selectNiceTicks(
       bestTicks = ticks;
     }
   }
-  if (bestTicks) return bestTicks;
-  const fallbackExp = Math.floor(Math.log10(Math.max(0.001, span / 4)));
-  return _buildCandidateTicks(lo, hi, 10 ** fallbackExp, clampZero, clampHundred);
+  return bestTicks ?? fallbackTicks ?? [lo, hi];
+}
+
+function _emptyYDomain(metric: MeltemChartMetric, unit: string, isAbsHum: boolean): YDomain {
+  if (metric === "airflow") {
+    if (_isCfmUnit(unit)) return { min: 0, max: 60, ticks: [0, 15, 30, 45, 60] };
+    if (_isLitersPerSecondUnit(unit)) return { min: 0, max: 30, ticks: [0, 10, 20, 30] };
+    if (unit === "m³/min") return { min: 0, max: 2, ticks: [0, 0.5, 1, 1.5, 2] };
+    return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
+  }
+  if (metric === "temp") {
+    if (_isFahrenheitUnit(unit)) return { min: 30, max: 80, ticks: [30, 40, 50, 60, 70, 80] };
+    if (_isKelvinUnit(unit)) return { min: 270, max: 300, ticks: [270, 280, 290, 300] };
+    return { min: 0, max: 25, ticks: [0, 5, 10, 15, 20, 25] };
+  }
+  if (metric === "co2") return { min: 400, max: 1200, ticks: [400, 600, 800, 1000, 1200] };
+  if (metric === "voc") return { min: 0, max: 1000, ticks: [0, 250, 500, 750, 1000] };
+  if (isAbsHum) return { min: 0, max: 16, ticks: [0, 4, 8, 12, 16] };
+  if (metric === "humidity") return { min: 30, max: 80, ticks: [30, 40, 50, 60, 70, 80] };
+  if (metric === "thermal") {
+    if (unit === "kW") return { min: 0, max: 1, ticks: [0, 0.25, 0.5, 0.75, 1] };
+    return { min: 0, max: 500, ticks: [0, 100, 200, 300, 400, 500] };
+  }
+  return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
 }
 
 /** Compute clean Y-axis domain & ticks covering all active series and optional threshold. */
@@ -933,67 +1009,48 @@ export function computeMultiSeriesYDomain(
   displayUnit?: string,
   humidityMode: HumidityChartMode = "rh",
 ): YDomain {
-  const vals: number[] = [];
-  for (const pts of Object.values(seriesMap)) {
-    for (const pt of pts) {
-      vals.push(pt.v);
-      if (includeMinMax) {
-        if (pt.min !== undefined) vals.push(pt.min);
-        if (pt.max !== undefined) vals.push(pt.max);
-      }
-    }
-  }
-  if (thresholdValue !== null && Number.isFinite(thresholdValue)) {
-    vals.push(thresholdValue);
-  }
-
+  const bounds = computeMultiSeriesBounds(seriesMap, includeMinMax);
+  const hasThreshold = thresholdValue !== null && Number.isFinite(thresholdValue);
   const isAbsHum = metric === "humidity" && humidityMode === "abs";
   const unit = displayUnit?.trim() || metricYAxisUnit(metric, humidityMode);
-  if (vals.length === 0) {
-    if (metric === "airflow") {
-      if (unit === "ft³/min" || unit === "CFM" || unit === "cfm") {
-        return { min: 0, max: 60, ticks: [0, 15, 30, 45, 60] };
-      }
-      return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
-    }
-    if (metric === "temp") {
-      if (unit === "°F" || unit === "F") {
-        return { min: 30, max: 80, ticks: [30, 40, 50, 60, 70, 80] };
-      }
-      return { min: 0, max: 25, ticks: [0, 5, 10, 15, 20, 25] };
-    }
-    if (metric === "co2") return { min: 400, max: 1200, ticks: [400, 600, 800, 1000, 1200] };
-    if (metric === "voc") return { min: 0, max: 1000, ticks: [0, 250, 500, 750, 1000] };
-    if (isAbsHum) return { min: 0, max: 16, ticks: [0, 4, 8, 12, 16] };
-    if (metric === "humidity") return { min: 30, max: 80, ticks: [30, 40, 50, 60, 70, 80] };
-    if (metric === "thermal") {
-      if (unit === "kW") return { min: 0, max: 1, ticks: [0, 0.25, 0.5, 0.75, 1] };
-      return { min: 0, max: 500, ticks: [0, 100, 200, 300, 400, 500] };
-    }
-    return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
+
+  if (!bounds && !hasThreshold) {
+    return _emptyYDomain(metric, unit, isAbsHum);
   }
 
-  let lo = Math.min(...vals);
-  let hi = Math.max(...vals);
+  const rawMin =
+    bounds && hasThreshold
+      ? Math.min(bounds.min, thresholdValue)
+      : bounds
+        ? bounds.min
+        : (thresholdValue as number);
+  const rawMax =
+    bounds && hasThreshold
+      ? Math.max(bounds.max, thresholdValue)
+      : bounds
+        ? bounds.max
+        : (thresholdValue as number);
+
+  let lo = rawMin;
+  let hi = rawMax;
 
   if (metric === "airflow") {
-    lo = 0;
-    const minTop =
-      unit === "ft³/min" || unit === "CFM" || unit === "cfm"
-        ? 25
-        : unit === "L/s" || unit === "l/s"
-          ? 12
-          : unit === "m³/min"
-            ? 1
-            : 40;
+    if (rawMin >= 0) lo = 0;
+    const minTop = _isCfmUnit(unit)
+      ? 25
+      : _isLitersPerSecondUnit(unit)
+        ? 12
+        : unit === "m³/min"
+          ? 1
+          : 40;
     hi = Math.max(hi, minTop);
   } else if (metric === "thermal") {
-    lo = 0;
+    if (rawMin >= 0) lo = 0;
     hi = Math.max(hi, unit === "kW" ? 0.5 : 50);
   } else {
     const minSpan =
       metric === "temp"
-        ? unit === "°F" || unit === "F"
+        ? _isFahrenheitUnit(unit)
           ? 8
           : 4
         : metric === "co2"
@@ -1002,9 +1059,7 @@ export function computeMultiSeriesYDomain(
             ? 200
             : isAbsHum
               ? 3
-              : metric === "hrv"
-                ? 20
-                : 20;
+              : 20;
     if (hi - lo < minSpan) {
       const mid = (lo + hi) / 2;
       lo = mid - minSpan / 2;
@@ -1013,30 +1068,25 @@ export function computeMultiSeriesYDomain(
   }
 
   const pad = (hi - lo) * 0.06;
-  if (metric !== "airflow" && metric !== "thermal") lo -= pad;
+  const zeroBaselineMetric = metric === "airflow" || metric === "thermal";
+  if (!zeroBaselineMetric || rawMin < 0) lo -= pad;
   hi += pad;
 
-  const clampZero =
-    metric === "airflow" ||
-    metric === "thermal" ||
-    metric === "co2" ||
-    metric === "voc" ||
-    metric === "humidity" ||
-    metric === "hrv";
-  const clampHundred = (metric === "humidity" && !isAbsHum) || metric === "hrv";
+  const clampZero = rawMin >= 0 && metric !== "temp";
+  const clampHundred = rawMax <= 100 && ((metric === "humidity" && !isAbsHum) || metric === "hrv");
 
   if (clampZero) lo = Math.max(0, lo);
   if (clampHundred) hi = Math.min(100, hi);
 
   const ticks = _selectNiceTicks(lo, hi, clampZero, clampHundred);
   return {
-    min: ticks[0] ?? lo,
-    max: ticks[ticks.length - 1] ?? hi,
+    min: ticks[0],
+    max: ticks[ticks.length - 1],
     ticks,
   };
 }
 
-/** Compute observed `[min, max]` across all visible series. */
+/** Compute observed finite `[min, max]` across all visible series. */
 export function computeMultiSeriesBounds(
   seriesMap: Readonly<Record<string, readonly ChartPoint[]>>,
   includeMinMax = true,
@@ -1045,11 +1095,13 @@ export function computeMultiSeriesBounds(
   let max = Number.NEGATIVE_INFINITY;
   for (const pts of Object.values(seriesMap)) {
     for (const pt of pts) {
-      if (pt.v < min) min = pt.v;
-      if (pt.v > max) max = pt.v;
+      if (Number.isFinite(pt.v)) {
+        if (pt.v < min) min = pt.v;
+        if (pt.v > max) max = pt.v;
+      }
       if (includeMinMax) {
-        if (pt.min !== undefined && pt.min < min) min = pt.min;
-        if (pt.max !== undefined && pt.max > max) max = pt.max;
+        if (pt.min !== undefined && Number.isFinite(pt.min) && pt.min < min) min = pt.min;
+        if (pt.max !== undefined && Number.isFinite(pt.max) && pt.max > max) max = pt.max;
       }
     }
   }
@@ -1061,7 +1113,7 @@ export function computeMultiSeriesBounds(
  * Sample a sorted history series at `targetMs` using linear interpolation or
  * `step-after` plateau holding matching the rendered SVG curve.
  * Returns `null` inside outage/statistics gaps (`gapBefore`) and outside the recorded span
- * unless `clampEnds` is explicitly set to `true`.
+ * unless `clampEnds` is explicitly set to `true` (and no boundary outage marker blocks clamping).
  */
 export function interpolateSeriesAtTimestamp(
   points: readonly ChartPoint[],
@@ -1069,16 +1121,17 @@ export function interpolateSeriesAtTimestamp(
   clampEnds = false,
   stepMode: ChartStepMode = "linear",
 ): number | null {
-  if (points.length === 0) return null;
-  if (targetMs < points[0].t) return clampEnds ? points[0].v : null;
-  if (targetMs === points[0].t) return points[0].v;
+  if (points.length === 0 || !Number.isFinite(targetMs)) return null;
+  const first = points[0];
+  if (targetMs < first.t) return clampEnds && !first.gapBefore ? first.v : null;
+  if (targetMs === first.t) return first.v;
   const last = points[points.length - 1];
-  if (targetMs > last.t) return clampEnds ? last.v : null;
+  if (targetMs > last.t) return clampEnds && !last.gapAfter ? last.v : null;
   if (targetMs === last.t) return last.v;
   let lo = 0;
   let hi = points.length - 1;
   while (lo + 1 < hi) {
-    const mid = (lo + hi) >> 1;
+    const mid = (lo + hi) >>> 1;
     if (points[mid].t <= targetMs) {
       lo = mid;
     } else {
@@ -1088,22 +1141,19 @@ export function interpolateSeriesAtTimestamp(
   const a = points[lo];
   const b = points[hi];
   if (targetMs === a.t) return a.v;
-  if (targetMs === b.t) return b.v;
   if (b.gapBefore) return null;
   if (stepMode === "step-after") return a.v;
-  const dt = b.t - a.t;
-  if (dt <= 0) return a.v;
-  const frac = (targetMs - a.t) / dt;
+  const frac = (targetMs - a.t) / (b.t - a.t);
   return a.v + frac * (b.v - a.v);
 }
 
 /** Binary search for the nearest point index to `targetMs`. */
 export function findNearestPointIndex(points: readonly ChartPoint[], targetMs: number): number {
-  if (points.length === 0) return -1;
+  if (points.length === 0 || !Number.isFinite(targetMs)) return -1;
   let lo = 0;
   let hi = points.length - 1;
   while (lo < hi) {
-    const mid = (lo + hi) >> 1;
+    const mid = (lo + hi) >>> 1;
     if (points[mid].t < targetMs) {
       lo = mid + 1;
     } else {
@@ -1119,11 +1169,17 @@ export function findNearestPointIndex(points: readonly ChartPoint[], targetMs: n
 }
 
 export function xForTime(tsMs: number, startMs: number, endMs: number): number {
+  if (!Number.isFinite(tsMs) || !Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    return 0;
+  }
   const span = Math.max(1, endMs - startMs);
   return Math.max(0, Math.min(PLOT_W, ((tsMs - startMs) / span) * PLOT_W));
 }
 
 export function yForValue(value: number, yDomain: YDomain): number {
+  if (!Number.isFinite(value) || !Number.isFinite(yDomain.min) || !Number.isFinite(yDomain.max)) {
+    return PLOT_H - PLOT_PAD_Y;
+  }
   const span = Math.max(0.0001, yDomain.max - yDomain.min);
   const clamped = Math.max(yDomain.min, Math.min(yDomain.max, value));
   const innerH = PLOT_H - 2 * PLOT_PAD_Y;
@@ -1137,7 +1193,6 @@ function _buildSegmentLinePath(
   yDomain: YDomain,
   stepMode: ChartStepMode = "linear",
 ): string {
-  if (points.length === 0) return "";
   if (points.length === 1) {
     const x = xForTime(points[0].t, startMs, endMs).toFixed(2);
     const y = yForValue(points[0].v, yDomain).toFixed(2);
@@ -1164,7 +1219,6 @@ export function buildLinePath(
   if (points.length === 0) return "";
   return splitSeriesSegments(points)
     .map((seg) => _buildSegmentLinePath(seg, startMs, endMs, yDomain, stepMode))
-    .filter(Boolean)
     .join(" ");
 }
 
@@ -1188,6 +1242,43 @@ export function buildAreaPath(
   return parts.join(" ");
 }
 
+interface EnvelopeChartPoint extends ChartPoint {
+  readonly min: number;
+  readonly max: number;
+}
+
+function _hasFiniteEnvelope(pt: ChartPoint): pt is EnvelopeChartPoint {
+  return (
+    pt.min !== undefined &&
+    pt.max !== undefined &&
+    Number.isFinite(pt.min) &&
+    Number.isFinite(pt.max)
+  );
+}
+
+function _encodeEnvelopeRun(
+  run: readonly EnvelopeChartPoint[],
+  startMs: number,
+  endMs: number,
+  yDomain: YDomain,
+): string {
+  const cmds: string[] = [];
+  for (let i = 0; i < run.length; i += 1) {
+    const pt = run[i];
+    const x = xForTime(pt.t, startMs, endMs).toFixed(2);
+    const y = yForValue(pt.max, yDomain).toFixed(2);
+    cmds.push(`${i === 0 ? "M" : "L"}${x},${y}`);
+  }
+  for (let i = run.length - 1; i >= 0; i -= 1) {
+    const pt = run[i];
+    const x = xForTime(pt.t, startMs, endMs).toFixed(2);
+    const y = yForValue(pt.min, yDomain).toFixed(2);
+    cmds.push(`L${x},${y}`);
+  }
+  cmds.push("Z");
+  return cmds.join(" ");
+}
+
 export function buildMinMaxBandPath(
   points: readonly ChartPoint[],
   startMs: number,
@@ -1196,57 +1287,52 @@ export function buildMinMaxBandPath(
 ): string {
   const parts: string[] = [];
   for (const seg of splitSeriesSegments(points)) {
-    const withEnv = seg.filter((p) => p.min !== undefined && p.max !== undefined);
-    if (withEnv.length < 2) continue;
-    const upper = withEnv
-      .map((pt, idx) => {
-        const x = xForTime(pt.t, startMs, endMs).toFixed(2);
-        const y = yForValue(pt.max ?? pt.v, yDomain).toFixed(2);
-        return `${idx === 0 ? "M" : "L"}${x},${y}`;
-      })
-      .join(" ");
-    const lower = [...withEnv]
-      .reverse()
-      .map((pt) => {
-        const x = xForTime(pt.t, startMs, endMs).toFixed(2);
-        const y = yForValue(pt.min ?? pt.v, yDomain).toFixed(2);
-        return `L${x},${y}`;
-      })
-      .join(" ");
-    parts.push(`${upper} ${lower} Z`);
+    let run: EnvelopeChartPoint[] = [];
+    for (const pt of seg) {
+      if (_hasFiniteEnvelope(pt)) {
+        run.push(pt);
+      } else {
+        if (run.length >= 2) {
+          parts.push(_encodeEnvelopeRun(run, startMs, endMs, yDomain));
+        }
+        run = [];
+      }
+    }
+    if (run.length >= 2) {
+      parts.push(_encodeEnvelopeRun(run, startMs, endMs, yDomain));
+    }
   }
   return parts.join(" ");
 }
 
 export interface TempDeltaPolygons {
-  gainPath: string;
-  coolingPath: string;
-  avgDelta: number | null;
-  mode: "gain" | "cooling" | "mixed" | "none";
+  readonly gainPath: string;
+  readonly coolingPath: string;
+  readonly avgDelta: number | null;
+  readonly mode: "gain" | "cooling" | "mixed" | "none";
 }
 
 function _encodeTempDeltaRun(
-  pairs: ReadonlyArray<{ t: number; sup: number; out: number }>,
+  pairs: ReadonlyArray<{ readonly t: number; readonly sup: number; readonly out: number }>,
   startMs: number,
   endMs: number,
   yDomain: YDomain,
 ): string {
-  const forward = pairs
-    .map((p, idx) => {
-      const x = xForTime(p.t, startMs, endMs).toFixed(2);
-      const y = yForValue(p.sup, yDomain).toFixed(2);
-      return `${idx === 0 ? "M" : "L"}${x},${y}`;
-    })
-    .join(" ");
-  const backward = [...pairs]
-    .reverse()
-    .map((p) => {
-      const x = xForTime(p.t, startMs, endMs).toFixed(2);
-      const y = yForValue(p.out, yDomain).toFixed(2);
-      return `L${x},${y}`;
-    })
-    .join(" ");
-  return `${forward} ${backward} Z`;
+  const cmds: string[] = [];
+  for (let i = 0; i < pairs.length; i += 1) {
+    const p = pairs[i];
+    const x = xForTime(p.t, startMs, endMs).toFixed(2);
+    const y = yForValue(p.sup, yDomain).toFixed(2);
+    cmds.push(`${i === 0 ? "M" : "L"}${x},${y}`);
+  }
+  for (let i = pairs.length - 1; i >= 0; i -= 1) {
+    const p = pairs[i];
+    const x = xForTime(p.t, startMs, endMs).toFixed(2);
+    const y = yForValue(p.out, yDomain).toFixed(2);
+    cmds.push(`L${x},${y}`);
+  }
+  cmds.push("Z");
+  return cmds.join(" ");
 }
 
 /**
@@ -1269,7 +1355,10 @@ export function buildTempDeltaPolygons(
     supplyPts[supplyPts.length - 1].t,
     outdoorPts[outdoorPts.length - 1].t,
   );
-  const useOverlap = outdoorPts.length >= 2 && overlapEnd > overlapStart;
+  if (outdoorPts.length >= 2 && overlapEnd <= overlapStart) {
+    return { gainPath: "", coolingPath: "", avgDelta: null, mode: "none" };
+  }
+  const useOverlap = outdoorPts.length >= 2;
   const tsSet = new Set<number>();
   for (const pt of supplyPts) {
     if (!useOverlap || (pt.t >= overlapStart && pt.t <= overlapEnd)) {
@@ -1289,7 +1378,7 @@ export function buildTempDeltaPolygons(
   }
 
   const clamp = !useOverlap;
-  type Pair = { t: number; sup: number; out: number };
+  type Pair = { readonly t: number; readonly sup: number; readonly out: number };
   const rawRuns: Pair[][] = [];
   let current: Pair[] = [];
 
@@ -1354,10 +1443,15 @@ export function buildTempDeltaPolygons(
         pushSub(sub, subSign);
         sub = [crossPt, next];
         subSign = nextSign;
-      } else {
-        if (dPrev === 0 && dNext !== 0) {
-          subSign = nextSign;
+      } else if (dPrev === 0 && dNext !== 0) {
+        if (sub.length > 1 && nextSign !== subSign) {
+          pushSub(sub, subSign);
+          sub = [prev, next];
+        } else {
+          sub.push(next);
         }
+        subSign = nextSign;
+      } else {
         sub.push(next);
       }
     }
@@ -1370,7 +1464,7 @@ export function buildTempDeltaPolygons(
   const coolingPath = coolingRuns
     .map((pairs) => _encodeTempDeltaRun(pairs, startMs, endMs, yDomain))
     .join(" ");
-  const avgDelta = totalWeight > 0 ? Math.round((weightedSum / totalWeight) * 10) / 10 : null;
+  const avgDelta = totalWeight > 0 ? Math.round((weightedSum / totalWeight) * 10) / 10 || 0 : null;
   const mode: TempDeltaPolygons["mode"] =
     gainPath && coolingPath ? "mixed" : gainPath ? "gain" : coolingPath ? "cooling" : "none";
   return { gainPath, coolingPath, avgDelta, mode };
@@ -1378,9 +1472,8 @@ export function buildTempDeltaPolygons(
 
 /** Return true when a WS error indicates the optional HA `recorder` integration is absent. */
 export function isRecorderUnavailableError(err: unknown): boolean {
-  if (err && typeof err === "object") {
-    const code = (err as Record<string, unknown>).code;
-    if (code === "unknown_command") return true;
+  if (extractHaErrorCode(err)?.toLowerCase() === "unknown_command") {
+    return true;
   }
   const msg = extractHaErrorMessage(err).toLowerCase();
   return (
@@ -1394,10 +1487,10 @@ export function isRecorderUnavailableError(err: unknown): boolean {
 }
 
 export function resolveYTickDecimals(ticks: readonly number[]): number {
-  if (ticks.some((t) => Math.abs(Math.round(t * 10) - t * 10) > 1e-4)) {
+  if (ticks.some((t) => Number.isFinite(t) && Math.abs(Math.round(t * 10) - t * 10) > 1e-4)) {
     return 2;
   }
-  if (ticks.some((t) => Math.abs(Math.round(t) - t) > 1e-4)) {
+  if (ticks.some((t) => Number.isFinite(t) && Math.abs(Math.round(t) - t) > 1e-4)) {
     return 1;
   }
   return 0;
@@ -1405,7 +1498,7 @@ export function resolveYTickDecimals(ticks: readonly number[]): number {
 
 /** Decimal precision for non-m³/h airflow display units (`L/s` / `m³/min` -> 1, else 0). */
 export function airflowDecimals(unit: string): number {
-  return unit === "L/s" || unit === "l/s" || unit === "m³/min" ? 1 : 0;
+  return _isLitersPerSecondUnit(unit) || unit === "m³/min" ? 1 : 0;
 }
 
 export function metricYAxisUnit(
@@ -1448,7 +1541,7 @@ export function formatChartValue(
   }
   if (metric === "co2" || metric === "voc") {
     const u = unit?.trim() || "ppm";
-    return `${Math.round(value)}\u00a0${u}`;
+    return `${formatDecimal(value, 0, lang)}\u00a0${u}`;
   }
   if (metric === "thermal") {
     const u = unit?.trim() || "W";
@@ -1490,15 +1583,15 @@ export function formatAxisTime(tsMs: number, range: MeltemChartRange, lang: stri
 }
 
 export interface XAxisTick {
-  frac: number;
-  label: string;
-  align: "start" | "mid" | "end";
-  isSecondary: boolean;
+  readonly frac: number;
+  readonly label: string;
+  readonly align: "start" | "mid" | "end";
+  readonly isSecondary: boolean;
 }
 
 export interface DayBoundaryMarker {
-  frac: number;
-  label: string;
+  readonly frac: number;
+  readonly label: string;
 }
 
 function _evenlySpacedTicks(
@@ -1517,6 +1610,15 @@ function _evenlySpacedTicks(
 }
 
 function _collectLocalMidnights(startMs: number, endMs: number): number[] {
+  if (
+    !Number.isFinite(startMs) ||
+    !Number.isFinite(endMs) ||
+    endMs <= startMs ||
+    Math.abs(startMs) > _MAX_DATE_MS ||
+    Math.abs(endMs) > _MAX_DATE_MS
+  ) {
+    return [];
+  }
   const startDate = new Date(startMs);
   const cursor = new Date(
     startDate.getFullYear(),
@@ -1528,8 +1630,10 @@ function _collectLocalMidnights(startMs: number, endMs: number): number[] {
     0,
   );
   const midnights: number[] = [];
-  while (cursor.getTime() < endMs) {
-    midnights.push(cursor.getTime());
+  while (midnights.length < _MAX_LOCAL_MIDNIGHTS) {
+    const ts = cursor.getTime();
+    if (!Number.isFinite(ts) || ts >= endMs) break;
+    midnights.push(ts);
     cursor.setDate(cursor.getDate() + 1);
   }
   return midnights;
@@ -1595,12 +1699,12 @@ export function computeMidnightMarkers(
   return markers;
 }
 
-/** Find the maximum point `{ t, v }` across a single series. */
+/** Find the maximum finite point `{ t, v }` across a single series. */
 export function findSeriesPeak(points: readonly ChartPoint[]): ChartPoint | null {
-  if (points.length === 0) return null;
-  let peak = points[0];
-  for (let i = 1; i < points.length; i += 1) {
-    if (points[i].v > peak.v) peak = points[i];
+  let peak: ChartPoint | null = null;
+  for (const pt of points) {
+    if (!Number.isFinite(pt.v)) continue;
+    if (peak === null || pt.v > peak.v) peak = pt;
   }
   return peak;
 }

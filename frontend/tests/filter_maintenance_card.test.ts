@@ -27,10 +27,19 @@ describe("filter-maintenance-logic pure helpers", () => {
     expect(
       filterUrgency(makeFilter({ filter_change_due: true, days_until_filter_change: 45 })),
     ).toBe("due");
+    expect(
+      filterUrgency(makeFilter({ filter_change_due: true, days_until_filter_change: Number.NaN })),
+    ).toBe("due");
     expect(filterUrgency(makeFilter({ days_until_filter_change: -5 }))).toBe("due");
+    expect(filterUrgency(makeFilter({ days_until_filter_change: -0.4 }))).toBe("due");
+    expect(filterUrgency(makeFilter({ days_until_filter_change: -0 }))).toBe("due");
     expect(filterUrgency(makeFilter({ days_until_filter_change: 0 }))).toBe("due");
+    expect(filterUrgency(makeFilter({ days_until_filter_change: 0.4 }))).toBe("due");
+    expect(filterUrgency(makeFilter({ days_until_filter_change: 0.5 }))).toBe("soon");
     expect(filterUrgency(makeFilter({ days_until_filter_change: 15 }))).toBe("soon");
     expect(filterUrgency(makeFilter({ days_until_filter_change: 30 }))).toBe("soon");
+    expect(filterUrgency(makeFilter({ days_until_filter_change: 30.4 }))).toBe("soon");
+    expect(filterUrgency(makeFilter({ days_until_filter_change: 30.5 }))).toBe("ok");
     expect(filterUrgency(makeFilter({ days_until_filter_change: 31 }))).toBe("ok");
     expect(filterUrgency(makeFilter({ days_until_filter_change: 90 }))).toBe("ok");
     expect(
@@ -43,22 +52,53 @@ describe("filter-maintenance-logic pure helpers", () => {
         makeFilter({ available: true, filter_change_due: null, days_until_filter_change: null }),
       ),
     ).toBe("unknown");
+    for (const nonFinite of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(
+        filterUrgency(makeFilter({ available: true, days_until_filter_change: nonFinite })),
+      ).toBe("unknown");
+      expect(
+        filterUrgency(makeFilter({ available: false, days_until_filter_change: nonFinite })),
+      ).toBe("unavailable");
+    }
 
     // Monotonic usage scale: 0% new (365d Meltem runtime cycle) -> 100% due (0d/due); null for unknown/unavailable.
     expect(filterBarPercent(makeFilter({ filter_change_due: true }))).toBe(100);
+    expect(
+      filterBarPercent(
+        makeFilter({ filter_change_due: true, days_until_filter_change: Number.NaN }),
+      ),
+    ).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: -5 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: -0 }))).toBe(100);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 0 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.4 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.5 }))).toBe(100);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(100);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 15 }))).toBe(96);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 30 }))).toBe(92);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30.4 }))).toBe(92);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 90 }))).toBe(75);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 180 }))).toBe(51);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 185 }))).toBe(49);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 365 }))).toBe(0);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 400 }))).toBe(0);
+    expect(Object.is(filterBarPercent(makeFilter({ days_until_filter_change: 365 })), 0)).toBe(
+      true,
+    );
+    expect(Object.is(filterBarPercent(makeFilter({ days_until_filter_change: 400 })), 0)).toBe(
+      true,
+    );
+    expect(
+      Object.is(
+        filterBarPercent(makeFilter({ days_until_filter_change: Number.MAX_SAFE_INTEGER })),
+        0,
+      ),
+    ).toBe(true);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: null }))).toBeNull();
     expect(
       filterBarPercent(makeFilter({ available: false, days_until_filter_change: null })),
     ).toBeNull();
+    for (const nonFinite of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(filterBarPercent(makeFilter({ days_until_filter_change: nonFinite }))).toBeNull();
+    }
 
     const mixedSummary = summarizeFilters([
       makeFilter({ filter_change_due: true }),
@@ -85,30 +125,74 @@ describe("filter-maintenance-logic pure helpers", () => {
       filterCardTone(
         summarizeFilters([
           makeFilter({ days_until_filter_change: 120 }),
+          makeFilter({ available: false, days_until_filter_change: null }),
+        ]),
+      ),
+    ).toBe("blue");
+    expect(
+      filterCardTone(
+        summarizeFilters([
+          makeFilter({ days_until_filter_change: 120 }),
           makeFilter({ available: true, days_until_filter_change: null }),
         ]),
+      ),
+    ).toBe("blue");
+    expect(
+      filterCardTone(
+        summarizeFilters([makeFilter({ available: true, days_until_filter_change: null })]),
       ),
     ).toBe("blue");
     expect(filterCardTone(summarizeFilters([]))).toBe("grey");
 
     expect(formatEstimatedDueDate(null, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(undefined, NOW_MS, "en")).toBeNull();
     expect(formatEstimatedDueDate(0, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(-0, NOW_MS, "en")).toBeNull();
     expect(formatEstimatedDueDate(-3, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(0.4, NOW_MS, "en")).toBeNull();
     expect(formatEstimatedDueDate(Number.NaN, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(Number.POSITIVE_INFINITY, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(Number.NEGATIVE_INFINITY, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(10, null, "en")).toBeNull();
+    expect(formatEstimatedDueDate(10, undefined, "en")).toBeNull();
     expect(formatEstimatedDueDate(10, Number.NaN, "en")).toBeNull();
+    expect(formatEstimatedDueDate(10, Number.POSITIVE_INFINITY, "en")).toBeNull();
+    expect(formatEstimatedDueDate(10, 9_000_000_000_000_000, "en")).toBeNull();
+    expect(formatEstimatedDueDate(1_000_000_000_000, NOW_MS, "en")).toBeNull();
+    expect(formatEstimatedDueDate(1, 8_640_000_000_000_000, "en")).toBeNull();
+
     const sameYearEn = formatEstimatedDueDate(3, NOW_MS, "en-US");
     expect(sameYearEn).not.toBeNull();
     expect(sameYearEn).not.toContain("2026");
+    expect(formatEstimatedDueDate(3.4, NOW_MS, "en-US")).toBe(sameYearEn);
+    expect(formatEstimatedDueDate(0.5, NOW_MS, "en-US")).toBe(
+      formatEstimatedDueDate(1, NOW_MS, "en-US"),
+    );
+    const sameYearDe = formatEstimatedDueDate(3, NOW_MS, "de-DE");
+    expect(sameYearDe).not.toBeNull();
+    expect(sameYearDe).not.toContain("2026");
     expect(formatEstimatedDueDate(20, NOW_MS, "en-US")).toContain("2027");
     expect(formatEstimatedDueDate(20, NOW_MS, "de-DE")).toContain("2027");
+    expect(formatEstimatedDueDate(20, NOW_MS, "de")).toContain("2027");
+    expect(formatEstimatedDueDate(20, NOW_MS, undefined)).toContain("2027");
 
     // Operating hours switch to decimal years once >= 1 year (8,760 h).
+    expect(formatOperatingHoursYears(null, "de")).toBeNull();
+    expect(formatOperatingHoursYears(undefined, "de")).toBeNull();
     expect(formatOperatingHoursYears(Number.NaN, "de")).toBeNull();
+    expect(formatOperatingHoursYears(Number.POSITIVE_INFINITY, "de")).toBeNull();
+    expect(formatOperatingHoursYears(Number.NEGATIVE_INFINITY, "de")).toBeNull();
+    expect(formatOperatingHoursYears(-10, "de")).toBeNull();
+    expect(formatOperatingHoursYears(-0, "de")).toBeNull();
     expect(formatOperatingHoursYears(0, "de")).toBeNull();
     expect(formatOperatingHoursYears(HOURS_PER_YEAR - 1, "de")).toBeNull();
+    expect(formatOperatingHoursYears(HOURS_PER_YEAR - 0.1, "de")).toBeNull();
     expect(formatOperatingHoursYears(HOURS_PER_YEAR, "de")).toBe("1,0");
+    expect(formatOperatingHoursYears(HOURS_PER_YEAR, "en")).toBe("1.0");
     expect(formatOperatingHoursYears(33_547, "de")).toBe("3,8");
+    expect(formatOperatingHoursYears(33_547, "de-AT")).toBe("3,8");
     expect(formatOperatingHoursYears(33_547, "en")).toBe("3.8");
+    expect(formatOperatingHoursYears(33_547, undefined)).toBe("3.8");
   });
 });
 
@@ -509,5 +593,264 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
 
     absMoreInfo.stop();
     window.removeEventListener("location-changed", onAbsLoc);
+  });
+
+  it("exposes static metadata, normalizes malformed config, and guards display-only setConfig updates", async () => {
+    expect(MeltemFilterMaintenanceCard.getStubConfig()).toEqual({
+      type: "custom:meltem-filter-maintenance-card",
+      show_header: true,
+    });
+    const form = MeltemFilterMaintenanceCard.getConfigForm();
+    expect(form.schema.map((field) => field.name)).toEqual([
+      "show_header",
+      "room_navigation_enabled",
+    ]);
+
+    const card = mountCard<MeltemFilterMaintenanceCard>("mv-test-filter-maintenance-card");
+    expect(card.getCardSize()).toBe(3);
+    expect(card.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+    expect(card.hass).toBeUndefined();
+
+    // Malformed configs (null, array, wrong field types, whitespace language) normalize safely.
+    card.setConfig(null);
+    card.setConfig([] as unknown as Record<string, unknown>);
+    card.setConfig({
+      type: 42 as unknown as string,
+      show_header: "false" as unknown as boolean,
+      room_navigation_enabled: "true" as unknown as boolean,
+      language: "   ",
+    });
+
+    const requestedLangs: string[] = [];
+    let failRefresh = false;
+    const callWS = mockCallWS(async (msg) => {
+      requestedLangs.push(String(msg.language ?? ""));
+      if (failRefresh) throw new Error("Temporary WS hiccup");
+      return makePayload({
+        language: String(msg.language ?? "en"),
+        filters: [makeFilter({ days_until_filter_change: 90 })],
+      });
+    });
+
+    card.hass = makeMockHass({
+      language: "en",
+      states: { "sensor.living_filter_days": { state: "90" } },
+      callWS,
+    });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-card-title")?.textContent?.trim()).toBe(
+        "Filter maintenance",
+      );
+    });
+    expect(card.shadowRoot?.querySelector("a.fm-filter-name-btn")).toBeNull();
+    expect(callWS).toHaveBeenCalledTimes(1);
+
+    // Trigger a post-load refresh error, then apply display-only config updates:
+    // header & navigation re-render locally with zero extra WS calls and preserve the error banner.
+    failRefresh = true;
+    card.hass = {
+      ...card.hass!,
+      states: { "sensor.living_filter_days": { state: "89" } },
+    };
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-post-error .mv-error-box")?.textContent).toContain(
+        "Temporary WS hiccup",
+      );
+    });
+    expect(callWS).toHaveBeenCalledTimes(2);
+
+    card.setConfig({
+      type: "custom:meltem-filter-maintenance-card",
+      show_header: false,
+      room_navigation_enabled: true,
+    });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
+    expect(card.shadowRoot?.querySelector("a.fm-filter-name-btn")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".fm-post-error .mv-error-box")).not.toBeNull();
+    expect(callWS).toHaveBeenCalledTimes(2);
+
+    // Changing effective language in setConfig triggers a fresh WS fetch with normalized tag.
+    failRefresh = false;
+    card.setConfig({ show_header: true, language: "  de  " });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-card-title")?.textContent?.trim()).toBe(
+        "Filterwartung",
+      );
+    });
+    expect(requestedLangs).toEqual(["en", "en", "de"]);
+
+    card.hass = null;
+    expect(card.hass).toBeUndefined();
+    card.remove();
+  });
+
+  it("hardens non-finite/negative values, trims entity IDs, blocks unsafe links, and preserves ARIA semantics", async () => {
+    const card = mountCard<MeltemFilterMaintenanceCard>("mv-test-filter-maintenance-card", {
+      show_header: true,
+      room_navigation_enabled: true,
+    });
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+
+    const { hass, push } = makeSubHass(
+      makePayload({
+        filters: [
+          makeFilter({
+            name: "NaN Room",
+            profile_label: "   ",
+            available: true,
+            filter_change_due: false,
+            days_until_filter_change: Number.NaN,
+            operating_hours: Number.NaN,
+            fan_motor_hours: -12,
+            days_entity_id: "   ",
+            filter_entity_id: "  ",
+            operating_hours_entity_id: "  sensor.nan_op  ",
+            fan_motor_hours_entity_id: null,
+            navigation_path: "javascript:alert(1)",
+          }),
+          makeFilter({
+            name: "Inf Offline",
+            available: false,
+            filter_change_due: null,
+            days_until_filter_change: Number.POSITIVE_INFINITY,
+            operating_hours: 0,
+            fan_motor_hours: null,
+            days_entity_id: "   ",
+            filter_entity_id: null,
+            operating_hours_entity_id: "   ",
+            fan_motor_hours_entity_id: "sensor.inf_fan",
+            navigation_path: "https://evil.example/room",
+          }),
+          makeFilter({
+            name: "Negative Due",
+            available: true,
+            filter_change_due: false,
+            days_until_filter_change: -5,
+            operating_hours: null,
+            fan_motor_hours: 420,
+            days_entity_id: "sensor.neg_days",
+            filter_entity_id: "binary_sensor.neg_due",
+            operating_hours_entity_id: null,
+            fan_motor_hours_entity_id: "sensor.neg_fan",
+            navigation_path: "room-slave-4",
+          }),
+          makeFilter({
+            name: "Flagged Due",
+            available: true,
+            filter_change_due: true,
+            days_until_filter_change: 45,
+            operating_hours: null,
+            fan_motor_hours: null,
+            navigation_path: "room-slave-5",
+          }),
+          makeFilter({
+            name: "Brand New",
+            available: true,
+            filter_change_due: false,
+            days_until_filter_change: 365,
+            operating_hours: null,
+            fan_motor_hours: null,
+            navigation_path: "room-slave-6",
+          }),
+          makeFilter({
+            name: "   ",
+            available: true,
+            filter_change_due: false,
+            days_until_filter_change: 1_000_000_000_000,
+            operating_hours: 500,
+            fan_motor_hours: null,
+            days_entity_id: "sensor.far_days",
+            operating_hours_entity_id: "sensor.far_op",
+            navigation_path: "room-slave-7",
+          }),
+        ],
+      }),
+    );
+
+    card.hass = hass;
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll(".fm-filter-row")).toHaveLength(6);
+    });
+
+    const list = card.shadowRoot!.querySelector<HTMLElement>(".mv-bordered-list")!;
+    expect(list.getAttribute("role")).toBe("list");
+    const rows = Array.from(card.shadowRoot!.querySelectorAll<HTMLElement>(".fm-filter-row"));
+    for (const row of rows) {
+      expect(row.getAttribute("role")).toBe("listitem");
+    }
+    for (const icon of Array.from(card.shadowRoot!.querySelectorAll("ha-icon"))) {
+      expect(icon.getAttribute("aria-hidden")).toBe("true");
+    }
+
+    // Row 0: NaN days + available -> Unknown (no "— d left", no estDate), non-finite/negative hours omitted,
+    // blank profile omitted, unsafe javascript: link blocked -> falls back to trimmed operating_hours_entity_id.
+    expect(rows[0].querySelector(".fm-profile-tag")).toBeNull();
+    expect(rows[0].querySelector("a")).toBeNull();
+    expect(rows[0].querySelector(".fm-filter-status")?.tagName).toBe("SPAN");
+    expect(rows[0].querySelector(".fm-filter-status")?.textContent?.trim()).toBe("Unknown");
+    expect(rows[0].querySelector(".fm-bar-track")?.hasAttribute("aria-valuenow")).toBe(false);
+    expect(rows[0].querySelector<HTMLElement>(".fm-bar-fill")?.style.width).toBe("0%");
+    expect(rows[0].querySelector(".fm-filter-meta")).toBeNull();
+    rows[0].querySelector<HTMLButtonElement>("button.fm-filter-name-btn")?.click();
+
+    // Row 1: +Infinity days + offline -> Unavailable, 0 operating hours shown as static span (trimmed blank entity),
+    // unsafe https: link blocked -> falls back to fan_motor_hours_entity_id.
+    expect(rows[1].querySelector("a")).toBeNull();
+    expect(rows[1].querySelector(".fm-filter-status")?.textContent?.trim()).toBe("Unavailable");
+    expect(rows[1].querySelector(".fm-bar-track")?.hasAttribute("aria-valuenow")).toBe(false);
+    const row1MetaSpan = rows[1].querySelector<HTMLElement>(".fm-filter-meta > span");
+    expect(row1MetaSpan?.textContent?.trim()).toBe("Unit 0 h");
+    expect(row1MetaSpan?.hasAttribute("title")).toBe(false);
+    rows[1].querySelector<HTMLButtonElement>("button.fm-filter-name-btn")?.click();
+
+    // Row 2: negative days -> Change due (no estimated date), fan-only hours button with unit-scoped aria-label.
+    const row2StatusBtn = rows[2].querySelector<HTMLButtonElement>("button.fm-filter-status")!;
+    expect(row2StatusBtn.textContent?.trim()).toBe("Change due");
+    expect(row2StatusBtn.getAttribute("aria-label")).toBe("Negative Due: Change due");
+    expect(rows[2].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("100");
+    expect(rows[2].querySelector(".fm-bar-track")?.getAttribute("aria-label")).toBe(
+      "Negative Due: Filter usage",
+    );
+    expect(rows[2].querySelector<HTMLElement>(".fm-bar-fill")?.style.width).toBe("100%");
+    const row2FanBtn = rows[2].querySelector<HTMLButtonElement>(".fm-meta-link")!;
+    expect(row2FanBtn.textContent?.trim()).toBe("Fan 420 h");
+    expect(row2FanBtn.getAttribute("aria-label")).toBe("Negative Due: Fan 420 h");
+    expect(row2FanBtn.hasAttribute("title")).toBe(false);
+    row2FanBtn.click();
+
+    // Row 3: filter_change_due=true overrides positive days and omits estimated due date.
+    expect(rows[3].querySelector(".fm-filter-status")?.textContent?.trim()).toBe("Change due");
+    expect(rows[3].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("100");
+
+    // Row 4: 365 days -> 0% usage preserves aria-valuenow="0" instead of omitting it.
+    expect(rows[4].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("0");
+    expect(rows[4].querySelector<HTMLElement>(".fm-bar-fill")?.style.width).toBe("0%");
+
+    // Row 5: overflowing finite days omits estimated date cleanly; blank name omits button aria-label
+    // and falls back to the card title on the progressbar.
+    const row5StatusBtn = rows[5].querySelector<HTMLButtonElement>("button.fm-filter-status")!;
+    expect(row5StatusBtn.textContent?.trim()).not.toContain("·");
+    expect(row5StatusBtn.hasAttribute("aria-label")).toBe(false);
+    expect(rows[5].querySelector(".fm-bar-track")?.getAttribute("aria-label")).toBe(
+      "Filter maintenance",
+    );
+    const row5HourBtn = rows[5].querySelector<HTMLButtonElement>(".fm-meta-link")!;
+    expect(row5HourBtn.hasAttribute("aria-label")).toBe(false);
+
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual([
+      "sensor.nan_op",
+      "sensor.inf_fan",
+      "sensor.neg_fan",
+    ]);
+
+    // Empty filters array on found=true renders calm empty state.
+    push(makePayload({ found: true, filters: [] }));
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
+    });
+
+    moreInfo.stop();
+    card.remove();
   });
 });

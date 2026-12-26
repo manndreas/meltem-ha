@@ -1,7 +1,12 @@
+import { render } from "lit";
 import { describe, expect, it, vi } from "vitest";
 
 import { isTerminalWriteIssue } from "../src/cards/shared.ts";
 import { MeltemUnitSettingsCard } from "../src/cards/unit_settings/unit-settings-card.ts";
+import {
+  type ControlCurveSvgOptions,
+  renderControlCurveSvg,
+} from "../src/cards/unit_settings/unit-settings-curve-svg.ts";
 import {
   buildControlCurveGeometry,
   buildOrderedSettingWrites,
@@ -139,7 +144,185 @@ describe("unit settings pure logic", () => {
     // Out-of-range starting point clamps x2 inside plot width and keeps liveActive false below start.
     const clampedGeom = buildControlCurveGeometry("humidity", 100, 20, 80, 95);
     expect(clampedGeom.xRampEnd).toBeLessThanOrEqual(clampedGeom.width - clampedGeom.padRight);
+    expect(clampedGeom.rampEndVal).toBeGreaterThanOrEqual(100);
     expect(clampedGeom.liveActive).toBe(false);
+    expect(clampedGeom.liveY).toBe(clampedGeom.yMin);
+
+    // Above-domain live value above an above-domain start activates at yMax without inversion.
+    const aboveDomainActive = buildControlCurveGeometry("humidity", 100, 20, 80, 105);
+    expect(aboveDomainActive.liveActive).toBe(true);
+    expect(aboveDomainActive.liveY).toBe(aboveDomainActive.yMax);
+
+    // Minimum visual ramp width keeps live marker geometrically on the drawn ramp segment.
+    const narrowRamp = buildControlCurveGeometry("humidity", 90, 20, 80, 92);
+    expect(narrowRamp.rampEndVal).toBeGreaterThan(90);
+    expect(narrowRamp.liveActive).toBe(true);
+    expect(narrowRamp.liveX).not.toBeNull();
+    expect(narrowRamp.liveY).not.toBeNull();
+    const expectedT =
+      ((narrowRamp.liveX ?? 0) - narrowRamp.xStart) / (narrowRamp.xRampEnd - narrowRamp.xStart);
+    const expectedY = narrowRamp.yMin + expectedT * (narrowRamp.yMax - narrowRamp.yMin);
+    expect(narrowRamp.liveY).toBeCloseTo(expectedY, 6);
+
+    // Below-domain start clamps live marker cleanly to left edge or along the drawn ramp.
+    const belowDomainLeft = buildControlCurveGeometry("humidity", 10, 20, 80, 25);
+    expect(belowDomainLeft.liveActive).toBe(true);
+    expect(belowDomainLeft.liveX).toBe(belowDomainLeft.padLeft);
+    expect(belowDomainLeft.liveY).toBe(belowDomainLeft.yMin);
+
+    const belowDomainMid = buildControlCurveGeometry("humidity", 10, 20, 80, 36);
+    expect(belowDomainMid.liveActive).toBe(true);
+    expect(belowDomainMid.liveY).toBeLessThan(belowDomainMid.yMin);
+    expect(belowDomainMid.liveY).toBeGreaterThan(belowDomainMid.yMax);
+
+    // Non-finite inputs and inverted min > max drafts produce valid, NaN-free SVG geometry.
+    const nanGeom = buildControlCurveGeometry(
+      "co2",
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NaN,
+      Number.NaN,
+    );
+    expect(nanGeom.linePath).not.toContain("NaN");
+    expect(nanGeom.areaPath).not.toContain("NaN");
+    expect(nanGeom.liveX).toBeNull();
+    expect(nanGeom.liveY).toBeNull();
+
+    const invertedLevels = buildControlCurveGeometry("humidity", 60, 70, 50, 68);
+    expect(invertedLevels.loPct).toBe(70);
+    expect(invertedLevels.hiPct).toBe(70);
+    expect(invertedLevels.yMin).toBe(invertedLevels.yMax);
+  });
+
+  it("handles non-finite, -0, off-step, disabled-partner, and edge write-ordering cases safely", () => {
+    const payload = sampleSettings();
+    const startField = payload.humidity_settings[0];
+    const minField = payload.humidity_settings[1];
+    const maxField = payload.humidity_settings[2];
+
+    // Step and normalize guard non-finite values, -0, off-step values, and invalid step metadata.
+    expect(Object.is(normalizeSettingInput(startField, -0), 0)).toBe(true);
+    expect(Object.is(normalizeSettingInput(minField, -0.2), 0)).toBe(true);
+    expect(normalizeSettingInput(minField, 24.6)).toBe(20);
+    expect(normalizeSettingInput(minField, Number.NaN)).toBeNaN();
+    expect(normalizeSettingInput(minField, Number.POSITIVE_INFINITY)).toBe(
+      Number.POSITIVE_INFINITY,
+    );
+    expect(normalizeSettingInput({ ...minField, step: 0 }, 24.6)).toBe(25);
+    expect(normalizeSettingInput({ ...minField, step: Number.NaN }, 24.6)).toBe(25);
+
+    expect(stepSettingValue(minField, 26, 1)).toBe(30);
+    expect(stepSettingValue(minField, 26, -1)).toBe(20);
+    expect(stepSettingValue(minField, 24, -1)).toBe(20);
+    expect(stepSettingValue(minField, Number.NaN, 1)).toBe(10);
+    expect(Object.is(stepSettingValue(minField, -0, -1), 0)).toBe(true);
+    expect(stepSettingValue({ ...startField, step: -5 }, 60, 1)).toBe(61);
+
+    // Non-finite airflow inputs return null and -0 normalizes to +0.
+    expect(percentToApproxAirflow(Number.NaN, 100)).toBeNull();
+    expect(percentToApproxAirflow(50, 0)).toBeNull();
+    expect(percentToApproxAirflow(50, Number.POSITIVE_INFINITY)).toBeNull();
+    expect(Object.is(percentToApproxAirflow(-0, 100), 0)).toBe(true);
+    expect(percentToApproxAirflow(150, 97)).toBe(97);
+
+    // Prototype keys, non-finite applied values, and stale drafts on disabled fields are ignored.
+    const protoField = makeSettingField({
+      key: "toString",
+      entity_id: "number.proto",
+      enabled: true,
+      value: 15,
+    });
+    expect(effectiveSettingValue(protoField, {})).toBe(15);
+    expect(effectiveSettingValue(minField, {}, { humidity_min_level: Number.NaN })).toBe(20);
+    expect(effectiveSettingValue(minField, { humidity_min_level: Number.NaN })).toBeNull();
+    expect(effectiveSettingValue({ ...maxField, enabled: false }, { humidity_max_level: 80 })).toBe(
+      50,
+    );
+    expect(
+      effectiveSettingValue({ ...maxField, entity_id: "   " }, { humidity_max_level: 80 }),
+    ).toBe(50);
+
+    // Disabled/stale partner draft cannot bypass min <= max validation or writability checks.
+    const disabledMaxPayload = sampleSettings();
+    disabledMaxPayload.humidity_settings[2] = {
+      ...disabledMaxPayload.humidity_settings[2],
+      enabled: false,
+      entity_id: null,
+      value: 50,
+    };
+    const stalePartnerIssues = validateSettingDrafts(disabledMaxPayload, {
+      humidity_min_level: 60,
+      humidity_max_level: 80,
+    });
+    expect(stalePartnerIssues).toEqual([
+      { kind: "min_exceeds_max", curve: "humidity", min: 60, max: 50, unit: "%" },
+    ]);
+
+    // Checking max field writability checks its min partner (including missing partner).
+    const nullMinPayload = sampleSettings();
+    nullMinPayload.humidity_settings[1] = { ...nullMinPayload.humidity_settings[1], value: null };
+    expect(isSettingFieldWritable(nullMinPayload, nullMinPayload.humidity_settings[2])).toBe(false);
+    expect(
+      isSettingFieldWritable(nullMinPayload, nullMinPayload.humidity_settings[2], {
+        humidity_min_level: 20,
+      }),
+    ).toBe(true);
+    const missingPartnerPayload = sampleSettings({
+      humidity_settings: [startField, maxField],
+    });
+    expect(isSettingFieldWritable(missingPartnerPayload, maxField)).toBe(false);
+    expect(isCurveModeActive("humidity", " automatic ")).toBe(true);
+
+    // buildOrderedSettingWrites refuses invalid drafts (out-of-range, NaN, min > max).
+    expect(buildOrderedSettingWrites(payload, { humidity_starting_point: 95 })).toEqual([]);
+    expect(buildOrderedSettingWrites(payload, { humidity_starting_point: Number.NaN })).toEqual([]);
+    expect(buildOrderedSettingWrites(payload, { humidity_min_level: 70 })).toEqual([]);
+
+    // Normalized -0 writes emit +0.
+    const zeroWrite = buildOrderedSettingWrites(payload, { humidity_min_level: -0 });
+    expect(zeroWrite).toHaveLength(1);
+    expect(Object.is(zeroWrite[0]?.value, 0)).toBe(true);
+
+    // Unknown live max with both min and max drafted writes min BEFORE max so liveMin cannot reject max.
+    const unknownMax = sampleSettings();
+    unknownMax.humidity_settings[1] = { ...unknownMax.humidity_settings[1], value: 50 };
+    unknownMax.humidity_settings[2] = { ...unknownMax.humidity_settings[2], value: null };
+    expect(
+      buildOrderedSettingWrites(unknownMax, {
+        humidity_min_level: 20,
+        humidity_max_level: 30,
+      }).map((w) => w.key),
+    ).toEqual(["humidity_min_level", "humidity_max_level"]);
+
+    // Unknown live min with max rising writes max BEFORE min.
+    const unknownMin = sampleSettings();
+    unknownMin.humidity_settings[1] = { ...unknownMin.humidity_settings[1], value: null };
+    unknownMin.humidity_settings[2] = { ...unknownMin.humidity_settings[2], value: 50 };
+    expect(
+      buildOrderedSettingWrites(unknownMin, {
+        humidity_min_level: 40,
+        humidity_max_level: 80,
+      }).map((w) => w.key),
+    ).toEqual(["humidity_max_level", "humidity_min_level"]);
+
+    // Expanding both min and max writes max BEFORE min.
+    expect(
+      buildOrderedSettingWrites(payload, {
+        humidity_min_level: 10,
+        humidity_max_level: 80,
+      }).map((w) => w.key),
+    ).toEqual(["humidity_max_level", "humidity_min_level"]);
+
+    // Recovering from a corrupted device state (liveMin > liveMax) writes min BEFORE max when nextMax < liveMin.
+    const corruptedPair = sampleSettings();
+    corruptedPair.humidity_settings[1] = { ...corruptedPair.humidity_settings[1], value: 60 };
+    corruptedPair.humidity_settings[2] = { ...corruptedPair.humidity_settings[2], value: 40 };
+    expect(
+      buildOrderedSettingWrites(corruptedPair, {
+        humidity_min_level: 30,
+        humidity_max_level: 50,
+      }).map((w) => w.key),
+    ).toEqual(["humidity_min_level", "humidity_max_level"]);
   });
 });
 
@@ -324,7 +507,11 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
       ?.click();
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".us-optin-box")?.textContent).toContain("deaktiviert");
-    el.shadowRoot?.querySelector<HTMLButtonElement>(".us-optin-box button")?.click();
+    const devLink = el.shadowRoot?.querySelector<HTMLAnchorElement>(
+      ".us-optin-box a.mv-btn-secondary",
+    );
+    expect(devLink?.getAttribute("href")).toBe("/config/devices/device/dev_living");
+    devLink?.click();
     expect(nav.events).toHaveLength(1);
     el.remove();
 
@@ -372,6 +559,12 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     });
     expect(el2.shadowRoot?.textContent).toContain("Waiting for readback from the unit");
     expect(el2.shadowRoot?.textContent).toContain("Some external input entities are disabled");
+    const partialDevLink = el2.shadowRoot?.querySelector<HTMLAnchorElement>(
+      ".us-optin-box a.mv-btn-secondary",
+    );
+    expect(partialDevLink?.getAttribute("href")).toBe("/config/devices/device/dev_living");
+    partialDevLink?.click();
+    expect(nav.events).toHaveLength(2);
     // External input controls stay disabled while field.value is null (waiting for readback).
     const extInput = el2.shadowRoot?.querySelector<HTMLInputElement>(
       ".us-disclosure-body input.us-num-input",
@@ -1175,5 +1368,672 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     } finally {
       moreInfo.stop();
     }
+  });
+
+  it("assigns unique gradient IDs across multiple cards on the same dashboard", async () => {
+    const payload = sampleSettings();
+    const cardA = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", default_expand_curves: true },
+      makeMockHass({ callWS: async () => payload }),
+    );
+    const cardB = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_3", default_expand_curves: true },
+      makeMockHass({ callWS: async () => payload }),
+    );
+
+    await vi.waitFor(() => {
+      expect(cardA.shadowRoot?.querySelectorAll("svg.us-curve-svg")).toHaveLength(2);
+      expect(cardB.shadowRoot?.querySelectorAll("svg.us-curve-svg")).toHaveLength(2);
+    });
+
+    const svgs = [
+      ...Array.from(cardA.shadowRoot?.querySelectorAll("svg.us-curve-svg") ?? []),
+      ...Array.from(cardB.shadowRoot?.querySelectorAll("svg.us-curve-svg") ?? []),
+    ];
+    const gradIds = svgs.map((svgEl) => {
+      const grad = svgEl.querySelector("linearGradient");
+      const id = grad?.getAttribute("id") ?? "";
+      const areaPath = svgEl.querySelector('path[fill^="url(#"]');
+      expect(id).toBeTruthy();
+      expect(areaPath?.getAttribute("fill")).toBe(`url(#${id})`);
+      return id;
+    });
+    expect(new Set(gradIds).size).toBe(4);
+
+    cardA.remove();
+    cardB.remove();
+  });
+
+  it("guards display-only setConfig updates, normalizes malformed config, exposes metadata, and falls back to data.language", async () => {
+    expect(MeltemUnitSettingsCard.getStubConfig()).toMatchObject({
+      type: "custom:meltem-unit-settings-card",
+      show_header: true,
+    });
+    expect(MeltemUnitSettingsCard.getConfigForm()).toHaveProperty("schema");
+
+    const callWS = vi.fn(async (_msg: Readonly<Record<string, unknown>>) =>
+      sampleSettings({ language: "de" }),
+    );
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2" },
+      makeMockHass({ language: "", callWS }),
+    );
+    expect(el.getGridOptions()).toEqual({ columns: "full", rows: "auto" });
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector("h2.mv-card-title")).not.toBeNull();
+    });
+    // Falls back to payload data.language ("de") when config.language and hass.language are empty.
+    expect(el.shadowRoot?.querySelector("h2.mv-card-title")?.textContent).toContain(
+      "Sensorregelung & Steuereingang",
+    );
+    expect(callWS).toHaveBeenCalledTimes(1);
+
+    // Display-only config updates re-render without spamming WebSocket refetches.
+    el.setConfig({ unit: "slave_2", show_header: false, show_unit_badge: false });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
+    expect(callWS).toHaveBeenCalledTimes(1);
+
+    el.setConfig({ unit: "slave_2", show_header: true, default_expand_curves: true });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelectorAll(".us-curve-svg")).toHaveLength(2);
+    expect(callWS).toHaveBeenCalledTimes(1);
+
+    // Changing language triggers a fresh WS fetch with the updated language parameter.
+    el.setConfig({ unit: "slave_2", language: "de", default_expand_curves: true });
+    await vi.waitFor(() => {
+      expect(callWS).toHaveBeenCalledTimes(2);
+    });
+    expect(callWS.mock.calls[1]?.[0]).toMatchObject({ language: "de", unit: "slave_2" });
+
+    // Malformed configs (null, array, wrong field types) normalize cleanly without throwing.
+    el.setConfig(null);
+    el.setConfig([] as unknown as Parameters<MeltemUnitSettingsCard["setConfig"]>[0]);
+    el.setConfig({
+      show_header: "false" as unknown as boolean,
+      show_unit_badge: 1 as unknown as boolean,
+      show_profile_badge: "no" as unknown as boolean,
+      default_expand_curves: "yes" as unknown as boolean,
+      language: "   ",
+    });
+    await el.updateComplete;
+    el.remove();
+  });
+
+  it("supports Enter/Escape keyboard editing, flushes pending raw edits on save, exposes aria-busy, and restores focus", async () => {
+    let resolveSave!: () => void;
+    let failWrite = false;
+    const callService = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          if (failWrite) {
+            reject(new Error("Gateway timeout"));
+            return;
+          }
+          resolveSave = resolve;
+        }),
+    );
+
+    const { hass } = makeSubHass(sampleSettings(), { callService });
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", language: "en", default_expand_curves: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll("input.us-num-input")).toHaveLength(6);
+    });
+
+    const inputs = Array.from(
+      el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input") ?? [],
+    );
+    const humStart = inputs[0];
+
+    // Pressing Enter commits raw typing immediately without requiring blur.
+    humStart.value = "68";
+    humStart.dispatchEvent(new Event("input", { bubbles: true }));
+    humStart.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")?.textContent).toContain(
+      "1 unsaved change",
+    );
+
+    // Pressing Escape while actively typing cancels only the raw keystroke and restores the draft (68).
+    humStart.value = "99";
+    humStart.dispatchEvent(new Event("input", { bubbles: true }));
+    const cancelEv = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    humStart.dispatchEvent(cancelEv);
+    await el.updateComplete;
+    expect(cancelEv.defaultPrevented).toBe(true);
+    expect(humStart.value).toBe("68");
+
+    // Pressing Escape with modifiers or when not actively typing leaves event unhandled.
+    humStart.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }),
+    );
+    const passthroughEv = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    humStart.dispatchEvent(passthroughEv);
+    expect(passthroughEv.defaultPrevented).toBe(false);
+
+    // Uncommitted raw text reverting back to live baseline clears dirtyKeys cleanly with zero writes.
+    humStart.value = "60";
+    humStart.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+    await el.updateComplete;
+    expect(callService).not.toHaveBeenCalled();
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+
+    // Uncommitted out-of-range raw text blocks Save instead of being silently ignored.
+    humStart.value = "68";
+    humStart.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    const co2Start = inputs[3];
+    co2Start.value = "2500";
+    co2Start.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+    await el.updateComplete;
+    expect(callService).not.toHaveBeenCalled();
+    expect(el.shadowRoot?.querySelector('[role="alert"]')?.textContent).toContain(
+      "between 500 and 1,200\u00a0ppm",
+    );
+
+    // Discard clears drafts and restores focus to an expanded disclosure button.
+    const discardBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".mv-confirm-actions .mv-btn-secondary",
+    );
+    discardBtn?.focus();
+    discardBtn?.click();
+    await el.updateComplete;
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    expect(el.shadowRoot?.activeElement?.classList.contains("us-disclosure-btn")).toBe(true);
+
+    // In-flight save sets aria-busy, exposes polite live summary, and ignores edits while busy.
+    humStart.value = "66";
+    humStart.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    const saveBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".mv-confirm-bar .mv-btn-tonal",
+    );
+    saveBtn?.click();
+    await el.updateComplete;
+    expect(saveBtn?.getAttribute("aria-busy")).toBe("true");
+    const summaryEl = el.shadowRoot?.querySelector(".us-save-summary");
+    expect(summaryEl?.getAttribute("role")).toBe("status");
+    expect(summaryEl?.getAttribute("aria-live")).toBe("polite");
+    expect(summaryEl?.textContent).toContain("Saving 0/1");
+
+    // Late input / step / discard events while saving are ignored.
+    el.shadowRoot?.querySelectorAll<HTMLButtonElement>(".us-step-btn")[1]?.click();
+    humStart.value = "70";
+    humStart.dispatchEvent(new Event("input", { bubbles: true }));
+    humStart.dispatchEvent(new Event("change", { bubbles: true }));
+    resolveSave();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    });
+
+    // Dismissing action error restores focus cleanly to the Save button.
+    failWrite = true;
+    humStart.value = "71";
+    humStart.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
+    });
+    const closeErrBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close"]',
+    );
+    closeErrBtn?.focus();
+    closeErrBtn?.click();
+    await el.updateComplete;
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+    expect(el.shadowRoot?.activeElement?.classList.contains("mv-btn-tonal")).toBe(true);
+    el.remove();
+  });
+
+  it("avoids false warning toasts from pre-existing write failures, resets on unit_key change, and re-arms applied expiry on reconnect", async () => {
+    vi.useFakeTimers();
+    try {
+      const callService = vi.fn(async () => undefined);
+      const { hass, push } = makeSubHass(sampleSettings(), { callService });
+      const el = mountCard<MeltemUnitSettingsCard>(
+        "mv-test-unit-settings-card",
+        { unit: "slave_2", language: "en", default_expand_curves: true },
+        hass,
+      );
+      await vi.advanceTimersByTimeAsync(10);
+      await el.updateComplete;
+
+      // co2_min_level starts with pre-existing write_status="failed". Saving it before a new push
+      // arrives must NOT misreport the stale pre-save failure as a readback warning!
+      const inputs = Array.from(
+        el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input") ?? [],
+      );
+      const co2Min = inputs[4];
+      co2Min.value = "40";
+      co2Min.dispatchEvent(new Event("change"));
+      await el.updateComplete;
+      el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+      await vi.advanceTimersByTimeAsync(10);
+      await el.updateComplete;
+
+      const toast = document.getElementById("mv-fallback-toast");
+      expect(toast?.classList.contains("is-success")).toBe(true);
+      expect(toast?.textContent).toBe("Sent 1 setting to unit");
+      expect(co2Min.value).toBe("40");
+
+      // Detach before expiry, advance 10s, reconnect -> still 72, then expires after remaining 10s.
+      const humStart0 = inputs[0];
+      humStart0.value = "72";
+      humStart0.dispatchEvent(new Event("change"));
+      await el.updateComplete;
+      el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+      await vi.advanceTimersByTimeAsync(10);
+      await el.updateComplete;
+      expect(humStart0.value).toBe("72");
+
+      el.remove();
+      await vi.advanceTimersByTimeAsync(10_000);
+      document.body.appendChild(el);
+      await el.updateComplete;
+      expect(humStart0.value).toBe("72");
+      await vi.advanceTimersByTimeAsync(10_100);
+      await el.updateComplete;
+      expect(humStart0.value).toBe("60");
+
+      // Detach and advance >= 20s -> reconnect immediately prunes expired optimistic value.
+      humStart0.value = "76";
+      humStart0.dispatchEvent(new Event("change"));
+      await el.updateComplete;
+      el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+      await vi.advanceTimersByTimeAsync(10);
+      await el.updateComplete;
+      expect(humStart0.value).toBe("76");
+      el.remove();
+      await vi.advanceTimersByTimeAsync(25_000);
+      document.body.appendChild(el);
+      await el.updateComplete;
+      expect(humStart0.value).toBe("60");
+
+      // Backend switching unit_key (or reporting found: false) clears stale drafts & applied overrides.
+      co2Min.value = "60";
+      co2Min.dispatchEvent(new Event("change"));
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+      push(sampleSettings({ unit_key: "slave_3", name: "Bedroom" }));
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+      expect(el.shadowRoot?.querySelector(".us-unit-name")?.textContent).toBe("Bedroom");
+
+      // Offline push clears optimistic applied values so unavailable state is never masked.
+      const humStart = el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input")[0];
+      if (humStart) {
+        humStart.value = "74";
+        humStart.dispatchEvent(new Event("change"));
+        await el.updateComplete;
+        el.shadowRoot?.querySelector<HTMLButtonElement>(".mv-confirm-bar .mv-btn-tonal")?.click();
+        await vi.advanceTimersByTimeAsync(10);
+        await el.updateComplete;
+        expect(humStart.value).toBe("74");
+      }
+      const offlinePayload = sampleSettings({ unit_key: "slave_3", available: false });
+      offlinePayload.humidity_settings[0] = { ...offlinePayload.humidity_settings[0], value: null };
+      push(offlinePayload);
+      await el.updateComplete;
+      expect(humStart?.value).toBe("");
+
+      // Pushing found: false resets tracked unit cleanly.
+      push(sampleSettings({ found: false }));
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
+      el.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("enforces writability parity, safe device URLs, non-finite live guards, DIN 5008 CO2 grouping, and write tag variants", async () => {
+    const payload = sampleSettings({
+      language: "de",
+      device_url: "javascript:alert(1)",
+      humidity_extract_air: Number.NaN,
+      co2_extract_air: Number.POSITIVE_INFINITY,
+      external_input_enabled: true,
+      external_input_settings: [
+        makeSettingField({
+          key: "external_input_level",
+          entity_id: "   ",
+          enabled: true,
+          value: 40,
+          min_value: 10,
+        }),
+        makeSettingField({
+          key: "custom_extra_setting",
+          entity_id: "number.living_custom_extra",
+          enabled: true,
+          value: 12,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+        }),
+      ],
+    });
+    // Null max partner disables min field so user cannot enter an unsaveable dead-end.
+    payload.humidity_settings[2] = { ...payload.humidity_settings[2], value: null };
+    payload.co2_settings[0] = {
+      ...payload.co2_settings[0],
+      value: 1080,
+      write_status: "unverifiable",
+      write_status_detail: "   ",
+    };
+    payload.co2_settings[2] = {
+      ...payload.co2_settings[2],
+      write_status: "superseded",
+      write_status_detail: "Replaced",
+    };
+
+    const { hass, push } = makeSubHass(payload);
+    const el = mountCard<MeltemUnitSettingsCard>(
+      "mv-test-unit-settings-card",
+      { unit: "slave_2", language: "de", default_expand_curves: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll("input.us-num-input").length).toBeGreaterThanOrEqual(
+        6,
+      );
+    });
+
+    // Non-finite live readings never render "NaN ppm" or "Now: —" badges.
+    expect(el.shadowRoot?.querySelector(".us-curve-plot-head")).toBeNull();
+    expect(el.shadowRoot?.textContent).not.toContain("NaN");
+
+    // German CO2 summary & range footer use DIN 5008 thousand grouping (1.080 ppm, 500–1.200 ppm).
+    expect(
+      el.shadowRoot?.querySelector('.us-disclosure-btn[data-curve="co2"] .us-disclosure-sub')
+        ?.textContent,
+    ).toContain("1.080\u00a0ppm");
+    expect(el.shadowRoot?.textContent).toContain("500–1.200\u00a0ppm");
+
+    // Humidity min is disabled while its max partner is null; max itself remains enabled.
+    const curveInputs = Array.from(
+      el.shadowRoot?.querySelectorAll<HTMLInputElement>("input.us-num-input") ?? [],
+    );
+    expect(curveInputs[1]?.disabled).toBe(true);
+    expect(curveInputs[2]?.disabled).toBe(false);
+
+    // Unverifiable renders info tooltip; superseded renders no write tag.
+    const unverifiableTip = el.shadowRoot?.querySelector("mv-tooltip.us-write-tip.is-pending");
+    expect(unverifiableTip).not.toBeNull();
+    expect(el.shadowRoot?.textContent).not.toContain("Replaced");
+
+    // Expand external input: blank entity_id renders static <span> label & disabled input; unsafe device_url renders no link.
+    el.shadowRoot
+      ?.querySelector<HTMLButtonElement>('.us-disclosure-btn[data-section="external_input"]')
+      ?.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-field-label")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".us-optin-box a")).toBeNull();
+
+    // Offline unit with enabled external input suppresses misleading "Waiting for readback" empty state.
+    const offlineExt = sampleSettings({
+      language: "en",
+      available: false,
+      device_url: null,
+      external_input_enabled: true,
+      external_input_settings: [
+        makeSettingField({
+          key: "external_input_level",
+          entity_id: "number.living_ext_level",
+          enabled: true,
+          value: null,
+          min_value: 10,
+        }),
+      ],
+    });
+    push(offlineExt);
+    await el.updateComplete;
+    expect(el.shadowRoot?.textContent).not.toContain("Waiting for readback");
+    expect(el.shadowRoot?.querySelector(".us-optin-box a")).toBeNull();
+
+    // Inconsistent external_input_enabled=true with zero enabled fields falls back to opt-in hint cleanly.
+    push(
+      sampleSettings({
+        language: "en",
+        device_url: "https://evil.example/config",
+        external_input_enabled: true,
+        external_input_settings: [
+          makeSettingField({ key: "external_input_level", enabled: false, value: null }),
+        ],
+      }),
+    );
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-optin-box")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".us-optin-box a")).toBeNull();
+    el.remove();
+  });
+});
+
+describe("renderControlCurveSvg", () => {
+  function renderSvg(opts: ControlCurveSvgOptions): SVGSVGElement {
+    const host = document.createElement("div");
+    render(renderControlCurveSvg(opts), host);
+    const svgEl = host.querySelector("svg");
+    if (!svgEl) throw new Error("Expected SVG element to render");
+    return svgEl;
+  }
+
+  it("formats DIN 5008 percentages and locale-grouped ppm labels, preserves direction LTR, and guards accessibility", () => {
+    const humSvg = renderSvg({
+      kind: "humidity",
+      geom: buildControlCurveGeometry("humidity", 60, 20, 80, 68),
+      startVal: 60,
+      accent: "var(--mv-supply-color, #0288d1)",
+      gradId: "us10-humidity-grad",
+      liveStroke: "var(--warning-color, #f59e0b)",
+      ariaLabel: "Humidity control curve",
+      lang: "de",
+    });
+    expect(humSvg.getAttribute("direction")).toBe("ltr");
+    expect(humSvg.getAttribute("role")).toBe("img");
+    expect(humSvg.getAttribute("aria-label")).toBe("Humidity control curve");
+    expect(humSvg.getAttribute("aria-hidden")).toBeNull();
+    expect(humSvg.querySelector("g")?.getAttribute("aria-hidden")).toBe("true");
+    expect(humSvg.querySelector(".us-svg-trigger")?.textContent?.trim()).toBe("60\u00a0%");
+    const humLabels = Array.from(humSvg.querySelectorAll(".us-svg-label")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(humLabels).toEqual(["0\u00a0%", "50\u00a0%", "100\u00a0%", "35\u00a0%", "95\u00a0%"]);
+    const humLevels = Array.from(humSvg.querySelectorAll(".us-svg-level")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(humLevels).toEqual(["80\u00a0%", "20\u00a0%"]);
+    const curvePath = humSvg.querySelector('path[fill="none"]');
+    expect(curvePath?.getAttribute("stroke")).toContain("color-mix");
+    expect(humSvg.querySelector("circle")?.getAttribute("stroke")).toContain("--mv-surface-card");
+    expect(humSvg.querySelector("polygon")?.getAttribute("stroke")).toContain("--mv-surface-card");
+
+    const co2En = renderSvg({
+      kind: "co2",
+      geom: buildControlCurveGeometry("co2", 1000, 20, 80, 750),
+      startVal: 1000,
+      accent: "var(--mv-co2-color, #8b5cf6)",
+      gradId: "us10-co2-grad",
+      liveStroke: "var(--mv-outdoor-color, #26a69a)",
+      ariaLabel: "CO2 curve",
+      lang: "en",
+    });
+    expect(co2En.querySelector(".us-svg-trigger")?.textContent?.trim()).toBe("1,000\u00a0ppm");
+    const co2EnLabels = Array.from(co2En.querySelectorAll(".us-svg-label")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(co2EnLabels).toEqual(["0%", "50%", "100%", "400", "1,600\u00a0ppm"]);
+
+    const co2De = renderSvg({
+      kind: "co2",
+      geom: buildControlCurveGeometry("co2", 800, 30, 80, null),
+      startVal: 800,
+      accent: "var(--mv-co2-color, #8b5cf6)",
+      gradId: "us10-co2-de",
+      liveStroke: "var(--mv-outdoor-color, #26a69a)",
+      ariaLabel: "   ",
+      lang: "de",
+    });
+    expect(co2De.getAttribute("role")).toBeNull();
+    expect(co2De.getAttribute("aria-label")).toBeNull();
+    expect(co2De.getAttribute("aria-hidden")).toBe("true");
+    const co2DeLabels = Array.from(co2De.querySelectorAll(".us-svg-label")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(co2DeLabels).toEqual(["0\u00a0%", "50\u00a0%", "100\u00a0%", "400", "1.600\u00a0ppm"]);
+    expect(co2De.querySelector("circle")).toBeNull();
+  });
+
+  it("clamps axis labels at boundaries, avoids overlap at start === rampEnd and loPct === hiPct, and sanitizes IDs", () => {
+    // Left boundary (400 ppm): trigger anchors "start" at padLeft, min axis label hidden, max stays visible.
+    const co2Left = renderSvg({
+      kind: "co2",
+      geom: buildControlCurveGeometry("co2", 400, 50, 50, 350),
+      startVal: 400,
+      accent: "var(--mv-co2-color, #8b5cf6)",
+      gradId: "123 invalid#id)",
+      liveStroke: "var(--mv-outdoor-color, #26a69a)",
+      ariaLabel: "CO2 at min boundary",
+      lang: "en",
+    });
+    const leftGradId = co2Left.querySelector("linearGradient")?.getAttribute("id") ?? "";
+    expect(leftGradId).toBe("us-123-invalid-id");
+    expect(co2Left.querySelector('path[fill^="url(#"]')?.getAttribute("fill")).toBe(
+      `url(#${leftGradId})`,
+    );
+    const leftTrigger = co2Left.querySelector(".us-svg-trigger");
+    expect(leftTrigger?.getAttribute("x")).toBe("44.0");
+    expect(leftTrigger?.getAttribute("text-anchor")).toBe("start");
+    const leftAxisTexts = Array.from(co2Left.querySelectorAll(".us-svg-label")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(leftAxisTexts).not.toContain("400");
+    expect(leftAxisTexts).toContain("1,600\u00a0ppm");
+    // loPct === hiPct collapses to a single right-side level label.
+    expect(co2Left.querySelectorAll(".us-svg-level")).toHaveLength(1);
+    expect(co2Left.querySelector(".us-svg-level")?.textContent?.trim()).toBe("50%");
+
+    // Right boundary (start === rampEnd at 1600 ppm): trigger anchors "end" at plotRight, max axis hidden.
+    const co2Right = renderSvg({
+      kind: "co2",
+      geom: buildControlCurveGeometry("co2", 1600, 20, 80, 1700),
+      startVal: 1600,
+      accent: "var(--mv-co2-color, #8b5cf6)",
+      gradId: "   ",
+      liveStroke: "var(--warning-color, #f59e0b)",
+      ariaLabel: "CO2 at max boundary",
+      lang: "en",
+    });
+    const rightGradId = co2Right.querySelector("linearGradient")?.getAttribute("id") ?? "";
+    expect(rightGradId).toMatch(/^us-curve-co2-\d+$/);
+    const rightTrigger = co2Right.querySelector(".us-svg-trigger");
+    expect(rightTrigger?.getAttribute("x")).toBe("254.0");
+    expect(rightTrigger?.getAttribute("text-anchor")).toBe("end");
+    const rightAxisTexts = Array.from(co2Right.querySelectorAll(".us-svg-label")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(rightAxisTexts).toContain("400");
+    expect(rightAxisTexts).not.toContain("1,600\u00a0ppm");
+
+    // Near-right CO2 1,080 ppm hides 1,600 ppm so wide trigger & max labels never collide.
+    const co2NearRight = renderSvg({
+      kind: "co2",
+      geom: buildControlCurveGeometry("co2", 1080, 20, 80, 1080),
+      startVal: 1080,
+      accent: "var(--mv-co2-color, #8b5cf6)",
+      gradId: "###",
+      liveStroke: "var(--warning-color, #f59e0b)",
+      ariaLabel: "CO2 near max",
+      lang: "en",
+    });
+    const nearRightGradId = co2NearRight.querySelector("linearGradient")?.getAttribute("id") ?? "";
+    expect(nearRightGradId).not.toBe(rightGradId);
+    expect(
+      Array.from(co2NearRight.querySelectorAll(".us-svg-label")).map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).not.toContain("1,600\u00a0ppm");
+
+    // Extremely wide invalid draft label centers in plot and hides both min and max axis ticks.
+    const oversized = renderSvg({
+      kind: "co2",
+      geom: buildControlCurveGeometry("co2", 1e21, 20, 80, null),
+      startVal: 1e21,
+      accent: "var(--mv-co2-color, #8b5cf6)",
+      gradId: "us-oversized",
+      liveStroke: "var(--warning-color, #f59e0b)",
+      ariaLabel: "Oversized draft",
+      lang: "fr",
+    });
+    expect(oversized.querySelector(".us-svg-trigger")?.getAttribute("x")).toBe("149.0");
+    expect(oversized.querySelector(".us-svg-trigger")?.getAttribute("text-anchor")).toBe("middle");
+    expect(oversized.querySelectorAll(".us-svg-label")).toHaveLength(3);
+  });
+
+  it("guards null, non-finite, and out-of-bounds live readings and start values cleanly", () => {
+    const baseGeom = buildControlCurveGeometry("co2", null, 20, 80, null);
+    const nanLiveSvg = renderSvg({
+      kind: "co2",
+      geom: { ...baseGeom, liveX: Number.NaN, liveY: 50 },
+      startVal: Number.NaN,
+      accent: "var(--mv-co2-color, #8b5cf6)",
+      gradId: "us-nan-live",
+      liveStroke: "var(--warning-color, #f59e0b)",
+      ariaLabel: "Non-finite live",
+      lang: "en",
+    });
+    expect(nanLiveSvg.querySelector(".us-svg-trigger")?.textContent?.trim()).toBe("—");
+    expect(nanLiveSvg.querySelector("circle")).toBeNull();
+    expect(nanLiveSvg.innerHTML).not.toContain("NaN");
+
+    const infLiveYSvg = renderSvg({
+      kind: "humidity",
+      geom: { ...baseGeom, liveX: 120, liveY: Number.POSITIVE_INFINITY },
+      startVal: null,
+      accent: "var(--mv-supply-color, #0288d1)",
+      gradId: "us-inf-live-y",
+      liveStroke: "var(--warning-color, #f59e0b)",
+      ariaLabel: "Non-finite live Y",
+      lang: "en",
+    });
+    expect(infLiveYSvg.querySelector(".us-svg-trigger")?.textContent?.trim()).toBe("—");
+    expect(infLiveYSvg.querySelector("circle")).toBeNull();
+
+    // Synthetic out-of-bounds live coordinates clamp cleanly inside the plot rectangle.
+    const clampedLiveSvg = renderSvg({
+      kind: "humidity",
+      geom: { ...baseGeom, liveX: -20, liveY: 500 },
+      startVal: 60,
+      accent: "var(--mv-supply-color, #0288d1)",
+      gradId: "us-clamped-live",
+      liveStroke: "var(--mv-outdoor-color, #26a69a)",
+      ariaLabel: "Clamped live",
+      lang: "en",
+    });
+    const dot = clampedLiveSvg.querySelector("circle");
+    expect(dot?.getAttribute("cx")).toBe("44.0");
+    expect(dot?.getAttribute("cy")).toBe("104.0");
   });
 });

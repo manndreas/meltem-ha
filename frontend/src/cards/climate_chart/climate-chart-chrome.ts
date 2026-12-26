@@ -4,6 +4,7 @@
  */
 
 import { html, nothing, type TemplateResult } from "lit";
+import { type ChildPart, Directive, directive } from "lit/directive.js";
 import { live } from "lit/directives/live.js";
 
 import {
@@ -33,7 +34,10 @@ import {
   resolveLiveEntityValue,
   resolveMetricDisplayUnit,
   resolveSeriesLiveValue,
+  type SeriesBounds,
   seriesForMetric,
+  supportsAbsoluteHumidity,
+  supportsRelativeHumidity,
 } from "./climate-chart-logic.ts";
 import type { PlotGeometry } from "./climate-chart-plot.ts";
 
@@ -48,6 +52,153 @@ export interface ChartTextHelper {
   seriesLabel(descriptor: ChartSeriesDescriptor): string;
 }
 
+export interface TabLiveSummaryOptions {
+  readonly metric: MeltemChartMetric;
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly states: HassEntities | undefined;
+  readonly fallbackTempUnit?: string | null;
+  readonly humidityMode: HumidityChartMode;
+  readonly text: ChartTextHelper;
+}
+
+export interface TabLiveSummary {
+  readonly text: string;
+  readonly srText?: string;
+}
+
+export interface UnitSwitcherOptions {
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly selectedTarget: string | null;
+  readonly isWideHeader: boolean;
+  readonly text: ChartTextHelper;
+  readonly onSelectTarget: (val: string) => void;
+}
+
+export interface ChartHeaderOptions {
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly config: ClimateChartCardConfig;
+  readonly selectedTarget: string | null;
+  readonly isWideHeader: boolean;
+  readonly text: ChartTextHelper;
+  readonly onSelectTarget: (val: string) => void;
+}
+
+export interface AirflowBalanceChipOptions {
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly states: HassEntities | undefined;
+  readonly displayUnit: string;
+  readonly text: ChartTextHelper;
+}
+
+export interface SummaryTextOptions {
+  readonly meta: ClimateHistoryMetaPayload;
+  readonly states: HassEntities | undefined;
+  readonly metric: MeltemChartMetric;
+  readonly seriesRange: MeltemChartRange;
+  readonly geom: PlotGeometry;
+  readonly seriesMatches: boolean;
+  readonly renderHumidityMode: HumidityChartMode;
+  readonly displayUnit: string;
+  readonly text: ChartTextHelper;
+}
+
+function _isCommonUiKey(key: string): key is CommonUiI18nKey {
+  return Object.hasOwn(COMMON_UI_I18N.en, key);
+}
+
+function _isClimateChartKey(key: string): key is ClimateChartCardI18nKey {
+  return Object.hasOwn(CLIMATE_CHART_CARD_I18N.en, key);
+}
+
+function _asFinite(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) ? value : null;
+}
+
+function _finiteLiveEntityValue(
+  entityKey: string,
+  states: HassEntities | undefined,
+  meta: ClimateHistoryMetaPayload,
+  displayUnit: string,
+): number | null {
+  return _asFinite(resolveLiveEntityValue(entityKey, states, meta, displayUnit).value);
+}
+
+function _firstFiniteLiveValue(
+  entityKeys: readonly string[],
+  states: HassEntities | undefined,
+  meta: ClimateHistoryMetaPayload,
+  displayUnit: string,
+): number | null {
+  for (const key of entityKeys) {
+    const val = _finiteLiveEntityValue(key, states, meta, displayUnit);
+    if (val !== null) return val;
+  }
+  return null;
+}
+
+function _resolveUnitLabel(
+  unit: ClimateHistoryMetaPayload["available_units"][number],
+  offlineSuffix: string,
+): { readonly name: string; readonly fullLabel: string } {
+  const name = unit.name.trim() || unit.key;
+  const fullLabel = unit.available ? name : `${name} (${offlineSuffix})`;
+  return { name, fullLabel };
+}
+
+function _selectEventValue(ev: Event): string {
+  const target = ev.currentTarget ?? ev.target;
+  if (target && "value" in target && typeof target.value === "string") {
+    return target.value;
+  }
+  return "";
+}
+
+function _rangeAvgLabel(seriesRange: MeltemChartRange, text: ChartTextHelper): string {
+  if (seriesRange === "30d") return text.t("tooltip_avg_daily");
+  if (seriesRange === "7d") return text.t("tooltip_avg_hourly");
+  return "";
+}
+
+function _formatWindowSpan(
+  metric: MeltemChartMetric,
+  seriesRange: MeltemChartRange,
+  bounds: SeriesBounds,
+  displayUnit: string,
+  humidityMode: HumidityChartMode,
+  text: ChartTextHelper,
+): string {
+  return text.t("window_span", {
+    range: text.t(`range_${seriesRange}`),
+    min: formatChartValue(metric, bounds.min, text.lang, displayUnit, humidityMode),
+    max: formatChartValue(metric, bounds.max, text.lang, displayUnit, humidityMode),
+  });
+}
+
+function _renderSummaryDot(): TemplateResult {
+  return html`<span class="mc-span-text" aria-hidden="true">·</span>`;
+}
+
+/**
+ * Synchronize `<select>.value` after all child `<option>` elements have been
+ * committed so dynamic option additions, removals, or reorders on a dirty
+ * `<select>` never desync the displayed selection.
+ */
+class _SyncSelectValueDirective extends Directive {
+  render(_value: string): typeof nothing {
+    return nothing;
+  }
+
+  override update(part: ChildPart, [value]: [string]): typeof nothing {
+    const parent = part.parentNode;
+    if ("value" in parent && parent.value !== value) {
+      parent.value = value;
+    }
+    return this.render(value);
+  }
+}
+
+const _syncSelectValue = directive(_SyncSelectValueDirective);
+
 /** Build a lightweight localized lookup bound to `lang` for chart templates. */
 export function createChartTextHelper(lang: string): ChartTextHelper {
   const t = (
@@ -59,168 +210,191 @@ export function createChartTextHelper(lang: string): ChartTextHelper {
     params?: Readonly<Record<string, string | number>>,
   ): string => tCard(COMMON_UI_I18N, lang, key, params);
 
+  const metricTabLabel = (metric: MeltemChartMetric): string => {
+    switch (metric) {
+      case "airflow":
+        return common("airflow");
+      case "temp":
+        return t("tab_temp");
+      case "co2":
+        return common("co2");
+      case "voc":
+        return common("voc");
+      case "humidity":
+        return common("humidity");
+      case "hrv":
+        return common("hrv");
+      case "thermal":
+        return t("tab_thermal");
+    }
+  };
+
+  const metricAriaLabel = (metric: MeltemChartMetric): string => {
+    if (metric === "temp") return common("temperature");
+    if (metric === "hrv") return t("series_hrv");
+    return metricTabLabel(metric);
+  };
+
+  const seriesLabel = (descriptor: ChartSeriesDescriptor): string => {
+    const labelText = descriptor.labelText?.trim();
+    if (labelText) return labelText;
+    const labelKey = descriptor.labelKey;
+    if (labelKey) {
+      if (_isCommonUiKey(labelKey)) return common(labelKey);
+      if (_isClimateChartKey(labelKey)) return t(labelKey);
+    }
+    return descriptor.key;
+  };
+
   return {
     lang,
     t,
     common,
-    metricTabLabel(metric: MeltemChartMetric): string {
-      switch (metric) {
-        case "airflow":
-          return common("airflow");
-        case "temp":
-          return t("tab_temp");
-        case "co2":
-          return common("co2");
-        case "voc":
-          return common("voc");
-        case "humidity":
-          return common("humidity");
-        case "hrv":
-          return common("hrv");
-        case "thermal":
-          return t("tab_thermal");
-      }
-    },
-    metricAriaLabel(metric: MeltemChartMetric): string {
-      if (metric === "temp") return common("temperature");
-      if (metric === "hrv") return t("series_hrv");
-      return this.metricTabLabel(metric);
-    },
-    seriesLabel(s: ChartSeriesDescriptor): string {
-      if (s.labelText) return s.labelText;
-      if (s.labelKey) {
-        return Object.hasOwn(COMMON_UI_I18N.en, s.labelKey)
-          ? common(s.labelKey as CommonUiI18nKey)
-          : t(s.labelKey as ClimateChartCardI18nKey);
-      }
-      return s.key;
-    },
+    metricTabLabel,
+    metricAriaLabel,
+    seriesLabel,
   };
 }
 
 /** Compute compact live summary string (plus optional screen-reader text) for a metric tab. */
-export function computeTabLiveSummary(opts: {
-  metric: MeltemChartMetric;
-  meta: ClimateHistoryMetaPayload;
-  states: HassEntities | undefined;
-  fallbackTempUnit?: string | null;
-  humidityMode: HumidityChartMode;
-  text: ChartTextHelper;
-}): { text: string; srText?: string } {
+export function computeTabLiveSummary(opts: TabLiveSummaryOptions): TabLiveSummary {
   const { metric, meta, states, fallbackTempUnit, text } = opts;
   const lang = text.lang;
-  const humMode: HumidityChartMode = metric === "humidity" ? opts.humidityMode : "rh";
+  const humMode: HumidityChartMode =
+    metric === "humidity" &&
+    supportsAbsoluteHumidity(meta) &&
+    (opts.humidityMode === "abs" || !supportsRelativeHumidity(meta))
+      ? "abs"
+      : "rh";
   const unit = resolveMetricDisplayUnit(metric, meta, states, humMode, fallbackTempUnit);
 
   if (isMultiRoomComparison(metric, meta)) {
     const defs = seriesForMetric(metric, meta, humMode);
-    const vals: number[] = [];
+    let count = 0;
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
     for (const s of defs) {
-      const res = resolveSeriesLiveValue(s, states, meta, metric, unit);
-      if (!res.unavailable && res.value !== null && Number.isFinite(res.value)) {
-        vals.push(res.value);
+      const val = _asFinite(resolveSeriesLiveValue(s, states, meta, metric, unit).value);
+      if (val !== null) {
+        count += 1;
+        if (val < lo) lo = val;
+        if (val > hi) hi = val;
       }
     }
-    if (vals.length === 0) return { text: "—" };
-    const lo = Math.min(...vals);
-    const hi = Math.max(...vals);
+    if (count === 0) return { text: "—" };
     const loFmt = formatChartValue(metric, lo, lang, unit, humMode);
     const hiFmt = formatChartValue(metric, hi, lang, unit, humMode);
-    if (vals.length === 1 || Math.abs(hi - lo) < 0.05 || loFmt === hiFmt) {
+    if (count === 1 || Math.abs(hi - lo) < 0.05 || loFmt === hiFmt) {
       return { text: hiFmt };
     }
     const loDecimals =
-      metric === "temp" || (metric === "humidity" && humMode === "abs")
+      metric === "temp" || (metric === "humidity" && (humMode === "abs" || unit === "g/m³"))
         ? 1
-        : metric === "airflow"
-          ? airflowDecimals(unit)
-          : metric === "thermal" && unit === "kW"
-            ? 2
-            : 0;
-    return { text: `${formatDecimal(lo, loDecimals, lang)}–${hiFmt}` };
+        : 0;
+    const sep = hiFmt.startsWith("−") ? " – " : "–";
+    return { text: `${formatDecimal(lo, loDecimals, lang)}${sep}${hiFmt}` };
   }
 
-  if (metric === "airflow") {
-    const sup = resolveLiveEntityValue("supply_air_flow", states, meta, unit).value;
-    const ext = resolveLiveEntityValue("extract_air_flow", states, meta, unit).value;
-    if (sup !== null && ext !== null) {
-      const supFmt = formatChartValue("airflow", sup, lang, unit);
-      const extFmt = formatChartValue("airflow", ext, lang, unit);
-      if (supFmt === extFmt) return { text: supFmt };
-      const decimals = airflowDecimals(unit);
-      const supStr = formatDecimal(sup, decimals, lang);
-      const extStr = formatDecimal(ext, decimals, lang);
+  switch (metric) {
+    case "airflow": {
+      const sup = _finiteLiveEntityValue("supply_air_flow", states, meta, unit);
+      const ext = _finiteLiveEntityValue("extract_air_flow", states, meta, unit);
+      if (sup !== null && ext !== null) {
+        const supFmt = formatChartValue("airflow", sup, lang, unit);
+        const extFmt = formatChartValue("airflow", ext, lang, unit);
+        if (supFmt === extFmt) return { text: supFmt };
+        const decimals = airflowDecimals(unit);
+        const supStr = formatDecimal(sup, decimals, lang);
+        const extStr = formatDecimal(ext, decimals, lang);
+        return {
+          text: `${supStr}\u00a0↑ / ${extStr}\u00a0↓\u00a0${unit}`,
+          srText: `${text.common("supply")} ${supFmt}, ${text.common("extract")} ${extFmt}`,
+        };
+      }
+      return { text: formatChartValue("airflow", sup ?? ext, lang, unit) };
+    }
+    case "temp":
       return {
-        text: `${supStr}\u00a0↑ / ${extStr}\u00a0↓\u00a0${unit}`,
-        srText: `${text.common("supply")} ${supFmt}, ${text.common("extract")} ${extFmt}`,
+        text: formatChartValue(
+          "temp",
+          _firstFiniteLiveValue(
+            [
+              "extract_air_temperature",
+              "supply_air_temperature",
+              "exhaust_temperature",
+              "outdoor_air_temperature",
+            ],
+            states,
+            meta,
+            unit,
+          ),
+          lang,
+          unit,
+        ),
       };
-    }
-    if (sup !== null) return { text: formatChartValue("airflow", sup, lang, unit) };
-    if (ext !== null) return { text: formatChartValue("airflow", ext, lang, unit) };
-    return { text: "—" };
+    case "co2":
+      return {
+        text: formatChartValue(
+          "co2",
+          _finiteLiveEntityValue("co2_extract_air", states, meta, unit),
+          lang,
+          unit,
+        ),
+      };
+    case "voc":
+      return {
+        text: formatChartValue(
+          "voc",
+          _firstFiniteLiveValue(["voc_supply_air", "voc_extract_air"], states, meta, unit),
+          lang,
+          unit,
+        ),
+      };
+    case "humidity":
+      return {
+        text: formatChartValue(
+          "humidity",
+          _firstFiniteLiveValue(
+            humMode === "abs"
+              ? ["absolute_humidity_extract_air", "absolute_humidity_supply_air"]
+              : ["humidity_extract_air", "humidity_supply_air"],
+            states,
+            meta,
+            unit,
+          ),
+          lang,
+          unit,
+          humMode,
+        ),
+      };
+    case "thermal":
+      return {
+        text: formatChartValue(
+          "thermal",
+          _firstFiniteLiveValue(["heat_recovery_power", "heat_loss_power"], states, meta, unit),
+          lang,
+          unit,
+        ),
+      };
+    case "hrv":
+      return {
+        text: formatChartValue(
+          "hrv",
+          _finiteLiveEntityValue("heat_recovery_efficiency", states, meta, unit),
+          lang,
+          unit,
+        ),
+      };
   }
-  if (metric === "temp") {
-    const primary =
-      resolveLiveEntityValue("extract_air_temperature", states, meta, unit).value ??
-      resolveLiveEntityValue("supply_air_temperature", states, meta, unit).value ??
-      resolveLiveEntityValue("exhaust_temperature", states, meta, unit).value;
-    return { text: formatChartValue("temp", primary, lang, unit) };
-  }
-  if (metric === "co2") {
-    return {
-      text: formatChartValue(
-        "co2",
-        resolveLiveEntityValue("co2_extract_air", states, meta, unit).value,
-        lang,
-        unit,
-      ),
-    };
-  }
-  if (metric === "voc") {
-    const primary =
-      resolveLiveEntityValue("voc_supply_air", states, meta, unit).value ??
-      resolveLiveEntityValue("voc_extract_air", states, meta, unit).value;
-    return { text: formatChartValue("voc", primary, lang, unit) };
-  }
-  if (metric === "humidity") {
-    if (humMode === "abs") {
-      const absVal =
-        resolveLiveEntityValue("absolute_humidity_extract_air", states, meta, unit).value ??
-        resolveLiveEntityValue("absolute_humidity_supply_air", states, meta, unit).value;
-      return { text: formatChartValue("humidity", absVal, lang, unit, "abs") };
-    }
-    const rh =
-      resolveLiveEntityValue("humidity_extract_air", states, meta, unit).value ??
-      resolveLiveEntityValue("humidity_supply_air", states, meta, unit).value;
-    return { text: formatChartValue("humidity", rh, lang, unit) };
-  }
-  if (metric === "thermal") {
-    const pwr =
-      resolveLiveEntityValue("heat_recovery_power", states, meta, unit).value ??
-      resolveLiveEntityValue("heat_loss_power", states, meta, unit).value;
-    return { text: formatChartValue("thermal", pwr, lang, unit) };
-  }
-  return {
-    text: formatChartValue(
-      "hrv",
-      resolveLiveEntityValue("heat_recovery_efficiency", states, meta, unit).value,
-      lang,
-      unit,
-    ),
-  };
 }
 
-export function renderUnitSwitcher(opts: {
-  meta: ClimateHistoryMetaPayload;
-  selectedTarget: string | null;
-  isWideHeader: boolean;
-  text: ChartTextHelper;
-  onSelectTarget: (val: string) => void;
-}): TemplateResult {
+export function renderUnitSwitcher(opts: UnitSwitcherOptions): TemplateResult {
   const { meta, selectedTarget, isWideHeader, text, onSelectTarget } = opts;
   const currentVal =
-    selectedTarget ?? (meta.scope === "house" ? HOUSE_SELECTOR_VALUE : (meta.unit_key ?? ""));
+    selectedTarget?.trim() ||
+    (meta.scope === "house" ? HOUSE_SELECTOR_VALUE : (meta.unit_key?.trim() ?? ""));
   const houseLabel = text.t("scope_house");
+  const offlineSuffix = text.t("unit_offline_suffix");
 
   if (isWideHeader && meta.available_units.length <= 4 && meta.found) {
     return html`
@@ -233,16 +407,20 @@ export function renderUnitSwitcher(opts: {
           type="button"
           class="mv-seg-btn ${currentVal === HOUSE_SELECTOR_VALUE ? "is-active" : ""}"
           aria-pressed=${currentVal === HOUSE_SELECTOR_VALUE ? "true" : "false"}
+          title=${houseLabel}
           @click=${() => onSelectTarget(HOUSE_SELECTOR_VALUE)}
         >
           <span class="mc-unit-pill-text">${houseLabel}</span>
         </button>
-        ${meta.available_units.map(
-          (u) => html`
+        ${meta.available_units.map((u) => {
+          const { name, fullLabel } = _resolveUnitLabel(u, offlineSuffix);
+          const active = u.key === currentVal;
+          return html`
             <button
               type="button"
-              class="mv-seg-btn ${u.key === currentVal ? "is-active" : ""}"
-              aria-pressed=${u.key === currentVal ? "true" : "false"}
+              class="mv-seg-btn ${active ? "is-active" : ""}"
+              aria-pressed=${active ? "true" : "false"}
+              title=${fullLabel || nothing}
               @click=${() => onSelectTarget(u.key)}
             >
               ${
@@ -250,62 +428,63 @@ export function renderUnitSwitcher(opts: {
                   ? html`<span class="mc-unit-offline-dot" aria-hidden="true"></span>`
                   : nothing
               }
-              <span class="mc-unit-pill-text">${u.name}</span>
-              ${
-                !u.available
-                  ? html`<span class="mv-sr-only"> (${text.t("unit_offline_suffix")})</span>`
-                  : nothing
-              }
+              <span class="mc-unit-pill-text">${name}</span>
+              ${!u.available ? html`<span class="mv-sr-only"> (${offlineSuffix})</span>` : nothing}
             </button>
-          `,
-        )}
+          `;
+        })}
       </div>
     `;
   }
+
+  const hasMatchingOption =
+    currentVal === HOUSE_SELECTOR_VALUE || meta.available_units.some((u) => u.key === currentVal);
+  const selectVal = hasMatchingOption ? currentVal : "";
 
   return html`
     <select
       class="mv-select mc-unit-select"
       aria-label=${text.t("unit_selector_aria")}
-      .value=${live(currentVal)}
+      .value=${live(selectVal)}
       @change=${(ev: Event) => {
-        const val = (ev.target as HTMLSelectElement | null)?.value;
+        const val = _selectEventValue(ev);
         if (val) onSelectTarget(val);
       }}
     >
       ${
-        !meta.found && !currentVal
-          ? html`<option value="" disabled ?selected=${!currentVal}>—</option>`
+        !hasMatchingOption
+          ? html`<option value="" disabled ?selected=${true} .selected=${live(true)}>—</option>`
           : nothing
       }
-      <option value=${HOUSE_SELECTOR_VALUE} ?selected=${currentVal === HOUSE_SELECTOR_VALUE}>
+      <option
+        value=${HOUSE_SELECTOR_VALUE}
+        ?selected=${selectVal === HOUSE_SELECTOR_VALUE}
+        .selected=${live(selectVal === HOUSE_SELECTOR_VALUE)}
+      >
         ${houseLabel}
       </option>
-      ${meta.available_units.map(
-        (u) => html`
-          <option value=${u.key} ?selected=${u.key === currentVal}>
-            ${u.available ? u.name : `${u.name} (${text.t("unit_offline_suffix")})`}
+      ${meta.available_units.map((u) => {
+        const { fullLabel } = _resolveUnitLabel(u, offlineSuffix);
+        const selected = u.key === selectVal;
+        return html`
+          <option value=${u.key} ?selected=${selected} .selected=${live(selected)}>
+            ${fullLabel}
           </option>
-        `,
-      )}
+        `;
+      })}
+      ${_syncSelectValue(selectVal)}
     </select>
   `;
 }
 
-export function renderChartHeader(opts: {
-  meta: ClimateHistoryMetaPayload;
-  config: ClimateChartCardConfig;
-  selectedTarget: string | null;
-  isWideHeader: boolean;
-  text: ChartTextHelper;
-  onSelectTarget: (val: string) => void;
-}): TemplateResult | typeof nothing {
+export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | typeof nothing {
   const { meta, config, selectedTarget, isWideHeader, text, onSelectTarget } = opts;
   if (config.show_header === false) return nothing;
   const showSelector = config.show_unit_selector === true && meta.available_units.length >= 2;
   const showProfileBadge = config.show_profile_badge !== false;
+  const profileLabel = meta.profile_label.trim();
   const houseTitle =
-    (meta.compare_units?.length ?? 0) > 0 ? text.t("title_house_compare") : text.t("title_house");
+    meta.compare_units.length > 0 ? text.t("title_house_compare") : text.t("title_house");
   // Keep the title stable when the unit switcher is visible so selecting Whole house never causes a header jump.
   const title = showSelector
     ? text.t("title")
@@ -313,62 +492,50 @@ export function renderChartHeader(opts: {
       ? houseTitle
       : config.compact_title
         ? text.t("title_room_short")
-        : `${meta.name}`;
+        : meta.name.trim() || text.t("title");
+
+  const trailingContent = showSelector
+    ? renderUnitSwitcher({ meta, selectedTarget, isWideHeader, text, onSelectTarget })
+    : showProfileBadge && profileLabel
+      ? html`<span class="mv-chip">${profileLabel}</span>`
+      : null;
 
   return renderCardHeader({
     icon: "mdi:chart-areaspline",
     title,
-    trailing: html`
-      <span class="mc-header-right">
-        ${
-          showSelector
-            ? renderUnitSwitcher({ meta, selectedTarget, isWideHeader, text, onSelectTarget })
-            : showProfileBadge && meta.profile_label
-              ? html`<span class="mv-chip">${meta.profile_label}</span>`
-              : nothing
-        }
-      </span>
-    `,
+    heading: true,
+    trailing: trailingContent
+      ? html`<div class="mc-header-right">${trailingContent}</div>`
+      : nothing,
   });
 }
 
-export function renderAirflowBalanceChip(opts: {
-  meta: ClimateHistoryMetaPayload;
-  states: HassEntities | undefined;
-  displayUnit: string;
-  text: ChartTextHelper;
-}): TemplateResult | typeof nothing {
+export function renderAirflowBalanceChip(
+  opts: AirflowBalanceChipOptions,
+): TemplateResult | typeof nothing {
   const { meta, states, displayUnit, text } = opts;
-  const sup = resolveLiveEntityValue("supply_air_flow", states, meta, displayUnit).value;
-  const ext = resolveLiveEntityValue("extract_air_flow", states, meta, displayUnit).value;
+  const supRes = resolveLiveEntityValue("supply_air_flow", states, meta, displayUnit);
+  const extRes = resolveLiveEntityValue("extract_air_flow", states, meta, displayUnit);
+  if (supRes.unavailable || extRes.unavailable) return nothing;
+  const sup = _asFinite(supRes.value);
+  const ext = _asFinite(extRes.value);
   const bal =
     sup !== null && ext !== null
       ? sup - ext
-      : resolveLiveEntityValue("airflow_balance", states, meta, displayUnit).value;
+      : _finiteLiveEntityValue("airflow_balance", states, meta, displayUnit);
   if (bal === null || !Number.isFinite(bal)) return nothing;
-  if (Math.abs(bal) < 0.5) {
+  const delta = formatSignedChartDelta("airflow", bal, text.lang, displayUnit);
+  if (!delta.startsWith("+") && !delta.startsWith("−")) {
     return html`<span class="mv-chip is-compact is-ok">${text.common("balanced")}</span>`;
   }
   return html`
     <span class="mv-chip is-compact is-info">
-      ${text.common("balance_delta", {
-        delta: formatSignedChartDelta("airflow", bal, text.lang, displayUnit),
-      })}
+      ${text.common("balance_delta", { delta })}
     </span>
   `;
 }
 
-export function renderSummaryText(opts: {
-  meta: ClimateHistoryMetaPayload;
-  states: HassEntities | undefined;
-  metric: MeltemChartMetric;
-  seriesRange: MeltemChartRange;
-  geom: PlotGeometry;
-  seriesMatches: boolean;
-  renderHumidityMode: HumidityChartMode;
-  displayUnit: string;
-  text: ChartTextHelper;
-}): TemplateResult {
+export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
   const {
     meta,
     states,
@@ -382,32 +549,37 @@ export function renderSummaryText(opts: {
   } = opts;
   const lang = text.lang;
 
-  if (!seriesMatches || !geom.bounds) {
+  if (
+    !seriesMatches ||
+    !geom.bounds ||
+    !Number.isFinite(geom.bounds.min) ||
+    !Number.isFinite(geom.bounds.max)
+  ) {
     return html`<span class="mc-span-text">${text.metricTabLabel(metric)}</span>`;
   }
-  const avgSuffix =
-    seriesRange === "30d"
-      ? ` · ${text.t("tooltip_avg_daily")}`
-      : seriesRange === "7d"
-        ? ` · ${text.t("tooltip_avg_hourly")}`
-        : "";
+  const avgLabel = _rangeAvgLabel(seriesRange, text);
+  const avgSuffix = avgLabel ? ` · ${avgLabel}` : "";
 
   if (isMultiRoomComparison(metric, meta)) {
-    const spanText = text.t("window_span", {
-      range: text.t(`range_${seriesRange}`),
-      min: formatChartValue(metric, geom.bounds.min, lang, displayUnit, renderHumidityMode),
-      max: formatChartValue(metric, geom.bounds.max, lang, displayUnit, renderHumidityMode),
-    });
+    const spanText = _formatWindowSpan(
+      metric,
+      seriesRange,
+      geom.bounds,
+      displayUnit,
+      renderHumidityMode,
+      text,
+    );
+    const roomCount = geom.visibleSeries.length;
     return html`
       <div class="mc-summary-row">
         <span class="mc-span-text mc-span-strong">
           ${
-            geom.visibleSeries.length === 1
+            roomCount === 1
               ? text.common("rooms_count_one")
-              : text.common("rooms_count", { count: geom.visibleSeries.length })
+              : text.common("rooms_count", { count: roomCount })
           }
         </span>
-        <span class="mc-span-text" aria-hidden="true">·</span>
+        ${_renderSummaryDot()}
         <span class="mc-span-text">${spanText}${avgSuffix}</span>
       </div>
     `;
@@ -415,19 +587,20 @@ export function renderSummaryText(opts: {
 
   if (metric === "temp") {
     const parts: TemplateResult[] = [];
-    if (geom.tempDelta.avgDelta !== null) {
-      const isCool = geom.tempDelta.avgDelta < -0.2;
-      const deltaStr = formatSignedChartDelta("temp", geom.tempDelta.avgDelta, lang, displayUnit);
+    const avgDelta = geom.tempDelta.avgDelta;
+    if (avgDelta !== null && Number.isFinite(avgDelta)) {
+      const isCool = avgDelta < -0.2;
+      const deltaStr = formatSignedChartDelta("temp", avgDelta, lang, displayUnit);
       parts.push(html`
         <span class="mc-span-text mc-span-strong">
           ${text.t(isCool ? "summary_temp_cooling" : "summary_temp_gain", { delta: deltaStr })}
         </span>
       `);
     }
-    const roomPts = geom.visibleSeries.some((s) => s.key === "extract_air_temperature")
-      ? (geom.effectiveMap.extract_air_temperature ?? [])
-      : [];
-    const roomBounds = computeMultiSeriesBounds({ r: roomPts }, false);
+    const visibleKeys = new Set(geom.visibleSeries.map((s) => s.key));
+    const roomBounds = visibleKeys.has("extract_air_temperature")
+      ? computeMultiSeriesBounds({ r: geom.effectiveMap.extract_air_temperature ?? [] }, false)
+      : null;
     if (roomBounds) {
       parts.push(html`
         <span class="mc-span-text">
@@ -438,10 +611,9 @@ export function renderSummaryText(opts: {
         </span>
       `);
     } else {
-      const outPts = geom.visibleSeries.some((s) => s.key === "outdoor_air_temperature")
-        ? (geom.effectiveMap.outdoor_air_temperature ?? [])
-        : [];
-      const outBounds = computeMultiSeriesBounds({ o: outPts }, false);
+      const outBounds = visibleKeys.has("outdoor_air_temperature")
+        ? computeMultiSeriesBounds({ o: geom.effectiveMap.outdoor_air_temperature ?? [] }, false)
+        : null;
       if (outBounds) {
         parts.push(html`
           <span class="mc-span-text">
@@ -454,26 +626,31 @@ export function renderSummaryText(opts: {
       }
     }
     if (parts.length > 0) {
+      if (avgLabel) {
+        parts.push(html`<span class="mc-span-text">${avgLabel}</span>`);
+      }
       return html`
         <div class="mc-summary-row">
           ${parts.map(
             (part, idx) => html`
-              ${idx > 0 ? html`<span class="mc-span-text" aria-hidden="true">·</span>` : nothing}
+              ${idx > 0 ? _renderSummaryDot() : nothing}
               ${part}
             `,
           )}
-          ${avgSuffix ? html`<span class="mc-span-text">${avgSuffix}</span>` : nothing}
         </div>
       `;
     }
   }
 
   if (metric === "airflow") {
-    const spanText = text.t("window_span", {
-      range: text.t(`range_${seriesRange}`),
-      min: formatChartValue("airflow", geom.bounds.min, lang, displayUnit),
-      max: formatChartValue("airflow", geom.bounds.max, lang, displayUnit),
-    });
+    const spanText = _formatWindowSpan(
+      "airflow",
+      seriesRange,
+      geom.bounds,
+      displayUnit,
+      renderHumidityMode,
+      text,
+    );
     const showInlineBalance = availableMetricsForMeta(meta).length > 1;
     return html`
       <div class="mc-summary-row">
@@ -487,11 +664,14 @@ export function renderSummaryText(opts: {
     `;
   }
 
-  const baseSpan = text.t("window_span", {
-    range: text.t(`range_${seriesRange}`),
-    min: formatChartValue(metric, geom.bounds.min, lang, displayUnit, renderHumidityMode),
-    max: formatChartValue(metric, geom.bounds.max, lang, displayUnit, renderHumidityMode),
-  });
+  const baseSpan = _formatWindowSpan(
+    metric,
+    seriesRange,
+    geom.bounds,
+    displayUnit,
+    renderHumidityMode,
+    text,
+  );
 
   let peakStr = "";
   if (
@@ -501,18 +681,28 @@ export function renderSummaryText(opts: {
   ) {
     const primaryPts = geom.effectiveMap[geom.visibleSeries[0].key] ?? [];
     const peak = findSeriesPeak(primaryPts);
-    if (peak && peak.v > geom.bounds.min) {
-      peakStr = text.t("summary_peak", {
-        value: formatChartValue(metric, peak.v, lang, displayUnit, renderHumidityMode),
-        time: formatTooltipTime(peak.t, seriesRange, lang, geom.endMs),
-      });
+    if (peak && Number.isFinite(peak.t) && peak.v > geom.bounds.min) {
+      const peakFmt = formatChartValue(metric, peak.v, lang, displayUnit, renderHumidityMode);
+      const minFmt = formatChartValue(
+        metric,
+        geom.bounds.min,
+        lang,
+        displayUnit,
+        renderHumidityMode,
+      );
+      if (peakFmt !== minFmt) {
+        peakStr = text.t("summary_peak", {
+          value: peakFmt,
+          time: formatTooltipTime(peak.t, seriesRange, lang, geom.endMs),
+        });
+      }
     }
   }
 
   return html`
     <div class="mc-summary-row">
       <span class="mc-span-text">${baseSpan}${avgSuffix}</span>
-      ${peakStr ? html`<span class="mc-span-text">· ${peakStr}</span>` : nothing}
+      ${peakStr ? html`${_renderSummaryDot()}<span class="mc-span-text">${peakStr}</span>` : nothing}
     </div>
   `;
 }
