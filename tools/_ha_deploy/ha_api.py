@@ -4,39 +4,50 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import re
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from typing import Any, override
+from typing import Any, Final, Never, override
 
 from .models import (
     HA_API_LONG_TIMEOUT_SECONDS,
     HA_API_TIMEOUT_SECONDS,
+    DeployConfigError,
     DeployRuntimeError,
     HaApiConfig,
     HaInstanceInfo,
 )
 
-_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_HA_LOG_HEADER_RE = re.compile(
+_ANSI_ESCAPE_RE: Final = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+_CONTROL_WHITESPACE_RE: Final = re.compile(r"[\x00-\x1f\x7f]+")
+_HA_LOG_HEADER_RE: Final = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?\s+"
     r"(DEBUG|INFO|WARNING|ERROR|CRITICAL)\b"
 )
-_MAX_HA_RESPONSE_BYTES = 10 * 1024 * 1024
-_MAX_HA_ERROR_DETAIL_BYTES = 4_096
-
-
-def _safe_read_http_error(err: urllib.error.HTTPError) -> str:
-    try:
-        return err.read(_MAX_HA_ERROR_DETAIL_BYTES).decode("utf-8", errors="replace")
-    except OSError, http.client.HTTPException:
-        return ""
-
-
-_SHUTDOWN_ERROR_MARKERS = (
+_MAX_HA_RESPONSE_BYTES: int = 10 * 1024 * 1024
+_MAX_HA_ERROR_DETAIL_BYTES: Final[int] = 4_096
+_MAX_ERROR_DETAIL_CHARS: Final[int] = 200
+_PRE_SHUTDOWN_POLL_INTERVAL_SECONDS: Final[float] = 0.5
+_MIN_PROBE_TIMEOUT_SECONDS: Final[float] = 1.0
+_ERROR_LOG_UNAVAILABLE_STATUS_CODES: Final[frozenset[int]] = frozenset({404, 410})
+_ALERT_LOG_LEVELS: Final[frozenset[str]] = frozenset({"WARNING", "ERROR", "CRITICAL"})
+_SHUTDOWN_HTTP_STATUS_CODES: Final[frozenset[int]] = frozenset({502, 503, 504})
+_SHUTDOWN_EXCEPTION_TYPES: Final[tuple[type[BaseException], ...]] = (
+    http.client.RemoteDisconnected,
+    http.client.IncompleteRead,
+    http.client.BadStatusLine,
+    ConnectionResetError,
+    ConnectionAbortedError,
+    BrokenPipeError,
+    EOFError,
+    ssl.SSLEOFError,
+)
+_SHUTDOWN_ERROR_MARKERS: Final[tuple[str, ...]] = (
     "remote end closed",
     "connection reset",
     "forcibly closed",
@@ -50,23 +61,115 @@ _SHUTDOWN_ERROR_MARKERS = (
 )
 
 
+def _close_quietly(resource: object) -> None:
+    close = getattr(resource, "close", None)
+    if callable(close):
+        try:
+            close()
+        except OSError, http.client.HTTPException:
+            pass
+
+
+def _safe_read_http_error(err: urllib.error.HTTPError) -> str:
+    try:
+        return err.read(_MAX_HA_ERROR_DETAIL_BYTES).decode("utf-8", errors="replace")
+    except OSError, http.client.HTTPException:
+        return ""
+    finally:
+        _close_quietly(err)
+
+
+def _validate_positive_finite(value: float, name: str) -> float:
+    if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+        raise DeployConfigError(f"{name} must be a finite positive number of seconds.")
+    return float(value)
+
+
+def _validate_api_path(path: str) -> str:
+    if (
+        not path.startswith("/")
+        or path.startswith("//")
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path)
+    ):
+        raise DeployConfigError(
+            f"Invalid Home Assistant API path {path!r}: must start with a single '/' "
+            "without whitespace or control characters."
+        )
+    return path
+
+
+def _format_timeout_seconds(seconds: float) -> str:
+    value = float(seconds)
+    return str(int(value)) if value.is_integer() else f"{value:g}"
+
+
+def _optional_str(payload: dict[str, Any], key: str) -> str:
+    value = payload.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _build_ssl_context(config: HaApiConfig) -> ssl.SSLContext:
+    try:
+        context = ssl.create_default_context(cafile=config.ca_bundle)
+    except (OSError, ssl.SSLError) as err:
+        raise DeployRuntimeError(f"Failed to initialize TLS context: {err}") from err
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if not config.verify_tls:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def _is_shutdown_error(err: DeployRuntimeError) -> bool:
+    cause = err.__cause__
+    if isinstance(cause, urllib.error.HTTPError):
+        return cause.code in _SHUTDOWN_HTTP_STATUS_CODES
+    if isinstance(cause, _SHUTDOWN_EXCEPTION_TYPES):
+        return True
+    if isinstance(cause, urllib.error.URLError) and isinstance(
+        cause.reason, _SHUTDOWN_EXCEPTION_TYPES
+    ):
+        return True
+    lowered = str(err).lower()
+    return any(marker in lowered for marker in _SHUTDOWN_ERROR_MARKERS)
+
+
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Block HTTP redirects on authenticated HA API calls to prevent token leakage."""
+    """Block all HTTP redirects on authenticated HA API calls to prevent token leakage."""
+
+    @staticmethod
+    def _reject_redirect(fp: object, code: int) -> Never:
+        _close_quietly(fp)
+        raise DeployRuntimeError(
+            f"Home Assistant API returned unexpected redirect ({code}); refusing to forward token."
+        )
 
     @override
     def redirect_request(
         self,
         req: urllib.request.Request,
-        fp: Any,
+        fp: object,
         code: int,
         msg: str,
-        headers: Any,
+        headers: object,
         newurl: str,
-    ) -> urllib.request.Request | None:
-        del req, fp, msg, headers, newurl
-        raise DeployRuntimeError(
-            f"Home Assistant API returned unexpected redirect ({code}); refusing to forward token."
-        )
+    ) -> Never:
+        del req, msg, headers, newurl
+        self._reject_redirect(fp, code)
+
+    @override
+    def http_error_302(
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: object,
+    ) -> Never:
+        del req, msg, headers
+        self._reject_redirect(fp, code)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def _build_ha_opener(context: ssl.SSLContext) -> urllib.request.OpenerDirector:
@@ -90,11 +193,22 @@ class HaApiClient:
 
     def __init__(self, config: HaApiConfig) -> None:
         self._cfg = config
-        context = ssl.create_default_context(cafile=config.ca_bundle)
-        if not config.verify_tls:
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-        self._opener = _build_ha_opener(context)
+        self._opener = _build_ha_opener(_build_ssl_context(config))
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(origin={self._cfg.origin!r})"
+
+    def _sanitize_error_text(self, text: str, *, max_chars: int | None = None) -> str:
+        cleaned = _ANSI_ESCAPE_RE.sub("", text)
+        token = self._cfg.token
+        cleaned = cleaned.replace(token, "***")
+        quoted = urllib.parse.quote(token, safe="")
+        if quoted != token:
+            cleaned = cleaned.replace(quoted, "***")
+        cleaned = _CONTROL_WHITESPACE_RE.sub(" ", cleaned).strip()
+        if max_chars is not None and len(cleaned) > max_chars:
+            return cleaned[:max_chars]
+        return cleaned
 
     def _request(
         self,
@@ -103,34 +217,52 @@ class HaApiClient:
         *,
         body: dict[str, Any] | None = None,
         timeout: float = HA_API_TIMEOUT_SECONDS,
+        allow_truncate: bool = True,
     ) -> tuple[int, str]:
-        url = f"{self._cfg.origin}{path}"
+        validated_path = _validate_api_path(path)
+        validated_timeout = _validate_positive_finite(timeout, "timeout")
+        url = f"{self._cfg.origin}{validated_path}"
         headers = {"Authorization": f"Bearer {self._cfg.token}"}
         payload: bytes | None = None
         if body is not None:
-            payload = json.dumps(body).encode("utf-8")
+            payload = json.dumps(body, allow_nan=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=payload, headers=headers, method=method)
         try:
-            with self._opener.open(req, timeout=timeout) as resp:
+            with self._opener.open(req, timeout=validated_timeout) as resp:
                 raw = resp.read(_MAX_HA_RESPONSE_BYTES + 1)
                 if len(raw) > _MAX_HA_RESPONSE_BYTES:
+                    if not allow_truncate:
+                        raise DeployRuntimeError(
+                            f"Home Assistant {validated_path} response exceeded maximum size "
+                            f"({_MAX_HA_RESPONSE_BYTES} bytes)."
+                        )
                     raw = raw[:_MAX_HA_RESPONSE_BYTES]
                 return int(resp.status), raw.decode("utf-8", errors="replace")
         except urllib.error.HTTPError as err:
-            detail = _safe_read_http_error(err)
+            detail = self._sanitize_error_text(
+                _safe_read_http_error(err), max_chars=_MAX_ERROR_DETAIL_CHARS
+            )
+            reason = self._sanitize_error_text(
+                str(err.reason or ""), max_chars=_MAX_ERROR_DETAIL_CHARS
+            )
+            suffix = f": {detail}" if detail else f" ({reason})" if reason else ""
             raise DeployRuntimeError(
-                f"Home Assistant API {method} {path} returned HTTP {err.code}: {detail[:200]}"
+                f"Home Assistant API {method} {validated_path} returned HTTP {err.code}{suffix}"
             ) from err
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as err:
             hint = ""
-            err_text = str(err).lower()
+            err_text = self._sanitize_error_text(str(err))
+            err_lower = err_text.lower()
             if self._cfg.origin.startswith("https://") and (
-                "wrong_version_number" in err_text or "wrong version number" in err_text
+                "wrong_version_number" in err_lower or "wrong version number" in err_lower
             ):
-                hint = " (Hint: if your HA instance uses plain HTTP, set HA_SCHEME=http or HA_URL=http://...)"
+                hint = (
+                    " (Hint: if your HA instance uses plain HTTP, "
+                    "set HA_SCHEME=http or HA_URL=http://...)"
+                )
             raise DeployRuntimeError(
-                f"Home Assistant API request {method} {path} failed: {err}{hint}"
+                f"Home Assistant API request {method} {validated_path} failed: {err_text}{hint}"
             ) from err
 
     def _request_json_object(
@@ -141,10 +273,10 @@ class HaApiClient:
         body: dict[str, Any] | None = None,
         timeout: float = HA_API_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
-        _status, raw = self._request(method, path, body=body, timeout=timeout)
+        _status, raw = self._request(method, path, body=body, timeout=timeout, allow_truncate=False)
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError as err:
+            parsed = json.loads(raw.removeprefix("\ufeff"))
+        except (json.JSONDecodeError, RecursionError) as err:
             raise DeployRuntimeError(f"Home Assistant {path} returned non-JSON response.") from err
         if not isinstance(parsed, dict):
             raise DeployRuntimeError(
@@ -155,23 +287,24 @@ class HaApiClient:
     def check_api_root(self) -> str:
         """Verify authenticated connectivity against ``GET /api/``."""
         parsed = self._request_json_object("GET", "/api/")
-        if parsed.get("message") != "API running.":
+        message = parsed.get("message")
+        if not isinstance(message, str) or message != "API running.":
             raise DeployRuntimeError("Home Assistant /api/ returned unexpected payload.")
-        return str(parsed["message"])
+        return message
 
-    def get_instance_info(self) -> HaInstanceInfo:
+    def get_instance_info(self, *, timeout: float = HA_API_TIMEOUT_SECONDS) -> HaInstanceInfo:
         """Fetch Home Assistant version, location name, state, and loaded components."""
-        parsed = self._request_json_object("GET", "/api/config")
+        parsed = self._request_json_object("GET", "/api/config", timeout=timeout)
         raw_components = parsed.get("components", [])
         components = (
-            frozenset(str(c) for c in raw_components)
+            frozenset(c for c in raw_components if isinstance(c, str))
             if isinstance(raw_components, list)
             else frozenset()
         )
         return HaInstanceInfo(
-            version=str(parsed.get("version", "")),
-            location_name=str(parsed.get("location_name", "")),
-            state=str(parsed.get("state", "")),
+            version=_optional_str(parsed, "version"),
+            location_name=_optional_str(parsed, "location_name"),
+            state=_optional_str(parsed, "state"),
             components=components,
         )
 
@@ -180,9 +313,19 @@ class HaApiClient:
         parsed = self._request_json_object(
             "POST", "/api/config/core/check_config", body={}, timeout=HA_API_LONG_TIMEOUT_SECONDS
         )
-        result = str(parsed.get("result", "")).lower()
+        result = _optional_str(parsed, "result").strip().lower()
+        if result not in {"valid", "invalid"}:
+            raise DeployRuntimeError(
+                "Home Assistant /api/config/core/check_config returned unexpected payload."
+            )
         errors = parsed.get("errors")
-        return result == "valid", str(errors) if errors else None
+        if isinstance(errors, str):
+            error_text: str | None = errors.strip() or None
+        elif errors:
+            error_text = str(errors).strip() or None
+        else:
+            error_text = None
+        return result == "valid", error_text
 
     def trigger_restart(self) -> bool:
         """Trigger ``POST /api/services/homeassistant/restart``; return True if shutdown dropped HTTP."""
@@ -196,8 +339,7 @@ class HaApiClient:
             return False
         except DeployRuntimeError as err:
             # HA or reverse proxies often drop connections or return 502/503/504 mid-shutdown.
-            lowered = str(err).lower()
-            if any(marker in lowered for marker in _SHUTDOWN_ERROR_MARKERS):
+            if _is_shutdown_error(err):
                 return True
             raise
 
@@ -210,10 +352,10 @@ class HaApiClient:
         try:
             _status, body = self._request("GET", "/api/error_log")
         except DeployRuntimeError as err:
-            if isinstance(err.__cause__, urllib.error.HTTPError) and err.__cause__.code in {
-                404,
-                410,
-            }:
+            if (
+                isinstance(err.__cause__, urllib.error.HTTPError)
+                and err.__cause__.code in _ERROR_LOG_UNAVAILABLE_STATUS_CODES
+            ):
                 return None
             raise
         return filter_domain_log_lines(body, domain)
@@ -223,32 +365,39 @@ def _group_ha_log_records(error_log: str) -> list[tuple[str, list[str]]]:
     records: list[tuple[str, list[str]]] = []
     current_level: str | None = None
     current_lines: list[str] = []
-    for raw_line in _ANSI_ESCAPE_RE.sub("", error_log).splitlines():
+    cleaned = _ANSI_ESCAPE_RE.sub("", error_log).removeprefix("\ufeff")
+    for raw_line in cleaned.splitlines():
         match = _HA_LOG_HEADER_RE.match(raw_line)
         if match:
-            if current_level is not None and current_lines:
+            if current_level is not None:
                 records.append((current_level, current_lines))
-            current_level = match.group(1).upper()
+            current_level = match.group(1)
             current_lines = [raw_line.strip()]
         elif current_level is not None:
             current_lines.append(raw_line.rstrip())
-    if current_level is not None and current_lines:
+    if current_level is not None:
         records.append((current_level, current_lines))
     return records
 
 
 def filter_domain_log_lines(error_log: str, domain: str) -> list[str]:
     """Filter HA error_log WARNING/ERROR/CRITICAL records mentioning ``domain`` (incl. tracebacks)."""
-    needle = domain.lower()
+    needle = domain.strip().lower()
+    if not needle:
+        return []
     untested_custom_notice = f"we found a custom integration {needle} which has not been tested"
     matches: list[str] = []
     for level, lines in _group_ha_log_records(error_log):
-        if level not in {"WARNING", "ERROR", "CRITICAL"}:
+        if level not in _ALERT_LOG_LEVELS:
             continue
         joined_lower = "\n".join(lines).lower()
         if needle not in joined_lower:
             continue
-        if "[homeassistant.loader]" in joined_lower and untested_custom_notice in joined_lower:
+        if (
+            level == "WARNING"
+            and "[homeassistant.loader]" in joined_lower
+            and untested_custom_notice in joined_lower
+        ):
             continue
         header = lines[0]
         if needle in header.lower():
@@ -271,12 +420,25 @@ def wait_for_ha_restart(
     monotonic_fn: Callable[[], float] = time.monotonic,
 ) -> HaInstanceInfo:
     """Wait for Home Assistant Core to actually restart and return to ``RUNNING`` state."""
-    deadline = monotonic_fn() + timeout_seconds
+    validated_timeout = _validate_positive_finite(timeout_seconds, "timeout_seconds")
+    validated_interval = _validate_positive_finite(poll_interval, "poll_interval")
+    deadline = monotonic_fn() + validated_timeout
 
-    while monotonic_fn() < deadline:
-        sleep_fn(min(0.5, poll_interval) if not saw_down else poll_interval)
+    while (remaining := deadline - monotonic_fn()) > 0:
+        step = (
+            min(_PRE_SHUTDOWN_POLL_INTERVAL_SECONDS, validated_interval)
+            if not saw_down
+            else validated_interval
+        )
+        sleep_delay = min(step, remaining)
+        sleep_fn(sleep_delay)
+        probe_timeout = min(
+            HA_API_TIMEOUT_SECONDS,
+            validated_timeout,
+            max(_MIN_PROBE_TIMEOUT_SECONDS, remaining - sleep_delay),
+        )
         try:
-            info = api.get_instance_info()
+            info = api.get_instance_info(timeout=probe_timeout)
         except DeployRuntimeError:
             saw_down = True
             continue
@@ -286,10 +448,11 @@ def wait_for_ha_restart(
         if saw_down:
             return info
 
+    timeout_label = _format_timeout_seconds(validated_timeout)
     if not saw_down:
         raise DeployRuntimeError(
-            f"Timed out after {int(timeout_seconds)}s: Home Assistant never left RUNNING state."
+            f"Timed out after {timeout_label}s: Home Assistant never left RUNNING state."
         )
     raise DeployRuntimeError(
-        f"Timed out after {int(timeout_seconds)}s waiting for Home Assistant to come back online."
+        f"Timed out after {timeout_label}s waiting for Home Assistant to come back online."
     )

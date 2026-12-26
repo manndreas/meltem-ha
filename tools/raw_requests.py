@@ -8,16 +8,18 @@ Failed requests do not stop the remaining requests, but make the exit code 1.
 from __future__ import annotations
 
 import argparse
+import math
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Final, Protocol
 
 from modbus_connection import ModbusConnectionError, ModbusError
 
 from tools._link import (
     ModbusReader,
+    check_read_allowed,
     elapsed_ms,
     open_link,
     parse_register_range,
@@ -26,27 +28,32 @@ from tools._link import (
     tool_parser,
 )
 
-DEFAULT_READS = ("41100:3", "41120:5", "41120:2", "41121:1", "41122:1")
-INPUT_PREFIX = "input:"
+DEFAULT_READS: Final = ("41100:3", "41120:5", "41120:2", "41121:1", "41122:1")
+INPUT_PREFIX: Final = "input:"
+MAX_REGISTERS_PER_REQUEST: Final = 125
+DIAGNOSTICS_SUBFUNCTION: Final = 0
+DIAGNOSTICS_QUERY_DATA: Final = 0x1234
+_MIN_LABEL_WIDTH: Final = 14
 
 
 class ModbusRequestUnit(ModbusReader, Protocol):
     """The optional request methods supported by the raw-request CLI."""
 
-    def diagnostics(self, sub_function: int, data: int) -> Awaitable[object]: ...
+    def diagnostics(self, sub_function: int, data: int) -> Awaitable[int]: ...
 
-    def report_server_id(self) -> Awaitable[object]: ...
+    def report_server_id(self) -> Awaitable[bytes]: ...
 
-    def read_device_identification(self) -> Awaitable[object]: ...
+    def read_device_identification(self) -> Awaitable[dict[int, bytes]]: ...
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Request:
     label: str
     send: Callable[[ModbusRequestUnit], Awaitable[object]]
+    read_span: tuple[int, int] | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class Tally:
     ok: int = 0
     errors: Counter[str] = field(default_factory=Counter)
@@ -56,18 +63,62 @@ class Tally:
 def parse_read(value: str) -> Request:
     """Parse ``start:count`` or ``start-end``; an ``input:`` prefix reads with 0x04."""
 
-    is_input = value.startswith(INPUT_PREFIX)
-    start, end = parse_register_range(value.removeprefix(INPUT_PREFIX))
+    if not isinstance(value, str):
+        raise argparse.ArgumentTypeError(f"invalid register read {value!r}")
+    cleaned = value.strip()
+    is_input = cleaned[: len(INPUT_PREFIX)].lower() == INPUT_PREFIX
+    range_text = cleaned[len(INPUT_PREFIX) :] if is_input else cleaned
+    if is_input and range_text != range_text.lstrip():
+        raise argparse.ArgumentTypeError(f"invalid register range {value!r}")
+    start, end = parse_register_range(range_text)
     count = end - start + 1
+    if count > MAX_REGISTERS_PER_REQUEST:
+        raise argparse.ArgumentTypeError(
+            f"cannot read {count} registers in one request; "
+            f"Modbus allows at most {MAX_REGISTERS_PER_REQUEST}"
+        )
     if is_input:
         return Request(
             f"in {start} x{count}",
             lambda unit: unit.read_input_registers(start, count),
+            read_span=(start, count),
         )
-    return Request(f"{start} x{count}", lambda unit: unit.read_holding_registers(start, count))
+    return Request(
+        f"{start} x{count}",
+        lambda unit: unit.read_holding_registers(start, count),
+        read_span=(start, count),
+    )
 
 
-def parse_args() -> argparse.Namespace:
+def parse_rounds(value: str) -> int:
+    """Parse ``--rounds`` as an ASCII positive decimal integer (>= 1)."""
+
+    part = value.strip() if isinstance(value, str) else ""
+    if not (part and part.isascii() and part.isdigit()):
+        raise argparse.ArgumentTypeError(f"invalid round count {value!r}; expected an integer >= 1")
+    rounds = int(part)
+    if rounds < 1:
+        raise argparse.ArgumentTypeError("must be >= 1")
+    return rounds
+
+
+def parse_interval(value: str) -> float:
+    """Parse ``--interval`` as an ASCII non-negative finite number of seconds."""
+
+    err_msg = f"invalid interval {value!r}; expected a finite number >= 0"
+    part = value.strip() if isinstance(value, str) else ""
+    if not part or not part.isascii() or "_" in part or part.startswith(("+", "-")):
+        raise argparse.ArgumentTypeError(err_msg)
+    try:
+        interval = float(part)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(err_msg) from err
+    if not math.isfinite(interval):
+        raise argparse.ArgumentTypeError(err_msg)
+    return interval
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = tool_parser(
         "Send single requests to one Meltem unit and time the answers.", slave=True
     )
@@ -78,8 +129,8 @@ def parse_args() -> argparse.Namespace:
         type=parse_read,
         default=[],
         help=(
-            "Holding registers as start:count or start-end, input registers with an "
-            "'input:' prefix. Repeatable, sent in this order."
+            f"Holding registers as start:count or start-end (1..{MAX_REGISTERS_PER_REQUEST} "
+            "registers), input registers with an 'input:' prefix. Repeatable, sent in this order."
         ),
     )
     parser.add_argument(
@@ -95,25 +146,30 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Function 0x2B/0x0E (read device identification).",
     )
-    parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument(
+        "--rounds",
+        type=parse_rounds,
+        default=1,
+        help="Number of rounds to run (>= 1, default: %(default)s).",
+    )
     parser.add_argument(
         "--interval",
-        type=float,
+        type=parse_interval,
         default=0.0,
-        help="Seconds from the start of one round to the start of the next.",
+        help="Seconds from the start of one round to the start of the next (>= 0).",
     )
-    args = parser.parse_args()
-    if args.rounds < 1:
-        parser.error("--rounds must be >= 1")
-    if args.interval < 0:
-        parser.error("--interval must be >= 0")
-    return args
+    return parser.parse_args(argv)
 
 
 def build_requests(args: argparse.Namespace) -> list[Request]:
-    requests = list(args.reads)
+    requests = list(args.reads or ())
     if args.diagnostics:
-        requests.append(Request("diag 0x1234", lambda unit: unit.diagnostics(0, 0x1234)))
+        requests.append(
+            Request(
+                f"diag 0x{DIAGNOSTICS_QUERY_DATA:04X}",
+                lambda unit: unit.diagnostics(DIAGNOSTICS_SUBFUNCTION, DIAGNOSTICS_QUERY_DATA),
+            )
+        )
     if args.server_id:
         requests.append(Request("server id", lambda unit: unit.report_server_id()))
     if args.device_id:
@@ -121,44 +177,101 @@ def build_requests(args: argparse.Namespace) -> list[Request]:
     return requests or [parse_read(value) for value in DEFAULT_READS]
 
 
-async def main() -> int:
-    args = parse_args()
-    requests = build_requests(args)
-    tallies = [Tally() for _ in requests]
+def validate_requests(slave: int, requests: Sequence[Request]) -> None:
+    """Reject forbidden register reads before opening the gateway link."""
 
-    async with open_link(args.port) as link:
-        unit = link.for_unit(args.slave)
-        for round_number in range(1, args.rounds + 1):
-            round_start = time.monotonic()
-            if args.rounds > 1:
-                print(f"round {round_number}/{args.rounds}")
-            for request, tally in zip(requests, tallies, strict=True):
-                start = time.perf_counter()
-                try:
-                    result: object = await request.send(unit)
-                except ModbusConnectionError:
-                    raise
-                except ModbusError as err:
-                    result = f"{type(err).__name__}: {err}"
-                    tally.errors[type(err).__name__] += 1
-                else:
-                    tally.ok += 1
-                    if isinstance(result, int):
-                        result = f"{result} (0x{result:04X})"
-                latency_ms = elapsed_ms(start)
-                tally.total_ms += latency_ms
-                print(f"  {request.label:<14} {latency_ms:7.1f} ms  {result}")
-            if round_number < args.rounds:
-                await sleep_interval(round_start, args.interval)
+    for request in requests:
+        if request.read_span is not None:
+            address, count = request.read_span
+            check_read_allowed(slave, address, count)
+
+
+def _format_result(result: object) -> str:
+    """Format a successful Modbus response for terminal output."""
+
+    if isinstance(result, int) and not isinstance(result, bool):
+        return f"{result} (0x{result:04X})"
+    return str(result)
+
+
+def _format_error(err: ModbusError) -> str:
+    """Format a Modbus error class and optional detail message."""
+
+    detail = str(err)
+    return f"{type(err).__name__}: {detail}" if detail else type(err).__name__
+
+
+async def _run_request(
+    unit: ModbusRequestUnit,
+    request: Request,
+    tally: Tally,
+    *,
+    label_width: int,
+) -> None:
+    """Send one request, record its outcome and latency, and print one line."""
+
+    start = time.perf_counter()
+    try:
+        raw_result = await request.send(unit)
+    except ModbusConnectionError:
+        raise
+    except ModbusError as err:
+        latency_ms = elapsed_ms(start)
+        tally.errors[type(err).__name__] += 1
+        formatted = _format_error(err)
+    else:
+        latency_ms = elapsed_ms(start)
+        tally.ok += 1
+        formatted = _format_result(raw_result)
+    tally.total_ms += latency_ms
+    print(f"  {request.label:<{label_width}} {latency_ms:7.1f} ms  {formatted}", flush=True)
+
+
+def _print_summary(
+    requests: Sequence[Request],
+    tallies: Sequence[Tally],
+    *,
+    rounds: int,
+    label_width: int,
+) -> None:
+    """Print per-request success counts, total latencies, and error counts."""
 
     print()
     print("summary:")
     for request, tally in zip(requests, tallies, strict=True):
-        errors = " ".join(f"{name}={count}" for name, count in tally.errors.items())
+        errors = " ".join(f"{name}={count}" for name, count in sorted(tally.errors.items()))
         print(
-            f"  {request.label:<14} ok={tally.ok}/{args.rounds}  "
+            f"  {request.label:<{label_width}} ok={tally.ok}/{rounds}  "
             f"total={tally.total_ms:.1f} ms  {errors}".rstrip()
         )
+
+
+async def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    port: str = args.port
+    slave: int = args.slave
+    rounds: int = args.rounds
+    interval: float = args.interval
+    requests = build_requests(args)
+    validate_requests(slave, requests)
+    tallies = [Tally() for _ in requests]
+    label_width = max(
+        _MIN_LABEL_WIDTH,
+        max((len(request.label) for request in requests), default=0),
+    )
+
+    async with open_link(port) as link:
+        unit = link.for_unit(slave)
+        for round_number in range(1, rounds + 1):
+            round_start = time.monotonic()
+            if rounds > 1:
+                print(f"round {round_number}/{rounds}", flush=True)
+            for request, tally in zip(requests, tallies, strict=True):
+                await _run_request(unit, request, tally, label_width=label_width)
+            if round_number < rounds and interval > 0:
+                await sleep_interval(round_start, interval)
+
+    _print_summary(requests, tallies, rounds=rounds, label_width=label_width)
     return 1 if any(tally.errors for tally in tallies) else 0
 
 
