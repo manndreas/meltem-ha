@@ -1,0 +1,1131 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  airflowToFanPercentage,
+  averageMeasuredAirflow,
+  buildTileKpis,
+  clampAirflow,
+  computeActualMismatchText,
+  computeAirflowHeadline,
+  computeModeBadge,
+  computeRoomCardTone,
+  computeRoomFanVisual,
+  computeRoomHeaderIcon,
+  computeTileAlert,
+  computeWriteBadge,
+  coupledSliderValue,
+  effectiveFanAirflow,
+  effectiveTargetPair,
+  fanSpinDurationSeconds,
+  filterChipTone,
+  formatDehumidifyTooltip,
+  hrvStatusTooltip,
+  isRoomStopped,
+  isTransientWriteStatus,
+  loadRememberedAirflow,
+  presetOptionIcon,
+  presetOptionLabel,
+  resolveRoomKpiMode,
+  resolveRoomLayout,
+  resolveSplitMode,
+  saveRememberedAirflow,
+  sensorOptionIcon,
+  sensorOptionLabel,
+  stripUnitAlertPrefix,
+} from "../src/cards/room/room-logic.ts";
+import {
+  co2ChipTone,
+  isSensorControlledOperationMode as isSensorControlledMode,
+} from "../src/cards/shared.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
+import { ROOM_CARD_I18N } from "../src/generated/i18n/room.ts";
+import { makeAlertItem, makeRoomPayload } from "./helpers/fixtures.ts";
+
+describe("room-logic pure helpers", () => {
+  const enRoom = ROOM_CARD_I18N.en;
+
+  const enCommon = COMMON_UI_I18N.en;
+
+  it("clamps airflow, resolves split mode, derives target/measured pairs, and round-trips HA fan percentages", () => {
+    expect(clampAirflow(120, 97)).toBe(97);
+    expect(clampAirflow(-5, 97)).toBe(0);
+    expect(clampAirflow(Number.NaN, 0)).toBe(0);
+    expect(clampAirflow(50, 0.4)).toBe(50);
+    expect(clampAirflow(50, Number.POSITIVE_INFINITY)).toBe(50);
+    expect(Object.is(clampAirflow(-0.2, 100), 0)).toBe(true);
+
+    const balanced = makeRoomPayload();
+    expect(resolveSplitMode(balanced, null)).toBe(false);
+    expect(resolveSplitMode(balanced, true)).toBe(true);
+    expect(
+      resolveSplitMode(
+        makeRoomPayload({ airflow_linked: false, supply_level: 50, extract_level: 30 }),
+        null,
+      ),
+    ).toBe(true);
+    expect(
+      resolveSplitMode(
+        makeRoomPayload({ airflow_linked: false, supply_level: 40, extract_level: 40 }),
+        null,
+      ),
+    ).toBe(false);
+    // Unbalanced extract-only shortcut with unknown extract target falls back to measured airflow.
+    expect(
+      resolveSplitMode(
+        makeRoomPayload({
+          airflow_linked: false,
+          operation_mode: "unbalanced",
+          supply_level: 0,
+          extract_level: null,
+          supply_measured: 0,
+          extract_measured: 60,
+        }),
+        null,
+      ),
+    ).toBe(true);
+    // Equal values once clamped to max_airflow stay coupled.
+    expect(
+      resolveSplitMode(
+        makeRoomPayload({
+          airflow_linked: false,
+          max_airflow: 97,
+          supply_level: 99,
+          extract_level: 98,
+        }),
+        null,
+      ),
+    ).toBe(false);
+
+    expect(
+      effectiveTargetPair(makeRoomPayload({ supply_level: null, extract_level: null })),
+    ).toEqual({ supply: 40, extract: 40, known: true });
+    expect(
+      effectiveTargetPair(
+        makeRoomPayload({
+          supply_level: Number.NaN,
+          extract_level: Number.POSITIVE_INFINITY,
+          supply_measured: 30,
+          extract_measured: Number.NaN,
+        }),
+      ),
+    ).toEqual({ supply: 30, extract: null, known: false });
+    expect(
+      effectiveTargetPair(
+        makeRoomPayload({
+          supply_level: null,
+          extract_level: null,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+      ),
+    ).toEqual({ supply: null, extract: null, known: false });
+
+    expect(
+      averageMeasuredAirflow(makeRoomPayload({ supply_measured: 30, extract_measured: 50 })),
+    ).toBe(40);
+    expect(
+      averageMeasuredAirflow(
+        makeRoomPayload({ supply_measured: Number.NaN, extract_measured: 35.4 }),
+      ),
+    ).toBe(35);
+    expect(
+      averageMeasuredAirflow(makeRoomPayload({ supply_measured: null, extract_measured: null })),
+    ).toBeNull();
+    expect(
+      Object.is(
+        averageMeasuredAirflow(makeRoomPayload({ supply_measured: -0.2, extract_measured: -0 })),
+        0,
+      ),
+    ).toBe(true);
+
+    expect(coupledSliderValue({ supply: 0, extract: 50, known: true })).toBe(25);
+    expect(coupledSliderValue({ supply: 35, extract: null, known: false })).toBe(35);
+    expect(coupledSliderValue({ supply: null, extract: 35, known: false })).toBe(35);
+    expect(coupledSliderValue({ supply: null, extract: null, known: false })).toBe(0);
+    expect(coupledSliderValue({ supply: Number.NaN, extract: -0, known: false })).toBe(0);
+
+    // Every value 0..97 (M-WRG-S) and 0..100 (M-WRG-II) round-trips HA percentage_to_ranged_value cleanly.
+    for (const max of [97, 100]) {
+      for (let v = 0; v <= max; v++) {
+        const pct = airflowToFanPercentage(v, max);
+        const decoded = pct > 0 ? Math.ceil((pct * max) / 100) : 0;
+        expect(decoded).toBe(v);
+      }
+    }
+  });
+
+  it("detects stopped state and derives card tones and header icons", () => {
+    const balanced = makeRoomPayload();
+
+    // Intensive overrides (even when base mode is "off"), sensor-controlled modes at 0 m³/h,
+    // and unknown (null) airflow are NOT stopped.
+    expect(isSensorControlledMode("co2_control")).toBe(true);
+    expect(isSensorControlledMode("manual")).toBe(false);
+    expect(
+      isRoomStopped(
+        makeRoomPayload({
+          operation_mode: "off",
+          intensive_active: true,
+          supply_level: 0,
+          extract_level: 0,
+          supply_measured: 80,
+          extract_measured: 80,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isRoomStopped(
+        makeRoomPayload({ operation_mode: "co2_control", supply_level: 0, extract_level: 0 }),
+      ),
+    ).toBe(false);
+    expect(
+      isRoomStopped(
+        makeRoomPayload({
+          operation_mode: "manual",
+          supply_level: null,
+          extract_level: null,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+      ),
+    ).toBe(false);
+    expect(isRoomStopped(makeRoomPayload({ operation_mode: "off" }))).toBe(true);
+    expect(isRoomStopped(makeRoomPayload({ operation_mode: " off " }))).toBe(true);
+
+    expect(computeRoomCardTone(balanced)).toBe("green");
+    expect(
+      computeRoomCardTone(
+        makeRoomPayload({ operation_mode: "co2_control", supply_level: 0, extract_level: 0 }),
+      ),
+    ).toBe("green");
+    expect(computeRoomCardTone(makeRoomPayload({ operation_mode: "co2_control" }))).toBe("green");
+    expect(computeRoomCardTone(makeRoomPayload({ available: false }))).toBe("red");
+    expect(computeRoomCardTone(makeRoomPayload({ write_status: "failed" }))).toBe("red");
+    expect(
+      computeRoomCardTone(
+        makeRoomPayload({ alerts: [makeAlertItem({ severity: "error", title: "Fault" })] }),
+      ),
+    ).toBe("red");
+    expect(computeRoomCardTone(makeRoomPayload({ frost_protection_active: true }))).toBe("blue");
+    expect(computeRoomCardTone(makeRoomPayload({ write_status: "mismatch" }))).toBe("amber");
+    expect(computeRoomCardTone(makeRoomPayload({ write_status: "unconfirmed" }))).toBe("amber");
+    expect(computeRoomCardTone(makeRoomPayload({ filter_change_due: true }))).toBe("amber");
+    expect(computeRoomCardTone(makeRoomPayload({ intensive_active: true }))).toBe("amber");
+    expect(
+      computeRoomCardTone(
+        makeRoomPayload({ alerts: [makeAlertItem({ severity: "warning", title: "Warn" })] }),
+      ),
+    ).toBe("amber");
+    expect(computeRoomCardTone(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toBe(
+      "grey",
+    );
+
+    expect(computeRoomHeaderIcon(balanced)).toBe("mdi:fan");
+    expect(computeRoomHeaderIcon(makeRoomPayload({ available: false }))).toBe("mdi:fan-alert");
+    expect(computeRoomHeaderIcon(makeRoomPayload({ write_status: "failed" }))).toBe(
+      "mdi:fan-alert",
+    );
+    expect(computeRoomHeaderIcon(makeRoomPayload({ frost_protection_active: true }))).toBe(
+      "mdi:snowflake-alert",
+    );
+    // Active flow uses the symmetric spinning rotor; idling/unknown flow falls back to static mode glyphs.
+    expect(computeRoomHeaderIcon(makeRoomPayload({ intensive_active: true }))).toBe("mdi:fan");
+    expect(
+      computeRoomHeaderIcon(
+        makeRoomPayload({ intensive_active: true, supply_measured: 0, extract_measured: 0 }),
+      ),
+    ).toBe("mdi:fan-plus");
+    expect(computeRoomHeaderIcon(makeRoomPayload({ operation_mode: "automatic" }))).toBe("mdi:fan");
+    expect(
+      computeRoomHeaderIcon(
+        makeRoomPayload({ operation_mode: "automatic", supply_measured: 0, extract_measured: 0 }),
+      ),
+    ).toBe("mdi:fan-auto");
+    expect(computeRoomHeaderIcon(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toBe(
+      "mdi:fan-off",
+    );
+  });
+
+  it("quantizes fan spin duration across 5 buckets and derives honest room fan visuals", () => {
+    // Stopped, non-positive, non-finite, or missing flow produces null (no spin).
+    for (const flow of [null, undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY] as const) {
+      expect(fanSpinDurationSeconds(flow, 100)).toBeNull();
+    }
+
+    // All 5 buckets for max_airflow = 100 (including over-cap clamping).
+    expect(fanSpinDurationSeconds(1, 100)).toBe(6.0);
+    expect(fanSpinDurationSeconds(20, 100)).toBe(6.0);
+    expect(fanSpinDurationSeconds(21, 100)).toBe(4.4);
+    expect(fanSpinDurationSeconds(40, 100)).toBe(4.4);
+    expect(fanSpinDurationSeconds(41, 100)).toBe(3.2);
+    expect(fanSpinDurationSeconds(65, 100)).toBe(3.2);
+    expect(fanSpinDurationSeconds(66, 100)).toBe(2.3);
+    expect(fanSpinDurationSeconds(85, 100)).toBe(2.3);
+    expect(fanSpinDurationSeconds(86, 100)).toBe(1.6);
+    expect(fanSpinDurationSeconds(100, 100)).toBe(1.6);
+    expect(fanSpinDurationSeconds(140, 100)).toBe(1.6);
+
+    // All 5 buckets for M-WRG-S (max_airflow = 97) and invalid max_airflow fallback (100).
+    expect(fanSpinDurationSeconds(19, 97)).toBe(6.0);
+    expect(fanSpinDurationSeconds(38, 97)).toBe(4.4);
+    expect(fanSpinDurationSeconds(63, 97)).toBe(3.2);
+    expect(fanSpinDurationSeconds(82, 97)).toBe(2.3);
+    expect(fanSpinDurationSeconds(83, 97)).toBe(1.6);
+    expect(fanSpinDurationSeconds(97, 97)).toBe(1.6);
+    expect(fanSpinDurationSeconds(40, 0)).toBe(4.4);
+    expect(fanSpinDurationSeconds(40, -10)).toBe(4.4);
+    expect(fanSpinDurationSeconds(40, Number.NaN)).toBe(4.4);
+
+    // effectiveFanAirflow: blocks motion on error, frost, unavailable, or stopped rooms.
+    expect(effectiveFanAirflow(makeRoomPayload({ available: false }))).toBeNull();
+    expect(effectiveFanAirflow(makeRoomPayload({ write_status: "failed" }))).toBeNull();
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({ alerts: [makeAlertItem({ severity: "error", title: "Fault" })] }),
+      ),
+    ).toBeNull();
+    expect(effectiveFanAirflow(makeRoomPayload({ frost_protection_active: true }))).toBeNull();
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({ operation_mode: "off", supply_level: 0, extract_level: 0 }),
+      ),
+    ).toBeNull();
+
+    // At rest, strictly uses fresh measured readings (never fabricates motion for stale/missing flow).
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "target",
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "target",
+          supply_measured: -5,
+          extract_measured: Number.NaN,
+        }),
+      ),
+    ).toBeNull();
+
+    // Asymmetric & cross-vent flows aggregate with max across available sides.
+    expect(effectiveFanAirflow(makeRoomPayload({ supply_measured: 60, extract_measured: 0 }))).toBe(
+      60,
+    );
+    expect(effectiveFanAirflow(makeRoomPayload({ supply_measured: 0, extract_measured: 60 }))).toBe(
+      60,
+    );
+    expect(
+      effectiveFanAirflow(makeRoomPayload({ supply_measured: 70, extract_measured: 30 })),
+    ).toBe(70);
+    expect(
+      effectiveFanAirflow(makeRoomPayload({ supply_measured: 50, extract_measured: null })),
+    ).toBe(50);
+    expect(
+      effectiveFanAirflow(makeRoomPayload({ supply_measured: null, extract_measured: 50 })),
+    ).toBe(50);
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          operation_mode: "automatic",
+          supply_measured: 0,
+          extract_measured: 0,
+        }),
+      ),
+    ).toBe(0);
+
+    // Pending or committed target uses supply_level/extract_level with measured fallback.
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "pending",
+          supply_level: 80,
+          extract_level: 40,
+          supply_measured: 20,
+          extract_measured: 20,
+        }),
+      ),
+    ).toBe(80);
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "pending",
+          supply_level: null,
+          extract_level: -1,
+          supply_measured: 35,
+          extract_measured: 45,
+        }),
+      ),
+    ).toBe(45);
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "target",
+          supply_level: 90,
+          extract_level: 90,
+          supply_measured: 20,
+          extract_measured: 20,
+        }),
+        true,
+      ),
+    ).toBe(90);
+
+    // computeRoomFanVisual covers fault, frost, stopped, active flow, and static fallbacks.
+    expect(computeRoomFanVisual(makeRoomPayload({ available: false }))).toEqual({
+      icon: "mdi:fan-alert",
+      spinDurationS: null,
+    });
+    expect(computeRoomFanVisual(makeRoomPayload({ write_status: "failed" }))).toEqual({
+      icon: "mdi:fan-alert",
+      spinDurationS: null,
+    });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({ alerts: [makeAlertItem({ severity: "error", title: "Fault" })] }),
+      ),
+    ).toEqual({ icon: "mdi:fan-alert", spinDurationS: null });
+    expect(computeRoomFanVisual(makeRoomPayload({ frost_protection_active: true }))).toEqual({
+      icon: "mdi:snowflake-alert",
+      spinDurationS: null,
+    });
+    expect(computeRoomFanVisual(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toEqual({
+      icon: "mdi:fan-off",
+      spinDurationS: null,
+    });
+    expect(
+      computeRoomFanVisual(makeRoomPayload({ supply_measured: 40, extract_measured: 40 })),
+    ).toEqual({ icon: "mdi:fan", spinDurationS: 4.4 });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({
+          operation_mode: "co2_control",
+          supply_measured: 70,
+          extract_measured: 70,
+        }),
+      ),
+    ).toEqual({ icon: "mdi:fan", spinDurationS: 2.3 });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({ intensive_active: true, supply_measured: 100, extract_measured: 100 }),
+      ),
+    ).toEqual({ icon: "mdi:fan", spinDurationS: 1.6 });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({
+          intensive_active: true,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+      ),
+    ).toEqual({ icon: "mdi:fan-plus", spinDurationS: null });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({
+          operation_mode: "humidity_control",
+          supply_measured: 0,
+          extract_measured: 0,
+        }),
+      ),
+    ).toEqual({ icon: "mdi:fan-auto", spinDurationS: null });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({
+          operation_mode: "manual",
+          supply_level: 40,
+          extract_level: 40,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+      ),
+    ).toEqual({ icon: "mdi:fan", spinDurationS: null });
+  });
+
+  it("computes mode badges and resolves layout and KPI modes", () => {
+    expect(
+      computeModeBadge(
+        makeRoomPayload({
+          operation_mode: "manual",
+          supply_level: null,
+          extract_level: null,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+        enCommon,
+      ).label,
+    ).toBe("Unknown");
+    expect(computeModeBadge(makeRoomPayload({ available: false }), enCommon).tone).toBe("error");
+    expect(computeModeBadge(makeRoomPayload({ intensive_active: true }), enCommon).label).toBe(
+      "Intensive",
+    );
+    expect(
+      computeModeBadge(makeRoomPayload({ operation_mode: "humidity_control" }), enCommon).label,
+    ).toBe("Humidity");
+    expect(
+      computeModeBadge(makeRoomPayload({ operation_mode: "co2_control" }), enCommon).label,
+    ).toBe("CO₂");
+    expect(computeModeBadge(makeRoomPayload({ operation_mode: "automatic" }), enCommon).label).toBe(
+      "Auto",
+    );
+    expect(
+      computeModeBadge(makeRoomPayload({ operation_mode: "unbalanced" }), enCommon).label,
+    ).toBe("Unbalanced");
+    expect(computeModeBadge(makeRoomPayload({ operation_mode: "off" }), enCommon).label).toBe(
+      "Off",
+    );
+    expect(
+      computeModeBadge(
+        makeRoomPayload({ operation_mode: "manual", supply_level: 0, extract_level: 0 }),
+        enCommon,
+      ).label,
+    ).toBe("Off");
+    expect(
+      computeModeBadge(
+        makeRoomPayload({ operation_mode: "manual", supply_level: 50, extract_level: 20 }),
+        enCommon,
+      ).label,
+    ).toBe("Unbalanced");
+    for (const preset of ["low", "medium", "high", null] as const) {
+      expect(computeModeBadge(makeRoomPayload({ preset_mode: preset }), enCommon).label).toBe(
+        "Manual",
+      );
+    }
+
+    expect(resolveRoomLayout({})).toBe("full");
+    expect(resolveRoomLayout({ layout: "compact" })).toBe("compact");
+    expect(resolveRoomLayout({ layout: "tile" })).toBe("tile");
+
+    expect(resolveRoomKpiMode({})).toBe("all");
+    expect(resolveRoomKpiMode({ show_kpis: false })).toBe("none");
+    expect(resolveRoomKpiMode({ kpi_mode: "overview", show_kpis: false })).toBe("overview");
+    expect(resolveRoomKpiMode({ kpi_mode: "air_quality", show_kpis: false })).toBe("air_quality");
+    expect(resolveRoomKpiMode({ kpi_mode: "none" })).toBe("none");
+    expect(resolveRoomKpiMode({ kpi_mode: "all" })).toBe("all");
+  });
+
+  it("persists remembered airflow in localStorage and survives storage access errors", () => {
+    expect(loadRememberedAirflow("slave_99", 97)).toBe(40);
+    saveRememberedAirflow("slave_99", 25, 97);
+    expect(loadRememberedAirflow("slave_99", 97)).toBe(25);
+    saveRememberedAirflow("slave_99", 0, 97);
+    expect(loadRememberedAirflow("slave_99", 97)).toBe(25);
+    saveRememberedAirflow(null, 50, 97);
+    saveRememberedAirflow("   ", 50, 97);
+    localStorage.setItem("meltem_room_last_airflow:slave_bad", "not-a-number");
+    expect(loadRememberedAirflow("slave_bad", 97)).toBe(40);
+    // Stored sub-1 value that rounds to 0 must NOT restore 0 m³/h.
+    localStorage.setItem("meltem_room_last_airflow:slave_tiny", "0.4");
+    expect(loadRememberedAirflow("slave_tiny", 97)).toBe(40);
+    expect(loadRememberedAirflow(null, 97)).toBe(40);
+    expect(loadRememberedAirflow("   ", 97)).toBe(40);
+
+    // Storage access errors (private browsing / quota exceeded) fall back safely without throwing.
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    });
+    expect(loadRememberedAirflow("slave_99", 97)).toBe(40);
+    expect(() => saveRememberedAirflow("slave_99", 60, 97)).not.toThrow();
+  });
+
+  it("computes measured-vs-target divergence text honestly across balanced and split flows", () => {
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: 30,
+          extract_measured: 30,
+        }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBe("30");
+    // Asymmetric measured flows on a balanced target (e.g. frost protection or opposing drift)
+    // must surface both directions honestly instead of cancelling out via averaging.
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 40,
+          extract_level: 40,
+          supply_measured: 20,
+          extract_measured: 60,
+        }),
+        { supply: 40, extract: 40, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBe("20/60");
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 40,
+          extract_level: 40,
+          supply_measured: 0,
+          extract_measured: 40,
+        }),
+        { supply: 40, extract: 40, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBe("0/40");
+    // ±1 m³/h opposite-direction jitter stays suppressed (neither fan diverges by >= 2 m³/h).
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 40,
+          extract_level: 40,
+          supply_measured: 39,
+          extract_measured: 41,
+        }),
+        { supply: 40, extract: 40, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBeNull();
+    // Single-side measured reading on balanced target.
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: 30,
+          extract_measured: null,
+        }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBe("30");
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 30,
+          supply_measured: 40,
+          extract_measured: 30,
+        }),
+        { supply: 50, extract: 30, known: true },
+        true,
+        "split",
+        false,
+      ),
+    ).toBe("40/30");
+    // Non-finite measured value renders "—" instead of "NaN".
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 30,
+          supply_measured: Number.NaN,
+          extract_measured: 20,
+        }),
+        { supply: 50, extract: 30, known: true },
+        true,
+        "split",
+        false,
+      ),
+    ).toBe("—/20");
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 30,
+          supply_measured: 40,
+          extract_measured: null,
+        }),
+        { supply: 50, extract: 30, known: true },
+        true,
+        "split",
+        false,
+      ),
+    ).toBe("40/—");
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: 49,
+          extract_measured: 50,
+        }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({
+          level_source: "measured",
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: 30,
+          extract_measured: 30,
+        }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "balanced",
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({ available: false }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "unavailable",
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      computeActualMismatchText(
+        makeRoomPayload({ supply_measured: 20, extract_measured: 20 }),
+        { supply: 50, extract: 50, known: true },
+        false,
+        "balanced",
+        true,
+      ),
+    ).toBeNull();
+  });
+
+  it("formats airflow headlines across unavailable, unknown, split, pending, and preview states", () => {
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({ available: false }),
+        { supply: null, extract: null },
+        false,
+        enCommon,
+      ).mode,
+    ).toBe("unavailable");
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({
+          supply_level: null,
+          extract_level: null,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+        { supply: null, extract: null },
+        false,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "unknown", primary: "—", secondary: "m³/h" });
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({
+          supply_level: 50,
+          extract_level: null,
+          supply_measured: 50,
+          extract_measured: null,
+        }),
+        { supply: null, extract: null },
+        true,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "split", supplyText: "50 ↑", extractText: "— ↓", balanceDelta: null });
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({
+          supply_level: null,
+          extract_level: 50,
+          supply_measured: null,
+          extract_measured: 50,
+        }),
+        { supply: null, extract: null },
+        false,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "split", supplyText: "— ↑", extractText: "50 ↓", balanceDelta: null });
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({
+          level_source: "pending",
+          supply_level: 60,
+          extract_level: 60,
+          supply_measured: 40,
+          extract_measured: 40,
+        }),
+        { supply: null, extract: null },
+        false,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "pending_balanced", primary: "40 → 60" });
+    // Non-finite preview values fall back safely to settled target; finite preview clamps cleanly.
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({ max_airflow: 97, supply_level: 40, extract_level: 40 }),
+        { supply: Number.NaN, extract: Number.POSITIVE_INFINITY },
+        false,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "balanced", primary: "40" });
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({ max_airflow: 97, supply_level: 40, extract_level: 40 }),
+        { supply: 120, extract: 120 },
+        false,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "balanced", primary: "97" });
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({ supply_level: 50, extract_level: 35 }),
+        { supply: null, extract: null },
+        true,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "split", supplyText: "50 ↑", extractText: "35 ↓" });
+    expect(
+      computeAirflowHeadline(
+        makeRoomPayload({ supply_level: 40, extract_level: 40 }),
+        { supply: null, extract: null },
+        true,
+        enCommon,
+      ),
+    ).toMatchObject({ mode: "split", balanceDelta: "Balanced" });
+  });
+
+  it("formats write badges, chip tones, labels, icons, alert prefixes, and tooltips", () => {
+    expect(isTransientWriteStatus("pending")).toBe(true);
+    expect(isTransientWriteStatus("confirmed")).toBe(true);
+    expect(isTransientWriteStatus("mismatch")).toBe(false);
+    expect(isTransientWriteStatus(null)).toBe(false);
+    expect(isTransientWriteStatus(undefined)).toBe(false);
+
+    expect(computeWriteBadge(null, null, true, enCommon)).toBeNull();
+    expect(computeWriteBadge("superseded", null, true, enCommon)).toBeNull();
+    expect(computeWriteBadge("confirmed", null, false, enCommon)).toBeNull();
+    expect(computeWriteBadge("confirmed", null, true, enCommon)?.tone).toBe("ok");
+    expect(computeWriteBadge("pending", null, false, enCommon)?.tone).toBe("info");
+    expect(computeWriteBadge("mismatch", "got 30", false, enCommon)?.tone).toBe("warn");
+    expect(computeWriteBadge("unconfirmed", null, false, enCommon)?.tone).toBe("warn");
+    expect(computeWriteBadge("unverifiable", null, false, enCommon)?.tone).toBe("info");
+    expect(computeWriteBadge("failed", "timeout", false, enCommon)?.detail).toBe("timeout");
+
+    expect(co2ChipTone(null)).toBe("neutral");
+    expect(co2ChipTone(650)).toBe("ok");
+    expect(co2ChipTone(950)).toBe("warn");
+    expect(co2ChipTone(1450)).toBe("error");
+
+    expect(filterChipTone(100, false)).toBe("neutral");
+    expect(filterChipTone(null, false)).toBe("neutral");
+    expect(filterChipTone(Number.NEGATIVE_INFINITY, false)).toBe("neutral");
+    expect(filterChipTone(Number.NaN, false)).toBe("neutral");
+    expect(filterChipTone(20, false)).toBe("warn");
+    expect(filterChipTone(0.4, false)).toBe("error");
+    expect(filterChipTone(0, false)).toBe("error");
+    expect(filterChipTone(0, true)).toBe("error");
+
+    expect(stripUnitAlertPrefix("Living Room: Frost protection", "Living Room")).toBe(
+      "Frost protection",
+    );
+    expect(stripUnitAlertPrefix("Frost protection", "Living Room")).toBe("Frost protection");
+    expect(stripUnitAlertPrefix(": Leading colon", "")).toBe(": Leading colon");
+    expect(stripUnitAlertPrefix(": Leading colon", "   ")).toBe(": Leading colon");
+
+    expect(hrvStatusTooltip("fans_stopped", enRoom, enCommon)).toContain("stopped");
+    expect(hrvStatusTooltip("temperature_spread_too_small", enRoom, enCommon)).toContain("2 °C");
+    expect(hrvStatusTooltip("missing_readings", enRoom, enCommon)).toContain("Waiting");
+    expect(hrvStatusTooltip("ok", enRoom, enCommon)).toBeNull();
+    expect(hrvStatusTooltip(null, enRoom, enCommon)).toBeNull();
+
+    expect(sensorOptionIcon("humidity_control")).toBe("mdi:water-percent");
+    expect(sensorOptionIcon("co2_control")).toBe("mdi:molecule-co2");
+    expect(sensorOptionIcon("automatic")).toBe("mdi:fan-auto");
+    expect(sensorOptionIcon("custom")).toBe("mdi:tune-variant");
+
+    expect(sensorOptionLabel("humidity_control", enCommon)).toBe("Humidity");
+    expect(sensorOptionLabel("co2_control", enCommon)).toBe("CO₂");
+    expect(sensorOptionLabel("automatic", enCommon)).toBe("Auto");
+    expect(sensorOptionLabel("other", enCommon)).toBe("other");
+
+    expect(presetOptionIcon("low")).toBe("mdi:fan-speed-1");
+    expect(presetOptionIcon("medium")).toBe("mdi:fan-speed-2");
+    expect(presetOptionIcon("high")).toBe("mdi:fan-speed-3");
+    expect(presetOptionIcon("other")).toBe("mdi:fan");
+
+    expect(presetOptionLabel("low", enCommon)).toBe("Low");
+    expect(presetOptionLabel("medium", enCommon)).toBe("Medium");
+    expect(presetOptionLabel("high", enCommon)).toBe("High");
+    expect(presetOptionLabel("other", enCommon)).toBe("other");
+
+    expect(
+      formatDehumidifyTooltip(makeRoomPayload(), "de", ROOM_CARD_I18N.de.dehumidify_tooltip),
+    ).toContain("6,4");
+    expect(
+      formatDehumidifyTooltip(
+        makeRoomPayload({
+          absolute_humidity_supply_air: null,
+          absolute_humidity_extract_air: null,
+        }),
+        "en",
+        enRoom.dehumidify_tooltip,
+      ),
+    ).toContain("—");
+  });
+
+  it("summarizes alerts, write failures, and filter urgency into a single tile alert", () => {
+    expect(computeTileAlert(makeRoomPayload(), enRoom, enCommon, null)).toBeNull();
+
+    // Soon-due filter without backend unit_filter alert surfaces warn filter badge.
+    const soonFilter = computeTileAlert(
+      makeRoomPayload({ days_until_filter_change: 18, filter_change_due: false }),
+      enRoom,
+      enCommon,
+      null,
+    );
+    expect(soonFilter).toMatchObject({
+      severity: "warn",
+      icon: "mdi:air-filter",
+      count: 1,
+      entityId: "sensor.living_filter_days",
+    });
+    expect(soonFilter?.label).toContain("Filter: 18 d");
+
+    // 0 days remaining even with filter_change_due=false classifies as due ("error").
+    const zeroDaysFilter = computeTileAlert(
+      makeRoomPayload({
+        days_until_filter_change: 0,
+        filter_change_due: false,
+        entities: {},
+      }),
+      enRoom,
+      enCommon,
+      null,
+    );
+    expect(zeroDaysFilter).toEqual({
+      severity: "error",
+      icon: "mdi:air-filter",
+      label: enRoom.filter_due,
+      count: 1,
+      entityId: null,
+    });
+
+    // Backend unit_filter alert is NOT duplicated by filter_change_due check; error sorts first.
+    const multiAlert = computeTileAlert(
+      makeRoomPayload({
+        filter_change_due: true,
+        days_until_filter_change: 0,
+        write_status: "failed",
+        write_status_detail: "timeout",
+        alerts: [
+          makeAlertItem({
+            code: "unit_info",
+            severity: "info",
+            title: "Notice",
+            detail: "Info",
+            unit_key: "slave_2",
+          }),
+          makeAlertItem({
+            code: "unit_frost",
+            severity: "warning",
+            title: "Frost active",
+            detail: "Paused",
+            unit_key: "slave_2",
+            entity_id: "binary_sensor.living_frost",
+          }),
+          makeAlertItem({
+            code: "unit_filter",
+            severity: "warning",
+            title: "Filter due",
+            detail: "Replace",
+            unit_key: "slave_2",
+            entity_id: "binary_sensor.living_filter",
+          }),
+        ],
+      }),
+      enRoom,
+      enCommon,
+      computeWriteBadge("failed", "timeout", false, enCommon),
+    );
+    expect(multiAlert).toMatchObject({
+      severity: "error",
+      count: 4,
+      entityId: "fan.living_supply",
+    });
+    expect(multiAlert?.label.startsWith("Command failed: timeout")).toBe(true);
+
+    // Direct error alert + mismatch write status prioritizes highest-severity entity.
+    const errAlert = computeTileAlert(
+      makeRoomPayload({
+        write_status: "mismatch",
+        write_status_detail: null,
+        entities: { extract_level: "fan.living_extract" },
+        alerts: [
+          makeAlertItem({
+            code: "other_warn",
+            severity: "warning",
+            title: "Warn",
+            detail: "W",
+            unit_key: "slave_2",
+            entity_id: "sensor.warn",
+          }),
+          makeAlertItem({
+            code: "unit_error",
+            severity: "error",
+            title: "Device error",
+            detail: "Fault",
+            unit_key: "slave_2",
+          }),
+        ],
+      }),
+      enRoom,
+      enCommon,
+      computeWriteBadge("mismatch", null, false, enCommon),
+    );
+    expect(errAlert).toMatchObject({
+      severity: "error",
+      icon: "mdi:alert-circle-outline",
+      count: 3,
+      entityId: "sensor.warn",
+    });
+
+    // Write issue with no control entities yields null entityId cleanly.
+    expect(
+      computeTileAlert(
+        makeRoomPayload({ write_status: "unconfirmed", entities: {} }),
+        enRoom,
+        enCommon,
+        computeWriteBadge("unconfirmed", null, false, enCommon),
+      ),
+    ).toMatchObject({
+      severity: "warn",
+      count: 1,
+      entityId: null,
+    });
+
+    // Standalone filter_change_due without unit_filter alert surfaces error filter icon.
+    expect(
+      computeTileAlert(
+        makeRoomPayload({
+          filter_change_due: true,
+          days_until_filter_change: 0,
+          entities: { filter_change_due: "binary_sensor.living_filter" },
+        }),
+        enRoom,
+        enCommon,
+        null,
+      ),
+    ).toMatchObject({
+      severity: "error",
+      icon: "mdi:air-filter",
+      entityId: "binary_sensor.living_filter",
+    });
+  });
+
+  it("selects at most 3 core tile KPIs with unit conversion and non-finite filtering", () => {
+    expect(buildTileKpis(makeRoomPayload(), enCommon, "none", "en")).toEqual([]);
+    const fourSensorPayload = makeRoomPayload({
+      supports_voc: true,
+      voc_supply_air: 260,
+      co2_extract_air: 920,
+    });
+    const capped = buildTileKpis(fourSensorPayload, enCommon, "all", "de");
+    expect(capped.map((k) => k.key)).toEqual(["room_temp", "humidity", "co2"]);
+    expect(capped[0].value).toBe("21,5\u00a0°C");
+    expect(capped[1].value).toBe("52\u00a0%");
+    expect(capped[2]).toMatchObject({ value: "920\u00a0ppm", tone: "warn" });
+
+    // Temperature unit conversion (°F and K) and rounded CO₂ tone alignment.
+    const imperialKpis = buildTileKpis(
+      makeRoomPayload({
+        extract_air_temperature: 20,
+        co2_extract_air: 799.6,
+      }),
+      enCommon,
+      "all",
+      "en",
+      "°F",
+    );
+    expect(imperialKpis[0].value).toBe("68.0\u00a0°F");
+    expect(imperialKpis[2]).toMatchObject({ value: "800\u00a0ppm", tone: "warn" });
+    const kelvinKpis = buildTileKpis(
+      makeRoomPayload({ extract_air_temperature: 20 }),
+      enCommon,
+      "overview",
+      "de",
+      "K",
+    );
+    expect(kelvinKpis[0].value).toBe("293,1\u00a0K");
+
+    // Non-finite sensor values are omitted cleanly instead of emitting "NaN ppm" or wasting slots.
+    const nonFiniteKpis = buildTileKpis(
+      makeRoomPayload({
+        extract_air_temperature: Number.NaN,
+        humidity_extract_air: Number.POSITIVE_INFINITY,
+        supports_co2: true,
+        co2_extract_air: Number.NaN,
+        supports_voc: true,
+        voc_supply_air: Number.NaN,
+        voc_extract_air: 310.4,
+        entities: { ...makeRoomPayload().entities, voc_extract_air: "sensor.living_voc_ex" },
+      }),
+      enCommon,
+      "all",
+      "en",
+    );
+    expect(nonFiniteKpis).toEqual([
+      {
+        key: "voc",
+        icon: "mdi:air-purifier",
+        label: "VOC",
+        value: "310\u00a0ppm",
+        entityId: "sensor.living_voc_ex",
+        tone: "neutral",
+      },
+    ]);
+
+    // Without CO₂, VOC fills the 3rd slot (extract fallback when supply VOC is null).
+    const vocFallback = buildTileKpis(
+      makeRoomPayload({
+        supports_co2: false,
+        co2_extract_air: null,
+        supports_voc: true,
+        voc_supply_air: null,
+        voc_extract_air: 310,
+        entities: { ...makeRoomPayload().entities, voc_extract_air: "sensor.living_voc_ex" },
+      }),
+      enCommon,
+      "overview",
+      "en",
+    );
+    expect(vocFallback.map((k) => k.key)).toEqual(["room_temp", "humidity", "voc"]);
+    expect(vocFallback[2]).toMatchObject({
+      value: "310\u00a0ppm",
+      entityId: "sensor.living_voc_ex",
+    });
+
+    // air_quality mode omits temperature and humidity.
+    const aqOnly = buildTileKpis(fourSensorPayload, enCommon, "air_quality", "en");
+    expect(aqOnly.map((k) => k.key)).toEqual(["co2", "voc"]);
+  });
+});
