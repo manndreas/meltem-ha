@@ -1283,5 +1283,18 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     io.notify([{ isIntersecting: false }, { isIntersecting: true }], 1);
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
+
+    // Hidden document tab pauses HRV animations and resumes cleanly when visible again.
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).not.toBeNull();
+
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
   });
 });

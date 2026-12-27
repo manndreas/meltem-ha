@@ -1620,7 +1620,8 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     );
 
     const startBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn");
-    expect(card.shadowRoot?.querySelector(".mv-cv-banner-pending")).not.toBeNull();
+    const pendingChip = queryRequired(card, ".mv-cv-banner-pending");
+    expect(pendingChip.classList.contains("mv-pending-pulse")).toBe(true);
     expect(card.shadowRoot?.querySelector('[data-write-kind="pending"]')).not.toBeNull();
     expect(startBtn.textContent).toContain("Update cross-ventilation");
     expect(queryRequired(card, ".mv-cv-resume-btn").textContent).toContain("25 m³/h");

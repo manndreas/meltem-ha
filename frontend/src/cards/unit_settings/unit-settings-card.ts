@@ -916,8 +916,8 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         <span class="mv-disclosure-right">
           ${opts.trailingBadge ?? nothing}
           <ha-icon
-            class="us-chevron"
-            icon=${opts.expanded ? "mdi:chevron-up" : "mdi:chevron-down"}
+            class="us-chevron ${opts.expanded ? "is-open" : ""}"
+            icon="mdi:chevron-down"
             aria-hidden="true"
           ></ha-icon>
         </span>

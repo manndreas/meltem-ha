@@ -112,6 +112,25 @@ export const MV_TOKENS = css`
       var(--mv-voc-color, #db2777) 82%,
       var(--primary-text-color, #212121)
     );
+
+    /* Shared motion durations & easing curves */
+    --mv-dur-fast: 120ms;
+    --mv-dur-normal: 160ms;
+    --mv-dur-slow: 220ms;
+    --mv-dur-enter: 180ms;
+    --mv-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --mv-ease-out: cubic-bezier(0, 0, 0.2, 1);
+  }
+
+  @keyframes mv-panel-in {
+    from {
+      opacity: 0.25;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
 
   /* Elevate active card above grid siblings so floating tooltips & menus never clip under neighbors. */
@@ -179,7 +198,9 @@ export const MV_ALERT_STYLES = css`
     font-family: inherit;
     text-align: start;
     cursor: pointer;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   button.mv-alert-row:hover:not(:disabled) {
@@ -290,7 +311,9 @@ export const MV_CARD_CHROME_STYLES = css`
     color: var(--secondary-text-color, #727272);
     opacity: 0.78;
     flex-shrink: 0;
-    transition: opacity 0.15s ease, color 0.15s ease;
+    transition:
+      opacity var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   :host(:dir(rtl)) .mv-drill-icon[icon="mdi:chevron-right"] {
@@ -357,6 +380,29 @@ export const MV_CARD_CHROME_STYLES = css`
     50% {
       opacity: 1;
     }
+  }
+
+  .mv-pending-pulse {
+    animation: mv-pulse 1.4s ease-in-out infinite;
+  }
+
+  .mv-pending-pulse.is-paused {
+    animation-play-state: paused;
+  }
+
+  @keyframes mv-confirm-in {
+    from {
+      opacity: 0;
+      transform: scale(0.94);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  .mv-confirm-enter {
+    animation: mv-confirm-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
 
   .mv-empty-state {
@@ -442,7 +488,9 @@ export const MV_CARD_CHROME_STYLES = css`
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 15px;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-retry-btn ha-icon {
@@ -468,12 +516,47 @@ export const MV_CARD_CHROME_STYLES = css`
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .mv-skel-box {
+    .mv-skel-box,
+    .mv-pending-pulse,
+    .mv-confirm-enter {
       animation: none;
     }
     .mv-drill-icon,
     .mv-retry-btn {
       transition: none;
+    }
+  }
+`;
+
+export const MV_FAN_ICON_STYLES = css`
+  @keyframes mv-fan-spin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .mv-fan-rotor {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    transform-origin: center;
+  }
+
+  .mv-fan-rotor.is-spinning {
+    animation: mv-fan-spin var(--mv-fan-dur, 4.4s) linear infinite;
+  }
+
+  .mv-fan-rotor.is-spinning.is-paused {
+    animation-play-state: paused;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-fan-rotor.is-spinning {
+      animation: none;
     }
   }
 `;
@@ -500,7 +583,9 @@ export const MV_BUTTON_STYLES = css`
     vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 17px;
-    transition: filter 0.15s ease, opacity 0.15s ease;
+    transition:
+      filter var(--mv-dur-normal) var(--mv-ease-standard),
+      opacity var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-btn-primary ha-icon,
@@ -551,7 +636,9 @@ export const MV_BUTTON_STYLES = css`
     vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 17px;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      border-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-btn-tonal ha-icon {
@@ -584,7 +671,10 @@ export const MV_BUTTON_STYLES = css`
     vertical-align: middle;
     cursor: pointer;
     --mdc-icon-size: 15px;
-    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   a.mv-btn-secondary {
@@ -616,7 +706,10 @@ export const MV_BUTTON_STYLES = css`
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 18px;
-    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-icon-btn:hover:where(:not(:disabled)) {
@@ -695,7 +788,10 @@ export const MV_SEGMENTED_STYLES = css`
     max-width: 100%;
     cursor: pointer;
     --mdc-icon-size: 15px;
-    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard),
+      border-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-seg-btn ha-icon {
@@ -752,6 +848,7 @@ export const MV_CONFIRM_BAR_STYLES = css`
     line-height: var(--mv-lh-normal);
     color: var(--primary-text-color, #212121);
     overflow-wrap: break-word;
+    animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
 
   .mv-confirm-bar.is-warn {
@@ -778,6 +875,12 @@ export const MV_CONFIRM_BAR_STYLES = css`
     max-width: 100%;
     flex-shrink: 0;
     margin-inline-start: auto;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-confirm-bar {
+      animation: none;
+    }
   }
 `;
 
@@ -842,7 +945,9 @@ export const MV_CHIP_STYLES = css`
     appearance: none;
     font-family: inherit;
     cursor: pointer;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   button.mv-chip:disabled {
@@ -931,7 +1036,9 @@ export const MV_KPI_TILE_STYLES = css`
     font-size: var(--mv-font-xs);
     line-height: 1.25;
     text-align: start;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      border-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   button.mv-kpi-tile {
@@ -1017,7 +1124,9 @@ export const MV_DISCLOSURE_STYLES = css`
     line-height: var(--mv-lh-tight);
     cursor: pointer;
     text-align: start;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-disclosure-btn:hover:not(:disabled) {
@@ -1062,6 +1171,22 @@ export const MV_DISCLOSURE_STYLES = css`
     margin-inline-start: auto;
   }
 
+  .mv-disclosure-chevron {
+    transition: transform var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  .mv-disclosure-chevron.is-open {
+    transform: rotate(180deg);
+  }
+
+  /* Preserve the -1px optical Roboto icon nudge inside chips and shared buttons while rotated. */
+  .mv-chip .mv-disclosure-chevron.is-open,
+  .mv-btn-secondary .mv-disclosure-chevron.is-open,
+  .mv-btn-tonal .mv-disclosure-chevron.is-open,
+  .mv-btn-primary .mv-disclosure-chevron.is-open {
+    transform: translateY(-1px) rotate(180deg);
+  }
+
   .mv-disclosure-body {
     display: flex;
     flex-direction: column;
@@ -1069,11 +1194,17 @@ export const MV_DISCLOSURE_STYLES = css`
     padding: 10px 12px 12px;
     border-top: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
+    animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .mv-disclosure-btn {
+    .mv-disclosure-btn,
+    .mv-disclosure-chevron {
       transition: none;
+    }
+
+    .mv-disclosure-body {
+      animation: none;
     }
   }
 `;
@@ -1189,7 +1320,7 @@ export const MV_EXTERNAL_LINK_STYLES = css`
     white-space: nowrap;
     text-decoration: underline dotted;
     text-underline-offset: 2px;
-    transition: color 120ms ease;
+    transition: color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .mv-ext-link > span {
@@ -1220,7 +1351,9 @@ export const MV_EXTERNAL_LINK_STYLES = css`
     color: currentColor;
     opacity: 0.82;
     flex-shrink: 0;
-    transition: opacity 120ms ease, color 120ms ease;
+    transition:
+      opacity var(--mv-dur-fast) var(--mv-ease-standard),
+      color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .mv-ext-link:hover .mv-ext-link-icon,

@@ -357,15 +357,18 @@ describe("Meltem control cards in real Chromium", () => {
     expect(Math.abs(heroActRect.right - heroRowRect.right)).toBeLessThanOrEqual(2);
     mobSplit.cleanup();
 
-    // Transient write status + coupled/split + mode badge transitions produce 0px vertical CLS at 360px.
+    // Transient write status (including .mv-confirm-enter) + coupled/split + mode badge transitions produce 0px vertical CLS at 360px.
     const { hass: clsHass, push: pushRoom } = makeSubHass(
       makeBrowserRoomPayload({
         name: "Wohn-/Esszimmer",
         write_status: null,
+        write_status_at: "2026-12-22T20:00:00Z",
         operation_mode: "manual",
+        preset_mode: "medium",
         airflow_linked: true,
         alerts: [],
       }),
+      { callService: async () => ({}) },
     );
     const cls = await mountCard<MeltemRoomCard>({
       tag: "mv-browser-room-card",
@@ -377,18 +380,52 @@ describe("Meltem control cards in real Chromium", () => {
     });
     const toolbarEl = requireEl(cls.card.shadowRoot, ".mv-room-toolbar");
     const baselineTop = toolbarEl.getBoundingClientRect().top;
+    // Trigger an action so subsequent confirmed readback enters with .mv-confirm-enter at 0px vertical CLS.
+    const presetBtns = Array.from(
+      cls.card.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+        ".mv-preset-segmented .mv-seg-btn",
+      ) ?? [],
+    );
+    expect(presetBtns.length).toBeGreaterThanOrEqual(3);
+    presetBtns[2].click();
+    await vi.waitFor(() => {
+      expect(presetBtns[2].disabled).toBe(false);
+    });
     pushRoom(
       makeBrowserRoomPayload({
         name: "Wohn-/Esszimmer",
         write_status: "pending",
+        write_status_at: "2026-12-22T20:00:01Z",
         operation_mode: "manual",
         airflow_linked: true,
         alerts: [],
       }),
     );
     await cls.card.updateComplete;
-    expect(cls.card.shadowRoot?.querySelector(".mv-hero-write-chip")).not.toBeNull();
+    expect(
+      cls.card.shadowRoot?.querySelector(".mv-hero-write-chip.mv-pending-pulse"),
+    ).not.toBeNull();
     expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
+    pushRoom(
+      makeBrowserRoomPayload({
+        name: "Wohn-/Esszimmer",
+        write_status: "confirmed",
+        write_status_at: "2026-12-22T20:00:02Z",
+        operation_mode: "manual",
+        airflow_linked: true,
+        alerts: [],
+      }),
+    );
+    await cls.card.updateComplete;
+    const confirmedChip = requireEl(cls.card.shadowRoot, ".mv-hero-write-chip.mv-confirm-enter");
+    expect(getComputedStyle(confirmedChip).animationName).toBe("mv-confirm-in");
+    expect(confirmedChip.getAnimations().length).toBeGreaterThan(0);
+    for (const anim of confirmedChip.getAnimations()) {
+      anim.finish();
+    }
+    expect(getComputedStyle(confirmedChip).transform).toBe("none");
+    expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
+    assertNoOverflow(cls.haCard, "room-cls-confirm@360");
     pushRoom(
       makeBrowserRoomPayload({
         name: "Wohn-/Esszimmer",
@@ -644,11 +681,17 @@ describe("Meltem control cards in real Chromium", () => {
         expectTouchTarget(kpiBtn, 24, `${scLabel} KPI`);
       }
 
-      // Narrow tile breakpoint (<= 290px) scales .mv-tile-icon ha-icon cleanly to 17x17px.
+      // Narrow tile breakpoint (<= 290px) scales .mv-tile-icon ha-icon layout to 17x17px and keeps rotated bounds inside .mv-tile-icon.
       if (sc.hostWidth === 248) {
-        const iconRect = rectOf(card.shadowRoot, ".mv-tile-icon ha-icon");
-        expect(Math.round(iconRect.width)).toBe(17);
-        expect(Math.round(iconRect.height)).toBe(17);
+        const tileIconBox = rectOf(card.shadowRoot, ".mv-tile-icon");
+        const iconEl = requireEl<HTMLElement>(card.shadowRoot, ".mv-tile-icon ha-icon");
+        expect(iconEl.offsetWidth).toBe(17);
+        expect(iconEl.offsetHeight).toBe(17);
+        const iconRect = iconEl.getBoundingClientRect();
+        expect(iconRect.left).toBeGreaterThanOrEqual(tileIconBox.left - 0.5);
+        expect(iconRect.right).toBeLessThanOrEqual(tileIconBox.right + 0.5);
+        expect(iconRect.top).toBeGreaterThanOrEqual(tileIconBox.top - 0.5);
+        expect(iconRect.bottom).toBeLessThanOrEqual(tileIconBox.bottom + 0.5);
       }
 
       // RTL mirroring: actions sit on the left side of the main header block
@@ -872,20 +915,39 @@ describe("Meltem control cards in real Chromium", () => {
       // Cross-vent link meets >= 24x24px WCAG 2.5.8 touch target floor
       expectTouchTarget(rectOf(card.shadowRoot, ".mv-house-cv-link"), 24, `${scLabel} cv-link`);
 
-      // Balance track center tick & active fill stay bounded in LTR and RTL
+      // Balance track center tick & center-anchored dual fills stay on their semantic halves in LTR and RTL
       const trackRect = rectOf(card.shadowRoot, ".mv-balance-track");
       const centerRect = rectOf(card.shadowRoot, ".mv-balance-center");
-      expect(
-        Math.abs(centerRect.left + centerRect.width / 2 - (trackRect.left + trackRect.width / 2)),
-      ).toBeLessThanOrEqual(1.5);
-      const fillRect = rectOf(card.shadowRoot, ".mv-balance-fill");
-      expect(fillRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
-      expect(fillRect.right).toBeLessThanOrEqual(trackRect.right + 1);
+      const centerX = centerRect.left + centerRect.width / 2;
+      expect(Math.abs(centerX - (trackRect.left + trackRect.width / 2))).toBeLessThanOrEqual(1.5);
+      const posFill = requireEl(card.shadowRoot, ".mv-balance-fill.dir-positive");
+      const negFill = requireEl(card.shadowRoot, ".mv-balance-fill.dir-negative");
+      const posRect = posFill.getBoundingClientRect();
+      const negRect = negFill.getBoundingClientRect();
+      expect(posRect.width, `${scLabel} positive balance fill active`).toBeGreaterThan(0);
+      expect(negRect.width, `${scLabel} negative balance fill collapsed`).toBe(0);
+      expect(posRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
+      expect(posRect.right).toBeLessThanOrEqual(trackRect.right + 1);
+      if (rtl) {
+        expect(posRect.right).toBeLessThanOrEqual(centerX + 1.5);
+      } else {
+        expect(posRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
+      }
+      expect(getComputedStyle(posFill).transitionDuration).toBe("0.22s");
 
-      // Open All Off confirm bar & Custom slider panel -> zero overflow + full-width below desktop split
+      // Open All Off confirm bar & Custom slider panel -> panel reveal settles to transform: none,
+      // custom chevron preserves -1px vertical optical alignment, zero overflow, full-width below desktop split
+      const customChevron = requireEl(card.shadowRoot, ".mv-preset-custom .mv-disclosure-chevron");
+      expect(getComputedStyle(customChevron).transform).toBe("matrix(1, 0, 0, 1, 0, -1)");
+
       requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-preset-off").click();
       await card.updateComplete;
       const confirmBar = requireEl(card.shadowRoot, ".mv-confirm-bar");
+      expect(getComputedStyle(confirmBar).animationName).toBe("mv-panel-in");
+      for (const anim of confirmBar.getAnimations()) {
+        anim.finish();
+      }
+      expect(getComputedStyle(confirmBar).transform).toBe("none");
       assertNoOverflow(haCard, `${scLabel} confirm bar`);
       if (width >= 900) {
         expect(confirmBar.getBoundingClientRect().width).toBeGreaterThan(actionsRect.width);
@@ -894,6 +956,15 @@ describe("Meltem control cards in real Chromium", () => {
       requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-preset-custom").click();
       await card.updateComplete;
       const customPanel = requireEl(card.shadowRoot, ".mv-custom-panel");
+      expect(getComputedStyle(customPanel).animationName).toBe("mv-panel-in");
+      for (const anim of customPanel.getAnimations()) {
+        anim.finish();
+      }
+      expect(getComputedStyle(customPanel).transform).toBe("none");
+      for (const anim of customChevron.getAnimations()) {
+        anim.finish();
+      }
+      expect(getComputedStyle(customChevron).transform).toBe("matrix(-1, 0, 0, -1, 0, -1)");
       assertNoOverflow(haCard, `${scLabel} custom panel`);
       if (width >= 900) {
         expect(customPanel.getBoundingClientRect().width).toBeGreaterThan(actionsRect.width);
@@ -994,6 +1065,63 @@ describe("Meltem control cards in real Chromium", () => {
       ).toBeLessThanOrEqual(0.5);
       assertNoOverflow(mountedHouse.haCard, `house-cls@${width}`);
       mountedHouse.cleanup();
+    }
+
+    // Dual balance half-bars & flow bars handle 0%/balanced -> extract-dominant -> supply-dominant in LTR & RTL.
+    for (const rtl of [false, true] as const) {
+      const dirLabel = rtl ? "rtl" : "ltr";
+      const { hass: balHass, push: pushBal } = makeSubHass(
+        makeBrowserHousePayload({
+          total_supply_air_flow: 0,
+          total_extract_air_flow: 0,
+          total_airflow_balance: 0,
+        }),
+      );
+      const bal = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width: 480,
+        height: 500,
+        rtl,
+        config: { show_header: true },
+        hass: balHass,
+        waitForSelector: ".mv-balance-track",
+      });
+      const supFill = requireEl(bal.card.shadowRoot, ".mv-flow-fill.is-supply");
+      const extFill = requireEl(bal.card.shadowRoot, ".mv-flow-fill.is-extract");
+      const negFill = requireEl(bal.card.shadowRoot, ".mv-balance-fill.dir-negative");
+      const posFill = requireEl(bal.card.shadowRoot, ".mv-balance-fill.dir-positive");
+      expect(supFill.getBoundingClientRect().width, `${dirLabel} stopped supply`).toBe(0);
+      expect(extFill.getBoundingClientRect().width, `${dirLabel} stopped extract`).toBe(0);
+      expect(negFill.getBoundingClientRect().width, `${dirLabel} balanced neg`).toBe(0);
+      expect(posFill.getBoundingClientRect().width, `${dirLabel} balanced pos`).toBe(0);
+      expect(getComputedStyle(supFill).transitionDuration).toBe("0.22s");
+      expect(getComputedStyle(negFill).transitionDuration).toBe("0.22s");
+
+      pushBal(
+        makeBrowserHousePayload({
+          total_supply_air_flow: 80,
+          total_extract_air_flow: 180,
+          total_airflow_balance: -100,
+        }),
+      );
+      await bal.card.updateComplete;
+      for (const el of [supFill, extFill, negFill, posFill]) {
+        for (const anim of el.getAnimations()) anim.finish();
+      }
+      const trackRect = rectOf(bal.card.shadowRoot, ".mv-balance-track");
+      const centerRect = rectOf(bal.card.shadowRoot, ".mv-balance-center");
+      const centerX = centerRect.left + centerRect.width / 2;
+      const negRect = negFill.getBoundingClientRect();
+      expect(negRect.width, `${dirLabel} negative active`).toBeGreaterThan(0);
+      expect(posFill.getBoundingClientRect().width, `${dirLabel} positive stays 0`).toBe(0);
+      expect(negRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
+      expect(negRect.right).toBeLessThanOrEqual(trackRect.right + 1);
+      if (rtl) {
+        expect(negRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
+      } else {
+        expect(negRect.right).toBeLessThanOrEqual(centerX + 1.5);
+      }
+      bal.cleanup();
     }
   });
 

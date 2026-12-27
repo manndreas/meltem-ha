@@ -27,7 +27,10 @@ export const MV_SELECT_STYLES = css`
     font-weight: 500;
     line-height: 1.25;
     cursor: pointer;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal, 160ms) var(--mv-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+      background-color var(--mv-dur-normal, 160ms)
+        var(--mv-ease-standard, cubic-bezier(0.2, 0, 0, 1));
   }
 
   .mv-select option {
@@ -162,7 +165,10 @@ export const CLIMATE_CHART_STYLES = css`
     line-height: 1.25;
     cursor: pointer;
     text-align: start;
-    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   /* Declared before .is-active at equal specificity so hovering active tabs keeps their semantic accent. */
@@ -409,7 +415,9 @@ export const CLIMATE_CHART_STYLES = css`
     --mdc-icon-size: 15px;
     cursor: pointer;
     flex-shrink: 0;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mc-scrub-dismiss ha-icon {
@@ -472,7 +480,7 @@ export const CLIMATE_CHART_STYLES = css`
     column-gap: 8px;
     row-gap: 3px;
     align-items: stretch;
-    transition: opacity 0.12s ease;
+    transition: opacity var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .mc-y-unit {
@@ -801,7 +809,10 @@ export const CLIMATE_CHART_STYLES = css`
     font-weight: 500;
     line-height: 1.25;
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   button.mc-leg-btn > span:not(.mc-leg-val) {

@@ -42,8 +42,7 @@ and exploratory concepts.
 | --- | --- | --- | --- | --- | --- | --- |
 | **P2** | **#6** | History / UX | Whole-house temperature view in the Ventilation & Climate History chart | `M` | `Low` | ex `TODO-13`; data/plumbing mostly exist |
 | **P3** | **#15** | Frontend / UX | Align dashboard look more closely with Home Assistant (applies to both repos) | `M`–`L` | `Medium` | ex `TODO-35`; kraut-control `#53` |
-| **P3** | **#4** | Frontend / UX | Subtle motion: spinning fan icon and other UX animations | `S`–`M` | `Low` | ex `TODO-11`; kraut-control `#43`; WCAG 1.4.1 / reduced motion |
-| **P3** | **#7** | Frontend / UX | "House in the middle" airflow graphic | `M` | `Low` | ex `TODO-18`; distinct from HRV schematic; related: `#4` |
+| **P3** | **#7** | Frontend / UX | "House in the middle" airflow graphic | `M` | `Low` | ex `TODO-18`; distinct from HRV schematic; reuses shared motion primitives |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -100,37 +99,6 @@ and exploratory concepts.
     [plans/external-sensor-demand-control.md](plans/external-sensor-demand-control.md).
   - Decide whether to start with Home Assistant Blueprints, read-only external
     sensor linking, or an opt-in built-in demand controller.
-
-### 4. Subtle motion: spinning fan icon and other UX animations
-
-- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open *(formerly `TODO-11`)*
-- **Finding:**
-  - Motion exists in only three places: the HRV duct flow stream
-    (`mv-hrv-flow`, duration quantized into 5 buckets by
-    `flowAnimationDurationSeconds()` in `frontend/src/cards/hrv/hrv-logic.ts`,
-    paused off-screen via `IntersectionObserver`, disabled under
-    `prefers-reduced-motion`), the skeleton pulse (`mv-pulse`), and the airflow
-    slider pending state (`mv-slider-pending`). Everything else is static or a
-    short `0.15s` color/border transition (73 `transition` rules).
-  - The room card header icon (`computeRoomHeaderIcon()` in
-    `frontend/src/cards/room/room-logic.ts`) picks `mdi:fan`, `mdi:fan-auto`,
-    `mdi:fan-plus`, `mdi:fan-off`, `mdi:fan-alert`, or `mdi:snowflake-alert`
-    from the live state, but never moves, so "running" and "idle at a low level"
-    look alike apart from the pill text.
-- **User idea:** rotate the fan icon while ventilation is active; and other
-  subtle animations ("there is surely potential").
-- **Assessment (score `B+` for the fan icon, `B` for further animations):**
-  - A rotating fan icon whose speed follows the airflow is cheap and glanceable,
-    and fits the existing quantized-duration pattern.
-  - Points to consider: only the plain `mdi:fan` glyph rotates sensibly
-    (`fan-auto` / `fan-plus` carry an `A` / `+`); several room cards on the
-    house view would spin at once; wall tablets and low-power hosts; reduced
-    motion; motion must never be the only state cue (WCAG 1.4.1).
-  - Other areas with potential: confirmation after a (slow) gateway write, value
-    changes in the climate matrix and KPI numbers, alert enter/leave, intensive
-    mode countdown, airflow bar level changes, link health indicator, section
-    expand/collapse. Shared motion tokens would help; see kraut-control
-    `IDEAS.md #43`.
 
 ### 5. Dedicated "Settings" dashboard view for dashboard and device settings
 
@@ -220,11 +188,12 @@ and exploratory concepts.
 - **User idea:** possibly a (animated?) graphic with a house in the middle and
   the airflow shown in the respective directions.
 - **Assessment (score `A-`):** intuitive, could make balance and
-  cross-ventilation instantly understandable, and the animation primitive
-  already exists. Costs and risks: a new SVG scene, accessibility (direction and
+  cross-ventilation instantly understandable, and the animation primitives
+  (shared motion tokens, quantized durations, `AnimationVisibilityController`)
+  already exist. Costs and risks: a new SVG scene, accessibility (direction and
   imbalance must not depend on color or speed alone), CPU load with several
   animated scenes, and keeping it distinct from the technical HRV schematic.
-  Related: `#4` and the unified two-slider room card layout.
+  Related: the unified two-slider room card layout.
 
 ### 9. Floor/zone awareness for cross-ventilation (general question)
 

@@ -1435,11 +1435,12 @@ describe("<meltem-house-control-card> component interactions", () => {
     });
     expect(requireEl(card, "ha-card").classList.contains("tone-red")).toBe(true);
 
-    // Balance track is aria-hidden inside interactive button; positive fill exposes direction class.
+    // Balance track is aria-hidden inside interactive button; center-anchored positive half is active.
     expect(requireEl(card, ".mv-balance-track").getAttribute("aria-hidden")).toBe("true");
-    const balanceFill = requireEl(card, ".mv-balance-fill");
-    expect(balanceFill.classList.contains("dir-positive")).toBe(true);
-    expect(balanceFill.getAttribute("style")).toContain("inset-inline-start: 50%");
+    const posFill = requireEl(card, ".mv-balance-fill.dir-positive");
+    const negFill = requireEl(card, ".mv-balance-fill.dir-negative");
+    expect(posFill.getAttribute("style")).not.toBe("width: 0%;");
+    expect(negFill.getAttribute("style")).toBe("width: 0%;");
 
     // Only 2 alerts visible initially; expand toggle flips aria-expanded and reveals all 3.
     expect(queryAll(card, ".mv-alert-row")).toHaveLength(2);
@@ -1876,7 +1877,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     });
     expect(toasts.events.map((e) => e.message)).toContain("Turn-off command sent to all units");
 
-    // Active All-Off state highlights .mv-preset-off with aria-pressed="true".
+    // Active All-Off state highlights .mv-preset-off with aria-pressed="true" and keeps 0% fills mounted for smooth transitions.
     push(
       makeHouseWithUnits(
         [
@@ -1888,12 +1889,36 @@ describe("<meltem-house-control-card> component interactions", () => {
             extract_air_flow: 0,
           }),
         ],
-        { total_supply_air_flow: 0, total_extract_air_flow: 0 },
+        { total_supply_air_flow: 0, total_extract_air_flow: 0, total_airflow_balance: 0 },
       ),
     );
     await card.updateComplete;
     expect(allOffBtn.classList.contains("is-active")).toBe(true);
     expect(allOffBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(requireEl(card, ".mv-flow-fill.is-supply").getAttribute("style")).toBe("width: 0%;");
+    expect(requireEl(card, ".mv-flow-fill.is-extract").getAttribute("style")).toBe("width: 0%;");
+    expect(requireEl(card, ".mv-balance-fill.dir-negative").getAttribute("style")).toBe(
+      "width: 0%;",
+    );
+    expect(requireEl(card, ".mv-balance-fill.dir-positive").getAttribute("style")).toBe(
+      "width: 0%;",
+    );
+
+    // Negative extract-dominant balance activates the negative half while keeping positive at 0%.
+    push(
+      makeHousePayload({
+        total_supply_air_flow: 40,
+        total_extract_air_flow: 100,
+        total_airflow_balance: -60,
+      }),
+    );
+    await card.updateComplete;
+    expect(requireEl(card, ".mv-balance-fill.dir-negative").getAttribute("style")).not.toBe(
+      "width: 0%;",
+    );
+    expect(requireEl(card, ".mv-balance-fill.dir-positive").getAttribute("style")).toBe(
+      "width: 0%;",
+    );
   });
 
   it("applies sequential house presets and reports partial mid-batch failures in DE", async () => {
@@ -2077,10 +2102,15 @@ describe("<meltem-house-control-card> component interactions", () => {
     expect(initialSlider.min).toBe(1);
     expect(initialSlider.max).toBe(97);
     expect(initialSlider.value).toBe(35);
+    const customChevron = requireEl(card, ".mv-preset-custom .mv-disclosure-chevron");
+    expect(customChevron.getAttribute("icon")).toBe("mdi:chevron-down");
+    expect(customChevron.classList.contains("is-open")).toBe(true);
 
     customBtn.click();
     await card.updateComplete;
     expect(queryEl(card, ".mv-custom-panel")).toBeNull();
+    expect(customChevron.getAttribute("icon")).toBe("mdi:chevron-down");
+    expect(customChevron.classList.contains("is-open")).toBe(false);
 
     customBtn.click();
     await card.updateComplete;
@@ -2161,6 +2191,9 @@ describe("<meltem-house-control-card> component interactions", () => {
     expect(applyBtn.getAttribute("aria-busy")).toBe("true");
     expect(requireEl(card, ".mv-presets-row").getAttribute("aria-busy")).toBe("true");
     expect(requireEl(card, ".mv-house-status-live").textContent).toContain("Applying to 3 units…");
+    expect(
+      requireEl(card, ".mv-house-status-live .mv-chip").classList.contains("mv-pending-pulse"),
+    ).toBe(true);
 
     pendingApply.resolve();
     await vi.waitFor(() => {
@@ -2204,8 +2237,11 @@ describe("<meltem-house-control-card> component interactions", () => {
       expect(queryEl(card, ".mv-house-status-live")).not.toBeNull();
     });
 
-    // Pending badge shown in live status region alongside its tooltip.
+    // Pending badge shown in live status region alongside its tooltip with pulsing feedback.
     expect(requireEl(card, ".mv-house-status-live").textContent).toContain("Confirming 1 unit…");
+    expect(
+      requireEl(card, ".mv-house-status-live .mv-chip").classList.contains("mv-pending-pulse"),
+    ).toBe(true);
     expect(requireEl<MeltemTooltip>(card, ".mv-house-status-live mv-tooltip").text).toContain(
       "Modbus readback confirmation",
     );
@@ -2226,7 +2262,7 @@ describe("<meltem-house-control-card> component interactions", () => {
     await settle(card);
     expect(toasts.events.map((e) => e.message)).toContain("Turn-off command sent to 2/3 units");
 
-    // Write issue badge updates live status region and tooltip detail.
+    // Write issue badge updates live status region and tooltip detail (non-pulsing).
     push({
       ...partialPayload,
       pending_unit_count: 0,
@@ -2245,6 +2281,9 @@ describe("<meltem-house-control-card> component interactions", () => {
     });
     await card.updateComplete;
     expect(requireEl(card, ".mv-house-status-live").textContent).toContain("1 write issue");
+    expect(
+      requireEl(card, ".mv-house-status-live .mv-chip").classList.contains("mv-pending-pulse"),
+    ).toBe(false);
     expect(requireEl<MeltemTooltip>(card, ".mv-house-status-live mv-tooltip").text).toBe(
       "Living: CRC error",
     );

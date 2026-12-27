@@ -65,7 +65,10 @@ export class MeltemTooltip extends LitElement {
         cursor: help;
         touch-action: manipulation;
         transform: translateY(var(--mv-tip-offset-y, 0px));
-        transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+        transition:
+          border-color var(--mv-dur-normal) var(--mv-ease-standard),
+          color var(--mv-dur-normal) var(--mv-ease-standard),
+          background-color var(--mv-dur-normal) var(--mv-ease-standard);
       }
 
       /* Expand touch/pointer hit area to >= 29x29px (WCAG 2.5.8 >= 24px). */
@@ -104,7 +107,9 @@ export class MeltemTooltip extends LitElement {
         pointer-events: none;
         display: none;
         opacity: 0;
-        transition: opacity 0.14s ease, transform 0.14s ease;
+        transition:
+          opacity var(--mv-dur-fast) var(--mv-ease-standard),
+          transform var(--mv-dur-fast) var(--mv-ease-standard);
       }
 
       .mv-tip-bubble.is-top {

@@ -32,6 +32,11 @@ export interface ModeBadgeInfo {
   readonly icon: string;
 }
 
+export interface RoomFanVisual {
+  readonly icon: string;
+  readonly spinDurationS: number | null;
+}
+
 export interface RoomHeadline {
   readonly mode: "unavailable" | "unknown" | "balanced" | "pending_balanced" | "split";
   readonly primary: string;
@@ -94,6 +99,11 @@ const _FILTER_WARN_DAYS = 30;
 
 function _finiteNumber(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function _finiteNonNegative(value: number | null | undefined): number | null {
+  const finite = _finiteNumber(value);
+  return finite !== null && finite >= 0 ? finite : null;
 }
 
 function _finiteRoundedNonNegative(value: number | null | undefined): number | null {
@@ -249,13 +259,17 @@ export function isRoomStopped(data: RoomOverviewPayload): boolean {
   return known && supply === 0 && extract === 0;
 }
 
-/** Compute the outer `<ha-card>` semantic status stripe tone. */
-export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
-  if (
+function _hasRoomErrorState(data: RoomOverviewPayload): boolean {
+  return (
     !data.available ||
     data.write_status === "failed" ||
     data.alerts.some((a) => a.severity === "error")
-  ) {
+  );
+}
+
+/** Compute the outer `<ha-card>` semantic status stripe tone. */
+export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
+  if (_hasRoomErrorState(data)) {
     return "red";
   }
   if (data.frost_protection_active) {
@@ -275,28 +289,90 @@ export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
   return "green";
 }
 
-/** Pick the dynamic MDI icon for the room card header. */
-export function computeRoomHeaderIcon(data: RoomOverviewPayload): string {
-  if (
-    !data.available ||
-    data.write_status === "failed" ||
-    data.alerts.some((a) => a.severity === "error")
-  ) {
-    return "mdi:fan-alert";
+/**
+ * Derive the effective airflow (`m³/h`) driving room fan-icon rotation.
+ *
+ * Strictly uses fresh measured airflow at rest (never fabricating motion for
+ * stale/missing readings), falling back to committed/pending targets only while
+ * a write is in flight, and aggregating asymmetric/cross-vent sides via `max`.
+ */
+export function effectiveFanAirflow(
+  data: RoomOverviewPayload,
+  hasCommittedTarget = false,
+): number | null {
+  if (_hasRoomErrorState(data) || data.frost_protection_active === true || isRoomStopped(data)) {
+    return null;
   }
-  if (data.frost_protection_active) {
-    return "mdi:snowflake-alert";
+  const useTarget = data.level_source === "pending" || hasCommittedTarget;
+  const supply = useTarget
+    ? (_finiteNonNegative(data.supply_level) ?? _finiteNonNegative(data.supply_measured))
+    : _finiteNonNegative(data.supply_measured);
+  const extract = useTarget
+    ? (_finiteNonNegative(data.extract_level) ?? _finiteNonNegative(data.extract_measured))
+    : _finiteNonNegative(data.extract_measured);
+  if (supply !== null && extract !== null) {
+    return Math.max(supply, extract);
   }
-  if (data.intensive_active) {
-    return "mdi:fan-plus";
+  return supply ?? extract;
+}
+
+/**
+ * Quantize live airflow into 5 calm rotation durations (seconds per revolution)
+ * so CSS animations never churn on small telemetry fluctuations, or `null` when stopped.
+ */
+export function fanSpinDurationSeconds(
+  flow: number | null | undefined,
+  maxAirflow: number,
+): number | null {
+  if (flow === null || flow === undefined || !Number.isFinite(flow) || flow <= 0) {
+    return null;
   }
-  if (isSensorControlledMode(data.operation_mode)) {
-    return "mdi:fan-auto";
+  const cap = Number.isFinite(maxAirflow) && maxAirflow > 0 ? maxAirflow : 100;
+  const ratio = Math.min(1, flow / cap);
+  if (ratio <= 0.2) return 6.0;
+  if (ratio <= 0.4) return 4.4;
+  if (ratio <= 0.65) return 3.2;
+  if (ratio <= 0.85) return 2.3;
+  return 1.6;
+}
+
+/**
+ * Compute the room card fan icon and quantized spin duration.
+ *
+ * Uses the symmetric `mdi:fan` rotor whenever air is actively moving across any
+ * normal or sensor-controlled mode (while the mode pill conveys mode identity),
+ * falling back to static mode/alert glyphs when stopped, idling, or in fault/frost.
+ */
+export function computeRoomFanVisual(
+  data: RoomOverviewPayload,
+  hasCommittedTarget = false,
+): RoomFanVisual {
+  if (_hasRoomErrorState(data)) {
+    return { icon: "mdi:fan-alert", spinDurationS: null };
+  }
+  if (data.frost_protection_active === true) {
+    return { icon: "mdi:snowflake-alert", spinDurationS: null };
   }
   if (isRoomStopped(data)) {
-    return "mdi:fan-off";
+    return { icon: "mdi:fan-off", spinDurationS: null };
   }
-  return "mdi:fan";
+  const flow = effectiveFanAirflow(data, hasCommittedTarget);
+  const spinDurationS = fanSpinDurationSeconds(flow, data.max_airflow);
+  if (spinDurationS !== null) {
+    return { icon: "mdi:fan", spinDurationS };
+  }
+  if (data.intensive_active) {
+    return { icon: "mdi:fan-plus", spinDurationS: null };
+  }
+  if (isSensorControlledMode(data.operation_mode)) {
+    return { icon: "mdi:fan-auto", spinDurationS: null };
+  }
+  return { icon: "mdi:fan", spinDurationS: null };
+}
+
+/** Pick the dynamic MDI icon for the room card header. */
+export function computeRoomHeaderIcon(data: RoomOverviewPayload): string {
+  return computeRoomFanVisual(data).icon;
 }
 
 /** Derive the compact mode pill shown in the room card header. */

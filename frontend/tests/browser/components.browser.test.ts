@@ -711,6 +711,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     wrap.style.cssText = "width: 360px; padding: 12px; box-sizing: border-box;";
     const slider = createElementOf("mv-airflow-slider", MeltemAirflowSlider);
     slider.value = 50;
+    slider.measured = 75;
     slider.pending = true;
     const tip = createElementOf("mv-tooltip", MeltemTooltip);
     tip.label = "Info";
@@ -721,6 +722,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     await nextFrame(slider, tip, selectFixture);
 
     const fill = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-fill");
+    const measuredMarker = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-measured-marker");
     const tick = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-tick");
     const tipBtn = queryRequired<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn");
     const bubble = queryRequired<HTMLElement>(tip.shadowRoot, "[role='tooltip']");
@@ -730,6 +732,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(false);
     expect(getComputedStyle(fill).animationName).toBe("mv-slider-pending");
     expect(getComputedStyle(fill).transitionDuration).not.toBe("0s");
+    expect(getComputedStyle(measuredMarker).transitionDuration).toBe("0.22s");
     expect(getComputedStyle(tick).transitionDuration).not.toBe("0s");
     expect(getComputedStyle(tipBtn).transitionDuration).not.toBe("0s");
     expect(getComputedStyle(bubble).transitionDuration).not.toBe("0s");
@@ -742,6 +745,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
 
       expect(getComputedStyle(fill).animationName).toBe("none");
       expect(getComputedStyle(fill).transitionDuration).toBe("0s");
+      expect(getComputedStyle(measuredMarker).transitionDuration).toBe("0s");
       expect(getComputedStyle(tick).transitionDuration).toBe("0s");
       expect(getComputedStyle(tipBtn).transitionDuration).toBe("0s");
       expect(getComputedStyle(bubble).transitionDuration).toBe("0s");

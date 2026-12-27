@@ -38,7 +38,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     padding: 10px 0;
     border-top: 1px solid var(--mv-divider);
     background: transparent;
-    transition: background-color 0.15s ease;
+    transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-divider-item:first-child {
@@ -128,7 +128,9 @@ export const CROSS_VENT_CARD_STYLES = css`
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-subtle);
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-cv-fav-pill.is-selected {
@@ -158,7 +160,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     line-height: 1.2;
     cursor: pointer;
     --mdc-icon-size: 15px;
-    transition: background-color 0.15s ease;
+    transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-cv-fav-apply ha-icon {
@@ -199,7 +201,9 @@ export const CROSS_VENT_CARD_STYLES = css`
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 14px;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-cv-fav-delete ha-icon {
@@ -417,7 +421,9 @@ export const CROSS_VENT_CARD_STYLES = css`
     line-height: 1.25;
     text-align: start;
     cursor: pointer;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   /* Zero-specificity :where() before .is-active so the active switch tint stays intact on hover. */
@@ -444,7 +450,9 @@ export const CROSS_VENT_CARD_STYLES = css`
     background: color-mix(in srgb, var(--primary-text-color, #212121) 54%, var(--mv-surface-card));
     transform: translateY(-1px);
     flex-shrink: 0;
-    transition: background-color 0.16s ease, border-color 0.16s ease;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      border-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-cv-switch-thumb {
@@ -454,7 +462,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     background: #fff;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
     transform: translateX(0);
-    transition: transform 0.16s ease;
+    transition: transform var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-cv-balance-btn.is-active {

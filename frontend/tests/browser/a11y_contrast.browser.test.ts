@@ -1,10 +1,11 @@
 import { html, LitElement } from "lit";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
 import type { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
+import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import type { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
@@ -28,6 +29,7 @@ import {
   makeSystemHealthPayload,
   makeSystemHealthUnit,
 } from "../helpers/fixtures.ts";
+import { makeSubHass } from "../helpers/hass.ts";
 import {
   applyHaTheme,
   assertTooltipClearance,
@@ -401,27 +403,186 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
               "room skeleton",
             );
 
-            // Baseline under `no-preference`: animations are genuinely active before reduced motion disables them.
-            for (const pathEl of streamFlows) {
-              expect(getComputedStyle(pathEl).animationName).not.toBe("none");
-            }
-            expect(getComputedStyle(skelBox).animationName).not.toBe("none");
+            const { hass: roomSubHass, push: pushActiveRoom } = makeSubHass(
+              makeBrowserRoomPayload({
+                supply_measured: 40,
+                extract_measured: 40,
+                max_airflow: 100,
+                write_status: "pending",
+                write_status_at: "2026-12-22T20:00:01Z",
+                alerts: [],
+              }),
+              { callService: async () => ({}) },
+            );
+            await withMountedCard<MeltemRoomCard>(
+              {
+                tag: "mv-browser-room-card",
+                width: 360,
+                height: 900,
+                config: { unit: "slave_2", layout: "full", show_header: true },
+                hass: roomSubHass,
+                waitForSelector: ".mv-fan-rotor.is-spinning",
+              },
+              async (activeRoom) => {
+                await withMountedCard<MeltemHouseControlCard>(
+                  {
+                    tag: "mv-browser-house-card",
+                    width: 480,
+                    height: 900,
+                    config: { show_header: true },
+                    hass: makeBrowserHass(makeBrowserHousePayload()),
+                    waitForSelector: ".mv-balance-track",
+                  },
+                  async (house) => {
+                    const roomRoot = requireShadowRoot(activeRoom.card, "active room");
+                    const houseRoot = requireShadowRoot(house.card, "house");
+                    const rotor = queryRequired(
+                      roomRoot,
+                      ".mv-fan-rotor.is-spinning",
+                      "active room",
+                    );
+                    const pendingChip = queryRequired(
+                      roomRoot,
+                      ".mv-hero-write-chip.mv-pending-pulse",
+                      "active room",
+                    );
+                    const houseFlowFill = queryRequired(
+                      houseRoot,
+                      ".mv-flow-fill.is-supply",
+                      "house",
+                    );
+                    const houseBalFill = queryRequired(
+                      houseRoot,
+                      ".mv-balance-fill.dir-positive",
+                      "house",
+                    );
+                    queryRequired<HTMLButtonElement>(houseRoot, ".mv-preset-off", "house").click();
+                    await house.card.updateComplete;
+                    const confirmBar = queryRequired(houseRoot, ".mv-confirm-bar", "house");
 
-            // Under `prefers-reduced-motion: reduce`, both HRV flow and skeleton shimmer stop.
-            await commands.setReducedMotion("reduce");
-            try {
-              expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(true);
-              for (const pathEl of streamFlows) {
-                expect(getComputedStyle(pathEl).animationName).toBe("none");
-              }
-              expect(getComputedStyle(skelBox).animationName).toBe("none");
-            } finally {
-              await commands.setReducedMotion("no-preference");
-            }
+                    // Baseline under `no-preference`: animations & transitions are genuinely active.
+                    for (const pathEl of streamFlows) {
+                      expect(getComputedStyle(pathEl).animationName).not.toBe("none");
+                    }
+                    expect(getComputedStyle(skelBox).animationName).not.toBe("none");
+                    const rotorStyle = getComputedStyle(rotor);
+                    expect(rotorStyle.animationName).toBe("mv-fan-spin");
+                    expect(rotorStyle.animationDuration).toBe("4.4s");
+                    expect(rotorStyle.animationPlayState).toBe("running");
+                    const pendingStyle = getComputedStyle(pendingChip);
+                    expect(pendingStyle.animationName).toBe("mv-pulse");
+                    expect(pendingStyle.animationPlayState).toBe("running");
+                    expect(getComputedStyle(confirmBar).animationName).toBe("mv-panel-in");
+                    expect(getComputedStyle(houseFlowFill).transitionDuration).toBe("0.22s");
+                    expect(getComputedStyle(houseBalFill).transitionDuration).toBe("0.22s");
+
+                    // Under `prefers-reduced-motion: reduce`, all continuous, reveal, confirm, and bar motions stop.
+                    await commands.setReducedMotion("reduce");
+                    try {
+                      expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(
+                        true,
+                      );
+                      for (const pathEl of streamFlows) {
+                        expect(getComputedStyle(pathEl).animationName).toBe("none");
+                      }
+                      expect(getComputedStyle(skelBox).animationName).toBe("none");
+                      expect(getComputedStyle(rotor).animationName).toBe("none");
+                      expect(getComputedStyle(pendingChip).animationName).toBe("none");
+                      expect(getComputedStyle(confirmBar).animationName).toBe("none");
+                      expect(getComputedStyle(houseFlowFill).transitionDuration).toBe("0s");
+                      expect(getComputedStyle(houseBalFill).transitionDuration).toBe("0s");
+
+                      // Opening Custom panel & confirming a room write also keep animationName === "none".
+                      queryRequired<HTMLButtonElement>(
+                        houseRoot,
+                        ".mv-preset-custom",
+                        "house",
+                      ).click();
+                      await house.card.updateComplete;
+                      const customPanel = queryRequired(houseRoot, ".mv-custom-panel", "house");
+                      expect(getComputedStyle(customPanel).animationName).toBe("none");
+
+                      const presetBtn = queryRequired<HTMLButtonElement>(
+                        roomRoot,
+                        ".mv-preset-segmented .mv-seg-btn",
+                        "active room",
+                      );
+                      presetBtn.click();
+                      await vi.waitFor(() => {
+                        expect(presetBtn.disabled).toBe(false);
+                      });
+                      pushActiveRoom(
+                        makeBrowserRoomPayload({
+                          supply_measured: 40,
+                          extract_measured: 40,
+                          max_airflow: 100,
+                          write_status: "confirmed",
+                          write_status_at: "2026-12-22T20:00:02Z",
+                          alerts: [],
+                        }),
+                      );
+                      await activeRoom.card.updateComplete;
+                      const confirmedChip = queryRequired(
+                        roomRoot,
+                        ".mv-hero-write-chip.mv-confirm-enter",
+                        "active room",
+                      );
+                      expect(getComputedStyle(confirmedChip).animationName).toBe("none");
+                    } finally {
+                      await commands.setReducedMotion("no-preference");
+                    }
+                  },
+                );
+              },
+            );
           },
         );
       },
     );
+  });
+
+  it("pauses spinning room fan icon off-screen via IntersectionObserver and resumes on scroll in real Chromium", async () => {
+    await commands.setReducedMotion("no-preference");
+    const spacer = document.createElement("div");
+    spacer.style.height = "1500px";
+    document.body.appendChild(spacer);
+    try {
+      await withMountedCard<MeltemRoomCard>(
+        {
+          tag: "mv-browser-room-card",
+          width: 360,
+          height: 500,
+          config: { unit: "slave_2", layout: "full", show_header: true },
+          hass: makeBrowserHass(
+            makeBrowserRoomPayload({
+              supply_measured: 40,
+              extract_measured: 40,
+              max_airflow: 100,
+              write_status: null,
+              alerts: [],
+            }),
+          ),
+          waitForSelector: ".mv-fan-rotor.is-spinning",
+        },
+        async ({ card }) => {
+          const roomRoot = requireShadowRoot(card, "offscreen room");
+          const rotor = queryRequired(roomRoot, ".mv-fan-rotor.is-spinning", "offscreen room");
+
+          await vi.waitFor(() => {
+            expect(rotor.classList.contains("is-paused")).toBe(true);
+            expect(getComputedStyle(rotor).animationPlayState).toBe("paused");
+          });
+
+          card.scrollIntoView({ behavior: "instant" });
+          await vi.waitFor(() => {
+            expect(rotor.classList.contains("is-paused")).toBe(false);
+            expect(getComputedStyle(rotor).animationPlayState).toBe("running");
+          });
+        },
+      );
+    } finally {
+      spacer.remove();
+    }
   });
 
   it("enforces >= 24px touch hitboxes and 0px <mv-tooltip> (-7px halo) overlap across all 7 tooltip-bearing cards at 360px and 412px", async () => {

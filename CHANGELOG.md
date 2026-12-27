@@ -17,9 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with automatic per-user EN/DE language, live entity sync, `°C`/`°F` unit
   support, WCAG 2.1 AA contrast, and zero extra Modbus reads:
   - **`custom:meltem-room-card`:** Coupled or split native-`m³/h` airflow
-    sliders (`full`, `compact`, and native-HA `tile` layouts), quick modes,
-    intensive override, sensor control, inline write confirmation, alerts, and
-    configurable climate KPIs.
+    sliders (`full`, `compact`, and native-HA `tile` layouts), airflow-proportional
+    spinning fan icon (paused off-screen/in background tabs and disabled under
+    `prefers-reduced-motion`), quick modes, intensive override, sensor control,
+    inline write confirmation, alerts, and configurable climate KPIs.
   - **`custom:meltem-house-control-card`:** Whole-house supply/extract/balance
     bar with capacity gauge, outdoor temperature and upcoming-filter chips,
     active cross-ventilation banner with one-tap balanced or **Sensor auto**
@@ -111,6 +112,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Dehumidification possible**, **Frost protection active**, **Quick mode**,
   and **Sensor control**; aligned **Total airflow balance** naming and improved
   English/German phrasing and DIN 5008 number/unit typography.
+- **Subtle dashboard motion & micro-animations:** Added an airflow-proportional
+  spinning fan icon on `custom:meltem-room-card` (quantized into 5 calm speeds,
+  paused off-screen and in background tabs via a shared visibility controller),
+  unified pending-write pulses across room, house, and cross-ventilation cards,
+  post-write confirmation feedback on room cards, smooth measured-airflow marker
+  and whole-house flow/balance bar transitions, and consistent chevron rotation
+  and panel/confirmation reveals — all honoring `prefers-reduced-motion: reduce`.
 - **Dashboard accessibility, live permissions & UX:** Re-evaluated admin
   permissions live on every WebSocket push update, eliminated sidebar flicker
   and leftover panels during integration reloads, hardened WCAG 2.1 AA contrast

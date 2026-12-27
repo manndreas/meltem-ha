@@ -121,6 +121,12 @@ export const HOUSE_CARD_STYLES = css`
     overflow: visible;
   }
 
+  /* Lift the KPI strip above following drawers/confirm bars when its incomplete-totals tooltip opens. */
+  .mv-house-kpis:has(mv-tooltip[data-open]) {
+    position: relative;
+    z-index: 25;
+  }
+
   .mv-flow-cell {
     appearance: none;
     box-sizing: border-box;
@@ -142,7 +148,7 @@ export const HOUSE_CARD_STYLES = css`
     line-height: 1.25;
     text-align: start;
     overflow: visible;
-    transition: background-color 0.15s ease;
+    transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-flow-cell:first-child {
@@ -280,7 +286,7 @@ export const HOUSE_CARD_STYLES = css`
     display: block;
     height: 100%;
     border-radius: var(--mv-radius-pill);
-    transition: width 0.2s ease;
+    transition: width var(--mv-dur-slow) var(--mv-ease-standard);
   }
 
   .mv-flow-fill.is-supply {
@@ -307,15 +313,20 @@ export const HOUSE_CARD_STYLES = css`
     position: absolute;
     top: 0;
     bottom: 0;
-    border-radius: var(--mv-radius-pill);
-    transition: inset-inline-start 0.2s ease, width 0.2s ease;
+    transition: width var(--mv-dur-slow) var(--mv-ease-standard);
   }
 
   .mv-balance-fill.dir-positive {
+    inset-inline-start: 50%;
+    border-start-end-radius: var(--mv-radius-pill);
+    border-end-end-radius: var(--mv-radius-pill);
     background: var(--mv-supply-accent);
   }
 
   .mv-balance-fill.dir-negative {
+    inset-inline-end: 50%;
+    border-start-start-radius: var(--mv-radius-pill);
+    border-end-start-radius: var(--mv-radius-pill);
     background: var(--mv-extract-accent);
   }
 
@@ -413,7 +424,7 @@ export const HOUSE_CARD_STYLES = css`
     flex-shrink: 0;
     cursor: pointer;
     --mdc-icon-size: 15px;
-    transition: background-color 0.15s ease;
+    transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-house-cv-link ha-icon {
@@ -438,7 +449,9 @@ export const HOUSE_CARD_STYLES = css`
     --mdc-icon-size: 16px;
     color: var(--secondary-text-color, #727272);
     opacity: 0.85;
-    transition: opacity 0.15s ease, color 0.15s ease;
+    transition:
+      opacity var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-house-cv-link:hover:not(:disabled) .mv-house-cv-chevron {
@@ -547,6 +560,7 @@ export const HOUSE_CARD_STYLES = css`
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
+    animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
 
   .mv-custom-actions {
@@ -665,6 +679,10 @@ export const HOUSE_CARD_STYLES = css`
     .mv-house-cv-link,
     .mv-house-cv-chevron {
       transition: none;
+    }
+
+    .mv-custom-panel {
+      animation: none;
     }
   }
 `;

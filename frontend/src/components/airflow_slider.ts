@@ -225,6 +225,7 @@ export class MeltemAirflowSlider extends LitElement {
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
         pointer-events: none;
         z-index: 2;
+        transition: inset-inline-start var(--mv-dur-slow) var(--mv-ease-standard);
       }
 
       :host(:dir(rtl)) .mv-measured-marker {
@@ -316,7 +317,9 @@ export class MeltemAirflowSlider extends LitElement {
         white-space: nowrap;
         cursor: pointer;
         transform: translateX(-50%);
-        transition: color 0.15s ease, background-color 0.15s ease;
+        transition:
+          color var(--mv-dur-normal) var(--mv-ease-standard),
+          background-color var(--mv-dur-normal) var(--mv-ease-standard);
       }
 
       .mv-tick:hover:not(:disabled) {
@@ -361,6 +364,7 @@ export class MeltemAirflowSlider extends LitElement {
       @media (prefers-reduced-motion: reduce) {
         .mv-fill,
         .mv-track-shell.is-pending .mv-fill,
+        .mv-measured-marker,
         .mv-tick {
           transition: none;
           animation: none;
