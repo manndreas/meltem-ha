@@ -4,6 +4,9 @@ RUFF := $(shell if [ -x "$(VENV)/bin/ruff" ]; then echo "$(VENV)/bin/ruff"; else
 MYPY := $(shell if [ -x "$(VENV)/bin/mypy" ]; then echo "$(VENV)/bin/mypy"; else echo mypy; fi)
 PYTEST := $(shell if [ -x "$(VENV)/bin/pytest" ]; then echo "$(VENV)/bin/pytest"; else echo pytest; fi)
 SCREENSHOT_PYTHON ?= .venv-screenshots/bin/python
+DEBUG_FIXTURES ?= default minimal full states
+DEBUG_BREAKPOINTS ?=
+DEBUG_THEMES ?= both
 QUIET ?= 0
 
 ifeq ($(QUIET),1)
@@ -21,7 +24,7 @@ endif
 	lint hygiene format mypy test \
 	frontend-build js-check test-browser \
 	brand-assets brand-assets-check ws-types ws-types-check i18n-sync i18n-check \
-	docs-lint screenshots
+	docs-lint screenshots screenshots-debug
 
 help:
 	@echo "Meltem developer targets:"
@@ -52,6 +55,7 @@ help:
 	@echo "  make i18n-check          Verify translations, Hassfest rules, locale parity, and i18n/*.ts without writing"
 	@echo "  make docs-lint           Run pinned local markdownlint-cli2 on all tracked Markdown files"
 	@echo "  make screenshots         Regenerate README and docs screenshots using .venv-screenshots"
+	@echo "  make screenshots-debug   Capture responsive & graded fixture debug shots under tmp/screenshots-debug/ (never touches docs/)"
 
 sync:
 	@$(MAKE) --no-print-directory ws-types i18n-sync
@@ -173,3 +177,15 @@ docs-lint:
 
 screenshots:
 	$(SCREENSHOT_PYTHON) -m tools.capture_screenshots
+
+screenshots-debug:
+	@set -eu; \
+	for fixture in $(DEBUG_FIXTURES); do \
+		echo "=== Capturing debug fixture: $$fixture ==="; \
+		$(SCREENSHOT_PYTHON) -m tools.capture_screenshots \
+			--fixture "$$fixture" \
+			--responsive-only \
+			--responsive-dir "tmp/screenshots-debug/$$fixture" \
+			--theme "$(DEBUG_THEMES)" \
+			$(if $(strip $(DEBUG_BREAKPOINTS)),--breakpoints "$(DEBUG_BREAKPOINTS)",); \
+	done

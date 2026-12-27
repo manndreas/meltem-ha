@@ -1311,6 +1311,10 @@ Common local `Makefile` targets:
   `make js-check`, `make test-browser`, `make docs-lint`.
 - `make deploy-check` / `make deploy` / `make deploy-official`: safe local HA
   deploy, rollback, and official GitHub Release restore via `tools/deploy_ha.py`.
+- `make screenshots` / `make screenshots-debug`: regenerate README/docs shots
+  (`docs/images/screenshots/`) or capture responsive + graded fixture debug
+  shots into git-ignored `tmp/screenshots-debug/<fixture>/` (supports
+  `DEBUG_FIXTURES`, `DEBUG_BREAKPOINTS`, and `DEBUG_THEMES` overrides).
 
 Key automation scripts:
 
@@ -1321,15 +1325,26 @@ Key automation scripts:
   `--skip-check`), optionally commits (`--commit`), pushes the topic branch,
   opens or reuses a PR (`--title`, `--body`), and arms squash auto-merge
   (`--no-auto-merge`, `--dry-run`).
-- `tools/capture_screenshots.py` (`make screenshots`): boots a deterministic
-  local Home Assistant demo instance backed by `RtuTcpMockGateway` using
+- `tools/capture_screenshots.py` (backed by `tools/_screenshots/{fixtures,seeding,imaging}.py`,
+  `make screenshots` / `make screenshots-debug`): boots a deterministic local
+  Home Assistant demo instance backed by `RtuTcpMockGateway` using
   `.venv-screenshots` (installed from the `screenshots` dependency group in
   `pyproject.toml` via `SCREENSHOT_PYTHON`), encodes lossless WebP screenshots
   across CPU cores with `ProcessPoolExecutor`, audits dark-mode bottom margins
   (`[WARN: >80px blank bottom]`), and prints the last 50 lines of
-  `capture-hass.log` on failure. Supports `--theme {both,light,dark}`,
-  `--only PATTERN` (repeatable or comma-separated), `--optimize-only`,
-  `--quantize` (lossy q=88), and `--responsive-dir DIR`.
+  `capture-hass.log` on failure. Supports `--fixture {default,minimal,full,states}`
+  (graded equipment-level fixtures: standard 3-unit README demo, single-unit
+  base `M-WRG-S`, 5-unit multi-climate with `ii_fc_voc` + matrix card +
+  optional thermal/230 V entities, and 3-unit operational stress states),
+  `--theme {both,light,dark}`, `--only PATTERN` (repeatable or comma-separated),
+  `--optimize-only`, `--quantize` (lossy q=88), `--out-dir DIR`,
+  `--responsive-dir DIR`, `--breakpoints LIST` (comma-separated subset of
+  `mobile-360`, `mobile-390`, `mobile-412`, `tablet-768`, `tablet-1024`,
+  `desktop-1280`; defaults to all six when `--responsive-dir` is given), and
+  `--responsive-only` (skips writing desktop README shots). A hard CLI safety
+  guardrail refuses to write any non-default `--fixture` into
+  `docs/images/screenshots/`, requiring `--responsive-only --responsive-dir` or
+  `--out-dir` outside `docs/images/screenshots/`.
 
 See `CONTRIBUTING.md` for environment setup, the test commands, and the
 Windows-specific workarounds.
