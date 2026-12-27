@@ -31,11 +31,9 @@ from __future__ import annotations
 import argparse
 import io
 import math
-import os
 import re
 import subprocess
 import sys
-import tempfile
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -43,6 +41,11 @@ from pathlib import Path
 from typing import Final
 
 from PIL import Image, UnidentifiedImageError
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools._atomic_io import write_bytes_atomic
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCS_IMAGES_DIR = REPO_ROOT / "docs" / "images"
@@ -326,27 +329,6 @@ def _display_path(path: Path) -> str:
         return path.relative_to(REPO_ROOT).as_posix()
     except ValueError:
         return str(path)
-
-
-def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    """Atomically write ``data`` to ``path`` via a sibling temp file, cleaning up on failure."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            dir=path.parent,
-            delete=False,
-        ) as handle:
-            tmp_path = Path(handle.name)
-            handle.write(data)
-        os.replace(tmp_path, path)
-        tmp_path = None
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
 
 
 def build_turbine_inner(prefix: str = "mm") -> str:
@@ -705,7 +687,7 @@ def generate_all(
     )
     written: list[Path] = []
     for asset in assets:
-        _write_bytes_atomic(asset.path, asset.data)
+        write_bytes_atomic(asset.path, asset.data)
         suffix = f" ({asset.detail})" if asset.detail else ""
         print(f"Wrote {_display_path(asset.path)}{suffix}")
         written.append(asset.path)

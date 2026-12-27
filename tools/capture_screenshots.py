@@ -56,6 +56,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     REGISTER_SUPPLY_MODE_STATUS,
 )
+from tools._atomic_io import write_bytes_atomic
 from tools._mock_model import word_swapped_float
 from tools.mock_gateway import RtuTcpMockGateway
 
@@ -1742,20 +1743,6 @@ def _audit_dark_rgb(name: str, rgb: _RgbImageLike) -> _DarkAudit | None:
     return (name, w, h, empty_bottom)
 
 
-def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    """Write ``data`` to ``path`` via a sibling temp file so interrupts never leave partial files."""
-    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(tmp_fd, "wb") as handle:
-            handle.write(data)
-        tmp_path.replace(path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            tmp_path.unlink()
-        raise
-
-
 def _encode_rgb_webp_and_audit(
     img: Any, name: str, *, lossless: bool = True
 ) -> tuple[bytes, _DarkAudit | None]:
@@ -1781,7 +1768,7 @@ def _encode_webp_and_audit_worker(
     path = Path(path_str)
     with Image.open(io.BytesIO(png_bytes)) as img:
         data, audit = _encode_rgb_webp_and_audit(img, path.name, lossless=lossless)
-    _write_bytes_atomic(path, data)
+    write_bytes_atomic(path, data)
     return len(png_bytes), len(data), audit
 
 
@@ -1794,7 +1781,7 @@ def _reoptimize_webp_and_audit_worker(path_str: str, lossless: bool = True) -> _
     with Image.open(path) as img:
         data, audit = _encode_rgb_webp_and_audit(img, path.name, lossless=lossless)
     if len(data) < before:
-        _write_bytes_atomic(path, data)
+        write_bytes_atomic(path, data)
         return before, len(data), audit
     return before, before, audit
 

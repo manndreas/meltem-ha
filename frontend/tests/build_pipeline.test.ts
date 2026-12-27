@@ -4,10 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { compareDirectories, minifyLitTemplates, runBuild } from "../build.mjs";
+import { compareDirectories, ESBUILD_TARGET, minifyLitTemplates, runBuild } from "../build.mjs";
 import { CARD_METAS } from "../src/cards/meta.ts";
 
 const BUILD_SCRIPT = path.resolve(import.meta.dirname, "../build.mjs");
+const TSCONFIG_PATH = path.resolve(import.meta.dirname, "../../tsconfig.json");
 const CLI_USAGE = "Usage: node frontend/build.mjs [--check] [--help]";
 const BUNDLE_BANNER = "// Meltem Modbus Frontend Bundle";
 const STATIC_REL_IMPORT_RE = /\b(?:from|import)\s*["'](\.[^"']+\.js)["']/g;
@@ -589,5 +590,27 @@ describe("build.mjs CLI", () => {
     expect(badRes.stdout).toBe("");
     expect(badRes.stderr).toContain("Unknown argument(s): --chek, --bogus");
     expect(badRes.stderr).toContain(CLI_USAGE);
+  });
+});
+
+describe("language target parity", () => {
+  it("aligns tsconfig.json target, tsconfig.json lib, and esbuild target on ES2023", () => {
+    const tsconfig = JSON.parse(fs.readFileSync(TSCONFIG_PATH, "utf8")) as {
+      compilerOptions?: {
+        target?: string;
+        lib?: string[];
+      };
+    };
+    const target = tsconfig.compilerOptions?.target;
+    const lib = tsconfig.compilerOptions?.lib ?? [];
+    const esLibs = lib.filter((entry) => /^ES(?:\d{4}|Next)(?:\.|$)/i.test(entry));
+
+    expect(target).toBe("ES2023");
+    expect(esLibs).toEqual(["ES2023"]);
+    expect(ESBUILD_TARGET).toEqual(["es2023"]);
+
+    // Ensure runBuild passes the exported target constant rather than a divergent literal.
+    const buildSource = fs.readFileSync(BUILD_SCRIPT, "utf8");
+    expect(buildSource).toMatch(/\btarget:\s*\[\.\.\.ESBUILD_TARGET\]/);
   });
 });

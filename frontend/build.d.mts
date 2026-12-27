@@ -29,6 +29,9 @@ export interface RunBuildOptions {
   readonly targetOutdir?: string;
 }
 
+/** ECMAScript target passed to esbuild (aligned with `tsconfig.json`). */
+export declare const ESBUILD_TARGET: readonly string[];
+
 /**
  * Conservatively minify Lit `css`, `html`, and `svg` tagged template literals — plus multi-line
  * untagged SVG/HTML markup templates — without modifying JS comments, string/regex literals,

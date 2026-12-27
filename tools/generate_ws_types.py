@@ -10,15 +10,17 @@ from __future__ import annotations
 
 import argparse
 import ast
-import contextlib
 import json
-import os
 import sys
-import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools._atomic_io import write_text_atomic
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMAS_PATH = REPO_ROOT / "custom_components" / "meltem_ventilation" / "frontend" / "schemas.py"
@@ -435,35 +437,6 @@ def generate_ts_source(schemas_path: Path | None = None) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
-def _write_text_atomic(path: Path, content: str) -> None:
-    """Atomically write UTF-8 text with LF newlines via a sibling temporary file."""
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part_path: Path | None = None
-    try:
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            dir=path.parent,
-        )
-        part_path = Path(tmp_name)
-        try:
-            handle = os.fdopen(fd, "w", encoding="utf-8", newline="\n")
-        except BaseException:
-            os.close(fd)
-            raise
-        with handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        part_path.replace(path)
-        part_path = None
-    finally:
-        if part_path is not None:
-            with contextlib.suppress(OSError):
-                part_path.unlink(missing_ok=True)
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     """Regenerate ``frontend/src/generated/ws_types.ts`` or verify sync with ``--check``."""
 
@@ -507,7 +480,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
-        _write_text_atomic(OUTPUT_PATH, rendered)
+        write_text_atomic(OUTPUT_PATH, rendered)
     except OSError as err:
         print(f"ERROR: Could not write {rel_out}: {err}", file=sys.stderr)
         return 1
