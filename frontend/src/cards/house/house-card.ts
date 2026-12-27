@@ -195,6 +195,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       type: cleanConfigString(raw.type),
       show_header: cleanOptionalBoolean(raw.show_header),
       room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
+      compact_alerts: cleanOptionalBoolean(raw.compact_alerts),
       cross_ventilation_path: canNavigateRoom(rawCvPath, true) ? rawCvPath : undefined,
       language: cleanConfigString(raw.language),
     };
@@ -679,9 +680,50 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     lang: string,
   ): TemplateResult {
     const allowRoomNav = this._config.room_navigation_enabled === true;
+    const compactAlerts = this._config.compact_alerts === true;
     const sorted = alerts.length > 0 ? sortHouseAlerts(alerts) : [];
+
+    if (compactAlerts && sorted.length > 0 && !this._alertsExpanded) {
+      const top = sorted[0];
+      const topSeverity =
+        top.severity === "error" || top.severity === "warning" ? top.severity : "info";
+      const topIcon =
+        topSeverity === "error"
+          ? "mdi:alert-circle-outline"
+          : topSeverity === "warning"
+            ? "mdi:alert-outline"
+            : "mdi:information-outline";
+      const summaryText = _interpolate(
+        sorted.length === 1 ? house.alerts_summary_one : house.alerts_summary_many,
+        { count: sorted.length, first: top.title },
+      );
+      return html`
+        <div class="mv-alert-stack" role="status" aria-live="polite">
+          <button
+            type="button"
+            class="mv-alert-row sev-${topSeverity} mv-house-alerts-summary"
+            aria-expanded="false"
+            @click=${() => {
+              this._alertsExpanded = true;
+            }}
+          >
+            <ha-icon class="mv-alert-row-icon" icon=${topIcon} aria-hidden="true"></ha-icon>
+            <span class="mv-house-alerts-summary-text">${summaryText}</span>
+            <ha-icon
+              class="mv-house-alerts-summary-chevron"
+              icon="mdi:chevron-down"
+              aria-hidden="true"
+            ></ha-icon>
+          </button>
+        </div>
+      `;
+    }
+
     const visible = this._alertsExpanded ? sorted : sorted.slice(0, _COLLAPSED_ALERT_LIMIT);
     const hiddenCount = sorted.length - visible.length;
+    const showCollapseToggle =
+      sorted.length > _COLLAPSED_ALERT_LIMIT ||
+      (compactAlerts && sorted.length > 0 && this._alertsExpanded);
 
     return html`
       <div
@@ -726,7 +768,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           });
         })}
         ${
-          sorted.length > _COLLAPSED_ALERT_LIMIT
+          showCollapseToggle
             ? html`
                 <button
                   type="button"

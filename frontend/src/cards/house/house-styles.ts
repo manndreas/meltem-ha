@@ -32,6 +32,39 @@ export const HOUSE_CARD_STYLES = css`
     align-self: flex-start;
   }
 
+  .mv-house-alerts-summary {
+    align-items: center;
+    padding: 8px 12px;
+    min-height: 36px;
+  }
+
+  .mv-house-alerts-summary .mv-alert-row-icon {
+    margin-top: 0;
+  }
+
+  .mv-house-alerts-summary-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--primary-text-color, #212121);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mv-house-alerts-summary-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    --mdc-icon-size: 18px;
+    color: var(--mv-subtle-muted);
+    flex-shrink: 0;
+  }
+
   .mv-house-alert-action {
     margin-inline-start: auto;
     flex-shrink: 0;
@@ -592,7 +625,14 @@ export const HOUSE_CARD_STYLES = css`
       border-end-end-radius: calc(var(--mv-radius-m) - 1px);
     }
 
+    .mv-presets-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
     .mv-house-presets-seg {
+      grid-column: 1 / -1;
       display: flex;
       width: 100%;
     }
@@ -601,6 +641,20 @@ export const HOUSE_CARD_STYLES = css`
       flex: 1 1 0;
       min-width: 0;
       padding-inline: 8px;
+    }
+
+    .mv-preset-btn:where(:not(.mv-seg-btn)) {
+      width: 100%;
+      justify-content: center;
+      padding-inline: 10px;
+    }
+
+    .mv-preset-off {
+      margin-inline-start: 0;
+    }
+
+    .mv-presets-row > .mv-preset-off:nth-child(even) {
+      grid-column: 1 / -1;
     }
   }
 

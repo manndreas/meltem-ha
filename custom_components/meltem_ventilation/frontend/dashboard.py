@@ -325,6 +325,7 @@ def _overview_view(
                         CROSS_VENTILATION_VIEW_PATH if include_subview_links else None
                     ),
                     room_navigation_enabled=True if include_subview_links else None,
+                    compact_alerts=True,
                 ),
                 column_span=max_columns,
             ),

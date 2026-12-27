@@ -394,14 +394,22 @@ async def _enable_preset_optional_entities(
     return len(to_enable)
 
 
-async def _wait_until_house_settled(client: _DemoClient, *, timeout_s: float = 20.0) -> None:
-    """Wait until the Meltem coordinator reports zero pending writes."""
+async def _wait_until_house_settled(
+    client: _DemoClient,
+    *,
+    expected_online_units: int | None = None,
+    timeout_s: float = 30.0,
+) -> None:
+    """Wait until the Meltem coordinator reports zero pending writes and all units online."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         res = await client.ws_command(
             {"type": "meltem_ventilation/house_overview", "language": "en"}
         )
-        if int((res.get("result") or {}).get("pending_unit_count") or 0) == 0:
+        result = res.get("result") or {}
+        pending = int(result.get("pending_unit_count") or 0)
+        online = int(result.get("online_unit_count") or 0)
+        if pending == 0 and (expected_online_units is None or online >= expected_online_units):
             return
         await asyncio.sleep(0.15)
 
@@ -602,18 +610,21 @@ async def _configure_demo_devices_and_dashboard(
     )
     house_payload: dict[str, Any] = house_res.get("result") or {}
     if enabled_count > 0:
-        entry_id = house_payload.get("entry_id")
-        if isinstance(entry_id, str) and entry_id:
-            await client.http_json("POST", f"/api/config/config_entries/entry/{entry_id}/reload")
-            await _wait_for_populated_entities(
-                client, _required_initial_entity_counts(active_preset)
-            )
-            entities_res = await client.ws_command({"type": "config/entity_registry/list"})
-            registry_entries = list(entities_res.get("result") or [])
-            house_res = await client.ws_command(
-                {"type": "meltem_ventilation/house_overview", "language": "en"}
-            )
-            house_payload = house_res.get("result") or {}
+        # Let Home Assistant's debounced entity-registry auto-reload (shortened in
+        # ``_run_demo_hass``) fire once cleanly rather than racing a manual reload.
+        await asyncio.sleep(0.6)
+        await _wait_for_populated_entities(
+            client,
+            _required_initial_entity_counts(active_preset)
+            + _required_post_config_entity_counts(active_preset),
+            timeout_s=60.0,
+        )
+        entities_res = await client.ws_command({"type": "config/entity_registry/list"})
+        registry_entries = list(entities_res.get("result") or [])
+        house_res = await client.ws_command(
+            {"type": "meltem_ventilation/house_overview", "language": "en"}
+        )
+        house_payload = house_res.get("result") or {}
 
     by_device = _collect_enabled_entities_by_device(registry_entries)
     primary_slave = str(active_preset.primary_unit_slave)
@@ -630,7 +641,7 @@ async def _configure_demo_devices_and_dashboard(
         gateway_id=gateway_id,
         unit_device_ids=[unit_by_slave[str(unit.slave)] for unit in active_preset.units],
     )
-    await _wait_until_house_settled(client)
+    await _wait_until_house_settled(client, expected_online_units=len(active_preset.units))
     return {
         "gatewayId": gateway_id,
         "unitBySlave": unit_by_slave,

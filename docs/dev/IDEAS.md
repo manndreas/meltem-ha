@@ -41,11 +41,11 @@ and exploratory concepts.
 | Prio | ID | Area | Topic | Effort | Risk | Depends on / Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | **P2** | **#6** | History / UX | Whole-house temperature view in the Ventilation & Climate History chart | `M` | `Low` | ex `TODO-13`; data/plumbing mostly exist |
-| **P3** | **#15** | Frontend / UX | Align dashboard look more closely with Home Assistant (applies to both repos) | `M`–`L` | `Medium` | ex `TODO-35`; kraut-control `#53`; combine with `TD-06` |
+| **P3** | **#15** | Frontend / UX | Align dashboard look more closely with Home Assistant (applies to both repos) | `M`–`L` | `Medium` | ex `TODO-35`; kraut-control `#53` |
 | **P3** | **#4** | Frontend / UX | Subtle motion: spinning fan icon and other UX animations | `S`–`M` | `Low` | ex `TODO-11`; kraut-control `#43`; WCAG 1.4.1 / reduced motion |
 | **P3** | **#7** | Frontend / UX | "House in the middle" airflow graphic | `M` | `Low` | ex `TODO-18`; distinct from HRV schematic; related: `#4` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
-| **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first (after `TD-06`) |
+| **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
 | **P4** | **#9** | Cross-vent | Floor/zone awareness for cross-ventilation | `M` | `Low`–`Medium` | ex `TODO-22`; could reuse HA floor/area registries |
@@ -661,13 +661,11 @@ and exploratory concepts.
       separated).
     - Not verified which `--ha-space-*` / `--ha-border-radius-*` variables the
       targeted HA frontend provides.
-  - Related: [TD-06](TECHNICAL_DEBT.md#td-06--holistic-dashboard-ux-review)
-    (holistic dashboard UX review), `#5` (settings tab).
+  - Related: `#5` (settings tab).
 - **Assessment (score `B`):**
   - Pros: cards feel native next to other HA cards; better behavior with
     third-party themes; same token structure in both repos makes a shared change
-    tractable; natural to combine with the dashboard UX review
-    ([TD-06](TECHNICAL_DEBT.md#td-06--holistic-dashboard-ux-review)).
+    tractable.
   - Cons / risks: touches every card and hundreds of rules, so layout regressions
     are likely; "like HA" is a moving target between HA releases and needs a
     reference surface; deliberate deviations exist (12px text floor, custom
@@ -680,5 +678,4 @@ and exploratory concepts.
   - Is the 12px readability floor more important than matching HA sizes?
   - Which aspects bother you most (hover, spacing, sizes, other)? Concrete
     examples would help scoping.
-  - One cross-repo effort, or card by card within
-    [TD-06](TECHNICAL_DEBT.md#td-06--holistic-dashboard-ux-review)?
+  - One cross-repo effort, or card by card?

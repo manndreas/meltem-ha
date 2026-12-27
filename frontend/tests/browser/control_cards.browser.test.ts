@@ -856,6 +856,17 @@ describe("Meltem control cards in real Chromium", () => {
       } else if (width <= 480) {
         expect(balanceRect.top).toBeGreaterThanOrEqual(supplyRect.bottom - 1);
         expect(actionsRect.top).toBeGreaterThanOrEqual(kpisRect.bottom - 1);
+        // Secondary presets form a balanced 2-column grid (Auto/Intensive on row 2, Custom/All off on row 3).
+        const sensorBtn = requireEl(card.shadowRoot, ".mv-preset-sensor").getBoundingClientRect();
+        const intensiveBtn = requireEl(
+          card.shadowRoot,
+          ".mv-preset-intensive",
+        ).getBoundingClientRect();
+        const customBtn = requireEl(card.shadowRoot, ".mv-preset-custom").getBoundingClientRect();
+        const offBtn = requireEl(card.shadowRoot, ".mv-preset-off").getBoundingClientRect();
+        expect(Math.abs(sensorBtn.top - intensiveBtn.top)).toBeLessThanOrEqual(1);
+        expect(Math.abs(customBtn.top - offBtn.top)).toBeLessThanOrEqual(1);
+        expect(Math.abs(customBtn.width - offBtn.width)).toBeLessThanOrEqual(1.5);
       }
 
       // Cross-vent link meets >= 24x24px WCAG 2.5.8 touch target floor

@@ -117,6 +117,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the track ends at `0` and `100`, unified the room card to the same
   two-slider supply/extract layout in both coupled and split modes with
   per-direction measured divergence readouts and no redundant link tooltips,
+  added a collapsible compact alert summary bar (`compact_alerts`) and balanced
+  mobile preset grid to the house card, suppressed duplicate filter-due chips
+  on compact room cards when a filter alert banner is already shown,
   and enforced strict navigation URL validation.
 - **Developer tools, metadata & release pipeline:** Hardened
   `tools/deploy_ha.py` with secret redaction, TLS enforcement, redirect-token

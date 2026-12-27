@@ -408,11 +408,16 @@ export const CARD_METAS = Object.freeze([
       _boolField("show_header"),
       _textField("cross_ventilation_path"),
       _boolField("room_navigation_enabled"),
+      _boolField("compact_alerts"),
     ],
     labels: {
       cross_ventilation_path: {
         en: "Cross-ventilation view path (optional)",
         de: "Pfad zur Querlüftungsansicht (optional)",
+      },
+      compact_alerts: {
+        en: "Compact alert summary",
+        de: "Kompakte Hinweiszeile",
       },
     },
     helpers: {
@@ -423,6 +428,10 @@ export const CARD_METAS = Object.freeze([
       room_navigation_enabled: {
         en: "Links alerts and filter warnings to room subviews on the Meltem dashboard. Disable on standalone dashboards to open entity details instead.",
         de: "Verknüpft Hinweise und Filterwarnungen mit Raumansichten im Meltem-Dashboard. Auf eigenen Dashboards deaktivieren, um stattdessen Entitätsdetails zu öffnen.",
+      },
+      compact_alerts: {
+        en: "Collapse active alerts into a single expandable summary bar when room cards are shown directly below.",
+        de: "Fasst aktive Hinweise in einer aufklappbaren Zeile zusammen, wenn Raumkarten direkt darunter angezeigt werden.",
       },
     },
     cardSize: 3,

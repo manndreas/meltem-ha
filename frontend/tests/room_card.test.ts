@@ -2030,7 +2030,33 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(queryRequired(card, ".mv-card-footer").textContent).toContain("Filter: 95 d");
 
     // Outdoor-only standalone footer renders cleanly when filter metadata is null, and
-    // filter_change_due=true with days=null still displays "Filter change due".
+    // filter_change_due=true with a unit_filter alert omits the duplicate compact bottom chip.
+    push(
+      makeRoomPayload({
+        filter_change_due: true,
+        days_until_filter_change: 0,
+        alerts: [
+          {
+            code: "unit_filter",
+            severity: "warning",
+            unit_key: "slave_2",
+            title: "Filter change due",
+            detail: "Replace the ventilation unit filters.",
+            entity_id: "binary_sensor.living_filter",
+            navigation_path: null,
+          },
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-alert-row")?.textContent).toContain(
+      "Filter change due",
+    );
+    expect(shadowOf(card).querySelector(".mv-metrics-grid")?.textContent ?? "").not.toContain(
+      "Filter change due",
+    );
+
+    // filter_change_due=true with days=null and no unit_filter alert still displays "Filter change due".
     card.setConfig({ unit: "slave_3", layout: "full", kpi_mode: "all" });
     push(
       makeRoomPayload({

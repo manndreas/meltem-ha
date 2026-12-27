@@ -41,7 +41,7 @@ _COMMON_CARD_KEYS: Final[frozenset[str]] = frozenset({"type", "show_header", "gr
 _ALLOWED_CARD_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
         "custom:meltem-house-control-card": _COMMON_CARD_KEYS
-        | {"cross_ventilation_path", "room_navigation_enabled"},
+        | {"cross_ventilation_path", "room_navigation_enabled", "compact_alerts"},
         "custom:meltem-room-card": _COMMON_CARD_KEYS
         | {"unit", "layout", "kpi_mode", "navigation_path"},
         "custom:meltem-cross-ventilation-card": _COMMON_CARD_KEYS,
@@ -490,6 +490,7 @@ class TestDashboardLayouts:
                 "meltem-house-control-card",
                 cross_ventilation_path=CROSS_VENTILATION_VIEW_PATH,
                 room_navigation_enabled=True,
+                compact_alerts=True,
             )
         ]
 
@@ -605,6 +606,7 @@ class TestDashboardLayouts:
                 "meltem-house-control-card",
                 cross_ventilation_path=CROSS_VENTILATION_VIEW_PATH,
                 room_navigation_enabled=True,
+                compact_alerts=True,
             )
         ]
         room_cards = [s["cards"][0] for s in overview["sections"][1:]]
@@ -1057,7 +1059,7 @@ class TestDashboardLayouts:
         _assert_valid_view(standalone_ov)
         assert standalone_ov["max_columns"] == 3
         assert standalone_ov["sections"][0]["cards"] == [
-            _expected_card("meltem-house-control-card")
+            _expected_card("meltem-house-control-card", compact_alerts=True)
         ]
         standalone_cards = [sec["cards"][0] for sec in standalone_ov["sections"][1:]]
         assert len(standalone_cards) == 7

@@ -39,13 +39,13 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 ## Recommended Next Steps
 
-1. **Holistic dashboard UX review (`M`):** `TD-06` follow-up polish (alert
-   deduplication between house and room cards, mobile `360px` action-bar
-   wrapping, and 5-unit `full` debug screenshot seeding).
-2. **Tooling & hygiene (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
+1. **Tooling & hygiene (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
    frontend/API compatibility review) and the remaining `TD-14` split
    (`climate_chart_card.test.ts`; `test_tools.py` and
    `tools/capture_screenshots.py` are done).
+2. **Product & startup reviews (`S`–`M`):** `TD-08` (low-level feature
+   inventory) and `TD-05` (startup timings when user measurements are
+   available).
 
 ---
 
@@ -56,7 +56,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | ID | Area | Item | Effort | Risk | Notes |
 | --- | --- | --- | --- | --- | --- |
 | [`TD-05`](#td-05--slow-initialization-on-a-medium-sized-installation) | Runtime / Startup | Investigate slow initialization on medium-sized installations | `S` | Low | ex `TODO-27`; needs user timings; kraut-control `TD-44` |
-| [`TD-06`](#td-06--holistic-dashboard-ux-review) | Dashboard / UX | Holistic dashboard UX review across views and subviews | `M` | Low | ex `TODO-31`; use `make screenshots-debug` |
 | [`TD-07`](#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status) | Protocol / RE | Reverse-engineering status for gateway & unit settings (schedules etc.) | `L` | Medium | ex `TODO-32`; see `SETTING_RE_BACKLOG.md` |
 | [`TD-08`](#td-08--low-level-feature-inventory-with-ratings-applies-to-both-repos) | Product / Docs | Pending review task: low-level feature inventory with ratings | `M` | Low | ex `TODO-33`; kraut-control `TD-46` |
 | [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; RE interest only |
@@ -132,71 +131,6 @@ Note for kraut-control (recorded there as `TD-44`): setup awaits
 platforms (a blocking first control tick), uses a `90 s` startup grace
 (`DEFAULT_STARTUP_GRACE_SECONDS`), and then syncs the sidebar; a slow first tick
 per growbox would delay setup of that entry.
-
-### TD-06 — Holistic dashboard UX review
-
-- **Priority:** medium · **Effort:** `M` · **Risk:** Low · **Status:** open (user request 2026-12-27; no review done yet) *(formerly `TODO-31`)*
-- **Evidence:** `docs/dev/UI_STYLE_GUIDE.md`, `docs/DASHBOARD.md`, `frontend/src/strategy.ts`, `custom_components/meltem_ventilation/frontend/dashboard.py`
-
-Finding:
-
-- User view: the individual cards have been refactored, but a **holistic review
-  of the dashboard as a whole** is still missing.
-- What exists today (static view of the repository, no new analysis of the live
-  UI): the per-card quality bar is documented in `docs/dev/UI_STYLE_GUIDE.md`
-  (section 8 "Card UX Review Checklist": tokens, contrast, responsive widths from
-  360 px to 1280 px, urgency/stripe discipline, accessibility, honest states).
-  That checklist is **per card**. The dashboard-level structure is described in
-  `docs/DASHBOARD.md` (built-in sidebar dashboard, path `/meltem-ventilation`,
-  tabs `overview`, `climate`, `maintenance`, subviews `cross-ventilation` and
-  one `room-<unit-slug>` per unit, adapting to the number of units and
-  profiles), produced by the view strategy in `frontend/src/strategy.ts` and
-  the backend dashboard config. There is no documented review of how the
-  views work **together**: information architecture, navigation between views
-  and subviews, what is on which tab, duplication of the same information across
-  cards, consistent wording, and the overall flow for typical tasks.
-- Open observations already recorded elsewhere that are dashboard-level rather
-  than card-level, and would feed such a review: new tab for dashboard/device
-  settings ([IDEAS.md #5](IDEAS.md#5-dedicated-settings-dashboard-view-for-dashboard-and-device-settings)),
-  house temperatures in the history chart ([IDEAS.md #6](IDEAS.md#6-whole-house-temperature-view-in-the-ventilation--climate-history-chart)),
-  airflow graphic ([IDEAS.md #7](IDEAS.md#7-house-in-the-middle-airflow-graphic)),
-  floor-aware presets
-  ([IDEAS.md #9](IDEAS.md#9-floorzone-awareness-for-cross-ventilation-general-question),
-  [IDEAS.md #10](IDEAS.md#10-cross-ventilation-scenarios-guards-and-recommendations-idea-collection)),
-  support links placement ([IDEAS.md #13](IDEAS.md#13-subtle-donationsupport-links-in-the-dashboard-as-in-kraut-control)),
-  subtle animation polish ([IDEAS.md #4](IDEAS.md#4-subtle-motion-spinning-fan-icon-and-other-ux-animations)),
-  and mobile/tablet plus graded equipment-level debug screenshots
-  (`make screenshots-debug` under `tmp/screenshots-debug/`) as an analysis
-  basis.
-
-Assessment (score `B`):
-
-- Pros: single cards can all pass their checklist and still produce an
-  inconsistent whole; a review would give the pending items above a common
-  frame and prevent each from being decided in isolation; it is the logical
-  next step after the card refactor and before the settings tab
-  ([IDEAS.md #5](IDEAS.md#5-dedicated-settings-dashboard-view-for-dashboard-and-device-settings))
-  and new features ([IDEAS.md #10](IDEAS.md#10-cross-ventilation-scenarios-guards-and-recommendations-idea-collection),
-  [IDEAS.md #11](IDEAS.md#11-cooling-and-heat-retention-automation-kühl-automatik--wärme-automatik))
-  add more surface.
-- Cons / risks: broad scope with no clear end unless limited (which user
-  scenarios, which setups, which viewports); findings can conflict with
-  current per-card decisions; the result is only useful if it leads to a
-  prioritized list; depends on reviewing screenshots across equipment levels
-  and viewports (available via `make screenshots-debug` under
-  `tmp/screenshots-debug/`) and on real usage by more than one user.
-- Review inputs that exist or are easy to obtain: `make screenshots-debug`
-  (responsive breakpoints + graded fixtures), UI style guide, tab structure
-  above.
-
-Open questions:
-
-- Which user tasks and setups define the review (single unit, 2–6 units, with
-  and without sensors; daily use vs. setup vs. maintenance)?
-- Which viewports and which languages (en/de) are in scope?
-- Should the review also cover the configuration flows and the Home Assistant
-  device/entity pages, or only the custom dashboard?
-- Who reviews: the user alone, or with test users?
 
 ### TD-07 — Learn more about the gateway and unit settings (schedules etc.) — reverse-engineering status
 
@@ -311,8 +245,8 @@ Finding:
   [IDEAS.md](./IDEAS.md), and this file.
 - Rating dimensions proposed so far: usefulness (value to users, how often needed), usability today, potential usability after improvements, keep / simplify / merge / remove recommendation, user segment (beginner ... expert), maturity (stable / experimental / unverified on hardware), maintenance cost (code size, tests, translations, docs), risk (safety, data loss, hardware/bus load), dependencies (other features, HA versions, external hardware), discoverability (is it findable in UI and docs), test and documentation coverage, uniqueness versus plain Home Assistant, evidence of real use (own use vs. reports), and effort to improve.
 
-Assessment (score `B`): a feature map is a good base for the other pending
-reviews (`TD-06` dashboard UX review, [IDEAS.md #5](IDEAS.md#5-dedicated-settings-dashboard-view-for-dashboard-and-device-settings)
+Assessment (score `B`): a feature map is a good base for pending
+product decisions ([IDEAS.md #5](IDEAS.md#5-dedicated-settings-dashboard-view-for-dashboard-and-device-settings)
 settings tab) and for deciding what to simplify; a rating done by one person is
 subjective, so it needs the user's correction. Effort is large unless the
 granularity is capped; risk is low (documentation only).
