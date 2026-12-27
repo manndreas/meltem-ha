@@ -44,6 +44,8 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_GATEWAY_NUMBER_OF_NODES,
     REGISTER_MODE,
     REGISTER_MODE_STATUS,
+    REGISTER_PRESET_MODE,
+    REGISTER_PRESET_VALUE,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
 from custom_components.meltem_ventilation.device.transport import RequestOutcome
@@ -182,12 +184,16 @@ class _RtuGateway:
                 REGISTER_MODE: 0,
                 REGISTER_CURRENT_LEVEL: 0,
                 REGISTER_EXTRACT_AIR_TARGET_LEVEL: 0,
+                REGISTER_PRESET_MODE: 0,
+                REGISTER_PRESET_VALUE: 0,
                 REGISTER_APPLY: 0,
             },
             3: {
                 REGISTER_MODE: 0,
                 REGISTER_CURRENT_LEVEL: 0,
                 REGISTER_EXTRACT_AIR_TARGET_LEVEL: 0,
+                REGISTER_PRESET_MODE: 0,
+                REGISTER_PRESET_VALUE: 0,
                 REGISTER_APPLY: 0,
             },
         }
@@ -726,6 +732,9 @@ async def test_home_assistant_fan_service_reaches_the_real_serial_client(
     _assert_contiguous_writes(
         serial_gateway.requests[before_write:],
         [
+            # The first mode write after startup zeroes unknown intensive registers.
+            (2, 6, REGISTER_PRESET_MODE, 0),
+            (2, 6, REGISTER_PRESET_VALUE, 0),
             (2, 6, REGISTER_MODE, MODE_UNBALANCED),
             (2, 6, REGISTER_CURRENT_LEVEL, 120),
             (2, 6, REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60),
@@ -772,8 +781,9 @@ async def test_home_assistant_fan_service_reports_and_recovers_from_rtu_write_re
     _assert_contiguous_writes(
         serial_gateway.requests[before_write:],
         [
-            (2, 6, REGISTER_MODE, MODE_UNBALANCED),
-            (2, 6, REGISTER_CURRENT_LEVEL, 120),
+            # The first mode write after startup zeroes unknown intensive registers.
+            (2, 6, REGISTER_PRESET_MODE, 0),
+            (2, 6, REGISTER_PRESET_VALUE, 0),
         ],
     )
     state = hass.states.get(supply_id)
@@ -790,6 +800,9 @@ async def test_home_assistant_fan_service_reports_and_recovers_from_rtu_write_re
     _assert_contiguous_writes(
         serial_gateway.requests[before_retry:],
         [
+            # The rejected write did not clear them, so the retry zeroes them again.
+            (2, 6, REGISTER_PRESET_MODE, 0),
+            (2, 6, REGISTER_PRESET_VALUE, 0),
             (2, 6, REGISTER_MODE, MODE_UNBALANCED),
             (2, 6, REGISTER_CURRENT_LEVEL, 120),
             (2, 6, REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60),

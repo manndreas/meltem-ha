@@ -288,9 +288,10 @@ class WriteController:
 
         The unit keeps ``41123/41124`` after an intensive override has run out
         on its own, and the next APPLY that does not rewrite them starts the
-        override again. They are zeroed only after an override was seen on the
-        unit and a fresh read reports it has ended, so a running override is
-        kept and units without one get no extra writes.
+        override again. They are zeroed once after startup and after each
+        override seen on the unit, and only while a fresh read reports no
+        override and no intensive start is still waiting for confirmation, so
+        a running or just-started override is kept.
         """
 
         runtime = self._runtimes.get(room_key)
@@ -301,6 +302,7 @@ class WriteController:
             and state is not None
             and read_health.group_fresh(state, "intensive")
             and state.intensive_active is False
+            and self.optimistic_intensive(room_key) is not True
         )
 
     def level_write_fallback(self, room_key: str) -> LevelWriteFallback | None:

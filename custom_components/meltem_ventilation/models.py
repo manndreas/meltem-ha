@@ -226,9 +226,11 @@ class RoomRuntime:
     level_fallback: tuple[LevelWriteFallback, ReadHealth] | None = None
     # Whether directional fan controls write balanced airflow.
     linked_airflow: bool = False
-    # Whether a read reported intensive ventilation since the integration last
-    # zeroed its registers; the unit keeps them after the override runs out.
-    intensive_registers_set: bool = False
+    # Whether the unit may still hold intensive registers: set when a read
+    # reports intensive ventilation, cleared once the integration has zeroed
+    # them. The unit keeps them after the override runs out, and nothing is
+    # known about them after a restart, so it starts as set.
+    intensive_registers_set: bool = True
 
 
 @dataclass(slots=True, frozen=True)

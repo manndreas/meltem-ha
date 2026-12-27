@@ -2679,6 +2679,35 @@ class TestStaleIntensiveRegisters:
         assert client.clear_intensive_flags == [True, False]
         assert coordinator.room_runtime("unit_1").intensive_registers_set is False
 
+    async def test_first_mode_write_after_startup_clears_unknown_registers_once(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_F])
+        coordinator.data = self._state(False, *self._ALL_FRESH)
+        client.next_read_state = RoomState(operation_mode="humidity_control")
+
+        await coordinator.async_set_operation_mode("unit_1", "humidity_control")
+        await coordinator.async_set_operation_mode("unit_1", "humidity_control")
+
+        assert client.clear_intensive_flags == [True, False]
+        assert coordinator.room_runtime("unit_1").intensive_registers_set is False
+
+    async def test_mode_write_keeps_an_intensive_start_awaiting_confirmation(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_F])
+        self._after_expired_override(coordinator)
+        # The readback right after the start does not report the override yet.
+        client.next_read_state = RoomState(operation_mode="manual", intensive_active=False)
+        await coordinator.async_activate_intensive("unit_1")
+        assert coordinator.optimistic_intensive("unit_1") is True
+
+        await coordinator.async_set_operation_mode("unit_1", "humidity_control")
+
+        assert client.write_operating_mode_calls == [("unit_1", "humidity_control")]
+        assert client.clear_intensive_flags == [False]
+        assert coordinator.room_runtime("unit_1").intensive_registers_set is True
+
     @pytest.mark.parametrize(
         ("seen", "intensive_now", "groups"),
         [

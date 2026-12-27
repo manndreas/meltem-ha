@@ -64,6 +64,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE,
     REGISTER_MODE_STATUS,
     REGISTER_PRESET_MODE,
+    REGISTER_PRESET_VALUE,
     Direction,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
@@ -112,6 +113,8 @@ from .common import (
 
 _INIT = "custom_components.meltem_ventilation"
 _PORT = "/dev/serial/by-id/test-device"
+# The first mode write after startup zeroes intensive registers of unknown state.
+_STARTUP_INTENSIVE_CLEAR = ((REGISTER_PRESET_MODE, 0), (REGISTER_PRESET_VALUE, 0))
 _ROOM: dict[str, object] = {
     "key": "unit_1",
     "name": "Unit 1",
@@ -1723,7 +1726,8 @@ class TestSharedModbusConnection:
 
                 if write_fails:
                     assert [(event.address, event.values[0]) for event in writes] == [
-                        (REGISTER_MODE, MODE_UNBALANCED)
+                        *_STARTUP_INTENSIVE_CLEAR,
+                        (REGISTER_MODE, MODE_UNBALANCED),
                     ]
                     assert self._write_status(coordinator, "airflow_levels") == "failed"
                     supply = hass.states.get(supply_id)
@@ -1731,6 +1735,7 @@ class TestSharedModbusConnection:
                     assert supply.attributes["percentage"] == 30
                 else:
                     assert [(event.address, event.values[0]) for event in writes] == [
+                        *_STARTUP_INTENSIVE_CLEAR,
                         (REGISTER_MODE, MODE_UNBALANCED),
                         (REGISTER_CURRENT_LEVEL, 120),
                         (REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60),
@@ -1796,6 +1801,7 @@ class TestSharedModbusConnection:
 
                 assert apply_attempts == 2
                 assert [event.address for event in writes] == [
+                    *(address for address, _ in _STARTUP_INTENSIVE_CLEAR),
                     REGISTER_MODE,
                     REGISTER_CURRENT_LEVEL,
                     REGISTER_EXTRACT_AIR_TARGET_LEVEL,
