@@ -3,9 +3,8 @@
  * replacement countdown and optional operating hours card for Meltem Modbus.
  */
 
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 
-import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
   FILTER_MAINTENANCE_CARD_I18N,
@@ -23,7 +22,7 @@ import {
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
-import type { HomeAssistant } from "../../types.ts";
+import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
   chipToneClass,
   renderCardChromeState,
@@ -31,14 +30,13 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { type CardConfigForm, cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   type ChipTone,
   canNavigateRoom,
   dispatchMoreInfo,
   handleSpaLinkClick,
-  resolveCardLang,
   resolveRoomHref,
   tCard,
 } from "../shared.ts";
@@ -75,7 +73,6 @@ interface HoursMetaSpec {
   readonly yearsKey: "filter_hours_years" | "filter_motor_hours_years";
 }
 
-const _META = cardMeta("meltem-filter-maintenance-card");
 const _WS_TYPE = "meltem_ventilation/filter_maintenance";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_filter_maintenance";
 
@@ -98,7 +95,12 @@ function _finiteNonNegativeHours(hours: number | null | undefined): number | nul
   return hours;
 }
 
-export class MeltemFilterMaintenanceCard extends LitElement {
+export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
+  FilterMaintenanceCardConfig,
+  FilterMaintenancePayload
+> {
+  protected static override _meta = cardMeta("meltem-filter-maintenance-card");
+
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
@@ -108,71 +110,24 @@ export class MeltemFilterMaintenanceCard extends LitElement {
     FILTER_MAINTENANCE_CARD_STYLES,
   ];
 
-  static override properties = {
-    _config: { state: true },
-  };
-
-  declare private _config: FilterMaintenanceCardConfig;
-
-  private readonly _widget: WidgetDataController<FilterMaintenancePayload>;
-
   constructor() {
-    super();
-    this._config = {};
-    this._widget = new WidgetDataController<FilterMaintenancePayload>(this, {
+    super({
       subscribeType: _WS_SUB_TYPE,
       fallbackType: _WS_TYPE,
-      getParams: () => ({
-        language: resolveCardLang(this._widget.hass, this._config.language),
-      }),
-      getWatchKey: () => this._watchKey(),
+      initialConfig: {},
     });
   }
 
-  static getStubConfig(): Record<string, unknown> {
-    return _META.stubConfig();
-  }
-
-  static getConfigForm(): CardConfigForm {
-    return _META.configForm!();
-  }
-
-  public setConfig(config: FilterMaintenanceCardConfig | null | undefined): void {
-    const raw =
-      config && typeof config === "object" && !Array.isArray(config)
-        ? (config as Record<string, unknown>)
-        : {};
-    const prevLang = resolveCardLang(this._widget.hass, this._config.language);
-    const nextConfig: FilterMaintenanceCardConfig = {
-      type: typeof raw.type === "string" ? raw.type : undefined,
-      show_header: typeof raw.show_header === "boolean" ? raw.show_header : undefined,
-      room_navigation_enabled:
-        typeof raw.room_navigation_enabled === "boolean" ? raw.room_navigation_enabled : undefined,
-      language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
+  protected override _normalizeConfig(raw: Record<string, unknown>): FilterMaintenanceCardConfig {
+    return {
+      type: cleanConfigString(raw.type),
+      show_header: cleanOptionalBoolean(raw.show_header),
+      room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
+      language: cleanConfigString(raw.language),
     };
-    this._config = nextConfig;
-    if (resolveCardLang(this._widget.hass, nextConfig.language) !== prevLang) {
-      this._widget.resetForConfig(false);
-    }
   }
 
-  public set hass(hass: HomeAssistant | null | undefined) {
-    this._widget.setHass(hass);
-  }
-
-  public get hass(): HomeAssistant | undefined {
-    return this._widget.hass ?? undefined;
-  }
-
-  public getCardSize(): number {
-    return resolveCardSize(_META);
-  }
-
-  public getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(_META);
-  }
-
-  private _watchKey(): string {
+  protected override _watchKey(): string {
     const data = this._widget.data;
     if (!data?.found) return "";
     const ids: Array<string | null | undefined> = [];
@@ -185,10 +140,6 @@ export class MeltemFilterMaintenanceCard extends LitElement {
       );
     }
     return buildEntityWatchKey(this._widget.hass?.states, ids);
-  }
-
-  private _lang(): string {
-    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private _t(key: FilterMaintenanceCardI18nKey, vars?: Record<string, string | number>): string {

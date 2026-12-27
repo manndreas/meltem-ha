@@ -3044,7 +3044,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     // Setting hass = null mid-fetch cancels in-flight series loading cleanly without throwing.
     el.hass = null;
     await el.updateComplete;
-    expect(el.hass).toBeNull();
+    expect(el.hass).toBeUndefined();
     expect(el.shadowRoot?.querySelector(".mc-skel-stage")).toBeNull();
     // Resolve stale pre-null history response -> must be ignored.
     deferredHistory[0].resolve({
@@ -3192,7 +3192,7 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     // Trigger a failing meta refresh while series error is visible, then click series retry.
     metaFail = true;
     failHistory = false;
-    await (retryEl as unknown as { _ctrl: { refresh: () => Promise<void> } })._ctrl.refresh();
+    await (retryEl as unknown as { _widget: { refresh: () => Promise<void> } })._widget.refresh();
     await retryEl.updateComplete;
     expect(sub.subscribeMessage).toHaveBeenCalledTimes(1);
     metaFail = false;

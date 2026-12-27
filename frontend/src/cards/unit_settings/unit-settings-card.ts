@@ -13,11 +13,10 @@
  * - Collapsible 230 V External Input section that never auto-enables disabled entities.
  */
 
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
 import "../../components/tooltip.ts";
-import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -36,12 +35,13 @@ import {
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
-import type {
-  HomeAssistant,
-  SettingFieldPayload,
-  UnitSettingsPayload,
-  WriteStatusKind,
-} from "../../types.ts";
+import type { SettingFieldPayload, UnitSettingsPayload, WriteStatusKind } from "../../types.ts";
+import {
+  type ConfigResetAction,
+  cleanConfigString,
+  cleanOptionalBoolean,
+  MeltemWidgetCard,
+} from "../base_card.ts";
 import {
   renderAlertRow,
   renderCardChromeState,
@@ -50,7 +50,7 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { type CardConfigForm, cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   callHaService,
@@ -60,7 +60,6 @@ import {
   handleSpaLinkClick,
   isTerminalWriteIssue,
   normalizeTargetRef,
-  resolveCardLang,
   type TerminalWriteIssueKind,
   tCard,
 } from "../shared.ts";
@@ -84,7 +83,6 @@ import {
 } from "./unit-settings-logic.ts";
 import { UNIT_SETTINGS_STYLES } from "./unit-settings-styles.ts";
 
-const _META = cardMeta("meltem-unit-settings-card");
 const _APPLIED_EXPIRY_MS = 20_000;
 const _MAX_INPUT_CH = 8;
 
@@ -164,28 +162,12 @@ function _finiteOrNull(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function _normalizeUnitSettingsConfig(
-  config: UnitSettingsCardConfig | null | undefined,
-): UnitSettingsCardConfig {
-  const raw =
-    config && typeof config === "object" && !Array.isArray(config)
-      ? (config as Record<string, unknown>)
-      : {};
-  return {
-    type: typeof raw.type === "string" ? raw.type : undefined,
-    unit: normalizeTargetRef(raw.unit),
-    entity: normalizeTargetRef(raw.entity),
-    show_header: typeof raw.show_header === "boolean" ? raw.show_header : undefined,
-    show_unit_badge: typeof raw.show_unit_badge === "boolean" ? raw.show_unit_badge : undefined,
-    show_profile_badge:
-      typeof raw.show_profile_badge === "boolean" ? raw.show_profile_badge : undefined,
-    default_expand_curves:
-      typeof raw.default_expand_curves === "boolean" ? raw.default_expand_curves : undefined,
-    language: _cleanString(raw.language),
-  };
-}
+export class MeltemUnitSettingsCard extends MeltemWidgetCard<
+  UnitSettingsCardConfig,
+  UnitSettingsPayload
+> {
+  protected static override _meta = cardMeta("meltem-unit-settings-card");
 
-export class MeltemUnitSettingsCard extends LitElement {
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
@@ -198,7 +180,6 @@ export class MeltemUnitSettingsCard extends LitElement {
   ];
 
   static override properties = {
-    _config: { state: true },
     _drafts: { state: true },
     _editingRaw: { state: true },
     _appliedState: { state: true },
@@ -210,16 +191,7 @@ export class MeltemUnitSettingsCard extends LitElement {
     _actionError: { state: true },
   };
 
-  static getStubConfig(): Record<string, unknown> {
-    return _META.stubConfig();
-  }
-
-  static getConfigForm(): CardConfigForm {
-    return _META.configForm!();
-  }
-
   private readonly _uid = `us${++_curveInstanceCounter}`;
-  private readonly _ctrl: WidgetDataController<UnitSettingsPayload>;
   private _curvesUserToggled = false;
   private _lastDefaultExpandCurves: boolean | undefined;
   private _extUserToggled = false;
@@ -227,7 +199,6 @@ export class MeltemUnitSettingsCard extends LitElement {
   private _appliedExpiryTimer: ReturnType<typeof setTimeout> | null = null;
   private _saveGen = 0;
 
-  declare private _config: UnitSettingsCardConfig;
   declare private _drafts: Record<string, number>;
   declare private _editingRaw: Record<string, string>;
   declare private _appliedState: Record<string, AppliedSettingEntry>;
@@ -239,8 +210,11 @@ export class MeltemUnitSettingsCard extends LitElement {
   declare private _actionError: string | null;
 
   constructor() {
-    super();
-    this._config = {};
+    super({
+      subscribeType: "meltem_ventilation/subscribe_unit_settings",
+      fallbackType: "meltem_ventilation/unit_settings",
+      initialConfig: {},
+    });
     this._drafts = {};
     this._editingRaw = {};
     this._appliedState = {};
@@ -250,24 +224,9 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._saveDone = 0;
     this._saveTotal = 0;
     this._actionError = null;
-
-    this._ctrl = new WidgetDataController<UnitSettingsPayload>(this, {
-      subscribeType: "meltem_ventilation/subscribe_unit_settings",
-      fallbackType: "meltem_ventilation/unit_settings",
-      getParams: () => {
-        const params: Record<string, unknown> = {
-          language: resolveCardLang(this._ctrl.hass, this._config.language),
-        };
-        if (this._config.unit) params.unit = this._config.unit;
-        if (this._config.entity) params.entity_id = this._config.entity;
-        return params;
-      },
-      getWatchKey: () => this._computeWatchKey(),
-      onData: (payload) => this._handlePayload(payload),
-    });
   }
 
-  private _handlePayload(payload: UnitSettingsPayload): void {
+  protected override _onPayload(payload: UnitSettingsPayload): void {
     if (!payload.found) {
       if (this._lastUnitKey !== null) {
         this._cancelTransientState(true);
@@ -420,13 +379,36 @@ export class MeltemUnitSettingsCard extends LitElement {
     this._cancelTransientState(false);
   }
 
-  setConfig(config: UnitSettingsCardConfig | null | undefined): void {
-    const prev = this._config;
-    const prevLang = resolveCardLang(this._ctrl.hass, prev.language);
-    const nextConfig = _normalizeUnitSettingsConfig(config);
-    this._config = nextConfig;
-    const targetChanged = prev.unit !== nextConfig.unit || prev.entity !== nextConfig.entity;
-    const langChanged = resolveCardLang(this._ctrl.hass, nextConfig.language) !== prevLang;
+  protected override _normalizeConfig(raw: Record<string, unknown>): UnitSettingsCardConfig {
+    return {
+      type: cleanConfigString(raw.type),
+      unit: normalizeTargetRef(raw.unit),
+      entity: normalizeTargetRef(raw.entity),
+      show_header: cleanOptionalBoolean(raw.show_header),
+      show_unit_badge: cleanOptionalBoolean(raw.show_unit_badge),
+      show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
+      default_expand_curves: cleanOptionalBoolean(raw.default_expand_curves),
+      language: cleanConfigString(raw.language),
+    };
+  }
+
+  protected override _configResetAction(
+    prevConfig: UnitSettingsCardConfig,
+    nextConfig: UnitSettingsCardConfig,
+    hadConfig: boolean,
+  ): ConfigResetAction {
+    if (prevConfig.unit !== nextConfig.unit || prevConfig.entity !== nextConfig.entity) {
+      return "clear";
+    }
+    return super._configResetAction(prevConfig, nextConfig, hadConfig);
+  }
+
+  protected override _onConfigChanged(
+    prevConfig: UnitSettingsCardConfig,
+    nextConfig: UnitSettingsCardConfig,
+  ): void {
+    const targetChanged =
+      prevConfig.unit !== nextConfig.unit || prevConfig.entity !== nextConfig.entity;
     const nextDefault = Boolean(nextConfig.default_expand_curves);
     if (targetChanged) {
       this._cancelTransientState(true);
@@ -435,25 +417,23 @@ export class MeltemUnitSettingsCard extends LitElement {
       this._expandedCurves = this._defaultExpandedCurves(nextDefault);
       this._lastDefaultExpandCurves = nextDefault;
     }
-    if (targetChanged) {
-      this._ctrl.resetForConfig(true);
-    } else if (langChanged) {
-      this._ctrl.resetForConfig(false);
-    }
   }
 
-  set hass(hass: HomeAssistant | null | undefined) {
-    this._ctrl.setHass(hass);
+  protected override _wsParams(): Record<string, unknown> {
+    const params = super._wsParams();
+    if (this._config.unit) params.unit = this._config.unit;
+    if (this._config.entity) params.entity_id = this._config.entity;
+    return params;
   }
 
-  get hass(): HomeAssistant | null {
-    return this._ctrl.hass;
+  protected override _cardSizeOptions(): UnitSettingsCardConfig {
+    return this._config;
   }
 
-  getCardSize(): number {
-    const data = this._ctrl.data;
+  public override getCardSize(): number {
+    const data = this._widget.data;
     if (!data?.found) {
-      return resolveCardSize(_META, this._config);
+      return super.getCardSize();
     }
     const humSupported = data.supports_humidity_control;
     const co2Supported = data.supports_co2_control;
@@ -466,14 +446,6 @@ export class MeltemUnitSettingsCard extends LitElement {
       3,
       2 + Math.ceil(collapsedCurves * 0.5) + expandedCurves * 2 + (this._extExpanded ? 1 : 0),
     );
-  }
-
-  getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(_META);
-  }
-
-  private _lang(): string {
-    return resolveCardLang(this._ctrl.hass, this._config.language, this._ctrl.data?.language);
   }
 
   private _t(
@@ -502,14 +474,14 @@ export class MeltemUnitSettingsCard extends LitElement {
     return label;
   }
 
-  private _computeWatchKey(): string {
-    const data = this._ctrl.data;
+  protected override _watchKey(): string {
+    const data = this._widget.data;
     if (!data?.found) return "";
     const ids: Array<string | null | undefined> = [
       ...allSettingFields(data).map((f) => f.entity_id),
       ...Object.values(data.entities ?? {}),
     ];
-    return buildEntityWatchKey(this._ctrl.hass?.states, ids);
+    return buildEntityWatchKey(this._widget.hass?.states, ids);
   }
 
   private _clearEditingKey(key: string): void {
@@ -694,8 +666,8 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   private async _saveChanges(): Promise<void> {
-    const hass = this._ctrl.hass;
-    const data = this._ctrl.data;
+    const hass = this._widget.hass;
+    const data = this._widget.data;
     if (!hass || !data?.found || !data.available || this._saving) return;
 
     this._flushPendingEditingRaw(data);
@@ -735,8 +707,8 @@ export class MeltemUnitSettingsCard extends LitElement {
     try {
       for (const write of writes) {
         if (saveGen !== this._saveGen || !this.isConnected) return;
-        const activeHass = this._ctrl.hass;
-        const currentData = this._ctrl.data;
+        const activeHass = this._widget.hass;
+        const currentData = this._widget.data;
         const currentField = currentData?.found ? findField(currentData, write.key) : undefined;
         if (
           !activeHass ||
@@ -762,7 +734,7 @@ export class MeltemUnitSettingsCard extends LitElement {
         delete remaining[write.key];
         this._drafts = remaining;
 
-        const postData = this._ctrl.data;
+        const postData = this._widget.data;
         const liveField = postData?.found ? findField(postData, write.key) : undefined;
         const preVal = preValues[write.key] ?? null;
         const readbackAlreadySettled =
@@ -780,11 +752,11 @@ export class MeltemUnitSettingsCard extends LitElement {
         }
         this._syncAppliedExpiryTimer();
       }
-      if (!this._ctrl.isSubscribed) {
-        await this._ctrl.refresh();
+      if (!this._widget.isSubscribed) {
+        await this._widget.refresh();
         if (saveGen !== this._saveGen || !this.isConnected) return;
       }
-      const latestData = this._ctrl.data;
+      const latestData = this._widget.data;
       const hasReadbackIssue = latestData?.found
         ? writtenKeys.some((key) => {
             if (latestData === preWriteRefs.get(key)) return false;
@@ -1451,8 +1423,8 @@ export class MeltemUnitSettingsCard extends LitElement {
   }
 
   override render(): TemplateResult {
-    const data = this._ctrl.data;
-    const err = this._ctrl.error;
+    const data = this._widget.data;
+    const err = this._widget.error;
     const chrome = renderCardChromeState({
       loading: !data,
       hasData: Boolean(data),
@@ -1460,7 +1432,7 @@ export class MeltemUnitSettingsCard extends LitElement {
       errorFirst: true,
       lang: this._lang(),
       skeletonHeights: this._config.default_expand_curves ? [18, 104, 64] : [18, 48, 48, 40],
-      onRetry: this._ctrl.retry,
+      onRetry: this._widget.retry,
       emptyMessage: data && !data.found ? this._common("unit_not_found") : null,
       emptyIcon: "mdi:tune-variant",
     });
@@ -1523,7 +1495,7 @@ export class MeltemUnitSettingsCard extends LitElement {
         ${this._renderHeader(resolvedData, modeChipKey)}
 
         <div class="mv-stack">
-          ${renderPostLoadErrorBanner(err, this._common("retry"), this._ctrl.retry)}
+          ${renderPostLoadErrorBanner(err, this._common("retry"), this._widget.retry)}
           <div
             class="mv-alert-stack ${hasStatusAlert ? "" : "is-empty"}"
             role="status"

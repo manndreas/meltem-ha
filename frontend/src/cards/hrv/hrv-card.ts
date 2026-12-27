@@ -10,11 +10,10 @@
  * thermal power/energy KPIs.
  */
 
-import { html, LitElement, nothing, type SVGTemplateResult, svg, type TemplateResult } from "lit";
+import { html, nothing, type SVGTemplateResult, svg, type TemplateResult } from "lit";
 
 import "../../components/tooltip.ts";
 import { CardWidthController } from "../../controllers/card_width.ts";
-import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../../generated/i18n/hrv.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
@@ -33,7 +32,12 @@ import {
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
-import type { HomeAssistant } from "../../types.ts";
+import {
+  type ConfigResetAction,
+  cleanConfigString,
+  cleanOptionalBoolean,
+  MeltemWidgetCard,
+} from "../base_card.ts";
 import {
   renderAlertRow,
   renderCardChromeState,
@@ -41,7 +45,7 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   CLIMATE_CHART_SELECT_UNIT_EVENT,
@@ -51,7 +55,6 @@ import {
   navigateToLovelacePath,
   normalizeTargetRef,
   resolveCardLabels,
-  resolveCardLang,
 } from "../shared.ts";
 import {
   buildSchematicAriaLabel,
@@ -74,7 +77,6 @@ import {
 } from "./hrv-logic.ts";
 import { HRV_CARD_STYLES } from "./hrv-styles.ts";
 
-const _META = cardMeta("meltem-heat-recovery-card");
 const _NARROW_BREAKPOINT_PX = 420;
 const _WATCH_ENTITY_KEYS = [
   "connectivity",
@@ -192,7 +194,9 @@ const _SVG_GEOMETRY: Readonly<Record<"wide" | "narrow", ExchangerGeometry>> = {
   },
 };
 
-export class MeltemHeatRecoveryCard extends LitElement {
+export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, RoomOverviewPayload> {
+  protected static override _meta = cardMeta("meltem-heat-recovery-card");
+
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
@@ -205,32 +209,25 @@ export class MeltemHeatRecoveryCard extends LitElement {
   ];
 
   static override properties = {
-    _config: { state: true },
     _isNarrow: { state: true },
     _isOffscreen: { state: true },
   };
 
-  declare private _config: HrvCardConfig;
   declare private _isNarrow: boolean;
   declare private _isOffscreen: boolean;
 
   private readonly _svgUid: number;
-  private readonly _widget: WidgetDataController<RoomOverviewPayload>;
   private _intersectionObserver: IntersectionObserver | null = null;
-  private _hasConfig = false;
 
   constructor() {
-    super();
-    this._svgUid = ++_hrvSvgSeq;
-    this._config = {};
-    this._isNarrow = false;
-    this._isOffscreen = false;
-    this._widget = new WidgetDataController<RoomOverviewPayload>(this, {
+    super({
       subscribeType: "meltem_ventilation/subscribe_room_overview",
       fallbackType: "meltem_ventilation/room_overview",
-      getParams: () => this._wsParams(),
-      getWatchKey: () => this._watchKey(),
+      initialConfig: {},
     });
+    this._svgUid = ++_hrvSvgSeq;
+    this._isNarrow = false;
+    this._isOffscreen = false;
     new CardWidthController(this, (width) => {
       this._isNarrow = width <= _NARROW_BREAKPOINT_PX;
     });
@@ -258,64 +255,35 @@ export class MeltemHeatRecoveryCard extends LitElement {
     super.disconnectedCallback();
   }
 
-  static getStubConfig(): Record<string, unknown> {
-    return _META.stubConfig();
-  }
-
-  static getConfigForm(): Record<string, unknown> {
-    return _META.configForm?.() ?? {};
-  }
-
-  setConfig(config: HrvCardConfig | null | undefined): void {
-    const raw =
-      config && typeof config === "object" && !Array.isArray(config)
-        ? (config as Record<string, unknown>)
-        : {};
-    const prevUnit = this._config.unit ?? "";
-    const prevEntity = this._config.entity ?? "";
-    const prevLang = this._config.language ?? "";
-    const normalized: HrvCardConfig = {
-      type: typeof raw.type === "string" ? raw.type.trim() || undefined : undefined,
+  protected override _normalizeConfig(raw: Record<string, unknown>): HrvCardConfig {
+    return {
+      type: cleanConfigString(raw.type),
       unit: normalizeTargetRef(raw.unit),
       entity: normalizeTargetRef(raw.entity),
-      language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
-      show_header: typeof raw.show_header === "boolean" ? raw.show_header : undefined,
-      show_unit_badge: typeof raw.show_unit_badge === "boolean" ? raw.show_unit_badge : undefined,
-      room_navigation_enabled:
-        typeof raw.room_navigation_enabled === "boolean" ? raw.room_navigation_enabled : undefined,
-      chart_sync_enabled:
-        typeof raw.chart_sync_enabled === "boolean" ? raw.chart_sync_enabled : undefined,
+      language: cleanConfigString(raw.language),
+      show_header: cleanOptionalBoolean(raw.show_header),
+      show_unit_badge: cleanOptionalBoolean(raw.show_unit_badge),
+      room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
+      chart_sync_enabled: cleanOptionalBoolean(raw.chart_sync_enabled),
     };
-    this._config = normalized;
-    const targetChanged =
-      (this._config.unit ?? "") !== prevUnit || (this._config.entity ?? "") !== prevEntity;
-    const langChanged = (this._config.language ?? "") !== prevLang;
-    if (!this._hasConfig || targetChanged || langChanged) {
-      this._hasConfig = true;
-      this._widget.resetForConfig(targetChanged);
+  }
+
+  protected override _configResetAction(
+    prevConfig: HrvCardConfig,
+    nextConfig: HrvCardConfig,
+    hadConfig: boolean,
+  ): ConfigResetAction {
+    if (nextConfig.unit !== prevConfig.unit || nextConfig.entity !== prevConfig.entity) {
+      return "clear";
     }
+    if (!hadConfig) {
+      return "refetch";
+    }
+    return super._configResetAction(prevConfig, nextConfig, hadConfig);
   }
 
-  set hass(hass: HomeAssistant | undefined) {
-    this._widget.setHass(hass);
-  }
-
-  get hass(): HomeAssistant | undefined {
-    return this._widget.hass ?? undefined;
-  }
-
-  getCardSize(): number {
-    return resolveCardSize(_META);
-  }
-
-  getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(_META);
-  }
-
-  private _wsParams(): Record<string, unknown> {
-    const params: Record<string, unknown> = {
-      language: resolveCardLang(this._widget.hass, this._config.language),
-    };
+  protected override _wsParams(): Record<string, unknown> {
+    const params = super._wsParams();
     if (this._config.unit) {
       params.unit = this._config.unit;
     }
@@ -325,17 +293,13 @@ export class MeltemHeatRecoveryCard extends LitElement {
     return params;
   }
 
-  private _watchKey(): string {
+  protected override _watchKey(): string {
     const data = this._widget.data;
     if (!data?.found || !data.entities) return "";
     return buildEntityWatchKey(
       this._widget.hass?.states,
       _WATCH_ENTITY_KEYS.map((key) => data.entities[key]),
     );
-  }
-
-  private _lang(): string {
-    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private _resolveTempUnit(entities: Readonly<Record<string, string>>): string {
