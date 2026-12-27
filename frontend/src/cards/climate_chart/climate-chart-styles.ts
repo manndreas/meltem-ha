@@ -83,6 +83,9 @@ export const CLIMATE_CHART_STYLES = css`
     --mc-room-6: color-mix(in srgb, #dc2626 80%, var(--primary-text-color, #212121));
     --mc-room-7: var(--mc-color-exhaust);
     --mc-plot-height: 168px;
+    --mc-control-height: 36px;
+    --mc-seg-btn-height: 30px;
+    --mc-tab-max-width: 180px;
   }
 
   ha-card {
@@ -105,17 +108,18 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-unit-select {
-    min-height: 34px;
-    height: 34px;
+    min-height: var(--mc-control-height);
+    height: var(--mc-control-height);
     padding-inline: 10px 32px;
     font-size: var(--mv-font-xs);
     max-width: min(210px, 100%);
   }
 
   .mc-unit-pills .mv-seg-btn {
-    min-height: 28px;
-    padding-inline: 9px;
-    max-width: 150px;
+    min-height: var(--mc-seg-btn-height);
+    min-width: 64px;
+    padding-inline: 10px;
+    max-width: 132px;
   }
 
   .mc-unit-pill-text {
@@ -335,7 +339,8 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-ranges .mv-seg-btn,
   .mc-hum-mode .mv-seg-btn {
-    min-height: 30px;
+    min-height: var(--mc-seg-btn-height);
+    min-width: 40px;
     padding-inline: 8px;
   }
 
@@ -945,6 +950,31 @@ export const CLIMATE_CHART_STYLES = css`
     .mc-empty-plot,
     .mc-skel-stage {
       --mc-plot-height: 216px;
+    }
+  }
+
+  /* Cap tab widths on medium & desktop cards so 2–5 metric tabs stay compact and evenly proportioned. */
+  @container (min-width: 521px) {
+    .mc-tabs[data-count="2"] {
+      grid-template-columns: repeat(2, minmax(0, var(--mc-tab-max-width)));
+    }
+    .mc-tabs[data-count="3"] {
+      grid-template-columns: repeat(3, minmax(0, var(--mc-tab-max-width)));
+    }
+    .mc-tabs[data-count="4"] {
+      grid-template-columns: repeat(4, minmax(0, var(--mc-tab-max-width)));
+    }
+    .mc-tabs[data-count="5"] {
+      grid-template-columns: repeat(5, minmax(0, var(--mc-tab-max-width)));
+    }
+    .mc-tabs[data-count="6"] {
+      grid-template-columns: repeat(6, minmax(0, var(--mc-tab-max-width)));
+    }
+    .mc-tabs[data-count="7"] {
+      grid-template-columns: repeat(7, minmax(0, var(--mc-tab-max-width)));
+    }
+    .mc-skel-tabs {
+      grid-template-columns: repeat(3, minmax(0, var(--mc-tab-max-width)));
     }
   }
 

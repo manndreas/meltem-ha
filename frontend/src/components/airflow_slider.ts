@@ -149,6 +149,16 @@ export class MeltemAirflowSlider extends LitElement {
         transition: width 0.08s ease;
       }
 
+      .mv-fill.is-at-min {
+        width: 0;
+        border-inline-end-width: 0;
+      }
+
+      .mv-fill.is-at-max {
+        width: 100%;
+        border-inline-end-width: 0;
+      }
+
       .mv-track-shell.is-dragging .mv-fill {
         transition: none;
       }
@@ -165,11 +175,13 @@ export class MeltemAirflowSlider extends LitElement {
       .mv-track-shell.is-auto .mv-range-input::-webkit-slider-thumb {
         background: var(--mv-surface-card);
         border: 2.5px solid var(--mv-slider-accent);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
       }
 
       .mv-track-shell.is-auto .mv-range-input::-moz-range-thumb {
         background: var(--mv-surface-card);
         border: 2.5px solid var(--mv-slider-accent);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
       }
 
       .mv-soft-limit-zone {
@@ -255,8 +267,10 @@ export class MeltemAirflowSlider extends LitElement {
         height: var(--mv-thumb-height, 26px);
         border-radius: var(--mv-thumb-radius, 6px);
         background: var(--mv-slider-accent);
-        border: 2px solid var(--mv-surface-card);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+        border: 0;
+        box-shadow:
+          0 0 0 1.5px var(--mv-surface-card),
+          0 1px 4px rgba(0, 0, 0, 0.32);
       }
 
       .mv-range-input::-moz-range-thumb {
@@ -265,8 +279,10 @@ export class MeltemAirflowSlider extends LitElement {
         height: var(--mv-thumb-height, 26px);
         border-radius: var(--mv-thumb-radius, 6px);
         background: var(--mv-slider-accent);
-        border: 2px solid var(--mv-surface-card);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+        border: 0;
+        box-shadow:
+          0 0 0 1.5px var(--mv-surface-card),
+          0 1px 4px rgba(0, 0, 0, 0.32);
       }
 
       .mv-ticks {
@@ -675,6 +691,7 @@ export class MeltemAirflowSlider extends LitElement {
     const active = this._clamp(this._draft ?? this.value);
     const fillPct = this._percentOf(active);
     const fillFrac = fillPct / 100;
+    const fillEdgeClass = fillFrac <= 0 ? "is-at-min" : fillFrac >= 1 ? "is-at-max" : "";
     const clampedMeasured =
       typeof this.measured === "number" && Number.isFinite(this.measured)
         ? this._clamp(this.measured)
@@ -731,7 +748,10 @@ export class MeltemAirflowSlider extends LitElement {
           <div
             class="mv-track-shell tone-${tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${isAutoVisual ? "is-auto" : ""} ${showBubble ? "is-dragging" : ""}"
           >
-            <div class="mv-fill" style="--mv-fill-frac:${fillFrac.toFixed(6)}"></div>
+            <div
+              class="mv-fill ${fillEdgeClass}"
+              style="--mv-fill-frac:${fillFrac.toFixed(6)}"
+            ></div>
             ${
               showSoftLimit
                 ? html`<span

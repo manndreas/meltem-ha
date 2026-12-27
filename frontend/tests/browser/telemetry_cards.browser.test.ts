@@ -1184,6 +1184,145 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
     }
   });
 
+  it("meltem-climate-chart-card caps metric tab widths on desktop and keeps header/toolbar controls uniformly 36px high", async () => {
+    const t0 = TEST_NOW_MS - 12 * 3_600_000;
+    const t1 = TEST_NOW_MS - 1_800_000;
+    const makeHistoryHass = (meta: ReturnType<typeof makeBrowserChartMeta>) =>
+      makeBrowserHass(async (msg) => {
+        if (msg.type === "meltem_ventilation/climate_history_meta") return meta;
+        if (msg.type === "history/history_during_period") {
+          const res: Record<string, unknown[]> = {};
+          for (const id of readStringList(msg.entity_ids)) {
+            res[id] = [
+              { s: "40", lu: t0 / 1000 },
+              { s: "45", lu: t1 / 1000 },
+            ];
+          }
+          return res;
+        }
+        return {};
+      });
+
+    // 1. Desktop (1280px) with only 2 metrics (e.g. sensorless unit): tabs stay capped <= 180px instead of stretching.
+    const twoMetricMeta = makeBrowserChartMeta({
+      entities: {
+        supply_air_flow: "sensor.living_supply_flow",
+        extract_air_flow: "sensor.living_extract_flow",
+        exhaust_temperature: "sensor.living_exhaust",
+      },
+      available_units: [
+        { key: "slave_2", name: "WC", available: true },
+        { key: "slave_3", name: "Living Room", available: true },
+        { key: "slave_4", name: "Bedroom", available: true },
+      ],
+    });
+    const wideTwo = await mountCard<MeltemClimateChartCard>({
+      tag: "mv-browser-climate-chart-card",
+      width: 1280,
+      config: {
+        scope: "room",
+        unit: "slave_2",
+        default_metric: "airflow",
+        show_unit_selector: true,
+      },
+      hass: makeHistoryHass(twoMetricMeta),
+      waitForSelector: ".mc-plot-svg",
+    });
+    const wideRoot = requireShadowRoot(wideTwo.card, "desktop-2-tabs");
+    assertNoOverflow(wideTwo.haCard, "desktop-2-tabs");
+    const wideTabs = Array.from(wideRoot.querySelectorAll<HTMLElement>(".mc-tab"));
+    expect(wideTabs).toHaveLength(2);
+    for (const tab of wideTabs) {
+      const w = tab.getBoundingClientRect().width;
+      expect(w).toBeGreaterThanOrEqual(160);
+      expect(w).toBeLessThanOrEqual(180.5);
+    }
+    expect(
+      Math.abs(
+        wideTabs[0].getBoundingClientRect().width - wideTabs[1].getBoundingClientRect().width,
+      ),
+    ).toBeLessThanOrEqual(1);
+
+    // Header pills, range segmented bar, and more-info icon button all measure 36px outer height.
+    const pillsGroup = requireEl(wideRoot, ".mc-unit-pills");
+    const rangesGroup = requireEl(wideRoot, ".mc-ranges");
+    const moreInfoBtn = requireEl(wideRoot, ".mc-controls .mv-icon-btn");
+    expect(Math.abs(pillsGroup.getBoundingClientRect().height - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(rangesGroup.getBoundingClientRect().height - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(moreInfoBtn.getBoundingClientRect().height - 36)).toBeLessThanOrEqual(1);
+
+    // Even a short room name ("WC") stays >= 64px wide, while long pills stay <= 132px.
+    for (const pill of wideRoot.querySelectorAll<HTMLElement>(".mc-unit-pills .mv-seg-btn")) {
+      const r = pill.getBoundingClientRect();
+      expect(r.width).toBeGreaterThanOrEqual(63.5);
+      expect(r.width).toBeLessThanOrEqual(132.5);
+    }
+    for (const btn of wideRoot.querySelectorAll<HTMLElement>(".mc-ranges .mv-seg-btn")) {
+      expect(btn.getBoundingClientRect().width).toBeGreaterThanOrEqual(39.5);
+    }
+    wideTwo.cleanup();
+
+    // 2. Desktop (1280px) with 5 units (<select> fallback) + humidity mode toggle: exact 36px height parity across all controls.
+    const baseMeta = makeBrowserChartMeta();
+    const fiveUnitMeta = makeBrowserChartMeta({
+      entities: {
+        ...baseMeta.entities,
+        absolute_humidity_extract_air: "sensor.living_ah",
+      },
+      available_units: [
+        { key: "slave_2", name: "Living Room", available: true },
+        { key: "slave_3", name: "Bedroom", available: true },
+        { key: "slave_4", name: "Office", available: true },
+        { key: "slave_5", name: "Bathroom", available: true },
+        { key: "slave_6", name: "Hallway", available: true },
+      ],
+    });
+    const wideFive = await mountCard<MeltemClimateChartCard>({
+      tag: "mv-browser-climate-chart-card",
+      width: 1280,
+      config: {
+        scope: "room",
+        unit: "slave_2",
+        default_metric: "humidity",
+        show_unit_selector: true,
+      },
+      hass: makeHistoryHass(fiveUnitMeta),
+      waitForSelector: ".mc-hum-mode",
+    });
+    const fiveRoot = requireShadowRoot(wideFive.card, "desktop-5-units");
+    assertNoOverflow(wideFive.haCard, "desktop-5-units");
+    const selectHeight = requireEl(fiveRoot, ".mc-unit-select").getBoundingClientRect().height;
+    const humModeHeight = requireEl(fiveRoot, ".mc-hum-mode").getBoundingClientRect().height;
+    const fiveRangesHeight = requireEl(fiveRoot, ".mc-ranges").getBoundingClientRect().height;
+    const fiveIconHeight = requireEl(fiveRoot, ".mc-controls .mv-icon-btn").getBoundingClientRect()
+      .height;
+    expect(Math.abs(selectHeight - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(humModeHeight - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(fiveRangesHeight - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(fiveIconHeight - 36)).toBeLessThanOrEqual(1);
+    for (const btn of fiveRoot.querySelectorAll<HTMLElement>(".mc-hum-mode .mv-seg-btn")) {
+      expect(btn.getBoundingClientRect().width).toBeGreaterThanOrEqual(39.5);
+    }
+    wideFive.cleanup();
+
+    // 3. Loading skeleton tabs on desktop stay capped <= 180px to match loaded tabs with zero horizontal snap.
+    const pendingHass = makeBrowserHass(
+      () => new Promise<Record<string, unknown>>(() => undefined),
+    );
+    const skelMount = await mountCard<MeltemClimateChartCard>({
+      tag: "mv-browser-climate-chart-card",
+      width: 1280,
+      config: { scope: "room", unit: "slave_2" },
+      hass: pendingHass,
+      waitForSelector: ".mc-skel-tab",
+    });
+    const skelRoot = requireShadowRoot(skelMount.card, "desktop-skeleton-tabs");
+    for (const skelTab of skelRoot.querySelectorAll<HTMLElement>(".mc-skel-tab")) {
+      expect(skelTab.getBoundingClientRect().width).toBeLessThanOrEqual(180.5);
+    }
+    skelMount.cleanup();
+  });
+
   it("meltem-climate-matrix-card enforces zero overflow across 7-col/8-col breakpoint boundaries, RTL mirroring, and >= 24px targets", async () => {
     const matrixPayload = makeBrowserMatrixPayload();
 
