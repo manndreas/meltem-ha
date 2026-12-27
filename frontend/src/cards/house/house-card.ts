@@ -13,6 +13,7 @@ import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
+import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
 import { EscapeController } from "../../controllers/escape.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
@@ -48,6 +49,13 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
+import {
+  computeHouseFlowAnimationDurations,
+  computeImbalanceStrokeWidths,
+  formatCrossVentSideBreakdown,
+} from "../house_flow/house-flow-logic.ts";
+import { MV_HOUSE_FLOW_STYLES } from "../house_flow/house-flow-styles.ts";
+import { nextHouseFlowSvgUid, renderHouseFlowSvg } from "../house_flow/house-flow-svg.ts";
 import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
@@ -148,6 +156,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     MV_CHIP_STYLES,
     MV_STATUS_TONE_STYLES,
     MV_CROSS_BANNER_STYLES,
+    MV_HOUSE_FLOW_STYLES,
     HOUSE_CARD_STYLES,
   ];
 
@@ -172,6 +181,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   declare private _actionError: string | null;
 
   private _actionGen = 0;
+  private readonly _svgUid: number;
+  private readonly _animVis: AnimationVisibilityController;
   private readonly _escape: EscapeController;
 
   constructor() {
@@ -180,6 +191,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       fallbackType: "meltem_ventilation/house_overview",
       initialConfig: {},
     });
+    this._svgUid = nextHouseFlowSvgUid();
+    this._animVis = new AnimationVisibilityController(this);
     this._alertsExpanded = false;
     this._confirmAllOff = false;
     this._customOpen = false;
@@ -895,6 +908,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     pct: number | null;
     fillPct: number;
     maxTotalAirflow: number;
+    sideBreakdown: string | null;
     entityId: string | undefined;
     lang: string;
     house: HouseLabels;
@@ -928,28 +942,36 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 `
           }
         </span>
-        ${
-          capTip !== null
-            ? html`
-                <span class="mv-flow-meta" aria-hidden="true">${pctText}</span>
-                <span class="mv-sr-only">${capTip}</span>
-              `
-            : nothing
-        }
       </span>
-      <span class="mv-flow-track" aria-hidden="true">
-        <span
-          class="mv-flow-fill is-${opts.stream}"
-          style=${`width: ${opts.fillPct}%;`}
-        ></span>
+      <span class="mv-flow-meta-wrap">
+        ${
+          opts.sideBreakdown !== null
+            ? html`
+                <span class="mv-flow-meta" title=${opts.sideBreakdown}>${opts.sideBreakdown}</span>
+                ${capTip !== null ? html`<span class="mv-sr-only">${capTip}</span>` : nothing}
+              `
+            : capTip !== null
+              ? html`
+                  <span class="mv-flow-meta" aria-hidden="true">${pctText}</span>
+                  <span class="mv-sr-only">${capTip}</span>
+                `
+              : nothing
+        }
+        <span class="mv-flow-track" aria-hidden="true">
+          <span
+            class="mv-flow-fill is-${opts.stream}"
+            style=${`width: ${opts.fillPct}%;`}
+          ></span>
+        </span>
       </span>
     `;
     const entityId = opts.entityId?.trim() || "";
+    const cellClass = `mv-flow-cell is-${opts.stream}`;
     if (entityId) {
       return html`
         <button
           type="button"
-          class="mv-flow-cell"
+          class=${cellClass}
           title=${capTip ?? nothing}
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
@@ -957,7 +979,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         </button>
       `;
     }
-    return html`<div class="mv-flow-cell" title=${capTip ?? nothing}>${content}</div>`;
+    return html`<div class=${cellClass} title=${capTip ?? nothing}>${content}</div>`;
   }
 
   private _renderKpis(
@@ -970,6 +992,56 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const gauge = computeBalanceGauge(data, house, common);
     const capacity = computeHouseAirflowCapacity(data);
     const balanceEntityId = gw.gateway_airflow_delta?.trim() || "";
+    const isCrossVent = data.active_cross_ventilation.active;
+    const isCrossVentUnbalanced = isCrossVent && gauge.known && gauge.direction !== "balanced";
+    const canAnimate =
+      data.gateway_connected !== false && data.totals_complete && data.available_unit_count > 0;
+    const houseMax =
+      capacity.maxTotalAirflow > 0
+        ? capacity.maxTotalAirflow
+        : resolveHouseAirflowCap(data) * Math.max(1, data.configured_unit_count);
+    const { supplyDur, extractDur, interiorDur } = computeHouseFlowAnimationDurations({
+      supplyFlow: data.total_supply_air_flow,
+      extractFlow: data.total_extract_air_flow,
+      supplyMax: houseMax,
+      extractMax: houseMax,
+      active: canAnimate,
+    });
+    const { supplyWidth, extractWidth } = computeImbalanceStrokeWidths(
+      data.total_supply_air_flow,
+      data.total_extract_air_flow,
+      isCrossVentUnbalanced,
+    );
+    const houseSvg = renderHouseFlowSvg({
+      uid: this._svgUid,
+      variant: "overview",
+      crossVent: isCrossVent,
+      unbalanced: isCrossVentUnbalanced,
+      supplyDur,
+      extractDur,
+      interiorDur,
+      supplyWidth,
+      extractWidth,
+      paused: this._animVis.paused,
+    });
+    const supplyBreakdown =
+      isCrossVent && data.totals_complete
+        ? formatCrossVentSideBreakdown(
+            data.units,
+            "supply",
+            data.active_cross_ventilation.supply_units,
+            lang,
+          )
+        : null;
+    const extractBreakdown =
+      isCrossVent && data.totals_complete
+        ? formatCrossVentSideBreakdown(
+            data.units,
+            "extract",
+            data.active_cross_ventilation.extract_units,
+            lang,
+          )
+        : null;
 
     const renderBalanceCell = (): TemplateResult => {
       if (!gauge.known) {
@@ -977,15 +1049,19 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           units: data.unknown_units.join(", "),
         });
         return html`
-          <div class="mv-flow-cell mv-balance-cell">
-            <span class="mv-flow-head is-balance">
-              <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-              <span class="mv-flow-label">${house.total_balance}</span>
+          <div class="mv-flow-cell mv-balance-cell mv-hf-center">
+            <span class="mv-hf-stage">
+              ${houseSvg}
+              <span class="mv-hf-overlay">
+                <span class="mv-sr-only">${house.total_balance}</span>
+                <span class="mv-hf-val is-muted" aria-hidden="true">—</span>
+              </span>
             </span>
             <span class="mv-incomplete-wrap">
               ${renderEntityChip(this, {
                 label: house.totals_incomplete,
                 tone: "warn",
+                compact: true,
                 entityId: balanceEntityId || undefined,
               })}
               ${
@@ -998,74 +1074,78 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         `;
       }
       const balanceContent = html`
-        <span class="mv-flow-head is-balance">
-          <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-          <span class="mv-flow-label">${house.total_balance}</span>
-        </span>
-        <span class="mv-flow-val-row">
-          <span class="mv-flow-num-group">
-            <span class="mv-flow-num">${gauge.deltaValue}</span>
-            <span class="mv-flow-unit">${common.m3h_unit}</span>
+        <span class="mv-hf-stage">
+          ${houseSvg}
+          <span class="mv-hf-overlay">
+            <span class="mv-sr-only">${house.total_balance}</span>
+            <span class="mv-hf-val-row">
+              <span class="mv-hf-val">${gauge.deltaValue}</span>
+              <span class="mv-hf-unit">${common.m3h_unit}</span>
+            </span>
+            <span class="mv-hf-dir" title=${gauge.directionLabel}>${gauge.directionLabel}</span>
+            <span class="mv-balance-track" aria-hidden="true">
+              <span class="mv-balance-center"></span>
+              <span
+                class="mv-balance-fill dir-negative"
+                style=${`width: ${gauge.direction === "negative" ? gauge.fillWidthPct : 0}%;`}
+              ></span>
+              <span
+                class="mv-balance-fill dir-positive"
+                style=${`width: ${gauge.direction === "positive" ? gauge.fillWidthPct : 0}%;`}
+              ></span>
+            </span>
           </span>
-          <span class="mv-flow-meta" title=${gauge.directionLabel}>${gauge.directionLabel}</span>
-        </span>
-        <span class="mv-balance-track" aria-hidden="true">
-          <span class="mv-balance-center"></span>
-          <span
-            class="mv-balance-fill dir-negative"
-            style=${`width: ${gauge.direction === "negative" ? gauge.fillWidthPct : 0}%;`}
-          ></span>
-          <span
-            class="mv-balance-fill dir-positive"
-            style=${`width: ${gauge.direction === "positive" ? gauge.fillWidthPct : 0}%;`}
-          ></span>
         </span>
       `;
       if (balanceEntityId) {
         return html`
           <button
             type="button"
-            class="mv-flow-cell mv-balance-cell"
+            class="mv-flow-cell mv-balance-cell mv-hf-center"
             @click=${() => dispatchMoreInfo(this, balanceEntityId)}
           >
             ${balanceContent}
           </button>
         `;
       }
-      return html`<div class="mv-flow-cell mv-balance-cell">${balanceContent}</div>`;
+      return html`<div class="mv-flow-cell mv-balance-cell mv-hf-center">${balanceContent}</div>`;
     };
 
     return html`
-      <div class="mv-house-kpis">
-        ${this._renderFlowStreamCell({
-          stream: "supply",
-          icon: "mdi:arrow-right-circle-outline",
-          label: house.total_supply,
-          flow: data.total_supply_air_flow,
-          totalsComplete: data.totals_complete,
-          pct: capacity.supplyPct,
-          fillPct: capacity.supplyFillPct,
-          maxTotalAirflow: capacity.maxTotalAirflow,
-          entityId: gw.gateway_supply_air_flow,
-          lang,
-          house,
-          common,
-        })}
-        ${this._renderFlowStreamCell({
-          stream: "extract",
-          icon: "mdi:arrow-left-circle-outline",
-          label: house.total_extract,
-          flow: data.total_extract_air_flow,
-          totalsComplete: data.totals_complete,
-          pct: capacity.extractPct,
-          fillPct: capacity.extractFillPct,
-          maxTotalAirflow: capacity.maxTotalAirflow,
-          entityId: gw.gateway_extract_air_flow,
-          lang,
-          house,
-          common,
-        })}
-        ${renderBalanceCell()}
+      <div class="mv-house-kpis ${isCrossVent ? "is-crossvent" : ""}">
+        <div class="mv-house-kpis-grid">
+          ${this._renderFlowStreamCell({
+            stream: "supply",
+            icon: "mdi:arrow-right-circle-outline",
+            label: house.total_supply,
+            flow: data.total_supply_air_flow,
+            totalsComplete: data.totals_complete,
+            pct: capacity.supplyPct,
+            fillPct: capacity.supplyFillPct,
+            maxTotalAirflow: capacity.maxTotalAirflow,
+            sideBreakdown: supplyBreakdown,
+            entityId: gw.gateway_supply_air_flow,
+            lang,
+            house,
+            common,
+          })}
+          ${renderBalanceCell()}
+          ${this._renderFlowStreamCell({
+            stream: "extract",
+            icon: "mdi:arrow-left-circle-outline",
+            label: house.total_extract,
+            flow: data.total_extract_air_flow,
+            totalsComplete: data.totals_complete,
+            pct: capacity.extractPct,
+            fillPct: capacity.extractFillPct,
+            maxTotalAirflow: capacity.maxTotalAirflow,
+            sideBreakdown: extractBreakdown,
+            entityId: gw.gateway_extract_air_flow,
+            lang,
+            house,
+            common,
+          })}
+        </div>
       </div>
     `;
   }
@@ -1183,6 +1263,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
     const sensorAttrs = _toggleAttrs(sensorState.state);
     const intensiveAttrs = _toggleAttrs(intensiveState.state);
+    const pulseCls = this._animVis.paused ? "mv-pending-pulse is-paused" : "mv-pending-pulse";
 
     return html`
       <div class="mv-actions-block">
@@ -1203,7 +1284,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                       >`,
                       tone: "info",
                       compact: true,
-                      extraClass: "mv-pending-pulse",
+                      extraClass: pulseCls,
                     })
                   : writeStatus
                     ? html`
@@ -1212,8 +1293,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                           label: html`<span class="mv-chip-truncate">${writeStatus.label}</span>`,
                           tone: writeStatus.tone,
                           compact: true,
-                          extraClass:
-                            writeStatus.kind === "pending" ? "mv-pending-pulse" : undefined,
+                          extraClass: writeStatus.kind === "pending" ? pulseCls : undefined,
                         })}
                         <mv-tooltip
                           .text=${writeStatus.tooltip}

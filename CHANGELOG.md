@@ -21,16 +21,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     spinning fan icon (paused off-screen/in background tabs and disabled under
     `prefers-reduced-motion`), quick modes, intensive override, sensor control,
     inline write confirmation, alerts, and configurable climate KPIs.
-  - **`custom:meltem-house-control-card`:** Whole-house supply/extract/balance
-    bar with capacity gauge, outdoor temperature and upcoming-filter chips,
-    active cross-ventilation banner with one-tap balanced or **Sensor auto**
-    return, whole-house presets (**Low**, **Medium**, **High**, **Auto**,
-    **Intensive**, **Custom `m³/h`**), and inline-confirmed **All Off**.
+  - **`custom:meltem-house-control-card`:** Architectural house cross-section
+    airflow strip framing whole-house supply, extract, capacity bars, and a
+    centered bidirectional balance gauge with flow-proportional intake/exhaust
+    arrows (switching to a curved interior cross-flow streamline with compact
+    room breakdowns during active cross-ventilation, paused off-screen/in
+    background tabs and static under `prefers-reduced-motion`), outdoor
+    temperature and upcoming-filter chips, active cross-ventilation banner with
+    one-tap balanced or **Sensor auto** return, whole-house presets (**Low**,
+    **Medium**, **High**, **Auto**, **Intensive**, **Custom `m³/h`**), and
+    inline-confirmed **All Off**.
   - **`custom:meltem-cross-ventilation-card`:** Supply / Unchanged / Extract
     room assignment with frost-protection and capacity guards, read-only smart
-    draft suggestions (summer cooling and stale-air purge), auto-balance
-    distribution preview, direction swap, YAML scene presets, and
-    browser-saved favorites.
+    draft suggestions (summer cooling and stale-air purge), architectural house
+    cross-section distribution preview (with flow-proportional intake, interior,
+    and exhaust streamlines, balanced vs. overpressure/underpressure cues, and
+    aligned room chips), direction swap, YAML scene presets, and browser-saved
+    favorites.
   - **`custom:meltem-heat-recovery-card`:** 4-airstream counterflow
     heat-exchanger schematic with flow-proportional animation, HRV efficiency
     badge, `ΔT` temperature gain/cooling, dehumidification status, and optional

@@ -76,6 +76,7 @@ is shared by two or more cards, promote it into
 | `MV_KPI_TILE_STYLES` | `tokens.ts` | Shared responsive KPI grid & polymorphic tile primitives (`.mv-kpi-grid`, `.mv-kpi-tile` + `button.mv-kpi-tile` + `.is-warn`/`.is-error`, `.mv-kpi-val`) |
 | `MV_CROSS_BANNER_STYLES` | `tokens.ts` | Shared active cross-ventilation status banner (`.mv-cross-banner`, `.mv-cross-banner-info`, `.mv-cross-banner-text`, `.mv-cross-banner-title`, `.mv-cross-banner-flow`) |
 | `MV_EXTERNAL_LINK_STYLES` | `tokens.ts` | Shared external link primitive (`.mv-ext-link`, `.mv-ext-link-icon`) with WCAG 2.1 AA rest/hover contrast, `>= 24×24px` target floor, `:focus-visible` ring, RTL icon mirroring, and reduced-motion guard |
+| `MV_HOUSE_FLOW_STYLES` / `renderHouseFlowSvg()` | `cards/house_flow/` | Pure-geometry architectural house cross-section SVG (zero `<text>` nodes; crisp overlaid HTML readouts for `>= 12px` legibility, WCAG 2.1 AA contrast, and upright RTL mirroring), quantized flow motion via `shared/flow_motion.ts`, kept outside `tokens.ts` so unrelated card chunks stay untouched |
 | `renderCardChromeState()` / `renderCardHeader()` / `renderAlertRow()` / `renderEntityChip()` / `renderExternalLink()` / `renderFanIcon()` / `renderDismissibleErrorBox()` / `renderCardSkeleton()` / `renderErrorBox()` / `renderPostLoadErrorBanner()` / `renderEmptyState()` / `chipToneClass()` / `alertSeverityIcon()` | `chrome.ts` | Shared resilient card chrome, header, alert-row, polymorphic chip, validated external-link, and spinning fan-icon templates and tone/icon helpers |
 
 ### `ha-card` Baseline & Elevation
@@ -424,13 +425,16 @@ Structure cards consistently from highest to lowest urgency:
   `@media (prefers-reduced-motion: reduce)` and **match or exceed the animated
   rule's selector specificity** (e.g., `.mv-track-shell.is-pending .mv-fill` or
   `.mv-fan-rotor.is-spinning`, not just `.mv-fill` / `.mv-fan-rotor`).
-- Pause continuous animations (such as HRV airstream dashes and the spinning
+- Pause continuous animations (such as HRV airstream dashes, the architectural
+  house cross-section airflow arrows in `cards/house_flow/`, and the spinning
   room fan icon from `MV_FAN_ICON_STYLES` / `renderFanIcon()`) whenever a card
   is scrolled off-screen or its document tab is hidden using the shared
   `AnimationVisibilityController`
   ([animation_visibility.ts](../../frontend/src/controllers/animation_visibility.ts)),
   avoid `will-change` on idle elements, and quantize dynamic animation durations
-  into discrete buckets to prevent continuous style churn.
+  into discrete buckets (`flowAnimationDurationSeconds()` in
+  [shared/flow_motion.ts](../../frontend/src/shared/flow_motion.ts)) to prevent
+  continuous style churn.
 
 ---
 

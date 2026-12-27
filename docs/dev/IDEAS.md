@@ -42,7 +42,6 @@ and exploratory concepts.
 | --- | --- | --- | --- | --- | --- | --- |
 | **P2** | **#6** | History / UX | Whole-house temperature view in the Ventilation & Climate History chart | `M` | `Low` | ex `TODO-13`; data/plumbing mostly exist |
 | **P3** | **#15** | Frontend / UX | Align dashboard look more closely with Home Assistant (applies to both repos) | `M`–`L` | `Medium` | ex `TODO-35`; kraut-control `#53` |
-| **P3** | **#7** | Frontend / UX | "House in the middle" airflow graphic | `M` | `Low` | ex `TODO-18`; distinct from HRV schematic; reuses shared motion primitives |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -171,30 +170,6 @@ and exploratory concepts.
     for rooms without a unit (would need an options-flow entity picker and a new
     WS meta field)?
 
-### 7. "House in the middle" airflow graphic
-
-- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low` · **Status:** open, design to be decided *(formerly `TODO-18`)*
-- **Finding:**
-  - Airflow is shown today as numbers, sliders, and chips. The only graphic is
-    the technical 4-airstream heat-exchanger schematic in
-    `custom:meltem-heat-recovery-card` (`hrv-card.ts`: SVG with box, fins, four
-    ports; flow stream animation `mv-hrv-flow` with quantized durations, off-screen
-    pause, reduced-motion support). It explains the *unit*, not the *house*.
-  - The whole-house card (`custom:meltem-house-control-card`) shows totals and a
-    balance gauge, and the cross-ventilation studio
-    (`custom:meltem-cross-ventilation-card`) assigns units to
-    Supply / Unchanged / Extract roles; both are abstract, where a picture of
-    "air goes in here and out there" could be quicker to read.
-- **User idea:** possibly a (animated?) graphic with a house in the middle and
-  the airflow shown in the respective directions.
-- **Assessment (score `A-`):** intuitive, could make balance and
-  cross-ventilation instantly understandable, and the animation primitives
-  (shared motion tokens, quantized durations, `AnimationVisibilityController`)
-  already exist. Costs and risks: a new SVG scene, accessibility (direction and
-  imbalance must not depend on color or speed alone), CPU load with several
-  animated scenes, and keeping it distinct from the technical HRV schematic.
-  Related: the unified two-slider room card layout.
-
 ### 9. Floor/zone awareness for cross-ventilation (general question)
 
 - **Priority:** `P4` · **Effort:** `M` · **Risk:** `Low`–`Medium` · **Status:** open, idea (from a general ventilation question) *(formerly `TODO-22`)*
@@ -235,8 +210,8 @@ and exploratory concepts.
   cross-ventilation costs heat recovery in winter), but only if users actually
   run floor-split scenarios; the physics needs a clear disclaimer because
   building layout, overflow paths, and fire protection are outside what the
-  integration can know. Related: `#7` (house graphic, floors would add layers)
-  and `#3` (demand control).
+  integration can know. Related: the shipped architectural house airflow
+  graphic (floors would add layers) and `#3` (demand control).
 - **Open questions:**
   - Is there real demand for floor-split cross-ventilation among users?
   - Should floor or zone be a per-unit option at all, or only free text in the
@@ -319,7 +294,7 @@ and exploratory concepts.
       automatically and temporarily; complex and overlaps `#3`.
   11. **Per-floor balance and pressure display** (score `B+`): show supply vs.
       extract per floor and for the whole house with a warning when the
-      imbalance is large; fits the house graphic in `#7`.
+      imbalance is large; extends the architectural house airflow graphic.
   12. **Result feedback** (score `B`): after a scene ends, summarize what it
       achieved (temperature drop, duration, estimated energy) in a toast or the
       logbook.
