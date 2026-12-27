@@ -3,7 +3,7 @@
 > Concept note and design options for coupling Home Assistant indoor and
 > outdoor climate sensors to Meltem units without built-in `-F` / `-FC`
 > sensors. Tracked as
-> [TODO-9](../TODO.md#todo-9--external-sensor-coupling-and-demand-control-for-base-units).
+> [IDEAS.md #3](../IDEAS.md#3-external-sensor-coupling-and-demand-control-for-base-units).
 
 ## Motivation and scope
 
@@ -203,6 +203,6 @@ Make external sensors an opt-in feature of the integration:
   airflow automation?
 - What is the cleanest way to detect manual overrides reliably across
   Home Assistant restarts, write-confirmation windows, and unit time programs
-  (`TODO-8`)?
+  ([TD-11](../TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state))?
 - How should multi-unit summer night cross ventilation coordinate with
   per-room CO2/humidity demand without conflicting writes?

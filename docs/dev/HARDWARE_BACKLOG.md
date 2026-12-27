@@ -17,7 +17,8 @@ Related documents:
 - `docs/dev/MELTEM.md` — observed register behaviour and traced register writes
 - `docs/dev/DEVELOPER.md` — implementation notes and the decisions behind them
 - `docs/dev/SETTING_RE_BACKLOG.md` — app-side settings reverse engineering
-- `docs/dev/TODO.md` — remaining non-hardware work
+- `docs/dev/TECHNICAL_DEBT.md` — architectural, tooling, protocol, and UX backlog (`TD-xx` / `UX-xx`)
+- `docs/dev/IDEAS.md` — open feature ideas and exploratory concepts (`#n`)
 - `docs/dev/LIVE_GATEWAY_TESTS.md` — test plan for an AI agent on the live gateway,
   covering every item below
 
@@ -1948,7 +1949,7 @@ Priority: low
 Status: in progress (H-11 app-mode watch completed on slave `4`; other units,
 one-sided modes, and sensor modes remain untested)
 Affected code: none yet; candidates are `mode_codec.py` and the raw register
-diagnostics of [TODO-5](TODO.md#todo-5--raw-register-diagnostics)
+diagnostics of [IDEAS.md #1](IDEAS.md#1-raw-register-diagnostics)
 
 ### Observation (HW-12)
 
